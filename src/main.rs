@@ -477,6 +477,12 @@ impl App {
         &mut self.tabs[self.active]
     }
 
+    /// A pane in any tab (including hidden ones).
+    fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        let (index, handle) = self.locate(id)?;
+        self.tabs[index].panes.get_mut(handle)
+    }
+
     /// Tab index and pane in any tab (including hidden ones).
     fn locate(&self, id: PaneId) -> Option<(usize, pane_grid::Pane)> {
         self.tabs.iter().enumerate().find_map(|(index, tab)| {
@@ -984,7 +990,7 @@ impl App {
         let Some(dialog) = &mut self.settings_dialog else {
             return Task::none();
         };
-        match dialog.update(message, &self.settings) {
+        match dialog.update(message, &self.settings, &self.keymap) {
             settings_ui::Outcome::Nothing => Task::none(),
             settings_ui::Outcome::Close => {
                 self.settings_dialog = None;
@@ -1206,12 +1212,9 @@ impl App {
     }
 
     fn update_search(&mut self, id: PaneId, msg: SearchMsg) -> Task<Message> {
-        let Some((index, handle)) = self.locate(id) else {
-            return Task::none();
-        };
         // The input field first enters Alt+C as the character "c"; that does not count as input.
         let alt_held = self.modifiers.alt();
-        let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
+        let Some(pane) = self.pane_mut(id) else {
             return Task::none();
         };
         let Some(search) = &mut pane.search else {
@@ -1266,15 +1269,9 @@ impl App {
     fn update_rename(&mut self, id: PaneId, msg: RenameMsg) -> Task<Message> {
         match msg {
             RenameMsg::Input(value) => {
-                if let Some((index, handle)) = self.locate(id) {
-                    if let Some(rename) = self.tabs[index].panes.get_mut(handle).and_then(|p| p.rename.as_mut()) {
-                        // Control characters never enter the field; the length is bounded.
-                        rename.value = value
-                            .chars()
-                            .filter(|c| !c.is_control())
-                            .take(panename::MAX_NAME_CHARS)
-                            .collect();
-                    }
+                if let Some(rename) = self.pane_mut(id).and_then(|p| p.rename.as_mut()) {
+                    // Control characters never enter the field; the length is bounded.
+                    rename.value = value.chars().filter(|c| !c.is_control()).take(panename::MAX_NAME_CHARS).collect();
                 }
             }
             RenameMsg::Commit => self.finish_rename(id, true),
@@ -1290,11 +1287,8 @@ impl App {
     /// Closes the rename input of a pane; with `apply` its text becomes the name
     /// (empty text clears the name).
     fn finish_rename(&mut self, id: PaneId, apply: bool) {
-        let Some((index, handle)) = self.locate(id) else {
-            return;
-        };
         let metrics = self.metrics;
-        let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
+        let Some(pane) = self.pane_mut(id) else {
             return;
         };
         let had_strip = pane.has_strip();
@@ -1556,12 +1550,7 @@ impl App {
             container(content)
                 .padding([4, 8])
                 .width(Length::Fill)
-                .style(|_theme| container::Style {
-                    background: Some(iced::Background::Color(to_iced(colors::palette().banner))),
-                    text_color: Some(to_iced(colors::palette().foreground)),
-                    border: Border { color: to_iced(colors::palette().accent), width: 1.0, radius: 0.0.into() },
-                    ..container::Style::default()
-                })
+                .style(banner_style)
                 .into(),
         )
     }
@@ -1587,7 +1576,8 @@ impl App {
             iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
             iced::window::close_requests().map(|_| Message::CloseRequested),
         ];
-        if self.state_file.is_some() {
+        // Nothing to compare when the session is not remembered.
+        if self.state_file.is_some() && self.settings.general.restore_session {
             subscriptions.push(Subscription::run(session_ticks));
         }
         // The release can happen anywhere in the window, not only over the tab.

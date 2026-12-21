@@ -34,7 +34,6 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_TABS: usize = 32;
 const MAX_PANES_PER_TAB: usize = 64;
 const MAX_DEPTH: usize = 32;
-const MAX_NAME_CHARS: usize = 64;
 const MAX_PATH_BYTES: usize = 4096;
 const MIN_RATIO: f32 = 0.1;
 const MAX_RATIO: f32 = 0.9;
@@ -207,7 +206,7 @@ fn sanitize_layout(layout: Layout, depth: usize, panes: &mut usize) -> Option<La
             if *panes > MAX_PANES_PER_TAB {
                 return None;
             }
-            Some(Layout::Pane { cwd: cwd.and_then(valid_cwd), name: name.and_then(clean_name) })
+            Some(Layout::Pane { cwd: cwd.and_then(valid_cwd), name: name.as_deref().and_then(crate::panename::sanitize_name) })
         }
         Layout::Split { axis, ratio, a, b } => {
             let ratio = if ratio.is_finite() { ratio.clamp(MIN_RATIO, MAX_RATIO) } else { 0.5 };
@@ -222,13 +221,6 @@ fn sanitize_layout(layout: Layout, depth: usize, panes: &mut usize) -> Option<La
 fn valid_cwd(path: String) -> Option<String> {
     let ok = path.len() <= MAX_PATH_BYTES && path.starts_with('/') && !path.chars().any(char::is_control);
     ok.then_some(path)
-}
-
-/// Pane names: no control characters, limited length, never empty.
-fn clean_name(name: String) -> Option<String> {
-    let cleaned: String = name.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect();
-    let cleaned = cleaned.trim().to_owned();
-    (!cleaned.is_empty()).then_some(cleaned)
 }
 
 /// The directory a restored shell starts in: the saved one if it still exists
@@ -405,7 +397,7 @@ mod tests {
         assert_eq!(**y, Layout::Pane { cwd: None, name: None });
         let Layout::Pane { cwd, name } = &**b else { panic!() };
         assert_eq!(*cwd, None);
-        assert_eq!(name.as_ref().unwrap().chars().count(), MAX_NAME_CHARS);
+        assert_eq!(name.as_ref().unwrap().chars().count(), crate::panename::MAX_NAME_CHARS);
         let low = sanitize(Snapshot {
             version: VERSION,
             active: 0,

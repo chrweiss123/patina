@@ -135,7 +135,7 @@ impl State {
         Self { category: Category::General, edits: Edits::default(), fonts: crate::fonts::installed_monospace(), keys: settings_keys::State::default() }
     }
 
-    pub fn update(&mut self, message: Message, current: &Settings) -> Outcome {
+    pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
         match message {
             Message::Close => Outcome::Close,
             Message::Select(category) => {
@@ -159,8 +159,7 @@ impl State {
                 parsed.map_or(Outcome::Nothing, |size| Outcome::Apply(Change::FontSize(size).applied_to(current)))
             }
             Message::Keys(msg) => {
-                let (keymap, _) = Keymap::from_overrides(&current.keys);
-                settings_keys::update(&mut self.keys, msg, &keymap)
+                settings_keys::update(&mut self.keys, msg, keymap)
                     .map_or(Outcome::Nothing, |keys| Outcome::Apply(Change::Keys(keys).applied_to(current)))
             }
             Message::ScrollbackInput(text) => {
@@ -287,7 +286,7 @@ mod tests {
     use super::*;
 
     fn apply(state: &mut State, message: Message, settings: &Settings) -> Settings {
-        match state.update(message, settings) {
+        match state.update(message, settings, &Keymap::default()) {
             Outcome::Apply(new) => new,
             other => panic!("expected Apply, got {other:?}"),
         }
@@ -354,11 +353,11 @@ mod tests {
         let mut state = State::new();
         let settings = Settings::default();
         // Invalid input: nothing is applied, but the text stays visible with its hint.
-        assert_eq!(state.update(Message::ScrollbackInput("12x".into()), &settings), Outcome::Nothing);
+        assert_eq!(state.update(Message::ScrollbackInput("12x".into()), &settings, &Keymap::default()), Outcome::Nothing);
         assert_eq!(state.edits.scrollback.as_deref(), Some("12x"));
-        assert_eq!(state.update(Message::ScrollbackInput("100001".into()), &settings), Outcome::Nothing);
-        assert_eq!(state.update(Message::FontSizeInput("".into()), &settings), Outcome::Nothing);
-        assert_eq!(state.update(Message::FontSizeInput("40".into()), &settings), Outcome::Nothing);
+        assert_eq!(state.update(Message::ScrollbackInput("100001".into()), &settings, &Keymap::default()), Outcome::Nothing);
+        assert_eq!(state.update(Message::FontSizeInput("".into()), &settings, &Keymap::default()), Outcome::Nothing);
+        assert_eq!(state.update(Message::FontSizeInput("40".into()), &settings, &Keymap::default()), Outcome::Nothing);
         // Valid input applies at once.
         let new = apply(&mut state, Message::ScrollbackInput("250".into()), &settings);
         assert_eq!(new.terminal.scrollback_lines, 250);
@@ -374,9 +373,9 @@ mod tests {
     #[test]
     fn close_and_select() {
         let mut state = State::new();
-        assert_eq!(state.update(Message::Select(Category::Terminal), &Settings::default()), Outcome::Nothing);
+        assert_eq!(state.update(Message::Select(Category::Terminal), &Settings::default(), &Keymap::default()), Outcome::Nothing);
         assert_eq!(state.category, Category::Terminal);
-        assert_eq!(state.update(Message::Close, &Settings::default()), Outcome::Close);
+        assert_eq!(state.update(Message::Close, &Settings::default(), &Keymap::default()), Outcome::Close);
     }
 
     #[test]
