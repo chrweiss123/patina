@@ -14,6 +14,7 @@ use alacritty_terminal::term::Term;
 use alacritty_terminal::vte::ansi::Rgb;
 
 use crate::colors::{self, to_iced};
+use crate::i18n::tr;
 use iced::widget::{button, container, row, text, text_input};
 use iced::{Border, Element, Length};
 
@@ -224,7 +225,7 @@ impl SearchState {
             return String::new();
         }
         match self.current {
-            None => "No matches".to_owned(),
+            None => tr("No matches").to_owned(),
             Some(i) => format!("{}/{}{}", i + 1, self.matches.len(), if self.truncated { "+" } else { "" }),
         }
     }
@@ -298,7 +299,7 @@ pub fn bar(state: &SearchState) -> Element<'_, SearchMsg> {
         .style(if state.case_sensitive { button::primary } else { button::secondary });
     let counter = text(state.counter()).size(13).width(Length::Shrink);
     let content = row![
-        text_input("Search…", &state.query)
+        text_input(tr("Search…"), &state.query)
             .id(state.id.clone())
             .on_input(SearchMsg::Input)
             .size(13)

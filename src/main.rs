@@ -29,6 +29,7 @@ use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
 use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
 use colors::to_iced;
+use i18n::tr;
 use session::{sanitize_title, GridSize, PaneId, Session};
 use search::{SearchMsg, SearchState};
 use titlebar::{Bar, TabId, TabLabel};
@@ -72,6 +73,7 @@ fn main() -> iced::Result {
         println!("patina {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    i18n::set_language(i18n::detect_system_language());
     // Do not pass the startup-notification token on to child processes.
     session::clear_startup_env();
     let mut app = iced::application(App::new, App::update, App::view);
@@ -1050,27 +1052,29 @@ impl App {
 
     /// Subtle notice at the top of the window while there is something to say about updates.
     fn update_banner(&self) -> Option<Element<'_, Message>> {
-        let action = |label: &'static str, message: Message| button(text(label).size(14)).on_press(message).padding([2, 10]);
+        let action = |label: &'static str, message: Message| button(text(tr(label)).size(14)).on_press(message).padding([2, 10]);
         let (message, buttons): (String, Vec<Element<'_, Message>>) = match &self.update {
             UpdateState::Idle => return None,
             UpdateState::Available(a) if a.installable() => (
-                format!("Patina {} is available.", a.version),
+                tr("Patina {version} is available.").replace("{version}", &a.version),
                 vec![
                     action("Update now", Message::UpdateAccept).into(),
                     action("Later", Message::UpdateDismiss).into(),
                 ],
             ),
             UpdateState::Available(a) => (
-                format!("Patina {} is available. {}", a.version, a.manual_hint()),
+                tr("Patina {version} is available. {hint}")
+                    .replace("{version}", &a.version)
+                    .replace("{hint}", &a.manual_hint()),
                 vec![action("Later", Message::UpdateDismiss).into()],
             ),
-            UpdateState::Installing(a) => (format!("Downloading and verifying Patina {}…", a.version), vec![]),
+            UpdateState::Installing(a) => (tr("Downloading and verifying Patina {version}…").replace("{version}", &a.version), vec![]),
             UpdateState::Installed(version) => (
-                format!("Patina {version} is installed. Restart Patina to use it."),
+                tr("Patina {version} is installed. Restart Patina to use it.").replace("{version}", version),
                 vec![action("Close", Message::UpdateDismiss).into()],
             ),
             UpdateState::Failed(error) => (
-                format!("Update failed: {error}"),
+                tr("Update failed: {error}").replace("{error}", error),
                 vec![action("Close", Message::UpdateDismiss).into()],
             ),
         };

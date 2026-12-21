@@ -4,6 +4,7 @@
 
 use alacritty_terminal::term::TermMode;
 use crate::colors::{self, to_iced};
+use crate::i18n::{tr, tr_chord};
 use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space, text};
 use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
 
@@ -165,9 +166,9 @@ fn menu_widget<'a>(items: &[Item]) -> Element<'a, Message> {
 fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
     let shortcut_color = if entry.enabled { menu_text_muted() } else { MENU_TEXT_DISABLED };
     let content = row![
-        text(entry.label).size(TEXT_SIZE),
+        text(tr(entry.label)).size(TEXT_SIZE),
         space::horizontal(),
-        text(entry.shortcut).size(TEXT_SIZE - 1.0).color(shortcut_color),
+        text(tr_chord(entry.shortcut)).size(TEXT_SIZE - 1.0).color(shortcut_color),
     ]
     .align_y(iced::Alignment::Center);
     // Without `on_press` the button is disabled and does not react to the mouse.

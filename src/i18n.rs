@@ -6,9 +6,6 @@
 //! German entries live in `i18n/de_<area>.rs` (one file per feature area, so
 //! parallel work does not collide). Missing entries fall back to English.
 
-// Scaffold: remove this once the UI uses `tr()` everywhere.
-#![allow(dead_code)]
-
 use std::sync::atomic::{AtomicU8, Ordering};
 
 mod de_config;
@@ -40,6 +37,14 @@ pub fn set_language(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
 
+/// Applies the language setting: `None` = automatic (system language).
+/// This is the single seam between the settings and the translation layer.
+#[allow(dead_code)] // called by the settings once they exist
+pub fn apply_language(setting: Option<Lang>) {
+    set_language(setting.unwrap_or_else(detect_system_language));
+}
+
+#[allow(dead_code)] // used by the settings dialog
 pub fn language() -> Lang {
     if CURRENT.load(Ordering::Relaxed) == Lang::De as u8 { Lang::De } else { Lang::En }
 }
@@ -75,6 +80,41 @@ pub fn tr(text: &'static str) -> &'static str {
         .map_or(text, |(_, german)| german)
 }
 
+/// Replaces `{name}` placeholders in a (translated) template.
+pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
+    args.iter().fold(template.to_owned(), |text, (name, value)| text.replace(&format!("{{{name}}}"), value))
+}
+
+/// German names of the modifier and key words in a chord label.
+const GERMAN_KEYS: &[(&str, &str)] = &[
+    ("Ctrl", "Strg"),
+    ("Shift", "Umschalt"),
+    ("PageUp", "Bild↑"),
+    ("PageDown", "Bild↓"),
+    ("Enter", "Eingabe"),
+    ("Backspace", "Rücktaste"),
+    ("Delete", "Entf"),
+    ("Insert", "Einfg"),
+    ("Home", "Pos1"),
+    ("End", "Ende"),
+    ("Escape", "Esc"),
+    ("Space", "Leertaste"),
+];
+
+/// Translates the key names of an English chord label such as
+/// "Ctrl+Shift+PageUp" ("Strg+Umschalt+Bild↑" in German). Unknown parts
+/// (letters, "Alt", "Comma", …) stay unchanged.
+pub fn tr_chord(label: &str) -> String {
+    if language() == Lang::En {
+        return label.to_owned();
+    }
+    label
+        .split('+')
+        .map(|part| GERMAN_KEYS.iter().find(|(english, _)| *english == part).map_or(part, |(_, german)| german))
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +135,78 @@ mod tests {
         assert_eq!(lang_from_locale("en_US.UTF-8"), Lang::En);
         assert_eq!(lang_from_locale("C"), Lang::En);
         assert_eq!(lang_from_locale(""), Lang::En);
+    }
+
+    /// The language is a process-wide global: reset it after each change.
+    struct ResetLanguage;
+    impl Drop for ResetLanguage {
+        fn drop(&mut self) {
+            set_language(Lang::En);
+        }
+    }
+
+    #[test]
+    fn tr_follows_the_selected_language() {
+        let _reset = ResetLanguage;
+        set_language(Lang::En);
+        assert_eq!(tr("Copy"), "Copy");
+        set_language(Lang::De);
+        assert_eq!(tr("Copy"), "Kopieren");
+        assert_eq!(tr("Close pane"), "Pane schließen");
+        // Unknown texts fall back to English.
+        assert_eq!(tr("No such text"), "No such text");
+        set_language(Lang::En);
+        assert_eq!(tr("Copy"), "Copy");
+    }
+
+    #[test]
+    fn apply_language_overrides_the_system_language() {
+        let _reset = ResetLanguage;
+        apply_language(Some(Lang::De));
+        assert_eq!(language(), Lang::De);
+        apply_language(Some(Lang::En));
+        assert_eq!(language(), Lang::En);
+    }
+
+    #[test]
+    fn chord_labels_are_translated() {
+        let _reset = ResetLanguage;
+        assert_eq!(tr_chord("Ctrl+Shift+PageUp"), "Ctrl+Shift+PageUp");
+        set_language(Lang::De);
+        assert_eq!(tr_chord("Ctrl+Shift+C"), "Strg+Umschalt+C");
+        assert_eq!(tr_chord("Ctrl+Shift+PageUp"), "Strg+Umschalt+Bild↑");
+        assert_eq!(tr_chord("Ctrl+PageDown"), "Strg+Bild↓");
+        assert_eq!(tr_chord("Alt+Comma"), "Alt+Comma");
+        assert_eq!(tr_chord("F11"), "F11");
+    }
+
+    #[test]
+    fn fill_replaces_placeholders() {
+        assert_eq!(fill("a {x} b {y} {x}", &[("x", "1"), ("y", "2")]), "a 1 b 2 1");
+    }
+
+    fn has_german(text: &str) -> bool {
+        TABLES.iter().flat_map(|table| table.iter()).any(|(english, _)| *english == text)
+    }
+
+    #[test]
+    fn core_ui_texts_have_german_translations() {
+        // Texts passed to `tr()` as literals in these files.
+        for source in [include_str!("updater.rs"), include_str!("search.rs")] {
+            for part in source.split("tr(\"").skip(1) {
+                let key = &part[..part.find('"').expect("closing quote")];
+                assert!(has_german(key), "missing German text: {key}");
+            }
+        }
+        // Texts that reach `tr()` through variables.
+        for entry in crate::menu::items(true) {
+            if let crate::menu::Item::Entry(entry) = entry {
+                assert!(has_german(entry.label), "missing German text: {}", entry.label);
+            }
+        }
+        for key in ["Update now", "Later", "Close"] {
+            assert!(has_german(key), "missing German text: {key}");
+        }
     }
 
     #[test]

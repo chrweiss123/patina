@@ -20,6 +20,8 @@ use iced::Subscription;
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 
+use crate::i18n::{fill, tr};
+
 /// URL of the latest-release query.
 const API_URL: &str = "https://api.github.com/repos/chrweiss123/patina/releases/latest";
 /// Packages are only downloaded from here.
@@ -79,8 +81,8 @@ impl Available {
     /// Hint text for install kinds without self-update.
     pub fn manual_hint(&self) -> String {
         match self.kind {
-            InstallKind::Arch => "Update through your AUR helper, e.g.: yay -Syu patina-bin".to_owned(),
-            _ => format!("Download the new package from {RELEASES_URL}"),
+            InstallKind::Arch => tr("Update through your AUR helper, e.g.: yay -Syu patina-bin").to_owned(),
+            _ => fill(tr("Download the new package from {url}"), &[("url", RELEASES_URL)]),
         }
     }
 }
@@ -118,7 +120,7 @@ pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'stat
     std::thread::spawn(move || {
         let _ = tx.send(work());
     });
-    rx.await.map_err(|_| "Background task aborted".to_owned())
+    rx.await.map_err(|_| tr("Background task aborted").to_owned())
 }
 
 async fn sleep(duration: Duration) {
@@ -133,7 +135,7 @@ async fn sleep(duration: Duration) {
 pub fn check() -> Result<Option<Available>, String> {
     let agent = agent(true)?;
     let json = get(&agent, API_URL, MAX_JSON_BYTES, true)?;
-    let json = String::from_utf8(json).map_err(|_| "Response is not text".to_owned())?;
+    let json = String::from_utf8(json).map_err(|_| tr("Response is not text").to_owned())?;
     parse_release(&json, env!("CARGO_PKG_VERSION"), detect_kind())
 }
 
@@ -156,7 +158,7 @@ struct AssetJson {
 
 /// Evaluates the release response. Only returns releases newer than `current`.
 fn parse_release(json: &str, current: &str, kind: InstallKind) -> Result<Option<Available>, String> {
-    let release: ReleaseJson = serde_json::from_str(json).map_err(|e| format!("Release response unreadable: {e}"))?;
+    let release: ReleaseJson = serde_json::from_str(json).map_err(|e| fill(tr("Release response unreadable: {error}"), &[("error", &e.to_string())]))?;
     if release.draft || release.prerelease {
         return Ok(None);
     }
@@ -189,10 +191,10 @@ fn parse_release(json: &str, current: &str, kind: InstallKind) -> Result<Option<
                 .assets
                 .iter()
                 .find(|a| a.name.ends_with(suffix) && a.name.contains(version))
-                .ok_or_else(|| format!("Release {} contains no matching package", release.tag_name))?;
-            let url = find(&package.name).ok_or("Download URL not trusted")?;
+                .ok_or_else(|| fill(tr("Release {tag} contains no matching package"), &[("tag", &release.tag_name)]))?;
+            let url = find(&package.name).ok_or(tr("Download URL not trusted"))?;
             let signature_url = find(&format!("{}.minisig", package.name))
-                .ok_or_else(|| format!("Release {} contains no signature", release.tag_name))?;
+                .ok_or_else(|| fill(tr("Release {tag} contains no signature"), &[("tag", &release.tag_name)]))?;
             Some(Asset { name: package.name.clone(), url, signature_url })
         }
     };
@@ -267,13 +269,13 @@ fn get(agent: &ureq::Agent, url: &str, limit: u64, json: bool) -> Result<Vec<u8>
     if json {
         request = request.header("Accept", "application/vnd.github+json");
     }
-    let mut response = request.call().map_err(|e| format!("{url}: {e}"))?;
+    let mut response = request.call().map_err(|e| fill(tr("{url}: {error}"), &[("url", url), ("error", &e.to_string())]))?;
     response
         .body_mut()
         .with_config()
         .limit(limit)
         .read_to_vec()
-        .map_err(|e| format!("{url}: {e}"))
+        .map_err(|e| fill(tr("{url}: {error}"), &[("url", url), ("error", &e.to_string())]))
 }
 
 /// Verifies package and signature against the built-in key.
@@ -282,13 +284,13 @@ fn verify(data: &[u8], signature: &str, tag: &str) -> Result<(), String> {
 }
 
 fn verify_with(public_key: &str, data: &[u8], signature: &str, tag: &str) -> Result<(), String> {
-    let key = PublicKey::decode(public_key).map_err(|e| format!("Public key invalid: {e}"))?;
-    let signature = Signature::decode(signature).map_err(|e| format!("Signature unreadable: {e}"))?;
+    let key = PublicKey::decode(public_key).map_err(|e| fill(tr("Public key invalid: {error}"), &[("error", &e.to_string())]))?;
+    let signature = Signature::decode(signature).map_err(|e| fill(tr("Signature unreadable: {error}"), &[("error", &e.to_string())]))?;
     // Older minisign versions sign without pre-hashing; that is equally secure.
-    key.verify(data, &signature, true).map_err(|e| format!("Signature invalid: {e}"))?;
+    key.verify(data, &signature, true).map_err(|e| fill(tr("Signature invalid: {error}"), &[("error", &e.to_string())]))?;
     // The signed comment binds the package to exactly this release (no swapping in an old one).
     if signature.trusted_comment() != format!("Patina {tag}") {
-        return Err("Signature belongs to a different release".to_owned());
+        return Err(tr("Signature belongs to a different release").to_owned());
     }
     Ok(())
 }
@@ -296,7 +298,7 @@ fn verify_with(public_key: &str, data: &[u8], signature: &str, tag: &str) -> Res
 /// Downloads package and signature and returns the verified package data.
 fn download_verified(agent: &ureq::Agent, asset: &Asset, tag: &str) -> Result<Vec<u8>, String> {
     let signature = get(agent, &asset.signature_url, MAX_SIGNATURE_BYTES, false)?;
-    let signature = String::from_utf8(signature).map_err(|_| "Signature is not text".to_owned())?;
+    let signature = String::from_utf8(signature).map_err(|_| tr("Signature is not text").to_owned())?;
     let data = get(agent, &asset.url, MAX_PACKAGE_BYTES, false)?;
     verify(&data, &signature, tag)?;
     Ok(data)
@@ -309,20 +311,20 @@ fn download_verified(agent: &ureq::Agent, asset: &Asset, tag: &str) -> Result<Ve
 /// Downloads, verifies and installs. Running shells are left untouched; the new
 /// version only takes effect after a restart.
 pub fn install(available: &Available) -> Result<(), String> {
-    let asset = available.asset.as_ref().ok_or("This installation kind has no self-update")?;
+    let asset = available.asset.as_ref().ok_or(tr("This installation kind has no self-update"))?;
     let data = download_verified(&agent(true)?, asset, &available.tag)?;
     match &available.kind {
         InstallKind::AppImage(target) => replace_file(target, &data),
         InstallKind::Deb => install_package(&data, &asset.name, "apt", &["install", "-y"]),
         InstallKind::Rpm => install_package(&data, &asset.name, "dnf", &["install", "-y"]),
-        InstallKind::Arch | InstallKind::Manual => Err("Self-update not possible".to_owned()),
+        InstallKind::Arch | InstallKind::Manual => Err(tr("Self-update not possible").to_owned()),
     }
 }
 
 /// Replaces a file atomically (same directory, then rename).
 /// The running instance keeps its old file until it exits.
 fn replace_file(target: &Path, data: &[u8]) -> Result<(), String> {
-    let name = target.file_name().ok_or("Invalid path of the AppImage file")?;
+    let name = target.file_name().ok_or(tr("Invalid path of the AppImage file"))?;
     let mut temp_name = name.to_os_string();
     temp_name.push(".new");
     let temp = target.with_file_name(temp_name);
@@ -337,7 +339,7 @@ fn replace_file(target: &Path, data: &[u8]) -> Result<(), String> {
     })();
     result.map_err(|e| {
         let _ = fs::remove_file(&temp);
-        format!("{} cannot be replaced: {e}", target.display())
+        fill(tr("{path} cannot be replaced: {error}"), &[("path", &target.display().to_string()), ("error", &e.to_string())])
     })
 }
 
@@ -350,17 +352,20 @@ fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> R
         file.write_all(data)?;
         file.sync_all()
     };
-    write().map_err(|e| format!("{} not writable: {e}", path.display()))?;
+    write().map_err(|e| fill(tr("{path} not writable: {error}"), &[("path", &path.display().to_string()), ("error", &e.to_string())]))?;
 
     let status = Command::new("pkexec").arg(tool).args(args).arg(&path).stdin(Stdio::null()).status();
-    let manual = format!("Manually: sudo {tool} {} {}", args.join(" "), path.display());
+    let manual = fill(
+        tr("Manually: sudo {command}"),
+        &[("command", &format!("{tool} {} {}", args.join(" "), path.display()))],
+    );
     match status {
         Ok(status) if status.success() => {
             let _ = fs::remove_dir_all(&dir);
             Ok(())
         }
-        Ok(status) => Err(format!("Installation ended with {status}. {manual}")),
-        Err(e) => Err(format!("pkexec could not be started ({e}). {manual}")),
+        Ok(status) => Err(fill(tr("Installation ended with {status}. {manual}"), &[("status", &status.to_string()), ("manual", &manual)])),
+        Err(e) => Err(fill(tr("pkexec could not be started ({error}). {manual}"), &[("error", &e.to_string()), ("manual", &manual)])),
     }
 }
 
@@ -368,7 +373,7 @@ fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> R
 fn private_cache_dir() -> Result<PathBuf, String> {
     let base = match std::env::var_os("XDG_CACHE_HOME").filter(|p| !p.is_empty()) {
         Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?).join(".cache"),
+        None => PathBuf::from(std::env::var_os("HOME").ok_or(tr("HOME is not set"))?).join(".cache"),
     };
     let dir = base.join("patina").join("update");
     let _ = fs::remove_dir_all(&dir);
@@ -376,7 +381,7 @@ fn private_cache_dir() -> Result<PathBuf, String> {
         .recursive(true)
         .mode(0o700)
         .create(&dir)
-        .map_err(|e| format!("{} cannot be created: {e}", dir.display()))?;
+        .map_err(|e| fill(tr("{path} cannot be created: {error}"), &[("path", &dir.display().to_string()), ("error", &e.to_string())]))?;
     Ok(dir)
 }
 
