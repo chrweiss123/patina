@@ -90,6 +90,8 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+0                  | Reset zoom                                     | `zoom_reset`    |
 | Ctrl+Shift+R            | Rename pane                                    | `rename_pane`   |
 | Ctrl+Comma              | Open settings                                  | `open_settings` |
+| Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
+| Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Zoom changes the font size and is
@@ -112,6 +114,30 @@ cancels.
   shown as a small label at the top of the pane and replaces the tab title
   that the shell would set.
 - `exit` in the shell closes the pane.
+
+## Groups and broadcast
+
+A host group opens one pane per host, each running its own program (such as
+`ssh`) directly, without a shell. The panes form an even grid; larger groups
+are spread over several tabs (12 panes per tab by default), titled like
+"DNS live (1/2)". Each pane is named after its host.
+
+Broadcast sends what you type in one pane to every pane of the tab, or to
+every pane of all tabs of a group. Switch it with Ctrl+Shift+B or the
+broadcast button in the title bar.
+
+- Participating panes have a copper frame and a "Broadcast" badge. Click the
+  badge (or use the context menu) to exclude a pane; it then shows
+  "Broadcast off" and only gets what you type into it directly.
+- Keys are encoded for the pane you type in and sent unchanged to the others.
+- A paste goes to all participating panes. If it contains a line break, Patina
+  asks first ("Paste 3 lines into 4 panes?"; Enter pastes, Esc cancels).
+- The input line (Ctrl+Shift+I) at the bottom of the tab sends its text plus
+  Enter to all participating panes. Opening it turns broadcast on; turning
+  broadcast off closes it.
+
+When a session is restored, group tabs keep their title and layout, but their
+panes come back as plain shells without host names, and broadcast is off.
 
 ## Settings
 
@@ -205,8 +231,9 @@ open_settings = "ctrl+comma"
 ## Session
 
 Patina remembers the tabs (order and active tab), the split layout including
-the divider ratios, and the working directory and name of each pane. Screen
-contents are never saved.
+the divider ratios, the working directory and name of each pane, and the
+title of group tabs (see [Groups and broadcast](#groups-and-broadcast)).
+Screen contents are never saved.
 
 The state is written to `$XDG_STATE_HOME/patina/session.json`, by default
 `~/.local/state/patina/session.json` (directory mode 700, file mode 600),

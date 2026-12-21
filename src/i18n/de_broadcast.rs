@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! German translations (host groups and broadcast). Key = English text exactly as passed to `tr()`.
+
+pub const ENTRIES: &[(&str, &str)] = &[
+    ("Toggle broadcast", "Broadcast ein/aus"),
+    ("Toggle broadcast input line", "Broadcast-Eingabezeile ein/aus"),
+    ("Broadcast", "Broadcast"),
+    ("Broadcast off", "Broadcast aus"),
+    ("Exclude from broadcast", "Vom Broadcast ausnehmen"),
+    ("Include in broadcast", "In Broadcast aufnehmen"),
+    ("Paste 1 line into {panes} panes?", "1 Zeile in {panes} Panes einfügen?"),
+    ("Paste {lines} lines into {panes} panes?", "{lines} Zeilen in {panes} Panes einfügen?"),
+    ("Send to {panes} panes", "An {panes} Panes senden"),
+    ("Cancel", "Abbrechen"),
+    ("Could not start {count} of {total} panes.", "{count} von {total} Panes konnten nicht gestartet werden."),
+];

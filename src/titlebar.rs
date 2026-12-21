@@ -58,7 +58,10 @@ const LOGO_SIZE: f32 = 24.0;
 /// buttons, the gaps between them and the fixed "+" button. The tab row
 /// `[strip, +, filler]` has two gaps, and the flex layout reserves both.
 const CHROME_WIDTH: f32 =
-    2.0 * 8.0 + LOGO_SIZE + 8.0 + 4.0 * BUTTON_SIZE + 3.0 * 4.0 + 8.0 + 2.0 * TAB_SPACING + BUTTON_SIZE;
+    2.0 * 8.0 + LOGO_SIZE + 8.0 + CONTROLS_WIDTH + 8.0 + 2.0 * TAB_SPACING + BUTTON_SIZE;
+/// Buttons on the right: broadcast, settings, minimize, maximize, close (4 px apart).
+const CONTROL_BUTTONS: f32 = 5.0;
+const CONTROLS_WIDTH: f32 = CONTROL_BUTTONS * BUTTON_SIZE + (CONTROL_BUTTONS - 1.0) * 4.0;
 
 /// Width of the invisible zones for resizing the window.
 const EDGE: f32 = 4.0;
@@ -86,6 +89,8 @@ pub enum Event {
     NewTab,
     /// The gear button: open the settings dialog.
     OpenSettings,
+    /// The broadcast button: switch broadcast for the active tab (or its group).
+    ToggleBroadcast,
     /// Press on free space of the bar: drag the window, maximize on double click.
     BarPress,
     Minimize,
@@ -114,6 +119,8 @@ pub struct Bar<'a> {
     pub dragging: Option<TabId>,
     pub window_width: f32,
     pub maximized: bool,
+    /// Broadcast is on for the active tab.
+    pub broadcast: bool,
 }
 
 /// Shortens a title to at most `max_chars` characters and appends "…" if needed.
@@ -245,6 +252,7 @@ impl<M> Program<M> for Logo {
 enum Glyph {
     Plus,
     Gear,
+    Broadcast,
     Minimize,
     Maximize,
     Restore,
@@ -286,6 +294,21 @@ impl<M> Program<M> for GlyphProgram {
                     line(&mut frame, (cx + cos * inner, cy + sin * inner), (cx + cos * outer, cy + sin * outer));
                 }
             }
+            Glyph::Broadcast => {
+                // A dot between two pairs of waves: "((·))".
+                frame.fill(&Path::circle(Point::new(cx, cy), w * 0.07), self.color);
+                for (radius, sweep) in [(w * 0.2, 0.8_f32), (w * 0.34, 0.7)] {
+                    for side in [0.0, std::f32::consts::PI] {
+                        let arc = canvas::path::Arc {
+                            center: Point::new(cx, cy),
+                            radius,
+                            start_angle: iced::Radians(side - sweep),
+                            end_angle: iced::Radians(side + sweep),
+                        };
+                        frame.stroke(&Path::new(|builder| builder.arc(arc)), stroke);
+                    }
+                }
+            }
             Glyph::Minimize => line(&mut frame, (cx - 4.0, cy + 2.0), (cx + 4.0, cy + 2.0)),
             Glyph::Maximize => square(&mut frame, cx - 4.0, cy - 4.0, 8.0),
             Glyph::Restore => {
@@ -316,6 +339,30 @@ fn glyph_button(glyph: Glyph, size: f32, color: Color, event: Event) -> Element<
             button::Style {
                 background: hovered.then_some(Background::Color(hover())),
                 border: Border { radius: (size / 2.0).into(), ..Border::default() },
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
+/// The broadcast switch: copper and framed while broadcast is on.
+fn broadcast_button(on: bool) -> Element<'static, Event> {
+    let color = if on { colors::to_iced(colors::palette().copper) } else { muted() };
+    let icon = Canvas::new(GlyphProgram { glyph: Glyph::Broadcast, color }).width(BUTTON_SIZE).height(BUTTON_SIZE);
+    button(icon)
+        .padding(0)
+        .width(BUTTON_SIZE)
+        .height(BUTTON_SIZE)
+        .on_press(Event::ToggleBroadcast)
+        .style(move |_theme, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: hovered.then_some(Background::Color(hover())),
+                border: Border {
+                    color: if on { colors::to_iced(colors::palette().copper) } else { Color::TRANSPARENT },
+                    width: if on { 1.0 } else { 0.0 },
+                    radius: (BUTTON_SIZE / 2.0).into(),
+                },
                 ..button::Style::default()
             }
         })
@@ -395,6 +442,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .align_y(iced::Alignment::Center);
     let maximize = if bar.maximized { Glyph::Restore } else { Glyph::Maximize };
     let controls = row![
+        broadcast_button(bar.broadcast),
         glyph_button(Glyph::Gear, BUTTON_SIZE, text_color(), Event::OpenSettings),
         glyph_button(Glyph::Minimize, BUTTON_SIZE, text_color(), Event::Minimize),
         glyph_button(maximize, BUTTON_SIZE, text_color(), Event::ToggleMaximize),
@@ -545,7 +593,7 @@ mod tests {
     #[test]
     fn chrome_width_matches_the_bar_layout() {
         // Outer row: padding, logo, tab row, controls and the two gaps between them.
-        let outer = 2.0 * 8.0 + LOGO_SIZE + (4.0 * BUTTON_SIZE + 3.0 * 4.0) + 2.0 * 8.0;
+        let outer = 2.0 * 8.0 + LOGO_SIZE + (5.0 * BUTTON_SIZE + 4.0 * 4.0) + 2.0 * 8.0;
         // Tab row `[strip, +, filler]`: the "+" button and two gaps.
         let tab_row = BUTTON_SIZE + 2.0 * TAB_SPACING;
         assert_eq!(CHROME_WIDTH, outer + tab_row);

@@ -4,7 +4,9 @@
 //!
 //! What is stored: the tabs (order and which one is active), each tab's split
 //! tree (axis and ratio of every split) and, per pane, its working directory and
-//! its user-chosen name. Nothing else - in particular no screen contents.
+//! its user-chosen name, plus the fixed title of host group tabs. Nothing else -
+//! in particular no screen contents. Group panes (e.g. `ssh`) come back as plain
+//! shells without their host name; the group itself and broadcast are not kept.
 //!
 //! Semantics:
 //! - The file always describes the most recent state that had at least one pane.
@@ -53,6 +55,9 @@ pub struct Snapshot {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TabSnap {
+    /// Fixed tab title (tabs of a host group); `None`: the focused pane's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// Focused pane, counted in leaves of `layout` (depth first, `a` before `b`).
     #[serde(default)]
     pub focus: usize,
@@ -204,7 +209,8 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
             continue;
         };
         let focus = if tab.focus < panes { tab.focus } else { 0 };
-        tabs.push(TabSnap { focus, layout });
+        let title = tab.title.as_deref().and_then(crate::panename::sanitize_name);
+        tabs.push(TabSnap { title, focus, layout });
     }
     if tabs.is_empty() {
         return None;
@@ -337,8 +343,9 @@ mod tests {
             version: VERSION,
             active: 1,
             tabs: vec![
-                TabSnap { focus: 0, layout: pane("/usr", None) },
+                TabSnap { title: None, focus: 0, layout: pane("/usr", None) },
                 TabSnap {
+                    title: None,
                     focus: 2,
                     layout: split(
                         SplitAxis::Vertical,
@@ -410,7 +417,7 @@ mod tests {
         let dir = temp_dir("limits");
         let file = dir.join("session.json");
         // Many tabs: the first MAX_TABS are kept, in order.
-        let tabs: Vec<TabSnap> = (0..MAX_TABS + 44).map(|i| TabSnap { focus: 0, layout: pane(&format!("/t{i}"), None) }).collect();
+        let tabs: Vec<TabSnap> = (0..MAX_TABS + 44).map(|i| TabSnap { title: None, focus: 0, layout: pane(&format!("/t{i}"), None) }).collect();
         save(&file, &Snapshot { version: VERSION, active: 3, tabs }).unwrap();
         let loaded = load(&file).unwrap();
         assert_eq!(loaded.tabs.len(), MAX_TABS);
@@ -429,7 +436,7 @@ mod tests {
         let snapshot = Snapshot {
             version: VERSION,
             active: 1,
-            tabs: vec![TabSnap { focus: MAX_DEPTH, layout: chain }, TabSnap { focus: 200, layout: wide }],
+            tabs: vec![TabSnap { title: None, focus: MAX_DEPTH, layout: chain }, TabSnap { title: None, focus: 200, layout: wide }],
         };
         save(&file, &snapshot).unwrap();
         assert_eq!(load(&file), Some(snapshot));
@@ -470,7 +477,7 @@ mod tests {
             split(SplitAxis::Vertical, 5.0, pane("relative/path", Some("  \u{1b}[31mred\n  ")), pane("/ok\nbad", Some("   "))),
             pane(&"/".repeat(MAX_PATH_BYTES + 1), Some(&"x".repeat(500))),
         );
-        let snapshot = Snapshot { version: VERSION, active: 9, tabs: vec![TabSnap { focus: 7, layout }] };
+        let snapshot = Snapshot { version: VERSION, active: 9, tabs: vec![TabSnap { title: None, focus: 7, layout }] };
         let clean = sanitize(snapshot).unwrap();
         assert_eq!(clean.active, 0);
         assert_eq!(clean.tabs[0].focus, 0);
@@ -486,7 +493,7 @@ mod tests {
         let low = sanitize(Snapshot {
             version: VERSION,
             active: 0,
-            tabs: vec![TabSnap { focus: 0, layout: split(SplitAxis::Vertical, -3.0, pane("/", None), pane("/", None)) }],
+            tabs: vec![TabSnap { title: None, focus: 0, layout: split(SplitAxis::Vertical, -3.0, pane("/", None), pane("/", None)) }],
         })
         .unwrap();
         assert!(matches!(low.tabs[0].layout, Layout::Split { ratio, .. } if ratio == MIN_RATIO));
@@ -501,7 +508,7 @@ mod tests {
         snapshot.version = 0;
         assert_eq!(sanitize(snapshot), None);
         // Too many tabs: cut off.
-        let tabs = (0..MAX_TABS + 10).map(|_| TabSnap { focus: 0, layout: pane("/", None) }).collect();
+        let tabs = (0..MAX_TABS + 10).map(|_| TabSnap { title: None, focus: 0, layout: pane("/", None) }).collect();
         let many = sanitize(Snapshot { version: VERSION, active: 5, tabs }).unwrap();
         assert_eq!(many.tabs.len(), MAX_TABS);
         // Too many panes or too deep: the tab is dropped, the active index follows.
@@ -517,10 +524,10 @@ mod tests {
             version: VERSION,
             active: 3,
             tabs: vec![
-                TabSnap { focus: 0, layout: chain },
-                TabSnap { focus: 0, layout: wide },
-                TabSnap { focus: 0, layout: pane("/a", None) },
-                TabSnap { focus: 0, layout: pane("/b", None) },
+                TabSnap { title: None, focus: 0, layout: chain },
+                TabSnap { title: None, focus: 0, layout: wide },
+                TabSnap { title: None, focus: 0, layout: pane("/a", None) },
+                TabSnap { title: None, focus: 0, layout: pane("/b", None) },
             ],
         })
         .unwrap();
