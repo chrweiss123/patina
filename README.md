@@ -103,7 +103,8 @@ ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
 their normal terminal encoding.
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
-toggles case sensitivity, Esc closes it. Zoom changes the font size and is
+toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the
+shell (cursor forward), like every Ctrl+letter. Zoom changes the font size and is
 saved. In the rename field, Enter applies the name (empty clears it) and Esc
 cancels.
 
@@ -113,9 +114,10 @@ cancels.
   into the primary selection; middle click pastes it.
 - A click focuses a pane. Dividers between panes can be dragged. The mouse
   wheel scrolls the history.
-- Right click opens the context menu (copy, paste, select all, split, rename
-  pane, close pane, open host list, settings). In programs that use mouse
-  mode, use Shift+right click.
+- Right click opens the context menu (copy, paste, select all, search, split,
+  rename pane, close pane, open host list, settings; while broadcasting also
+  exclude / include the pane). In programs that use mouse mode, use
+  Shift+right click.
 - Ctrl+click on an `http`/`https` address opens it in the browser.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
   over the tab bar to scroll when there are many tabs.
@@ -393,9 +395,19 @@ overridden under Settings, General, Language.
 - Links open only if they are `http` or `https`, and without a shell.
 - Network only for the update check (HTTPS, GitHub only), signed packages, no
   telemetry. The terminal never sends screen contents anywhere.
-- The configuration and session files have mode 600 in directories with mode
-  700 and are written atomically. They are read defensively (size limits, no
-  code is ever executed from them).
+- The configuration, session, host list and history files have mode 600 in
+  directories with mode 700 and are written atomically. They are read
+  defensively (size limits, no code is ever executed from them).
+- Hosts: `ssh` and `tsh` run as separate programs, started directly (never
+  through a shell) with `--` before the host. Host and user names are checked
+  strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No
+  passwords, keys or tokens are stored. Teleport is only asked when `tsh` is
+  installed and logged in, with a time limit.
+
+## Troubleshooting
+
+`PATINA_DEBUG_KEYS=1 patina` prints every keyboard event and the shortcut it
+maps to on stderr. Only use it for diagnosis: typed text appears in the output.
 
 ## License
 
