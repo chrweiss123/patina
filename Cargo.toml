@@ -2,14 +2,14 @@
 name = "patina"
 version = "0.3.0"
 edition = "2021"
-description = "Patina – schlankes Terminal mit Split-Panes"
+description = "Patina – a lean terminal with split panes"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/chrweiss123/patina"
 readme = "README.md"
 publish = false
 
 [dependencies]
-# Standard-Features aus: keine D-Bus-Themenerkennung, nur das Nötige
+# Default features off: no D-Bus theme detection, only what is needed
 iced = { version = "0.14", default-features = false, features = [
     "wgpu",
     "tiny-skia",
@@ -19,7 +19,6 @@ iced = { version = "0.14", default-features = false, features = [
     "thread-pool",
     "advanced",
 ] }
-# serde wird nicht gebraucht (keine Konfigurationsdatei)
 alacritty_terminal = { version = "0.26", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -29,10 +28,10 @@ serde = { version = "1.0.230", features = ["derive"] }
 png = "0.18.1"
 
 [profile.dev]
-# Weniger Debug-Info spart Bauzeit und Speicher
+# Less debug info saves build time and memory
 debug = 1
 
 [profile.release]
-# Kleineres Binary; wird nur in der CI gebaut
+# Smaller binary; only built in CI
 strip = true
 lto = "thin"

@@ -1,20 +1,20 @@
 # Maintainer: chrweiss123 <119042134+chrweiss123@users.noreply.github.com>
-# Vorgebautes Binary aus dem GitHub-Release; die Prüfsumme setzt packaging/arch/update.sh.
+# Prebuilt binary from the GitHub release; packaging/arch/update.sh sets the checksum.
 pkgname=patina-bin
 pkgver=0.2.0
 pkgrel=1
-pkgdesc="Schlankes Terminal mit Split-Panes (Wayland nativ, X11 als Rückfall)"
+pkgdesc="Lean terminal with split panes (native Wayland, X11 fallback)"
 arch=('x86_64')
 url="https://github.com/chrweiss123/patina"
 license=('GPL-3.0-or-later')
 depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon')
 optdepends=(
-    'vulkan-icd-loader: Darstellung über die Grafikkarte'
-    'libx11: X11-Rückfall'
-    'libxcursor: X11-Rückfall'
-    'libxi: X11-Rückfall'
-    'libxrandr: X11-Rückfall'
-    'libxkbcommon-x11: X11-Rückfall'
+    'vulkan-icd-loader: GPU-accelerated rendering'
+    'libx11: X11 fallback'
+    'libxcursor: X11 fallback'
+    'libxi: X11 fallback'
+    'libxrandr: X11 fallback'
+    'libxkbcommon-x11: X11 fallback'
 )
 provides=('patina')
 conflicts=('patina')

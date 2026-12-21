@@ -1,17 +1,17 @@
-# Drittanbieter-Software
+# Third-party software
 
-Patina steht unter GPL-3.0-or-later (siehe `LICENSE`). Es verwendet die folgenden
-Rust-Crates unter freien, mit der GPL-3.0 verträglichen Lizenzen. Bei Crates mit
-mehreren Lizenzen („OR“) gilt die jeweils frei wählbare Alternative; für
-`Apache-2.0 OR GPL-2.0-only` wird Apache-2.0 gewählt.
+Patina is licensed under GPL-3.0-or-later (see `LICENSE`). It uses the following
+Rust crates under free licenses compatible with GPL-3.0. For crates with
+several licenses ("OR"), the freely selectable alternative applies; for
+`Apache-2.0 OR GPL-2.0-only`, Apache-2.0 is chosen.
 
-Mitgeliefert wird außerdem die Schrift DejaVu Sans Mono (Bitstream-Vera-Lizenz,
-siehe `assets/fonts/LIZENZ-DejaVu.txt`).
+The DejaVu Sans Mono font (Bitstream Vera license, see
+`assets/fonts/LICENSE-DejaVu.txt`) is also bundled.
 
-Das Logo (`assets/logo`) enthält den Schriftzug „Patina“ in Space Grotesk SemiBold
-(SIL Open Font License 1.1) als Pfade; die Schrift selbst wird nicht mitgeliefert.
+The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBold
+(SIL Open Font License 1.1) as outlines; the font itself is not bundled.
 
-| Crate | Version | Lizenz |
+| Crate | Version | License |
 |-------|---------|--------|
 | ab_glyph | 0.2.33 | Apache-2.0 |
 | ab_glyph_rasterizer | 0.1.10 | Apache-2.0 |

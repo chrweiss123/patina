@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Erzeugt THIRDPARTY.md: alle Abhängigkeiten im Linux-Baum mit Version und Lizenz.
+"""Generates THIRDPARTY.md: all dependencies in the Linux tree with version and license.
 
-Aufruf im Projektordner: python3 packaging/third-party.py > THIRDPARTY.md
+Run in the project directory: python3 packaging/third-party.py > THIRDPARTY.md
 """
 import json
 import subprocess
@@ -24,21 +24,21 @@ for line in tree.splitlines():
         used.add((parts[0], parts[1].lstrip("v")))
 
 rows = sorted(
-    (p["name"], p["version"], p.get("license") or "siehe Quelltext", p.get("repository") or "")
+    (p["name"], p["version"], p.get("license") or "see source", p.get("repository") or "")
     for p in meta["packages"]
     if (p["name"], p["version"]) in used and p["name"] != "patina"
 )
 
-print("# Drittanbieter-Software\n")
-print("Patina steht unter GPL-3.0-or-later (siehe `LICENSE`). Es verwendet die folgenden")
-print("Rust-Crates unter freien, mit der GPL-3.0 verträglichen Lizenzen. Bei Crates mit")
-print("mehreren Lizenzen („OR“) gilt die jeweils frei wählbare Alternative; für")
-print("`Apache-2.0 OR GPL-2.0-only` wird Apache-2.0 gewählt.\n")
-print("Mitgeliefert wird außerdem die Schrift DejaVu Sans Mono (Bitstream-Vera-Lizenz,")
-print("siehe `assets/fonts/LIZENZ-DejaVu.txt`).\n")
-print("Das Logo (`assets/logo`) enthält den Schriftzug „Patina“ in Space Grotesk SemiBold")
-print("(SIL Open Font License 1.1) als Pfade; die Schrift selbst wird nicht mitgeliefert.\n")
-print("| Crate | Version | Lizenz |")
+print("# Third-party software\n")
+print("Patina is licensed under GPL-3.0-or-later (see `LICENSE`). It uses the following")
+print("Rust crates under free licenses compatible with GPL-3.0. For crates with")
+print("several licenses (\"OR\"), the freely selectable alternative applies; for")
+print("`Apache-2.0 OR GPL-2.0-only`, Apache-2.0 is chosen.\n")
+print("The DejaVu Sans Mono font (Bitstream Vera license, see")
+print("`assets/fonts/LICENSE-DejaVu.txt`) is also bundled.\n")
+print("The logo (`assets/logo`) contains the \"Patina\" wordmark in Space Grotesk SemiBold")
+print("(SIL Open Font License 1.1) as outlines; the font itself is not bundled.\n")
+print("| Crate | Version | License |")
 print("|-------|---------|--------|")
 for name, version, lic, _repo in rows:
     print(f"| {name} | {version} | {lic} |")

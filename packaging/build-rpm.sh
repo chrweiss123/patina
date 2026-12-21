@@ -1,12 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Baut patina-<Version>-1.x86_64.rpm aus einem fertigen Binary.
+# Builds patina-<version>-1.x86_64.rpm from a finished binary.
 #
-# Aufruf: packaging/build-rpm.sh <Version> <Binary> <Ausgabeordner>
+# Usage: packaging/build-rpm.sh <version> <binary> <output-dir>
 set -eu
 umask 022
 
-version=${1:?Aufruf: build-rpm.sh <Version> <Binary> <Ausgabeordner>}
+version=${1:?Usage: build-rpm.sh <version> <binary> <output-dir>}
 bin=${2:?}
 out=${3:?}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,7 +15,7 @@ trap 'rm -rf "$work"' EXIT
 
 "$root/packaging/stage.sh" "$bin" "$work/stage"
 mkdir -p "$work/top" "$out"
-# Eigene (leere) RPM-Datenbank, damit der Systembestand unberührt bleibt.
+# Separate (empty) RPM database so the system package set stays untouched.
 if ! LC_ALL=C rpmbuild -bb "$root/packaging/rpm/patina.spec" \
     --define "_topdir $work/top" \
     --define "_dbpath $work/rpmdb" \
