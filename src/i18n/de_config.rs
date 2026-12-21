@@ -44,6 +44,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Konfigurationsdatei stammt von einem neueren Patina (Schema {version}); unbekannte Einstellungen werden ignoriert.",
     ),
     (
+        "Setting '{name}' has more than {count} entries; only the first {count} are used.",
+        "Die Einstellung „{name}“ hat mehr als {count} Einträge; nur die ersten {count} werden verwendet.",
+    ),
+    (
         "Too many shortcuts in the config file; the rest is ignored.",
         "Zu viele Tastenkürzel in der Konfigurationsdatei; der Rest wird ignoriert.",
     ),

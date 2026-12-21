@@ -3,8 +3,10 @@
 //! `config.toml` file.
 //!
 //! The file uses a subset of TOML: `version = 1`, the tables `[general]`,
-//! `[appearance]`, `[terminal]` and `[keys]`, values that are strings, booleans,
-//! integers or floats, and `#` comments. No external TOML crate is used.
+//! `[appearance]`, `[terminal]`, `[keys]`, `[hosts]` and `[broadcast]`, values
+//! that are strings, booleans, integers, floats or arrays of strings (which may
+//! span several lines, with comments and a trailing comma), and `#` comments.
+//! No external TOML crate is used.
 //!
 //! Reading never fails and never panics: a missing file means defaults, and
 //! every missing or unusable value falls back to a default and produces one
@@ -34,6 +36,12 @@ pub const MAX_FONT_SIZE: f32 = 32.0;
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 pub const MAX_SCROLLBACK_LINES: u32 = 100_000;
 pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;
+pub const MIN_HOSTS_PER_TAB: u32 = 1;
+pub const MAX_HOSTS_PER_TAB: u32 = 64;
+pub const DEFAULT_HOSTS_PER_TAB: u32 = 12;
+pub const DEFAULT_LIVE_PATTERN: &str = "-live-";
+/// Most entries kept from `broadcast.confirm_commands`.
+pub const MAX_CONFIRM_COMMANDS: usize = 100;
 /// Larger files are not read at all.
 const MAX_FILE_BYTES: u64 = 1 << 20;
 /// Limits that keep a hostile or broken file from blowing up memory or the notice bar.
@@ -54,6 +62,8 @@ pub struct Settings {
     pub terminal: Terminal,
     /// Action ID → chord such as `ctrl+shift+t`. Only user overrides are stored.
     pub keys: BTreeMap<String, String>,
+    pub hosts: Hosts,
+    pub broadcast: Broadcast,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +90,45 @@ pub struct Terminal {
     pub scrollback_lines: u32,
     /// Also copy to the clipboard when selecting (the primary selection is always set).
     pub copy_on_select: bool,
+}
+
+/// Host sources for the quick picker and how opened groups are laid out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hosts {
+    /// Host entries from `~/.ssh/config`.
+    pub ssh_config: bool,
+    /// The user's own host lists (`hosts.toml`).
+    pub lists: bool,
+    /// Hosts opened before.
+    pub history: bool,
+    /// `tsh ls`, when `tsh` is installed and logged in.
+    pub teleport: bool,
+    /// Hosts per tab when a group is opened; clamped to `MIN_HOSTS_PER_TAB..=MAX_HOSTS_PER_TAB`.
+    pub per_tab: u32,
+    pub layout: GroupLayout,
+}
+
+/// Typing into several panes at once, and the guard for live hosts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Broadcast {
+    /// Broadcast starts switched on for a freshly opened group.
+    pub groups_default: bool,
+    /// Comma-separated host patterns that mark a live host (see `guard::is_live`).
+    /// Empty: no host is live.
+    pub live_pattern: String,
+    /// Command prefixes that need a confirmation on live hosts (see `guard::dangerous`).
+    /// Empty: no confirmation.
+    pub confirm_commands: Vec<String>,
+}
+
+/// How the panes of an opened group are arranged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GroupLayout {
+    /// An even grid; more than `per_tab` hosts are spread over several tabs.
+    #[default]
+    Distributed,
+    /// All hosts in one tab.
+    SingleTab,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,11 +178,75 @@ impl Default for Terminal {
     }
 }
 
+impl Default for Hosts {
+    fn default() -> Self {
+        Self {
+            ssh_config: true,
+            lists: true,
+            history: true,
+            teleport: true,
+            per_tab: DEFAULT_HOSTS_PER_TAB,
+            layout: GroupLayout::Distributed,
+        }
+    }
+}
+
+impl Default for Broadcast {
+    fn default() -> Self {
+        Self {
+            groups_default: true,
+            live_pattern: DEFAULT_LIVE_PATTERN.to_owned(),
+            confirm_commands: default_confirm_commands(),
+        }
+    }
+}
+
+/// The built-in list of commands that need a confirmation on live hosts (also
+/// what "reset" restores). Rules are command prefixes compared word by word;
+/// see `guard::dangerous`. Option order and bundling do not matter there, so
+/// "rm -rf" also covers "rm -fr" and "rm -r -f".
+pub fn default_confirm_commands() -> Vec<String> {
+    [
+        "rm -rf",
+        "reboot",
+        "shutdown",
+        "poweroff",
+        "halt",
+        "init 0",
+        "init 6",
+        "systemctl stop",
+        "systemctl restart",
+        "systemctl disable",
+        "systemctl reboot",
+        "systemctl poweroff",
+        "systemctl halt",
+        "dnf remove",
+        "dnf erase",
+        "yum remove",
+        "yum erase",
+        "apt remove",
+        "apt purge",
+        "apt-get remove",
+        "apt-get purge",
+        "zypper remove",
+        "mkfs",
+        "wipefs",
+        "dd",
+        "kill -9 1",
+        "kill -9 -1",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
+}
+
 impl Settings {
     /// Brings numeric values into their valid range (for values that come from the UI).
     pub fn clamped(mut self) -> Self {
         self.appearance.font_size = clamp_font_size(self.appearance.font_size);
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES);
+        self.hosts.per_tab = self.hosts.per_tab.clamp(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB);
+        self.broadcast.confirm_commands.truncate(MAX_CONFIRM_COMMANDS);
         self
     }
 }
@@ -168,6 +281,7 @@ macro_rules! id_enum {
 id_enum!(LanguageSetting { Auto => "auto", English => "en", German => "de" });
 id_enum!(SchemeSetting { PatinaDark => "patina-dark", PatinaLight => "patina-light", System => "system" });
 id_enum!(CursorShapeSetting { Block => "block", Beam => "beam", Underline => "underline" });
+id_enum!(GroupLayout { Distributed => "distributed", SingleTab => "single_tab" });
 
 // ---------------------------------------------------------------------------
 // Result of reading
@@ -281,16 +395,20 @@ enum Value {
     Bool(bool),
     Int(i64),
     Float(f32),
+    /// An array of strings (the only kind of array the subset knows).
+    Array(Vec<String>),
 }
 
-enum Line {
+enum Line<'a> {
     Blank,
     Table(String),
     Pair(String, Value),
+    /// `key = [`: the text after the bracket; the array may go on in the next lines.
+    ArrayStart(String, &'a str),
 }
 
 /// Parses one line; `None` if it is not valid in the supported subset.
-fn parse_line(line: &str) -> Option<Line> {
+fn parse_line(line: &str) -> Option<Line<'_>> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
         return Some(Line::Blank);
@@ -313,6 +431,9 @@ fn parse_line(line: &str) -> Option<Line> {
         return None;
     }
     let rest = rest.trim_start().strip_prefix('=')?.trim_start();
+    if let Some(items) = rest.strip_prefix('[') {
+        return Some(Line::ArrayStart(key, items));
+    }
     let (value, rest) = if rest.starts_with(['"', '\'']) {
         let (text, rest) = parse_string(rest)?;
         (Value::Str(text), rest)
@@ -321,6 +442,52 @@ fn parse_line(line: &str) -> Option<Line> {
         (parse_scalar(&rest[..end])?, &rest[end..])
     };
     only_comment(rest).then_some(Line::Pair(key, value))
+}
+
+/// Reads an array of strings that starts after the `[` in `first` and may go on
+/// in the `following` lines. Whitespace, line breaks, `#` comments and a
+/// trailing comma are allowed between the items.
+///
+/// `Ok((items, used))`: `used` of the following lines belong to the array.
+/// `Err(skip)`: not a valid array; the first `skip` following lines were part of
+/// it and are skipped, the line after them is read normally again (so that a
+/// missing `]` costs only the array, not the table header after it).
+fn scan_array(first: &str, following: &[&str]) -> Result<(Vec<String>, usize), usize> {
+    let mut items = Vec::new();
+    // True right after `[` or a comma: an item or `]` may follow, but no comma.
+    let mut want_item = true;
+    for (offset, line) in std::iter::once(first).chain(following.iter().copied()).enumerate() {
+        // On the opening line, a failure resumes at the next line.
+        let failed = offset.saturating_sub(1);
+        let mut rest = line;
+        loop {
+            rest = rest.trim_start();
+            if rest.is_empty() || rest.starts_with('#') {
+                break;
+            }
+            if let Some(after) = rest.strip_prefix(']') {
+                return if only_comment(after) { Ok((items, offset)) } else { Err(offset) };
+            }
+            if let Some(after) = rest.strip_prefix(',') {
+                if want_item {
+                    return Err(failed);
+                }
+                want_item = true;
+                rest = after;
+                continue;
+            }
+            if !want_item || !rest.starts_with(['"', '\'']) {
+                return Err(failed);
+            }
+            let Some((item, after)) = parse_string(rest) else {
+                return Err(failed);
+            };
+            items.push(item);
+            want_item = false;
+            rest = after;
+        }
+    }
+    Err(following.len())
 }
 
 fn only_comment(rest: &str) -> bool {
@@ -417,17 +584,37 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
     let mut section = String::new();
     // Unknown sections are reported once; their content is skipped.
     let mut skipping = false;
-    for (index, line) in text.strip_prefix('\u{feff}').unwrap_or(text).lines().enumerate() {
-        match parse_line(line) {
+    let lines: Vec<&str> = text.strip_prefix('\u{feff}').unwrap_or(text).lines().collect();
+    let mut index = 0;
+    while index < lines.len() {
+        let number = index + 1;
+        let line = parse_line(lines[index]);
+        index += 1;
+        let line = match line {
+            Some(Line::ArrayStart(key, first)) => match scan_array(first, &lines[index..]) {
+                Ok((items, used)) => {
+                    index += used;
+                    Some(Line::Pair(key, Value::Array(items)))
+                }
+                Err(skip) => {
+                    index += skip;
+                    None
+                }
+            },
+            other => other,
+        };
+        match line {
             None => {
                 reader.syntax_errors += 1;
                 reader.dropped += 1;
-                let number = (index + 1).to_string();
+                let number = number.to_string();
                 reader.notice(tr("Config file, line {line}: not understood and ignored.").replace("{line}", &number));
             }
-            Some(Line::Blank) => {}
+            // `ArrayStart` has been turned into a pair (or an error) above.
+            Some(Line::Blank | Line::ArrayStart(..)) => {}
             Some(Line::Table(name)) => {
-                skipping = !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys");
+                skipping =
+                    !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys" | "hosts" | "broadcast");
                 if skipping {
                     reader.dropped += 1;
                     reader.notice(tr("Unknown section [{name}] ignored.").replace("{name}", &name));
@@ -582,6 +769,77 @@ impl Reader<'_> {
                 self.out.terminal.copy_on_select = self.boolean(&name, &value, base.terminal.copy_on_select);
                 true
             }
+            ("hosts", "ssh_config") => {
+                self.out.hosts.ssh_config = self.boolean(&name, &value, base.hosts.ssh_config);
+                true
+            }
+            ("hosts", "lists") => {
+                self.out.hosts.lists = self.boolean(&name, &value, base.hosts.lists);
+                true
+            }
+            ("hosts", "history") => {
+                self.out.hosts.history = self.boolean(&name, &value, base.hosts.history);
+                true
+            }
+            ("hosts", "teleport") => {
+                self.out.hosts.teleport = self.boolean(&name, &value, base.hosts.teleport);
+                true
+            }
+            ("hosts", "per_tab") => {
+                self.out.hosts.per_tab = match value {
+                    Value::Int(count) => {
+                        let clamped = count.clamp(i64::from(MIN_HOSTS_PER_TAB), i64::from(MAX_HOSTS_PER_TAB));
+                        if clamped != count {
+                            self.limited(&name, &clamped.to_string());
+                        }
+                        clamped as u32
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.hosts.per_tab
+                    }
+                };
+                true
+            }
+            ("hosts", "layout") => {
+                self.out.hosts.layout = self.choice(&name, &value, GroupLayout::from_id, base.hosts.layout);
+                true
+            }
+            ("broadcast", "groups_default") => {
+                self.out.broadcast.groups_default = self.boolean(&name, &value, base.broadcast.groups_default);
+                true
+            }
+            ("broadcast", "live_pattern") => {
+                self.out.broadcast.live_pattern = match &value {
+                    Value::Str(pattern) if usable_text(pattern) => pattern.trim().to_owned(),
+                    _ => {
+                        self.invalid(&name);
+                        base.broadcast.live_pattern.clone()
+                    }
+                };
+                true
+            }
+            ("broadcast", "confirm_commands") => {
+                self.out.broadcast.confirm_commands = match value {
+                    Value::Array(items) if items.iter().all(|item| usable_text(item)) => {
+                        let mut commands: Vec<String> =
+                            items.iter().map(|item| item.trim()).filter(|item| !item.is_empty()).map(String::from).collect();
+                        if commands.len() > MAX_CONFIRM_COMMANDS {
+                            commands.truncate(MAX_CONFIRM_COMMANDS);
+                            self.notice(fill(
+                                tr("Setting '{name}' has more than {count} entries; only the first {count} are used."),
+                                &[("name", &name), ("count", &MAX_CONFIRM_COMMANDS.to_string())],
+                            ));
+                        }
+                        commands
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.broadcast.confirm_commands.clone()
+                    }
+                };
+                true
+            }
             _ => false,
         };
         if known {
@@ -666,7 +924,23 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("cursor_shape = {}\n", quote(settings.terminal.cursor_shape.id())));
     out.push_str(&format!("cursor_blink = {}\n", settings.terminal.cursor_blink));
     out.push_str(&format!("scrollback_lines = {}\n", settings.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES)));
-    out.push_str(&format!("copy_on_select = {}\n", settings.terminal.copy_on_select));
+    out.push_str(&format!("copy_on_select = {}\n\n", settings.terminal.copy_on_select));
+
+    let hosts = &settings.hosts;
+    out.push_str("[hosts]\n");
+    out.push_str(&format!("ssh_config = {}\n", hosts.ssh_config));
+    out.push_str(&format!("lists = {}\n", hosts.lists));
+    out.push_str(&format!("history = {}\n", hosts.history));
+    out.push_str(&format!("teleport = {}\n", hosts.teleport));
+    out.push_str(&format!("per_tab = {}\n", hosts.per_tab.clamp(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB)));
+    out.push_str(&format!("layout = {}\n\n", quote(hosts.layout.id())));
+
+    let broadcast = &settings.broadcast;
+    out.push_str("[broadcast]\n");
+    out.push_str(&format!("groups_default = {}\n", broadcast.groups_default));
+    out.push_str(&format!("live_pattern = {}\n", quote(&broadcast.live_pattern)));
+    let commands = &broadcast.confirm_commands[..broadcast.confirm_commands.len().min(MAX_CONFIRM_COMMANDS)];
+    out.push_str(&format!("confirm_commands = {}\n", array(commands)));
 
     if !settings.keys.is_empty() {
         out.push_str("\n[keys]\n");
@@ -675,6 +949,24 @@ pub fn serialize(settings: &Settings) -> String {
             out.push_str(&format!("{action} = {}\n", quote(chord)));
         }
     }
+    out
+}
+
+/// A short text without control characters (font names, patterns, commands).
+fn usable_text(text: &str) -> bool {
+    text.chars().count() <= MAX_TEXT_LEN && !text.chars().any(char::is_control)
+}
+
+/// An array of strings, one item per line (`[]` when empty).
+fn array(items: &[String]) -> String {
+    if items.is_empty() {
+        return "[]".to_owned();
+    }
+    let mut out = String::from("[\n");
+    for item in items {
+        out.push_str(&format!("    {},\n", quote(item)));
+    }
+    out.push(']');
     out
 }
 
@@ -941,6 +1233,19 @@ mod tests {
         settings.terminal.copy_on_select = true;
         settings.keys.insert("new-tab".to_owned(), "ctrl+alt+t".to_owned());
         settings.keys.insert("weird id \"stuff\"".to_owned(), "ctrl+shift+\\".to_owned());
+        settings.hosts = Hosts {
+            ssh_config: false,
+            lists: false,
+            history: false,
+            teleport: false,
+            per_tab: 7,
+            layout: GroupLayout::SingleTab,
+        };
+        settings.broadcast = Broadcast {
+            groups_default: false,
+            live_pattern: "prod-*, *.live.example.com".to_owned(),
+            confirm_commands: vec!["rm -rf".to_owned(), "say \"hi\" # not a comment".to_owned(), "a, b ] c".to_owned()],
+        };
         settings
     }
 
@@ -953,6 +1258,175 @@ mod tests {
         assert_eq!(settings.terminal.cursor_shape, CursorShapeSetting::Block);
         assert!(!settings.terminal.cursor_blink && !settings.terminal.copy_on_select);
         assert!(settings.keys.is_empty());
+        let hosts = &settings.hosts;
+        assert!(hosts.ssh_config && hosts.lists && hosts.history && hosts.teleport);
+        assert_eq!(hosts.per_tab, 12);
+        assert_eq!(hosts.layout, GroupLayout::Distributed);
+        assert!(settings.broadcast.groups_default);
+        assert_eq!(settings.broadcast.live_pattern, "-live-");
+        assert_eq!(settings.broadcast.confirm_commands, default_confirm_commands());
+        let commands = default_confirm_commands();
+        for required in [
+            "rm -rf", "reboot", "shutdown", "poweroff", "systemctl stop", "systemctl restart", "systemctl disable",
+            "dnf remove", "yum remove", "apt remove", "apt-get remove", "apt purge", "mkfs", "dd",
+        ] {
+            assert!(commands.iter().any(|command| command == required), "{required}");
+        }
+        // Every built-in entry survives the reader's checks unchanged.
+        assert!(commands.iter().all(|command| usable_text(command) && command.trim() == command));
+        assert!(commands.len() <= MAX_CONFIRM_COMMANDS);
+    }
+
+    #[test]
+    fn file_without_the_new_sections_loads_cleanly() {
+        // A file as Patina 0.4 wrote it.
+        let old = "# Patina settings.\n\nversion = 1\n\n[general]\nlanguage = \"de\"\ncheck_updates = true\n\
+                   restore_session = true\n\n[appearance]\nscheme = \"patina-dark\"\nfont_size = 14.0\n\n\
+                   [terminal]\ncursor_shape = \"block\"\ncursor_blink = false\nscrollback_lines = 10000\n\
+                   copy_on_select = false\n\n[keys]\nnew_tab = \"ctrl+shift+t\"\n";
+        let parsed = parse_onto(old, &Settings::default());
+        assert!(parsed.report.notices.is_empty(), "{:?}", parsed.report.notices);
+        assert_eq!(parsed.dropped, 0);
+        assert_eq!(parsed.report.settings.hosts, Hosts::default());
+        assert_eq!(parsed.report.settings.broadcast, Broadcast::default());
+        let temp = TempDir::new();
+        let path = temp.0.join("config.toml");
+        fs::write(&path, old).unwrap();
+        assert_eq!(save(&path, &custom(), &mut Backups::default()).unwrap(), Saved::Written);
+        assert!(!backup_path(&path).exists());
+        assert_eq!(load_from(&path).settings, custom());
+    }
+
+    #[test]
+    fn hosts_and_broadcast_sections() {
+        let text = "[hosts]\nssh_config = false\nteleport = false\nper_tab = 4\nlayout = \"SINGLE_TAB\"\n\
+                    [broadcast]\ngroups_default = false\nlive_pattern = \"  prod-*  \"\n\
+                    confirm_commands = [\"rm -rf\", ' reboot ', \"\"]\n";
+        let report = parse(text);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let s = report.settings;
+        assert!(!s.hosts.ssh_config && s.hosts.lists && s.hosts.history && !s.hosts.teleport);
+        assert_eq!(s.hosts.per_tab, 4);
+        assert_eq!(s.hosts.layout, GroupLayout::SingleTab);
+        assert!(!s.broadcast.groups_default);
+        assert_eq!(s.broadcast.live_pattern, "prod-*");
+        // Items are trimmed; empty ones are left out.
+        assert_eq!(s.broadcast.confirm_commands, ["rm -rf", "reboot"]);
+
+        // A removed key means the default list; an explicit empty array means none.
+        assert_eq!(parse("[broadcast]\ngroups_default = true\n").settings.broadcast.confirm_commands, default_confirm_commands());
+        let report = parse("[broadcast]\nconfirm_commands = []\nlive_pattern = \"\"\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert!(report.settings.broadcast.confirm_commands.is_empty());
+        assert_eq!(report.settings.broadcast.live_pattern, "");
+        let mut settings = Settings::default();
+        settings.broadcast.confirm_commands.clear();
+        assert_eq!(parse(&serialize(&settings)).settings, settings);
+        assert!(serialize(&settings).contains("confirm_commands = []\n"));
+    }
+
+    #[test]
+    fn invalid_hosts_and_broadcast_values() {
+        let text = "[hosts]\nssh_config = 1\nlists = \"no\"\nhistory = []\nteleport = 0.0\nper_tab = \"many\"\n\
+                    layout = \"spiral\"\n[broadcast]\ngroups_default = \"on\"\nlive_pattern = 5\n\
+                    confirm_commands = \"rm -rf\"\n";
+        let report = parse(text);
+        assert_eq!(report.settings, Settings::default());
+        assert_eq!(report.notices.len(), 9, "{:?}", report.notices);
+        assert!(report.notices[0].contains("hosts.ssh_config"));
+        // A bad item makes the whole list invalid: it keeps its previous value.
+        let mut current = Settings::default();
+        current.broadcast.confirm_commands = vec!["dd".to_owned()];
+        let long = "x".repeat(MAX_TEXT_LEN + 1);
+        for bad in ["[\"ok\", \"tab\\there\"]".to_owned(), format!("[\"{long}\"]")] {
+            let parsed = parse_onto(&format!("[broadcast]\nconfirm_commands = {bad}\n"), &current);
+            assert_eq!(parsed.report.settings.broadcast.confirm_commands, ["dd"], "{bad}");
+            assert_eq!(parsed.report.notices.len(), 1, "{bad}");
+            assert_eq!(parsed.dropped, 0, "{bad}: an invalid value needs no backup");
+        }
+        let parsed = parse_onto(&format!("[broadcast]\nlive_pattern = \"{long}\"\n"), &current);
+        assert_eq!(parsed.report.settings.broadcast.live_pattern, "-live-");
+        assert_eq!(parsed.report.notices.len(), 1);
+    }
+
+    #[test]
+    fn hosts_per_tab_is_limited() {
+        for (value, expected, notices) in [("0", 1, 1), ("-3", 1, 1), ("1", 1, 0), ("64", 64, 0), ("65", 64, 1), ("99999999999", 64, 1)] {
+            let report = parse(&format!("[hosts]\nper_tab = {value}\n"));
+            assert_eq!(report.settings.hosts.per_tab, expected, "{value}");
+            assert_eq!(report.notices.len(), notices, "{value}: {:?}", report.notices);
+        }
+        let mut settings = Settings::default();
+        settings.hosts.per_tab = 0;
+        assert_eq!(settings.clone().clamped().hosts.per_tab, 1);
+        settings.hosts.per_tab = 1000;
+        assert_eq!(settings.clamped().hosts.per_tab, MAX_HOSTS_PER_TAB);
+    }
+
+    #[test]
+    fn arrays_of_strings() {
+        let get = |text: &str| {
+            let report = parse(&format!("[broadcast]\n{text}\n[hosts]\nper_tab = 3\n"));
+            (report.settings.broadcast.confirm_commands, report.settings.hosts.per_tab, report.notices)
+        };
+        let strings = |items: &[&str]| items.iter().map(|item| item.to_string()).collect::<Vec<_>>();
+        let good = [
+            ("confirm_commands = [\"a\",\"b\"]", strings(&["a", "b"])),
+            ("confirm_commands = [ \"a\" , 'b\\c' , ] # trailing comma", strings(&["a", "b\\c"])),
+            ("confirm_commands = [\n  \"a\",  # first\n\n  # a comment line\n  \"b # not a comment\"\n]", strings(&["a", "b # not a comment"])),
+            ("confirm_commands = [\n\"a\",\n\"]\",\n]  # done", strings(&["a", "]"])),
+            ("confirm_commands = [\"a\"\n, \"b\"\n,]", strings(&["a", "b"])),
+            ("confirm_commands = [ ]", strings(&[])),
+            ("confirm_commands = [\n]", strings(&[])),
+            ("confirm_commands = [\"\\u00e4\"]", strings(&["\u{e4}"])),
+        ];
+        for (text, expected) in good {
+            let (commands, per_tab, notices) = get(text);
+            assert!(notices.is_empty(), "{text:?}: {notices:?}");
+            assert_eq!(commands, expected, "{text:?}");
+            assert_eq!(per_tab, 3, "{text:?}");
+        }
+        // Not a valid array: one notice, the default list, and the lines after it still count.
+        let bad = [
+            "confirm_commands = [\"a\" \"b\"]",
+            "confirm_commands = [,]",
+            "confirm_commands = [\"a\",,]",
+            "confirm_commands = [1, 2]",
+            "confirm_commands = [[\"a\"]]",
+            "confirm_commands = [\"a\"] trailing",
+            "confirm_commands = [\"unterminated]",
+            "confirm_commands = [\"a\",\n  \"b\"",
+            "confirm_commands = [\n  \"a\",\n  nope,\n]",
+            "confirm_commands = [\"\"\"triple\"\"\"]",
+        ];
+        for text in bad {
+            let (commands, per_tab, notices) = get(text);
+            assert_eq!(commands, default_confirm_commands(), "{text:?}");
+            assert_eq!(per_tab, 3, "{text:?}: the [hosts] table after it is still read");
+            assert!(!notices.is_empty() && notices.len() <= 3, "{text:?}: {notices:?}");
+        }
+        // Unterminated at the end of the file.
+        let report = parse("[broadcast]\nconfirm_commands = [\n\"a\",\n# no end\n");
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(report.notices[0].contains('2'), "the line of the key: {:?}", report.notices);
+        // Notices name the line the array starts on; later lines keep their numbers.
+        let report = parse("[broadcast]\nconfirm_commands = [\n\"a\",\n]\nnonsense\n");
+        assert_eq!(report.notices.len(), 1);
+        assert!(report.notices[0].contains('5'), "{:?}", report.notices);
+        // An array where none is expected is an invalid value, not a syntax error.
+        let report = parse("[general]\nlanguage = [\"de\"]\n");
+        assert_eq!(report.notices.len(), 1);
+        assert!(report.notices[0].contains("general.language"));
+    }
+
+    #[test]
+    fn too_many_confirm_commands_are_cut() {
+        let items: Vec<String> = (0..MAX_CONFIRM_COMMANDS + 5).map(|n| format!("\"cmd{n}\"")).collect();
+        let report = parse(&format!("[broadcast]\nconfirm_commands = [{}]\n", items.join(",\n")));
+        assert_eq!(report.settings.broadcast.confirm_commands.len(), MAX_CONFIRM_COMMANDS);
+        assert_eq!(report.settings.broadcast.confirm_commands[0], "cmd0");
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(report.notices[0].contains("broadcast.confirm_commands"));
     }
 
     #[test]
@@ -1400,6 +1874,9 @@ mod tests {
         }
         for shape in CursorShapeSetting::ALL {
             assert_eq!(CursorShapeSetting::from_id(shape.id()), Some(*shape));
+        }
+        for layout in GroupLayout::ALL {
+            assert_eq!(GroupLayout::from_id(layout.id()), Some(*layout));
         }
         assert_eq!(LanguageSetting::from_id("DE"), Some(LanguageSetting::German));
         assert_eq!(LanguageSetting::from_id(""), None);
