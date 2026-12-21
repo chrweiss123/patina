@@ -12,7 +12,6 @@
 //! a directory with mode 700.
 
 // Parts of the data model are only consumed by the settings dialog (later work).
-#![allow(dead_code)]
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -147,6 +146,7 @@ fn clamp_font_size(size: f32) -> f32 {
 macro_rules! id_enum {
     ($ty:ident { $($variant:ident => $id:literal),+ $(,)? }) => {
         impl $ty {
+            #[allow(dead_code)] // listed by tests; the dialog has its own lists
             pub const ALL: &'static [$ty] = &[$($ty::$variant),+];
 
             /// The identifier used in the config file.
@@ -212,6 +212,7 @@ fn path_from(xdg_config_home: Option<String>, home: Option<String>) -> Option<Pa
 // ---------------------------------------------------------------------------
 
 /// Reads the user's config file. Never fails: problems become notices.
+#[allow(dead_code)] // the app loads from an explicit path (`load_from`)
 pub fn load() -> LoadReport {
     match config_path() {
         Some(path) => load_from(&path),
@@ -220,6 +221,7 @@ pub fn load() -> LoadReport {
 }
 
 /// Parses file content; invalid values fall back to the defaults.
+#[allow(dead_code)] // part of the public API, used through `load_from` and tests
 pub fn parse(text: &str) -> LoadReport {
     parse_onto(text, &Settings::default()).report
 }
@@ -692,6 +694,7 @@ fn quote(text: &str) -> String {
 }
 
 /// Writes the settings to the user's config file.
+#[allow(dead_code)] // the app saves to an explicit path (`save_to`)
 pub fn save(settings: &Settings) -> io::Result<()> {
     let path = config_path().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home directory"))?;
     save_to(&path, settings)

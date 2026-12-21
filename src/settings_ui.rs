@@ -19,6 +19,8 @@ use crate::config::{
     CursorShapeSetting, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
 };
 use crate::i18n::tr;
+use crate::keymap::Keymap;
+use crate::settings_keys;
 use crate::settings_pages;
 
 /// Preferred size of the panel; it shrinks with the window.
@@ -64,7 +66,6 @@ pub enum Change {
     ScrollbackLines(u32),
     CopyOnSelect(bool),
     /// Replaces all shortcut overrides (action ID → chord).
-    #[allow(dead_code)] // emitted by the shortcut editor page once it is plugged in
     Keys(std::collections::BTreeMap<String, String>),
 }
 
@@ -100,6 +101,8 @@ pub enum Message {
     FontSizeInput(String),
     /// Text typed into the scrollback field.
     ScrollbackInput(String),
+    /// A message of the shortcut editor page.
+    Keys(settings_keys::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -123,11 +126,13 @@ pub struct State {
     pub edits: Edits,
     /// Installed monospace fonts (read when the dialog opens).
     pub fonts: Vec<String>,
+    /// State of the shortcut editor page (capture mode, last error).
+    pub keys: settings_keys::State,
 }
 
 impl State {
     pub fn new() -> Self {
-        Self { category: Category::General, edits: Edits::default(), fonts: crate::fonts::installed_monospace() }
+        Self { category: Category::General, edits: Edits::default(), fonts: crate::fonts::installed_monospace(), keys: settings_keys::State::default() }
     }
 
     pub fn update(&mut self, message: Message, current: &Settings) -> Outcome {
@@ -135,6 +140,8 @@ impl State {
             Message::Close => Outcome::Close,
             Message::Select(category) => {
                 self.category = category;
+                // Leaving the shortcut page ends a running key capture.
+                self.keys = settings_keys::State::default();
                 Outcome::Nothing
             }
             Message::Set(change) => {
@@ -151,6 +158,11 @@ impl State {
                 self.edits.font_size = Some(text);
                 parsed.map_or(Outcome::Nothing, |size| Outcome::Apply(Change::FontSize(size).applied_to(current)))
             }
+            Message::Keys(msg) => {
+                let (keymap, _) = Keymap::from_overrides(&current.keys);
+                settings_keys::update(&mut self.keys, msg, &keymap)
+                    .map_or(Outcome::Nothing, |keys| Outcome::Apply(Change::Keys(keys).applied_to(current)))
+            }
             Message::ScrollbackInput(text) => {
                 let parsed = parse_scrollback(&text);
                 self.edits.scrollback = Some(text);
@@ -165,10 +177,10 @@ impl State {
     }
 
     /// The modal dialog over the whole window.
-    pub fn view<'a>(&'a self, settings: &'a Settings) -> Element<'a, Message> {
+    pub fn view<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap) -> Element<'a, Message> {
         responsive(move |window| {
             let size = panel_size(window);
-            let panel = opaque(self.panel(settings, size));
+            let panel = opaque(self.panel(settings, keymap, size));
             let backdrop = container(center(panel)).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
                 background: Some(Background::Color(Color { a: 0.55, ..Color::BLACK })),
                 ..container::Style::default()
@@ -179,7 +191,7 @@ impl State {
         .into()
     }
 
-    fn panel<'a>(&'a self, settings: &'a Settings, size: Size) -> Element<'a, Message> {
+    fn panel<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, size: Size) -> Element<'a, Message> {
         let palette = colors::palette();
         let categories = Category::ALL.map(|category| {
             let selected = category == self.category;
@@ -211,7 +223,7 @@ impl State {
             Category::General => settings_pages::general(settings),
             Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
             Category::Terminal => settings_pages::terminal(settings, &self.edits),
-            Category::Keys => settings_pages::keys(settings),
+            Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
         };
         let content = column![title, scrollable(container(page).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO }).width(Length::Fill)).height(Length::Fill)]
             .spacing(12)
@@ -376,6 +388,7 @@ mod tests {
     #[test]
     fn all_pages_build_in_both_languages() {
         let _ = crate::view::measure_cell(14.0);
+        let keymap = Keymap::default();
         let mut settings = Settings::default();
         settings.appearance.font_family = Some("Not Installed Mono".into());
         for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
@@ -383,11 +396,11 @@ mod tests {
             let mut state = State::new();
             for category in Category::ALL {
                 state.category = category;
-                let _ = state.view(&settings);
-                let _ = state.panel(&settings, PANEL_SIZE);
+                let _ = state.view(&settings, &keymap);
+                let _ = state.panel(&settings, &keymap, PANEL_SIZE);
             }
             state.edits = Edits { font_size: Some("x".into()), scrollback: Some("-1".into()) };
-            let _ = state.panel(&settings, PANEL_SIZE);
+            let _ = state.panel(&settings, &keymap, PANEL_SIZE);
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
     }

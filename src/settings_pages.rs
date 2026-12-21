@@ -3,7 +3,7 @@
 //! settings to a column of rows "label + control"; the controls only emit
 //! `Message::Set(Change)` or the text of a number field.
 
-use iced::widget::{button, column, container, pick_list, row, space, text, text_input, toggler};
+use iced::widget::{button, column, container, pick_list, row, text, text_input, toggler};
 use iced::{Background, Border, Element, Length};
 
 use crate::colors::{self, to_iced};
@@ -269,11 +269,6 @@ pub fn terminal<'a>(settings: &'a Settings, edits: &'a Edits) -> Element<'a, Mes
 // ---------------------------------------------------------------------------
 // Keyboard shortcuts
 // ---------------------------------------------------------------------------
-
-/// Placeholder until the shortcut editor is plugged in here.
-pub fn keys(_settings: &Settings) -> Element<'_, Message> {
-    column![text(tr("Keyboard shortcuts")).size(LABEL_SIZE), space::vertical()].into()
-}
 
 #[cfg(test)]
 mod tests {

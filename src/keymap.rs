@@ -33,7 +33,6 @@
 //!   terminal control codes such as Ctrl+C).
 
 // The editing API (set/reset/conflict/overrides/...) is used by the settings page, which lands separately.
-#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -609,6 +608,7 @@ impl Keymap {
         self.chords[index(action)]
     }
 
+    #[allow(dead_code)] // part of the editing API; the editor uses `Action::default_chord`
     pub fn default_chord(&self, action: Action) -> Chord {
         action.default_chord()
     }

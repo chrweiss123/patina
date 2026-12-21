@@ -140,6 +140,7 @@ impl Layout {
         }
     }
 
+    #[cfg(test)]
     pub fn leaf_count(&self) -> usize {
         match self {
             Self::Pane { .. } => 1,

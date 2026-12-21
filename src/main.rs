@@ -981,6 +981,14 @@ impl App {
     /// Keys while the settings dialog is open: nothing reaches the shell. Escape and the
     /// settings shortcut close the dialog; zoom keeps working (the page shows the new size).
     fn dialog_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        // The shortcut editor records the next key press instead of acting on it.
+        if let Some(dialog) = self.settings_dialog.as_mut().filter(|dialog| settings_keys::capturing(&dialog.keys)) {
+            if let Some(keys) = settings_keys::handle_key(&mut dialog.keys, &self.keymap, key, modifiers) {
+                let settings = settings_ui::Change::Keys(keys).applied_to(&self.settings);
+                return self.update_message(Message::SettingsChanged(settings));
+            }
+            return Task::none();
+        }
         if matches!(key, Key::Named(Named::Escape)) {
             self.settings_dialog = None;
             return Task::none();
@@ -1540,7 +1548,7 @@ impl App {
         }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = &self.settings_dialog {
-            layers.push(dialog.view(&self.settings).map(Message::Settings));
+            layers.push(dialog.view(&self.settings, &self.keymap).map(Message::Settings));
         }
         stack(layers).into()
     }

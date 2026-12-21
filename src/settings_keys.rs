@@ -10,7 +10,6 @@
 //! [`handle_key`] (and must not run its normal shortcuts). Escape cancels,
 //! pure modifier presses are ignored, reserved or already used chords set an
 //! error text and keep waiting for another key.
-#![allow(dead_code)] // until the settings dialog plugs the page in
 
 use std::collections::BTreeMap;
 
