@@ -5,6 +5,7 @@ mod boxdraw;
 mod colors;
 mod keys;
 mod session;
+mod updater;
 mod view;
 
 use std::sync::Arc;
@@ -17,7 +18,7 @@ use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
-use iced::widget::container;
+use iced::widget::{button, column, container, row, text};
 use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
 use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
@@ -80,10 +81,36 @@ struct App {
     /// Feste Shell für neue Panes (nur Tests); sonst `$SHELL`.
     shell: Option<Shell>,
     metrics: CellMetrics,
+    /// Stand der Update-Anzeige.
+    update: UpdateState,
+    /// Version, für die der Nutzer „Später“ gewählt hat (bis zum nächsten Start).
+    update_dismissed: Option<String>,
+}
+
+/// Was der Update-Balken gerade zeigt.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum UpdateState {
+    #[default]
+    Idle,
+    /// Neue Version gefunden; wartet auf die Entscheidung des Nutzers.
+    Available(updater::Available),
+    /// Lädt, prüft und installiert.
+    Installing(updater::Available),
+    /// Fertig; wirkt nach einem Neustart.
+    Installed(String),
+    Failed(String),
 }
 
 #[derive(Clone)]
 enum Message {
+    /// Der Updater meldet eine neuere Version.
+    UpdateFound(updater::Available),
+    /// „Jetzt aktualisieren“.
+    UpdateAccept,
+    /// „Später“ bzw. „Schließen“.
+    UpdateDismiss,
+    /// Ergebnis der Installation (Version bzw. Fehlertext).
+    UpdateFinished(Result<String, String>),
     /// Ereignis aus einer Sitzung.
     Term(PaneId, TermEvent),
     /// Meldung einer Ansicht.
@@ -182,7 +209,16 @@ impl App {
             };
             Some(Message::Term(id, event))
         });
-        let app = Self { panes, focus, next_id: 2, tx, shell, metrics };
+        let app = Self {
+            panes,
+            focus,
+            next_id: 2,
+            tx,
+            shell,
+            metrics,
+            update: UpdateState::Idle,
+            update_dismissed: None,
+        };
         (app, Task::stream(events))
     }
 
@@ -255,6 +291,51 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::UpdateFound(available) => {
+                // Nur anzeigen, wenn gerade nichts anderes läuft und nicht „Später“ gewählt wurde.
+                if self.update == UpdateState::Idle && self.update_dismissed.as_ref() != Some(&available.version) {
+                    self.update = UpdateState::Available(available);
+                }
+                return Task::none();
+            }
+            Message::UpdateAccept => {
+                let UpdateState::Available(available) = self.update.clone() else {
+                    return Task::none();
+                };
+                if !available.installable() {
+                    return Task::none();
+                }
+                self.update = UpdateState::Installing(available.clone());
+                return Task::perform(
+                    async move {
+                        let version = available.version.clone();
+                        updater::blocking(move || updater::install(&available))
+                            .await
+                            .and_then(|result| result)
+                            .map(|()| version)
+                    },
+                    Message::UpdateFinished,
+                );
+            }
+            Message::UpdateDismiss => {
+                // Beim Installieren ist kein Abbruch möglich; sonst Balken schließen.
+                match &self.update {
+                    UpdateState::Installing(_) => {}
+                    UpdateState::Available(available) => {
+                        self.update_dismissed = Some(available.version.clone());
+                        self.update = UpdateState::Idle;
+                    }
+                    _ => self.update = UpdateState::Idle,
+                }
+                return Task::none();
+            }
+            Message::UpdateFinished(result) => {
+                self.update = match result {
+                    Ok(version) => UpdateState::Installed(version),
+                    Err(error) => UpdateState::Failed(error),
+                };
+                return Task::none();
+            }
             Message::Term(id, event) => {
                 let Some(handle) = self.pane_handle(id) else {
                     return Task::none();
@@ -435,11 +516,61 @@ impl App {
             hovered_split: pane_grid::Line { color: pane_border(true), width: PANE_SPACING },
             picked_split: pane_grid::Line { color: pane_border(true), width: PANE_SPACING },
         });
-        grid.into()
+        match self.update_banner() {
+            Some(banner) => column![banner, grid].into(),
+            None => grid.into(),
+        }
+    }
+
+    /// Dezenter Hinweis oben im Fenster, solange es etwas zum Update zu sagen gibt.
+    fn update_banner(&self) -> Option<Element<'_, Message>> {
+        let action = |label: &'static str, message: Message| button(text(label).size(14)).on_press(message).padding([2, 10]);
+        let (message, buttons): (String, Vec<Element<'_, Message>>) = match &self.update {
+            UpdateState::Idle => return None,
+            UpdateState::Available(a) if a.installable() => (
+                format!("Patina {} ist verfügbar.", a.version),
+                vec![
+                    action("Jetzt aktualisieren", Message::UpdateAccept).into(),
+                    action("Später", Message::UpdateDismiss).into(),
+                ],
+            ),
+            UpdateState::Available(a) => (
+                format!("Patina {} ist verfügbar. {}", a.version, a.manual_hint()),
+                vec![action("Später", Message::UpdateDismiss).into()],
+            ),
+            UpdateState::Installing(a) => (format!("Lade und prüfe Patina {} …", a.version), vec![]),
+            UpdateState::Installed(version) => (
+                format!("Patina {version} ist installiert. Starte Patina neu, um sie zu nutzen."),
+                vec![action("Schließen", Message::UpdateDismiss).into()],
+            ),
+            UpdateState::Failed(error) => (
+                format!("Aktualisierung fehlgeschlagen: {error}"),
+                vec![action("Schließen", Message::UpdateDismiss).into()],
+            ),
+        };
+        let content = row![text(message).size(14).width(Length::Fill)]
+            .extend(buttons)
+            .spacing(8)
+            .align_y(iced::Alignment::Center);
+        Some(
+            container(content)
+                .padding([4, 8])
+                .width(Length::Fill)
+                .style(|_theme| container::Style {
+                    background: Some(iced::Background::Color(Color::from_rgb8(0x1e, 0x2a, 0x26))),
+                    text_color: Some(to_iced(colors::FOREGROUND)),
+                    border: Border { color: pane_border(true), width: 1.0, radius: 0.0.into() },
+                    ..container::Style::default()
+                })
+                .into(),
+        )
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        keyboard::listen().map(Message::Key)
+        Subscription::batch([
+            keyboard::listen().map(Message::Key),
+            updater::subscription().map(Message::UpdateFound),
+        ])
     }
 
     /// Fenstertitel: Titel der Shell im fokussierten Pane.
@@ -560,6 +691,55 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         false
+    }
+
+    fn offer(kind: updater::InstallKind, with_asset: bool) -> updater::Available {
+        updater::Available {
+            tag: "v9.9.9".into(),
+            version: "9.9.9".into(),
+            kind,
+            asset: with_asset.then(|| updater::Asset {
+                name: "patina_9.9.9_amd64.deb".into(),
+                url: "https://example.invalid/p".into(),
+                signature_url: "https://example.invalid/p.minisig".into(),
+            }),
+        }
+    }
+
+    #[test]
+    fn update_banner_follows_the_users_choice() {
+        let mut app = app();
+        assert!(app.update_banner().is_none());
+
+        // Angebot erscheint; „Später“ blendet es aus und merkt sich die Version.
+        let deb = offer(updater::InstallKind::Deb, true);
+        let _ = app.update(Message::UpdateFound(deb.clone()));
+        assert_eq!(app.update, UpdateState::Available(deb.clone()));
+        assert!(app.update_banner().is_some());
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(app.update, UpdateState::Idle);
+        // Die tägliche Prüfung zeigt dieselbe Version nicht erneut an.
+        let _ = app.update(Message::UpdateFound(deb));
+        assert_eq!(app.update, UpdateState::Idle);
+
+        // Ohne Selbst-Update (z. B. Arch) gibt es nur den Hinweis; „Aktualisieren“ tut nichts.
+        let arch = offer(updater::InstallKind::Arch, false);
+        app.update_dismissed = None;
+        let _ = app.update(Message::UpdateFound(arch.clone()));
+        let _ = app.update(Message::UpdateAccept);
+        assert_eq!(app.update, UpdateState::Available(arch));
+        let _ = app.update(Message::UpdateDismiss);
+
+        // Während der Installation ist „Schließen“ wirkungslos; das Ergebnis ersetzt den Zustand.
+        app.update = UpdateState::Installing(offer(updater::InstallKind::Deb, true));
+        let _ = app.update(Message::UpdateDismiss);
+        assert!(matches!(app.update, UpdateState::Installing(_)));
+        let _ = app.update(Message::UpdateFinished(Err("kaputt".into())));
+        assert_eq!(app.update, UpdateState::Failed("kaputt".into()));
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(app.update, UpdateState::Idle);
+        let _ = app.update(Message::UpdateFinished(Ok("9.9.9".into())));
+        assert_eq!(app.update, UpdateState::Installed("9.9.9".into()));
     }
 
     #[test]

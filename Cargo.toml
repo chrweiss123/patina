@@ -21,6 +21,11 @@ iced = { version = "0.14", default-features = false, features = [
 ] }
 # serde wird nicht gebraucht (keine Konfigurationsdatei)
 alacritty_terminal = { version = "0.26", default-features = false }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+minisign-verify = "0.3.2"
+serde_json = "1.0.157"
+serde = { version = "1.0.230", features = ["derive"] }
 
 [profile.dev]
 # Weniger Debug-Info spart Bauzeit und Speicher
