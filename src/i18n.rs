@@ -14,14 +14,20 @@ mod de_fixes;
 mod de_keymap;
 mod de_palette;
 mod de_panes;
+mod de_settings;
+mod de_keysui;
+mod de_terminal;
 
-const TABLES: [&[(&str, &str)]; 6] = [
+const TABLES: [&[(&str, &str)]; 9] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
     de_keymap::ENTRIES,
     de_palette::ENTRIES,
     de_panes::ENTRIES,
+    de_settings::ENTRIES,
+    de_keysui::ENTRIES,
+    de_terminal::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
