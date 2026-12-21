@@ -50,21 +50,22 @@ pub const FONT_FILES: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/DejaVuSansMono-Oblique.ttf"),
     include_bytes!("../assets/fonts/DejaVuSansMono-BoldOblique.ttf"),
 ];
-const FONT: Font = Font::with_name("DejaVu Sans Mono");
+/// The bundled font.
+pub const DEFAULT_FONT: Font = Font::with_name("DejaVu Sans Mono");
 
-/// Size of a grid cell in pixels together with its font size.
+/// Size of a grid cell in pixels together with its font and font size.
 #[derive(Clone, Copy, Debug)]
 pub struct CellMetrics {
     pub width: f32,
     pub height: f32,
     pub font_size: f32,
+    /// Family the text is drawn with (weight and style are set per cell).
+    pub font: Font,
 }
 
-/// Measures the font's cell size (width from 100 characters, more precise than one).
-pub fn measure_cell(font_size: f32) -> CellMetrics {
-    const SAMPLES: usize = 100;
-    // The font must be known before the UI starts, otherwise a fallback font is
-    // measured. Loading it once is enough.
+/// Loads the bundled fonts into the font system (once); they must be known before
+/// the UI starts, otherwise a fallback font is measured.
+fn load_bundled_fonts() {
     static FONTS_LOADED: std::sync::Once = std::sync::Once::new();
     FONTS_LOADED.call_once(|| {
         let mut fonts = font_system().write().expect("font system not poisoned");
@@ -72,23 +73,81 @@ pub fn measure_cell(font_size: f32) -> CellMetrics {
             fonts.load_font(std::borrow::Cow::Borrowed(bytes));
         }
     });
+}
+
+/// Whether a font family with exactly this name is installed (or bundled).
+fn family_installed(name: &str) -> bool {
+    load_bundled_fonts();
+    let mut fonts = font_system().write().expect("font system not poisoned");
+    let found = fonts.raw().db().faces().any(|face| face.families.iter().any(|(family, _)| family == name));
+    found
+}
+
+/// Maximum number of distinct family names kept for the lifetime of the program.
+const MAX_INTERNED_FAMILIES: usize = 32;
+
+type Interned = std::collections::HashMap<String, &'static str>;
+
+/// `Font::with_name` needs a `'static` name. Names are leaked once and reused; the
+/// number is bounded, so cycling through fonts cannot grow memory without limit.
+/// `None` once the limit is reached for a new name.
+fn intern_family(name: &str) -> Option<&'static str> {
+    static NAMES: std::sync::Mutex<Option<Interned>> = std::sync::Mutex::new(None);
+    let mut guard = NAMES.lock().ok()?;
+    intern_in(guard.get_or_insert_with(Interned::new), name)
+}
+
+fn intern_in(names: &mut Interned, name: &str) -> Option<&'static str> {
+    if let Some(known) = names.get(name) {
+        return Some(known);
+    }
+    if names.len() >= MAX_INTERNED_FAMILIES {
+        return None;
+    }
+    let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    names.insert(name.to_owned(), leaked);
+    Some(leaked)
+}
+
+/// Measures the bundled font's cell size at `font_size`.
+pub fn measure_cell(font_size: f32) -> CellMetrics {
+    measure_font(DEFAULT_FONT, font_size).expect("bundled font can be measured")
+}
+
+/// Measures the cell size of an installed font family (`None`: the bundled font).
+/// `None` as a result if the family is not installed, cannot be kept, or measures
+/// to nonsense; the caller then falls back to the bundled font.
+pub fn measure_family(family: Option<&str>, font_size: f32) -> Option<CellMetrics> {
+    let Some(name) = family else {
+        return Some(measure_cell(font_size));
+    };
+    if !family_installed(name) {
+        return None;
+    }
+    measure_font(Font::with_name(intern_family(name)?), font_size)
+}
+
+/// Measures the cell size (width from 100 characters, more precise than one).
+fn measure_font(font: Font, font_size: f32) -> Option<CellMetrics> {
+    const SAMPLES: usize = 100;
+    load_bundled_fonts();
     let sample = "M".repeat(SAMPLES);
     let paragraph = Paragraph::with_text(CoreText {
         content: sample.as_str(),
         bounds: Size::INFINITE,
         size: Pixels(font_size),
         line_height: LineHeight::default(),
-        font: FONT,
+        font,
         align_x: Alignment::Left,
         align_y: Vertical::Top,
         shaping: Shaping::Basic,
         wrapping: Wrapping::None,
     });
-    CellMetrics {
-        width: paragraph.min_bounds().width / SAMPLES as f32,
-        height: (font_size * LINE_HEIGHT_FACTOR).round(),
-        font_size,
+    let width = paragraph.min_bounds().width / SAMPLES as f32;
+    if !width.is_finite() || width <= 0.0 {
+        return None;
     }
+    Some(CellMetrics { width, height: (font_size * LINE_HEIGHT_FACTOR).round(), font_size, font })
 }
 
 /// Messages from the view to the application.
@@ -124,6 +183,8 @@ pub struct TerminalView<'a> {
     pub cache: &'a Cache,
     pub metrics: CellMetrics,
     pub focused: bool,
+    /// Blink phase: `false` hides the cursor of the focused pane (see `terminal_settings`).
+    pub cursor_visible: bool,
     /// Search matches to highlight.
     pub highlight: Highlight<'a>,
 }
@@ -291,7 +352,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
     ) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.term.lock();
-            paint(frame, &term, self.metrics, self.focused, self.highlight);
+            paint(frame, &term, self.metrics, self.focused, self.cursor_visible, self.highlight);
         });
         let mut geometries = vec![geometry];
         // The underline lives in its own layer and does not need the cache.
@@ -382,6 +443,7 @@ fn paint(
     term: &Term<Listener>,
     metrics: CellMetrics,
     focused: bool,
+    cursor_visible: bool,
     highlight: Highlight<'_>,
 ) {
     let content = term.renderable_content();
@@ -391,7 +453,9 @@ fn paint(
     let cursor = content.cursor;
     let cursor_row = cursor.point.line.0 + offset;
     let cursor_col = cursor.point.column.0;
-    let block_cursor = focused && cursor.shape == CursorShape::Block;
+    // In the "off" phase of blinking the focused pane shows no cursor at all.
+    let blink_hidden = focused && !cursor_visible;
+    let block_cursor = focused && !blink_hidden && cursor.shape == CursorShape::Block;
 
     frame.fill_rectangle(Point::ORIGIN, frame.size(), to_iced(default_bg));
 
@@ -464,7 +528,7 @@ fn paint(
 
     // Cursor shapes that do not color the cell (the focused block is handled above).
     let on_screen = cursor_row >= 0 && (cursor_row as f32) * metrics.height < frame.height();
-    if on_screen && cursor.shape != CursorShape::Hidden {
+    if on_screen && !blink_hidden && cursor.shape != CursorShape::Hidden {
         let color = to_iced(rgb_for_index(258, overrides));
         let origin = Point::new(cursor_col as f32 * metrics.width, cursor_row as f32 * metrics.height);
         let cell = Size::new(metrics.width, metrics.height);
@@ -580,7 +644,7 @@ impl RowPainter {
         let font = Font {
             weight: if style.bold { Weight::Bold } else { Weight::Normal },
             style: if style.italic { Style::Oblique } else { Style::Normal },
-            ..FONT
+            ..self.metrics.font
         };
         frame.fill_text(Text {
             content,
@@ -627,5 +691,26 @@ mod tests {
     fn wheel_report_formats() {
         assert_eq!(mouse_wheel_report(true, 5, 7, true), b"\x1b[<64;5;7M".to_vec());
         assert_eq!(mouse_wheel_report(false, 5, 7, false), vec![0x1b, b'[', b'M', 97, 37, 39]);
+    }
+
+    #[test]
+    fn interned_family_names_are_reused_and_bounded() {
+        let mut names = Interned::new();
+        let first = intern_in(&mut names, "Family 0").unwrap();
+        assert!(std::ptr::eq(first, intern_in(&mut names, "Family 0").unwrap()), "same name, same string");
+        for n in 1..MAX_INTERNED_FAMILIES {
+            assert!(intern_in(&mut names, &format!("Family {n}")).is_some());
+        }
+        assert!(intern_in(&mut names, "One too many").is_none());
+        assert!(intern_in(&mut names, "Family 0").is_some(), "known names keep working");
+    }
+
+    #[test]
+    fn unknown_families_do_not_measure() {
+        assert!(measure_family(Some("No Such Family 4711"), 14.0).is_none());
+        let default = measure_family(None, 14.0).unwrap();
+        assert!(default.width > 0.0 && default.height > 0.0);
+        let named = measure_family(Some("DejaVu Sans Mono"), 14.0).unwrap();
+        assert_eq!(named.width, default.width);
     }
 }
