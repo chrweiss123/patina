@@ -262,12 +262,19 @@ impl Drop for Session {
 /// Environment variables of the startup notification (X11 or Wayland, xdg-activation).
 const STARTUP_ENV: [&str; 2] = ["DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN"];
 
+/// Variables the AppImage runtime sets for Patina itself. A shell must not pass
+/// them on: a Patina from another installation started there would take itself
+/// for the AppImage and overwrite that file on update.
+const APPIMAGE_ENV: [&str; 4] = ["APPIMAGE", "APPDIR", "ARGV0", "OWD"];
+
 /// Removes the startup-notification variables from our own environment. They
 /// only apply to Patina's window; shells and helper programs (`xdg-open`,
-/// `pkexec`) must not inherit them, or they could misuse the token.
+/// `pkexec`) must not inherit them, or they could misuse the token. The same
+/// goes for the AppImage variables; the updater keeps its own copy of them.
 /// Must be called before any other threads are started.
 pub fn clear_startup_env() {
-    for name in STARTUP_ENV {
+    crate::updater::remember_launch_env();
+    for name in STARTUP_ENV.iter().chain(&APPIMAGE_ENV) {
         std::env::remove_var(name);
     }
 }
@@ -339,6 +346,9 @@ mod tests {
         for name in STARTUP_ENV {
             std::env::set_var(name, "secret");
         }
+        for name in APPIMAGE_ENV {
+            std::env::set_var(name, "/tmp/.mount_Patina");
+        }
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 80, lines: 24 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
@@ -346,9 +356,15 @@ mod tests {
         session.write(b"echo a=${XDG_ACTIVATION_TOKEN:-empty} b=${DESKTOP_STARTUP_ID:-empty}\n".as_slice());
         assert!(wait_for(&session, "a=empty b=empty"), "{}", session.visible_text());
 
-        // Our own environment is cleaned as well.
+        // Our own environment is cleaned as well, so shells started later
+        // inherit neither the token nor the AppImage variables.
         clear_startup_env();
-        assert!(STARTUP_ENV.iter().all(|name| std::env::var_os(name).is_none()));
+        assert!(STARTUP_ENV.iter().chain(&APPIMAGE_ENV).all(|name| std::env::var_os(name).is_none()));
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let session = Session::new(6, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        session.write(b"echo i=${APPIMAGE:-empty} d=${APPDIR:-empty} v=${ARGV0:-empty} o=${OWD:-empty}\n".as_slice());
+        assert!(wait_for(&session, "i=empty d=empty v=empty o=empty"), "{}", session.visible_text());
     }
 
     #[test]
