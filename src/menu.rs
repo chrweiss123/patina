@@ -3,40 +3,31 @@
 //! at the window edge and rendering as an overlay above the main view.
 
 use alacritty_terminal::term::TermMode;
-use crate::theme;
 use crate::i18n::tr;
+use crate::icons::{self, Glyph};
 use crate::keymap::{Action, Keymap};
+use crate::overlay::{self, CardKind};
 use crate::session::PaneId;
-use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space, text};
-use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
+use crate::theme::{self, dim};
+use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, text};
+use iced::{Element, Length, Padding, Point, Size};
 
-// Colors from the active scheme (theme.rs).
-fn menu_background() -> Color {
-    theme::tokens().card
+/// Width of the menu.
+fn menu_width() -> f32 {
+    dim::menu_width()
 }
-fn menu_border() -> Color {
-    theme::tokens().line
+/// Height of an entry row.
+fn item_height() -> f32 {
+    dim::menu_row_height()
 }
-fn menu_hover() -> Color {
-    theme::tokens().fill_subtle
+/// A separator: 1 px line with 4 px above and below.
+fn separator_height() -> f32 {
+    2.0 * dim::space_xs() + dim::border_width()
 }
-fn menu_text() -> Color {
-    theme::tokens().text
+/// Inner padding of the menu card.
+fn menu_padding() -> f32 {
+    dim::space_s()
 }
-fn menu_text_muted() -> Color {
-    theme::tokens().text_tertiary
-}
-/// Disabled entries: more muted than the normal muted text.
-fn menu_text_disabled() -> Color {
-    theme::tokens().text_weak
-}
-
-const MENU_WIDTH: f32 = 280.0;
-const ITEM_HEIGHT: f32 = 28.0;
-const SEPARATOR_HEIGHT: f32 = 9.0;
-/// Inner padding of the menu frame.
-const MENU_PADDING: f32 = 4.0;
-const TEXT_SIZE: f32 = 14.0;
 
 /// Messages from the menu to the application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +86,7 @@ pub fn extras(state: &State) -> Vec<Extra> {
 
 /// Height of the extra entries including the separator before them.
 fn extras_height(extras: &[Extra]) -> f32 {
-    if extras.is_empty() { 0.0 } else { SEPARATOR_HEIGHT + extras.len() as f32 * ITEM_HEIGHT }
+    if extras.is_empty() { 0.0 } else { separator_height() + extras.len() as f32 * item_height() }
 }
 
 /// The menu entries in display order; the shortcut texts come from the keymap.
@@ -133,11 +124,11 @@ pub fn menu_size(items: &[Item]) -> Size {
     let content: f32 = items
         .iter()
         .map(|item| match item {
-            Item::Entry(_) => ITEM_HEIGHT,
-            Item::Separator => SEPARATOR_HEIGHT,
+            Item::Entry(_) => item_height(),
+            Item::Separator => separator_height(),
         })
         .sum();
-    Size::new(MENU_WIDTH, content + 2.0 * MENU_PADDING)
+    Size::new(menu_width(), content + 2.0 * menu_padding())
 }
 
 /// Top-left corner of the menu: at the mouse position, but shifted so it lies
@@ -167,18 +158,7 @@ pub fn overlay<'a>(state: State, keymap: &Keymap) -> Element<'a, Message> {
 
 fn menu_widget<'a>(items: &[Item], extras: &[Extra]) -> Element<'a, Message> {
     let separator = || -> Element<'a, Message> {
-        container(
-            container(space::horizontal())
-                .width(Length::Fill)
-                .height(Length::Fixed(1.0))
-                .style(|_theme| container::Style {
-                    background: Some(Background::Color(menu_border())),
-                    ..container::Style::default()
-                }),
-        )
-        .padding([4, 6])
-        .height(Length::Fixed(SEPARATOR_HEIGHT))
-        .into()
+        container(overlay::divider()).padding([dim::space_xs(), dim::space_s()]).height(Length::Fixed(separator_height())).into()
     };
     let mut rows: Vec<Element<'a, Message>> = items
         .iter()
@@ -193,65 +173,66 @@ fn menu_widget<'a>(items: &[Item], extras: &[Extra]) -> Element<'a, Message> {
     }
     let mut size = menu_size(items);
     size.height += extras_height(extras);
-    container(column(rows).spacing(0))
-        .padding(MENU_PADDING)
+    overlay::card(column(rows).spacing(0), CardKind::Menu)
+        .padding(menu_padding())
         .width(Length::Fixed(size.width))
         .height(Length::Fixed(size.height))
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(menu_background())),
-            border: Border { color: menu_border(), width: 1.0, radius: 4.0.into() },
-            ..container::Style::default()
-        })
+        .into()
+}
+
+/// The icon of an entry.
+fn glyph(action: Action) -> Glyph {
+    match action {
+        Action::Copy => Glyph::Copy,
+        Action::Paste => Glyph::Paste,
+        Action::SelectAll => Glyph::SelectAll,
+        Action::Search => Glyph::Search,
+        Action::SplitBeside => Glyph::SplitBeside,
+        Action::SplitBelow => Glyph::SplitBelow,
+        Action::RenamePane => Glyph::Pencil,
+        Action::ClosePane => Glyph::Close,
+        Action::OpenHostList => Glyph::List,
+        Action::OpenSettings => Glyph::Gear,
+        _ => Glyph::Broadcast,
+    }
+}
+
+/// One row: icon, label, the shortcut at the right in the weak colour. "Close pane"
+/// is drawn in the warning colour; a disabled entry is muted and inert.
+fn row_widget<'a>(glyph: Glyph, label: &'static str, shortcut: &str, enabled: bool, danger: bool, on_press: Option<Message>) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let (text_color, icon_color, shortcut_color) = match (enabled, danger) {
+        (false, _) => (t.text_weak, t.text_weak, t.text_weak),
+        (true, true) => (t.live_text, t.live_text, t.text_weak),
+        (true, false) => (t.text, t.text_tertiary, t.text_weak),
+    };
+    let mut content = row![
+        icons::icon(glyph, icon_color, dim::scaled(15.0)),
+        text(tr(label)).size(dim::font_ui()).color(text_color).width(Length::Fill),
+    ]
+    .spacing(dim::space_l() - 2.0)
+    .align_y(iced::Alignment::Center);
+    if !shortcut.is_empty() {
+        content = content.push(text(shortcut.to_owned()).size(dim::font_caption()).color(shortcut_color));
+    }
+    // Without `on_press` the button is disabled and does not react to the mouse.
+    button(container(content).center_y(Length::Fill))
+        .on_press_maybe(on_press)
+        .width(Length::Fill)
+        .height(Length::Fixed(item_height()))
+        .padding([0.0, 10.0])
+        .style(overlay::row_style(false, dim::radius_button()))
         .into()
 }
 
 fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
-    let shortcut_color = if entry.enabled { menu_text_muted() } else { menu_text_disabled() };
-    let content = row![
-        text(tr(entry.label)).size(TEXT_SIZE),
-        space::horizontal(),
-        text(entry.shortcut.clone()).size(TEXT_SIZE - 1.0).color(shortcut_color),
-    ]
-    .align_y(iced::Alignment::Center);
-    // Without `on_press` the button is disabled and does not react to the mouse.
+    let danger = entry.action == Action::ClosePane;
     let on_press = entry.enabled.then_some(Message::Choose(entry.action));
-    let slot = container(
-        button(content)
-            .on_press_maybe(on_press)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding([0, 10])
-            .style(|_theme, status| entry_style(status)),
-    )
-    .height(Length::Fixed(ITEM_HEIGHT));
-    slot.into()
+    row_widget(glyph(entry.action), entry.label, &entry.shortcut, entry.enabled, danger, on_press)
 }
 
 fn extra_widget<'a>(extra: &Extra) -> Element<'a, Message> {
-    container(
-        button(text(tr(extra.label)).size(TEXT_SIZE))
-            .on_press(extra.message)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding([0, 10])
-            .style(|_theme, status| entry_style(status)),
-    )
-    .height(Length::Fixed(ITEM_HEIGHT))
-    .into()
-}
-
-fn entry_style(status: button::Status) -> button::Style {
-    let (background, text_color) = match status {
-        button::Status::Active => (Color::TRANSPARENT, menu_text()),
-        button::Status::Hovered | button::Status::Pressed => (menu_hover(), menu_text()),
-        button::Status::Disabled => (Color::TRANSPARENT, menu_text_disabled()),
-    };
-    button::Style {
-        background: Some(Background::Color(background)),
-        text_color,
-        border: Border { radius: 3.0.into(), ..Border::default() },
-        ..button::Style::default()
-    }
+    row_widget(Glyph::Broadcast, extra.label, "", true, false, Some(extra.message))
 }
 
 #[cfg(test)]
@@ -328,8 +309,8 @@ mod tests {
     #[test]
     fn menu_size_adds_items_separators_and_padding() {
         let size = menu_size(&items(true, &Keymap::default()));
-        assert_eq!(size.width, MENU_WIDTH);
-        assert_eq!(size.height, 10.0 * ITEM_HEIGHT + 3.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
+        assert_eq!(size.width, menu_width());
+        assert_eq!(size.height, 10.0 * item_height() + 3.0 * separator_height() + 2.0 * menu_padding());
     }
 
     #[test]
@@ -340,7 +321,7 @@ mod tests {
         assert_eq!(exclude, [Extra { label: "Exclude from broadcast", message: Message::ToggleBroadcastPane(7) }]);
         let include = extras(&state(Some((7, true))));
         assert_eq!(include[0].label, "Include in broadcast");
-        assert_eq!(extras_height(&include), SEPARATOR_HEIGHT + ITEM_HEIGHT);
+        assert_eq!(extras_height(&include), separator_height() + item_height());
         assert_eq!(extras_height(&[]), 0.0);
     }
 

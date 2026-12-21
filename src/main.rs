@@ -12,11 +12,13 @@ mod group;
 mod guard;
 mod hostdialog;
 mod hosts;
+mod icons;
 mod i18n;
 mod keymap;
 mod keys;
 mod links;
 mod menu;
+mod overlay;
 mod panename;
 mod picker;
 mod search;
@@ -1819,7 +1821,7 @@ impl App {
                     let overlay = container(bar)
                         .width(Length::Fill)
                         .height(Length::Fill)
-                        .padding(6)
+                        .padding(Padding { top: 10.0, right: 12.0, bottom: 0.0, left: 0.0 })
                         .align_x(iced::alignment::Horizontal::Right)
                         .align_y(iced::alignment::Vertical::Top);
                     stack![body, overlay].into()

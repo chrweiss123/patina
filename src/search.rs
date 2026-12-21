@@ -15,10 +15,13 @@ use alacritty_terminal::term::Term;
 use alacritty_terminal::vte::ansi::Rgb;
 
 use crate::colors;
-use crate::theme;
+use crate::fonts;
 use crate::i18n::tr;
+use crate::icons::{self, Glyph};
+use crate::overlay::{self, CardKind};
+use crate::theme::{self, dim, ButtonKind};
 use iced::widget::{button, container, row, text, text_input};
-use iced::{Border, Element, Length};
+use iced::{Element, Length};
 
 /// Longest search query in characters (bounds the work per row).
 pub const MAX_QUERY_CHARS: usize = 128;
@@ -492,37 +495,45 @@ pub enum SearchMsg {
     Close,
 }
 
-/// The search bar (shown at the top right of the pane).
+/// The search bar (shown at the top right of the pane): a floating card with the
+/// field (magnifier, "n of m" counter), the case toggle and the step/close buttons.
 pub fn bar(state: &SearchState) -> Element<'_, SearchMsg> {
-    let small = |label: &'static str| text(label).size(13);
-    let case_button = button(small("Aa"))
-        .padding([2, 6])
+    let t = theme::tokens();
+    let field = container(
+        row![
+            icons::icon(Glyph::Search, t.text_tertiary, dim::scaled(15.0)),
+            text_input(tr("Search…"), &state.query)
+                .id(state.id.clone())
+                .on_input(SearchMsg::Input)
+                .size(dim::font_ui())
+                .padding(0)
+                .width(Length::Fill)
+                .style(overlay::bare_input_style),
+            text(state.counter()).size(dim::font_small()).color(t.text_tertiary).wrapping(iced::widget::text::Wrapping::None),
+        ]
+        .spacing(dim::space_m())
+        .align_y(iced::Alignment::Center),
+    )
+    .padding([0.0, 10.0])
+    .width(Length::Fill)
+    .height(Length::Fixed(dim::scaled(34.0)))
+    .align_y(iced::alignment::Vertical::Center)
+    .style(overlay::field_frame_style(dim::radius_button(), true));
+    let case = button(container(text("Aa").size(dim::font_small()).font(fonts::UI_SEMIBOLD)).center_y(Length::Fill))
+        .padding([0.0, dim::space_m()])
+        .height(Length::Fixed(dim::scaled(30.0)))
         .on_press(SearchMsg::ToggleCase)
-        .style(if state.case_sensitive { button::primary } else { button::secondary });
-    let counter = text(state.counter()).size(13).width(Length::Shrink);
+        .style(theme::button_style_with_radius(if state.case_sensitive { ButtonKind::Soft } else { ButtonKind::Ghost }, 7.0));
     let content = row![
-        text_input(tr("Search…"), &state.query)
-            .id(state.id.clone())
-            .on_input(SearchMsg::Input)
-            .size(13)
-            .padding([3, 6])
-            .width(Length::Fixed(190.0)),
-        case_button,
-        counter,
-        button(small("↑")).padding([2, 6]).on_press(SearchMsg::Prev).style(button::secondary),
-        button(small("↓")).padding([2, 6]).on_press(SearchMsg::Next).style(button::secondary),
-        button(small("×")).padding([2, 6]).on_press(SearchMsg::Close).style(button::secondary),
+        field,
+        case,
+        overlay::icon_action(Glyph::ChevronUp, t.text_icon, SearchMsg::Prev),
+        overlay::icon_action(Glyph::ChevronDown, t.text_icon, SearchMsg::Next),
+        overlay::icon_action(Glyph::TabClose, t.text_tertiary, SearchMsg::Close),
     ]
-    .spacing(4)
+    .spacing(dim::space_xs())
     .align_y(iced::Alignment::Center);
-    container(content)
-        .padding(4)
-        .style(|_theme| container::Style {
-            background: Some(iced::Background::Color(theme::tokens().card)),
-            border: Border { color: theme::tokens().verdigris, width: 1.0, radius: 4.0.into() },
-            ..container::Style::default()
-        })
-        .into()
+    overlay::card(content, CardKind::Floating).padding(dim::space_s()).width(Length::Fixed(dim::search_width())).into()
 }
 
 #[cfg(test)]

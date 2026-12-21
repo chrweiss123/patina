@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Line icons drawn by hand (independent of system fonts) after the design's
+//! 24-unit icons: header and window buttons, menu entries, list marks.
+
+use crate::theme::dim;
+use iced::widget::canvas::{self, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
+use iced::{Color, Element, Point, Radians, Rectangle, Renderer, Size, Theme};
+
+/// The icon set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Plus,
+    Search,
+    Gear,
+    Broadcast,
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+    /// The small x on a tab.
+    TabClose,
+    Copy,
+    Paste,
+    SelectAll,
+    SplitBeside,
+    SplitBelow,
+    Pencil,
+    /// A list with bullets (host lists).
+    List,
+    ChevronUp,
+    ChevronDown,
+    Check,
+    Warning,
+}
+
+impl Glyph {
+    /// Icon size in px and stroke width in 24-unit design coordinates.
+    pub fn spec(self) -> (f32, f32) {
+        match self {
+            Glyph::Plus => (15.0, 2.0),
+            Glyph::Search | Glyph::Gear | Glyph::Broadcast => (dim::icon_header(), 2.0),
+            Glyph::Minimize | Glyph::Maximize | Glyph::Restore | Glyph::Close => (11.0, 2.4),
+            Glyph::TabClose => (12.0, 2.2),
+            Glyph::Copy | Glyph::Paste | Glyph::SelectAll | Glyph::SplitBeside | Glyph::SplitBelow | Glyph::Pencil | Glyph::List => (15.0, 2.0),
+            Glyph::ChevronUp | Glyph::ChevronDown => (15.0, 2.2),
+            Glyph::Check => (12.0, 3.0),
+            Glyph::Warning => (20.0, 2.0),
+        }
+    }
+}
+
+pub struct GlyphProgram {
+    glyph: Glyph,
+    color: Color,
+    /// Icon size in px; `None`: the glyph's own.
+    icon: Option<f32>,
+}
+
+impl<M> Program<M> for GlyphProgram {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: iced::mouse::Cursor) -> Vec<Geometry> {
+        let (default_icon, units) = self.glyph.spec();
+        let icon = dim::scaled(self.icon.unwrap_or(default_icon));
+        let k = icon / 24.0;
+        let (left, top) = ((bounds.width - icon) / 2.0, (bounds.height - icon) / 2.0);
+        let p = |x: f32, y: f32| Point::new(left + x * k, top + y * k);
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let stroke = Stroke::default()
+            .with_width(units * k)
+            .with_color(self.color)
+            .with_line_cap(LineCap::Round)
+            .with_line_join(LineJoin::Round);
+        let line = |frame: &mut canvas::Frame, a: (f32, f32), b: (f32, f32)| {
+            frame.stroke(&Path::line(p(a.0, a.1), p(b.0, b.1)), stroke);
+        };
+        // An arc of the circle around (12, 12), angles in degrees (y points down).
+        let arc = |frame: &mut canvas::Frame, radius: f32, from: f32, to: f32| {
+            let arc = canvas::path::Arc {
+                center: p(12.0, 12.0),
+                radius: radius * k,
+                start_angle: Radians(from.to_radians()),
+                end_angle: Radians(to.to_radians()),
+            };
+            frame.stroke(&Path::new(|b| b.arc(arc)), stroke);
+        };
+        match self.glyph {
+            Glyph::Plus => {
+                line(&mut frame, (12.0, 5.0), (12.0, 19.0));
+                line(&mut frame, (5.0, 12.0), (19.0, 12.0));
+            }
+            Glyph::Search => {
+                frame.stroke(&Path::circle(p(11.0, 11.0), 6.5 * k), stroke);
+                line(&mut frame, (16.0, 16.0), (20.0, 20.0));
+            }
+            Glyph::Gear => {
+                // Eight teeth around a ring, with the hub in the middle.
+                let at = |radius: f32, degrees: f32| {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    p(12.0 + radius * cos, 12.0 + radius * sin)
+                };
+                let outline = Path::new(|b| {
+                    for tooth in 0..8 {
+                        let centre = tooth as f32 * 45.0;
+                        let points = [(7.3, centre - 17.0), (9.6, centre - 10.0), (9.6, centre + 10.0), (7.3, centre + 17.0)];
+                        for (i, (radius, degrees)) in points.into_iter().enumerate() {
+                            if tooth == 0 && i == 0 {
+                                b.move_to(at(radius, degrees));
+                            } else {
+                                b.line_to(at(radius, degrees));
+                            }
+                        }
+                    }
+                    b.close();
+                });
+                frame.stroke(&outline, stroke);
+                frame.stroke(&Path::circle(p(12.0, 12.0), 3.0 * k), stroke);
+            }
+            Glyph::Broadcast => {
+                frame.stroke(&Path::circle(p(12.0, 12.0), 2.0 * k), stroke);
+                for radius in [6.0, 10.0] {
+                    arc(&mut frame, radius, -45.0, 45.0);
+                    arc(&mut frame, radius, 135.0, 225.0);
+                }
+            }
+            Glyph::Minimize => line(&mut frame, (6.0, 12.0), (18.0, 12.0)),
+            Glyph::Maximize => {
+                let square = Path::rounded_rectangle(p(6.0, 6.0), Size::new(12.0 * k, 12.0 * k), (2.0 * k).into());
+                frame.stroke(&square, stroke);
+            }
+            Glyph::Restore => {
+                let front = Path::rounded_rectangle(p(5.5, 9.0), Size::new(9.5 * k, 9.5 * k), (1.5 * k).into());
+                frame.stroke(&front, stroke);
+                let back = Path::new(|b| {
+                    b.move_to(p(9.0, 9.0));
+                    b.line_to(p(9.0, 5.5));
+                    b.line_to(p(18.5, 5.5));
+                    b.line_to(p(18.5, 15.0));
+                    b.line_to(p(15.0, 15.0));
+                });
+                frame.stroke(&back, stroke);
+            }
+            Glyph::Close | Glyph::TabClose => {
+                line(&mut frame, (6.0, 6.0), (18.0, 18.0));
+                line(&mut frame, (18.0, 6.0), (6.0, 18.0));
+            }
+            Glyph::Copy => {
+                frame.stroke(&Path::rounded_rectangle(p(9.0, 9.0), Size::new(11.0 * k, 11.0 * k), (2.0 * k).into()), stroke);
+                let back = Path::new(|b| {
+                    b.move_to(p(5.0, 15.0));
+                    b.line_to(p(5.0, 6.0));
+                    b.quadratic_curve_to(p(5.0, 3.0), p(8.0, 3.0));
+                    b.line_to(p(15.0, 3.0));
+                });
+                frame.stroke(&back, stroke);
+            }
+            Glyph::Paste => {
+                frame.stroke(&Path::rounded_rectangle(p(6.0, 4.0), Size::new(12.0 * k, 17.0 * k), (2.0 * k).into()), stroke);
+                let clip = Path::new(|b| {
+                    b.move_to(p(9.0, 4.0));
+                    b.line_to(p(15.0, 4.0));
+                    b.line_to(p(15.0, 7.0));
+                    b.line_to(p(9.0, 7.0));
+                    b.close();
+                });
+                frame.stroke(&clip, stroke);
+            }
+            Glyph::SelectAll => {
+                frame.stroke(&Path::rounded_rectangle(p(4.0, 4.0), Size::new(16.0 * k, 16.0 * k), (2.0 * k).into()), stroke);
+                line(&mut frame, (8.0, 10.0), (16.0, 10.0));
+                line(&mut frame, (8.0, 14.0), (13.0, 14.0));
+            }
+            Glyph::SplitBeside | Glyph::SplitBelow => {
+                frame.stroke(&Path::rounded_rectangle(p(3.0, 4.0), Size::new(18.0 * k, 16.0 * k), (2.0 * k).into()), stroke);
+                if self.glyph == Glyph::SplitBeside {
+                    line(&mut frame, (12.0, 4.0), (12.0, 20.0));
+                } else {
+                    line(&mut frame, (3.0, 12.0), (21.0, 12.0));
+                }
+            }
+            Glyph::Pencil => {
+                let outline = Path::new(|b| {
+                    b.move_to(p(4.0, 20.0));
+                    b.line_to(p(8.0, 20.0));
+                    b.line_to(p(19.0, 9.0));
+                    b.line_to(p(15.0, 5.0));
+                    b.line_to(p(4.0, 16.0));
+                    b.close();
+                });
+                frame.stroke(&outline, stroke);
+            }
+            Glyph::List => {
+                for y in [7.0, 12.0, 17.0] {
+                    line(&mut frame, (9.0, y), (20.0, y));
+                    frame.fill(&Path::circle(p(4.8, y), 1.1 * k), self.color);
+                }
+            }
+            Glyph::ChevronUp | Glyph::ChevronDown => {
+                let (from, tip) = if self.glyph == Glyph::ChevronUp { (15.0, 9.0) } else { (9.0, 15.0) };
+                line(&mut frame, (6.0, from), (12.0, tip));
+                line(&mut frame, (12.0, tip), (18.0, from));
+            }
+            Glyph::Check => {
+                line(&mut frame, (5.0, 12.5), (9.5, 17.0));
+                line(&mut frame, (9.5, 17.0), (19.0, 7.5));
+            }
+            Glyph::Warning => {
+                let triangle = Path::new(|b| {
+                    b.move_to(p(12.0, 4.0));
+                    b.line_to(p(21.0, 19.5));
+                    b.line_to(p(3.0, 19.5));
+                    b.close();
+                });
+                frame.stroke(&triangle, stroke);
+                line(&mut frame, (12.0, 10.0), (12.0, 14.0));
+                frame.fill(&Path::circle(p(12.0, 16.8), 1.0 * k), self.color);
+            }
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
+
+pub fn glyph_canvas<M>(glyph: Glyph, color: Color, icon: Option<f32>, width: f32, height: f32) -> Canvas<GlyphProgram, M> {
+    Canvas::new(GlyphProgram { glyph, color, icon }).width(width).height(height)
+}
+
+/// A square icon of `size` px (the glyph fills it at its own size) for rows and labels.
+pub fn icon<'a, M: 'a>(glyph: Glyph, color: Color, size: f32) -> Element<'a, M> {
+    glyph_canvas(glyph, color, None, size, size).into()
+}

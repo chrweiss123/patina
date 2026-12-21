@@ -7,15 +7,16 @@
 //! window buttons).
 
 use crate::fonts;
+use crate::icons::{glyph_canvas, Glyph};
 use crate::i18n::{fill, tr};
 use crate::theme::{self, dim, ButtonKind};
 use iced::mouse::Interaction;
 use iced::mouse::ScrollDelta;
-use iced::widget::canvas::{self, Cache, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
+use iced::widget::canvas::{Cache, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
 use iced::widget::scrollable::{self, AbsoluteOffset, Scrollbar};
 use iced::widget::{button, container, mouse_area, responsive, row, stack, text, Space};
 use iced::window::Direction;
-use iced::{Background, Border, Color, Element, Length, Padding, Point, Radians, Rectangle, Renderer, Size, Theme};
+use iced::{Background, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
 
 /// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
@@ -343,138 +344,6 @@ impl<M> Program<M> for Logo {
         });
         vec![geometry]
     }
-}
-
-/// Button icons, drawn by hand (independent of system fonts) after the
-/// design's 24-unit line icons.
-#[derive(Clone, Copy, Debug)]
-enum Glyph {
-    Plus,
-    Search,
-    Gear,
-    Broadcast,
-    Minimize,
-    Maximize,
-    Restore,
-    Close,
-    /// The small x on a tab.
-    TabClose,
-}
-
-impl Glyph {
-    /// Icon size in px and stroke width in 24-unit design coordinates.
-    fn spec(self) -> (f32, f32) {
-        match self {
-            Glyph::Plus => (15.0, 2.0),
-            Glyph::Search | Glyph::Gear | Glyph::Broadcast => (dim::icon_header(), 2.0),
-            Glyph::Minimize | Glyph::Maximize | Glyph::Restore | Glyph::Close => (11.0, 2.4),
-            Glyph::TabClose => (12.0, 2.2),
-        }
-    }
-}
-
-struct GlyphProgram {
-    glyph: Glyph,
-    color: Color,
-    /// Icon size in px; `None`: the glyph's own.
-    icon: Option<f32>,
-}
-
-impl<M> Program<M> for GlyphProgram {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: iced::mouse::Cursor) -> Vec<Geometry> {
-        let (default_icon, units) = self.glyph.spec();
-        let icon = dim::scaled(self.icon.unwrap_or(default_icon));
-        let k = icon / 24.0;
-        let (left, top) = ((bounds.width - icon) / 2.0, (bounds.height - icon) / 2.0);
-        let p = |x: f32, y: f32| Point::new(left + x * k, top + y * k);
-        let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let stroke = Stroke::default()
-            .with_width(units * k)
-            .with_color(self.color)
-            .with_line_cap(LineCap::Round)
-            .with_line_join(LineJoin::Round);
-        let line = |frame: &mut canvas::Frame, a: (f32, f32), b: (f32, f32)| {
-            frame.stroke(&Path::line(p(a.0, a.1), p(b.0, b.1)), stroke);
-        };
-        // An arc of the circle around (12, 12), angles in degrees (y points down).
-        let arc = |frame: &mut canvas::Frame, radius: f32, from: f32, to: f32| {
-            let arc = canvas::path::Arc {
-                center: p(12.0, 12.0),
-                radius: radius * k,
-                start_angle: Radians(from.to_radians()),
-                end_angle: Radians(to.to_radians()),
-            };
-            frame.stroke(&Path::new(|b| b.arc(arc)), stroke);
-        };
-        match self.glyph {
-            Glyph::Plus => {
-                line(&mut frame, (12.0, 5.0), (12.0, 19.0));
-                line(&mut frame, (5.0, 12.0), (19.0, 12.0));
-            }
-            Glyph::Search => {
-                frame.stroke(&Path::circle(p(11.0, 11.0), 6.5 * k), stroke);
-                line(&mut frame, (16.0, 16.0), (20.0, 20.0));
-            }
-            Glyph::Gear => {
-                // Eight teeth around a ring, with the hub in the middle.
-                let at = |radius: f32, degrees: f32| {
-                    let (sin, cos) = degrees.to_radians().sin_cos();
-                    p(12.0 + radius * cos, 12.0 + radius * sin)
-                };
-                let outline = Path::new(|b| {
-                    for tooth in 0..8 {
-                        let centre = tooth as f32 * 45.0;
-                        let points = [(7.3, centre - 17.0), (9.6, centre - 10.0), (9.6, centre + 10.0), (7.3, centre + 17.0)];
-                        for (i, (radius, degrees)) in points.into_iter().enumerate() {
-                            if tooth == 0 && i == 0 {
-                                b.move_to(at(radius, degrees));
-                            } else {
-                                b.line_to(at(radius, degrees));
-                            }
-                        }
-                    }
-                    b.close();
-                });
-                frame.stroke(&outline, stroke);
-                frame.stroke(&Path::circle(p(12.0, 12.0), 3.0 * k), stroke);
-            }
-            Glyph::Broadcast => {
-                frame.stroke(&Path::circle(p(12.0, 12.0), 2.0 * k), stroke);
-                for radius in [6.0, 10.0] {
-                    arc(&mut frame, radius, -45.0, 45.0);
-                    arc(&mut frame, radius, 135.0, 225.0);
-                }
-            }
-            Glyph::Minimize => line(&mut frame, (6.0, 12.0), (18.0, 12.0)),
-            Glyph::Maximize => {
-                let square = Path::rounded_rectangle(p(6.0, 6.0), Size::new(12.0 * k, 12.0 * k), (2.0 * k).into());
-                frame.stroke(&square, stroke);
-            }
-            Glyph::Restore => {
-                let front = Path::rounded_rectangle(p(5.5, 9.0), Size::new(9.5 * k, 9.5 * k), (1.5 * k).into());
-                frame.stroke(&front, stroke);
-                let back = Path::new(|b| {
-                    b.move_to(p(9.0, 9.0));
-                    b.line_to(p(9.0, 5.5));
-                    b.line_to(p(18.5, 5.5));
-                    b.line_to(p(18.5, 15.0));
-                    b.line_to(p(15.0, 15.0));
-                });
-                frame.stroke(&back, stroke);
-            }
-            Glyph::Close | Glyph::TabClose => {
-                line(&mut frame, (6.0, 6.0), (18.0, 18.0));
-                line(&mut frame, (18.0, 6.0), (6.0, 18.0));
-            }
-        }
-        vec![frame.into_geometry()]
-    }
-}
-
-fn glyph_canvas(glyph: Glyph, color: Color, icon: Option<f32>, width: f32, height: f32) -> Canvas<GlyphProgram, Event> {
-    Canvas::new(GlyphProgram { glyph, color, icon }).width(width).height(height)
 }
 
 /// Square button with a drawn icon; `radius` is half the size for round ones.
