@@ -2,14 +2,13 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Osc52, Term};
 use alacritty_terminal::tty::{self, Options, Shell};
 use iced::futures::channel::mpsc::UnboundedSender;
@@ -28,6 +27,8 @@ const SCROLLBACK_LINES: usize = 10_000;
 pub struct Listener {
     id: PaneId,
     tx: UnboundedSender<(PaneId, Event)>,
+    /// Ein Wakeup ist unterwegs und noch nicht von der GUI verarbeitet.
+    wakeup_pending: Arc<AtomicBool>,
 }
 
 impl EventListener for Listener {
@@ -35,6 +36,12 @@ impl EventListener for Listener {
         match event {
             // Sicherheit: Programme dürfen das Clipboard weder lesen noch schreiben.
             Event::ClipboardStore(..) | Event::ClipboardLoad(..) => {}
+            // Wakeups zusammenfassen: bei viel Ausgabe genügt ein Neuzeichnen pro Durchlauf.
+            Event::Wakeup => {
+                if !self.wakeup_pending.swap(true, Ordering::AcqRel) {
+                    let _ = self.tx.unbounded_send((self.id, Event::Wakeup));
+                }
+            }
             other => {
                 // Schlägt nur fehl, wenn die GUI schon beendet ist.
                 let _ = self.tx.unbounded_send((self.id, other));
@@ -66,6 +73,8 @@ impl Dimensions for GridSize {
 pub struct Session {
     pub term: Arc<FairMutex<Term<Listener>>>,
     notifier: Notifier,
+    wakeup_pending: Arc<AtomicBool>,
+    window_size: WindowSize,
 }
 
 impl Session {
@@ -84,7 +93,8 @@ impl Session {
             osc52: Osc52::Disabled,
             ..Config::default()
         };
-        let listener = Listener { id, tx };
+        let wakeup_pending = Arc::new(AtomicBool::new(false));
+        let listener = Listener { id, tx, wakeup_pending: wakeup_pending.clone() };
         let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
 
         let env = HashMap::from([
@@ -92,14 +102,15 @@ impl Session {
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
         ]);
         let options = Options { shell, env, ..Options::default() };
-        let pty = tty::new(&options, window_size(size, cell), id)?;
+        let window_size = window_size(size, cell);
+        let pty = tty::new(&options, window_size, id)?;
 
         let event_loop = EventLoop::new(term.clone(), listener, pty, false, false)?;
         let notifier = Notifier(event_loop.channel());
         // Der Thread endet mit Msg::Shutdown (siehe Drop) bzw. beim Ende der Shell.
         event_loop.spawn();
 
-        Ok(Self { term, notifier })
+        Ok(Self { term, notifier, wakeup_pending, window_size })
     }
 
     /// Schickt Bytes (Tastatureingabe, Einfügen) an die Shell.
@@ -109,17 +120,38 @@ impl Session {
 
     /// Meldet eine neue Größe an Terminal-Zustand und PTY.
     pub fn resize(&mut self, size: GridSize, cell: (u16, u16)) {
+        self.window_size = window_size(size, cell);
         self.term.lock().resize(size);
-        self.notifier.on_resize(window_size(size, cell));
+        self.notifier.on_resize(self.window_size);
+    }
+
+    /// Aktuelle Größe in Zellen und Pixeln.
+    pub fn window_size(&self) -> WindowSize {
+        self.window_size
+    }
+
+    /// Die GUI hat das letzte Wakeup verarbeitet; das nächste darf wieder gemeldet werden.
+    pub fn wakeup_handled(&self) {
+        self.wakeup_pending.store(false, Ordering::Release);
+    }
+
+    /// Scrollt die Ansicht (positiv = in den Verlauf, negativ = Richtung Ende).
+    pub fn scroll(&self, lines: i32) {
+        self.term.lock().scroll_display(Scroll::Delta(lines));
     }
 
     /// Sichtbarer Inhalt als Text (eine Zeile pro Rasterzeile, ohne Leerraum am Ende).
+    #[cfg(test)]
     pub fn visible_text(&self) -> String {
+        use alacritty_terminal::index::{Column, Line};
+        use alacritty_terminal::term::cell::Flags;
+
         let term = self.term.lock();
         let grid = term.grid();
         let mut out = String::new();
+        let offset = grid.display_offset() as i32;
         for line in 0..grid.screen_lines() {
-            let row = &grid[Line(line as i32)];
+            let row = &grid[Line(line as i32 - offset)];
             let mut text = String::new();
             for col in 0..grid.columns() {
                 let cell = &row[Column(col)];
@@ -215,5 +247,26 @@ mod tests {
         while let Ok((_, event)) = rx.try_recv() {
             assert!(!matches!(event, Event::ClipboardStore(..) | Event::ClipboardLoad(..)));
         }
+    }
+
+    #[test]
+    fn scrollback_shows_older_lines() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 40, lines: 5 };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let session = Session::new(3, Some(shell), size, (8, 16), tx).unwrap();
+
+        session.write(b"seq 1 100; echo fertig\n".as_slice());
+        assert!(wait_for(&session, "fertig\n$"));
+        assert!(!session.visible_text().contains("\n50\n"));
+
+        // 50 Zeilen zurück: Zeile 50 (Verlauf) muss sichtbar werden, das Ende nicht mehr.
+        session.scroll(50);
+        let text = session.visible_text();
+        assert!(!text.contains("fertig"), "{text}");
+        assert!(text.lines().any(|l| l.trim().parse::<u32>().is_ok_and(|n| (40..60).contains(&n))), "{text}");
+
+        session.scroll(-1000);
+        assert!(session.visible_text().contains("fertig"));
     }
 }

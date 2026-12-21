@@ -1,0 +1,424 @@
+//! Darstellung des Terminal-Rasters als iced-Canvas: Hintergründe, Text,
+//! Cursor, Auswahl sowie Mausrad (Scrollback bzw. Weitergabe an Programme).
+
+use std::sync::Arc;
+
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{Term, TermMode};
+use alacritty_terminal::vte::ansi::{CursorShape, Rgb};
+use iced::advanced::graphics::text::Paragraph;
+use iced::advanced::text::{Paragraph as _, Text as CoreText};
+use iced::alignment::Vertical;
+use iced::font::{Style, Weight};
+use iced::mouse::{self, ScrollDelta};
+use iced::widget::canvas::{self, Action, Cache, Event, Frame, Geometry, Program, Text};
+use iced::widget::text::{Alignment, LineHeight, Shaping, Wrapping};
+use iced::{Font, Pixels, Point, Rectangle, Renderer, Size, Theme};
+
+use crate::boxdraw;
+use crate::colors::{self, dimmed, rgb_for_index, to_iced};
+use crate::session::Listener;
+
+/// Schriftgröße in logischen Pixeln.
+pub const FONT_SIZE: f32 = 14.0;
+/// Zeilenhöhe als Vielfaches der Schriftgröße.
+const LINE_HEIGHT_FACTOR: f32 = 1.3;
+/// Zeilen pro Mausrad-Raste.
+const WHEEL_LINES: f32 = 3.0;
+/// Dicke von Unterstreichung und Strich-/Beam-Cursor in Pixeln.
+const LINE_THICKNESS: f32 = 1.5;
+
+const FONT: Font = Font::MONOSPACE;
+
+/// Größe einer Rasterzelle in Pixeln.
+#[derive(Clone, Copy, Debug)]
+pub struct CellMetrics {
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Misst die Zellgröße der Monospace-Schrift (Breite aus 100 Zeichen, genauer als eins).
+pub fn measure_cell() -> CellMetrics {
+    const SAMPLES: usize = 100;
+    let sample = "M".repeat(SAMPLES);
+    let paragraph = Paragraph::with_text(CoreText {
+        content: sample.as_str(),
+        bounds: Size::INFINITE,
+        size: Pixels(FONT_SIZE),
+        line_height: LineHeight::default(),
+        font: FONT,
+        align_x: Alignment::Left,
+        align_y: Vertical::Top,
+        shaping: Shaping::Basic,
+        wrapping: Wrapping::None,
+    });
+    CellMetrics {
+        width: paragraph.min_bounds().width / SAMPLES as f32,
+        height: (FONT_SIZE * LINE_HEIGHT_FACTOR).round(),
+    }
+}
+
+/// Meldungen der Ansicht an die Anwendung.
+#[derive(Debug, Clone)]
+pub enum ViewEvent {
+    /// Die Zeichenfläche hat eine neue Größe.
+    Resized(Size),
+    /// Scrollback verschieben (positiv = in den Verlauf).
+    Scroll(i32),
+    /// Bytes an die Shell senden (Mausrad für Programme mit Mausmodus).
+    Write(Vec<u8>),
+}
+
+/// Zeichenfläche für ein Terminal.
+pub struct TerminalView<'a> {
+    pub term: &'a Arc<FairMutex<Term<Listener>>>,
+    pub cache: &'a Cache,
+    pub metrics: CellMetrics,
+    pub focused: bool,
+}
+
+#[derive(Default)]
+pub struct ViewState {
+    size: Size,
+    /// Noch nicht ausgewertete Bruchteile von Zeilen beim Scrollen.
+    wheel_remainder: f32,
+}
+
+impl Program<ViewEvent> for TerminalView<'_> {
+    type State = ViewState;
+
+    fn update(
+        &self,
+        state: &mut ViewState,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<Action<ViewEvent>> {
+        if bounds.size() != state.size && bounds.width >= 1.0 && bounds.height >= 1.0 {
+            state.size = bounds.size();
+            return Some(Action::publish(ViewEvent::Resized(state.size)));
+        }
+
+        let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event else {
+            return None;
+        };
+        let position = cursor.position_in(bounds)?;
+        let lines = match *delta {
+            ScrollDelta::Lines { y, .. } => y * WHEEL_LINES,
+            ScrollDelta::Pixels { y, .. } => y / self.metrics.height,
+        };
+        state.wheel_remainder += lines;
+        let steps = state.wheel_remainder.trunc();
+        state.wheel_remainder -= steps;
+        if steps == 0.0 {
+            return None;
+        }
+
+        let mode = *self.term.lock().mode();
+        let up = steps > 0.0;
+        let count = steps.abs() as usize;
+        let message = if mode.intersects(TermMode::MOUSE_MODE) {
+            let column = (position.x / self.metrics.width) as usize + 1;
+            let row = (position.y / self.metrics.height) as usize + 1;
+            let report = mouse_wheel_report(up, column, row, mode.contains(TermMode::SGR_MOUSE));
+            ViewEvent::Write(report.repeat(count))
+        } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+            // Alternativbildschirm (less, vim): Mausrad wird zu Pfeiltasten.
+            let arrow: &[u8] = match (up, mode.contains(TermMode::APP_CURSOR)) {
+                (true, true) => b"\x1bOA",
+                (true, false) => b"\x1b[A",
+                (false, true) => b"\x1bOB",
+                (false, false) => b"\x1b[B",
+            };
+            ViewEvent::Write(arrow.repeat(count))
+        } else {
+            ViewEvent::Scroll(steps as i32)
+        };
+        Some(Action::publish(message).and_capture())
+    }
+
+    fn draw(
+        &self,
+        _state: &ViewState,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
+            let term = self.term.lock();
+            paint(frame, &term, self.metrics, self.focused);
+        });
+        vec![geometry]
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &ViewState,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if cursor.is_over(bounds) {
+            mouse::Interaction::Text
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
+/// Mausrad-Meldung für Programme mit Mausmodus (Spalte und Zeile ab 1).
+fn mouse_wheel_report(up: bool, column: usize, row: usize, sgr: bool) -> Vec<u8> {
+    let button = if up { 64 } else { 65 };
+    if sgr {
+        format!("\x1b[<{button};{column};{row}M").into_bytes()
+    } else {
+        // Klassisches Format: Werte um 32 verschoben, höchstens ein Byte.
+        let byte = |v: usize| (32 + v).min(255) as u8;
+        vec![0x1b, b'[', b'M', byte(button), byte(column), byte(row)]
+    }
+}
+
+/// Zeichnet den sichtbaren Terminalinhalt.
+fn paint(frame: &mut Frame, term: &Term<Listener>, metrics: CellMetrics, focused: bool) {
+    let content = term.renderable_content();
+    let overrides = content.colors;
+    let default_bg = rgb_for_index(257, overrides);
+    let offset = content.display_offset as i32;
+    let cursor = content.cursor;
+    let cursor_row = cursor.point.line.0 + offset;
+    let cursor_col = cursor.point.column.0;
+    let block_cursor = focused && cursor.shape == CursorShape::Block;
+
+    frame.fill_rectangle(Point::ORIGIN, frame.size(), to_iced(default_bg));
+
+    let mut painter = RowPainter::new(metrics, default_bg);
+    for indexed in content.display_iter {
+        let row = indexed.point.line.0 + offset;
+        if row < 0 {
+            continue;
+        }
+        if painter.row != row {
+            painter.finish_row(frame);
+            painter.row = row;
+        }
+        let cell = &indexed.cell;
+        let col = indexed.point.column.0;
+        let flags = cell.flags;
+
+        let mut fg = colors::resolve(cell.fg, overrides);
+        let mut bg = colors::resolve(cell.bg, overrides);
+        if flags.contains(Flags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        if flags.contains(Flags::DIM) {
+            fg = dimmed(fg);
+        }
+        if content.selection.is_some_and(|s| s.contains(indexed.point)) {
+            bg = colors::SELECTION;
+        }
+        if block_cursor && row == cursor_row && col == cursor_col {
+            fg = default_bg;
+            bg = rgb_for_index(258, overrides);
+        }
+        if flags.contains(Flags::HIDDEN) {
+            fg = bg;
+        }
+
+        painter.push_background(frame, col, bg);
+
+        if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+            continue;
+        }
+        let style = TextStyle {
+            fg,
+            bold: flags.intersects(Flags::BOLD),
+            italic: flags.contains(Flags::ITALIC),
+        };
+        let extra = cell.zerowidth();
+        match cell.c {
+            ' ' | '\0' => painter.push_space(),
+            c if c.is_ascii_graphic() && extra.is_none() => painter.push_char(frame, col, c, style),
+            c if painter.draw_box(frame, col, c, fg) => {}
+            c => {
+                let mut text = String::from(c);
+                text.extend(extra.into_iter().flatten());
+                painter.draw_text(frame, col, text, style, Shaping::Advanced);
+            }
+        }
+        if flags.intersects(Flags::ALL_UNDERLINES) {
+            painter.line(frame, col, metrics.height - LINE_THICKNESS - 1.0, fg);
+        }
+        if flags.contains(Flags::STRIKEOUT) {
+            painter.line(frame, col, metrics.height / 2.0, fg);
+        }
+    }
+    painter.finish_row(frame);
+
+    // Cursor-Formen, die nicht die Zelle einfärben (Block bei Fokus ist oben erledigt).
+    let on_screen = cursor_row >= 0 && (cursor_row as f32) * metrics.height < frame.height();
+    if on_screen && cursor.shape != CursorShape::Hidden {
+        let color = to_iced(rgb_for_index(258, overrides));
+        let origin = Point::new(cursor_col as f32 * metrics.width, cursor_row as f32 * metrics.height);
+        let cell = Size::new(metrics.width, metrics.height);
+        match cursor.shape {
+            CursorShape::Block if focused => {}
+            CursorShape::Block | CursorShape::HollowBlock => {
+                let path = canvas::Path::rectangle(origin, cell);
+                frame.stroke(&path, canvas::Stroke::default().with_color(color).with_width(1.0));
+            }
+            CursorShape::Underline => {
+                let at = Point::new(origin.x, origin.y + metrics.height - LINE_THICKNESS);
+                frame.fill_rectangle(at, Size::new(metrics.width, LINE_THICKNESS), color);
+            }
+            CursorShape::Beam => {
+                frame.fill_rectangle(origin, Size::new(LINE_THICKNESS, metrics.height), color);
+            }
+            CursorShape::Hidden => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct TextStyle {
+    fg: Rgb,
+    bold: bool,
+    italic: bool,
+}
+
+struct TextRun {
+    start_col: usize,
+    text: String,
+    style: TextStyle,
+}
+
+/// Sammelt Zellen einer Zeile zu Hintergrund- und Textläufen, damit nur wenige
+/// Zeichenbefehle nötig sind.
+struct RowPainter {
+    metrics: CellMetrics,
+    default_bg: Rgb,
+    row: i32,
+    /// (erste Spalte, Anzahl, Farbe) des offenen Hintergrundlaufs.
+    background: Option<(usize, usize, Rgb)>,
+    run: Option<TextRun>,
+}
+
+impl RowPainter {
+    fn new(metrics: CellMetrics, default_bg: Rgb) -> Self {
+        Self { metrics, default_bg, row: -1, background: None, run: None }
+    }
+
+    fn y(&self) -> f32 {
+        self.row as f32 * self.metrics.height
+    }
+
+    fn push_background(&mut self, frame: &mut Frame, col: usize, bg: Rgb) {
+        if let Some((start, len, color)) = &mut self.background {
+            if *color == bg && *start + *len == col {
+                *len += 1;
+                return;
+            }
+        }
+        self.flush_background(frame);
+        if bg != self.default_bg {
+            self.background = Some((col, 1, bg));
+        }
+    }
+
+    fn flush_background(&mut self, frame: &mut Frame) {
+        if let Some((start, len, color)) = self.background.take() {
+            let at = Point::new(start as f32 * self.metrics.width, self.y());
+            // Etwas überlappen, damit zwischen Zellen keine Haarlinien entstehen.
+            let size = Size::new(len as f32 * self.metrics.width + 0.5, self.metrics.height);
+            frame.fill_rectangle(at, size, to_iced(color));
+        }
+    }
+
+    /// Leerzeichen bleiben im Lauf, damit Wörter nicht einzeln gezeichnet werden.
+    fn push_space(&mut self) {
+        if let Some(run) = &mut self.run {
+            run.text.push(' ');
+        }
+    }
+
+    fn push_char(&mut self, frame: &mut Frame, col: usize, c: char, style: TextStyle) {
+        if self.run.as_ref().is_some_and(|run| run.style != style) {
+            self.flush_run(frame);
+        }
+        self.run
+            .get_or_insert_with(|| TextRun { start_col: col, text: String::new(), style })
+            .text
+            .push(c);
+    }
+
+    fn flush_run(&mut self, frame: &mut Frame) {
+        if let Some(run) = self.run.take() {
+            let text = run.text.trim_end().to_owned();
+            if !text.is_empty() {
+                self.draw_text(frame, run.start_col, text, run.style, Shaping::Basic);
+            }
+        }
+    }
+
+    /// Zeichnet Text ab einer Spalte; vorher wird ein offener Lauf abgeschlossen.
+    fn draw_text(
+        &mut self,
+        frame: &mut Frame,
+        col: usize,
+        content: String,
+        style: TextStyle,
+        shaping: Shaping,
+    ) {
+        self.flush_run(frame);
+        let font = Font {
+            weight: if style.bold { Weight::Bold } else { Weight::Normal },
+            style: if style.italic { Style::Italic } else { Style::Normal },
+            ..FONT
+        };
+        frame.fill_text(Text {
+            content,
+            position: Point::new(col as f32 * self.metrics.width, self.y()),
+            max_width: f32::INFINITY,
+            color: to_iced(style.fg),
+            size: Pixels(FONT_SIZE),
+            line_height: LineHeight::Absolute(Pixels(self.metrics.height)),
+            font,
+            align_x: Alignment::Left,
+            align_y: Vertical::Top,
+            shaping,
+        });
+    }
+
+    /// Zeichnet Rahmen- und Blockzeichen selbst; `false`, wenn `c` keines ist.
+    fn draw_box(&mut self, frame: &mut Frame, col: usize, c: char, fg: Rgb) -> bool {
+        if !('\u{2500}'..='\u{259f}').contains(&c) {
+            return false;
+        }
+        // Ein offener Textlauf darf nicht über das Zeichen hinweg weiterlaufen.
+        self.flush_run(frame);
+        let (x, y) = (col as f32 * self.metrics.width, self.y());
+        boxdraw::draw(frame, c, x, y, self.metrics.width, self.metrics.height, to_iced(fg))
+    }
+
+    /// Waagerechte Linie über eine Zelle (Unterstreichung, Durchstreichung).
+    fn line(&self, frame: &mut Frame, col: usize, dy: f32, color: Rgb) {
+        let at = Point::new(col as f32 * self.metrics.width, self.y() + dy);
+        frame.fill_rectangle(at, Size::new(self.metrics.width, LINE_THICKNESS), to_iced(color));
+    }
+
+    fn finish_row(&mut self, frame: &mut Frame) {
+        self.flush_background(frame);
+        self.flush_run(frame);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wheel_report_formats() {
+        assert_eq!(mouse_wheel_report(true, 5, 7, true), b"\x1b[<64;5;7M".to_vec());
+        assert_eq!(mouse_wheel_report(false, 5, 7, false), vec![0x1b, b'[', b'M', 97, 37, 39]);
+    }
+}
