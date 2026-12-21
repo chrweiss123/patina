@@ -795,7 +795,7 @@ pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
 /// The modal confirmation before a dangerous command reaches live hosts.
 /// Cancel is the default: Enter and Escape cancel, as does a click beside the
 /// panel; only the button or Ctrl+Enter runs the command.
-pub fn confirm_dialog(pending: &PendingRun) -> Element<'_, Msg> {
+pub fn confirm_dialog(pending: &PendingRun, anim: f32) -> Element<'_, Msg> {
     let t = theme::tokens();
     let run = if matches!(pending.origin, Origin::Paste(_)) { "Paste" } else { "Run" };
     let header = row![overlay::icon_tile(Glyph::Warning, PillKind::Live), text(question(pending)).size(theme::dim::font_heading()).font(crate::fonts::UI_SEMIBOLD).width(Length::Fill)]
@@ -825,8 +825,8 @@ pub fn confirm_dialog(pending: &PendingRun) -> Element<'_, Msg> {
         overlay::action(tr(run), ButtonKind::Danger, Some(Msg::Run)),
     ]
     .spacing(theme::dim::space_m());
-    let card = overlay::card(content.push(buttons), CardKind::Panel).padding(22).width(Length::Fixed(theme::dim::confirm_width()));
-    overlay::modal(card, Place::Center, Some(Msg::Cancel))
+    let card = overlay::card(content.push(buttons), CardKind::Panel, anim).padding(22).width(Length::Fixed(theme::dim::confirm_width()));
+    overlay::modal(card, Place::Center, Some(Msg::Cancel), anim)
 }
 
 // ---------------------------------------------------------------------------

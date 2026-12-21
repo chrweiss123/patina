@@ -497,7 +497,7 @@ pub enum SearchMsg {
 
 /// The search bar (shown at the top right of the pane): a floating card with the
 /// field (magnifier, "n of m" counter), the case toggle and the step/close buttons.
-pub fn bar(state: &SearchState) -> Element<'_, SearchMsg> {
+pub fn bar(state: &SearchState, anim: f32) -> Element<'_, SearchMsg> {
     let t = theme::tokens();
     let field = container(
         row![
@@ -533,7 +533,7 @@ pub fn bar(state: &SearchState) -> Element<'_, SearchMsg> {
     ]
     .spacing(dim::space_xs())
     .align_y(iced::Alignment::Center);
-    overlay::card(content, CardKind::Floating).padding(dim::space_s()).width(Length::Fixed(dim::search_width())).into()
+    overlay::card(content, CardKind::Floating, anim).padding(dim::space_s()).width(Length::Fixed(dim::search_width())).into()
 }
 
 #[cfg(test)]

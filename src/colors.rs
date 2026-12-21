@@ -210,7 +210,7 @@ pub fn scheme_from_hints(
 /// Output of `gsettings get org.gnome.desktop.interface <key>`; `None` if the
 /// tool is missing, fails or does not answer within the time limit. At most
 /// 256 bytes are read.
-fn gsettings_get(key: &str) -> Option<String> {
+pub(crate) fn gsettings_get(key: &str) -> Option<String> {
     const TIMEOUT: Duration = Duration::from_millis(500);
     let mut child = Command::new("gsettings")
         .args(["get", "org.gnome.desktop.interface", key])

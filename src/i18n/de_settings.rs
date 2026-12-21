@@ -20,6 +20,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Restore session at startup", "Sitzung beim Start wiederherstellen"),
     ("Reopens tabs, splits, folders and pane names.", "Stellt Tabs, Teilungen, Ordner und Pane-Namen wieder her."),
+    ("Animations", "Animationen"),
+    (
+        "Subtle fades for dialogs and tabs. Off automatically when the system turns animations off.",
+        "Dezente Übergänge für Dialoge und Tabs. Aus, sobald das System Animationen abschaltet.",
+    ),
+    (
+        "PATINA_NO_ANIMATIONS is set: no animations, whatever is chosen here.",
+        "PATINA_NO_ANIMATIONS ist gesetzt: keine Animationen, egal was hier eingestellt ist.",
+    ),
     // Appearance
     ("Color scheme", "Farbschema"),
     ("Patina Dark", "Patina Dunkel"),

@@ -140,14 +140,15 @@ pub fn place(position: Point, menu: Size, window: Size) -> Point {
 }
 
 /// The menu as an overlay over the whole window; a click outside closes it.
-pub fn overlay<'a>(state: State, keymap: &Keymap) -> Element<'a, Message> {
+/// `anim` is the appearance progress of the card (0..1).
+pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Message> {
     let items = items(state.can_copy, keymap);
     let extras = extras(&state);
     responsive(move |window| {
         let mut size = menu_size(&items);
         size.height += extras_height(&extras);
         let origin = place(state.position, size, window);
-        let positioned = container(opaque(menu_widget(&items, &extras)))
+        let positioned = container(opaque(menu_widget(&items, &extras, anim)))
             .padding(Padding { top: origin.y, left: origin.x, right: 0.0, bottom: 0.0 })
             .width(Length::Fill)
             .height(Length::Fill);
@@ -156,7 +157,7 @@ pub fn overlay<'a>(state: State, keymap: &Keymap) -> Element<'a, Message> {
     .into()
 }
 
-fn menu_widget<'a>(items: &[Item], extras: &[Extra]) -> Element<'a, Message> {
+fn menu_widget<'a>(items: &[Item], extras: &[Extra], anim: f32) -> Element<'a, Message> {
     let separator = || -> Element<'a, Message> {
         container(overlay::divider()).padding([dim::space_xs(), dim::space_s()]).height(Length::Fixed(separator_height())).into()
     };
@@ -173,7 +174,7 @@ fn menu_widget<'a>(items: &[Item], extras: &[Extra]) -> Element<'a, Message> {
     }
     let mut size = menu_size(items);
     size.height += extras_height(extras);
-    overlay::card(column(rows).spacing(0), CardKind::Menu)
+    overlay::card(column(rows).spacing(0), CardKind::Menu, anim)
         .padding(menu_padding())
         .width(Length::Fixed(size.width))
         .height(Length::Fixed(size.height))

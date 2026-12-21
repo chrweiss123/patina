@@ -6,6 +6,7 @@
 //! from `theme` (design draft 1: floating tabs, soft icon buttons, round
 //! window buttons).
 
+use crate::anim;
 use crate::fonts;
 use crate::icons::{glyph_canvas, Glyph};
 use crate::i18n::{fill, tr};
@@ -140,6 +141,10 @@ pub struct TabLabel {
     pub grouped: bool,
     /// Broadcast is switched on for the tab.
     pub broadcasting: bool,
+    /// How much the tab counts as hovered (0..1): 1 or 0 at rest, between while it fades.
+    pub hover: f32,
+    /// How much the tab counts as the active one (0..1), likewise.
+    pub select: f32,
 }
 
 /// The colour of a tab's status dot.
@@ -404,6 +409,45 @@ fn status_dot(status: TabStatus) -> Element<'static, Event> {
         .into()
 }
 
+/// What decides the look of a tab's frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TabState {
+    /// 0..1: 1 while hovered (between 0 and 1 while fading).
+    hover: f32,
+    /// 0..1: 1 for the active tab.
+    select: f32,
+    /// The tab is being moved with the mouse.
+    dragged: bool,
+    broadcasting: bool,
+}
+
+/// Fill, border and shadow strength of a tab. The active tab has the card fill,
+/// a line (copper with broadcast) and a shadow; a dragged or hovered one a
+/// subtle fill. At rest (0 or 1) these are exactly the unanimated looks; in
+/// between, the colours are blended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TabLook {
+    background: Option<Color>,
+    border: Color,
+    /// Strength of the shadow (0 = none).
+    shadow: f32,
+}
+
+fn tab_look(t: &theme::Tokens, state: TabState) -> TabLook {
+    let (rest_fill, rest_border) = if state.dragged {
+        (t.fill_subtle, t.verdigris_border_soft)
+    } else {
+        (anim::mix(Color { a: 0.0, ..t.fill_subtle }, t.fill_subtle, state.hover), Color::TRANSPARENT)
+    };
+    let active_border = if state.broadcasting { t.copper_border_soft } else { t.line };
+    let background = anim::mix(rest_fill, t.card, state.select);
+    TabLook {
+        background: (background.a > 0.0).then_some(background),
+        border: anim::mix(rest_border, active_border, state.select),
+        shadow: state.select.clamp(0.0, 1.0),
+    }
+}
+
 fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event> {
     let t = theme::tokens();
     let active = tab.id == bar.active;
@@ -433,25 +477,18 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         .padding(Padding { top: 0.0, right: dim::space_m(), bottom: 0.0, left: dim::tab_padding_x() })
         .align_y(iced::Alignment::Center)
         .height(Length::Fill);
-    let broadcasting = tab.broadcasting;
+    let state = TabState { hover: tab.hover, select: tab.select, dragged, broadcasting: tab.broadcasting };
     let body = container(content)
         .width(width)
         .height(dim::tab_height())
         .style(move |_| {
-            let t = theme::tokens();
-            let (background, border_color) = if active {
-                (Some(t.card), if broadcasting { t.copper_border_soft } else { t.line })
-            } else if dragged {
-                (Some(t.fill_subtle), t.verdigris_border_soft)
-            } else if hovered {
-                (Some(t.fill_subtle), Color::TRANSPARENT)
-            } else {
-                (None, Color::TRANSPARENT)
-            };
+            let look = tab_look(&theme::tokens(), state);
+            let mut shadow = theme::shadow_tab();
+            shadow.color = anim::scale_alpha(shadow.color, look.shadow);
             container::Style {
-                background: background.map(Background::Color),
-                border: Border { color: border_color, width: dim::border_width(), radius: dim::radius_button_large().into() },
-                shadow: if active { theme::shadow_tab() } else { iced::Shadow::default() },
+                background: look.background.map(Background::Color),
+                border: Border { color: look.border, width: dim::border_width(), radius: dim::radius_button_large().into() },
+                shadow: if look.shadow > 0.0 { shadow } else { iced::Shadow::default() },
                 ..container::Style::default()
             }
         });
@@ -629,8 +666,41 @@ mod tests {
         assert_eq!(one, title_width(strip_layout(3000.0, 1).tab_width));
     }
 
+    fn state(hover: f32, select: f32, dragged: bool) -> TabState {
+        TabState { hover, select, dragged, broadcasting: false }
+    }
+
+    #[test]
+    fn tab_looks_at_rest_are_the_plain_ones() {
+        let t = theme::tokens();
+        // Idle, hovered, dragged, active (also hovered): the looks of the unanimated tabs.
+        let idle = tab_look(t, state(0.0, 0.0, false));
+        assert_eq!((idle.background, idle.border, idle.shadow), (None, Color::TRANSPARENT, 0.0));
+        let hovered = tab_look(t, state(1.0, 0.0, false));
+        assert_eq!((hovered.background, hovered.border, hovered.shadow), (Some(t.fill_subtle), Color::TRANSPARENT, 0.0));
+        let dragged = tab_look(t, state(0.0, 0.0, true));
+        assert_eq!((dragged.background, dragged.border), (Some(t.fill_subtle), t.verdigris_border_soft));
+        for hover in [0.0, 1.0] {
+            let active = tab_look(t, state(hover, 1.0, false));
+            assert_eq!((active.background, active.border, active.shadow), (Some(t.card), t.line, 1.0));
+        }
+        let broadcasting = tab_look(t, TabState { broadcasting: true, ..state(0.0, 1.0, false) });
+        assert_eq!(broadcasting.border, t.copper_border_soft);
+    }
+
+    #[test]
+    fn tab_looks_blend_while_fading() {
+        let t = theme::tokens();
+        let half = tab_look(t, state(0.0, 0.5, false));
+        let background = half.background.expect("a fill appears");
+        assert!(background.a > 0.0 && background.a < t.card.a.max(1.0));
+        assert!(half.shadow > 0.0 && half.shadow < 1.0);
+        let hover = tab_look(t, state(0.5, 0.0, false)).background.expect("hover fill");
+        assert!(hover.a > 0.0 && hover.a < t.fill_subtle.a);
+    }
+
     fn label(live: bool, grouped: bool, broadcasting: bool) -> TabLabel {
-        TabLabel { id: 1, title: String::new(), live, grouped, broadcasting }
+        TabLabel { id: 1, title: String::new(), live, grouped, broadcasting, hover: 0.0, select: 0.0 }
     }
 
     #[test]

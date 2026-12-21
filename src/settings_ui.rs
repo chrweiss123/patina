@@ -87,6 +87,7 @@ pub enum Change {
     Language(LanguageSetting),
     CheckUpdates(bool),
     RestoreSession(bool),
+    Animations(bool),
     Scheme(SchemeSetting),
     FontFamily(Option<String>),
     FontSize(f32),
@@ -116,6 +117,7 @@ impl Change {
             Change::Language(value) => settings.general.language = value,
             Change::CheckUpdates(value) => settings.general.check_updates = value,
             Change::RestoreSession(value) => settings.general.restore_session = value,
+            Change::Animations(value) => settings.general.animations = value,
             Change::Scheme(value) => settings.appearance.scheme = value,
             Change::FontFamily(value) => settings.appearance.font_family = value,
             Change::FontSize(value) => settings.appearance.font_size = value,
@@ -267,11 +269,11 @@ impl State {
     }
 
     /// The modal dialog over the whole window.
-    pub fn view<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap) -> Element<'a, Message> {
+    pub fn view<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, anim: f32) -> Element<'a, Message> {
         responsive(move |window| {
             let size = panel_size(window);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
-            overlay::modal(self.panel(settings, keymap, size), Place::Center, Some(Message::Close))
+            overlay::modal(self.panel(settings, keymap, size, anim), Place::Center, Some(Message::Close), anim)
         })
         .into()
     }
@@ -313,7 +315,7 @@ impl State {
         .into()
     }
 
-    fn panel<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, size: Size) -> Element<'a, Message> {
+    fn panel<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, size: Size, anim: f32) -> Element<'a, Message> {
         let close = button(container(icons::icon(Glyph::Close, theme::tokens().text_tertiary, dim::scaled(30.0))).center(Length::Fill))
             .padding(0)
             .width(Length::Fixed(dim::scaled(30.0)))
@@ -347,7 +349,7 @@ impl State {
             .padding([22.0, 28.0])
             .width(Length::Fill)
             .height(Length::Fill);
-        overlay::card(row![self.sidebar(), content], CardKind::Dialog)
+        overlay::card(row![self.sidebar(), content], CardKind::Dialog, anim)
             .padding(dim::border_width())
             .width(Length::Fixed(size.width))
             .height(Length::Fixed(size.height))
@@ -422,6 +424,7 @@ mod tests {
             (Change::Language(LanguageSetting::German), Box::new(|s| s.general.language = LanguageSetting::German)),
             (Change::CheckUpdates(false), Box::new(|s| s.general.check_updates = false)),
             (Change::RestoreSession(false), Box::new(|s| s.general.restore_session = false)),
+            (Change::Animations(false), Box::new(|s| s.general.animations = false)),
             (Change::Scheme(SchemeSetting::PatinaLight), Box::new(|s| s.appearance.scheme = SchemeSetting::PatinaLight)),
             (Change::Scheme(SchemeSetting::System), Box::new(|s| s.appearance.scheme = SchemeSetting::System)),
             (
@@ -560,11 +563,11 @@ mod tests {
             let mut state = State::new();
             for category in Category::ALL {
                 state.category = category;
-                let _ = state.view(&settings, &keymap);
-                let _ = state.panel(&settings, &keymap, preferred_size());
+                let _ = state.view(&settings, &keymap, 1.0);
+                let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
             }
             state.edits = Edits { font_size: Some("x".into()), scrollback: Some("-1".into()) };
-            let _ = state.panel(&settings, &keymap, preferred_size());
+            let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
     }
@@ -589,8 +592,8 @@ mod tests {
             let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
             for category in Category::ALL {
                 state.category = category;
-                let _ = state.view(&settings, &keymap);
-                let _ = state.panel(&settings, &keymap, preferred_size());
+                let _ = state.view(&settings, &keymap, 1.0);
+                let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
             }
         }
         colors::set_scheme(Scheme::PatinaDark);

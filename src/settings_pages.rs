@@ -233,6 +233,15 @@ pub fn update_check_overridden(variable: Option<&str>) -> bool {
     variable == Some("1")
 }
 
+/// The hint below the animations switch: the environment overrides the setting.
+fn animations_hint(overridden: bool) -> Option<String> {
+    Some(if overridden {
+        tr("PATINA_NO_ANIMATIONS is set: no animations, whatever is chosen here.").to_owned()
+    } else {
+        tr("Subtle fades for dialogs and tabs. Off automatically when the system turns animations off.").to_owned()
+    })
+}
+
 pub fn general(settings: &Settings) -> Element<'_, Message> {
     // Language names are shown in their own language.
     let languages = vec![
@@ -255,6 +264,11 @@ pub fn general(settings: &Settings) -> Element<'_, Message> {
                 tr("Restore session at startup").to_owned(),
                 Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
                 switch(settings.general.restore_session, Change::RestoreSession),
+            ),
+            setting(
+                tr("Animations").to_owned(),
+                animations_hint(crate::anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref())),
+                switch(settings.general.animations, Change::Animations),
             ),
         ],
     )])

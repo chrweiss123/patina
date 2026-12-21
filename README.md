@@ -212,6 +212,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | General            | Language               | Automatic, English, Deutsch                         |
 | General            | Check for updates      | on / off                                            |
 | General            | Restore session        | on / off                                            |
+| General            | Animations             | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
 | Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system            |
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
@@ -263,6 +264,7 @@ version = 1
 language = "auto"          # "auto", "en", "de"
 check_updates = true
 restore_session = true
+animations = true          # subtle fades; see Troubleshooting
 
 [appearance]
 scheme = "patina-dark"     # "patina-dark", "patina-light", "system"
@@ -434,6 +436,12 @@ overridden under Settings, General, Language.
 
 `PATINA_DEBUG_KEYS=1 patina` prints every keyboard event and the shortcut it
 maps to on stderr. Only use it for diagnosis: typed text appears in the output.
+
+`PATINA_NO_ANIMATIONS=1 patina` switches the subtle fades (overlays, tabs) off,
+whatever the setting says. They are also off when the system turns animations
+off (`gsettings get org.gnome.desktop.interface enable-animations` is `false`;
+asked at startup and at most once a minute when an animation would start).
+Nothing ticks while no animation runs.
 
 ## License
 

@@ -519,7 +519,7 @@ impl Picker {
         container(line).padding([14.0, dim::space_xl()]).width(Length::Fill).into()
     }
 
-    fn panel(&self, size: Size) -> Element<'_, Msg> {
+    fn panel(&self, size: Size, anim: f32) -> Element<'_, Msg> {
         let t = theme::tokens();
         let mut content = column![self.header(), overlay::divider()];
 
@@ -579,15 +579,15 @@ impl Picker {
             .style(overlay::footer_style(CardKind::Panel.radius()));
         content = content.push(overlay::divider()).push(footer);
 
-        overlay::card(content, CardKind::Panel).width(Length::Fixed(size.width)).height(Length::Fixed(size.height)).into()
+        overlay::card(content, CardKind::Panel, anim).width(Length::Fixed(size.width)).height(Length::Fixed(size.height)).into()
     }
 
     /// The modal picker over the whole window.
-    pub fn view(&self) -> Element<'_, Msg> {
+    pub fn view(&self, anim: f32) -> Element<'_, Msg> {
         responsive(move |window| {
-            let panel = self.panel(panel_size(window));
+            let panel = self.panel(panel_size(window), anim);
             // A click beside the panel closes it.
-            overlay::modal(panel, Place::Top(PANEL_TOP), Some(Msg::Close))
+            overlay::modal(panel, Place::Top(PANEL_TOP), Some(Msg::Close), anim)
         })
         .into()
     }

@@ -71,6 +71,8 @@ pub struct General {
     pub language: LanguageSetting,
     pub check_updates: bool,
     pub restore_session: bool,
+    /// Subtle fades and slides (overlays, tabs); also off when the system turns animations off.
+    pub animations: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,7 +162,7 @@ pub enum CursorShapeSetting {
 
 impl Default for General {
     fn default() -> Self {
-        Self { language: LanguageSetting::Auto, check_updates: true, restore_session: true }
+        Self { language: LanguageSetting::Auto, check_updates: true, restore_session: true, animations: true }
     }
 }
 
@@ -707,6 +709,10 @@ impl Reader<'_> {
                 self.out.general.restore_session = self.boolean(&name, &value, base.general.restore_session);
                 true
             }
+            ("general", "animations") => {
+                self.out.general.animations = self.boolean(&name, &value, base.general.animations);
+                true
+            }
             ("appearance", "scheme") => {
                 self.out.appearance.scheme = self.choice(&name, &value, SchemeSetting::from_id, base.appearance.scheme);
                 true
@@ -919,7 +925,8 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str("[general]\n");
     out.push_str(&format!("language = {}\n", quote(settings.general.language.id())));
     out.push_str(&format!("check_updates = {}\n", settings.general.check_updates));
-    out.push_str(&format!("restore_session = {}\n\n", settings.general.restore_session));
+    out.push_str(&format!("restore_session = {}\n", settings.general.restore_session));
+    out.push_str(&format!("animations = {}\n\n", settings.general.animations));
 
     out.push_str("[appearance]\n");
     out.push_str(&format!("scheme = {}\n", quote(settings.appearance.scheme.id())));
@@ -1233,6 +1240,7 @@ mod tests {
         settings.general.language = LanguageSetting::German;
         settings.general.check_updates = false;
         settings.general.restore_session = false;
+        settings.general.animations = false;
         settings.appearance.scheme = SchemeSetting::System;
         settings.appearance.font_family = Some("Fira \"Code\" \\ Mono".to_owned());
         settings.appearance.font_size = 12.5;
@@ -1262,7 +1270,7 @@ mod tests {
     #[test]
     fn defaults_match_the_contract() {
         let settings = Settings::default();
-        assert_eq!(settings.general, General { language: LanguageSetting::Auto, check_updates: true, restore_session: true });
+        assert_eq!(settings.general, General { language: LanguageSetting::Auto, check_updates: true, restore_session: true, animations: true });
         assert_eq!(settings.appearance, Appearance { scheme: SchemeSetting::PatinaDark, font_family: None, font_size: 14.0 });
         assert_eq!(settings.terminal.scrollback_lines, 10_000);
         assert_eq!(settings.terminal.cursor_shape, CursorShapeSetting::Block);
@@ -1449,6 +1457,16 @@ mod tests {
             assert_eq!(report.settings, Settings::default(), "{text:?}");
             assert!(report.notices.is_empty(), "{text:?}: {:?}", report.notices);
         }
+    }
+
+    #[test]
+    fn animations_setting_is_read_and_defaults_to_on() {
+        assert!(parse("").settings.general.animations);
+        assert!(!parse("[general]\nanimations = false\n").settings.general.animations);
+        let report = parse("[general]\nanimations = \"yes\"\n");
+        assert!(report.settings.general.animations, "an invalid value gives the default");
+        assert_eq!(report.notices.len(), 1);
+        assert!(serialize(&Settings::default()).contains("animations = true\n"));
     }
 
     #[test]

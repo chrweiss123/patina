@@ -242,13 +242,13 @@ impl State {
     }
 
     /// The modal dialog over the whole window.
-    pub fn view(&self) -> Element<'_, Msg> {
+    pub fn view(&self, anim: f32) -> Element<'_, Msg> {
         responsive(move |window| {
             let width = dim::host_list_width().min((window.width - 2.0 * MARGIN).max(0.0));
             let height = PANEL_HEIGHT.min((window.height - 2.0 * MARGIN).max(0.0));
-            let card = overlay::card(self.panel(), CardKind::Dialog).width(Length::Fixed(width)).height(Length::Fixed(height));
+            let card = overlay::card(self.panel(), CardKind::Dialog, anim).width(Length::Fixed(width)).height(Length::Fixed(height));
             // A click beside the card does not cancel, so a pasted list is not lost by accident.
-            overlay::modal(card, Place::Center, None)
+            overlay::modal(card, Place::Center, None, anim)
         })
         .into()
     }

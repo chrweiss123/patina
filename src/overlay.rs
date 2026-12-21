@@ -9,6 +9,7 @@
 //! click-catcher), so an appearance animation (fade, slide) only has to be added
 //! to these two functions.
 
+use crate::anim;
 use crate::fonts;
 use crate::icons::{self, Glyph};
 use crate::theme::{self, dim, ButtonKind, PillKind, Surface};
@@ -50,8 +51,33 @@ impl CardKind {
 }
 
 /// The card: card colour, 1 px line border, rounded, with the shadow of its kind.
-pub fn card<'a, M: 'a>(content: impl Into<Element<'a, M>>, kind: CardKind) -> Container<'a, M> {
-    container(content).style(theme::container_style(kind.surface(), kind.radius()))
+/// `anim` is the appearance progress (0..1, eased); at 1 the card is fully drawn.
+pub fn card<'a, M: 'a>(content: impl Into<Element<'a, M>>, kind: CardKind, anim: f32) -> Container<'a, M> {
+    let style = theme::container_style(kind.surface(), kind.radius());
+    container(content).style(move |theme| faded(style(theme), anim))
+}
+
+/// `style` with background, border and shadow made translucent by `anim`
+/// (0 = invisible, 1 = unchanged). The content of the card is not touched.
+pub fn faded(style: container::Style, anim: f32) -> container::Style {
+    if anim >= 1.0 {
+        return style;
+    }
+    container::Style {
+        background: style.background.map(|background| match background {
+            Background::Color(color) => Background::Color(anim::scale_alpha(color, anim)),
+            other => other,
+        }),
+        border: Border { color: anim::scale_alpha(style.border.color, anim), ..style.border },
+        shadow: iced::Shadow { color: anim::scale_alpha(style.shadow.color, anim), ..style.shadow },
+        ..style
+    }
+}
+
+/// The dimming scrim at appearance progress `anim`.
+pub fn scrim(anim: f32) -> container::Style {
+    let style = theme::scrim_style(&iced::Theme::Dark);
+    faded(style, anim)
 }
 
 /// Where the card sits on the scrim.
@@ -65,20 +91,32 @@ pub enum Place {
 /// The modal layer: a dimming scrim over the whole window with the card on it.
 /// Everything below stays inert (`opaque`). `on_dismiss` is sent for a click
 /// beside the card; `None` keeps the dialog open (a pasted list must not be
-/// lost by accident).
-pub fn modal<'a, M: Clone + 'a>(card: impl Into<Element<'a, M>>, place: Place, on_dismiss: Option<M>) -> Element<'a, M> {
+/// lost by accident). While `anim` (0..1) is below 1 the scrim is fading in and
+/// the card slides a few pixels down into place; at 1 the layer is the plain one.
+pub fn modal<'a, M: Clone + 'a>(card: impl Into<Element<'a, M>>, place: Place, on_dismiss: Option<M>, anim: f32) -> Element<'a, M> {
     let layer = container(opaque(card))
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(alignment::Horizontal::Center)
-        .style(theme::scrim_style);
+        .style(move |_theme| scrim(anim));
     let layer = match place {
         Place::Center => layer.align_y(alignment::Vertical::Center),
-        Place::Top(offset) => layer.align_y(alignment::Vertical::Top).padding(Padding { top: dim::scaled(offset), ..Padding::ZERO }),
-    };
+        Place::Top(_) => layer.align_y(alignment::Vertical::Top),
+    }
+    .padding(layer_padding(place, anim));
     match on_dismiss {
         Some(message) => opaque(mouse_area(layer).on_press(message)),
         None => opaque(layer),
+    }
+}
+
+/// The padding of the modal layer: the card's top offset plus the slide still to go.
+/// A centred card moves by half the top padding, so it gets twice the slide.
+pub fn layer_padding(place: Place, anim: f32) -> Padding {
+    let slide = dim::scaled(anim::slide_offset(anim));
+    match place {
+        Place::Center => Padding { top: 2.0 * slide, ..Padding::ZERO },
+        Place::Top(offset) => Padding { top: dim::scaled(offset) + slide, ..Padding::ZERO },
     }
 }
 
@@ -436,4 +474,42 @@ pub fn bar_row<'a, M: 'a>(message: Element<'a, M>, buttons: Vec<Element<'a, M>>)
 /// A labelled field: small secondary label above the field.
 pub fn labeled<'a, M: 'a>(label: impl IntoFragment<'a>, field: impl Into<Element<'a, M>>) -> Element<'a, M> {
     column![text(label).size(dim::font_small()).color(theme::tokens().text_tertiary), field.into()].spacing(dim::space_xs()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finished_appearance_changes_nothing() {
+        let style = theme::container_style(Surface::Overlay, 14.0)(&iced::Theme::Dark);
+        assert_eq!(faded(style, 1.0), style);
+        assert_eq!(scrim(1.0), theme::scrim_style(&iced::Theme::Dark));
+        assert_eq!(layer_padding(Place::Center, 1.0), Padding::ZERO);
+        assert_eq!(layer_padding(Place::Top(80.0), 1.0), Padding { top: dim::scaled(80.0), ..Padding::ZERO });
+    }
+
+    #[test]
+    fn appearing_card_and_scrim_are_translucent() {
+        let style = theme::container_style(Surface::Overlay, 14.0)(&iced::Theme::Dark);
+        let start = faded(style, 0.0);
+        assert_eq!(start.border.color.a, 0.0);
+        assert_eq!(start.shadow.color.a, 0.0);
+        assert!(matches!(start.background, Some(Background::Color(color)) if color.a == 0.0));
+        // The shape stays the same, so nothing jumps.
+        assert_eq!(start.border.radius, style.border.radius);
+        assert_eq!(start.shadow.offset, style.shadow.offset);
+        let half = faded(style, 0.5);
+        assert!(matches!(half.background, Some(Background::Color(color)) if color.a > 0.0 && color.a < 1.0));
+        let scrim_half = scrim(0.5);
+        assert!(matches!(scrim_half.background, Some(Background::Color(color)) if color.a < theme::tokens().scrim.a));
+    }
+
+    #[test]
+    fn card_slides_in_from_above_its_place() {
+        let start = layer_padding(Place::Center, 0.0);
+        let middle = layer_padding(Place::Center, 0.5);
+        assert!(start.top > middle.top && middle.top > 0.0);
+        assert!(layer_padding(Place::Top(80.0), 0.0).top > layer_padding(Place::Top(80.0), 1.0).top);
+    }
 }

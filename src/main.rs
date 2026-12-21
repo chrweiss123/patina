@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
+mod anim;
 mod boxdraw;
 mod broadcast;
 mod colors;
@@ -277,10 +278,28 @@ struct App {
     host_dialog: Option<hostdialog::State>,
     /// The open host quick picker, otherwise `None`.
     picker: Option<picker::Picker>,
+    /// Transitions in flight (overlay appearance, tab hover and selection).
+    anims: anim::Anims<anim::Key>,
+    /// What the animations were last synchronised with (to spot what changed).
+    anim_seen: AnimSeen,
+    /// `PATINA_NO_ANIMATIONS=1` was set at startup.
+    anim_env_off: bool,
+    /// What the system says about animations (`None`: not asked yet or no answer: allowed).
+    system_animations: Option<bool>,
+    /// When the system setting was last asked for.
+    system_checked: Option<Instant>,
     /// Tests only: the program started for a host launch instead of ssh/tsh,
     /// after the command was built and validated as usual.
     #[cfg(test)]
     launch_program: Option<Shell>,
+}
+
+/// The state the animations were last started from.
+#[derive(Default)]
+struct AnimSeen {
+    overlays: Vec<anim::Key>,
+    hovered: Option<TabId>,
+    active: TabId,
 }
 
 /// What the update banner is currently showing.
@@ -361,6 +380,10 @@ enum Message {
     Guard(guard::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
+    /// Frame tick while a transition is in flight.
+    AnimTick,
+    /// The system's animation setting (`None`: no answer).
+    SystemAnimations(Option<bool>),
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -393,7 +416,10 @@ impl App {
         let (app, task) = Self::build(None, config_path, report, session_state::default_file(), restore);
         #[cfg(debug_assertions)]
         let (app, task) = app.debug_group(task);
-        (app, Task::batch([task, startup::finish()]))
+        let mut app = app;
+        // The system's animation setting is asked once now, in the background.
+        let system = app.check_system_animations(Instant::now());
+        (app, Task::batch([task, startup::finish(), system]))
     }
 
     /// Debug builds only: `PATINA_DEBUG_GROUP="name:n"` opens a group of n `sh` panes.
@@ -484,6 +510,11 @@ impl App {
             input_line_focused: false,
             host_dialog: None,
             picker: None,
+            anims: anim::Anims::new(false),
+            anim_seen: AnimSeen::default(),
+            anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
+            system_animations: None,
+            system_checked: None,
             #[cfg(test)]
             launch_program: None,
         };
@@ -504,6 +535,9 @@ impl App {
             app.tabs.push(Tab::new(1, panes, focus));
             app.next_tab_id = 2;
         }
+        // Nothing animates at startup; later changes are compared with this state.
+        app.anim_seen.active = app.tab().id;
+        app.anims.set_enabled(app.animations_wanted());
         (app, Task::stream(events))
     }
 
@@ -908,8 +942,10 @@ impl App {
     /// in step with whatever tab became active.
     fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.tab_view_state();
+        let animations_before = self.settings.general.animations;
         let task = self.update_message(message);
         self.commit_stale_renames();
+        let task = Task::batch([task, self.sync_animations(animations_before)]);
         let after = self.tab_view_state();
         if before == after {
             return task;
@@ -960,6 +996,14 @@ impl App {
             }
             Message::BlinkTick => {
                 self.blink_tick();
+                return Task::none();
+            }
+            Message::AnimTick => {
+                self.anims.prune(Instant::now());
+                return Task::none();
+            }
+            Message::SystemAnimations(answer) => {
+                self.system_animations = answer;
                 return Task::none();
             }
             Message::WindowFocus(focused) => {
@@ -1751,6 +1795,8 @@ impl App {
         // "Connect all" in the bar of a disconnected pane: in a group, or with several in the tab.
         let connect_all = tab.group.is_some()
             || tab.panes.iter().filter(|(_, pane)| pane.status == connection::Status::Disconnected).count() > 1;
+        let now = Instant::now();
+        let appear = |key: anim::Key| self.anims.value(key, now, 1.0);
         let grid = PaneGrid::new(&tab.panes, |handle, pane, _maximized| {
             let focused = handle == tab.focus;
             let terminal = TerminalView {
@@ -1817,7 +1863,7 @@ impl App {
             let body: Element<'_, Message> = body.into();
             let content: Element<'_, Message> = match &pane.search {
                 Some(search) => {
-                    let bar = Element::from(search::bar(search)).map(move |msg| Message::Search(id, msg));
+                    let bar = Element::from(search::bar(search, appear(anim::Key::Search(id)))).map(move |msg| Message::Search(id, msg));
                     let overlay = container(bar)
                         .width(Length::Fill)
                         .height(Length::Fill)
@@ -1877,6 +1923,8 @@ impl App {
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
                 grouped: tab.group.is_some(),
                 broadcasting: tab.broadcast,
+                hover: self.anims.value(anim::Key::TabHover(tab.id), now, f32::from(self.hovered_tab == Some(tab.id))),
+                select: self.anims.value(anim::Key::TabSelect(tab.id), now, f32::from(tab.id == self.tab().id)),
             })
             .collect();
         let broadcast = tab.broadcast.then(|| {
@@ -1898,23 +1946,23 @@ impl App {
         let mut layers: Vec<Element<'_, Message>> = vec![column![bar, body].into(), edges];
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = self.menu {
-            layers.push(menu::overlay(state, &self.keymap).map(Message::Menu));
+            layers.push(menu::overlay(state, &self.keymap, appear(anim::Key::Menu)).map(Message::Menu));
         }
         if let Some(pending) = &self.pending_paste {
-            layers.push(Element::from(broadcast::confirm_dialog(pending)).map(Message::Broadcast));
+            layers.push(Element::from(broadcast::confirm_dialog(pending, appear(anim::Key::PasteConfirm))).map(Message::Broadcast));
         }
         if let Some(pending) = &self.pending_run {
-            layers.push(Element::from(guard::confirm_dialog(pending)).map(Message::Guard));
+            layers.push(Element::from(guard::confirm_dialog(pending, appear(anim::Key::RunConfirm))).map(Message::Guard));
         }
         if let Some(dialog) = &self.host_dialog {
-            layers.push(dialog.view().map(Message::HostDialog));
+            layers.push(dialog.view(appear(anim::Key::HostDialog)).map(Message::HostDialog));
         }
         if let Some(picker) = &self.picker {
-            layers.push(picker.view().map(Message::Picker));
+            layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
         }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = &self.settings_dialog {
-            layers.push(dialog.view(&self.settings, &self.keymap).map(Message::Settings));
+            layers.push(dialog.view(&self.settings, &self.keymap, appear(anim::Key::Settings)).map(Message::Settings));
         }
         stack(layers).into()
     }
@@ -2009,6 +2057,10 @@ impl App {
             }));
         }
         subscriptions.push(self.blink_subscription());
+        // The frame tick exists only while a transition is in flight.
+        if self.anims.is_active() {
+            subscriptions.push(Subscription::run(anim_ticks));
+        }
         if let Some(dialog) = &self.settings_dialog {
             subscriptions.push(dialog.subscription().map(Message::Settings));
         }
@@ -2934,6 +2986,91 @@ impl App {
     }
 }
 
+/// Frame ticks for `Message::AnimTick`; the first one comes after one interval.
+fn anim_ticks() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(1, async |mut out| loop {
+        let _ = updater::blocking(|| std::thread::sleep(anim::TICK_INTERVAL)).await;
+        let _ = iced::futures::SinkExt::send(&mut out, Message::AnimTick).await;
+    })
+}
+
+/// The animations: which transitions start when the app state changes.
+impl App {
+    /// The setting, the environment and the system together allow animations.
+    fn animations_wanted(&self) -> bool {
+        anim::effective(self.settings.general.animations, self.anim_env_off, self.system_animations)
+    }
+
+    /// The overlays that are open now (each fades in when it appears).
+    fn open_overlays(&self) -> Vec<anim::Key> {
+        use anim::Key;
+        let mut keys = Vec::new();
+        let flags = [
+            (self.menu.is_some(), Key::Menu),
+            (self.pending_paste.is_some(), Key::PasteConfirm),
+            (self.pending_run.is_some(), Key::RunConfirm),
+            (self.host_dialog.is_some(), Key::HostDialog),
+            (self.picker.is_some(), Key::Picker),
+            (self.settings_dialog.is_some(), Key::Settings),
+        ];
+        keys.extend(flags.into_iter().filter(|(open, _)| *open).map(|(_, key)| key));
+        keys.extend(self.tab().panes.iter().filter(|(_, pane)| pane.search.is_some()).map(|(_, pane)| Key::Search(pane.id)));
+        keys
+    }
+
+    /// Starts the transitions for what changed since the last call: new overlays,
+    /// the tab under the pointer and the active tab. Asks the system's setting
+    /// (in the background, at most once a minute) when an animation would start.
+    fn sync_animations(&mut self, animations_before: bool) -> Task<Message> {
+        let now = Instant::now();
+        self.anims.set_enabled(self.animations_wanted());
+        let open = self.open_overlays();
+        let started = anim::newly_opened(&self.anim_seen.overlays, &open);
+        let mut begins = !started.is_empty();
+        for key in started {
+            self.anims.animate_to(key, now, anim::OVERLAY_DURATION, 1.0, 0.0);
+        }
+        self.anim_seen.overlays = open;
+        let hovered = self.hovered_tab;
+        if hovered != self.anim_seen.hovered {
+            let previous = std::mem::replace(&mut self.anim_seen.hovered, hovered);
+            if let Some(id) = previous.filter(|id| self.tab_index(*id).is_some()) {
+                self.anims.animate_to(anim::Key::TabHover(id), now, anim::TAB_DURATION, 0.0, 1.0);
+            }
+            if let Some(id) = hovered {
+                self.anims.animate_to(anim::Key::TabHover(id), now, anim::TAB_DURATION, 1.0, 0.0);
+            }
+            begins = true;
+        }
+        let active = self.tab().id;
+        if active != self.anim_seen.active {
+            let previous = std::mem::replace(&mut self.anim_seen.active, active);
+            if self.tab_index(previous).is_some() {
+                self.anims.animate_to(anim::Key::TabSelect(previous), now, anim::TAB_DURATION, 0.0, 1.0);
+            }
+            self.anims.animate_to(anim::Key::TabSelect(active), now, anim::TAB_DURATION, 1.0, 0.0);
+            begins = true;
+        }
+        // Turning the setting on is the moment to find out whether the system agrees.
+        let switched_on = self.settings.general.animations && !animations_before;
+        if begins || switched_on {
+            self.check_system_animations(now)
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Asks the system whether animations are allowed, in the background, unless
+    /// that was done less than a minute ago.
+    fn check_system_animations(&mut self, now: Instant) -> Task<Message> {
+        if !anim::recheck_due(self.system_checked, now) {
+            return Task::none();
+        }
+        self.system_checked = Some(now);
+        Task::perform(updater::blocking(anim::read_system_setting), |answer| Message::SystemAnimations(answer.ok().flatten()))
+    }
+}
+
 /// How often the remembered layout is compared with the live one.
 const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -3596,6 +3733,71 @@ mod tests {
         ));
         // A click from a hidden tab changes neither tab nor focus.
         assert_eq!(app.tab().id, before);
+    }
+
+    /// An app whose animations are allowed (setting on, system agrees), whatever the environment says.
+    fn animated_app() -> App {
+        let mut app = app();
+        app.anim_env_off = false;
+        app.settings.general.animations = true;
+        app.system_animations = Some(true);
+        app
+    }
+
+    #[test]
+    fn opening_an_overlay_starts_a_fade_and_ticks_stop_afterwards() {
+        let mut app = animated_app();
+        let _ = app.update(Message::AnimTick);
+        assert!(!app.anims.is_active(), "idle: no transition, no tick subscription");
+        app.picker = Some(picker::Picker::new());
+        let _ = app.update(Message::AnimTick);
+        assert!(app.anims.is_active());
+        let now = Instant::now();
+        assert!(app.anims.value(anim::Key::Picker, now, 1.0) < 1.0, "the picker starts translucent");
+        let _ = app.view();
+        // The tick prunes finished transitions; afterwards nothing is subscribed.
+        app.anims.prune(now + Duration::from_secs(1));
+        assert!(!app.anims.is_active());
+        assert_eq!(app.anims.value(anim::Key::Picker, now, 1.0), 1.0);
+        // An overlay that stays open does not start again.
+        let _ = app.update(Message::AnimTick);
+        assert!(!app.anims.is_active());
+    }
+
+    #[test]
+    fn nothing_animates_when_the_setting_the_system_or_the_environment_says_no() {
+        for case in 0..3 {
+            let mut app = animated_app();
+            match case {
+                0 => app.settings.general.animations = false,
+                1 => app.system_animations = Some(false),
+                _ => app.anim_env_off = true,
+            }
+            app.picker = Some(picker::Picker::new());
+            app.menu = Some(menu::State { position: iced::Point::new(1.0, 1.0), can_copy: false, broadcast: None });
+            let _ = app.update(Message::AnimTick);
+            assert!(!app.anims.is_active(), "case {case}");
+            assert_eq!(app.anims.value(anim::Key::Picker, Instant::now(), 1.0), 1.0);
+            let _ = app.view();
+        }
+    }
+
+    #[test]
+    fn tab_hover_and_selection_fade() {
+        let mut app = animated_app();
+        let _ = app.update(Message::Title(titlebar::Event::NewTab));
+        let _ = app.update(Message::AnimTick);
+        let (old, new) = (app.tabs[0].id, app.tabs[1].id);
+        let now = Instant::now();
+        assert!(app.anims.is_active());
+        assert!(app.anims.value(anim::Key::TabSelect(new), now, 1.0) < 1.0, "the new tab fades in");
+        assert!(app.anims.value(anim::Key::TabSelect(old), now, 0.0) > 0.0, "the old one fades out");
+        app.anims.prune(now + Duration::from_secs(1));
+        let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(old))));
+        assert!(app.anims.value(anim::Key::TabHover(old), Instant::now(), 1.0) < 1.0);
+        let _ = app.view();
+        app.anims.prune(Instant::now() + Duration::from_secs(1));
+        assert!(!app.anims.is_active());
     }
 
     #[test]
