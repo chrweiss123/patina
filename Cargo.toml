@@ -1,8 +1,8 @@
 [package]
-name = "terminal"
+name = "patina"
 version = "0.1.0"
 edition = "2021"
-description = "Schlankes Terminal mit Split-Panes"
+description = "Patina – schlankes Terminal mit Split-Panes"
 license = "MIT"
 publish = false
 

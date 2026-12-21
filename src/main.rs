@@ -1,4 +1,4 @@
-//! Schlankes Terminal mit Split-Panes.
+//! Patina – schlankes Terminal mit Split-Panes.
 
 mod boxdraw;
 mod colors;
@@ -24,7 +24,7 @@ use colors::to_iced;
 use session::{sanitize_title, GridSize, PaneId, Session};
 use view::{measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent};
 
-const APP_TITLE: &str = "Terminal";
+const APP_TITLE: &str = "Patina";
 const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
 /// Kleinste Rastergröße, die an die Shell gemeldet wird.
 const MIN_COLUMNS: usize = 2;
@@ -48,7 +48,7 @@ fn main() -> iced::Result {
         .window(iced::window::Settings {
             size: INITIAL_SIZE,
             platform_specific: iced::window::settings::PlatformSpecific {
-                application_id: "terminal".to_owned(),
+                application_id: "io.github.chrweiss123.Patina".to_owned(),
                 ..Default::default()
             },
             ..Default::default()
@@ -444,7 +444,7 @@ impl App {
 
     fn theme(&self) -> Theme {
         Theme::custom(
-            "Terminal",
+            "Patina",
             iced::theme::Palette {
                 background: to_iced(colors::BACKGROUND),
                 text: to_iced(colors::FOREGROUND),

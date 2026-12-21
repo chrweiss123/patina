@@ -1,6 +1,6 @@
-# terminal
+# Patina
 
-Schlankes Terminal für Linux mit Split-Panes im Terminator-Stil.
+Patina ist ein schlankes Terminal für Linux mit Split-Panes im Terminator-Stil.
 Wayland nativ, X11 als Rückfall. Gebaut mit Rust, [iced](https://iced.rs)
 (wgpu) und [alacritty_terminal](https://crates.io/crates/alacritty_terminal).
 
