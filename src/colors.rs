@@ -5,10 +5,50 @@ use alacritty_terminal::term::color::{Colors, COUNT};
 use alacritty_terminal::vte::ansi::{Color, Rgb};
 use iced::Color as Rgba;
 
-pub const FOREGROUND: Rgb = rgb(0xd8, 0xd8, 0xd8);
-pub const BACKGROUND: Rgb = rgb(0x1c, 0x1c, 0x1e);
-pub const CURSOR: Rgb = rgb(0xe8, 0xe8, 0xe8);
-pub const SELECTION: Rgb = rgb(0x3d, 0x5a, 0x80);
+// ── Terminal-Grundfarben (Patina-Schema, siehe assets/logo/LIESMICH.txt) ──
+
+/// Standard-Textfarbe („Hell“ des Logos).
+pub const FOREGROUND: Rgb = rgb(0xf4, 0xf0, 0xe8);
+/// Terminal-Hintergrund („Dunkel“ des Logos).
+pub const BACKGROUND: Rgb = rgb(0x14, 0x11, 0x10);
+/// Blockcursor: Kupfer; der Text darunter wird in `BACKGROUND` gezeichnet.
+pub const CURSOR: Rgb = COPPER;
+/// Auswahl: dunkles, gedecktes Grünspan; ANSI-Farben bleiben darauf lesbar.
+pub const SELECTION: Rgb = rgb(0x2a, 0x3d, 0x38);
+
+// ── Oberfläche (Kopfleiste, Menüs, Suchleiste, Rahmen) ──
+
+/// Grünspan-Akzent (Logo): aktiver Rahmen, aktiver Tab, Fokus.
+pub const ACCENT: Rgb = rgb(0x4f, 0xa2, 0x8e);
+/// Helles Grünspan für Hover und Hervorhebungen.
+#[allow(dead_code)] // Wird von Kopfleiste, Menü und Suchleiste genutzt.
+pub const ACCENT_LIGHT: Rgb = rgb(0x6f, 0xbf, 0xaa);
+/// Sehr helles Grünspan, z. B. für Links.
+#[allow(dead_code)] // Wird von Kopfleiste, Menü und Suchleiste genutzt.
+pub const ACCENT_PALE: Rgb = rgb(0xa8, 0xd8, 0xc8);
+/// Kupfer (Logo): Cursor, sekundärer Akzent.
+pub const COPPER: Rgb = rgb(0xb8, 0x73, 0x33);
+/// Hintergrund von Kopfleiste, Kontextmenü und Suchleiste (etwas heller als `BACKGROUND`).
+#[allow(dead_code)] // Wird von Kopfleiste, Menü und Suchleiste genutzt.
+pub const SURFACE: Rgb = rgb(0x1d, 0x18, 0x16);
+/// Hover-Zustand auf `SURFACE`.
+#[allow(dead_code)] // Wird von Kopfleiste, Menü und Suchleiste genutzt.
+pub const SURFACE_HOVER: Rgb = rgb(0x2a, 0x1f, 0x1a);
+/// Gedämpfter Text auf `SURFACE`, z. B. inaktive Tabs und Tastenkürzel im Menü.
+#[allow(dead_code)] // Wird von Kopfleiste, Menü und Suchleiste genutzt.
+pub const TEXT_MUTED: Rgb = rgb(0x9a, 0x8f, 0x86);
+/// Dezenter Rahmen und Trenner inaktiver Panes.
+pub const BORDER_INACTIVE: Rgb = rgb(0x33, 0x2a, 0x26);
+/// Fehlerfarbe (entspricht ANSI-Rot).
+pub const DANGER: Rgb = rgb(0xe0, 0x70, 0x5f);
+/// Hintergrund des Update-Hinweises: dunkles Grünspan-Grau.
+pub const BANNER: Rgb = rgb(0x1a, 0x26, 0x23);
+/// Suchtreffer im Scrollback (Hintergrund; Text bleibt `FOREGROUND`).
+#[allow(dead_code)] // Wird von der Suche genutzt.
+pub const SEARCH_MATCH: Rgb = rgb(0x5a, 0x44, 0x24);
+/// Aktueller Suchtreffer (Hintergrund; Text in `BACKGROUND` zeichnen).
+#[allow(dead_code)] // Wird von der Suche genutzt.
+pub const SEARCH_MATCH_ACTIVE: Rgb = COPPER;
 
 /// Indizes in `Colors` (siehe alacritty_terminal); 256 und 267 sind der Vordergrund.
 const INDEX_BACKGROUND: usize = 257;
@@ -17,22 +57,22 @@ const INDEX_DIM_FIRST: usize = 259;
 const INDEX_DIM_FOREGROUND: usize = 268;
 
 const ANSI: [Rgb; 16] = [
-    rgb(0x1c, 0x1c, 0x1e), // schwarz
-    rgb(0xcc, 0x55, 0x55), // rot
-    rgb(0x7a, 0xb6, 0x4a), // grün
-    rgb(0xd7, 0xaf, 0x4f), // gelb
-    rgb(0x5f, 0x8f, 0xd7), // blau
-    rgb(0xb0, 0x7a, 0xc8), // magenta
-    rgb(0x4f, 0xb5, 0xb5), // cyan
-    rgb(0xc8, 0xc8, 0xc8), // weiß
-    rgb(0x6c, 0x6c, 0x70), // hell schwarz
-    rgb(0xff, 0x6e, 0x6e), // hell rot
-    rgb(0x9c, 0xe0, 0x68), // hell grün
-    rgb(0xff, 0xd7, 0x6a), // hell gelb
-    rgb(0x7f, 0xaf, 0xff), // hell blau
-    rgb(0xd0, 0x9c, 0xe8), // hell magenta
-    rgb(0x6f, 0xd8, 0xd8), // hell cyan
-    rgb(0xff, 0xff, 0xff), // hell weiß
+    rgb(0x2a, 0x1f, 0x1a), // schwarz (Kachel)
+    DANGER,                // rot
+    rgb(0x86, 0xc2, 0x7a), // grün
+    rgb(0xd9, 0xb5, 0x5a), // gelb
+    rgb(0x6f, 0xa0, 0xd8), // blau
+    rgb(0xc5, 0x8a, 0xb8), // magenta
+    rgb(0x6f, 0xbf, 0xaa), // cyan (Grünspan)
+    rgb(0xd8, 0xd2, 0xc6), // weiß
+    rgb(0x7d, 0x71, 0x6a), // hell schwarz (Kommentarfarbe)
+    rgb(0xf0, 0x89, 0x7a), // hell rot
+    rgb(0xa3, 0xd9, 0x8f), // hell grün
+    rgb(0xeb, 0xcb, 0x7a), // hell gelb
+    rgb(0x8f, 0xb8, 0xea), // hell blau
+    rgb(0xdd, 0xa6, 0xcf), // hell magenta
+    rgb(0xa8, 0xd8, 0xc8), // hell cyan (helles Grünspan)
+    rgb(0xf4, 0xf0, 0xe8), // hell weiß
 ];
 
 const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
@@ -92,6 +132,65 @@ pub fn resolve(color: Color, overrides: &Colors) -> Rgb {
 mod tests {
     use super::*;
     use alacritty_terminal::vte::ansi::NamedColor;
+
+    /// WCAG-Kontrastverhältnis zweier Farben.
+    fn contrast(a: Rgb, b: Rgb) -> f64 {
+        let lum = |c: Rgb| {
+            let lin = |v: u8| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn ansi_colors_are_readable_on_background() {
+        for i in (1..=7).chain(9..=15) {
+            let ratio = contrast(ANSI[i], BACKGROUND);
+            assert!(ratio >= 4.5, "ANSI {i}: Kontrast {ratio:.2} < 4.5");
+        }
+        let ratio = contrast(ANSI[8], BACKGROUND);
+        assert!(ratio >= 3.0, "ANSI 8: Kontrast {ratio:.2} < 3.0");
+        assert!(contrast(FOREGROUND, BACKGROUND) >= 7.0);
+        assert!(contrast(TEXT_MUTED, SURFACE) >= 4.5);
+        assert!(contrast(FOREGROUND, SURFACE) >= 7.0);
+    }
+
+    #[test]
+    fn selection_and_search_keep_text_readable() {
+        assert!(contrast(FOREGROUND, SELECTION) >= 7.0);
+        for i in (1..=7).chain(9..=15) {
+            let ratio = contrast(ANSI[i], SELECTION);
+            assert!(ratio >= 3.0, "ANSI {i} auf Auswahl: Kontrast {ratio:.2} < 3.0");
+        }
+        assert!(contrast(FOREGROUND, SEARCH_MATCH) >= 4.5);
+        assert!(contrast(BACKGROUND, SEARCH_MATCH_ACTIVE) >= 4.5);
+        assert!(contrast(BACKGROUND, CURSOR) >= 4.5);
+    }
+
+    #[test]
+    fn chromatic_colors_keep_their_hue() {
+        // Grobe Farbtonprüfung: der dominante Kanal passt zum Namen.
+        let hue = |c: Rgb| {
+            let (r, g, b) = (f64::from(c.r), f64::from(c.g), f64::from(c.b));
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            let d = max - min;
+            let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+            h * 60.0
+        };
+        // (Index, Farbton von, bis) in Grad
+        let ranges = [(1, 0.0, 20.0), (2, 90.0, 140.0), (3, 38.0, 60.0), (4, 200.0, 235.0), (5, 295.0, 335.0), (6, 150.0, 180.0)];
+        for (i, lo, hi) in ranges {
+            for idx in [i, i + 8] {
+                let h = hue(ANSI[idx]);
+                assert!(h >= lo && h <= hi, "ANSI {idx}: Farbton {h:.0}° außerhalb {lo}–{hi}°");
+            }
+        }
+    }
 
     #[test]
     fn cube_and_gray_ramp() {
