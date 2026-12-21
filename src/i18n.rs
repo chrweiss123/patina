@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+mod de_broadcast;
 mod de_config;
 mod de_core;
 mod de_fixes;
@@ -20,7 +21,7 @@ mod de_settings;
 mod de_keysui;
 mod de_terminal;
 
-const TABLES: [&[(&str, &str)]; 9] = [
+const TABLES: [&[(&str, &str)]; 10] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -30,6 +31,7 @@ const TABLES: [&[(&str, &str)]; 9] = [
     de_settings::ENTRIES,
     de_keysui::ENTRIES,
     de_terminal::ENTRIES,
+    de_broadcast::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +192,7 @@ mod tests {
             include_str!("search.rs"),
             include_str!("settings_ui.rs"),
             include_str!("settings_pages.rs"),
+            include_str!("broadcast.rs"),
         ] {
             for part in source.split("tr(\"").skip(1) {
                 let key = &part[..part.find('"').expect("closing quote")];
@@ -203,6 +206,9 @@ mod tests {
             }
         }
         for key in ["Update now", "Later", "Close"] {
+            assert!(has_german(key), "missing German text: {key}");
+        }
+        for key in ["Exclude from broadcast", "Include in broadcast"] {
             assert!(has_german(key), "missing German text: {key}");
         }
     }

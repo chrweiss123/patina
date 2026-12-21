@@ -6,6 +6,7 @@ use alacritty_terminal::term::TermMode;
 use crate::colors::{self, to_iced};
 use crate::i18n::tr;
 use crate::keymap::{Action, Keymap};
+use crate::session::PaneId;
 use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space, text};
 use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
 
@@ -43,6 +44,8 @@ pub enum Message {
     /// Click outside the menu.
     Close,
     Choose(Action),
+    /// Exclude the pane from broadcast or include it again.
+    ToggleBroadcastPane(PaneId),
 }
 
 /// A menu entry with a label and the displayed shortcut.
@@ -67,6 +70,32 @@ pub struct State {
     pub position: Point,
     /// "Copy" is only possible with a selection (state when opened).
     pub can_copy: bool,
+    /// The clicked pane and whether it is excluded, while its tab broadcasts.
+    pub broadcast: Option<(PaneId, bool)>,
+}
+
+/// An entry that is not an app action (no shortcut), shown after the regular items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extra {
+    pub label: &'static str,
+    pub message: Message,
+}
+
+/// The extra entries for the menu's state: "Exclude from broadcast" or
+/// "Include in broadcast" while the pane's tab broadcasts.
+pub fn extras(state: &State) -> Vec<Extra> {
+    match state.broadcast {
+        Some((pane, excluded)) => vec![Extra {
+            label: if excluded { "Include in broadcast" } else { "Exclude from broadcast" },
+            message: Message::ToggleBroadcastPane(pane),
+        }],
+        None => Vec::new(),
+    }
+}
+
+/// Height of the extra entries including the separator before them.
+fn extras_height(extras: &[Extra]) -> f32 {
+    if extras.is_empty() { 0.0 } else { SEPARATOR_HEIGHT + extras.len() as f32 * ITEM_HEIGHT }
 }
 
 /// The menu entries in display order; the shortcut texts come from the keymap.
@@ -120,9 +149,12 @@ pub fn place(position: Point, menu: Size, window: Size) -> Point {
 /// The menu as an overlay over the whole window; a click outside closes it.
 pub fn overlay<'a>(state: State, keymap: &Keymap) -> Element<'a, Message> {
     let items = items(state.can_copy, keymap);
+    let extras = extras(&state);
     responsive(move |window| {
-        let origin = place(state.position, menu_size(&items), window);
-        let positioned = container(opaque(menu_widget(&items)))
+        let mut size = menu_size(&items);
+        size.height += extras_height(&extras);
+        let origin = place(state.position, size, window);
+        let positioned = container(opaque(menu_widget(&items, &extras)))
             .padding(Padding { top: origin.y, left: origin.x, right: 0.0, bottom: 0.0 })
             .width(Length::Fill)
             .height(Length::Fill);
@@ -131,10 +163,9 @@ pub fn overlay<'a>(state: State, keymap: &Keymap) -> Element<'a, Message> {
     .into()
 }
 
-fn menu_widget<'a>(items: &[Item]) -> Element<'a, Message> {
-    let rows = items.iter().map(|item| match item {
-        Item::Entry(entry) => entry_widget(entry.clone()),
-        Item::Separator => container(
+fn menu_widget<'a>(items: &[Item], extras: &[Extra]) -> Element<'a, Message> {
+    let separator = || -> Element<'a, Message> {
+        container(
             container(space::horizontal())
                 .width(Length::Fill)
                 .height(Length::Fixed(1.0))
@@ -145,9 +176,21 @@ fn menu_widget<'a>(items: &[Item]) -> Element<'a, Message> {
         )
         .padding([4, 6])
         .height(Length::Fixed(SEPARATOR_HEIGHT))
-        .into(),
-    });
-    let size = menu_size(items);
+        .into()
+    };
+    let mut rows: Vec<Element<'a, Message>> = items
+        .iter()
+        .map(|item| match item {
+            Item::Entry(entry) => entry_widget(entry.clone()),
+            Item::Separator => separator(),
+        })
+        .collect();
+    if !extras.is_empty() {
+        rows.push(separator());
+        rows.extend(extras.iter().map(extra_widget));
+    }
+    let mut size = menu_size(items);
+    size.height += extras_height(extras);
     container(column(rows).spacing(0))
         .padding(MENU_PADDING)
         .width(Length::Fixed(size.width))
@@ -180,6 +223,19 @@ fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
     )
     .height(Length::Fixed(ITEM_HEIGHT));
     slot.into()
+}
+
+fn extra_widget<'a>(extra: &Extra) -> Element<'a, Message> {
+    container(
+        button(text(tr(extra.label)).size(TEXT_SIZE))
+            .on_press(extra.message)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([0, 10])
+            .style(|_theme, status| entry_style(status)),
+    )
+    .height(Length::Fixed(ITEM_HEIGHT))
+    .into()
 }
 
 fn entry_style(status: button::Status) -> button::Style {
@@ -268,6 +324,18 @@ mod tests {
         let size = menu_size(&items(true, &Keymap::default()));
         assert_eq!(size.width, MENU_WIDTH);
         assert_eq!(size.height, 8.0 * ITEM_HEIGHT + 3.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
+    }
+
+    #[test]
+    fn broadcast_entry_follows_the_pane_state() {
+        let state = |broadcast| State { position: Point::ORIGIN, can_copy: false, broadcast };
+        assert!(extras(&state(None)).is_empty());
+        let exclude = extras(&state(Some((7, false))));
+        assert_eq!(exclude, [Extra { label: "Exclude from broadcast", message: Message::ToggleBroadcastPane(7) }]);
+        let include = extras(&state(Some((7, true))));
+        assert_eq!(include[0].label, "Include in broadcast");
+        assert_eq!(extras_height(&include), SEPARATOR_HEIGHT + ITEM_HEIGHT);
+        assert_eq!(extras_height(&[]), 0.0);
     }
 
     #[test]
