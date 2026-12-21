@@ -55,14 +55,19 @@ const CLOSE_SIZE: f32 = 18.0;
 const BUTTON_SIZE: f32 = 26.0;
 const LOGO_SIZE: f32 = 24.0;
 /// Space in the header bar besides the tab strip: padding, logo, window
-/// buttons, the gaps between them and the fixed "+" button.
+/// buttons, the gaps between them and the fixed "+" button. The tab row
+/// `[strip, +, filler]` has two gaps, and the flex layout reserves both.
 const CHROME_WIDTH: f32 =
-    2.0 * 8.0 + LOGO_SIZE + 8.0 + 4.0 * BUTTON_SIZE + 3.0 * 4.0 + 8.0 + TAB_SPACING + BUTTON_SIZE;
+    2.0 * 8.0 + LOGO_SIZE + 8.0 + 4.0 * BUTTON_SIZE + 3.0 * 4.0 + 8.0 + 2.0 * TAB_SPACING + BUTTON_SIZE;
 
 /// Width of the invisible zones for resizing the window.
 const EDGE: f32 = 4.0;
-/// Side of the square corner zones.
+/// Side of the square bottom corner zones.
 const CORNER: f32 = 12.0;
+/// Side of the square top corner zones. They lie above the header bar's
+/// buttons (which are centred vertically), so a click on a button never
+/// starts a resize.
+const TOP_CORNER: f32 = (BAR_HEIGHT - BUTTON_SIZE) / 2.0;
 
 /// Identifier of the scrollable tab strip.
 const STRIP_ID: &str = "tab-strip";
@@ -417,16 +422,17 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
 fn resize_zones(size: Size) -> [(Direction, Rectangle, Interaction); 8] {
     let rect = |x: f32, y: f32, width: f32, height: f32| Rectangle { x, y, width: width.max(0.0), height: height.max(0.0) };
     let (w, h) = (size.width, size.height);
-    let (inner_w, inner_h) = (w - 2.0 * CORNER, h - 2.0 * CORNER);
+    let top_w = w - 2.0 * TOP_CORNER;
+    let side_h = h - TOP_CORNER - CORNER;
     [
-        (Direction::NorthWest, rect(0.0, 0.0, CORNER, CORNER), Interaction::ResizingDiagonallyDown),
-        (Direction::NorthEast, rect(w - CORNER, 0.0, CORNER, CORNER), Interaction::ResizingDiagonallyUp),
+        (Direction::NorthWest, rect(0.0, 0.0, TOP_CORNER, TOP_CORNER), Interaction::ResizingDiagonallyDown),
+        (Direction::NorthEast, rect(w - TOP_CORNER, 0.0, TOP_CORNER, TOP_CORNER), Interaction::ResizingDiagonallyUp),
         (Direction::SouthWest, rect(0.0, h - CORNER, CORNER, CORNER), Interaction::ResizingDiagonallyUp),
         (Direction::SouthEast, rect(w - CORNER, h - CORNER, CORNER, CORNER), Interaction::ResizingDiagonallyDown),
-        (Direction::North, rect(CORNER, 0.0, inner_w, EDGE), Interaction::ResizingVertically),
-        (Direction::South, rect(CORNER, h - EDGE, inner_w, EDGE), Interaction::ResizingVertically),
-        (Direction::West, rect(0.0, CORNER, EDGE, inner_h), Interaction::ResizingHorizontally),
-        (Direction::East, rect(w - EDGE, CORNER, EDGE, inner_h), Interaction::ResizingHorizontally),
+        (Direction::North, rect(TOP_CORNER, 0.0, top_w, EDGE), Interaction::ResizingVertically),
+        (Direction::South, rect(CORNER, h - EDGE, w - 2.0 * CORNER, EDGE), Interaction::ResizingVertically),
+        (Direction::West, rect(0.0, TOP_CORNER, EDGE, side_h), Interaction::ResizingHorizontally),
+        (Direction::East, rect(w - EDGE, TOP_CORNER, EDGE, side_h), Interaction::ResizingHorizontally),
     ]
 }
 
@@ -490,8 +496,8 @@ mod tests {
         let at = |x: f32, y: f32| format!("{:?}", hit_test(Point::new(x, y), size));
         // Corners: the whole square, not only the strip along the edges.
         assert_eq!(at(0.0, 0.0), "Some(NorthWest)");
-        assert_eq!(at(10.0, 10.0), "Some(NorthWest)");
-        assert_eq!(at(790.0, 10.0), "Some(NorthEast)");
+        assert_eq!(at(TOP_CORNER - 1.0, TOP_CORNER - 1.0), "Some(NorthWest)");
+        assert_eq!(at(800.0 - TOP_CORNER, TOP_CORNER - 1.0), "Some(NorthEast)");
         assert_eq!(at(10.0, 590.0), "Some(SouthWest)");
         assert_eq!(at(799.0, 599.0), "Some(SouthEast)");
         // Edges between the corners.
@@ -504,6 +510,50 @@ mod tests {
         assert_eq!(at(400.0, EDGE + 1.0), "None");
         assert_eq!(at(EDGE + 1.0, 300.0), "None");
         assert_eq!(at(CORNER + 1.0, CORNER + 1.0), "None");
+        assert_eq!(at(TOP_CORNER + 1.0, TOP_CORNER + 1.0), "None");
+        assert_eq!(at(799.0 - CORNER, 599.0 - CORNER), "None");
+    }
+
+    /// Bounds of the logo and the four window buttons in a bar of `width`,
+    /// as `view` lays them out (8 px padding, buttons 4 px apart, centred).
+    fn bar_controls(width: f32) -> Vec<Rectangle> {
+        let centred = |x: f32, side: f32| Rectangle { x, y: (BAR_HEIGHT - side) / 2.0, width: side, height: side };
+        let mut controls = vec![centred(8.0, LOGO_SIZE)];
+        for i in 0..4 {
+            let right = width - 8.0 - i as f32 * (BUTTON_SIZE + 4.0);
+            controls.push(centred(right - BUTTON_SIZE, BUTTON_SIZE));
+        }
+        controls
+    }
+
+    #[test]
+    fn resize_zones_leave_the_bar_controls_free() {
+        for width in [400.0, 800.0, 1920.0] {
+            let zones = resize_zones(Size::new(width, 600.0));
+            for control in bar_controls(width) {
+                for (direction, zone, _) in &zones {
+                    assert!(zone.intersection(&control).is_none(), "{direction:?} zone {zone:?} overlaps {control:?}");
+                }
+            }
+        }
+        // The close button's top right corner closes the window.
+        let close = bar_controls(800.0)[1];
+        let corner = Point::new(close.x + close.width - 0.5, close.y + 0.5);
+        assert!(hit_test(corner, Size::new(800.0, 600.0)).is_none());
+    }
+
+    #[test]
+    fn chrome_width_matches_the_bar_layout() {
+        // Outer row: padding, logo, tab row, controls and the two gaps between them.
+        let outer = 2.0 * 8.0 + LOGO_SIZE + (4.0 * BUTTON_SIZE + 3.0 * 4.0) + 2.0 * 8.0;
+        // Tab row `[strip, +, filler]`: the "+" button and two gaps.
+        let tab_row = BUTTON_SIZE + 2.0 * TAB_SPACING;
+        assert_eq!(CHROME_WIDTH, outer + tab_row);
+        // With overflowing tabs, the strip leaves the "+" button its full size.
+        let width = 1000.0;
+        let layout = strip_layout(width, 30);
+        assert!(layout.content > layout.viewport);
+        assert_eq!(width - outer - layout.viewport - 2.0 * TAB_SPACING, BUTTON_SIZE);
     }
 
     #[test]

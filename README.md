@@ -133,8 +133,11 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys; conflicts are reported; reset one or all |
 
-"Follow system" asks `gsettings` (`color-scheme`), then `$GTK_THEME`, and
-falls back to dark.
+"Follow system" asks `gsettings` for `color-scheme` (`prefer-dark`,
+`prefer-light`), then looks at `$GTK_THEME`. If `color-scheme` is `default`
+(what GNOME Settings writes for "Light"), the `gtk-theme` setting decides: a
+name containing "dark" means dark, any other name light. Without any of these
+hints it falls back to dark.
 
 A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
 Escape, Enter, Alt+C (search bar) and Ctrl+letter without Shift/Alt (terminal
