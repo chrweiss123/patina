@@ -17,7 +17,6 @@
 //!   a program and its argument vector after strict validation.
 
 // The UI is added in a later step; until then most of this is used by tests only.
-#![allow(dead_code)] // wired up by the host picker
 
 mod files;
 pub mod detect;
@@ -30,14 +29,10 @@ pub mod ssh_config;
 pub mod teleport;
 
 // Shortcuts for the UI.
-#[allow(unused_imports)] // wired up by the host picker
 pub use detect::ssh_destination;
-#[allow(unused_imports)] // wired up by the host picker
-pub use fuzzy::{fuzzy_score, search};
-#[allow(unused_imports)] // wired up by the host picker
+pub use fuzzy::search;
 pub use launch::{command, validate_host, validate_user};
-#[allow(unused_imports)] // wired up by the host picker
-pub use paste::{parse_list, ParsedHost, ParsedList};
+pub use paste::{parse_list, ParsedList};
 
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +76,7 @@ pub enum SourceId {
 impl SourceId {
     /// Stable identifier: `ssh`, `list:<name>`, `history`, `teleport` or the
     /// id of another source.
+    #[allow(dead_code)] // part of the interface for further host sources
     pub fn id(&self) -> String {
         match self {
             Self::SshConfig => SOURCE_SSH.to_owned(),
@@ -202,6 +198,7 @@ impl Registry {
     }
 
     /// Ids of the registered sources, in order.
+    #[allow(dead_code)] // part of the interface for further host sources
     pub fn ids(&self) -> Vec<&str> {
         self.sources.iter().map(|source| source.id()).collect()
     }

@@ -119,6 +119,7 @@ pub fn record(path: &Path, host: &str, user: Option<&str>, connect: Connect) -> 
 
 /// Removes one entry (same host, case-insensitive, and same user). `Ok(false)`
 /// if there was none.
+#[cfg(test)]
 pub fn forget(path: &Path, host: &str, user: Option<&str>) -> Result<bool, String> {
     let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut entries = load(path)?;
@@ -150,6 +151,7 @@ impl HistorySource {
         Self { path: default_path() }
     }
 
+    #[cfg(test)]
     pub fn with_path(path: PathBuf) -> Self {
         Self { path: Some(path) }
     }

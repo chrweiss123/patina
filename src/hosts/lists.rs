@@ -127,6 +127,7 @@ impl ListsSource {
         Self { path: default_path() }
     }
 
+    #[cfg(test)]
     pub fn with_path(path: PathBuf) -> Self {
         Self { path: Some(path) }
     }

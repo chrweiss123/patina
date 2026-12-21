@@ -50,6 +50,7 @@ impl TeleportSource {
     }
 
     /// An explicit program and timeouts.
+    #[cfg(test)]
     pub fn with_program(tsh: PathBuf, status_timeout: Duration, list_timeout: Duration) -> Self {
         Self { tsh: Some(tsh), status_timeout, list_timeout }
     }

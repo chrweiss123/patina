@@ -61,6 +61,7 @@ impl SshConfigSource {
     }
 
     /// An explicit file, base directory for relative includes and home directory.
+    #[cfg(test)]
     pub fn with_paths(config: PathBuf, ssh_dir: PathBuf, home: Option<PathBuf>) -> Self {
         Self { config: Some(config), ssh_dir: Some(ssh_dir), home }
     }
