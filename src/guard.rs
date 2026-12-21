@@ -1,0 +1,1088 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Guard for live hosts: which hosts count as live, which command lines are
+//! dangerous, and a best-effort copy of the command line being typed.
+//!
+//! Nothing here runs a command or touches the network; it only looks at text.
+//! The checks are a safety net against slips, not a security boundary: a user
+//! who wants to run a command can always phrase it in a way no check
+//! recognizes.
+
+// Wired up by the broadcast guard.
+#![allow(dead_code)]
+
+// ---------------------------------------------------------------------------
+// Live hosts
+// ---------------------------------------------------------------------------
+
+/// True if `host` is a live host according to `pattern`.
+///
+/// `pattern` holds one or more entries separated by commas; blanks around an
+/// entry are ignored, and empty entries are skipped. Matching ignores case.
+///
+/// - An entry with `*` (any run of characters, also none) or `?` (exactly one
+///   character) is a glob that must match the whole host name: `prod-*`
+///   matches `prod-db1` but not `db-prod-1`.
+/// - An entry without wildcards matches anywhere in the host name, character
+///   for character. The default `-live-` therefore matches `dns-live-01` and
+///   `web-live-a.example.com`, but not `dns-live01`, `live-dns-01` or
+///   `dns-live` (each lacks one of the two dashes).
+/// - An empty pattern matches nothing.
+///
+/// A `user@` in front of the host is ignored.
+pub fn is_live(host: &str, pattern: &str) -> bool {
+    let host = host.rsplit('@').next().unwrap_or(host).trim().to_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let host: Vec<char> = host.chars().collect();
+    pattern.split(',').map(str::trim).filter(|entry| !entry.is_empty()).any(|entry| {
+        let entry: Vec<char> = entry.to_lowercase().chars().collect();
+        if entry.iter().any(|c| matches!(c, '*' | '?')) {
+            glob(&entry, &host)
+        } else {
+            host.windows(entry.len()).any(|window| window == entry.as_slice())
+        }
+    })
+}
+
+/// Glob match of the whole `text` with `*` and `?` (iterative, no recursion).
+fn glob(pattern: &[char], text: &[char]) -> bool {
+    let (mut p, mut t) = (0, 0);
+    // Position of the last `*` in the pattern and the text position it was tried at.
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some('*') => {
+                star = Some((p, t));
+                p += 1;
+            }
+            Some(&c) if c == '?' || c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => match star {
+                // Let the last `*` take one more character and try again.
+                Some((star_p, star_t)) => {
+                    p = star_p + 1;
+                    t = star_t + 1;
+                    star = Some((star_p, star_t + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|&c| c == '*')
+}
+
+// ---------------------------------------------------------------------------
+// Dangerous commands
+// ---------------------------------------------------------------------------
+
+/// How deep `sh -c '…'` and `eval …` are looked into.
+const MAX_NESTING: usize = 4;
+
+/// The first rule of `commands` that `line` matches, as written in the list
+/// (trimmed); `None` if the line looks harmless.
+///
+/// A rule is a command prefix given as words, such as `rm -rf` or
+/// `systemctl stop`:
+///
+/// - The line is split into simple commands at `;`, `&&`, `||`, `|`, `&`,
+///   `(`, `)`, backquotes and line breaks. Quotes and backslashes are honoured
+///   the way a shell reads them; a `#` at the start of a word begins a comment.
+/// - Leading `sudo` and `doas` (with their options, e.g. `sudo -u root`),
+///   `env` (with options and `VAR=x`), plain `VAR=x` assignments, `nohup`,
+///   `nice`, `time`, `command`, `exec`, `builtin`, `!` and keywords such as
+///   `then` or `do` are skipped. The argument of `sh -c`/`bash -c` and of
+///   `eval` is checked as a line of its own.
+/// - The first rule word is the command. It matches the command's file name
+///   (so `/usr/bin/rm` is `rm`) exactly or followed by a dot: `mkfs` matches
+///   `mkfs.ext4`, while `dd` matches neither `ddrescue` nor `add`.
+/// - Rule words starting with `-` are options that must all be present, in any
+///   order, bundled or separate: `rm -rf` matches `rm -fr`, `rm -r -f`,
+///   `rm -Rf`, `rm --recursive --force` and `rm -rf /tmp/x`. A numeric option
+///   such as `-9` must appear as a whole word (`kill -9`; `-KILL` and
+///   `-SIGKILL` count as `-9`).
+/// - The other rule words must appear in this order among the arguments that
+///   are not options: `systemctl stop` matches `systemctl --now stop nginx`.
+pub fn dangerous(line: &str, commands: &[String]) -> Option<String> {
+    dangerous_at(line, commands, 0)
+}
+
+fn dangerous_at(line: &str, commands: &[String], depth: usize) -> Option<String> {
+    for words in simple_commands(line) {
+        let words = strip_wrappers(&words);
+        let Some(name) = words.first() else {
+            continue;
+        };
+        if depth < MAX_NESTING {
+            if let Some(script) = nested_script(name, &words[1..]) {
+                if let Some(rule) = dangerous_at(&script, commands, depth + 1) {
+                    return Some(rule);
+                }
+            }
+        }
+        if let Some(rule) = commands.iter().find(|rule| rule_matches(rule, words)) {
+            return Some(rule.trim().to_owned());
+        }
+    }
+    None
+}
+
+/// Splits a command line into simple commands, each a list of words with
+/// quotes and backslashes already resolved.
+fn simple_commands(line: &str) -> Vec<Vec<String>> {
+    let mut commands = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    // A word has started (also an empty one such as `''`).
+    let mut in_word = false;
+    let mut chars = line.chars().peekable();
+    let end_word = |word: &mut String, in_word: &mut bool, words: &mut Vec<String>| {
+        if *in_word {
+            words.push(std::mem::take(word));
+            *in_word = false;
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                in_word = true;
+                for c in chars.by_ref() {
+                    if c == '\'' {
+                        break;
+                    }
+                    word.push(c);
+                }
+            }
+            '"' => {
+                in_word = true;
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => match chars.peek() {
+                            Some(&next @ ('"' | '\\' | '$' | '`')) => {
+                                word.push(next);
+                                chars.next();
+                            }
+                            Some('\n') => {
+                                chars.next();
+                            }
+                            _ => word.push('\\'),
+                        },
+                        c => word.push(c),
+                    }
+                }
+            }
+            '\\' => match chars.next() {
+                // A line continuation joins the lines.
+                Some('\n') | None => {}
+                Some(next) => {
+                    in_word = true;
+                    word.push(next);
+                }
+            },
+            '#' if !in_word => {
+                // A comment runs to the end of the line.
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        break;
+                    }
+                }
+                end_word(&mut word, &mut in_word, &mut words);
+                commands.push(std::mem::take(&mut words));
+            }
+            ' ' | '\t' => end_word(&mut word, &mut in_word, &mut words),
+            // `2>&1` and `>&2` are redirections, not a background `&`.
+            '&' if word.ends_with(['>', '<']) => {
+                in_word = true;
+                word.push(c);
+            }
+            // `&>file` and `&>>file` redirect too.
+            '&' if chars.peek() == Some(&'>') => {
+                end_word(&mut word, &mut in_word, &mut words);
+                in_word = true;
+                word.push(c);
+            }
+            ';' | '&' | '|' | '\n' | '\r' | '(' | ')' | '`' => {
+                end_word(&mut word, &mut in_word, &mut words);
+                commands.push(std::mem::take(&mut words));
+            }
+            c => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    end_word(&mut word, &mut in_word, &mut words);
+    commands.push(words);
+    commands.retain(|words| !words.is_empty());
+    commands
+}
+
+/// The file name of a command word: `/usr/bin/rm` → `rm`.
+fn base_name(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+/// `NAME=value` at the start of a command (an environment assignment).
+fn is_assignment(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Skips the words in front of the actual command (see `dangerous`).
+fn strip_wrappers(words: &[String]) -> &[String] {
+    let mut rest = words;
+    loop {
+        let Some(first) = rest.first() else {
+            return rest;
+        };
+        let skip = match first.as_str() {
+            "!" | "{" | "}" | "if" | "then" | "else" | "elif" | "do" | "while" | "until" => 1,
+            word if is_assignment(word) => 1,
+            word => match base_name(word) {
+                // Short options that take a value, then long ones.
+                "sudo" => 1 + options(&rest[1..], "uUgpChDrRtT", &["user", "other-user", "group", "prompt", "close-from", "host", "chdir", "role", "type", "chroot", "command-timeout"]),
+                "doas" => 1 + options(&rest[1..], "uC", &[]),
+                "env" => 1 + options(&rest[1..], "uCS", &["unset", "chdir", "split-string"]),
+                "nice" => 1 + options(&rest[1..], "n", &["adjustment"]),
+                "time" => 1 + options(&rest[1..], "fo", &["format", "output"]),
+                "exec" => 1 + options(&rest[1..], "a", &[]),
+                "nohup" | "command" | "builtin" => 1 + options(&rest[1..], "", &[]),
+                _ => 0,
+            },
+        };
+        if skip == 0 {
+            return rest;
+        }
+        rest = &rest[skip.min(rest.len())..];
+    }
+}
+
+/// How many leading words of `words` are options (with their values) of a
+/// wrapper command. `with_value`: short options that take a value (in the
+/// same word or the next one); `long_with_value`: the same for `--long` ones.
+fn options(words: &[String], with_value: &str, long_with_value: &[&str]) -> usize {
+    let mut count = 0;
+    while let Some(word) = words.get(count) {
+        if word == "--" {
+            return count + 1;
+        }
+        if let Some(long) = word.strip_prefix("--") {
+            count += 1;
+            if !long.contains('=') && long_with_value.contains(&long) {
+                count += 1;
+            }
+            continue;
+        }
+        let Some(short) = word.strip_prefix('-').filter(|short| !short.is_empty()) else {
+            return count;
+        };
+        count += 1;
+        // `nice -5` and similar: a number is the option's value itself.
+        if short.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        // The first option letter that takes a value swallows the rest of the
+        // word, or the next word when it is the last letter.
+        if let Some(index) = short.find(|c| with_value.contains(c)) {
+            if index + 1 == short.len() {
+                count += 1;
+            }
+        }
+    }
+    count.min(words.len())
+}
+
+/// The script of `sh -c '…'` (and other shells), `su -c '…'` or `eval …`.
+fn nested_script(name: &str, args: &[String]) -> Option<String> {
+    match base_name(name) {
+        "eval" => Some(args.join(" ")),
+        "sh" | "bash" | "dash" | "zsh" | "ksh" | "mksh" | "fish" | "su" => {
+            let index = args.iter().position(|arg| {
+                arg == "--command"
+                    || arg.starts_with("--command=")
+                    || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('c'))
+            })?;
+            if let Some(script) = args[index].strip_prefix("--command=") {
+                return Some(script.to_owned());
+            }
+            args.get(index + 1).cloned()
+        }
+        _ => None,
+    }
+}
+
+/// Options that count as the same, per command.
+const FLAG_ALIASES: &[(&str, &[&[&str]])] = &[
+    ("rm", &[&["-r", "-R", "--recursive"], &["-f", "--force"]]),
+    ("kill", &[&["-9", "-KILL", "-SIGKILL", "-s9"]]),
+];
+
+/// One option a rule asks for, with the spellings that count as it.
+fn alternatives(command: &str, flag: &str) -> Vec<String> {
+    for (name, groups) in FLAG_ALIASES {
+        if *name == command {
+            if let Some(group) = groups.iter().find(|group| group.contains(&flag)) {
+                return group.iter().map(|alias| alias.to_string()).collect();
+            }
+        }
+    }
+    vec![flag.to_owned()]
+}
+
+/// The options and plain arguments of a command (the words after its name).
+struct Args<'a> {
+    /// Every option word as written (`-rf`, `--force`, `--color=auto` → `--color`).
+    words: Vec<&'a str>,
+    /// Letters of bundled short options (`-rf` → `r`, `f`).
+    letters: Vec<char>,
+    positional: Vec<&'a str>,
+}
+
+fn split_args(args: &[String]) -> Args<'_> {
+    let mut out = Args { words: Vec::new(), letters: Vec::new(), positional: Vec::new() };
+    let mut only_positional = false;
+    for arg in args {
+        if only_positional || arg == "-" || !arg.starts_with('-') {
+            out.positional.push(arg);
+        } else if arg == "--" {
+            only_positional = true;
+        } else if arg.starts_with("--") {
+            out.words.push(arg.split('=').next().unwrap_or(arg));
+        } else {
+            out.words.push(arg);
+            out.letters.extend(arg[1..].chars());
+        }
+    }
+    out
+}
+
+/// True if a single option spelling (`-r`, `-9`, `--force`) is among `args`.
+fn has_option(args: &Args, spelling: &str) -> bool {
+    if args.words.contains(&spelling) {
+        return true;
+    }
+    // A single letter may also sit in a bundle; numbers and words may not.
+    match spelling.strip_prefix('-').map(|rest| rest.chars().collect::<Vec<_>>()) {
+        Some(letters) if letters.len() == 1 && letters[0].is_ascii_alphabetic() => args.letters.contains(&letters[0]),
+        _ => false,
+    }
+}
+
+fn rule_matches(rule: &str, words: &[String]) -> bool {
+    let mut rule_words = rule.split_whitespace();
+    let (Some(rule_name), Some(name)) = (rule_words.next(), words.first()) else {
+        return false;
+    };
+    let (rule_name, name) = (base_name(rule_name), base_name(name));
+    let name_matches = name == rule_name || name.strip_prefix(rule_name).is_some_and(|rest| rest.starts_with('.'));
+    if rule_name.is_empty() || !name_matches {
+        return false;
+    }
+    let args = split_args(&words[1..]);
+    let mut positional = args.positional.iter();
+    for rule_word in rule_words {
+        if rule_word.starts_with('-') && rule_word != "-" {
+            // A rule bundle `-rf` asks for each of its letters; `-9` and `--force` are one option.
+            let rest = &rule_word[1..];
+            let wanted: Vec<String> = if !rule_word.starts_with("--") && rest.chars().all(|c| c.is_ascii_alphabetic()) {
+                rest.chars().map(|c| format!("-{c}")).collect()
+            } else {
+                vec![rule_word.to_owned()]
+            };
+            let found = wanted
+                .iter()
+                .all(|flag| alternatives(rule_name, flag).iter().any(|spelling| has_option(&args, spelling)));
+            if !found {
+                return false;
+            }
+        } else if !positional.any(|arg| *arg == rule_word) {
+            return false;
+        }
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Line buffer
+// ---------------------------------------------------------------------------
+
+/// Longest line kept, in bytes; longer input makes the buffer uncertain.
+const MAX_LINE: usize = 64 * 1024;
+
+/// Escape sequence being read.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Escape {
+    #[default]
+    None,
+    /// After ESC.
+    Start,
+    /// After ESC [ (CSI), with the parameter bytes so far.
+    Csi(Vec<u8>),
+    /// After ESC O (SS3): one more byte follows.
+    Ss3,
+}
+
+/// Best-effort copy of the command line typed into a pane.
+///
+/// It is fed exactly the bytes that Patina sends to the pane's PTY for keys
+/// and pastes, and follows the simple edits a shell's line editor makes:
+/// printable text and bracketed pastes are appended, Backspace/DEL removes a
+/// character, Ctrl+U clears the line, Ctrl+W and ESC DEL (Ctrl+Backspace)
+/// remove a word, Ctrl+C resets, Ctrl+D resets an empty line, and CR or LF
+/// submits the line.
+///
+/// Limits: the buffer only sees what is typed, never what the shell shows.
+/// Once the cursor moves (arrows, Home/End, Ctrl+A/E, Alt+B/F), text comes
+/// from elsewhere (history with Up/Down or Ctrl+R, Tab completion, Ctrl+Y,
+/// Alt+.), or text is edited in the middle of the line, the real line is no
+/// longer known: the buffer then reports `uncertain()` until the next Enter or
+/// reset, and only what it knows can still be checked. It does not know
+/// whether a shell prompt is waiting at all (an editor or `less` in the
+/// foreground gets the same bytes), nor about continuation lines after an
+/// unclosed quote or a trailing backslash.
+#[derive(Clone, Debug, Default)]
+pub struct LineBuffer {
+    line: String,
+    uncertain: bool,
+    escape: Escape,
+    /// Inside a bracketed paste (between ESC [200~ and ESC [201~).
+    paste: bool,
+    /// Bytes of an incomplete UTF-8 character.
+    utf8: Vec<u8>,
+}
+
+impl LineBuffer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The command line as far as it is known.
+    pub fn line(&self) -> &str {
+        &self.line
+    }
+
+    /// True if the line may differ from what the shell has (see the type's docs).
+    pub fn uncertain(&self) -> bool {
+        self.uncertain
+    }
+
+    /// Forgets the line, e.g. when a new prompt is known to start.
+    pub fn reset(&mut self) {
+        let paste = self.paste;
+        *self = Self::default();
+        // A paste in progress still ends with its closing sequence.
+        self.paste = paste;
+    }
+
+    /// The line that pressing Enter now would submit; `None` inside a
+    /// bracketed paste, where Enter only adds a line break.
+    pub fn check_enter(&self) -> Option<&str> {
+        (!self.paste).then_some(self.line.as_str())
+    }
+
+    /// What `feed(bytes)` would return, without changing the buffer: lets the
+    /// caller check a chunk (a key, or a paste without bracketed paste mode)
+    /// before it is forwarded to the PTY.
+    pub fn peek(&self, bytes: &[u8]) -> Option<String> {
+        self.clone().feed(bytes)
+    }
+
+    /// Takes the bytes sent to the PTY. Returns the submitted line if they
+    /// contain an Enter (CR or LF outside a bracketed paste); several submitted
+    /// lines are joined with `\n`. After an Enter the buffer starts afresh.
+    pub fn feed(&mut self, bytes: &[u8]) -> Option<String> {
+        let mut submitted: Option<String> = None;
+        for &byte in bytes {
+            if let Some(line) = self.byte(byte) {
+                match &mut submitted {
+                    Some(all) => {
+                        all.push('\n');
+                        all.push_str(&line);
+                    }
+                    None => submitted = Some(line),
+                }
+            }
+        }
+        submitted
+    }
+
+    fn byte(&mut self, byte: u8) -> Option<String> {
+        match std::mem::take(&mut self.escape) {
+            Escape::None => {}
+            Escape::Start => {
+                match byte {
+                    b'[' => self.escape = Escape::Csi(Vec::new()),
+                    b'O' => self.escape = Escape::Ss3,
+                    // ESC DEL / ESC BS: delete the word left of the cursor.
+                    0x7f | 0x08 if !self.paste => self.delete_word(char::is_alphanumeric),
+                    // ESC d (Ctrl+Delete) deletes the word right of the cursor:
+                    // nothing, while the cursor is known to be at the end.
+                    b'd' if !self.paste => {}
+                    // ESC ESC: the second one starts a new sequence.
+                    0x1b => self.escape = Escape::Start,
+                    // Any other Alt+key moves the cursor or edits (Alt+B/F, Alt+.).
+                    _ if !self.paste => self.uncertain = true,
+                    _ => {}
+                }
+                return None;
+            }
+            Escape::Ss3 => {
+                if !self.paste {
+                    self.uncertain = true;
+                }
+                return None;
+            }
+            Escape::Csi(mut params) => {
+                match byte {
+                    0x20..=0x3f if params.len() < 16 => {
+                        params.push(byte);
+                        self.escape = Escape::Csi(params);
+                    }
+                    0x40..=0x7e => self.csi(&params, byte),
+                    // Broken sequence: the shell's view is unclear.
+                    _ => self.uncertain = true,
+                }
+                return None;
+            }
+        }
+        if byte == 0x1b {
+            self.flush_utf8();
+            self.escape = Escape::Start;
+            return None;
+        }
+        if self.paste {
+            match byte {
+                b'\r' | b'\n' => self.push('\n'),
+                b'\t' => self.push('\t'),
+                0x00..=0x1f | 0x7f => {}
+                _ => self.utf8_byte(byte),
+            }
+            return None;
+        }
+        match byte {
+            b'\r' | b'\n' => return Some(self.submit()),
+            // Ctrl+O: operate-and-get-next submits the line, then recalls the next one.
+            0x0f => {
+                let line = self.submit();
+                self.uncertain = true;
+                return Some(line);
+            }
+            0x7f | 0x08 => {
+                self.flush_utf8();
+                self.line.pop();
+            }
+            0x03 => self.reset(),
+            0x04 => {
+                // Ctrl+D on an empty line ends the shell; otherwise it deletes
+                // the character under the cursor (none at the end of the line).
+                if self.line.is_empty() {
+                    self.reset();
+                }
+            }
+            0x15 => {
+                self.flush_utf8();
+                self.line.clear();
+            }
+            0x17 => self.delete_word(|c| !c.is_whitespace()),
+            // Ctrl+L redraws the screen, the line stays.
+            0x0c => {}
+            // Everything else moves the cursor, recalls or completes text
+            // (Ctrl+A/E/K/R/Y, Tab, …).
+            0x00..=0x1f => {
+                self.flush_utf8();
+                self.uncertain = true;
+            }
+            _ => self.utf8_byte(byte),
+        }
+        None
+    }
+
+    /// The end of a CSI sequence.
+    fn csi(&mut self, params: &[u8], last: u8) {
+        match (params, last) {
+            (b"200", b'~') => self.paste = true,
+            (b"201", b'~') => self.paste = false,
+            // Focus in/out reports do not change the line.
+            (b"", b'I' | b'O') => {}
+            // Arrows, Home/End, Delete, history, function keys, mouse reports.
+            _ if !self.paste => self.uncertain = true,
+            _ => {}
+        }
+    }
+
+    fn submit(&mut self) -> String {
+        self.flush_utf8();
+        let line = std::mem::take(&mut self.line);
+        self.reset();
+        line
+    }
+
+    fn push(&mut self, c: char) {
+        if self.line.len() + c.len_utf8() > MAX_LINE {
+            self.uncertain = true;
+        } else {
+            self.line.push(c);
+        }
+    }
+
+    fn utf8_byte(&mut self, byte: u8) {
+        self.utf8.push(byte);
+        match std::str::from_utf8(&self.utf8) {
+            Ok(text) => {
+                let text = text.to_owned();
+                self.utf8.clear();
+                text.chars().for_each(|c| self.push(c));
+            }
+            // Incomplete: wait for the next byte.
+            Err(err) if err.error_len().is_none() && self.utf8.len() < 4 => {}
+            Err(_) => {
+                self.utf8.clear();
+                self.uncertain = true;
+            }
+        }
+    }
+
+    /// An incomplete UTF-8 character before a control byte is garbage.
+    fn flush_utf8(&mut self) {
+        if !self.utf8.is_empty() {
+            self.utf8.clear();
+            self.uncertain = true;
+        }
+    }
+
+    /// Removes trailing characters that are not part of a word, then the word
+    /// (`in_word` tells which characters belong to it).
+    fn delete_word(&mut self, in_word: fn(char) -> bool) {
+        self.flush_utf8();
+        while self.line.chars().next_back().is_some_and(|c| !in_word(c)) {
+            self.line.pop();
+        }
+        while self.line.chars().next_back().is_some_and(in_word) {
+            self.line.pop();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::default_confirm_commands;
+
+    #[test]
+    fn live_hosts_default_pattern() {
+        let pattern = crate::config::DEFAULT_LIVE_PATTERN;
+        for host in ["dns-live-01", "DNS-LIVE-01", "web-live-a.example.com", "root@db-live-2", "a-live-"] {
+            assert!(is_live(host, pattern), "{host}");
+        }
+        for host in ["dns-live01", "live-dns-01", "dns-live", "dnslive-01", "deliver-01", "", "dns-test-01", "-live"] {
+            assert!(!is_live(host, pattern), "{host}");
+        }
+    }
+
+    #[test]
+    fn live_hosts_globs_and_lists() {
+        assert!(is_live("prod-db1", "prod-*"));
+        assert!(!is_live("db-prod-1", "prod-*"), "a glob matches the whole name");
+        assert!(is_live("db-prod-1", "*prod*"));
+        assert!(is_live("web1.live.example.com", "staging, *.live.example.com"));
+        assert!(is_live("staging", " staging ,*.live.example.com"));
+        assert!(is_live("db7", "db?"));
+        assert!(!is_live("db17", "db?"));
+        assert!(is_live("db17", "db??"));
+        assert!(is_live("x", "*"));
+        assert!(is_live("a-b-c", "a*b*c"));
+        assert!(!is_live("a-b-d", "a*b*c"));
+        assert!(is_live("aaab", "*a*ab"));
+        assert!(is_live("Prod-DB", "PROD-*"), "case does not matter");
+        // Empty patterns and entries match nothing.
+        for pattern in ["", " ", ",", " , ,"] {
+            assert!(!is_live("dns-live-01", pattern), "{pattern:?}");
+        }
+        assert!(is_live("dns-live-01", ",, -live-,"));
+    }
+
+    fn check(line: &str) -> Option<String> {
+        dangerous(line, &default_confirm_commands())
+    }
+
+    #[test]
+    fn dangerous_basic_rules() {
+        for (line, rule) in [
+            ("rm -rf /tmp/x", "rm -rf"),
+            ("reboot", "reboot"),
+            ("shutdown -h now", "shutdown"),
+            ("poweroff", "poweroff"),
+            ("halt", "halt"),
+            ("init 0", "init 0"),
+            ("init 6", "init 6"),
+            ("systemctl stop nginx", "systemctl stop"),
+            ("systemctl --now disable sshd", "systemctl disable"),
+            ("systemctl -q restart nginx.service", "systemctl restart"),
+            ("dnf -y remove httpd", "dnf remove"),
+            ("yum remove httpd", "yum remove"),
+            ("apt remove nginx", "apt remove"),
+            ("apt-get -y remove nginx", "apt-get remove"),
+            ("apt purge nginx", "apt purge"),
+            ("zypper remove vim", "zypper remove"),
+            ("mkfs /dev/sdb1", "mkfs"),
+            ("mkfs.ext4 /dev/sdb1", "mkfs"),
+            ("wipefs -a /dev/sdb", "wipefs"),
+            ("dd if=/dev/zero of=/dev/sda bs=1M", "dd"),
+            ("kill -9 1", "kill -9 1"),
+            ("kill -KILL 1", "kill -9 1"),
+            ("kill -9 -1", "kill -9 -1"),
+        ] {
+            assert_eq!(check(line).as_deref(), Some(rule), "{line}");
+        }
+    }
+
+    #[test]
+    fn dangerous_option_bundles() {
+        for line in [
+            "rm -rf /",
+            "rm -fr /",
+            "rm -r -f /",
+            "rm -f -r /",
+            "rm -Rf /",
+            "rm -rfv /",
+            "rm -v -R --force /",
+            "rm --recursive --force /",
+            "rm --force -r dir",
+            "/usr/bin/rm -rf /",
+            "rm -rf -- -weird",
+        ] {
+            assert_eq!(check(line).as_deref(), Some("rm -rf"), "{line}");
+        }
+        for line in ["rm -r dir", "rm -f file", "rm file", "rm -- -rf", "rm ./-rf", "rm --recursive dir", "rm -i -r x"] {
+            assert_eq!(check(line), None, "{line}");
+        }
+        // A rule written as a bundle in another order is the same rule.
+        assert_eq!(dangerous("rm -r -f x", &["rm -fr".to_owned()]).as_deref(), Some("rm -fr"));
+        assert_eq!(dangerous("rm -rf x", &["rm --force".to_owned()]).as_deref(), Some("rm --force"));
+        // A numeric option is a whole word, not a bundle of digits.
+        assert_eq!(check("kill -19 1"), None);
+        assert_eq!(check("kill -9 12"), None);
+        assert_eq!(check("kill 1"), None);
+    }
+
+    #[test]
+    fn dangerous_does_not_match_lookalikes() {
+        for line in [
+            "ddrescue /dev/sda out.img",
+            "add something",
+            "git add .",
+            "echo dd",
+            "echo rm -rf /",
+            "systemctl status nginx",
+            "systemctl start nginx",
+            "apt install remove-me",
+            "dnf install nginx",
+            "mkfsx /dev/sda",
+            "initctl 0",
+            "init 3",
+            "rebooter",
+            "ls -la",
+            "",
+            "   ",
+            "grep 'rm -rf' notes.txt",
+            "echo \"; rm -rf /\"",
+            "echo hi # rm -rf /",
+            "man reboot",
+            "sudo -l",
+            "command -v",
+        ] {
+            assert_eq!(check(line), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn dangerous_finds_every_simple_command() {
+        for line in [
+            "cd /tmp && rm -rf x",
+            "cd /tmp; rm -rf x",
+            "false || reboot",
+            "ls | dd of=/dev/sda",
+            "sleep 5 & reboot",
+            "echo a\nreboot",
+            "(cd /x; rm -rf y)",
+            "echo $(reboot)",
+            "echo `reboot`",
+            "true;reboot",
+            "true&&reboot",
+            "true|reboot",
+            "if true; then reboot; fi",
+            "for x in a; do rm -rf $x; done",
+            "! reboot",
+            "{ reboot; }",
+            "echo hi 2>&1 && reboot",
+            "dd if=/dev/zero of=x 2>&1",
+            "reboot &>/dev/null",
+        ] {
+            assert!(check(line).is_some(), "{line:?}");
+        }
+        assert_eq!(check("echo x 2>&1"), None, "a redirection is not a command separator");
+        assert_eq!(check("reboot_now"), None);
+    }
+
+    #[test]
+    fn dangerous_strips_wrappers() {
+        for line in [
+            "sudo reboot",
+            "sudo -u root reboot",
+            "sudo -uroot reboot",
+            "sudo --user=root reboot",
+            "sudo --user root reboot",
+            "sudo -E -H reboot",
+            "sudo -Eu root reboot",
+            "sudo -- reboot",
+            "/usr/bin/sudo reboot",
+            "doas reboot",
+            "doas -u root reboot",
+            "env reboot",
+            "env FOO=1 BAR=2 reboot",
+            "env -i PATH=/bin reboot",
+            "env -u HOME reboot",
+            "FOO=1 reboot",
+            "nohup reboot",
+            "time reboot",
+            "time -p reboot",
+            "command reboot",
+            "exec reboot",
+            "nice -n 10 reboot",
+            "nice -5 reboot",
+            "sudo env FOO=1 nohup nice reboot",
+            "sudo systemctl stop nginx",
+            "sudo rm -rf /var/x",
+            "sh -c 'reboot'",
+            "bash -c \"cd /; rm -rf x\"",
+            "bash -lc reboot",
+            "sudo bash -c 'sudo reboot'",
+            "su -c reboot",
+            "su - root -c 'systemctl stop x'",
+            "eval reboot",
+            "eval 'rm -rf /'",
+        ] {
+            assert!(check(line).is_some(), "{line:?}");
+        }
+        assert_eq!(check("sudo -u reboot ls"), None, "-u takes the next word as its value");
+        assert_eq!(check("bash script.sh"), None);
+    }
+
+    #[test]
+    fn dangerous_honours_quotes_and_escapes() {
+        assert!(check("'rm' -rf x").is_some());
+        assert!(check("\\rm -rf x").is_some());
+        assert!(check("r\"m\" -rf x").is_some());
+        assert!(check("rm '-rf' x").is_some());
+        assert!(check("rm \\\n -rf x").is_some(), "line continuation");
+        assert_eq!(check("echo 'a; reboot'"), None);
+        assert_eq!(check("echo \"a && reboot\""), None);
+        assert_eq!(check("echo a\\;reboot"), None);
+        assert_eq!(check("echo \"unterminated ; reboot"), None);
+        assert!(check("echo 'it''s'; reboot").is_some());
+    }
+
+    #[test]
+    fn dangerous_custom_rules() {
+        let rules: Vec<String> = ["  git push --force  ", "", "   ", "/sbin/fdisk", "docker rm -f"].map(String::from).to_vec();
+        assert_eq!(dangerous("git push --force origin", &rules).as_deref(), Some("git push --force"));
+        assert_eq!(dangerous("git push origin --force", &rules).as_deref(), Some("git push --force"));
+        assert_eq!(dangerous("git push origin", &rules), None);
+        assert_eq!(dangerous("fdisk /dev/sda", &rules).as_deref(), Some("/sbin/fdisk"));
+        assert_eq!(dangerous("docker rm -f abc", &rules).as_deref(), Some("docker rm -f"));
+        assert_eq!(dangerous("ls", &rules), None);
+        assert_eq!(dangerous("rm -rf /", &[]), None, "no rules, no confirmation");
+        // The first matching rule is reported.
+        let rules: Vec<String> = ["rm", "rm -rf"].map(String::from).to_vec();
+        assert_eq!(dangerous("rm -rf x", &rules).as_deref(), Some("rm"));
+    }
+
+    #[test]
+    fn dangerous_never_panics() {
+        let alphabet: Vec<char> = "rm -fdR;&|()`'\"\\#\n $=susoh c\u{e4}".chars().collect();
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let rules = default_confirm_commands();
+        for _ in 0..3000 {
+            let mut text = String::new();
+            for _ in 0..(state % 40) {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                text.push(alphabet[(state >> 33) as usize % alphabet.len()]);
+            }
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let _ = dangerous(&text, &rules);
+        }
+        // Deep nesting stops.
+        let mut line = "reboot".to_owned();
+        // Each level triples the quotes, so keep it small.
+        for _ in 0..8 {
+            line = format!("sh -c '{}'", line.replace('\'', "'\\''"));
+        }
+        let _ = check(&line);
+    }
+
+    fn fed(bytes: &[u8]) -> LineBuffer {
+        let mut buffer = LineBuffer::new();
+        assert_eq!(buffer.feed(bytes), None);
+        buffer
+    }
+
+    #[test]
+    fn line_buffer_typing_and_editing() {
+        let buffer = fed(b"rm -rf /tmp");
+        assert_eq!(buffer.line(), "rm -rf /tmp");
+        assert!(!buffer.uncertain());
+        assert_eq!(buffer.check_enter(), Some("rm -rf /tmp"));
+
+        assert_eq!(fed(b"lsx\x7f -l").line(), "ls -l");
+        assert_eq!(fed(b"lsx\x08").line(), "ls");
+        assert_eq!(fed(b"\x7f\x7fab").line(), "ab");
+        assert_eq!(fed("grün\x7f\x7fe".as_bytes()).line(), "gre");
+        assert_eq!(fed(b"echo hello\x15ls").line(), "ls");
+        assert_eq!(fed(b"echo foo/bar  \x17").line(), "echo ");
+        assert_eq!(fed(b"echo foo/bar\x1b\x7f").line(), "echo foo/");
+        assert_eq!(fed(b"echo foo-bar \x1b\x7f").line(), "echo foo-");
+        assert_eq!(fed(b"echo foo-bar \x1b\x7f\x1b\x7f").line(), "echo ");
+        assert_eq!(fed(b"ab\x1b\x08").line(), "");
+        // Ctrl+Delete at the end of the line changes nothing.
+        let buffer = fed(b"echo x\x1bd");
+        assert_eq!(buffer.line(), "echo x");
+        assert!(!buffer.uncertain());
+        // Ctrl+L keeps the line.
+        assert_eq!(fed(b"ls\x0c -l").line(), "ls -l");
+    }
+
+    #[test]
+    fn line_buffer_enter_and_reset() {
+        let mut buffer = LineBuffer::new();
+        assert_eq!(buffer.feed(b"rm -rf x"), None);
+        assert_eq!(buffer.peek(b"\r").as_deref(), Some("rm -rf x"));
+        assert_eq!(buffer.line(), "rm -rf x", "peek leaves the buffer alone");
+        assert_eq!(buffer.feed(b"\r").as_deref(), Some("rm -rf x"));
+        assert_eq!(buffer.line(), "");
+        assert_eq!(buffer.feed(b"\n").as_deref(), Some(""));
+        // Several lines in one chunk (a paste without bracketed paste mode).
+        assert_eq!(buffer.feed(b"cd /\rreboot\rls").as_deref(), Some("cd /\nreboot"));
+        assert_eq!(buffer.line(), "ls");
+        assert_eq!(buffer.peek(b" -l\n").as_deref(), Some("ls -l"));
+        // Ctrl+C resets, also an uncertain line.
+        buffer.feed(b"\x1b[A");
+        assert!(buffer.uncertain());
+        buffer.feed(b"\x03");
+        assert!(!buffer.uncertain());
+        assert_eq!(buffer.line(), "");
+        // Enter ends the uncertainty too.
+        buffer.feed(b"x\t");
+        assert!(buffer.uncertain());
+        assert_eq!(buffer.feed(b"\r").as_deref(), Some("x"));
+        assert!(!buffer.uncertain());
+        // Ctrl+D: resets an empty line, keeps a non-empty one.
+        assert_eq!(fed(b"abc\x04").line(), "abc");
+        buffer.feed(b"\x1b[D\x04");
+        assert!(!buffer.uncertain(), "Ctrl+D on an empty line starts afresh");
+        // Ctrl+O submits and recalls the next history line.
+        let mut buffer = LineBuffer::new();
+        assert_eq!(buffer.feed(b"reboot\x0f").as_deref(), Some("reboot"));
+        assert!(buffer.uncertain());
+        buffer.feed(b"x");
+        buffer.reset();
+        assert!(!buffer.uncertain() && buffer.line().is_empty());
+    }
+
+    #[test]
+    fn line_buffer_uncertain_after_movement() {
+        for keys in [
+            &b"\x1b[A"[..],   // Up (history)
+            b"\x1b[B",        // Down
+            b"\x1b[D",        // Left
+            b"\x1b[C",        // Right
+            b"\x1bOD",        // Left in application cursor mode
+            b"\x1b[H",        // Home
+            b"\x1b[F",        // End
+            b"\x1b[1;5D",     // Ctrl+Left
+            b"\x1b[3~",       // Delete
+            b"\x1bb",         // Alt+B
+            b"\x1bf",         // Alt+F
+            b"\x1b.",         // Alt+. (last argument)
+            b"\x01",          // Ctrl+A
+            b"\x05",          // Ctrl+E
+            b"\x0b",          // Ctrl+K
+            b"\x12",          // Ctrl+R
+            b"\x19",          // Ctrl+Y
+            b"\t",            // Tab completion
+            b"\xff",          // not UTF-8
+        ] {
+            let buffer = fed(&[b"echo ".as_slice(), keys, b"x"].concat());
+            assert!(buffer.uncertain(), "{keys:?}");
+            // The known part is still there to check.
+            assert!(buffer.line().starts_with("echo "), "{keys:?}");
+            assert_eq!(buffer.check_enter(), Some(buffer.line()));
+        }
+        // Focus reports do not count as typing.
+        assert!(!fed(b"ls\x1b[I\x1b[O").uncertain());
+    }
+
+    #[test]
+    fn line_buffer_bracketed_paste() {
+        let mut buffer = LineBuffer::new();
+        assert_eq!(buffer.feed(b"echo \x1b[200~cd /\nrm -rf x\r\tz"), None);
+        assert_eq!(buffer.check_enter(), None, "Enter inside a paste does not submit");
+        assert_eq!(buffer.feed(b"\x7f\x1b[A\x1b[201~"), None);
+        assert!(!buffer.uncertain(), "keys inside a paste are text, not movement");
+        assert_eq!(buffer.line(), "echo cd /\nrm -rf x\n\tz");
+        let line = buffer.feed(b"\r").unwrap();
+        assert_eq!(dangerous(&line, &default_confirm_commands()).as_deref(), Some("rm -rf"));
+        // A paste split over several chunks, also inside the sequences.
+        let mut buffer = LineBuffer::new();
+        for chunk in [&b"\x1b[20"[..], b"0~rebo", b"ot\n\x1b", b"[201", b"~"] {
+            assert_eq!(buffer.feed(chunk), None);
+        }
+        assert_eq!(buffer.line(), "reboot\n");
+        assert!(!buffer.uncertain());
+    }
+
+    #[test]
+    fn line_buffer_utf8_and_limits() {
+        let mut buffer = LineBuffer::new();
+        let text = "echo grüße 🦀".as_bytes();
+        for byte in text {
+            buffer.feed(&[*byte]);
+        }
+        assert_eq!(buffer.line(), "echo grüße 🦀");
+        assert!(!buffer.uncertain());
+        // A broken character before a control byte makes the buffer uncertain.
+        let buffer = fed(b"a\xc3\x7f");
+        assert!(buffer.uncertain());
+        assert_eq!(buffer.line(), "");
+        // Very long input is cut and marked.
+        let buffer = fed(&vec![b'a'; MAX_LINE + 10]);
+        assert_eq!(buffer.line().len(), MAX_LINE);
+        assert!(buffer.uncertain());
+        // A garbled CSI sequence does not swallow the following text.
+        let buffer = fed(b"\x1b[12;\x07ls");
+        assert!(buffer.uncertain());
+        assert_eq!(buffer.line(), "ls");
+    }
+
+    #[test]
+    fn line_buffer_never_panics() {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut buffer = LineBuffer::new();
+        for _ in 0..20_000 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let byte = (state >> 56) as u8;
+            let _ = buffer.feed(&[byte]);
+            assert!(buffer.line().len() <= MAX_LINE);
+        }
+    }
+}

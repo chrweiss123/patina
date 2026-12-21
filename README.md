@@ -150,8 +150,8 @@ is Ctrl+_, undo in readline) always goes to the terminal.
 `$XDG_CONFIG_HOME/patina/config.toml`, by default
 `~/.config/patina/config.toml` (directory mode 700, file mode 600). The file
 is created when a setting is first changed; you can also write it by hand. It
-uses a small subset of TOML: `[tables]`, strings, booleans, numbers and `#`
-comments.
+uses a small subset of TOML: `[tables]`, strings, booleans, numbers, arrays
+of strings (also over several lines, trailing comma allowed) and `#` comments.
 
 ```toml
 version = 1
@@ -175,7 +175,36 @@ copy_on_select = false
 [keys]                     # only overrides; chord = ctrl/shift/alt + key
 new_tab = "ctrl+shift+t"
 open_settings = "ctrl+comma"
+
+[hosts]
+ssh_config = true
+lists = true
+history = true
+teleport = true
+per_tab = 12               # 1 to 64
+layout = "distributed"     # "distributed", "single_tab"
+
+[broadcast]
+groups_default = true
+live_pattern = "-live-"
+confirm_commands = [
+    "rm -rf",
+    "reboot",
+    # ...
+]
 ```
+
+| Key                          | Default         | Meaning                                              |
+|------------------------------|-----------------|------------------------------------------------------|
+| `hosts.ssh_config`           | `true`          | Offer hosts from `~/.ssh/config`                     |
+| `hosts.lists`                | `true`          | Offer hosts from your own host lists                 |
+| `hosts.history`              | `true`          | Offer hosts you opened before                        |
+| `hosts.teleport`             | `true`          | Offer Teleport hosts (`tsh ls`, only when logged in) |
+| `hosts.per_tab`              | `12`            | Hosts per tab when a group is opened (1 to 64)       |
+| `hosts.layout`               | `"distributed"` | `"distributed"`: even grid, spread over several tabs beyond `per_tab`; `"single_tab"`: all in one tab |
+| `broadcast.groups_default`   | `true`          | Broadcast is on for a freshly opened group           |
+| `broadcast.live_pattern`     | `"-live-"`      | Which hosts are live, see [Live hosts](#live-hosts); `""` = none |
+| `broadcast.confirm_commands` | built-in list   | Commands that ask before they run on a live host; `[]` = none |
 
 - `version` is the schema version (currently `1`).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord
@@ -201,6 +230,33 @@ open_settings = "ctrl+comma"
   during the current run is never overwritten: if the file needs another one,
   the save is refused with a notice until you fix the file or move the backup
   away. Invalid values of known settings need no backup.
+- Without `confirm_commands` the built-in list applies: `rm -rf`, `reboot`,
+  `shutdown`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl`
+  `stop`/`restart`/`disable`/`reboot`/`poweroff`/`halt`, `dnf`/`yum`
+  `remove`/`erase`, `apt`/`apt-get` `remove`/`purge`, `zypper remove`, `mkfs`,
+  `wipefs`, `dd`, `kill -9 1`, `kill -9 -1`.
+
+### Live hosts
+
+A host is live when its name matches `live_pattern`: comma-separated entries,
+case is ignored. An entry with `*` or `?` must match the whole name
+(`prod-*`); an entry without them matches anywhere in the name, dashes
+included: `-live-` matches `dns-live-01`, but not `dns-live01` or
+`live-dns-01`.
+
+Before a command from `confirm_commands` runs on a live host, Patina asks.
+Rules are compared word by word after stripping `sudo`, `env`, `nohup` and
+similar; options may come in any order or bundled (`rm -rf` also catches
+`rm -fr`, `rm -r -f`, `rm --recursive --force`), and every command of a line
+joined with `;`, `&&`, `|` and so on is checked.
+
+The input line of a broadcast is checked reliably. For typing directly into a
+pane, Patina keeps its own copy of the line, which is a best effort: it only
+sees the keys, not the shell. After cursor movement, history (Up/Down,
+Ctrl+R), Tab completion or editing in the middle of the line it no longer
+knows the exact line and only checks the part it knows. It also cannot tell
+whether a shell prompt is waiting at all. This is a safety net against slips,
+not a protection.
 
 ## Session
 

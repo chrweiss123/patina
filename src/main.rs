@@ -5,6 +5,7 @@ mod boxdraw;
 mod colors;
 mod config;
 mod fonts;
+mod guard;
 mod i18n;
 mod keymap;
 mod keys;
