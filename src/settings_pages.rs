@@ -13,10 +13,10 @@ use crate::config::{
 use crate::i18n::{fill, tr};
 use crate::settings_ui::{parse_font_size, parse_scrollback, Change, Edits, Message};
 
-const LABEL_SIZE: f32 = 14.0;
-const HINT_SIZE: f32 = 12.0;
+pub(crate) const LABEL_SIZE: f32 = 14.0;
+pub(crate) const HINT_SIZE: f32 = 12.0;
 /// Width of the text and number fields and of the font list.
-const FIELD_WIDTH: f32 = 90.0;
+pub(crate) const FIELD_WIDTH: f32 = 90.0;
 const FONT_LIST_WIDTH: f32 = 260.0;
 
 // ---------------------------------------------------------------------------
@@ -24,7 +24,7 @@ const FONT_LIST_WIDTH: f32 = 260.0;
 // ---------------------------------------------------------------------------
 
 /// A row: label (with an optional hint below) on the left, the control on the right.
-fn setting<'a>(label: String, hint: Option<String>, control: Element<'a, Message>) -> Element<'a, Message> {
+pub(crate) fn setting<'a>(label: String, hint: Option<String>, control: Element<'a, Message>) -> Element<'a, Message> {
     let mut texts = column![text(label).size(LABEL_SIZE)].spacing(2);
     if let Some(hint) = hint {
         texts = texts.push(text(hint).size(HINT_SIZE).color(to_iced(colors::palette().text_muted)));
@@ -32,20 +32,20 @@ fn setting<'a>(label: String, hint: Option<String>, control: Element<'a, Message
     row![container(texts).width(Length::Fill), control].spacing(12).align_y(iced::Alignment::Center).into()
 }
 
-fn page<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+pub(crate) fn page<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     column(rows).spacing(14).width(Length::Fill).into()
 }
 
-fn error_hint<'a>(message: String) -> Element<'a, Message> {
+pub(crate) fn error_hint<'a>(message: String) -> Element<'a, Message> {
     text(message).size(HINT_SIZE).color(to_iced(colors::palette().danger)).into()
 }
 
-fn switch<'a>(on: bool, change: impl Fn(bool) -> Change + 'a) -> Element<'a, Message> {
+pub(crate) fn switch<'a>(on: bool, change: impl Fn(bool) -> Change + 'a) -> Element<'a, Message> {
     toggler(on).on_toggle(move |value| Message::Set(change(value))).into()
 }
 
 /// A row of buttons of which exactly one is selected.
-fn segmented<'a, T: Copy + PartialEq + 'a>(
+pub(crate) fn segmented<'a, T: Copy + PartialEq + 'a>(
     options: Vec<(T, String)>,
     selected: T,
     change: impl Fn(T) -> Change + 'a,
@@ -61,7 +61,7 @@ fn segmented<'a, T: Copy + PartialEq + 'a>(
     row(buttons).spacing(4).into()
 }
 
-fn choice_style(selected: bool, status: button::Status) -> button::Style {
+pub(crate) fn choice_style(selected: bool, status: button::Status) -> button::Style {
     let palette = colors::palette();
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let background = if selected {
@@ -83,7 +83,7 @@ fn choice_style(selected: bool, status: button::Status) -> button::Style {
     }
 }
 
-fn step_button<'a>(label: &'static str, message: Option<Message>) -> Element<'a, Message> {
+pub(crate) fn step_button<'a>(label: &'static str, message: Option<Message>) -> Element<'a, Message> {
     button(text(label).size(LABEL_SIZE).center())
         .width(28)
         .padding([2, 0])
@@ -239,7 +239,7 @@ pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [Stri
     page(rows)
 }
 
-fn range_hint(min: u32, max: u32, whole: bool) -> String {
+pub(crate) fn range_hint(min: u32, max: u32, whole: bool) -> String {
     let template = if whole { tr("Enter a whole number from {min} to {max}.") } else { tr("Enter a number from {min} to {max}.") };
     fill(template, &[("min", &min.to_string()), ("max", &max.to_string())])
 }

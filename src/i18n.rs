@@ -198,6 +198,7 @@ mod tests {
             include_str!("search.rs"),
             include_str!("settings_ui.rs"),
             include_str!("settings_pages.rs"),
+            include_str!("settings_hosts.rs"),
             include_str!("broadcast.rs"),
             include_str!("hostdialog.rs"),
             include_str!("picker.rs"),

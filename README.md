@@ -200,7 +200,21 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
+| Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
+| Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
+| Hosts & Broadcast  | Layout                 | Grid, spread over tabs; All in one tab              |
+| Hosts & Broadcast  | Broadcast on for opened groups | on / off                                    |
+| Hosts & Broadcast  | Live host pattern      | `-live-`, comma-separated (see [Live hosts](#live-hosts)); a test field shows whether a name counts as live |
+| Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
+| Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
+| Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts), delete (asks first)  |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys; conflicts are reported; reset one or all |
+
+The live host pattern and the command list are applied after a short pause
+in typing, when you switch pages or when you close the dialog. Host lists
+(`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
+(`$XDG_STATE_HOME/patina/host-history.json`) are separate files, mode 600:
+Save, Delete and Clear write them at once.
 
 "Follow system" asks `gsettings` for `color-scheme` (`prefer-dark`,
 `prefer-light`), then looks at `$GTK_THEME`. If `color-scheme` is `default`

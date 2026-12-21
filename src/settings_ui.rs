@@ -10,16 +10,21 @@
 //! Plug-in contract for a page with its own state (the shortcut editor): keep
 //! the page state in `State`, add its messages to `Message`, and let it emit
 //! `Message::Set(Change::Keys(..))` for the result; see `settings_pages::keys`.
+//! The "Hosts & Broadcast" page (`settings_hosts`) works the same way; its free
+//! text fields are applied after a pause in typing, when the page is left and
+//! when the dialog closes (`State::finish`).
 
 use iced::widget::{button, center, column, container, mouse_area, opaque, responsive, row, scrollable, text};
-use iced::{Background, Border, Color, Element, Length, Size};
+use iced::{Background, Border, Color, Element, Length, Size, Subscription};
 
 use crate::colors::{self, to_iced};
 use crate::config::{
-    CursorShapeSetting, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
+    CursorShapeSetting, GroupLayout, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES,
+    MIN_FONT_SIZE,
 };
 use crate::i18n::tr;
 use crate::keymap::Keymap;
+use crate::settings_hosts;
 use crate::settings_keys;
 use crate::settings_pages;
 
@@ -35,11 +40,13 @@ pub enum Category {
     General,
     Appearance,
     Terminal,
+    Hosts,
     Keys,
 }
 
 impl Category {
-    pub const ALL: [Category; 4] = [Category::General, Category::Appearance, Category::Terminal, Category::Keys];
+    pub const ALL: [Category; 5] =
+        [Category::General, Category::Appearance, Category::Terminal, Category::Hosts, Category::Keys];
 
     /// Name in the category list and title of the page.
     pub fn label(self) -> &'static str {
@@ -47,6 +54,7 @@ impl Category {
             Category::General => tr("General"),
             Category::Appearance => tr("Appearance"),
             Category::Terminal => tr("Terminal"),
+            Category::Hosts => tr("Hosts & Broadcast"),
             Category::Keys => tr("Keyboard shortcuts"),
         }
     }
@@ -65,6 +73,15 @@ pub enum Change {
     CursorBlink(bool),
     ScrollbackLines(u32),
     CopyOnSelect(bool),
+    HostsSshConfig(bool),
+    HostsLists(bool),
+    HostsHistory(bool),
+    HostsTeleport(bool),
+    HostsPerTab(u32),
+    HostsLayout(GroupLayout),
+    BroadcastGroupsDefault(bool),
+    LivePattern(String),
+    ConfirmCommands(Vec<String>),
     /// Replaces all shortcut overrides (action ID → chord).
     Keys(std::collections::BTreeMap<String, String>),
 }
@@ -84,6 +101,15 @@ impl Change {
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
+            Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
+            Change::HostsLists(value) => settings.hosts.lists = value,
+            Change::HostsHistory(value) => settings.hosts.history = value,
+            Change::HostsTeleport(value) => settings.hosts.teleport = value,
+            Change::HostsPerTab(value) => settings.hosts.per_tab = value,
+            Change::HostsLayout(value) => settings.hosts.layout = value,
+            Change::BroadcastGroupsDefault(value) => settings.broadcast.groups_default = value,
+            Change::LivePattern(value) => settings.broadcast.live_pattern = value,
+            Change::ConfirmCommands(value) => settings.broadcast.confirm_commands = value,
             Change::Keys(value) => settings.keys = value,
         }
         settings.clamped()
@@ -103,6 +129,8 @@ pub enum Message {
     ScrollbackInput(String),
     /// A message of the shortcut editor page.
     Keys(settings_keys::Msg),
+    /// A message of the "Hosts & Broadcast" page.
+    Hosts(settings_hosts::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -128,31 +156,53 @@ pub struct State {
     pub fonts: Vec<String>,
     /// State of the shortcut editor page (capture mode, last error).
     pub keys: settings_keys::State,
+    /// State of the "Hosts & Broadcast" page (text being edited, host lists, history).
+    pub hosts: settings_hosts::State,
 }
 
 impl State {
     pub fn new() -> Self {
-        Self { category: Category::General, edits: Edits::default(), fonts: crate::fonts::installed_monospace(), keys: settings_keys::State::default() }
+        Self::with_hosts(settings_hosts::State::new())
+    }
+
+    /// A dialog whose hosts page uses the given state (tests: temporary files).
+    pub fn with_hosts(hosts: settings_hosts::State) -> Self {
+        Self {
+            category: Category::General,
+            edits: Edits::default(),
+            fonts: crate::fonts::installed_monospace(),
+            keys: settings_keys::State::default(),
+            hosts,
+        }
     }
 
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
         match message {
             Message::Close => Outcome::Close,
             Message::Select(category) => {
+                // Leaving a page applies its pending text edits.
+                let flushed = self.hosts.flush(current);
                 self.category = category;
                 // Leaving the shortcut page ends a running key capture.
                 self.keys = settings_keys::State::default();
-                Outcome::Nothing
+                if category == Category::Hosts {
+                    self.hosts.open(flushed.as_ref().unwrap_or(current));
+                }
+                flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }
             Message::Set(change) => {
                 // A button or zoom changed the value: the typed text is obsolete.
                 match change {
                     Change::FontSize(_) => self.edits.font_size = None,
                     Change::ScrollbackLines(_) => self.edits.scrollback = None,
+                    Change::HostsPerTab(_) => self.hosts.clear_edits(),
                     _ => {}
                 }
-                Outcome::Apply(change.applied_to(current))
+                // Pending text edits go along, so this change does not undo them.
+                let base = self.hosts.flush(current);
+                Outcome::Apply(change.applied_to(base.as_ref().unwrap_or(current)))
             }
+            Message::Hosts(msg) => self.hosts.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -173,6 +223,24 @@ impl State {
     /// Forgets typed text, e.g. after the value changed from outside (zoom, config file).
     pub fn clear_edits(&mut self) {
         self.edits = Edits::default();
+        self.hosts.clear_edits();
+    }
+
+    /// The config file was reloaded: forget typed numbers and show the new
+    /// values in the text fields that are not being edited.
+    pub fn settings_reloaded(&mut self, settings: &Settings) {
+        self.clear_edits();
+        self.hosts.settings_reloaded(settings);
+    }
+
+    /// The dialog closes: the settings with the edits that are still pending, if any.
+    pub fn finish(&mut self, current: &Settings) -> Option<Settings> {
+        self.hosts.flush(current)
+    }
+
+    /// Timers the dialog needs (only while a text edit waits to be applied).
+    pub fn subscription(&self) -> Subscription<Message> {
+        self.hosts.subscription().map(Message::Hosts)
     }
 
     /// The modal dialog over the whole window.
@@ -222,6 +290,7 @@ impl State {
             Category::General => settings_pages::general(settings),
             Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
             Category::Terminal => settings_pages::terminal(settings, &self.edits),
+            Category::Hosts => settings_hosts::view(&self.hosts, settings),
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
         };
         let content = column![title, scrollable(container(page).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO }).width(Length::Fill)).height(Length::Fill)]
@@ -311,6 +380,15 @@ mod tests {
             (Change::CursorBlink(true), Box::new(|s| s.terminal.cursor_blink = true)),
             (Change::ScrollbackLines(500), Box::new(|s| s.terminal.scrollback_lines = 500)),
             (Change::CopyOnSelect(true), Box::new(|s| s.terminal.copy_on_select = true)),
+            (Change::HostsSshConfig(false), Box::new(|s| s.hosts.ssh_config = false)),
+            (Change::HostsLists(false), Box::new(|s| s.hosts.lists = false)),
+            (Change::HostsHistory(false), Box::new(|s| s.hosts.history = false)),
+            (Change::HostsTeleport(false), Box::new(|s| s.hosts.teleport = false)),
+            (Change::HostsPerTab(30), Box::new(|s| s.hosts.per_tab = 30)),
+            (Change::HostsLayout(GroupLayout::SingleTab), Box::new(|s| s.hosts.layout = GroupLayout::SingleTab)),
+            (Change::BroadcastGroupsDefault(false), Box::new(|s| s.broadcast.groups_default = false)),
+            (Change::LivePattern("prod-*".into()), Box::new(|s| s.broadcast.live_pattern = "prod-*".into())),
+            (Change::ConfirmCommands(vec!["dd".into()]), Box::new(|s| s.broadcast.confirm_commands = vec!["dd".into()])),
         ];
         for (change, expected) in cases {
             let mut want = base.clone();
@@ -370,6 +448,39 @@ mod tests {
         assert_eq!(state.edits, Edits::default());
     }
 
+    /// Types into the command list of the hosts page (replacing its text).
+    fn type_commands(state: &mut State, text: &str, settings: &Settings) {
+        use iced::widget::text_editor::{Action, Edit};
+        for action in [Action::SelectAll, Action::Edit(Edit::Delete), Action::Edit(Edit::Paste(std::sync::Arc::new(text.into())))] {
+            assert_eq!(state.update(Message::Hosts(settings_hosts::Msg::Commands(action)), settings, &Keymap::default()), Outcome::Nothing);
+        }
+    }
+
+    #[test]
+    fn hosts_page_text_is_applied_when_leaving_the_page_or_closing() {
+        let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
+        let settings = Settings::default();
+        assert_eq!(state.update(Message::Select(Category::Hosts), &settings, &Keymap::default()), Outcome::Nothing);
+        assert_eq!(state.hosts.pattern, "-live-", "the page shows the current values");
+        type_commands(&mut state, "halt\n", &settings);
+        // Leaving the page applies the pending edit.
+        let new = apply(&mut state, Message::Select(Category::General), &settings);
+        assert_eq!(new.broadcast.confirm_commands, ["halt"]);
+        // A toggle while text is pending keeps the text.
+        let _ = state.update(Message::Select(Category::Hosts), &new, &Keymap::default());
+        type_commands(&mut state, "dd", &new);
+        let toggled = apply(&mut state, Message::Set(Change::HostsTeleport(false)), &new);
+        assert!(!toggled.hosts.teleport);
+        assert_eq!(toggled.broadcast.confirm_commands, ["dd"]);
+        // Closing hands over what is still pending.
+        let _ = state.update(Message::Hosts(settings_hosts::Msg::PatternInput("prod-*".into())), &toggled, &Keymap::default());
+        assert_eq!(state.subscription().units(), 1, "a timer runs while an edit is pending");
+        assert_eq!(state.update(Message::Close, &toggled, &Keymap::default()), Outcome::Close);
+        assert_eq!(state.finish(&toggled).map(|s| s.broadcast.live_pattern), Some("prod-*".to_owned()));
+        assert_eq!(state.finish(&toggled), None);
+        assert_eq!(state.subscription().units(), 0);
+    }
+
     #[test]
     fn close_and_select() {
         let mut state = State::new();
@@ -381,7 +492,7 @@ mod tests {
     #[test]
     fn categories_come_in_the_specified_order() {
         let labels: Vec<_> = Category::ALL.iter().map(|c| c.label()).collect();
-        assert_eq!(labels, ["General", "Appearance", "Terminal", "Keyboard shortcuts"]);
+        assert_eq!(labels, ["General", "Appearance", "Terminal", "Hosts & Broadcast", "Keyboard shortcuts"]);
     }
 
     #[test]
