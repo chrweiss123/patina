@@ -7,6 +7,7 @@ mod i18n;
 mod keys;
 mod links;
 mod menu;
+mod panename;
 mod search;
 mod session;
 mod titlebar;
@@ -31,6 +32,7 @@ use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 use colors::to_iced;
 use i18n::tr;
 use session::{sanitize_title, GridSize, PaneId, Session};
+use panename::{RenameMsg, RenameState};
 use search::{SearchMsg, SearchState};
 use titlebar::{Bar, TabId, TabLabel};
 use view::{
@@ -109,6 +111,10 @@ struct Pane {
     area: Size,
     /// Search bar while it is open.
     search: Option<SearchState>,
+    /// Name set by the user; replaces the shell's title in the tab and window title.
+    name: Option<String>,
+    /// Inline rename input while it is open.
+    rename: Option<RenameState>,
 }
 
 /// A tab with its own split panes.
@@ -197,6 +203,8 @@ enum Message {
     Search(PaneId, SearchMsg),
     /// Escape and Alt+C, which the search bar's input field has already handled.
     SearchKey(keyboard::Event),
+    /// Input in the rename field of a pane.
+    Rename(PaneId, RenameMsg),
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -227,6 +235,8 @@ enum Shortcut {
     Focus(Direction),
     /// Ctrl+Shift+F: open the search bar.
     Search,
+    /// Ctrl+Shift+R: rename the pane.
+    Rename,
     /// Ctrl+Plus/Minus/0: font size.
     Zoom(Zoom),
     /// Ctrl+Shift+T: new tab.
@@ -285,6 +295,7 @@ fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
     };
     match character.to_lowercase().as_str() {
         "f" => Some(Shortcut::Search),
+        "r" => Some(Shortcut::Rename),
         "c" => Some(Shortcut::Copy),
         "v" => Some(Shortcut::Paste),
         "a" => Some(Shortcut::SelectAll),
@@ -532,9 +543,10 @@ impl App {
         Task::none()
     }
 
-    /// Title of a tab: the title of its active pane, otherwise `None`.
+    /// Title of a tab: the name or else the shell title of its active pane, otherwise `None`.
     fn tab_title(tab: &Tab) -> Option<&str> {
-        let title = tab.panes.get(tab.focus).map(|pane| pane.title.as_str())?;
+        let pane = tab.panes.get(tab.focus)?;
+        let title = pane.name.as_deref().unwrap_or(pane.title.as_str());
         (!title.is_empty()).then_some(title)
     }
 
@@ -584,6 +596,12 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.update_message(message);
+        self.commit_stale_renames();
+        task
+    }
+
+    fn update_message(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::UpdateFound(available) => {
                 // Only show if nothing else is going on and "Later" was not chosen.
@@ -677,12 +695,16 @@ impl App {
                 if self.menu.take().is_some() {
                     return Task::none();
                 }
+                if self.focused().rename.is_some() {
+                    return self.rename_key(&key).unwrap_or_else(Task::none);
+                }
                 if self.focused().search.is_some() {
                     return self.search_key(&key, modifiers).unwrap_or_else(Task::none);
                 }
             }
             Message::SearchKey(_) => {}
             Message::Search(id, msg) => return self.update_search(id, msg),
+            Message::Rename(id, msg) => return self.update_rename(id, msg),
             Message::Paste(Some(text)) => {
                 let pane = self.focused();
                 let bytes = keys::prepare_paste(&text, pane.session.mode());
@@ -729,6 +751,7 @@ impl App {
             menu::Action::Copy => return self.copy_selection(),
             menu::Action::Paste => return iced::clipboard::read().map(Message::Paste),
             menu::Action::SelectAll => self.select_all(),
+            menu::Action::Rename => return self.open_rename(),
             menu::Action::SplitBelow => self.split_focused(Axis::Horizontal),
             menu::Action::SplitBeside => self.split_focused(Axis::Vertical),
             menu::Action::ClosePane => return self.close_pane(self.tab().focus),
@@ -746,6 +769,12 @@ impl App {
             return Task::none();
         }
         let searching = self.focused().search.is_some();
+        let renaming = self.focused().rename.is_some();
+        if renaming {
+            if let Some(task) = self.rename_key(key) {
+                return task;
+            }
+        }
         if searching {
             if let Some(task) = self.search_key(key, modifiers) {
                 return task;
@@ -753,12 +782,13 @@ impl App {
         }
         match shortcut(key, modifiers) {
             Some(Shortcut::Search) => return self.open_search(),
+            Some(Shortcut::Rename) => return self.open_rename(),
             Some(Shortcut::Zoom(step)) => {
                 self.zoom(step);
                 return Task::none();
             }
             // While the search bar is open, nothing reaches the shell.
-            Some(Shortcut::Paste) if searching => return Task::none(),
+            Some(Shortcut::Paste) if searching || renaming => return Task::none(),
             Some(Shortcut::Copy) => return self.copy_selection(),
             Some(Shortcut::Paste) => return iced::clipboard::read().map(Message::Paste),
             Some(Shortcut::SelectAll) => {
@@ -794,6 +824,11 @@ impl App {
                 return Task::none();
             }
             None => {}
+        }
+        // While an input field is open, nothing reaches the shell. If the rename field
+        // lost the focus (e.g. a click on the title bar), the key puts it back.
+        if let Some(rename) = self.focused().rename.as_ref() {
+            return iced::widget::operation::focus(rename.id.clone());
         }
         if searching {
             return Task::none();
@@ -833,6 +868,10 @@ impl App {
 
     /// Opens the search bar in the focused pane (or puts the focus back into the input field).
     fn open_search(&mut self) -> Task<Message> {
+        // Only one input field at a time.
+        if self.focused().rename.is_some() {
+            self.cancel_rename(self.focused().id);
+        }
         let pane = self.focused_mut();
         let search = pane.search.get_or_insert_with(|| {
             SearchState::new(pane.session.term.lock().grid().display_offset())
@@ -889,6 +928,92 @@ impl App {
         Task::none()
     }
 
+    /// Opens the inline rename input in the focused pane (or puts the focus back into it).
+    fn open_rename(&mut self) -> Task<Message> {
+        let id = self.focused().id;
+        if self.focused().search.is_some() {
+            let _ = self.update_search(id, SearchMsg::Close);
+        }
+        let metrics = self.metrics;
+        let pane = self.focused_mut();
+        let had_strip = pane.has_strip();
+        let rename = pane.rename.get_or_insert_with(|| RenameState::new(pane.name.as_deref()));
+        let focus = iced::widget::operation::focus(rename.id.clone());
+        pane.strip_changed(had_strip, metrics);
+        focus
+    }
+
+    /// Keys of the rename input; `None` if the key does not belong to it.
+    fn rename_key(&mut self, key: &Key) -> Option<Task<Message>> {
+        let msg = match key {
+            Key::Named(Named::Escape) => RenameMsg::Cancel,
+            Key::Named(Named::Enter) => RenameMsg::Commit,
+            _ => return None,
+        };
+        let id = self.focused().id;
+        Some(self.update_rename(id, msg))
+    }
+
+    fn update_rename(&mut self, id: PaneId, msg: RenameMsg) -> Task<Message> {
+        match msg {
+            RenameMsg::Input(value) => {
+                if let Some((index, handle)) = self.locate(id) {
+                    if let Some(rename) = self.tabs[index].panes.get_mut(handle).and_then(|p| p.rename.as_mut()) {
+                        // Control characters never enter the field; the length is bounded.
+                        rename.value = value
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(panename::MAX_NAME_CHARS)
+                            .collect();
+                    }
+                }
+            }
+            RenameMsg::Commit => self.finish_rename(id, true),
+            RenameMsg::Cancel => self.cancel_rename(id),
+        }
+        Task::none()
+    }
+
+    fn cancel_rename(&mut self, id: PaneId) {
+        self.finish_rename(id, false);
+    }
+
+    /// Closes the rename input of a pane; with `apply` its text becomes the name
+    /// (empty text clears the name).
+    fn finish_rename(&mut self, id: PaneId, apply: bool) {
+        let Some((index, handle)) = self.locate(id) else {
+            return;
+        };
+        let metrics = self.metrics;
+        let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
+            return;
+        };
+        let had_strip = pane.has_strip();
+        let Some(rename) = pane.rename.take() else {
+            return;
+        };
+        if apply {
+            pane.name = panename::sanitize_name(&rename.value);
+        }
+        pane.strip_changed(had_strip, metrics);
+    }
+
+    /// The rename input only lives in the focused pane of the visible tab; it is applied
+    /// as soon as the focus moves elsewhere (click in another pane, tab switch).
+    fn commit_stale_renames(&mut self) {
+        let focused = self.focused().id;
+        let stale: Vec<PaneId> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes.iter())
+            .filter(|(_, pane)| pane.rename.is_some() && pane.id != focused)
+            .map(|(_, pane)| pane.id)
+            .collect();
+        for id in stale {
+            self.finish_rename(id, true);
+        }
+    }
+
     fn update_view(&mut self, id: PaneId, event: ViewEvent) -> Task<Message> {
         let Some((index, handle)) = self.locate(id) else {
             return Task::none();
@@ -930,6 +1055,11 @@ impl App {
                 Selecting::Start { kind, point, side } => {
                     pane.session.start_selection(kind, point, side);
                     pane.cache.clear();
+                    // A click on the terminal applies the new name.
+                    if pane.rename.is_some() {
+                        self.finish_rename(id, true);
+                        return Task::none();
+                    }
                     // Input keeps going to the search bar, not to the shell.
                     if let Some(search) = &pane.search {
                         return iced::widget::operation::focus(search.id.clone());
@@ -978,6 +1108,14 @@ impl App {
             let id = pane.id;
             let canvas = Element::from(Canvas::new(terminal).width(Length::Fill).height(Length::Fill))
                 .map(move |event| Message::View(id, event));
+            // The label strip only exists with a name or while renaming; the canvas shrinks by it.
+            let canvas: Element<'_, Message> = if pane.has_strip() {
+                let strip = Element::from(panename::strip(pane.name.as_deref(), pane.rename.as_ref()))
+                    .map(move |msg| Message::Rename(id, msg));
+                column![strip, canvas].into()
+            } else {
+                canvas
+            };
             // One pixel of padding so the border is not covered by the canvas.
             let body = container(canvas)
                 .padding(1)
@@ -1142,7 +1280,38 @@ impl App {
 
 impl Pane {
     fn new(id: PaneId, session: Session) -> Self {
-        Self { id, session, cache: Cache::new(), title: String::new(), area: Size::ZERO, search: None }
+        Self {
+            id,
+            session,
+            cache: Cache::new(),
+            title: String::new(),
+            area: Size::ZERO,
+            search: None,
+            name: None,
+            rename: None,
+        }
+    }
+
+    /// Whether the label strip above the canvas is shown.
+    fn has_strip(&self) -> bool {
+        self.name.is_some() || self.rename.is_some()
+    }
+
+    /// The strip appeared or disappeared: the drawing area changes by its height. The
+    /// canvas reports the exact size on the next draw; adapting right away keeps the
+    /// shell's size correct without waiting for that.
+    fn strip_changed(&mut self, had_strip: bool, metrics: CellMetrics) {
+        self.cache.clear();
+        if had_strip == self.has_strip() || self.area.width < 1.0 || self.area.height < 1.0 {
+            return;
+        }
+        let delta = if had_strip { panename::STRIP_HEIGHT } else { -panename::STRIP_HEIGHT };
+        self.area.height = (self.area.height + delta).max(1.0);
+        let grid = grid_size(self.area, metrics);
+        let current = self.session.window_size();
+        if (grid.columns, grid.lines) != (usize::from(current.num_cols), usize::from(current.num_lines)) {
+            self.session.resize(grid, cell_pixels(metrics));
+        }
     }
 
     /// Adapts the grid to a changed cell size (zoom) and reports it to the shell.
@@ -1850,5 +2019,174 @@ mod tests {
         assert!(app.focused().search.is_some());
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
         assert!(app.focused().search.is_none());
+    }
+
+    fn rename_msg(app: &mut App, msg: RenameMsg) {
+        let id = app.focused().id;
+        let _ = app.update(Message::Rename(id, msg));
+    }
+
+    fn rename_with(app: &mut App, text: &str) {
+        chord(app, "R");
+        rename_msg(app, RenameMsg::Input(text.to_owned()));
+        enter(app);
+    }
+
+    #[test]
+    fn rename_flow_opens_commits_cancels_and_clears() {
+        let mut app = app();
+        assert!(app.focused().rename.is_none() && app.focused().name.is_none());
+
+        chord(&mut app, "R");
+        assert!(app.focused().rename.is_some());
+        // Keystrokes go to the input field, not to the shell.
+        let id = app.focused().id;
+        rename_msg(&mut app, RenameMsg::Input("build".into()));
+        assert_eq!(app.focused().rename.as_ref().unwrap().value, "build");
+        // Enter commits.
+        enter(&mut app);
+        assert!(app.focused().rename.is_none());
+        assert_eq!(app.focused().name.as_deref(), Some("build"));
+
+        // Escape discards the edit; the old name stays. The input starts with the old name.
+        chord(&mut app, "R");
+        assert_eq!(app.focused().rename.as_ref().unwrap().value, "build");
+        rename_msg(&mut app, RenameMsg::Input("other".into()));
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.focused().rename.is_none());
+        assert_eq!(app.focused().name.as_deref(), Some("build"));
+
+        // Captured keys (the input field handled them) arrive as SearchKey and still apply.
+        chord(&mut app, "R");
+        rename_msg(&mut app, RenameMsg::Input("other".into()));
+        let _ = app.update(Message::SearchKey(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Enter),
+            modified_key: Key::Named(Named::Enter),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }));
+        assert_eq!(app.focused().name.as_deref(), Some("other"));
+
+        // An empty text clears the name.
+        rename_with(&mut app, "  ");
+        assert_eq!(app.focused().name, None);
+        assert_eq!(app.focused().id, id);
+
+        // Menu entry opens the input as well.
+        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::Rename)));
+        assert!(app.focused().rename.is_some());
+        rename_msg(&mut app, RenameMsg::Cancel);
+        assert!(app.focused().rename.is_none());
+    }
+
+    #[test]
+    fn rename_keystrokes_do_not_reach_the_shell() {
+        let mut app = app();
+        chord(&mut app, "R");
+        type_text(&mut app, "echo leaked");
+        enter(&mut app);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!screen(&app).contains("leaked"), "{}", screen(&app));
+        // Tab shortcuts still work while the input is open.
+        chord(&mut app, "R");
+        chord(&mut app, "T");
+        assert_eq!(app.tabs.len(), 2);
+        // The input of the pane that lost the focus is applied.
+        assert!(app.tabs[0].panes.iter().all(|(_, pane)| pane.rename.is_none()));
+    }
+
+    #[test]
+    fn names_are_sanitized_trimmed_and_limited() {
+        let mut app = app();
+        rename_with(&mut app, "  my\n\x1b[31m pane \t ");
+        assert_eq!(app.focused().name.as_deref(), Some("my[31m pane"));
+        rename_with(&mut app, &"z".repeat(500));
+        assert_eq!(app.focused().name.as_ref().unwrap().chars().count(), panename::MAX_NAME_CHARS);
+        // The field itself already bounds what is typed.
+        chord(&mut app, "R");
+        rename_msg(&mut app, RenameMsg::Input("q".repeat(500)));
+        assert_eq!(app.focused().rename.as_ref().unwrap().value.chars().count(), panename::MAX_NAME_CHARS);
+    }
+
+    #[test]
+    fn name_replaces_the_shell_title_in_tab_and_window_title() {
+        let mut app = app();
+        let id = app.focused().id;
+        set_title(&mut app, id, "shell title");
+        assert_eq!(app.title(), "shell title");
+        rename_with(&mut app, "api server");
+        assert_eq!(app.title(), "api server");
+        assert_eq!(App::tab_title(app.tab()), Some("api server"));
+        // New shell titles do not override the name.
+        set_title(&mut app, id, "newer");
+        assert_eq!(app.title(), "api server");
+        // Clearing the name brings the shell title back.
+        rename_with(&mut app, "");
+        assert_eq!(app.title(), "newer");
+    }
+
+    #[test]
+    fn click_on_the_terminal_applies_the_name() {
+        let mut app = app();
+        let id = app.focused().id;
+        chord(&mut app, "R");
+        rename_msg(&mut app, RenameMsg::Input("clicked".into()));
+        let start = Selecting::Start {
+            kind: SelectionType::Simple,
+            point: Point::new(Line(0), Column(0)),
+            side: Side::Left,
+        };
+        let _ = app.update(Message::View(id, ViewEvent::Select(start)));
+        assert!(app.focused().rename.is_none());
+        assert_eq!(app.focused().name.as_deref(), Some("clicked"));
+    }
+
+    #[test]
+    fn switching_tabs_applies_an_open_rename() {
+        let mut app = app();
+        chord(&mut app, "T");
+        chord(&mut app, "R");
+        rename_msg(&mut app, RenameMsg::Input("left behind".into()));
+        named_key(&mut app, Named::PageUp, Modifiers::CTRL);
+        assert_eq!(app.active, 0);
+        assert!(app.tabs[1].panes.iter().all(|(_, pane)| pane.rename.is_none()));
+        assert_eq!(App::tab_title(&app.tabs[1]), Some("left behind"));
+    }
+
+    #[test]
+    fn label_strip_shrinks_the_grid_and_tells_the_shell() {
+        let mut app = app();
+        let id = app.focused().id;
+        let area = Size::new(800.0, 400.0);
+        let _ = app.update(Message::View(id, ViewEvent::Resized(area)));
+        let before = app.focused().session.window_size();
+        assert_eq!(usize::from(before.num_lines), grid_size(area, app.metrics).lines);
+
+        // The strip appears with the input field.
+        chord(&mut app, "R");
+        let shrunk = Size::new(area.width, area.height - panename::STRIP_HEIGHT);
+        let opened = app.focused().session.window_size();
+        assert_eq!(usize::from(opened.num_lines), grid_size(shrunk, app.metrics).lines);
+        assert!(opened.num_lines < before.num_lines);
+
+        // Cancelling without a name removes it again.
+        rename_msg(&mut app, RenameMsg::Cancel);
+        assert_eq!(app.focused().session.window_size().num_lines, before.num_lines);
+
+        // With a name the strip stays; the shell sees the smaller size.
+        rename_with(&mut app, "named");
+        assert_eq!(app.focused().session.window_size().num_lines, opened.num_lines);
+        type_text(&mut app, "stty size");
+        enter(&mut app);
+        let expected = format!("{} {}", opened.num_lines, opened.num_cols);
+        assert!(wait_for(&app, &expected), "{}", screen(&app));
+
+        // Clearing the name gives the lines back.
+        rename_with(&mut app, "");
+        assert_eq!(app.focused().session.window_size().num_lines, before.num_lines);
+        assert_eq!(app.focused().area, area);
     }
 }
