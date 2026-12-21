@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
@@ -65,10 +65,28 @@ pub struct Listener {
     tx: UnboundedSender<(PaneId, Event)>,
     /// A wakeup is in flight and has not been handled by the GUI yet.
     wakeup_pending: Arc<AtomicBool>,
+    /// How the child ended, once it has (see `Session::exit`).
+    exit: Arc<Mutex<Option<Option<i32>>>>,
+}
+
+impl Listener {
+    /// Remembers the end of the child before the event goes out, so the GUI can
+    /// tell an exit of the current session from a late one of a replaced session.
+    /// The first report wins: `ChildExit` (with the status) comes before `Exit`.
+    fn record_exit(&self, code: Option<i32>) {
+        if let Ok(mut exit) = self.exit.lock() {
+            exit.get_or_insert(code);
+        }
+    }
 }
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
+        match &event {
+            Event::ChildExit(status) => self.record_exit(status.code()),
+            Event::Exit => self.record_exit(None),
+            _ => {}
+        }
         match event {
             // Security: programs may neither read nor write the clipboard.
             Event::ClipboardStore(..) | Event::ClipboardLoad(..) => {}
@@ -105,13 +123,21 @@ impl Dimensions for GridSize {
     }
 }
 
-/// A running shell together with its terminal state.
+/// A running shell together with its terminal state, or an idle terminal
+/// without any process (see `Session::idle`).
 pub struct Session {
     pub term: Arc<FairMutex<Term<Listener>>>,
-    notifier: Notifier,
-    child_pid: u32,
+    /// The PTY and its child; `None` for an idle session.
+    io: Option<Io>,
     wakeup_pending: Arc<AtomicBool>,
     window_size: WindowSize,
+    exit: Arc<Mutex<Option<Option<i32>>>>,
+}
+
+/// The process side of a session.
+struct Io {
+    notifier: Notifier,
+    child_pid: u32,
 }
 
 impl Session {
@@ -126,11 +152,7 @@ impl Session {
         tx: UnboundedSender<(PaneId, Event)>,
         options: TermOptions,
     ) -> io::Result<Self> {
-        let config = options.config();
-        let wakeup_pending = Arc::new(AtomicBool::new(false));
-        let listener = Listener { id, tx, wakeup_pending: wakeup_pending.clone() };
-        let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
-
+        let (term, listener, wakeup_pending, exit) = new_term(id, size, tx, options);
         let env = HashMap::from([
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
@@ -140,12 +162,35 @@ impl Session {
         let pty = tty::new(&pty_options, window_size, id)?;
         let child_pid = pty.child().id();
 
-        let event_loop = EventLoop::new(term.clone(), listener, pty, false, false)?;
+        // Draining on exit keeps the last output of a program that ends (such as
+        // ssh's "Connection closed") for a pane that stays open afterwards.
+        let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let notifier = Notifier(event_loop.channel());
         // The thread ends with Msg::Shutdown (see Drop) or when the shell exits.
         event_loop.spawn();
 
-        Ok(Self { term, notifier, child_pid, wakeup_pending, window_size })
+        Ok(Self { term, io: Some(Io { notifier, child_pid }), wakeup_pending, window_size, exit })
+    }
+
+    /// A terminal of the given size without a process or PTY: it shows an empty
+    /// screen, takes no input (`write` does nothing) and never reports an exit.
+    /// Used for panes that wait to be connected.
+    pub fn idle(id: PaneId, size: GridSize, cell: (u16, u16), tx: UnboundedSender<(PaneId, Event)>, options: TermOptions) -> Self {
+        let (term, _listener, wakeup_pending, exit) = new_term(id, size, tx, options);
+        Self { term, io: None, wakeup_pending, window_size: window_size(size, cell), exit }
+    }
+
+    /// Whether a process runs (or ran) in this session; `false` for an idle one.
+    #[cfg(test)]
+    pub fn has_process(&self) -> bool {
+        self.io.is_some()
+    }
+
+    /// `None` while the child runs (and always for an idle session); after it
+    /// ended, its exit code (`None` inside when it was killed by a signal or the
+    /// status is unknown).
+    pub fn exit(&self) -> Option<Option<i32>> {
+        self.exit.lock().ok().and_then(|exit| *exit)
     }
 
     /// Applies new options to the running session: a smaller history drops the
@@ -155,20 +200,25 @@ impl Session {
     }
 
     /// Sends bytes (keyboard input, paste) to the shell.
+    /// Does nothing for an idle session.
     pub fn write(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
-        self.notifier.notify(bytes);
+        if let Some(io) = &self.io {
+            io.notifier.notify(bytes);
+        }
     }
 
     /// Reports a new size to the terminal state and the PTY.
     pub fn resize(&mut self, size: GridSize, cell: (u16, u16)) {
         self.window_size = window_size(size, cell);
         self.term.lock().resize(size);
-        self.notifier.on_resize(self.window_size);
+        if let Some(io) = &mut self.io {
+            io.notifier.on_resize(self.window_size);
+        }
     }
 
     /// Current working directory of the shell (for new panes), if it can be determined.
     pub fn working_directory(&self) -> Option<PathBuf> {
-        std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()
+        std::fs::read_link(format!("/proc/{}/cwd", self.io.as_ref()?.child_pid)).ok()
     }
 
     /// Command line of the foreground process group of the PTY (for example an
@@ -176,7 +226,7 @@ impl Session {
     /// Reads `tpgid` from `/proc/<shell>/stat`, then `/proc/<tpgid>/cmdline`.
     /// `None` if the processes are gone or the files cannot be read.
     pub fn foreground_command(&self) -> Option<Vec<String>> {
-        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.child_pid)).ok()?;
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.io.as_ref()?.child_pid)).ok()?;
         let pgid = foreground_pgid(&stat)?;
         let file = std::fs::File::open(format!("/proc/{pgid}/cmdline")).ok()?;
         let mut raw = Vec::new();
@@ -269,8 +319,21 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.notifier.0.send(Msg::Shutdown);
+        if let Some(io) = &self.io {
+            let _ = io.notifier.0.send(Msg::Shutdown);
+        }
     }
+}
+
+type NewTerm = (Arc<FairMutex<Term<Listener>>>, Listener, Arc<AtomicBool>, Arc<Mutex<Option<Option<i32>>>>);
+
+/// The terminal state with its listener, shared by running and idle sessions.
+fn new_term(id: PaneId, size: GridSize, tx: UnboundedSender<(PaneId, Event)>, options: TermOptions) -> NewTerm {
+    let wakeup_pending = Arc::new(AtomicBool::new(false));
+    let exit = Arc::new(Mutex::new(None));
+    let listener = Listener { id, tx, wakeup_pending: wakeup_pending.clone(), exit: exit.clone() };
+    let term = Arc::new(FairMutex::new(Term::new(options.config(), &size, listener.clone())));
+    (term, listener, wakeup_pending, exit)
 }
 
 /// Environment variables of the startup notification (X11 or Wayland, xdg-activation).
@@ -490,6 +553,43 @@ mod tests {
         assert_eq!(session.term.lock().history_size(), 10);
         session.set_options(TermOptions { scrollback_lines: 0, ..options });
         assert_eq!(session.term.lock().history_size(), 0);
+    }
+
+    #[test]
+    fn idle_session_draws_takes_no_input_and_never_exits() {
+        let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 30, lines: 4 };
+        let mut session = Session::idle(9, size, (8, 16), tx, TermOptions::default());
+        assert!(!session.has_process());
+        // An empty screen of the requested size.
+        assert_eq!(session.visible_text(), "\n\n\n\n");
+        assert_eq!((session.window_size().num_cols, session.window_size().num_lines), (30, 4));
+        session.write(b"echo nothing\n".as_slice());
+        session.resize(GridSize { columns: 20, lines: 3 }, (8, 16));
+        assert_eq!(session.term.lock().columns(), 20);
+        assert_eq!(session.visible_text(), "\n\n\n");
+        assert_eq!(session.working_directory(), None);
+        assert_eq!(session.foreground_command(), None);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(session.exit(), None);
+        while let Ok((_, event)) = rx.try_recv() {
+            assert!(!matches!(event, Event::Exit | Event::ChildExit(_)), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn exit_code_of_the_child_is_kept() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 40, lines: 5 };
+        let program = Shell::new("/bin/sh".to_owned(), vec!["-c".to_owned(), "echo bye-$((6*7)); exit 3".to_owned()]);
+        let session = Session::new(8, Some(program), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while session.exit().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(session.exit(), Some(Some(3)));
+        // The last output stays readable.
+        assert!(wait_for(&session, "bye-42"), "{}", session.visible_text());
     }
 
     #[test]

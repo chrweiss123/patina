@@ -5,6 +5,7 @@ mod boxdraw;
 mod broadcast;
 mod colors;
 mod config;
+mod connection;
 mod divider;
 mod fonts;
 mod group;
@@ -154,6 +155,12 @@ struct Pane {
     rename: Option<RenameState>,
     /// Started with its own program (a group member such as `ssh`), not the shell.
     launched: bool,
+    /// The host connection the pane was started for (`None`: a shell or another
+    /// program). Such a pane can stay open when it ends and be reconnected.
+    launch: Option<connection::Launch>,
+    /// Whether the pane's process runs; only panes with a `launch` are ever
+    /// anything but `Running`.
+    status: connection::Status,
     /// The pane's target is a live host: marked in the view, and dangerous
     /// commands ask first (see `App::broadcast_send`).
     live: bool,
@@ -263,6 +270,10 @@ struct App {
     host_dialog: Option<hostdialog::State>,
     /// The open host quick picker, otherwise `None`.
     picker: Option<picker::Picker>,
+    /// Tests only: the program started for a host launch instead of ssh/tsh,
+    /// after the command was built and validated as usual.
+    #[cfg(test)]
+    launch_program: Option<Shell>,
 }
 
 /// What the update banner is currently showing.
@@ -341,6 +352,8 @@ enum Message {
     ConnectionTick,
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
+    /// A button of the bar of an ended or disconnected connection.
+    Connection(connection::Msg),
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -352,7 +365,9 @@ enum TermEvent {
     PtyWrite(String),
     ColorRequest(usize, Arc<dyn Fn(Rgb) -> String + Send + Sync>),
     TextAreaSizeRequest(Arc<dyn Fn(WindowSize) -> String + Send + Sync>),
-    Exit,
+    /// The process ended, with its exit code if alacritty reported one (`None`
+    /// after a signal, and for the second, plain `Exit` event).
+    Exit(Option<i32>),
 }
 
 /// Step when changing the font size.
@@ -417,7 +432,8 @@ impl App {
                 Event::PtyWrite(text) => TermEvent::PtyWrite(text),
                 Event::ColorRequest(index, format) => TermEvent::ColorRequest(index, format),
                 Event::TextAreaSizeRequest(format) => TermEvent::TextAreaSizeRequest(format),
-                Event::Exit | Event::ChildExit(_) => TermEvent::Exit,
+                Event::ChildExit(status) => TermEvent::Exit(status.code()),
+                Event::Exit => TermEvent::Exit(None),
                 _ => return None,
             };
             Some(Message::Term(id, event))
@@ -461,6 +477,8 @@ impl App {
             input_line_focused: false,
             host_dialog: None,
             picker: None,
+            #[cfg(test)]
+            launch_program: None,
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -909,6 +927,7 @@ impl App {
             Message::Picker(message) => return self.picker_message(message),
             Message::ConnectionTick => return self.watch_connections(),
             Message::Guard(message) => return self.guard_message(message),
+            Message::Connection(message) => return self.connection_message(message),
             Message::ConfigPoll => {
                 self.reload_settings();
                 return Task::none();
@@ -972,8 +991,8 @@ impl App {
                 let Some((index, handle)) = self.locate(id) else {
                     return Task::none();
                 };
-                if matches!(event, TermEvent::Exit) {
-                    return self.close_pane_at(index, handle);
+                if let TermEvent::Exit(code) = event {
+                    return self.pane_exited(index, handle, code);
                 }
                 // Output in the focused pane restarts the cursor blink.
                 if matches!(event, TermEvent::Wakeup) && index == self.active && handle == self.tabs[index].focus {
@@ -1002,7 +1021,7 @@ impl App {
                     TermEvent::TextAreaSizeRequest(format) => {
                         pane.session.write(format(pane.session.window_size()).into_bytes());
                     }
-                    TermEvent::Exit => {}
+                    TermEvent::Exit(_) => {}
                 }
             }
             Message::View(id, event) => return self.update_view(id, event),
@@ -1325,6 +1344,12 @@ impl App {
                 return iced::widget::operation::focus(line.id.clone());
             }
         }
+        // A pane whose connection ended (or was not made yet) has no process for
+        // the keys: R, Enter and Escape act on the connection, nothing else counts.
+        let status = self.focused().status;
+        if !status.is_running() {
+            return self.connection_key(status, key, modifiers);
+        }
         let pane = self.focused();
         if let Some(bytes) = keys::encode(key, modifiers, text, pane.session.mode()) {
             return self.write_input(bytes);
@@ -1627,7 +1652,9 @@ impl App {
                 pane.session.scroll(lines);
                 pane.cache.clear();
             }
-            ViewEvent::Write(bytes) => pane.session.write(bytes),
+            // Mouse reports; an ended connection has no process to get them.
+            ViewEvent::Write(bytes) if pane.status.is_running() => pane.session.write(bytes),
+            ViewEvent::Write(_) => {}
             ViewEvent::Select(step) => match step {
                 Selecting::Start { kind, point, side } => {
                     pane.session.start_selection(kind, point, side);
@@ -1674,6 +1701,9 @@ impl App {
     fn view(&self) -> Element<'_, Message> {
         let tab = self.tab();
         let single = tab.panes.len() == 1;
+        // "Connect all" in the bar of a disconnected pane: in a group, or with several in the tab.
+        let connect_all = tab.group.is_some()
+            || tab.panes.iter().filter(|(_, pane)| pane.status == connection::Status::Disconnected).count() > 1;
         let grid = PaneGrid::new(&tab.panes, |handle, pane, _maximized| {
             let focused = handle == tab.focus;
             let terminal = TerminalView {
@@ -1695,6 +1725,12 @@ impl App {
                 column![strip, canvas].into()
             } else {
                 canvas
+            };
+            // An ended or disconnected connection: its bar below the terminal.
+            let bar = pane.launch.as_ref().and_then(|launch| connection::bar(id, pane.status, &launch.title(), connect_all));
+            let canvas: Element<'_, Message> = match bar {
+                Some(bar) => column![canvas, bar.map(Message::Connection)].into(),
+                None => canvas,
             };
             // The padding keeps the border free and the canvas out of the
             // dividers' grab zones (see divider.rs).
@@ -2083,7 +2119,15 @@ impl App {
         let mut members = Vec::new();
         let mut rejected = 0;
         for host in &chosen {
-            let Ok((program, args)) = hosts::command(host, user) else {
+            // The login actually passed: the override, else the host's own user
+            // (a user from `~/.ssh/config` is left to ssh, see `hosts::command`).
+            let login = match user {
+                Some(user) => Some(user.to_owned()),
+                None if host.source == hosts::SourceId::SshConfig => None,
+                None => host.user.clone(),
+            };
+            let launch = connection::Launch { host: host.name.clone(), user: login, connect: host.connect };
+            let Ok((program, args)) = launch.command() else {
                 rejected += 1;
                 continue;
             };
@@ -2093,7 +2137,7 @@ impl App {
                 None => host.name.clone(),
             };
             let live = guard::is_live(&host.name, &self.settings.broadcast.live_pattern);
-            members.push(group::Member { title, program, args, live, host: Some(host.name.clone()) });
+            members.push(group::Member { title, program, args, live, host: Some(host.name.clone()), launch: Some(launch) });
             self.record_host(host, shown_user.as_deref());
         }
         if rejected > 0 {
@@ -2150,11 +2194,16 @@ impl App {
 
     /// Starts one group member in a fresh pane.
     fn spawn_member(&mut self, size: GridSize, member: group::Member) -> Option<Pane> {
-        let mut pane = self.spawn_pane_with(size, None, Some(Shell::new(member.program, member.args)))?;
+        let program = match member.launch {
+            Some(_) => self.launch_shell(member.program, member.args),
+            None => Shell::new(member.program, member.args),
+        };
+        let mut pane = self.spawn_pane_with(size, None, Some(program))?;
         pane.name = panename::sanitize_name(&member.title);
         pane.launched = true;
         pane.live = member.live;
         pane.host = member.host;
+        pane.launch = member.launch;
         Some(pane)
     }
 
@@ -2195,7 +2244,11 @@ impl App {
                 None => return Vec::new(),
             },
         };
+        // Ended and disconnected panes have no process to write to.
         broadcast::targets(source, self.tabs[index].broadcast, &self.broadcast_scope(index))
+            .into_iter()
+            .filter(|id| self.pane_by_id(*id).is_some_and(|pane| pane.status.is_running()))
+            .collect()
     }
 
     /// Keyboard input (encoded keys, word editing actions) for the focused pane;
@@ -2231,7 +2284,7 @@ impl App {
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
         for id in targets {
-            let Some(pane) = self.pane_mut(*id) else {
+            let Some(pane) = self.pane_mut(*id).filter(|pane| pane.status.is_running()) else {
                 continue;
             };
             let data = match origin {
@@ -2501,6 +2554,163 @@ impl App {
     }
 }
 
+/// Panes started for a host: the end of their connection, reconnecting, and
+/// panes that wait to be connected.
+impl App {
+    /// The program for a host launch: `program` and `args` as `Launch::command`
+    /// built and validated them. Tests start `launch_program` instead (after the
+    /// same validation), so they never reach the network.
+    fn launch_shell(&self, program: String, args: Vec<String>) -> Shell {
+        #[cfg(test)]
+        if let Some(shell) = &self.launch_program {
+            return shell.clone();
+        }
+        Shell::new(program, args)
+    }
+
+    /// The process of a pane ended. A shell pane closes. A pane started for a
+    /// host stays open with its output (status `Ended`) when
+    /// `hosts.keep_ended_connections` is on, otherwise it closes like a shell.
+    /// The exit code comes with alacritty's `ChildExit`; the plain `Exit` that
+    /// follows it changes nothing.
+    fn pane_exited(&mut self, index: usize, handle: pane_grid::Pane, code: Option<i32>) -> Task<Message> {
+        let keep = self.settings.hosts.keep_ended_connections;
+        let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
+            return Task::none();
+        };
+        if pane.launch.is_some() {
+            // Late news from a session a reconnect has replaced: the current one still runs.
+            let Some(recorded) = pane.session.exit() else {
+                return Task::none();
+            };
+            if !pane.status.is_running() {
+                return Task::none();
+            }
+            if keep {
+                pane.status = connection::Status::Ended { code: code.or(recorded) };
+                pane.line.reset();
+                pane.cache.clear();
+                return Task::none();
+            }
+        }
+        self.close_pane_at(index, handle)
+    }
+
+    /// Keys of the focused pane while it is not running (see `connection::key_command`).
+    fn connection_key(&mut self, status: connection::Status, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        let id = self.focused().id;
+        match connection::key_command(status, key, modifiers) {
+            connection::KeyCommand::Reconnect | connection::KeyCommand::Connect => self.connect_pane(id),
+            connection::KeyCommand::Close => self.close_pane(self.tab().focus),
+            connection::KeyCommand::Nothing => Task::none(),
+        }
+    }
+
+    fn connection_message(&mut self, message: connection::Msg) -> Task<Message> {
+        match message {
+            connection::Msg::Reconnect(id) | connection::Msg::Connect(id) => self.connect_pane(id),
+            connection::Msg::Close(id) => match self.locate(id) {
+                Some((index, handle)) if self.pane_by_id(id).is_some_and(|pane| !pane.status.is_running()) => {
+                    self.close_pane_at(index, handle)
+                }
+                _ => Task::none(),
+            },
+            connection::Msg::ConnectAll(id) => match self.locate(id) {
+                Some((index, _)) => self.connect_group(index),
+                None => Task::none(),
+            },
+        }
+    }
+
+    /// (Re)starts the launch of a pane that is ended or disconnected, in place: a
+    /// new session with the pane's current grid size replaces the old one. The
+    /// pane keeps its id, name, live flag, broadcast exclusion and place in the
+    /// grid; its line buffer, search and shell title start afresh. The command
+    /// is built and validated again from the launch (`hosts::command`). If it
+    /// cannot start, a notice says so and the pane stays as it was.
+    fn connect_pane(&mut self, id: PaneId) -> Task<Message> {
+        let Some(pane) = self.pane_by_id(id) else {
+            return Task::none();
+        };
+        if pane.status.is_running() {
+            return Task::none();
+        }
+        let Some(launch) = pane.launch.clone() else {
+            return Task::none();
+        };
+        let current = pane.session.window_size();
+        let size = GridSize {
+            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
+            lines: usize::from(current.num_lines).max(MIN_LINES),
+        };
+        let started = launch.command().and_then(|(program, args)| {
+            let program = self.launch_shell(program, args);
+            Session::new(id, Some(program), None, size, cell_pixels(self.metrics), self.tx.clone(), self.fx.options)
+                .map_err(|err| hosts::printable(&err.to_string()))
+        });
+        let session = match started {
+            Ok(session) => session,
+            Err(error) => {
+                self.add_notice(i18n::fill(tr("Could not connect to {host}: {error}"), &[
+                    ("host", &hosts::printable(&launch.title())),
+                    ("error", &error),
+                ]));
+                return Task::none();
+            }
+        };
+        self.record_host(&launch.host(), launch.user.as_deref());
+        let Some(pane) = self.pane_mut(id) else {
+            return Task::none();
+        };
+        pane.session = session;
+        pane.status = connection::Status::Running;
+        pane.line = guard::LineBuffer::new();
+        pane.search = None;
+        pane.title.clear();
+        pane.connection = None;
+        pane.cache.clear();
+        Task::none()
+    }
+
+    /// A pane for `launch` that is not connected yet: an idle terminal (no
+    /// process) showing the "Disconnected" bar. `name` defaults to the launch's
+    /// title; the live flag follows the live pattern as for opened hosts.
+    #[cfg_attr(not(test), allow(dead_code, reason = "used by the session restore"))]
+    fn spawn_disconnected(&mut self, size: GridSize, launch: connection::Launch, name: Option<String>) -> Option<Pane> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let session = Session::idle(id, size, cell_pixels(self.metrics), self.tx.clone(), self.fx.options);
+        let mut pane = Pane::new(id, session);
+        pane.name = name.as_deref().and_then(panename::sanitize_name).or_else(|| panename::sanitize_name(&launch.title()));
+        pane.launched = true;
+        pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
+        pane.host = Some(launch.host.clone());
+        pane.status = connection::Status::Disconnected;
+        pane.launch = Some(launch);
+        Some(pane)
+    }
+
+    /// Connects every disconnected or ended pane in the broadcast scope of tab
+    /// `tab_index` (all tabs of its group, or the tab alone).
+    fn connect_group(&mut self, tab_index: usize) -> Task<Message> {
+        let ids: Vec<PaneId> = self
+            .scope_tabs(tab_index)
+            .into_iter()
+            .flat_map(|index| {
+                let panes = &self.tabs[index].panes;
+                session_state::leaf_handles(panes.layout())
+                    .into_iter()
+                    .filter_map(|handle| panes.get(handle))
+                    .filter(|pane| pane.launch.is_some() && !pane.status.is_running())
+                    .map(|pane| pane.id)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let tasks: Vec<Task<Message>> = ids.into_iter().map(|id| self.connect_pane(id)).collect();
+        Task::batch(tasks)
+    }
+}
+
 /// The host quick picker and the connection history.
 impl App {
     /// Opens the host picker (or closes it, when it is open) and loads the hosts
@@ -2675,6 +2885,8 @@ impl Pane {
             name: None,
             rename: None,
             launched: false,
+            launch: None,
+            status: connection::Status::Running,
             live: false,
             host: None,
             line: guard::LineBuffer::new(),
@@ -3027,11 +3239,11 @@ mod tests {
         chord(&mut app, "E");
         assert_eq!(app.tab().panes.len(), 2);
         let closed = app.focused().id;
-        let _ = app.update(Message::Term(closed, TermEvent::Exit));
+        let _ = app.update(Message::Term(closed, TermEvent::Exit(None)));
         assert_eq!(app.tab().panes.len(), 1);
         assert_ne!(app.focused().id, closed);
         // Another event from the already closed pane is ignored.
-        let _ = app.update(Message::Term(closed, TermEvent::Exit));
+        let _ = app.update(Message::Term(closed, TermEvent::Exit(None)));
         assert_eq!(app.tab().panes.len(), 1);
     }
 
@@ -3257,14 +3469,14 @@ mod tests {
         assert_eq!(app.active, 1);
 
         // A pane of the first (hidden) tab exits: only that pane disappears.
-        let _ = app.update(Message::Term(split_ids[0], TermEvent::Exit));
+        let _ = app.update(Message::Term(split_ids[0], TermEvent::Exit(None)));
         assert_eq!(app.tabs[0].panes.len(), 1);
         assert_eq!(app.tabs.len(), 2);
         assert_eq!(app.tab().panes.len(), 1);
 
         // The last pane of the hidden tab exits: the tab disappears, the active one stays.
         let active_pane = app.focused().id;
-        let _ = app.update(Message::Term(split_ids[1], TermEvent::Exit));
+        let _ = app.update(Message::Term(split_ids[1], TermEvent::Exit(None)));
         assert_eq!(app.tabs.len(), 1);
         assert_ne!(app.tab().id, first_tab);
         assert_eq!(app.focused().id, active_pane);
@@ -4509,7 +4721,7 @@ mod tests {
 
     fn members(count: usize) -> Vec<group::Member> {
         (1..=count)
-            .map(|i| group::Member { title: format!("host-{i}"), program: "/bin/sh".to_owned(), args: Vec::new(), live: i == 2, host: None })
+            .map(|i| group::Member { title: format!("host-{i}"), program: "/bin/sh".to_owned(), args: Vec::new(), live: i == 2, host: None, launch: None })
             .collect()
     }
 
@@ -4990,6 +5202,7 @@ mod tests {
             args: Vec::new(),
             live: false,
             host: host.map(str::to_owned),
+            launch: None,
         };
         let members = vec![member("root@prod-db1", Some("prod-db1")), member("web-live-1", Some("web-live-1")), member("shell", None)];
         let _ = app.open_group("mixed".to_owned(), members, group::DEFAULT_PER_TAB, group::Layout::Distributed, false);
@@ -5100,5 +5313,230 @@ mod tests {
         let _ = app.close_tab(0);
         assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Host launches in `app` start `sh -c script` instead of ssh/tsh (after the
+    /// usual validation), so the tests never reach the network.
+    fn launch_script(app: &mut App, script: &str) {
+        app.launch_program = Some(Shell::new("/bin/sh".to_owned(), vec!["-c".to_owned(), script.to_owned()]));
+    }
+
+    fn test_host(name: &str) -> hosts::Host {
+        hosts::Host { name: name.to_owned(), user: None, source: hosts::SourceId::History, connect: hosts::Connect::Ssh }
+    }
+
+    /// Opens one host beside the focused pane (it gets the focus); returns its id.
+    fn open_host(app: &mut App, name: &str) -> PaneId {
+        let _ = app.open_hosts(String::new(), vec![test_host(name)], Some("admin".to_owned()));
+        app.focused().id
+    }
+
+    fn status_of(app: &App, id: PaneId) -> connection::Status {
+        app.pane_by_id(id).expect("pane exists").status
+    }
+
+    /// Waits until the process of pane `id` has ended, then delivers the exit
+    /// event as the event stream would (`ChildExit` with the code).
+    fn finish(app: &mut App, id: PaneId) {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(code) = app.pane_by_id(id).and_then(|pane| pane.session.exit()) {
+                let _ = app.update(Message::Term(id, TermEvent::Exit(code)));
+                return;
+            }
+            assert!(Instant::now() < end, "the process of pane {id} did not end");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn key(app: &mut App, named: Named) {
+        let _ = app.update(press(Key::Named(named), Modifiers::empty(), None));
+    }
+
+    #[test]
+    fn ended_connection_keeps_the_pane_with_its_output_and_code() {
+        let mut app = app();
+        launch_script(&mut app, "echo bye-$((6*7)); exit 3");
+        let id = open_host(&mut app, "web01");
+        assert_eq!(app.tab().panes.len(), 2);
+        let launch = app.focused().launch.clone().expect("launch is set");
+        assert_eq!(launch, connection::Launch { host: "web01".into(), user: Some("admin".into()), connect: hosts::Connect::Ssh });
+        assert_eq!(app.focused().name.as_deref(), Some("admin@web01"));
+        finish(&mut app, id);
+        assert_eq!(status_of(&app, id), connection::Status::Ended { code: Some(3) });
+        assert_eq!(app.tab().panes.len(), 2, "the pane stays open");
+        assert!(wait_for(&app, "bye-42"), "{}", screen(&app));
+        assert_eq!(connection::ended_text(Some(3)), "Connection ended (exit code 3)");
+        let _ = app.view();
+        // The plain `Exit` that follows changes nothing.
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        assert_eq!(status_of(&app, id), connection::Status::Ended { code: Some(3) });
+        // Other keys do nothing and reach no process.
+        type_text(&mut app, "ls");
+        key(&mut app, Named::Tab);
+        assert_eq!(app.tab().panes.len(), 2);
+        assert_eq!(app.focused().line.line(), "");
+        // Global shortcuts still work: zoom.
+        let size = app.metrics.font_size;
+        ctrl(&mut app, "+", false);
+        assert!(app.metrics.font_size > size);
+        // Enter closes the pane through the normal path.
+        enter(&mut app);
+        assert_eq!(app.tab().panes.len(), 1);
+        assert!(app.pane_by_id(id).is_none());
+    }
+
+    #[test]
+    fn r_reconnects_in_place_and_escape_closes() {
+        let mut app = app();
+        launch_script(&mut app, "exit 1");
+        let first = app.focused().id;
+        let id = open_host(&mut app, "web-live-01");
+        app.pane_mut(id).unwrap().broadcast_excluded = true;
+        assert!(app.focused().live);
+        finish(&mut app, id);
+        assert_eq!(status_of(&app, id), connection::Status::Ended { code: Some(1) });
+        let order = tab_panes(&app, 0);
+        // The new session runs until it is told to stop.
+        launch_script(&mut app, "read line; exit 4");
+        type_text(&mut app, "r");
+        let pane = app.pane_by_id(id).unwrap();
+        assert_eq!(pane.status, connection::Status::Running);
+        assert_eq!(pane.session.exit(), None, "a new session runs");
+        assert!(pane.live && pane.broadcast_excluded);
+        assert_eq!(pane.name.as_deref(), Some("admin@web-live-01"));
+        assert_eq!(tab_panes(&app, 0), order, "same id, same place");
+        assert_eq!(app.focused().id, id);
+        // A late exit event of the replaced session does not end the new one.
+        let _ = app.update(Message::Term(id, TermEvent::Exit(Some(1))));
+        assert_eq!(status_of(&app, id), connection::Status::Running);
+        // Keys reach the new process again.
+        enter(&mut app);
+        finish(&mut app, id);
+        assert_eq!(status_of(&app, id), connection::Status::Ended { code: Some(4) });
+        // The button does the same as R; Escape closes.
+        let _ = app.update(Message::Connection(connection::Msg::Reconnect(id)));
+        assert_eq!(status_of(&app, id), connection::Status::Running);
+        app.pane_mut(id).unwrap().session.write(b"\n".as_slice());
+        finish(&mut app, id);
+        key(&mut app, Named::Escape);
+        assert_eq!(tab_panes(&app, 0), [first]);
+    }
+
+    #[test]
+    fn shells_and_launches_without_the_setting_close_on_exit() {
+        let mut app = app();
+        // A shell pane closes when its shell really exits.
+        chord(&mut app, "E");
+        let shell = app.focused().id;
+        type_text(&mut app, "exit");
+        enter(&mut app);
+        finish(&mut app, shell);
+        assert!(app.pane_by_id(shell).is_none());
+        assert_eq!(app.tab().panes.len(), 1);
+        // With the setting off, an ended connection closes its pane too.
+        let mut settings = app.settings.clone();
+        settings.hosts.keep_ended_connections = false;
+        let _ = app.update(Message::SettingsChanged(settings));
+        launch_script(&mut app, "exit 3");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        assert!(app.pane_by_id(id).is_none());
+        assert_eq!(app.tab().panes.len(), 1);
+    }
+
+    #[test]
+    fn broadcast_skips_ended_panes_and_r_reconnects_only_the_focused_one() {
+        let mut app = app();
+        launch_script(&mut app, "read line; exit 3");
+        let names = ["db1", "db2", "db3"];
+        let _ = app.open_hosts("db".to_owned(), names.iter().map(|name| test_host(name)).collect(), None);
+        assert!(app.tab().broadcast && app.tab().group.is_some());
+        let ids = tab_panes(&app, 1);
+        assert_eq!(ids.len(), 3);
+        assert!(ids.iter().all(|id| app.pane_by_id(*id).unwrap().launch.is_some()));
+        // Only the first one ends.
+        app.pane_by_id(ids[0]).unwrap().session.write(b"\n".as_slice());
+        finish(&mut app, ids[0]);
+        assert_eq!(status_of(&app, ids[0]), connection::Status::Ended { code: Some(3) });
+        assert_eq!(app.input_targets(Origin::Typed(ids[1])), [ids[1], ids[2]]);
+        assert_eq!(app.input_targets(Origin::InputLine(app.tab().id)), [ids[1], ids[2]]);
+        // Typing in a running pane reaches the running ones only.
+        let handle = app.locate(ids[1]).unwrap().1;
+        app.set_focus(handle);
+        type_text(&mut app, "abc");
+        assert_eq!(app.pane_by_id(ids[1]).unwrap().line.line(), "abc");
+        assert_eq!(app.pane_by_id(ids[2]).unwrap().line.line(), "abc");
+        assert_eq!(app.pane_by_id(ids[0]).unwrap().line.line(), "");
+        // A paste skips it as well.
+        let _ = app.update(Message::Paste(Some("x".to_owned())));
+        assert_eq!(app.pane_by_id(ids[0]).unwrap().line.line(), "");
+        assert_eq!(app.pane_by_id(ids[2]).unwrap().line.line(), "abcx");
+        // R in the ended pane reconnects only that pane, broadcast or not.
+        let handle = app.locate(ids[0]).unwrap().1;
+        app.set_focus(handle);
+        type_text(&mut app, "r");
+        assert_eq!(status_of(&app, ids[0]), connection::Status::Running);
+        assert_eq!(app.pane_by_id(ids[2]).unwrap().line.line(), "abcx", "R is not fanned out");
+        assert!(app.pane_by_id(ids[1]).unwrap().session.exit().is_none());
+        // The reconnected pane takes part in the broadcast again.
+        assert_eq!(app.input_targets(Origin::Typed(ids[0])), ids);
+    }
+
+    #[test]
+    fn disconnected_panes_wait_and_connect_by_group() {
+        let mut app = app();
+        launch_script(&mut app, "read line");
+        let size = GridSize { columns: 40, lines: 10 };
+        let launch = |host: &str| connection::Launch { host: host.to_owned(), user: None, connect: hosts::Connect::Tsh };
+        let disconnected = |app: &mut App, host: &str| app.spawn_disconnected(size, launch(host), None).unwrap();
+        let tag = group::GroupTag { id: 99, name: "g".to_owned() };
+        let add_tab = |app: &mut App, panes: Vec<Pane>, group: Option<group::GroupTag>| {
+            let state = pane_grid::State::with_configuration(group::grid_configuration(panes).unwrap());
+            let focus = session_state::leaf_handles(state.layout())[0];
+            let mut tab = Tab::new(app.next_tab_id, state, focus);
+            app.next_tab_id += 1;
+            tab.group = group;
+            app.tabs.push(tab);
+        };
+        let a = vec![disconnected(&mut app, "n1"), disconnected(&mut app, "n2-live-x")];
+        let b = vec![disconnected(&mut app, "n3")];
+        let other = vec![disconnected(&mut app, "n4")];
+        add_tab(&mut app, a, Some(tag.clone()));
+        add_tab(&mut app, b, Some(tag));
+        add_tab(&mut app, other, None);
+        let ids: Vec<PaneId> = (1..=3).flat_map(|index| tab_panes(&app, index)).collect();
+        for id in &ids {
+            let pane = app.pane_by_id(*id).unwrap();
+            assert_eq!(pane.status, connection::Status::Disconnected);
+            assert!(!pane.session.has_process() && pane.launched);
+        }
+        let second = app.pane_by_id(ids[1]).unwrap();
+        assert!(second.live && second.host.as_deref() == Some("n2-live-x"));
+        assert_eq!(second.name.as_deref(), Some("n2-live-x"));
+        assert_eq!(connection::disconnected_text("n1"), "Disconnected – n1");
+        // Nothing is sent to them, Escape does nothing, Enter connects.
+        app.select_tab(3);
+        let _ = app.view();
+        assert!(app.input_targets(Origin::Typed(ids[3])).is_empty());
+        key(&mut app, Named::Escape);
+        assert_eq!(status_of(&app, ids[3]), connection::Status::Disconnected);
+        enter(&mut app);
+        assert_eq!(status_of(&app, ids[3]), connection::Status::Running);
+        assert!(app.pane_by_id(ids[3]).unwrap().session.has_process());
+        // "Connect all" connects the whole group, in both tabs, and nothing else.
+        let other_tab = vec![disconnected(&mut app, "n5")];
+        add_tab(&mut app, other_tab, None);
+        let lone = tab_panes(&app, 4)[0];
+        let _ = app.update(Message::Connection(connection::Msg::ConnectAll(ids[0])));
+        assert!(ids[..3].iter().all(|id| status_of(&app, *id) == connection::Status::Running));
+        assert_eq!(status_of(&app, lone), connection::Status::Disconnected);
+        // A launch that fails validation leaves a notice and the pane as it was.
+        let bad = disconnected(&mut app, "-oProxyCommand=x");
+        let bad_id = bad.id;
+        add_tab(&mut app, vec![bad], None);
+        let _ = app.connect_pane(bad_id);
+        assert_eq!(status_of(&app, bad_id), connection::Status::Disconnected);
+        assert!(app.notices.iter().any(|notice| notice.contains("Invalid host name")), "{:?}", app.notices);
     }
 }

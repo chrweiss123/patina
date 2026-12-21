@@ -52,6 +52,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Groups", "Gruppen"),
     ("Hosts per tab", "Hosts pro Tab"),
     ("Larger groups are spread over several tabs.", "Größere Gruppen werden auf mehrere Tabs verteilt."),
+    ("Keep panes open when a connection ends", "Panes offen lassen, wenn eine Verbindung endet"),
+    (
+        "The output stays visible, with Reconnect (R) and Close (Enter). Off: the pane closes like a shell.",
+        "Die Ausgabe bleibt sichtbar, mit „Neu verbinden“ (R) und „Schließen“ (Enter). Aus: Das Pane schließt sich wie eine Shell.",
+    ),
     ("Layout", "Anordnung"),
     ("Grid, spread over tabs", "Raster, auf Tabs verteilt"),
     ("All in one tab", "Alles in einem Tab"),

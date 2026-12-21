@@ -540,6 +540,11 @@ fn groups<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State, settings: 
         rows.push(error_hint(range_hint(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB, true)));
     }
     rows.push(setting(tr("Layout").to_owned(), None, segmented(layouts, settings.hosts.layout, Change::HostsLayout)));
+    rows.push(setting(
+        tr("Keep panes open when a connection ends").to_owned(),
+        Some(tr("The output stays visible, with Reconnect (R) and Close (Enter). Off: the pane closes like a shell.").to_owned()),
+        switch(settings.hosts.keep_ended_connections, Change::HostsKeepEnded),
+    ));
 }
 
 fn live_hosts<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State) {
