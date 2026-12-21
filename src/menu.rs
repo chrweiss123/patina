@@ -41,6 +41,7 @@ pub enum Action {
     SelectAll,
     SplitBelow,
     SplitBeside,
+    Rename,
     ClosePane,
 }
 
@@ -87,6 +88,7 @@ pub fn items(can_copy: bool) -> Vec<Item> {
         entry(Action::SplitBelow, "Split below", "Ctrl+Shift+O", true),
         entry(Action::SplitBeside, "Split beside", "Ctrl+Shift+E", true),
         Item::Separator,
+        entry(Action::Rename, "Rename pane", "Ctrl+Shift+R", true),
         entry(Action::ClosePane, "Close pane", "Ctrl+Shift+W", true),
     ]
 }
@@ -217,7 +219,14 @@ mod tests {
         assert!(!entry(&items(false), Action::Copy).enabled);
         assert!(entry(&items(true), Action::Copy).enabled);
         // All other entries are always available.
-        for action in [Action::Paste, Action::SelectAll, Action::SplitBelow, Action::SplitBeside, Action::ClosePane] {
+        for action in [
+            Action::Paste,
+            Action::SelectAll,
+            Action::SplitBelow,
+            Action::SplitBeside,
+            Action::Rename,
+            Action::ClosePane,
+        ] {
             assert!(entry(&items(false), action).enabled);
         }
     }
@@ -241,6 +250,7 @@ mod tests {
                 "Split below [Ctrl+Shift+O]",
                 "Split beside [Ctrl+Shift+E]",
                 "-",
+                "Rename pane [Ctrl+Shift+R]",
                 "Close pane [Ctrl+Shift+W]",
             ]
         );
@@ -250,7 +260,7 @@ mod tests {
     fn menu_size_adds_items_separators_and_padding() {
         let size = menu_size(&items(true));
         assert_eq!(size.width, MENU_WIDTH);
-        assert_eq!(size.height, 6.0 * ITEM_HEIGHT + 2.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
+        assert_eq!(size.height, 7.0 * ITEM_HEIGHT + 2.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
     }
 
     #[test]
