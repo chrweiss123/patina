@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Selbst-Update über GitHub-Releases.
+//! Self-update via GitHub releases.
 //!
-//! Dies ist die **einzige** Stelle des Programms mit Netzwerkzugriff:
-//! HTTPS (rustls), nur die Release-API dieses Repos und deren Download-Adressen,
-//! mit Zeitlimit, ohne Telemetrie. Installiert wird nur, was eine gültige
-//! minisign-Signatur des fest eingebauten Schlüssels trägt.
+//! This is the **only** place in the program that touches the network:
+//! HTTPS (rustls), only this repo's release API and its download URLs,
+//! with a timeout and no telemetry. Only packages carrying a valid minisign
+//! signature from the built-in key are installed.
 
 use std::fs;
 use std::io::Write;
@@ -20,37 +20,37 @@ use iced::Subscription;
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 
-/// Abfrageadresse des neuesten Releases.
+/// URL of the latest-release query.
 const API_URL: &str = "https://api.github.com/repos/chrweiss123/patina/releases/latest";
-/// Nur von hier werden Pakete geladen.
+/// Packages are only downloaded from here.
 const DOWNLOAD_PREFIX: &str = "https://github.com/chrweiss123/patina/releases/download/";
-/// Adresse der Release-Seite für manuelle Updates.
+/// Release page URL for manual updates.
 const RELEASES_URL: &str = "https://github.com/chrweiss123/patina/releases";
-/// Der fest eingebaute öffentliche Schlüssel.
+/// The built-in public key.
 const PUBLIC_KEY: &str = include_str!("../assets/minisign.pub");
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-/// Wartezeit vor der ersten Prüfung, damit der Start nicht gebremst wird.
+/// Delay before the first check so startup is not slowed down.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
 const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
 const MAX_PACKAGE_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Wie diese Installation aktualisiert wird.
+/// How this installation is updated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallKind {
     Deb,
     Rpm,
-    /// Pfad der AppImage-Datei.
+    /// Path of the AppImage file.
     AppImage(PathBuf),
-    /// Arch Linux: Updates laufen über den AUR-Helper.
+    /// Arch Linux: updates go through the AUR helper.
     Arch,
-    /// Tarball oder unbekannt: nur Hinweis.
+    /// Tarball or unknown: hint only.
     Manual,
 }
 
-/// Ein Paket samt Signatur.
+/// A package together with its signature.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
     pub name: String,
@@ -58,39 +58,39 @@ pub struct Asset {
     pub signature_url: String,
 }
 
-/// Eine verfügbare neuere Version.
+/// A newer version that is available.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Available {
-    /// Etikett des Releases, z. B. `v0.2.1`.
+    /// Release tag, e.g. `v0.2.1`.
     pub tag: String,
-    /// Versionsnummer ohne `v`.
+    /// Version number without the `v`.
     pub version: String,
     pub kind: InstallKind,
-    /// Nur bei Deb, Rpm und AppImage vorhanden.
+    /// Only present for Deb, Rpm and AppImage.
     pub asset: Option<Asset>,
 }
 
 impl Available {
-    /// Kann Patina diese Aktualisierung selbst einspielen?
+    /// Can Patina apply this update itself?
     pub fn installable(&self) -> bool {
         self.asset.is_some()
     }
 
-    /// Hinweistext für Installationsarten ohne Selbst-Update.
+    /// Hint text for install kinds without self-update.
     pub fn manual_hint(&self) -> String {
         match self.kind {
-            InstallKind::Arch => "Aktualisiere über deinen AUR-Helper, z. B.: yay -Syu patina-bin".to_owned(),
-            _ => format!("Lade das neue Paket von {RELEASES_URL}"),
+            InstallKind::Arch => "Update through your AUR helper, e.g.: yay -Syu patina-bin".to_owned(),
+            _ => format!("Download the new package from {RELEASES_URL}"),
         }
     }
 }
 
-/// Ist die Update-Prüfung aktiv? Aus in Debug-Builds und mit `PATINA_NO_UPDATE=1`.
+/// Is the update check active? Off in debug builds and with `PATINA_NO_UPDATE=1`.
 pub fn enabled() -> bool {
     !cfg!(debug_assertions) && std::env::var("PATINA_NO_UPDATE").map_or(true, |v| v != "1")
 }
 
-/// Prüft beim Start und danach alle 24 Stunden auf eine neuere Version.
+/// Checks for a newer version at startup and every 24 hours after that.
 pub fn subscription() -> Subscription<Available> {
     if enabled() {
         Subscription::run(checker)
@@ -103,7 +103,7 @@ fn checker() -> impl Stream<Item = Available> {
     iced::stream::channel(1, async |mut out| {
         sleep(FIRST_CHECK_DELAY).await;
         loop {
-            // Fehler (kein Netz, Limit erreicht …) sind unauffällig: nächster Versuch in 24 h.
+            // Errors (no network, rate limit reached, …) are silent: next attempt in 24 h.
             if let Ok(Ok(Some(available))) = blocking(check).await {
                 let _ = out.send(available).await;
             }
@@ -112,13 +112,13 @@ fn checker() -> impl Stream<Item = Available> {
     })
 }
 
-/// Führt blockierenden Code in einem eigenen Thread aus, ohne den Executor zu belegen.
+/// Runs blocking code on its own thread without occupying the executor.
 pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     let (tx, rx) = iced::futures::channel::oneshot::channel();
     std::thread::spawn(move || {
         let _ = tx.send(work());
     });
-    rx.await.map_err(|_| "Hintergrundaufgabe abgebrochen".to_owned())
+    rx.await.map_err(|_| "Background task aborted".to_owned())
 }
 
 async fn sleep(duration: Duration) {
@@ -126,14 +126,14 @@ async fn sleep(duration: Duration) {
 }
 
 // ---------------------------------------------------------------------------
-// Prüfen
+// Checking
 // ---------------------------------------------------------------------------
 
-/// Fragt GitHub nach dem neuesten Release. `Ok(None)`: nichts Neues.
+/// Asks GitHub for the latest release. `Ok(None)`: nothing new.
 pub fn check() -> Result<Option<Available>, String> {
     let agent = agent(true)?;
     let json = get(&agent, API_URL, MAX_JSON_BYTES, true)?;
-    let json = String::from_utf8(json).map_err(|_| "Antwort ist kein Text".to_owned())?;
+    let json = String::from_utf8(json).map_err(|_| "Response is not text".to_owned())?;
     parse_release(&json, env!("CARGO_PKG_VERSION"), detect_kind())
 }
 
@@ -154,9 +154,9 @@ struct AssetJson {
     browser_download_url: String,
 }
 
-/// Wertet die Release-Antwort aus. Liefert nur Releases mit höherer Version als `current`.
+/// Evaluates the release response. Only returns releases newer than `current`.
 fn parse_release(json: &str, current: &str, kind: InstallKind) -> Result<Option<Available>, String> {
-    let release: ReleaseJson = serde_json::from_str(json).map_err(|e| format!("Release-Antwort unlesbar: {e}"))?;
+    let release: ReleaseJson = serde_json::from_str(json).map_err(|e| format!("Release response unreadable: {e}"))?;
     if release.draft || release.prerelease {
         return Ok(None);
     }
@@ -164,7 +164,7 @@ fn parse_release(json: &str, current: &str, kind: InstallKind) -> Result<Option<
     let (Some(offered), Some(running)) = (parse_version(version), parse_version(current)) else {
         return Ok(None);
     };
-    // Nur höhere Versionen, nie ein Downgrade.
+    // Only newer versions, never a downgrade.
     if offered <= running {
         return Ok(None);
     }
@@ -189,17 +189,17 @@ fn parse_release(json: &str, current: &str, kind: InstallKind) -> Result<Option<
                 .assets
                 .iter()
                 .find(|a| a.name.ends_with(suffix) && a.name.contains(version))
-                .ok_or_else(|| format!("Release {} enthält kein passendes Paket", release.tag_name))?;
-            let url = find(&package.name).ok_or("Download-Adresse nicht vertrauenswürdig")?;
+                .ok_or_else(|| format!("Release {} contains no matching package", release.tag_name))?;
+            let url = find(&package.name).ok_or("Download URL not trusted")?;
             let signature_url = find(&format!("{}.minisig", package.name))
-                .ok_or_else(|| format!("Release {} enthält keine Signatur", release.tag_name))?;
+                .ok_or_else(|| format!("Release {} contains no signature", release.tag_name))?;
             Some(Asset { name: package.name.clone(), url, signature_url })
         }
     };
     Ok(Some(Available { tag: release.tag_name.clone(), version: version.to_owned(), kind, asset }))
 }
 
-/// Zerlegt `X.Y.Z`; alles andere (z. B. mit Zusätzen) wird abgelehnt.
+/// Splits `X.Y.Z`; anything else (e.g. with suffixes) is rejected.
 fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.split('.');
     let mut next = || -> Option<u64> {
@@ -213,13 +213,13 @@ fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
-/// Erkennt, wie Patina installiert wurde.
+/// Detects how Patina was installed.
 fn detect_kind() -> InstallKind {
     if let Some(path) = std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
         return InstallKind::AppImage(PathBuf::from(path));
     }
     let Ok(exe) = std::env::current_exe() else { return InstallKind::Manual };
-    // Dem Paketmanager gehört die Datei nur, wenn er sie kennt.
+    // The package manager only owns the file if it knows it.
     let owned_by = |tool: &str, args: &[&str]| {
         Command::new(tool)
             .args(args)
@@ -242,11 +242,11 @@ fn detect_kind() -> InstallKind {
 }
 
 // ---------------------------------------------------------------------------
-// Laden und Prüfen
+// Downloading and verifying
 // ---------------------------------------------------------------------------
 
 fn agent(https_only: bool) -> Result<ureq::Agent, String> {
-    // ring bietet keine Post-Quantum-Verfahren; für die Update-Abfrage genügt das klassische TLS 1.3/1.2.
+    // ring offers no post-quantum algorithms; classic TLS 1.3/1.2 is enough for the update query.
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let tls = ureq::tls::TlsConfig::builder()
@@ -276,60 +276,60 @@ fn get(agent: &ureq::Agent, url: &str, limit: u64, json: bool) -> Result<Vec<u8>
         .map_err(|e| format!("{url}: {e}"))
 }
 
-/// Prüft Paket und Signatur gegen den eingebauten Schlüssel.
+/// Verifies package and signature against the built-in key.
 fn verify(data: &[u8], signature: &str, tag: &str) -> Result<(), String> {
     verify_with(PUBLIC_KEY, data, signature, tag)
 }
 
 fn verify_with(public_key: &str, data: &[u8], signature: &str, tag: &str) -> Result<(), String> {
-    let key = PublicKey::decode(public_key).map_err(|e| format!("Öffentlicher Schlüssel ungültig: {e}"))?;
-    let signature = Signature::decode(signature).map_err(|e| format!("Signatur unlesbar: {e}"))?;
-    // Ältere minisign-Versionen signieren ohne Vor-Hash; das ist gleichwertig sicher.
-    key.verify(data, &signature, true).map_err(|e| format!("Signatur ungültig: {e}"))?;
-    // Die signierte Bemerkung bindet das Paket an genau dieses Release (kein Austausch gegen ein altes).
+    let key = PublicKey::decode(public_key).map_err(|e| format!("Public key invalid: {e}"))?;
+    let signature = Signature::decode(signature).map_err(|e| format!("Signature unreadable: {e}"))?;
+    // Older minisign versions sign without pre-hashing; that is equally secure.
+    key.verify(data, &signature, true).map_err(|e| format!("Signature invalid: {e}"))?;
+    // The signed comment binds the package to exactly this release (no swapping in an old one).
     if signature.trusted_comment() != format!("Patina {tag}") {
-        return Err("Signatur gehört zu einem anderen Release".to_owned());
+        return Err("Signature belongs to a different release".to_owned());
     }
     Ok(())
 }
 
-/// Lädt Paket und Signatur und gibt die geprüften Paketdaten zurück.
+/// Downloads package and signature and returns the verified package data.
 fn download_verified(agent: &ureq::Agent, asset: &Asset, tag: &str) -> Result<Vec<u8>, String> {
     let signature = get(agent, &asset.signature_url, MAX_SIGNATURE_BYTES, false)?;
-    let signature = String::from_utf8(signature).map_err(|_| "Signatur ist kein Text".to_owned())?;
+    let signature = String::from_utf8(signature).map_err(|_| "Signature is not text".to_owned())?;
     let data = get(agent, &asset.url, MAX_PACKAGE_BYTES, false)?;
     verify(&data, &signature, tag)?;
     Ok(data)
 }
 
 // ---------------------------------------------------------------------------
-// Installieren
+// Installing
 // ---------------------------------------------------------------------------
 
-/// Lädt, prüft und installiert. Laufende Shells bleiben unberührt; die neue Version
-/// gilt erst nach einem Neustart.
+/// Downloads, verifies and installs. Running shells are left untouched; the new
+/// version only takes effect after a restart.
 pub fn install(available: &Available) -> Result<(), String> {
-    let asset = available.asset.as_ref().ok_or("Für diese Installationsart gibt es kein Selbst-Update")?;
+    let asset = available.asset.as_ref().ok_or("This installation kind has no self-update")?;
     let data = download_verified(&agent(true)?, asset, &available.tag)?;
     match &available.kind {
         InstallKind::AppImage(target) => replace_file(target, &data),
         InstallKind::Deb => install_package(&data, &asset.name, "apt", &["install", "-y"]),
         InstallKind::Rpm => install_package(&data, &asset.name, "dnf", &["install", "-y"]),
-        InstallKind::Arch | InstallKind::Manual => Err("Kein Selbst-Update möglich".to_owned()),
+        InstallKind::Arch | InstallKind::Manual => Err("Self-update not possible".to_owned()),
     }
 }
 
-/// Ersetzt eine Datei atomar (gleiches Verzeichnis, dann umbenennen).
-/// Die laufende Instanz behält ihre alte Datei bis zum Ende.
+/// Replaces a file atomically (same directory, then rename).
+/// The running instance keeps its old file until it exits.
 fn replace_file(target: &Path, data: &[u8]) -> Result<(), String> {
-    let name = target.file_name().ok_or("Ungültiger Pfad der AppImage-Datei")?;
+    let name = target.file_name().ok_or("Invalid path of the AppImage file")?;
     let mut temp_name = name.to_os_string();
-    temp_name.push(".neu");
+    temp_name.push(".new");
     let temp = target.with_file_name(temp_name);
     let result = (|| -> std::io::Result<()> {
         let _ = fs::remove_file(&temp);
         let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o755).open(&temp)?;
-        // Unabhängig von der umask ausführbar machen.
+        // Make executable regardless of the umask.
         file.set_permissions(fs::Permissions::from_mode(0o755))?;
         file.write_all(data)?;
         file.sync_all()?;
@@ -337,11 +337,11 @@ fn replace_file(target: &Path, data: &[u8]) -> Result<(), String> {
     })();
     result.map_err(|e| {
         let _ = fs::remove_file(&temp);
-        format!("{} nicht ersetzbar: {e}", target.display())
+        format!("{} cannot be replaced: {e}", target.display())
     })
 }
 
-/// Legt das geprüfte Paket in einem privaten Verzeichnis ab und lässt es per `pkexec` installieren.
+/// Stores the verified package in a private directory and has `pkexec` install it.
 fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> Result<(), String> {
     let dir = private_cache_dir()?;
     let path = dir.join(file_name);
@@ -350,25 +350,25 @@ fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> R
         file.write_all(data)?;
         file.sync_all()
     };
-    write().map_err(|e| format!("{} nicht schreibbar: {e}", path.display()))?;
+    write().map_err(|e| format!("{} not writable: {e}", path.display()))?;
 
     let status = Command::new("pkexec").arg(tool).args(args).arg(&path).stdin(Stdio::null()).status();
-    let manual = format!("Manuell: sudo {tool} {} {}", args.join(" "), path.display());
+    let manual = format!("Manually: sudo {tool} {} {}", args.join(" "), path.display());
     match status {
         Ok(status) if status.success() => {
             let _ = fs::remove_dir_all(&dir);
             Ok(())
         }
-        Ok(status) => Err(format!("Installation endete mit {status}. {manual}")),
-        Err(e) => Err(format!("pkexec nicht startbar ({e}). {manual}")),
+        Ok(status) => Err(format!("Installation ended with {status}. {manual}")),
+        Err(e) => Err(format!("pkexec could not be started ({e}). {manual}")),
     }
 }
 
-/// Frisches Verzeichnis `~/.cache/patina/update` (Rechte 0700).
+/// Fresh directory `~/.cache/patina/update` (mode 0700).
 fn private_cache_dir() -> Result<PathBuf, String> {
     let base = match std::env::var_os("XDG_CACHE_HOME").filter(|p| !p.is_empty()) {
         Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME ist nicht gesetzt")?).join(".cache"),
+        None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?).join(".cache"),
     };
     let dir = base.join("patina").join("update");
     let _ = fs::remove_dir_all(&dir);
@@ -376,7 +376,7 @@ fn private_cache_dir() -> Result<PathBuf, String> {
         .recursive(true)
         .mode(0o700)
         .create(&dir)
-        .map_err(|e| format!("{} nicht anlegbar: {e}", dir.display()))?;
+        .map_err(|e| format!("{} cannot be created: {e}", dir.display()))?;
     Ok(dir)
 }
 
@@ -386,9 +386,9 @@ mod tests {
     use std::io::Read;
     use std::net::TcpListener;
 
-    // Wegwerf-Schlüssel nur für Tests; Signatur über `DATA` mit der Bemerkung „Patina v0.2.1“.
+    // Throwaway key for tests only; signature over `DATA` with the comment "Patina v0.2.1".
     const TEST_KEY: &str = "untrusted comment: minisign public key: 3E2CE19AF54525E3\nRWTjJUX1muEsPlWrMx0FYz3O2gwRx6XtYSvHNKdvGx6Ln6gLjXHl/8qN\n";
-    const TEST_SIGNATURE: &str = "untrusted comment: Signatur\nRUTjJUX1muEsPlDnmTpRId0JpzO0AwUsK9PEk3X6T9FDCefWkuJ4OzAWjQCC8qsEkgUMISB5xbXjsNNOGO+IsAVABc2iSW/yigw=\ntrusted comment: Patina v0.2.1\n4hDZsVoHhK1AJQpjqqLlT4Zrte9/JajJuxtsONlV8vnoYJl/Z4LATCV0nAz5p4vGwxAq9ibtmaZ9mbjPcEXSCQ==\n";
+    const TEST_SIGNATURE: &str = "untrusted comment: signature\nRUTjJUX1muEsPlDnmTpRId0JpzO0AwUsK9PEk3X6T9FDCefWkuJ4OzAWjQCC8qsEkgUMISB5xbXjsNNOGO+IsAVABc2iSW/yigw=\ntrusted comment: Patina v0.2.1\n4hDZsVoHhK1AJQpjqqLlT4Zrte9/JajJuxtsONlV8vnoYJl/Z4LATCV0nAz5p4vGwxAq9ibtmaZ9mbjPcEXSCQ==\n";
     const DATA: &[u8] = b"Patina-Testinhalt\n";
 
     fn release_json(tag: &str, extra: &str) -> String {
@@ -431,7 +431,7 @@ mod tests {
         let image = parse_release(&json, "0.2.0", InstallKind::AppImage("/x/P.AppImage".into())).unwrap().unwrap();
         assert_eq!(image.asset.unwrap().name, "Patina-0.2.1-x86_64.AppImage");
 
-        // Arch und manuelle Installationen bekommen nur einen Hinweis.
+        // Arch and manual installs only get a hint.
         let arch = parse_release(&json, "0.2.0", InstallKind::Arch).unwrap().unwrap();
         assert!(!arch.installable());
         assert!(arch.manual_hint().contains("patina-bin"));
@@ -447,7 +447,7 @@ mod tests {
         assert_eq!(parse_release(&draft, "0.2.0", InstallKind::Deb), Ok(None));
         let pre = release_json("v0.2.1", r#","prerelease":true"#);
         assert_eq!(parse_release(&pre, "0.2.0", InstallKind::Deb), Ok(None));
-        // Etiketten mit Zusätzen oder ohne „v“ werden nicht angeboten.
+        // Tags with suffixes or without a "v" are not offered.
         assert_eq!(parse_release(&release_json("v0.2.1-rc1", ""), "0.2.0", InstallKind::Deb), Ok(None));
         assert_eq!(parse_release(&release_json("0.2.1", ""), "0.2.0", InstallKind::Deb), Ok(None));
     }
@@ -458,12 +458,12 @@ mod tests {
         assert!(parse_release(&evil, "0.2.0", InstallKind::Deb).is_err());
         let unsigned = release_json("v0.2.1", "").replace("amd64.deb.minisig", "amd64.deb.txt");
         assert!(parse_release(&unsigned, "0.2.0", InstallKind::Deb).is_err());
-        assert!(parse_release("kein json", "0.2.0", InstallKind::Deb).is_err());
+        assert!(parse_release("not json", "0.2.0", InstallKind::Deb).is_err());
     }
 
     #[test]
     fn embedded_public_key_is_valid() {
-        PublicKey::decode(PUBLIC_KEY).expect("assets/minisign.pub muss gültig sein");
+        PublicKey::decode(PUBLIC_KEY).expect("assets/minisign.pub must be valid");
     }
 
     #[test]
@@ -473,15 +473,15 @@ mod tests {
 
     #[test]
     fn tampered_or_foreign_packages_are_rejected() {
-        // Veränderte Daten
+        // Tampered data
         assert!(verify_with(TEST_KEY, b"Patina-Testinhalt!\n", TEST_SIGNATURE, "v0.2.1").is_err());
-        // Signatur zu einem anderen Release (Austausch gegen ein altes Paket)
+        // Signature for a different release (swapping in an old package)
         let err = verify_with(TEST_KEY, DATA, TEST_SIGNATURE, "v0.3.0").unwrap_err();
-        assert!(err.contains("anderen Release"), "{err}");
-        // Falscher Schlüssel (der echte eingebaute passt nicht zum Test-Wegwerfschlüssel)
+        assert!(err.contains("different release"), "{err}");
+        // Wrong key (the real built-in one does not match the throwaway test key)
         assert!(verify_with(PUBLIC_KEY, DATA, TEST_SIGNATURE, "v0.2.1").is_err());
-        // Beschädigte Signatur
-        assert!(verify_with(TEST_KEY, DATA, "müll", "v0.2.1").is_err());
+        // Corrupted signature
+        assert!(verify_with(TEST_KEY, DATA, "garbage", "v0.2.1").is_err());
         let mangled = TEST_SIGNATURE.replace("trusted comment: Patina v0.2.1", "trusted comment: Patina v9.9.9");
         assert!(verify_with(TEST_KEY, DATA, &mangled, "v9.9.9").is_err());
     }
@@ -491,18 +491,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("patina-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let target = dir.join("Patina.AppImage");
-        fs::write(&target, b"alt").unwrap();
-        replace_file(&target, b"neu").unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"neu");
+        fs::write(&target, b"old").unwrap();
+        replace_file(&target, b"new").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
         assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
-        assert!(!dir.join("Patina.AppImage.neu").exists());
-        // Nicht schreibbares Ziel: Fehler, und das Original bleibt unberührt.
-        let missing = dir.join("fehlt").join("P.AppImage");
+        assert!(!dir.join("Patina.AppImage.new").exists());
+        // Unwritable target: error, and the original stays untouched.
+        let missing = dir.join("missing").join("P.AppImage");
         assert!(replace_file(&missing, b"x").is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Kleiner HTTP-Server, der pro Verbindung eine feste Antwort liefert.
+    /// Small HTTP server that serves a fixed response per connection.
     fn serve(routes: Vec<(&'static str, Vec<u8>)>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn download_checks_the_signature_before_returning_data() {
-        // `verify` nutzt den echten Schlüssel; hier der Weg über den Test-Schlüssel.
+        // `verify` uses the real key; this goes through the test key instead.
         let base = serve(vec![("/p", DATA.to_vec()), ("/p.minisig", TEST_SIGNATURE.as_bytes().to_vec())]);
         let agent = agent(false).unwrap();
         let signature = get(&agent, &format!("{base}/p.minisig"), MAX_SIGNATURE_BYTES, false).unwrap();
@@ -533,15 +533,15 @@ mod tests {
         assert_eq!(data, DATA);
         assert_eq!(verify_with(TEST_KEY, &data, std::str::from_utf8(&signature).unwrap(), "v0.2.1"), Ok(()));
 
-        // Mit dem echten Schlüssel wird dieselbe Lieferung abgelehnt.
+        // With the real key the same delivery is rejected.
         let asset = Asset {
             name: "p".into(),
             url: format!("{base}/p"),
             signature_url: format!("{base}/p.minisig"),
         };
         assert!(download_verified(&agent, &asset, "v0.2.1").is_err());
-        // Fehlende Datei und Größenlimit
-        assert!(get(&agent, &format!("{base}/fehlt"), MAX_PACKAGE_BYTES, false).is_err());
+        // Missing file and size limit
+        assert!(get(&agent, &format!("{base}/missing"), MAX_PACKAGE_BYTES, false).is_err());
         assert!(get(&agent, &format!("{base}/p"), 4, false).is_err());
     }
 
@@ -551,11 +551,11 @@ mod tests {
         assert!(get(&agent(true).unwrap(), &format!("{base}/p"), 1024, false).is_err());
     }
 
-    /// Echter TLS-Weg zu GitHub; läuft nur auf Anforderung: `cargo test -- --ignored`.
+    /// Real TLS path to GitHub; only runs on request: `cargo test -- --ignored`.
     #[test]
-    #[ignore = "braucht Netzwerk"]
+    #[ignore = "needs network"]
     fn live_check_reaches_github() {
-        // Ohne veröffentlichtes Release antwortet GitHub mit 404; sonst kommt eine Antwort.
+        // Without a published release GitHub answers 404; otherwise a response arrives.
         match check() {
             Ok(_) => {}
             Err(e) => assert!(e.contains("404"), "{e}"),
