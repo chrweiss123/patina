@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Patina – schlankes Terminal mit Split-Panes.
+//! Patina - a lean terminal with split panes.
 
 mod boxdraw;
 mod colors;
@@ -36,23 +36,23 @@ use view::{
 };
 
 const APP_TITLE: &str = "Patina";
-/// Fenster-Icon (256 px), fest eingebettet.
+/// Window icon (256 px), embedded in the binary.
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/logo/png/patina-icon-256.png");
 const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
-/// Kleinste Rastergröße, die an die Shell gemeldet wird.
+/// Smallest grid size that is reported to the shell.
 const MIN_COLUMNS: usize = 2;
 const MIN_LINES: usize = 1;
-/// Abstand zwischen Panes in Pixeln (hier sitzt der ziehbare Trenner).
+/// Gap between panes in pixels (the draggable divider sits here).
 const PANE_SPACING: f32 = 4.0;
-/// Zusätzlicher Greifbereich um einen Trenner in Pixeln.
+/// Extra grab area around a divider in pixels.
 const SPLIT_GRAB_MARGIN: f32 = 4.0;
-/// Kleinste Pane-Größe in Pixeln beim Ziehen eines Trenners.
+/// Smallest pane size in pixels when dragging a divider.
 const MIN_PANE_SIZE: f32 = 60.0;
-/// Größter Abstand zweier Klicks auf die Kopfleiste für einen Doppelklick.
+/// Longest interval between two clicks on the title bar that counts as a double click.
 const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 
-/// Dekodiert das eingebettete Icon. Unter Wayland zeigt der Desktop das Icon über den
-/// Eintrag der `.desktop`-Datei (App-ID); das Fenster-Icon wirkt dort, wo es unterstützt wird (X11).
+/// Decodes the embedded icon. Under Wayland the desktop shows the icon via the
+/// `.desktop` entry (app ID); the window icon takes effect where it is supported (X11).
 fn window_icon() -> Option<iced::window::Icon> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(WINDOW_ICON_PNG)).read_info().ok()?;
     let (color, depth) = reader.output_color_type();
@@ -66,12 +66,12 @@ fn window_icon() -> Option<iced::window::Icon> {
 }
 
 fn main() -> iced::Result {
-    // `--version` für Paket-Rauchtests und Fehlerberichte; startet kein Fenster.
+    // `--version` for package smoke tests and bug reports; does not open a window.
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
         println!("patina {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    // Token der Startbenachrichtigung nicht an Kindprozesse weitergeben.
+    // Do not pass the startup-notification token on to child processes.
     session::clear_startup_env();
     let mut app = iced::application(App::new, App::update, App::view);
     for font in view::FONT_FILES {
@@ -84,7 +84,7 @@ fn main() -> iced::Result {
         .window(iced::window::Settings {
             size: INITIAL_SIZE,
             icon: window_icon(),
-            // Die Kopfleiste (titlebar.rs) ersetzt die Fensterdekoration.
+            // The title bar (titlebar.rs) replaces the window decorations.
             decorations: false,
             platform_specific: iced::window::settings::PlatformSpecific {
                 application_id: "io.github.chrweiss123.Patina".to_owned(),
@@ -95,20 +95,20 @@ fn main() -> iced::Result {
         .run()
 }
 
-/// Ein Terminal samt Zeichenzwischenspeicher.
+/// A terminal together with its drawing cache.
 struct Pane {
     id: PaneId,
     session: Session,
     cache: Cache,
-    /// Von der Shell gesetzter Titel (bereinigt); leer = Standardtitel.
+    /// Title set by the shell (sanitised); empty = default title.
     title: String,
-    /// Zuletzt gemeldete Größe der Zeichenfläche in Pixeln (für das Zoomen, auch in unsichtbaren Tabs).
+    /// Last reported size of the drawing area in pixels (for zooming, also in hidden tabs).
     area: Size,
-    /// Suchleiste, solange sie offen ist.
+    /// Search bar while it is open.
     search: Option<SearchState>,
 }
 
-/// Ein Tab mit eigenen Split-Panes.
+/// A tab with its own split panes.
 struct Tab {
     id: TabId,
     panes: pane_grid::State<Pane>,
@@ -117,86 +117,86 @@ struct Tab {
 
 struct App {
     tabs: Vec<Tab>,
-    /// Index des sichtbaren Tabs in `tabs`.
+    /// Index of the visible tab in `tabs`.
     active: usize,
-    /// Pane-IDs sind über alle Tabs hinweg eindeutig.
+    /// Pane IDs are unique across all tabs.
     next_id: PaneId,
     next_tab_id: TabId,
-    /// Kanal, über den alle Sitzungen ihre Ereignisse melden.
+    /// Channel through which all sessions report their events.
     tx: UnboundedSender<(PaneId, Event)>,
-    /// Feste Shell für neue Panes (nur Tests); sonst `$SHELL`.
+    /// Fixed shell for new panes (tests only); otherwise `$SHELL`.
     shell: Option<Shell>,
     metrics: CellMetrics,
-    /// Stand der Update-Anzeige.
+    /// State of the update banner.
     update: UpdateState,
-    /// Version, für die der Nutzer „Später“ gewählt hat (bis zum nächsten Start).
+    /// Version for which the user chose "Later" (until the next start).
     update_dismissed: Option<String>,
-    /// Geöffnetes Kontextmenü (Rechtsklick), sonst `None`.
+    /// Open context menu (right click), otherwise `None`.
     menu: Option<menu::State>,
-    /// Tab unter dem Mauszeiger.
+    /// Tab under the mouse pointer.
     hovered_tab: Option<TabId>,
-    /// Tab, der gerade mit der Maus verschoben wird.
+    /// Tab that is currently being dragged with the mouse.
     dragging_tab: Option<TabId>,
     window_width: f32,
     maximized: bool,
-    /// Zeitpunkt des letzten Drucks auf die freie Kopfleiste (Doppelklick).
+    /// Time of the last press on the empty title bar (double click).
     last_bar_press: Option<Instant>,
     logo: titlebar::Logo,
-    /// Zuletzt bekannter Modifikatorzustand der Tastatur.
+    /// Last known keyboard modifier state.
     modifiers: Modifiers,
 }
 
-/// Was der Update-Balken gerade zeigt.
+/// What the update banner is currently showing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum UpdateState {
     #[default]
     Idle,
-    /// Neue Version gefunden; wartet auf die Entscheidung des Nutzers.
+    /// New version found; waiting for the user's decision.
     Available(updater::Available),
-    /// Lädt, prüft und installiert.
+    /// Downloading, verifying and installing.
     Installing(updater::Available),
-    /// Fertig; wirkt nach einem Neustart.
+    /// Done; takes effect after a restart.
     Installed(String),
     Failed(String),
 }
 
 #[derive(Clone)]
 enum Message {
-    /// Der Updater meldet eine neuere Version.
+    /// The updater reports a newer version.
     UpdateFound(updater::Available),
-    /// „Jetzt aktualisieren“.
+    /// "Update now".
     UpdateAccept,
-    /// „Später“ bzw. „Schließen“.
+    /// "Later" or "Close".
     UpdateDismiss,
-    /// Ergebnis der Installation (Version bzw. Fehlertext).
+    /// Result of the installation (version or error text).
     UpdateFinished(Result<String, String>),
-    /// Ereignis aus einer Sitzung.
+    /// Event from a session.
     Term(PaneId, TermEvent),
-    /// Meldung einer Ansicht.
+    /// Message from a view.
     View(PaneId, ViewEvent),
-    /// Tastaturereignis des Fensters.
+    /// Keyboard event of the window.
     Key(keyboard::Event),
-    /// Text aus dem Clipboard (oder der Primary-Selection) zum Einfügen.
+    /// Text from the clipboard (or the primary selection) to paste.
     Paste(Option<String>),
-    /// Ein Trenner wurde mit der Maus gezogen.
+    /// A divider was dragged with the mouse.
     GridResized(pane_grid::ResizeEvent),
-    /// Meldung des Kontextmenüs.
+    /// Message from the context menu.
     Menu(menu::Message),
-    /// Ereignis der Kopfleiste.
+    /// Event from the title bar.
     Title(titlebar::Event),
-    /// Die linke Maustaste wurde losgelassen, während ein Tab gezogen wurde.
+    /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
-    /// Neue Fenstergröße.
+    /// New window size.
     WindowResized(Size),
-    /// Ist das Fenster maximiert?
+    /// Is the window maximised?
     Maximized(bool),
-    /// Eingabe in der Suchleiste eines Panes.
+    /// Input in the search bar of a pane.
     Search(PaneId, SearchMsg),
-    /// Escape und Alt+C, die das Eingabefeld der Suchleiste schon verarbeitet hat.
+    /// Escape and Alt+C, which the search bar's input field has already handled.
     SearchKey(keyboard::Event),
 }
 
-/// Die für die GUI relevanten Ereignisse des Terminal-Kerns.
+/// The events of the terminal core that matter to the GUI.
 #[derive(Clone)]
 enum TermEvent {
     Wakeup,
@@ -208,33 +208,33 @@ enum TermEvent {
     Exit,
 }
 
-/// Fest eingebaute Tastenkürzel des Terminals.
+/// The terminal's built-in keyboard shortcuts.
 enum Shortcut {
     Copy,
     Paste,
-    /// Strg+Umschalt+A: alles markieren.
+    /// Ctrl+Shift+A: select all.
     SelectAll,
-    /// Strg+Umschalt+O: darunter teilen.
+    /// Ctrl+Shift+O: split below.
     SplitBelow,
-    /// Strg+Umschalt+E: daneben teilen.
+    /// Ctrl+Shift+E: split beside.
     SplitBeside,
-    /// Strg+Umschalt+W: Pane schließen.
+    /// Ctrl+Shift+W: close pane.
     Close,
-    /// Alt+Pfeil: Fokus verschieben.
+    /// Alt+Arrow: move focus.
     Focus(Direction),
-    /// Strg+Umschalt+F: Suchleiste öffnen.
+    /// Ctrl+Shift+F: open the search bar.
     Search,
-    /// Strg+Plus/Minus/0: Schriftgröße.
+    /// Ctrl+Plus/Minus/0: font size.
     Zoom(Zoom),
-    /// Strg+Umschalt+T: neuer Tab.
+    /// Ctrl+Shift+T: new tab.
     NewTab,
-    /// Strg+Bild↑/↓: vorheriger bzw. nächster Tab (zyklisch).
+    /// Ctrl+Page Up/Down: previous or next tab (cyclic).
     SwitchTab(isize),
-    /// Strg+Umschalt+Bild↑/↓: aktiven Tab nach links bzw. rechts verschieben.
+    /// Ctrl+Shift+Page Up/Down: move the active tab left or right.
     MoveTab(isize),
 }
 
-/// Schritt beim Ändern der Schriftgröße.
+/// Step when changing the font size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Zoom {
     In,
@@ -243,7 +243,7 @@ enum Zoom {
 }
 
 fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
-    // Strg+Bild↑/↓ gehört den Tabs und darf nie bei der Shell ankommen.
+    // Ctrl+Page Up/Down belongs to the tabs and must never reach the shell.
     if modifiers.control() && !modifiers.alt() {
         if let Key::Named(named @ (Named::PageUp | Named::PageDown)) = key {
             let step = if matches!(named, Named::PageUp) { -1 } else { 1 };
@@ -262,8 +262,8 @@ fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
             _ => None,
         };
     }
-    // Zoom: „+“ ist auf der deutschen Tastatur eine eigene Taste (auch Ziffernblock);
-    // „=“ bzw. Umschalt+„=“ deckt andere Layouts ab.
+    // Zoom: "+" is a key of its own on the German keyboard (also on the numeric keypad);
+    // "=" or Shift+"=" covers other layouts.
     if modifiers.control() && !modifiers.alt() {
         if let Key::Character(character) = key {
             match character.as_str() {
@@ -298,7 +298,7 @@ impl App {
         Self::with_shell(None)
     }
 
-    /// Startet mit einer bestimmten Shell (`None`: `$SHELL`).
+    /// Starts with a specific shell (`None`: `$SHELL`).
     fn with_shell(shell: Option<Shell>) -> (Self, Task<Message>) {
         let metrics = measure_cell(DEFAULT_FONT_SIZE);
         let (tx, rx) = mpsc::unbounded();
@@ -306,7 +306,7 @@ impl App {
         let session = match Session::new(1, shell.clone(), None, size, cell_pixels(metrics), tx.clone()) {
             Ok(session) => session,
             Err(err) => {
-                eprintln!("Shell konnte nicht gestartet werden: {err}");
+                eprintln!("Could not start shell: {err}");
                 std::process::exit(1);
             }
         };
@@ -346,7 +346,7 @@ impl App {
         (app, Task::stream(events))
     }
 
-    /// Der sichtbare Tab.
+    /// The visible tab.
     fn tab(&self) -> &Tab {
         &self.tabs[self.active]
     }
@@ -355,13 +355,13 @@ impl App {
         &mut self.tabs[self.active]
     }
 
-    /// Pane im sichtbaren Tab.
-    #[allow(dead_code)] // Schnittstelle für Funktionen, die ein Pane per ID ansprechen
+    /// Pane in the visible tab.
+    #[allow(dead_code)] // Interface for functions that address a pane by ID
     fn pane_handle(&self, id: PaneId) -> Option<pane_grid::Pane> {
         self.tab().panes.iter().find(|(_, pane)| pane.id == id).map(|(handle, _)| *handle)
     }
 
-    /// Tab-Index und Pane in beliebigem Tab (auch unsichtbaren).
+    /// Tab index and pane in any tab (including hidden ones).
     fn locate(&self, id: PaneId) -> Option<(usize, pane_grid::Pane)> {
         self.tabs.iter().enumerate().find_map(|(index, tab)| {
             tab.panes.iter().find(|(_, pane)| pane.id == id).map(|(handle, _)| (index, *handle))
@@ -374,15 +374,15 @@ impl App {
 
     fn focused(&self) -> &Pane {
         let tab = self.tab();
-        tab.panes.get(tab.focus).expect("fokussiertes Pane existiert")
+        tab.panes.get(tab.focus).expect("focused pane exists")
     }
 
     fn focused_mut(&mut self) -> &mut Pane {
         let tab = self.tab_mut();
-        tab.panes.get_mut(tab.focus).expect("fokussiertes Pane existiert")
+        tab.panes.get_mut(tab.focus).expect("focused pane exists")
     }
 
-    /// Setzt den Fokus im sichtbaren Tab; Cursor-Darstellung beider Panes wird neu gezeichnet.
+    /// Sets the focus in the visible tab; the cursor rendering of both panes is redrawn.
     fn set_focus(&mut self, handle: pane_grid::Pane) {
         let tab = self.tab_mut();
         if handle == tab.focus {
@@ -396,7 +396,7 @@ impl App {
         tab.focus = handle;
     }
 
-    /// Startet eine neue Sitzung mit frischer Pane-ID.
+    /// Starts a new session with a fresh pane ID.
     fn spawn_pane(&mut self, size: GridSize, cwd: Option<std::path::PathBuf>) -> Option<Pane> {
         let id = self.next_id;
         match Session::new(id, self.shell.clone(), cwd, size, cell_pixels(self.metrics), self.tx.clone()) {
@@ -405,13 +405,13 @@ impl App {
                 Some(Pane::new(id, session))
             }
             Err(err) => {
-                eprintln!("Neue Shell konnte nicht gestartet werden: {err}");
+                eprintln!("Could not start new shell: {err}");
                 None
             }
         }
     }
 
-    /// Teilt das fokussierte Pane; die neue Shell startet im selben Verzeichnis.
+    /// Splits the focused pane; the new shell starts in the same directory.
     fn split_focused(&mut self, axis: Axis) {
         let focused = self.focused();
         let current = focused.session.window_size();
@@ -431,13 +431,13 @@ impl App {
         }
     }
 
-    /// Schließt ein Pane im sichtbaren Tab; das letzte Pane schließt den Tab.
+    /// Closes a pane in the visible tab; closing the last pane closes the tab.
     fn close_pane(&mut self, handle: pane_grid::Pane) -> Task<Message> {
         self.close_pane_at(self.active, handle)
     }
 
-    /// Schließt ein Pane in einem beliebigen Tab. Das letzte Pane schließt den Tab,
-    /// der letzte Tab das Fenster.
+    /// Closes a pane in any tab. Closing the last pane closes the tab,
+    /// closing the last tab closes the window.
     fn close_pane_at(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
         let tab = &mut self.tabs[index];
         if tab.panes.len() <= 1 {
@@ -454,7 +454,7 @@ impl App {
         Task::none()
     }
 
-    /// Öffnet einen Tab mit einer Shell im Arbeitsverzeichnis des aktiven Panes.
+    /// Opens a tab with a shell in the working directory of the active pane.
     fn new_tab(&mut self) {
         let focused = self.focused();
         let current = focused.session.window_size();
@@ -478,19 +478,19 @@ impl App {
             return;
         }
         self.active = index;
-        // Die Zeichenflächen des Tabs werden neu aufgebaut.
+        // The tab's drawing areas are rebuilt.
         for (_, pane) in self.tabs[index].panes.iter() {
             pane.cache.clear();
         }
     }
 
-    /// Wechselt zyklisch um `delta` Tabs.
+    /// Switches cyclically by `delta` tabs.
     fn step_tab(&mut self, delta: isize) {
         let count = self.tabs.len() as isize;
         self.select_tab((self.active as isize + delta).rem_euclid(count) as usize);
     }
 
-    /// Verschiebt den Tab von `from` nach `to`; der aktive Tab bleibt derselbe.
+    /// Moves the tab from `from` to `to`; the active tab stays the same.
     fn move_tab(&mut self, from: usize, to: usize) {
         if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
             return;
@@ -501,14 +501,14 @@ impl App {
         self.active = self.tab_index(active_id).unwrap_or(0);
     }
 
-    /// Verschiebt den aktiven Tab um `delta` Plätze (ohne Umbruch am Rand).
+    /// Moves the active tab by `delta` positions (no wrap-around at the edges).
     fn move_active_tab(&mut self, delta: isize) {
         if let Some(target) = self.active.checked_add_signed(delta) {
             self.move_tab(self.active, target);
         }
     }
 
-    /// Schließt einen Tab samt seiner Shells; der letzte Tab schließt das Fenster.
+    /// Closes a tab together with its shells; closing the last tab closes the window.
     fn close_tab(&mut self, index: usize) -> Task<Message> {
         if self.tabs.len() <= 1 {
             return iced::exit();
@@ -529,13 +529,13 @@ impl App {
         Task::none()
     }
 
-    /// Titel eines Tabs: Titel des aktiven Panes, sonst `None`.
+    /// Title of a tab: the title of its active pane, otherwise `None`.
     fn tab_title(tab: &Tab) -> Option<&str> {
         let title = tab.panes.get(tab.focus).map(|pane| pane.title.as_str())?;
         (!title.is_empty()).then_some(title)
     }
 
-    /// Fensterkommandos gehen an das (einzige) Fenster der Anwendung.
+    /// Window commands go to the application's (only) window.
     fn window_task(task: impl Fn(iced::window::Id) -> Task<Message> + Send + 'static) -> Task<Message> {
         iced::window::oldest().and_then(task)
     }
@@ -556,7 +556,7 @@ impl App {
             }
             Bar::HoverTab(hovered) => {
                 self.hovered_tab = hovered;
-                // Beim Ziehen springt der Tab an die Stelle, über die er gezogen wird.
+                // While dragging, the tab jumps to the position it is dragged over.
                 if let (Some(dragged), Some(over)) = (self.dragging_tab, hovered) {
                     if let (Some(from), Some(to)) = (self.tab_index(dragged), self.tab_index(over)) {
                         self.move_tab(from, to);
@@ -583,7 +583,7 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::UpdateFound(available) => {
-                // Nur anzeigen, wenn gerade nichts anderes läuft und nicht „Später“ gewählt wurde.
+                // Only show if nothing else is going on and "Later" was not chosen.
                 if self.update == UpdateState::Idle && self.update_dismissed.as_ref() != Some(&available.version) {
                     self.update = UpdateState::Available(available);
                 }
@@ -609,7 +609,7 @@ impl App {
                 );
             }
             Message::UpdateDismiss => {
-                // Beim Installieren ist kein Abbruch möglich; sonst Balken schließen.
+                // Installing cannot be cancelled; otherwise close the banner.
                 match &self.update {
                     UpdateState::Installing(_) => {}
                     UpdateState::Available(available) => {
@@ -628,7 +628,7 @@ impl App {
                 return Task::none();
             }
             Message::Term(id, event) => {
-                // Ereignisse erreichen Panes in allen Tabs, auch in unsichtbaren.
+                // Events reach panes in all tabs, including hidden ones.
                 let Some((index, handle)) = self.locate(id) else {
                     return Task::none();
                 };
@@ -641,13 +641,13 @@ impl App {
                 match event {
                     TermEvent::Wakeup => {
                         pane.session.wakeup_handled();
-                        // Neue Ausgabe: Treffer der offenen Suche nachziehen.
+                        // New output: update the matches of the open search.
                         if let Some(search) = &mut pane.search {
                             search.refresh(&pane.session.term.lock());
                         }
                         pane.cache.clear();
                     }
-                    // Titel nur als reiner Text, bereinigt und gekürzt.
+                    // Titles are accepted as plain text only, sanitised and truncated.
                     TermEvent::Title(title) => pane.title = sanitize_title(&title),
                     TermEvent::ResetTitle => pane.title.clear(),
                     TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
@@ -670,7 +670,7 @@ impl App {
             | Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => self.modifiers = modifiers,
             Message::SearchKey(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                 self.modifiers = modifiers;
-                // Ein offenes Kontextmenü schließt zuerst (Escape schließt nur das Menü).
+                // An open context menu closes first (Escape only closes the menu).
                 if self.menu.take().is_some() {
                     return Task::none();
                 }
@@ -701,7 +701,7 @@ impl App {
         Task::none()
     }
 
-    /// Kopiert die Auswahl des fokussierten Panes ins Clipboard (ohne Auswahl: nichts).
+    /// Copies the focused pane's selection to the clipboard (no selection: nothing).
     fn copy_selection(&self) -> Task<Message> {
         match self.focused().session.selection_text() {
             Some(text) => iced::clipboard::write(text),
@@ -709,14 +709,14 @@ impl App {
         }
     }
 
-    /// Markiert den gesamten Inhalt des fokussierten Panes samt Scrollback.
+    /// Selects the entire content of the focused pane, including scrollback.
     fn select_all(&self) {
         let pane = self.focused();
         pane.session.select_all();
         pane.cache.clear();
     }
 
-    /// Führt die Wahl im Kontextmenü aus und schließt das Menü.
+    /// Carries out the choice made in the context menu and closes the menu.
     fn menu_message(&mut self, message: menu::Message) -> Task<Message> {
         self.menu = None;
         let menu::Message::Choose(action) = message else {
@@ -734,7 +734,7 @@ impl App {
     }
 
     fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Task<Message> {
-        // Eine Taste schließt das offene Kontextmenü (Escape nur das Menü); reine Umschalttasten nicht.
+        // Any key closes the open context menu (Escape only the menu); pure modifier keys do not.
         let is_modifier = matches!(
             key,
             Key::Named(Named::Shift | Named::Control | Named::Alt | Named::AltGraph | Named::Super)
@@ -754,7 +754,7 @@ impl App {
                 self.zoom(step);
                 return Task::none();
             }
-            // Bei offener Suchleiste landet nichts in der Shell.
+            // While the search bar is open, nothing reaches the shell.
             Some(Shortcut::Paste) if searching => return Task::none(),
             Some(Shortcut::Copy) => return self.copy_selection(),
             Some(Shortcut::Paste) => return iced::clipboard::read().map(Message::Paste),
@@ -805,7 +805,7 @@ impl App {
         Task::none()
     }
 
-    /// Ändert die Schriftgröße des Fensters und passt alle Panes aller Tabs an die neue Zellgröße an.
+    /// Changes the window's font size and adapts all panes in all tabs to the new cell size.
     fn zoom(&mut self, step: Zoom) {
         let current = self.metrics.font_size;
         let target = match step {
@@ -820,7 +820,7 @@ impl App {
         let old = self.metrics;
         self.metrics = measure_cell(target);
         let metrics = self.metrics;
-        // Auch unsichtbare Tabs: deren Zeichenflächen melden keine neue Größe.
+        // Hidden tabs too: their drawing areas do not report a new size.
         for tab in &mut self.tabs {
             for (_, pane) in tab.panes.iter_mut() {
                 pane.apply_metrics(old, metrics);
@@ -828,7 +828,7 @@ impl App {
         }
     }
 
-    /// Öffnet die Suchleiste im fokussierten Pane (bzw. setzt den Fokus wieder ins Eingabefeld).
+    /// Opens the search bar in the focused pane (or puts the focus back into the input field).
     fn open_search(&mut self) -> Task<Message> {
         let pane = self.focused_mut();
         let search = pane.search.get_or_insert_with(|| {
@@ -837,7 +837,7 @@ impl App {
         iced::widget::operation::focus(search.id.clone())
     }
 
-    /// Tasten der Suchleiste; `None`, wenn die Taste nicht dazugehört.
+    /// Keys of the search bar; `None` if the key does not belong to it.
     fn search_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
         let id = self.focused().id;
         let msg = match key {
@@ -858,7 +858,7 @@ impl App {
         let Some((index, handle)) = self.locate(id) else {
             return Task::none();
         };
-        // Alt+C wird vom Eingabefeld zuerst als Zeichen „c“ eingetragen; das gilt nicht als Eingabe.
+        // The input field first enters Alt+C as the character "c"; that does not count as input.
         let alt_held = self.modifiers.alt();
         let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
             return Task::none();
@@ -890,7 +890,7 @@ impl App {
         let Some((index, handle)) = self.locate(id) else {
             return Task::none();
         };
-        // Ein Klick, Mittelklick oder Rechtsklick in ein Pane gibt ihm den Fokus.
+        // A click, middle click or right click in a pane gives it the focus.
         if index == self.active
             && matches!(
                 event,
@@ -927,7 +927,7 @@ impl App {
                 Selecting::Start { kind, point, side } => {
                     pane.session.start_selection(kind, point, side);
                     pane.cache.clear();
-                    // Die Eingaben gehören weiter der Suchleiste, nicht der Shell.
+                    // Input keeps going to the search bar, not to the shell.
                     if let Some(search) = &pane.search {
                         return iced::widget::operation::focus(search.id.clone());
                     }
@@ -937,9 +937,9 @@ impl App {
                     pane.cache.clear();
                 }
                 Selecting::End => match pane.session.selection_text() {
-                    // Markierter Text landet wie üblich in der Primary-Selection.
+                    // Selected text lands in the primary selection as usual.
                     Some(text) => return iced::clipboard::write_primary(text),
-                    // Einfacher Klick ohne Ziehen: Markierung aufheben.
+                    // Plain click without dragging: clear the selection.
                     None => {
                         pane.session.clear_selection();
                         pane.cache.clear();
@@ -949,7 +949,7 @@ impl App {
             ViewEvent::PastePrimary => return iced::clipboard::read_primary().map(Message::Paste),
             ViewEvent::OpenLink(url) => {
                 if let Err(err) = links::open(&url) {
-                    eprintln!("Adresse konnte nicht geöffnet werden: {err}");
+                    eprintln!("Could not open link: {err}");
                 }
             }
             ViewEvent::ContextMenu { position } => {
@@ -975,14 +975,14 @@ impl App {
             let id = pane.id;
             let canvas = Element::from(Canvas::new(terminal).width(Length::Fill).height(Length::Fill))
                 .map(move |event| Message::View(id, event));
-            // Ein Pixel Innenabstand, damit der Rahmen nicht vom Canvas überdeckt wird.
+            // One pixel of padding so the border is not covered by the canvas.
             let body = container(canvas)
                 .padding(1)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(move |_theme| container::Style {
                     border: Border {
-                        // Der Fokus-Rahmen erscheint erst, wenn es mehrere Panes gibt.
+                        // The focus border only appears once there are several panes.
                         color: if single { Color::TRANSPARENT } else { pane_border(focused) },
                         width: 1.0,
                         radius: 0.0.into(),
@@ -1017,8 +1017,8 @@ impl App {
             hovered_split: pane_grid::Line { color: to_iced(colors::ACCENT), width: PANE_SPACING },
             picked_split: pane_grid::Line { color: to_iced(colors::ACCENT_LIGHT), width: PANE_SPACING },
         });
-        // Der Schlüssel (Tab-ID) gibt jedem Tab eigenen Widget-Zustand; so meldet die
-        // Zeichenfläche nach einem Wechsel ihre Größe neu und die Shell wird angepasst.
+        // The key (tab ID) gives each tab its own widget state; this way the drawing
+        // area reports its size again after a switch and the shell is adapted.
         let grid = keyed::Column::with_children([(tab.id, Element::from(grid))]).width(Length::Fill).height(Length::Fill);
         let body: Element<'_, Message> = match self.update_banner() {
             Some(banner) => column![banner, grid].into(),
@@ -1040,37 +1040,37 @@ impl App {
         .map(Message::Title);
         let edges = titlebar::resize_edges(!self.maximized).map(Message::Title);
         let mut layers: Vec<Element<'_, Message>> = vec![column![bar, body].into(), edges];
-        // Das Kontextmenü liegt über der ganzen Fensteransicht (Mausposition = Fensterkoordinaten).
+        // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = self.menu {
             layers.push(menu::overlay(state).map(Message::Menu));
         }
         stack(layers).into()
     }
 
-    /// Dezenter Hinweis oben im Fenster, solange es etwas zum Update zu sagen gibt.
+    /// Subtle notice at the top of the window while there is something to say about updates.
     fn update_banner(&self) -> Option<Element<'_, Message>> {
         let action = |label: &'static str, message: Message| button(text(label).size(14)).on_press(message).padding([2, 10]);
         let (message, buttons): (String, Vec<Element<'_, Message>>) = match &self.update {
             UpdateState::Idle => return None,
             UpdateState::Available(a) if a.installable() => (
-                format!("Patina {} ist verfügbar.", a.version),
+                format!("Patina {} is available.", a.version),
                 vec![
-                    action("Jetzt aktualisieren", Message::UpdateAccept).into(),
-                    action("Später", Message::UpdateDismiss).into(),
+                    action("Update now", Message::UpdateAccept).into(),
+                    action("Later", Message::UpdateDismiss).into(),
                 ],
             ),
             UpdateState::Available(a) => (
-                format!("Patina {} ist verfügbar. {}", a.version, a.manual_hint()),
-                vec![action("Später", Message::UpdateDismiss).into()],
+                format!("Patina {} is available. {}", a.version, a.manual_hint()),
+                vec![action("Later", Message::UpdateDismiss).into()],
             ),
-            UpdateState::Installing(a) => (format!("Lade und prüfe Patina {} …", a.version), vec![]),
+            UpdateState::Installing(a) => (format!("Downloading and verifying Patina {}…", a.version), vec![]),
             UpdateState::Installed(version) => (
-                format!("Patina {version} ist installiert. Starte Patina neu, um sie zu nutzen."),
-                vec![action("Schließen", Message::UpdateDismiss).into()],
+                format!("Patina {version} is installed. Restart Patina to use it."),
+                vec![action("Close", Message::UpdateDismiss).into()],
             ),
             UpdateState::Failed(error) => (
-                format!("Aktualisierung fehlgeschlagen: {error}"),
-                vec![action("Schließen", Message::UpdateDismiss).into()],
+                format!("Update failed: {error}"),
+                vec![action("Close", Message::UpdateDismiss).into()],
             ),
         };
         let content = row![text(message).size(14).width(Length::Fill)]
@@ -1093,8 +1093,8 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
-            // Escape und Alt+C verarbeitet das Eingabefeld der Suchleiste zuerst; sie
-            // gelten trotzdem für die Suche. Alles andere kommt nur, wenn es unbehandelt blieb.
+            // The search bar's input field handles Escape and Alt+C first; they
+            // still apply to the search. Everything else only arrives if it was left unhandled.
             iced::event::listen_with(|event, status, _window| match event {
                 iced::Event::Keyboard(event) if status == iced::event::Status::Captured => {
                     Some(Message::SearchKey(event))
@@ -1105,7 +1105,7 @@ impl App {
             updater::subscription().map(Message::UpdateFound),
             iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
         ];
-        // Das Loslassen kann überall im Fenster geschehen, nicht nur über dem Tab.
+        // The release can happen anywhere in the window, not only over the tab.
         if self.dragging_tab.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _status, _window| {
                 matches!(event, iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)))
@@ -1115,7 +1115,7 @@ impl App {
         Subscription::batch(subscriptions)
     }
 
-    /// Fenstertitel: Titel des aktiven Tabs (Titel der Shell im fokussierten Pane).
+    /// Window title: title of the active tab (the shell's title in the focused pane).
     fn title(&self) -> String {
         Self::tab_title(self.tab()).unwrap_or(APP_TITLE).to_owned()
     }
@@ -1140,8 +1140,8 @@ impl Pane {
         Self { id, session, cache: Cache::new(), title: String::new(), area: Size::ZERO, search: None }
     }
 
-    /// Passt das Raster an eine geänderte Zellgröße (Zoom) an und meldet es der Shell.
-    /// Ohne bekannte Fläche (nie sichtbar gewesen) dient die bisherige Rastergröße als Fläche.
+    /// Adapts the grid to a changed cell size (zoom) and reports it to the shell.
+    /// Without a known area (never been visible) the previous grid size serves as the area.
     fn apply_metrics(&mut self, old: CellMetrics, new: CellMetrics) {
         let current = self.session.window_size();
         let area = if self.area.width >= 1.0 && self.area.height >= 1.0 {
@@ -1154,12 +1154,12 @@ impl Pane {
     }
 }
 
-/// Rahmenfarbe eines Panes: Grünspan bei Fokus, sonst dezent.
+/// Border colour of a pane: verdigris when focused, otherwise subdued.
 fn pane_border(focused: bool) -> Color {
     to_iced(if focused { colors::ACCENT } else { colors::BORDER_INACTIVE })
 }
 
-/// Tab-Titel, solange die Shell keinen gesetzt hat: Name der Shell aus `$SHELL`.
+/// Tab title until the shell has set one: the shell's name from `$SHELL`.
 fn fallback_title() -> String {
     std::env::var("SHELL")
         .ok()
@@ -1168,12 +1168,12 @@ fn fallback_title() -> String {
         .unwrap_or_else(|| APP_TITLE.to_owned())
 }
 
-/// Zellgröße in ganzen Pixeln für die PTY-Größenmeldung.
+/// Cell size in whole pixels for the PTY size report.
 fn cell_pixels(metrics: CellMetrics) -> (u16, u16) {
     (metrics.width as u16, metrics.height as u16)
 }
 
-/// Rasterzellen, die in eine Fläche passen.
+/// Grid cells that fit into an area.
 fn grid_size(area: Size, metrics: CellMetrics) -> GridSize {
     GridSize {
         columns: ((area.width / metrics.width) as usize).max(MIN_COLUMNS),
@@ -1236,7 +1236,7 @@ mod tests {
         app.focused().session.visible_text()
     }
 
-    /// Eine Zeile mit der Ausgabe `output` (Zeilen mit dem getippten Befehl zählen nicht).
+    /// A line with the output `output` (lines with the typed command do not count).
     fn has_output(app: &App, output: &str) -> bool {
         screen(app).lines().any(|l| l.ends_with(output) && !l.contains("echo"))
     }
@@ -1270,18 +1270,18 @@ mod tests {
         let mut app = app();
         assert!(app.update_banner().is_none());
 
-        // Angebot erscheint; „Später“ blendet es aus und merkt sich die Version.
+        // An offer appears; "Later" hides it and remembers the version.
         let deb = offer(updater::InstallKind::Deb, true);
         let _ = app.update(Message::UpdateFound(deb.clone()));
         assert_eq!(app.update, UpdateState::Available(deb.clone()));
         assert!(app.update_banner().is_some());
         let _ = app.update(Message::UpdateDismiss);
         assert_eq!(app.update, UpdateState::Idle);
-        // Die tägliche Prüfung zeigt dieselbe Version nicht erneut an.
+        // The daily check does not show the same version again.
         let _ = app.update(Message::UpdateFound(deb));
         assert_eq!(app.update, UpdateState::Idle);
 
-        // Ohne Selbst-Update (z. B. Arch) gibt es nur den Hinweis; „Aktualisieren“ tut nichts.
+        // Without self-update (e.g. Arch) there is only the notice; accepting does nothing.
         let arch = offer(updater::InstallKind::Arch, false);
         app.update_dismissed = None;
         let _ = app.update(Message::UpdateFound(arch.clone()));
@@ -1289,12 +1289,12 @@ mod tests {
         assert_eq!(app.update, UpdateState::Available(arch));
         let _ = app.update(Message::UpdateDismiss);
 
-        // Während der Installation ist „Schließen“ wirkungslos; das Ergebnis ersetzt den Zustand.
+        // While installing, "Close" has no effect; the result replaces the state.
         app.update = UpdateState::Installing(offer(updater::InstallKind::Deb, true));
         let _ = app.update(Message::UpdateDismiss);
         assert!(matches!(app.update, UpdateState::Installing(_)));
-        let _ = app.update(Message::UpdateFinished(Err("kaputt".into())));
-        assert_eq!(app.update, UpdateState::Failed("kaputt".into()));
+        let _ = app.update(Message::UpdateFinished(Err("broken".into())));
+        assert_eq!(app.update, UpdateState::Failed("broken".into()));
         let _ = app.update(Message::UpdateDismiss);
         assert_eq!(app.update, UpdateState::Idle);
         let _ = app.update(Message::UpdateFinished(Ok("9.9.9".into())));
@@ -1321,33 +1321,33 @@ mod tests {
         enter(&mut app);
         std::thread::sleep(Duration::from_millis(300));
         let _ = app.update(press(Key::Character("c".into()), Modifiers::CTRL, Some("\u{3}")));
-        type_text(&mut app, "echo danach-ok");
+        type_text(&mut app, "echo after-ok");
         enter(&mut app);
-        assert!(wait_for(&app, "danach-ok"), "{}", screen(&app));
+        assert!(wait_for(&app, "after-ok"), "{}", screen(&app));
     }
 
     #[test]
     fn paste_sends_all_lines() {
         let mut app = app();
-        let _ = app.update(Message::Paste(Some("echo p-eins\necho p-zwei\n".to_owned())));
-        assert!(wait_for(&app, "p-zwei"), "{}", screen(&app));
-        assert!(has_output(&app, "p-eins"), "{}", screen(&app));
+        let _ = app.update(Message::Paste(Some("echo p-one\necho p-two\n".to_owned())));
+        assert!(wait_for(&app, "p-two"), "{}", screen(&app));
+        assert!(has_output(&app, "p-one"), "{}", screen(&app));
     }
 
     #[test]
     fn double_click_selects_a_word_and_typing_clears_it() {
         let mut app = app();
-        type_text(&mut app, "echo wort-xyz");
+        type_text(&mut app, "echo word-xyz");
         enter(&mut app);
-        assert!(wait_for(&app, "wort-xyz"));
-        let row = screen(&app).lines().position(|l| l == "wort-xyz").unwrap();
+        assert!(wait_for(&app, "word-xyz"));
+        let row = screen(&app).lines().position(|l| l == "word-xyz").unwrap();
 
         let point = Point::new(Line(row as i32), Column(2));
         let _ = app.update(Message::View(
             1,
             ViewEvent::Select(Selecting::Start { kind: SelectionType::Semantic, point, side: Side::Left }),
         ));
-        assert_eq!(app.focused().session.selection_text().as_deref(), Some("wort-xyz"));
+        assert_eq!(app.focused().session.selection_text().as_deref(), Some("word-xyz"));
 
         type_text(&mut app, "x");
         assert_eq!(app.focused().session.selection_text(), None);
@@ -1357,21 +1357,21 @@ mod tests {
     fn split_focus_and_close() {
         let mut app = app();
         let first = app.tab().focus;
-        type_text(&mut app, "echo erstes");
+        type_text(&mut app, "echo first-out");
         enter(&mut app);
-        assert!(wait_for(&app, "erstes"));
+        assert!(wait_for(&app, "first-out"));
 
-        // Strg+Umschalt+O: darunter teilen, Fokus wandert ins neue Pane.
+        // Ctrl+Shift+O: split below, the focus moves to the new pane.
         chord(&mut app, "O");
         assert_eq!(app.tab().panes.len(), 2);
         let second = app.tab().focus;
         assert_ne!(first, second);
-        type_text(&mut app, "echo zweites");
+        type_text(&mut app, "echo second-out");
         enter(&mut app);
-        assert!(wait_for(&app, "zweites"));
-        assert!(!screen(&app).contains("erstes"), "neues Pane hat eigenen Bildschirm");
+        assert!(wait_for(&app, "second-out"));
+        assert!(!screen(&app).contains("first-out"), "the new pane has its own screen");
 
-        // Alt+Pfeil hoch/runter wechselt den Fokus; in Richtung Rand passiert nichts.
+        // Alt+Up/Down changes the focus; towards an edge nothing happens.
         alt_arrow(&mut app, Named::ArrowUp);
         assert_eq!(app.tab().focus, first);
         alt_arrow(&mut app, Named::ArrowUp);
@@ -1381,7 +1381,7 @@ mod tests {
         alt_arrow(&mut app, Named::ArrowDown);
         assert_eq!(app.tab().focus, second);
 
-        // Strg+Umschalt+E teilt daneben; links/rechts wechseln den Fokus.
+        // Ctrl+Shift+E splits beside; left/right change the focus.
         chord(&mut app, "E");
         assert_eq!(app.tab().panes.len(), 3);
         let third = app.tab().focus;
@@ -1390,7 +1390,7 @@ mod tests {
         alt_arrow(&mut app, Named::ArrowRight);
         assert_eq!(app.tab().focus, third);
 
-        // Strg+Umschalt+W schließt das fokussierte Pane, der Fokus geht an den Nachbarn.
+        // Ctrl+Shift+W closes the focused pane, the focus goes to the neighbour.
         chord(&mut app, "W");
         assert_eq!(app.tab().panes.len(), 2);
         assert_eq!(app.tab().focus, second);
@@ -1405,7 +1405,7 @@ mod tests {
         let _ = app.update(Message::Term(closed, TermEvent::Exit));
         assert_eq!(app.tab().panes.len(), 1);
         assert_ne!(app.focused().id, closed);
-        // Ein weiteres Ereignis des schon geschlossenen Panes wird ignoriert.
+        // Another event from the already closed pane is ignored.
         let _ = app.update(Message::Term(closed, TermEvent::Exit));
         assert_eq!(app.tab().panes.len(), 1);
     }
@@ -1455,7 +1455,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(app.focused().session.working_directory(), Some("/usr".into()));
-        // Pane-IDs sind über Tabs hinweg eindeutig.
+        // Pane IDs are unique across tabs.
         assert_ne!(app.tabs[0].panes.iter().next().unwrap().1.id, app.focused().id);
     }
 
@@ -1470,16 +1470,16 @@ mod tests {
         chord(&mut app, "T");
         assert_eq!(app.active, 2);
         named_key(&mut app, Named::PageDown, Modifiers::CTRL);
-        assert_eq!(app.active, 0, "nach dem letzten Tab folgt der erste");
+        assert_eq!(app.active, 0, "the first tab follows the last one");
         named_key(&mut app, Named::PageUp, Modifiers::CTRL);
-        assert_eq!(app.active, 2, "vor dem ersten Tab liegt der letzte");
+        assert_eq!(app.active, 2, "the last tab precedes the first one");
         named_key(&mut app, Named::PageUp, Modifiers::CTRL);
         assert_eq!(app.active, 1);
 
-        // Es wurde nichts an die Shell geschickt: eine Marke ist die erste Ausgabe.
-        type_text(&mut app, "echo marke-$((1+1))");
+        // Nothing was sent to the shell: a marker is the first output.
+        type_text(&mut app, "echo marker-$((1+1))");
         enter(&mut app);
-        assert!(wait_for(&app, "marke-2"), "{}", screen(&app));
+        assert!(wait_for(&app, "marker-2"), "{}", screen(&app));
         assert!(!screen(&app).contains("[5~") && !screen(&app).contains("[6~"), "{}", screen(&app));
     }
 
@@ -1495,10 +1495,10 @@ mod tests {
         let both = Modifiers::CTRL | Modifiers::SHIFT;
         named_key(&mut app, Named::PageUp, both);
         assert_eq!(tab_ids(&app), vec![ids[0], ids[2], ids[1]]);
-        assert_eq!(app.tab().id, moved, "der verschobene Tab bleibt aktiv");
+        assert_eq!(app.tab().id, moved, "the moved tab stays active");
         named_key(&mut app, Named::PageUp, both);
         named_key(&mut app, Named::PageUp, both);
-        assert_eq!(tab_ids(&app), vec![ids[2], ids[0], ids[1]], "am Rand kein Umbruch");
+        assert_eq!(tab_ids(&app), vec![ids[2], ids[0], ids[1]], "no wrap-around at the edge");
         assert_eq!(app.active, 0);
         named_key(&mut app, Named::PageDown, both);
         assert_eq!(tab_ids(&app), vec![ids[0], ids[2], ids[1]]);
@@ -1512,7 +1512,7 @@ mod tests {
         chord(&mut app, "T");
         let ids = tab_ids(&app);
 
-        // Tab 0 packen und über Tab 2 ziehen: er wandert an dessen Stelle.
+        // Grab tab 0 and drag it over tab 2: it moves to that position.
         let _ = app.update(Message::Title(titlebar::Event::SelectTab(ids[0])));
         assert_eq!(app.active, 0);
         let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(ids[1]))));
@@ -1521,7 +1521,7 @@ mod tests {
         assert_eq!(tab_ids(&app), vec![ids[1], ids[2], ids[0]]);
         assert_eq!(app.tab().id, ids[0]);
 
-        // Nach dem Loslassen bewirkt der Zeiger über anderen Tabs nichts mehr.
+        // After the release, the pointer over other tabs has no effect any more.
         let _ = app.update(Message::TabDragEnd);
         let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(ids[1]))));
         assert_eq!(tab_ids(&app), vec![ids[1], ids[2], ids[0]]);
@@ -1534,17 +1534,17 @@ mod tests {
         chord(&mut app, "T");
         let ids = tab_ids(&app);
 
-        // Mittelklick bzw. „×“ auf einen Tab vor dem aktiven: aktiver Tab bleibt derselbe.
+        // Middle click or "×" on a tab before the active one: the active tab stays the same.
         let _ = app.update(Message::Title(titlebar::Event::CloseTab(ids[0])));
         assert_eq!(tab_ids(&app), vec![ids[1], ids[2]]);
         assert_eq!(app.tab().id, ids[2]);
 
-        // Der aktive Tab ganz rechts schließt: der Nachbar links wird aktiv.
+        // The rightmost active tab closes: its left neighbour becomes active.
         let _ = app.update(Message::Title(titlebar::Event::CloseTab(ids[2])));
         assert_eq!(tab_ids(&app), vec![ids[1]]);
         assert_eq!(app.active, 0);
 
-        // Ein unbekannter Tab ist egal; der letzte Tab bleibt bis zum Beenden bestehen.
+        // An unknown tab does not matter; the last tab stays until quitting.
         let _ = app.update(Message::Title(titlebar::Event::CloseTab(999)));
         assert_eq!(app.tabs.len(), 1);
     }
@@ -1555,7 +1555,7 @@ mod tests {
         chord(&mut app, "T");
         chord(&mut app, "E");
         assert_eq!(app.tab().panes.len(), 2);
-        // Strg+Umschalt+W: erst das Pane, dann (letztes Pane) der Tab.
+        // Ctrl+Shift+W: first the pane, then (last pane) the tab.
         chord(&mut app, "W");
         assert_eq!(app.tabs.len(), 2);
         assert_eq!(app.tab().panes.len(), 1);
@@ -1573,13 +1573,13 @@ mod tests {
         chord(&mut app, "T");
         assert_eq!(app.active, 1);
 
-        // Ein Pane des ersten (unsichtbaren) Tabs endet: nur dieses Pane verschwindet.
+        // A pane of the first (hidden) tab exits: only that pane disappears.
         let _ = app.update(Message::Term(split_ids[0], TermEvent::Exit));
         assert_eq!(app.tabs[0].panes.len(), 1);
         assert_eq!(app.tabs.len(), 2);
         assert_eq!(app.tab().panes.len(), 1);
 
-        // Das letzte Pane des unsichtbaren Tabs endet: der Tab verschwindet, der aktive bleibt.
+        // The last pane of the hidden tab exits: the tab disappears, the active one stays.
         let active_pane = app.focused().id;
         let _ = app.update(Message::Term(split_ids[1], TermEvent::Exit));
         assert_eq!(app.tabs.len(), 1);
@@ -1597,24 +1597,24 @@ mod tests {
         assert_eq!(App::tab_title(&app.tabs[1]), None);
         assert_eq!(app.title(), APP_TITLE);
 
-        // Der Titel eines Panes im unsichtbaren Tab erreicht diesen Tab, nicht den Fenstertitel.
-        set_title(&mut app, first_pane, "erster");
-        assert_eq!(App::tab_title(&app.tabs[0]), Some("erster"));
+        // The title of a pane in a hidden tab reaches that tab, not the window title.
+        set_title(&mut app, first_pane, "first");
+        assert_eq!(App::tab_title(&app.tabs[0]), Some("first"));
         assert_eq!(app.title(), APP_TITLE);
-        set_title(&mut app, second_pane, "zweiter\x1b[31m");
-        assert_eq!(app.title(), "zweiter[31m");
+        set_title(&mut app, second_pane, "second\x1b[31m");
+        assert_eq!(app.title(), "second[31m");
 
-        // Nach einem Wechsel gilt der Titel des neuen Tabs für das Fenster.
+        // After a switch, the new tab's title applies to the window.
         named_key(&mut app, Named::PageUp, Modifiers::CTRL);
-        assert_eq!(app.title(), "erster");
+        assert_eq!(app.title(), "first");
 
-        // Im geteilten Tab zählt das fokussierte Pane.
+        // In a split tab, the focused pane counts.
         chord(&mut app, "E");
         let inner = app.focused().id;
         assert_ne!(inner, first_pane);
         assert_eq!(app.title(), APP_TITLE);
-        set_title(&mut app, inner, "innen");
-        assert_eq!(app.title(), "innen");
+        set_title(&mut app, inner, "inner");
+        assert_eq!(app.title(), "inner");
         let _ = app.update(Message::Term(inner, TermEvent::ResetTitle));
         assert_eq!(App::tab_title(app.tab()), None);
     }
@@ -1630,7 +1630,7 @@ mod tests {
             first_pane,
             ViewEvent::Select(Selecting::Start { kind: SelectionType::Simple, point, side: Side::Left }),
         ));
-        // Ein Klick aus einem unsichtbaren Tab wechselt weder Tab noch Fokus.
+        // A click from a hidden tab changes neither tab nor focus.
         assert_eq!(app.tab().id, before);
     }
 
@@ -1642,27 +1642,27 @@ mod tests {
         chord(&mut app, "E");
         assert_ne!(app.tab().focus, first);
 
-        // Rechtsklick fokussiert das Pane darunter und öffnet das Menü; ohne Auswahl ist Kopieren aus.
+        // A right click focuses the pane below it and opens the menu; without a selection, Copy is disabled.
         let position = iced::Point::new(10.0, 20.0);
         let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
         assert_eq!(app.tab().focus, first);
         assert_eq!(app.menu, Some(menu::State { position, can_copy: false }));
 
-        // „Alles markieren“ schließt das Menü und markiert; danach ist Kopieren verfügbar.
+        // "Select all" closes the menu and selects; afterwards Copy is available.
         let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::SelectAll)));
         assert!(app.menu.is_none());
         assert!(app.focused().session.selection_text().is_some());
         let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
         assert_eq!(app.menu.map(|m| m.can_copy), Some(true));
 
-        // Escape schließt nur das Menü; Klick daneben ebenso.
+        // Escape only closes the menu; so does a click outside it.
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
         assert!(app.menu.is_none());
         let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
         let _ = app.update(Message::Menu(menu::Message::Close));
         assert!(app.menu.is_none());
 
-        // Teilen und Schließen laufen über dieselben Aktionen wie die Tastenkürzel.
+        // Splitting and closing use the same actions as the keyboard shortcuts.
         let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::SplitBelow)));
         assert_eq!(app.tab().panes.len(), 3);
         let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::ClosePane)));
@@ -1672,12 +1672,12 @@ mod tests {
     #[test]
     fn select_all_shortcut_marks_everything() {
         let mut app = app();
-        type_text(&mut app, "echo alles-da");
+        type_text(&mut app, "echo all-here");
         enter(&mut app);
-        assert!(wait_for(&app, "alles-da"));
+        assert!(wait_for(&app, "all-here"));
         chord(&mut app, "A");
-        let text = app.focused().session.selection_text().expect("Auswahl");
-        assert!(text.contains("alles-da"), "{text:?}");
+        let text = app.focused().session.selection_text().expect("selection");
+        assert!(text.contains("all-here"), "{text:?}");
     }
 
     fn ctrl(app: &mut App, character: &str, shift: bool) {
@@ -1691,7 +1691,7 @@ mod tests {
         let start = app.metrics;
         assert_eq!(start.font_size, DEFAULT_FONT_SIZE);
 
-        // „+“ (eigene Taste), „=“ und Umschalt+„=“ vergrößern; „-“ verkleinert.
+        // "+" (own key), "=" and Shift+"=" increase; "-" decreases.
         ctrl(&mut app, "+", false);
         assert_eq!(app.metrics.font_size, 15.0);
         assert!(app.metrics.width > start.width && app.metrics.height > start.height);
@@ -1701,11 +1701,11 @@ mod tests {
         ctrl(&mut app, "-", false);
         assert_eq!(app.metrics.font_size, 16.0);
 
-        // Strg+0 stellt den Standard wieder her.
+        // Ctrl+0 restores the default.
         ctrl(&mut app, "0", false);
         assert_eq!(app.metrics.font_size, DEFAULT_FONT_SIZE);
 
-        // Grenzen 8 und 32.
+        // Limits 8 and 32.
         for _ in 0..40 {
             ctrl(&mut app, "-", false);
         }
@@ -1719,7 +1719,7 @@ mod tests {
     #[test]
     fn zoom_resizes_the_grid_and_the_shell() {
         let mut app = app();
-        // Fläche wie vom Fenster gemeldet; das Raster folgt der Zellgröße.
+        // Area as reported by the window; the grid follows the cell size.
         let id = app.focused().id;
         let _ = app.update(Message::View(id, ViewEvent::Resized(Size::new(800.0, 400.0))));
         let before = app.focused().session.window_size();
@@ -1730,7 +1730,7 @@ mod tests {
         assert!(after.num_cols < before.num_cols && after.num_lines < before.num_lines);
         assert_eq!(usize::from(after.num_cols), grid_size(Size::new(800.0, 400.0), app.metrics).columns);
 
-        // Die Shell erfährt die neue Größe.
+        // The shell learns the new size.
         type_text(&mut app, "stty size");
         enter(&mut app);
         let expected = format!("{} {}", after.num_lines, after.num_cols);
@@ -1747,7 +1747,7 @@ mod tests {
         let _ = app.update(Message::View(second, ViewEvent::Resized(Size::new(800.0, 400.0))));
         chord(&mut app, "E");
         assert_eq!(app.tabs.len(), 2);
-        // Zurück zum ersten Tab; der zweite ist nun unsichtbar und meldet nichts mehr.
+        // Back to the first tab; the second is now hidden and no longer reports anything.
         let _ = app.update(press(Key::Named(Named::PageUp), Modifiers::CTRL, None));
         assert_eq!(app.active, 0);
 
@@ -1771,27 +1771,27 @@ mod tests {
     #[test]
     fn search_bar_captures_keys_and_restores_the_view() {
         let mut app = app();
-        type_text(&mut app, "seq 1 80; echo ende");
+        type_text(&mut app, "seq 1 80; echo finished");
         enter(&mut app);
-        assert!(wait_for(&app, "ende"));
+        assert!(wait_for(&app, "finished"));
 
         chord(&mut app, "F");
         assert!(app.focused().search.is_some());
 
-        // Eingaben gehen nicht an die Shell, auch keine Pfeiltasten oder Enter.
+        // Input does not go to the shell, not even arrow keys or Enter.
         let _ = app.update(press(Key::Named(Named::ArrowUp), Modifiers::empty(), None));
         let _ = app.update(press(Key::Character("x".into()), Modifiers::empty(), Some("x")));
         let id = app.focused().id;
         let _ = app.update(Message::Search(id, SearchMsg::Input("7".into())));
         {
             let search = app.focused().search.as_ref().unwrap();
-            // 7, 17, 27 … 77 sowie 70–79 in den ausgegebenen Zahlen.
+            // 7, 17, 27 ... 77 as well as 70-79 among the printed numbers.
             assert!(search.matches.len() > 10, "{}", search.matches.len());
         }
         std::thread::sleep(Duration::from_millis(200));
         assert!(!screen(&app).contains("xx"), "{}", screen(&app));
 
-        // Enter / Umschalt+Enter wandern durch die Treffer.
+        // Enter / Shift+Enter step through the matches.
         let first = app.focused().search.as_ref().unwrap().current;
         let _ = app.update(press(Key::Named(Named::Enter), Modifiers::empty(), None));
         let second = app.focused().search.as_ref().unwrap().current;
@@ -1799,20 +1799,20 @@ mod tests {
         let _ = app.update(press(Key::Named(Named::Enter), Modifiers::SHIFT, None));
         assert_eq!(app.focused().search.as_ref().unwrap().current, first);
 
-        // Alt+C schaltet die Groß-/Kleinschreibung um.
+        // Alt+C toggles case sensitivity.
         assert!(!app.focused().search.as_ref().unwrap().case_sensitive);
         let _ = app.update(press(Key::Character("c".into()), Modifiers::ALT, None));
         assert!(app.focused().search.as_ref().unwrap().case_sensitive);
 
-        // Escape schließt die Leiste und stellt die Position wieder her.
+        // Escape closes the bar and restores the position.
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
         assert!(app.focused().search.is_none());
         assert_eq!(app.focused().session.term.lock().grid().display_offset(), 0);
 
-        // Danach erreichen Eingaben die Shell wieder.
-        type_text(&mut app, "echo zurueck");
+        // Afterwards input reaches the shell again.
+        type_text(&mut app, "echo back-again");
         enter(&mut app);
-        assert!(wait_for(&app, "zurueck"), "{}", screen(&app));
+        assert!(wait_for(&app, "back-again"), "{}", screen(&app));
     }
 
     #[test]
@@ -1822,7 +1822,7 @@ mod tests {
         let id = app.focused().id;
         assert!(app.focused().search.is_some());
 
-        // Escape schließt zuerst das Kontextmenü, erst das zweite die Suchleiste.
+        // Escape closes the context menu first; only the second one closes the search bar.
         let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 10.0) }));
         assert!(app.menu.is_some());
         let _ = app.update(Message::SearchKey(keyboard::Event::KeyPressed {
@@ -1837,7 +1837,7 @@ mod tests {
         assert!(app.menu.is_none());
         assert!(app.focused().search.is_some());
 
-        // Tab-Kürzel funktionieren trotz offener Suche; der neue Tab hat keine Suchleiste.
+        // Tab shortcuts work despite an open search; the new tab has no search bar.
         chord(&mut app, "T");
         assert_eq!(app.tabs.len(), 2);
         assert!(app.focused().search.is_none());

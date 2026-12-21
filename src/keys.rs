@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Übersetzt Tastendrücke und Einfügetext in Bytes für die Shell.
+//! Translates key presses and pasted text into bytes for the shell.
 
 use alacritty_terminal::term::TermMode;
 use iced::keyboard::key::Named;
@@ -7,8 +7,8 @@ use iced::keyboard::{Key, Modifiers};
 
 const ESC: u8 = 0x1b;
 
-/// Kodiert einen Tastendruck wie xterm. `text` ist der von der Tastatur erzeugte Text
-/// (berücksichtigt Umschalt, Compose und Tottasten).
+/// Encodes a key press like xterm. `text` is the text produced by the keyboard
+/// (taking Shift, Compose and dead keys into account).
 pub fn encode(key: &Key, modifiers: Modifiers, text: Option<&str>, mode: TermMode) -> Option<Vec<u8>> {
     let bytes = match key {
         Key::Named(named) => encode_named(named, modifiers, mode, text)?,
@@ -18,7 +18,7 @@ pub fn encode(key: &Key, modifiers: Modifiers, text: Option<&str>, mode: TermMod
     Some(bytes)
 }
 
-/// xterm-Modifikatorwert: 1 + Shift (1) + Alt (2) + Strg (4).
+/// xterm modifier value: 1 + Shift (1) + Alt (2) + Ctrl (4).
 fn modifier_param(modifiers: Modifiers) -> u8 {
     1 + u8::from(modifiers.shift())
         + 2 * u8::from(modifiers.alt())
@@ -32,7 +32,7 @@ fn with_alt(modifiers: Modifiers, mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// `ESC [ <final>` bzw. `ESC O <final>`; mit Modifikatoren `ESC [ 1 ; <m> <final>`.
+/// `ESC [ <final>` or `ESC O <final>`; with modifiers `ESC [ 1 ; <m> <final>`.
 fn cursor_sequence(final_byte: char, modifiers: Modifiers, application: bool) -> Vec<u8> {
     let m = modifier_param(modifiers);
     if m > 1 {
@@ -44,7 +44,7 @@ fn cursor_sequence(final_byte: char, modifiers: Modifiers, application: bool) ->
     }
 }
 
-/// `ESC [ <n> ~`; mit Modifikatoren `ESC [ <n> ; <m> ~`.
+/// `ESC [ <n> ~`; with modifiers `ESC [ <n> ; <m> ~`.
 fn tilde_sequence(number: u8, modifiers: Modifiers) -> Vec<u8> {
     let m = modifier_param(modifiers);
     if m > 1 {
@@ -98,15 +98,15 @@ fn encode_named(
         Named::F11 => tilde_sequence(23, modifiers),
         Named::F12 => tilde_sequence(24, modifiers),
 
-        // Alles andere (Shift, Strg, Feststelltaste …) erzeugt keine Zeichen;
-        // Zifferblock u. Ä. liefert Text.
+        // Everything else (Shift, Ctrl, Caps Lock, ...) produces no characters;
+        // the numeric keypad etc. yields text.
         _ => return text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
             .map(|t| with_alt(modifiers, t.as_bytes().to_vec())),
     };
     Some(bytes)
 }
 
-/// F1–F4: `ESC O P` bzw. mit Modifikatoren `ESC [ 1 ; <m> P`.
+/// F1-F4: `ESC O P`, or with modifiers `ESC [ 1 ; <m> P`.
 fn function_low(final_byte: char, modifiers: Modifiers) -> Vec<u8> {
     let m = modifier_param(modifiers);
     if m > 1 {
@@ -134,7 +134,7 @@ fn encode_character(character: &str, modifiers: Modifiers, text: Option<&str>) -
             return Some(with_alt(modifiers, vec![byte]));
         }
     }
-    // Erzeugter Text hat Vorrang (Großschreibung, Umlaute, Compose); sonst die Taste selbst.
+    // Produced text takes precedence (capitalisation, umlauts, compose); otherwise the key itself.
     let produced = text.filter(|t| !t.is_empty()).unwrap_or(character);
     if produced.chars().any(char::is_control) {
         return None;
@@ -142,9 +142,9 @@ fn encode_character(character: &str, modifiers: Modifiers, text: Option<&str>) -
     Some(with_alt(modifiers, produced.as_bytes().to_vec()))
 }
 
-/// Bereitet Einfügetext auf. Mit Bracketed-Paste-Modus wird der Text eingerahmt
-/// und von Escape-Zeichen befreit (verhindert das vorzeitige Beenden des Einfügens
-/// durch eingeschmuggelte Sequenzen); sonst werden Zeilenumbrüche zu Wagenrückläufen.
+/// Prepares pasted text. In bracketed-paste mode the text is wrapped in the paste
+/// markers and stripped of escape characters (prevents smuggled sequences from
+/// ending the paste early); otherwise line breaks become carriage returns.
 pub fn prepare_paste(text: &str, mode: TermMode) -> Vec<u8> {
     if mode.contains(TermMode::BRACKETED_PASTE) {
         let clean: String = text.chars().filter(|&c| c != '\x1b' && c != '\x03').collect();

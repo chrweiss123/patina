@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Eine Terminal-Sitzung: PTY mit Shell plus VT-Zustand (alacritty_terminal).
+//! A terminal session: a PTY with a shell plus the VT state (alacritty_terminal).
 
 use std::collections::HashMap;
 use std::io;
@@ -17,44 +17,44 @@ use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
 use alacritty_terminal::tty::{self, Options, Shell};
 use iced::futures::channel::mpsc::UnboundedSender;
 
-/// Kennung eines Panes; ordnet Ereignisse der richtigen Sitzung zu.
+/// Identifier of a pane; routes events to the right session.
 pub type PaneId = u64;
 
-/// Maximale Länge eines Fenstertitels in Zeichen.
+/// Maximum length of a window title in characters.
 const MAX_TITLE_CHARS: usize = 128;
 
-/// Zeilen im Scrollback.
+/// Lines of scrollback.
 const SCROLLBACK_LINES: usize = 10_000;
 
-/// Reicht Ereignisse des Terminal-Kerns an die GUI weiter.
+/// Forwards events from the terminal core to the GUI.
 #[derive(Clone)]
 pub struct Listener {
     id: PaneId,
     tx: UnboundedSender<(PaneId, Event)>,
-    /// Ein Wakeup ist unterwegs und noch nicht von der GUI verarbeitet.
+    /// A wakeup is in flight and has not been handled by the GUI yet.
     wakeup_pending: Arc<AtomicBool>,
 }
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
-            // Sicherheit: Programme dürfen das Clipboard weder lesen noch schreiben.
+            // Security: programs may neither read nor write the clipboard.
             Event::ClipboardStore(..) | Event::ClipboardLoad(..) => {}
-            // Wakeups zusammenfassen: bei viel Ausgabe genügt ein Neuzeichnen pro Durchlauf.
+            // Coalesce wakeups: with heavy output one redraw per pass is enough.
             Event::Wakeup => {
                 if !self.wakeup_pending.swap(true, Ordering::AcqRel) {
                     let _ = self.tx.unbounded_send((self.id, Event::Wakeup));
                 }
             }
             other => {
-                // Schlägt nur fehl, wenn die GUI schon beendet ist.
+                // Only fails if the GUI has already shut down.
                 let _ = self.tx.unbounded_send((self.id, other));
             }
         }
     }
 }
 
-/// Größe des Rasters in Zellen.
+/// Size of the grid in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridSize {
     pub columns: usize,
@@ -73,7 +73,7 @@ impl Dimensions for GridSize {
     }
 }
 
-/// Eine laufende Shell samt Terminal-Zustand.
+/// A running shell together with its terminal state.
 pub struct Session {
     pub term: Arc<FairMutex<Term<Listener>>>,
     notifier: Notifier,
@@ -83,8 +83,8 @@ pub struct Session {
 }
 
 impl Session {
-    /// Startet eine Shell im PTY, optional in einem Arbeitsverzeichnis. Ohne `shell`
-    /// wird `$SHELL` verwendet (Rückfall: Shell aus der Benutzerdatenbank).
+    /// Starts a shell in a PTY, optionally in a working directory. Without `shell`,
+    /// `$SHELL` is used (fallback: the shell from the user database).
     pub fn new(
         id: PaneId,
         shell: Option<Shell>,
@@ -95,7 +95,7 @@ impl Session {
     ) -> io::Result<Self> {
         let config = Config {
             scrolling_history: SCROLLBACK_LINES,
-            // Sicherheit: OSC 52 (Clipboard-Zugriff durch Programme) aus.
+            // Security: OSC 52 (clipboard access by programs) is disabled.
             osc52: Osc52::Disabled,
             ..Config::default()
         };
@@ -114,67 +114,67 @@ impl Session {
 
         let event_loop = EventLoop::new(term.clone(), listener, pty, false, false)?;
         let notifier = Notifier(event_loop.channel());
-        // Der Thread endet mit Msg::Shutdown (siehe Drop) bzw. beim Ende der Shell.
+        // The thread ends with Msg::Shutdown (see Drop) or when the shell exits.
         event_loop.spawn();
 
         Ok(Self { term, notifier, child_pid, wakeup_pending, window_size })
     }
 
-    /// Schickt Bytes (Tastatureingabe, Einfügen) an die Shell.
+    /// Sends bytes (keyboard input, paste) to the shell.
     pub fn write(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         self.notifier.notify(bytes);
     }
 
-    /// Meldet eine neue Größe an Terminal-Zustand und PTY.
+    /// Reports a new size to the terminal state and the PTY.
     pub fn resize(&mut self, size: GridSize, cell: (u16, u16)) {
         self.window_size = window_size(size, cell);
         self.term.lock().resize(size);
         self.notifier.on_resize(self.window_size);
     }
 
-    /// Aktuelles Arbeitsverzeichnis der Shell (für neue Panes), falls ermittelbar.
+    /// Current working directory of the shell (for new panes), if it can be determined.
     pub fn working_directory(&self) -> Option<PathBuf> {
         std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()
     }
 
-    /// Aktuelle Größe in Zellen und Pixeln.
+    /// Current size in cells and pixels.
     pub fn window_size(&self) -> WindowSize {
         self.window_size
     }
 
-    /// Die GUI hat das letzte Wakeup verarbeitet; das nächste darf wieder gemeldet werden.
+    /// The GUI has handled the last wakeup; the next one may be reported again.
     pub fn wakeup_handled(&self) {
         self.wakeup_pending.store(false, Ordering::Release);
     }
 
-    /// Scrollt die Ansicht (positiv = in den Verlauf, negativ = Richtung Ende).
+    /// Scrolls the view (positive = into the history, negative = towards the end).
     pub fn scroll(&self, lines: i32) {
         self.term.lock().scroll_display(Scroll::Delta(lines));
     }
 
-    /// Springt ans Ende (aktuelle Ausgabe).
+    /// Jumps to the bottom (current output).
     pub fn scroll_to_bottom(&self) {
         self.term.lock().scroll_display(Scroll::Bottom);
     }
 
-    /// Aktuelle Terminal-Modi (Maus, Cursor-Tasten, Einfügemodus …).
+    /// Current terminal modes (mouse, cursor keys, paste mode, ...).
     pub fn mode(&self) -> TermMode {
         *self.term.lock().mode()
     }
 
-    /// Beginnt eine Auswahl.
+    /// Starts a selection.
     pub fn start_selection(&self, kind: SelectionType, point: Point, side: Side) {
         self.term.lock().selection = Some(Selection::new(kind, point, side));
     }
 
-    /// Zieht das Ende der laufenden Auswahl.
+    /// Moves the end of the current selection.
     pub fn update_selection(&self, point: Point, side: Side) {
         if let Some(selection) = &mut self.term.lock().selection {
             selection.update(point, side);
         }
     }
 
-    /// Markiert den gesamten Inhalt: vom Anfang des Scrollbacks bis zum Ende des Bildschirms.
+    /// Selects everything: from the start of the scrollback to the end of the screen.
     pub fn select_all(&self) {
         let mut term = self.term.lock();
         let start = Point::new(term.topmost_line(), Column(0));
@@ -188,12 +188,12 @@ impl Session {
         self.term.lock().selection = None;
     }
 
-    /// Ausgewählter Text, `None` bei leerer Auswahl.
+    /// Selected text, `None` if the selection is empty.
     pub fn selection_text(&self) -> Option<String> {
         self.term.lock().selection_to_string().filter(|text| !text.is_empty())
     }
 
-    /// Sichtbarer Inhalt als Text (eine Zeile pro Rasterzeile, ohne Leerraum am Ende).
+    /// Visible content as text (one line per grid row, without trailing whitespace).
     #[cfg(test)]
     pub fn visible_text(&self) -> String {
         use alacritty_terminal::index::{Column, Line};
@@ -225,13 +225,13 @@ impl Drop for Session {
     }
 }
 
-/// Umgebungsvariablen der Startbenachrichtigung (X11 bzw. Wayland, xdg-activation).
+/// Environment variables of the startup notification (X11 or Wayland, xdg-activation).
 const STARTUP_ENV: [&str; 2] = ["DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN"];
 
-/// Entfernt die Variablen der Startbenachrichtigung aus der eigenen Umgebung. Sie
-/// gelten nur für das Fenster von Patina; Shells und Hilfsprogramme (`xdg-open`,
-/// `pkexec`) dürfen sie nicht erben, sonst würden sie das Token missbrauchen.
-/// Muss vor dem Start weiterer Threads aufgerufen werden.
+/// Removes the startup-notification variables from our own environment. They
+/// only apply to Patina's window; shells and helper programs (`xdg-open`,
+/// `pkexec`) must not inherit them, or they could misuse the token.
+/// Must be called before any other threads are started.
 pub fn clear_startup_env() {
     for name in STARTUP_ENV {
         std::env::remove_var(name);
@@ -247,8 +247,8 @@ fn window_size(size: GridSize, cell: (u16, u16)) -> WindowSize {
     }
 }
 
-/// Macht einen von einem Programm gesetzten Titel unschädlich:
-/// Steuerzeichen werden entfernt, die Länge wird begrenzt.
+/// Makes a title set by a program harmless:
+/// control characters are removed and the length is limited.
 pub fn sanitize_title(raw: &str) -> String {
     raw.chars()
         .filter(|c| !c.is_control())
@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(sanitize_title(&long).chars().count(), MAX_TITLE_CHARS);
     }
 
-    /// Wartet, bis der sichtbare Text `needle` enthält (höchstens 5 Sekunden).
+    /// Waits until the visible text contains `needle` (at most 5 seconds).
     fn wait_for(session: &Session, needle: &str) -> bool {
         let end = Instant::now() + Duration::from_secs(5);
         while Instant::now() < end {
@@ -291,9 +291,9 @@ mod tests {
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
         let mut session = Session::new(1, Some(shell), None, size, (8, 16), tx).unwrap();
 
-        // Ergebnis einer Rechnung kommt nur von der laufenden Shell, nicht vom Echo.
-        session.write(b"echo hallo-$((6*7))\n".as_slice());
-        assert!(wait_for(&session, "hallo-42"), "{}", session.visible_text());
+        // The result of a calculation can only come from the running shell, not from the echo.
+        session.write(b"echo hello-$((6*7))\n".as_slice());
+        assert!(wait_for(&session, "hello-42"), "{}", session.visible_text());
 
         session.resize(GridSize { columns: 40, lines: 10 }, (8, 16));
         session.write(b"stty size\n".as_slice());
@@ -303,16 +303,16 @@ mod tests {
     #[test]
     fn startup_env_is_not_passed_to_the_shell() {
         for name in STARTUP_ENV {
-            std::env::set_var(name, "geheim");
+            std::env::set_var(name, "secret");
         }
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 80, lines: 24 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
         let session = Session::new(5, Some(shell), None, size, (8, 16), tx).unwrap();
-        session.write(b"echo a=${XDG_ACTIVATION_TOKEN:-leer} b=${DESKTOP_STARTUP_ID:-leer}\n".as_slice());
-        assert!(wait_for(&session, "a=leer b=leer"), "{}", session.visible_text());
+        session.write(b"echo a=${XDG_ACTIVATION_TOKEN:-empty} b=${DESKTOP_STARTUP_ID:-empty}\n".as_slice());
+        assert!(wait_for(&session, "a=empty b=empty"), "{}", session.visible_text());
 
-        // Auch die eigene Umgebung wird bereinigt.
+        // Our own environment is cleaned as well.
         clear_startup_env();
         assert!(STARTUP_ENV.iter().all(|name| std::env::var_os(name).is_none()));
     }
@@ -323,7 +323,7 @@ mod tests {
         let size = GridSize { columns: 80, lines: 24 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
         let session = Session::new(4, Some(shell), Some(PathBuf::from("/usr")), size, (8, 16), tx).unwrap();
-        // Die Shell braucht einen Moment, bis sie ihr Verzeichnis gesetzt hat.
+        // The shell needs a moment before it has changed to its directory.
         let end = Instant::now() + Duration::from_secs(5);
         while session.working_directory() != Some(PathBuf::from("/usr")) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(50));
@@ -338,9 +338,9 @@ mod tests {
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
         let session = Session::new(2, Some(shell), None, size, (8, 16), tx).unwrap();
 
-        // OSC 52 setzt "aGFsbG8=" (hallo) ins Clipboard; danach eine Marke.
-        session.write(b"printf '\\033]52;c;aGFsbG8=\\007marke-ok\\n'\n".as_slice());
-        assert!(wait_for(&session, "marke-ok"));
+        // OSC 52 puts "aGVsbG8=" (hello) on the clipboard; then a marker follows.
+        session.write(b"printf '\\033]52;c;aGVsbG8=\\007marker-ok\\n'\n".as_slice());
+        assert!(wait_for(&session, "marker-ok"));
         while let Ok((_, event)) = rx.try_recv() {
             assert!(!matches!(event, Event::ClipboardStore(..) | Event::ClipboardLoad(..)));
         }
@@ -353,18 +353,18 @@ mod tests {
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
         let session = Session::new(3, Some(shell), None, size, (8, 16), tx).unwrap();
 
-        session.write(b"seq 1 100; echo fertig\n".as_slice());
-        assert!(wait_for(&session, "fertig\n$"));
+        session.write(b"seq 1 100; echo done\n".as_slice());
+        assert!(wait_for(&session, "done\n$"));
         assert!(!session.visible_text().contains("\n50\n"));
 
-        // 50 Zeilen zurück: Zeile 50 (Verlauf) muss sichtbar werden, das Ende nicht mehr.
+        // Scroll back 50 lines: line 50 (history) must become visible, the end must not.
         session.scroll(50);
         let text = session.visible_text();
-        assert!(!text.contains("fertig"), "{text}");
+        assert!(!text.contains("done"), "{text}");
         assert!(text.lines().any(|l| l.trim().parse::<u32>().is_ok_and(|n| (40..60).contains(&n))), "{text}");
 
         session.scroll(-1000);
-        assert!(session.visible_text().contains("fertig"));
+        assert!(session.visible_text().contains("done"));
     }
 
     #[test]
@@ -375,15 +375,15 @@ mod tests {
         let session = Session::new(5, Some(shell), None, size, (8, 16), tx).unwrap();
 
         assert_eq!(session.selection_text(), None);
-        session.write(b"seq 1 30; echo fertig\n".as_slice());
-        assert!(wait_for(&session, "fertig\n$"));
+        session.write(b"seq 1 30; echo done\n".as_slice());
+        assert!(wait_for(&session, "done\n$"));
 
         session.select_all();
-        let text = session.selection_text().expect("Auswahl vorhanden");
-        // Zeilen aus dem Scrollback (nicht mehr sichtbar) und vom Bildschirm sind dabei.
+        let text = session.selection_text().expect("selection present");
+        // Lines from the scrollback (no longer visible) and from the screen are included.
         assert!(!session.visible_text().contains("\n2\n"));
-        for needle in ["\n2\n", "\n15\n", "\n30\n", "fertig"] {
-            assert!(text.contains(needle), "{needle:?} fehlt in {text:?}");
+        for needle in ["\n2\n", "\n15\n", "\n30\n", "done"] {
+            assert!(text.contains(needle), "{needle:?} missing in {text:?}");
         }
         session.clear_selection();
         assert_eq!(session.selection_text(), None);
