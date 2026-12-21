@@ -1,4 +1,10 @@
-# Patina
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/patina-logo-horizontal-on-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo/patina-logo-horizontal-on-light.svg">
+    <img alt="Patina" src="assets/logo/patina-logo-horizontal-on-light.svg" height="96">
+  </picture>
+</h1>
 
 Patina ist ein schlankes Terminal für Linux mit Split-Panes im Terminator-Stil.
 Wayland nativ, X11 als Rückfall. Gebaut mit Rust, [iced](https://iced.rs)
