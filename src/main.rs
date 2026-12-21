@@ -870,15 +870,33 @@ impl App {
                 }
             }
             Message::View(id, event) => return self.update_view(id, event),
-            Message::Key(keyboard::Event::KeyPressed { key, modifiers, text, .. }) => {
+            Message::Key(keyboard::Event::KeyPressed {
+                key,
+                modified_key,
+                physical_key,
+                location,
+                modifiers,
+                text,
+                ..
+            }) => {
                 self.modifiers = modifiers;
                 self.restart_blink();
+                let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
                 return self.key_pressed(&key, modifiers, text.as_deref());
             }
             Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
             | Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => self.modifiers = modifiers,
-            Message::SearchKey(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+            Message::SearchKey(keyboard::Event::KeyPressed {
+                key,
+                modified_key,
+                physical_key,
+                location,
+                modifiers,
+                text,
+                ..
+            }) => {
                 self.modifiers = modifiers;
+                let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
                 // Input of the settings dialog's own fields (including the Escape that
                 // only leaves a field); nothing for the terminal behind it.
                 if self.settings_dialog.is_some() {
@@ -888,11 +906,26 @@ impl App {
                 if self.menu.take().is_some() {
                     return Task::none();
                 }
-                if self.focused().rename.is_some() {
-                    return self.rename_key(&key).unwrap_or_else(Task::none);
+                let renaming = self.focused().rename.is_some();
+                let searching = self.focused().search.is_some();
+                let field_key = if renaming {
+                    self.rename_key(&key)
+                } else if searching {
+                    self.search_key(&key, modifiers)
+                } else {
+                    None
+                };
+                if let Some(task) = field_key {
+                    return task;
                 }
-                if self.focused().search.is_some() {
-                    return self.search_key(&key, modifiers).unwrap_or_else(Task::none);
+                // The input field takes Ctrl+Shift+C / Ctrl+Shift+A as its own copy and
+                // select all; the terminal's copy and select all still apply.
+                if renaming || searching {
+                    if let Some(action @ (Action::Copy | Action::SelectAll)) =
+                        self.keymap.action_for(&key, modifiers, text.as_deref())
+                    {
+                        return self.run_action(action);
+                    }
                 }
             }
             Message::SearchKey(_) => {}
@@ -901,6 +934,11 @@ impl App {
             Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Rename(id, msg) => return self.update_rename(id, msg),
             Message::Paste(Some(text)) => {
+                // While the search bar or the rename field is open, nothing reaches the
+                // shell, also not from the context menu or a middle click.
+                if self.focused().search.is_some() || self.focused().rename.is_some() {
+                    return Task::none();
+                }
                 let pane = self.focused();
                 let bytes = keys::prepare_paste(&text, pane.session.mode());
                 pane.session.scroll_to_bottom();
@@ -1011,7 +1049,7 @@ impl App {
 
     /// Keys while the settings dialog is open: nothing reaches the shell. Escape and the
     /// settings shortcut close the dialog; zoom keeps working (the page shows the new size).
-    fn dialog_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+    fn dialog_key(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Task<Message> {
         // The shortcut editor records the next key press instead of acting on it.
         if let Some(dialog) = self.settings_dialog.as_mut().filter(|dialog| settings_keys::capturing(&dialog.keys)) {
             if let Some(keys) = settings_keys::handle_key(&mut dialog.keys, &self.keymap, key, modifiers) {
@@ -1024,7 +1062,7 @@ impl App {
             self.settings_dialog = None;
             return Task::none();
         }
-        match self.keymap.action_for(key, modifiers) {
+        match self.keymap.action_for(key, modifiers, text) {
             Some(Action::OpenSettings) => self.settings_dialog = None,
             Some(action @ (Action::ZoomIn | Action::ZoomOut | Action::ZoomReset)) => return self.run_action(action),
             _ => {}
@@ -1034,7 +1072,7 @@ impl App {
 
     fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Task<Message> {
         if self.settings_dialog.is_some() {
-            return self.dialog_key(key, modifiers);
+            return self.dialog_key(key, modifiers, text);
         }
         // Any key closes the open context menu (Escape only the menu); pure modifier keys do not.
         let is_modifier = matches!(
@@ -1056,20 +1094,18 @@ impl App {
                 return task;
             }
         }
-        if let Some(action) = self.keymap.action_for(key, modifiers) {
-            // While the search bar or the rename field is open, nothing reaches the shell.
-            if action == Action::Paste && (searching || renaming) {
-                return Task::none();
-            }
+        // A paste while an input field is open is dropped in `Message::Paste`.
+        if let Some(action) = self.keymap.action_for(key, modifiers, text) {
             return self.run_action(action);
         }
-        // While an input field is open, nothing reaches the shell. If the rename field
-        // lost the focus (e.g. a click on the title bar), the key puts it back.
+        // While an input field is open, nothing reaches the shell. If the field lost
+        // the focus (a click on the title bar or a search button, another pane), the
+        // key puts it back.
         if let Some(rename) = self.focused().rename.as_ref() {
             return iced::widget::operation::focus(rename.id.clone());
         }
-        if searching {
-            return Task::none();
+        if let Some(search) = self.focused().search.as_ref() {
+            return iced::widget::operation::focus(search.id.clone());
         }
         let pane = self.focused();
         if let Some(bytes) = keys::encode(key, modifiers, text, pane.session.mode()) {
@@ -1755,7 +1791,7 @@ mod tests {
 
     use alacritty_terminal::index::{Column, Line, Point, Side};
     use alacritty_terminal::selection::SelectionType;
-    use iced::keyboard::key::{NativeCode, Physical};
+    use iced::keyboard::key::{Code, NativeCode, Physical};
     use iced::keyboard::Location;
 
     use super::*;
@@ -2055,9 +2091,9 @@ mod tests {
     #[test]
     fn ctrl_page_keys_switch_tabs_cyclically_and_stay_away_from_the_shell() {
         let keymap = Keymap::default();
-        assert_eq!(keymap.action_for(&Key::Named(Named::PageUp), Modifiers::CTRL), Some(Action::PrevTab));
-        assert_eq!(keymap.action_for(&Key::Named(Named::PageDown), Modifiers::CTRL), Some(Action::NextTab));
-        assert!(keymap.action_for(&Key::Named(Named::PageUp), Modifiers::empty()).is_none());
+        assert_eq!(keymap.action_for(&Key::Named(Named::PageUp), Modifiers::CTRL, None), Some(Action::PrevTab));
+        assert_eq!(keymap.action_for(&Key::Named(Named::PageDown), Modifiers::CTRL, None), Some(Action::NextTab));
+        assert!(keymap.action_for(&Key::Named(Named::PageUp), Modifiers::empty(), None).is_none());
 
         let mut app = app();
         chord(&mut app, "T");
@@ -2726,6 +2762,87 @@ mod tests {
         }
         let visible = app.focused().session.window_size();
         assert_eq!(usize::from(visible.num_cols), expected.columns);
+    }
+
+    fn key_event(key: Key, modified_key: Key, code: Code, location: Location, modifiers: Modifiers, text: Option<&str>) -> keyboard::Event {
+        keyboard::Event::KeyPressed {
+            key,
+            modified_key,
+            physical_key: Physical::Code(code),
+            location,
+            modifiers,
+            text: text.map(Into::into),
+            repeat: false,
+        }
+    }
+
+    #[test]
+    fn numpad_and_non_latin_ctrl_keys_reach_the_shell() {
+        let mut app = app();
+        type_text(&mut app, "echo kp");
+        // NumLock on: KP1 / KP5 have End / no key as base key.
+        for (base, digit, code) in [(Key::Named(Named::End), "1", Code::Numpad1), (Key::Unidentified, "5", Code::Numpad5)] {
+            let event = key_event(base, Key::Character(digit.into()), code, Location::Numpad, Modifiers::empty(), Some(digit));
+            let _ = app.update(Message::Key(event));
+        }
+        enter(&mut app);
+        assert!(wait_for(&app, "kp15"), "{}", screen(&app));
+
+        // Ctrl+С on a Cyrillic layout interrupts like Ctrl+C.
+        type_text(&mut app, "sleep 30");
+        enter(&mut app);
+        std::thread::sleep(Duration::from_millis(300));
+        let es = || Key::Character("с".into());
+        let _ = app.update(Message::Key(key_event(es(), es(), Code::KeyC, Location::Standard, Modifiers::CTRL, Some("с"))));
+        type_text(&mut app, "echo after-es");
+        enter(&mut app);
+        assert!(wait_for(&app, "after-es"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn input_fields_keep_pastes_and_keys_away_from_the_shell() {
+        let mut app = app();
+        chord(&mut app, "F");
+        // Context menu paste and middle click bypass the shortcut handling.
+        let _ = app.update(Message::Paste(Some("echo pasted-search\n".to_owned())));
+        // A key after the field lost the focus (a click on its buttons) puts the focus back.
+        let task = app.update(press(Key::Character("x".into()), Modifiers::empty(), Some("x")));
+        assert!(task.units() > 0, "the key refocuses the search field");
+        assert!(app.focused().search.is_some());
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.focused().search.is_none());
+
+        chord(&mut app, "R");
+        let _ = app.update(Message::Paste(Some("echo pasted-rename\n".to_owned())));
+        rename_msg(&mut app, RenameMsg::Cancel);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!screen(&app).contains("pasted-"), "{}", screen(&app));
+
+        // With the fields closed a paste reaches the shell again.
+        let _ = app.update(Message::Paste(Some("echo pasted-after\n".to_owned())));
+        assert!(wait_for(&app, "pasted-after"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn select_all_works_while_the_search_field_has_the_focus() {
+        let mut app = app();
+        type_text(&mut app, "echo marker-sel");
+        enter(&mut app);
+        assert!(wait_for(&app, "marker-sel"));
+        chord(&mut app, "F");
+        // The focused input field captures Ctrl+Shift+A; it arrives as SearchKey.
+        let event = key_event(
+            Key::Character("a".into()),
+            Key::Character("A".into()),
+            Code::KeyA,
+            Location::Standard,
+            Modifiers::CTRL | Modifiers::SHIFT,
+            Some("\u{1}"),
+        );
+        let _ = app.update(Message::SearchKey(event));
+        let selected = app.focused().session.selection_text().unwrap_or_default();
+        assert!(selected.contains("marker-sel"), "{selected:?}");
+        assert!(app.focused().search.is_some());
     }
 
     #[test]

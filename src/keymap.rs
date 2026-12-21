@@ -10,18 +10,21 @@
 //! `ctrl+shift+t`, `ctrl+pageup`, `alt+left`, `ctrl+comma`, `ctrl+plus`,
 //! case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: a letter or digit,
 //! a symbol name (`comma`, `period`, `plus`, `minus`, `slash`, `backslash`,
-//! `semicolon`, `quote`, `bracketleft`, `bracketright`, `backtick`) or a named
-//! key (`left`, `right`, `up`, `down`, `pageup`, `pagedown`, `home`, `end`,
-//! `insert`, `delete`, `backspace`, `space`, `tab`, `enter`, `escape`, `f1`..`f12`).
+//! `semicolon`, `quote`, `bracketleft`, `bracketright`, `backtick`), any other
+//! single character (`#`, `<`, `ü`, ...) or a named key (`left`, `right`, `up`,
+//! `down`, `pageup`, `pagedown`, `home`, `end`, `insert`, `delete`, `backspace`,
+//! `space`, `tab`, `enter`, `escape`, `f1`..`f12`).
 //!
 //! # Matching rules
 //! * Ctrl and Alt must match exactly; Super is ignored.
 //! * Letters and named keys: Shift must match exactly.
 //! * Symbols and digits: Shift is ignored (the shifted character depends on the
-//!   layout), so a chord never has Shift with a symbol or digit.
+//!   layout), so a chord never has Shift with a symbol or digit. One exception:
+//!   if Ctrl+Shift+symbol produces a control code (Ctrl+Shift+- is Ctrl+_, the
+//!   readline undo), it is no shortcut and goes to the terminal.
 //! * `=` is the same key as `+`, `_` the same as `-` (layout quirks: "+" is its
 //!   own key on a German keyboard, Shift+"=" on others; the numeric keypad
-//!   sends the plain characters).
+//!   sends the plain characters, see [`crate::keys::effective_key`]).
 //!
 //! # Reserved chords
 //! A chord cannot be assigned if it
@@ -29,8 +32,8 @@
 //! * is Alt+C (toggles case sensitivity in the search bar),
 //! * has neither Ctrl nor Alt (normal typing must never be hijacked; only the
 //!   function keys F1..F12 are exempt, so a lone Tab or Shift+letter is refused),
-//! * is Ctrl plus a letter or one of `[ ] \` without Shift or Alt (those are
-//!   terminal control codes such as Ctrl+C).
+//! * is Ctrl without Shift or Alt plus a letter, Space, a digit 2..8 or one of
+//!   `@ [ \ ] ^ / ?` (those are terminal control codes such as Ctrl+C).
 
 // The editing API (set/reset/conflict/overrides/...) is used by the settings page, which lands separately.
 
@@ -310,6 +313,12 @@ const SYMBOLS: [(char, &str, &str); 11] = [
     ('`', "backtick", "Backtick"),
 ];
 
+/// Characters that can be the key of a chord: everything visible. (`+` is
+/// written as `plus`, so it never clashes with the separator.)
+fn is_char_key(c: char) -> bool {
+    !c.is_whitespace() && !c.is_control()
+}
+
 /// Keys whose Shift state is ignored: everything that is not a letter.
 fn is_letter(c: char) -> bool {
     c.is_alphabetic()
@@ -352,7 +361,7 @@ pub enum Reserved {
     FixedKey,
     /// No Ctrl or Alt: normal typing would be hijacked.
     NeedsModifier,
-    /// Ctrl plus letter without Shift/Alt: terminal control code.
+    /// Ctrl plus a letter, Space, 2..8 or `@ [ \ ] ^ / ?` without Shift/Alt: terminal control code.
     ControlCode,
 }
 
@@ -444,11 +453,10 @@ impl Chord {
         } else if key_part == "underscore" {
             ChordKey::Char('-')
         } else {
+            // Any single character a layout can produce (Ctrl+# on German, Ctrl+$ on AZERTY).
             let mut chars = key_part.chars();
             match (chars.next(), chars.next()) {
-                (Some(c), None) if c.is_alphanumeric() || SYMBOLS.iter().any(|(s, _, _)| *s == c) || c == '=' || c == '_' => {
-                    ChordKey::Char(c)
-                }
+                (Some(c), None) if is_char_key(c) => ChordKey::Char(c),
                 _ => return Err(ParseError::UnknownKey(key_part.to_owned())),
             }
         };
@@ -492,7 +500,8 @@ impl Chord {
             Key::Character(text) => {
                 let mut chars = text.as_str().chars();
                 match (chars.next(), chars.next()) {
-                    (Some(c), None) => ChordKey::Char(c),
+                    (Some(' '), None) => ChordKey::Named(NamedKey::Space),
+                    (Some(c), None) if is_char_key(c) => ChordKey::Char(c),
                     _ => return None,
                 }
             }
@@ -512,11 +521,13 @@ impl Chord {
         if !self.ctrl && !self.alt && !matches!(self.key, ChordKey::Named(NamedKey::F(_))) {
             return Err(Reserved::NeedsModifier);
         }
-        if let ChordKey::Char(c) = self.key {
-            let control_letter = is_letter(c) || matches!(c, '[' | ']' | '\\');
-            if self.ctrl && !self.shift && !self.alt && control_letter {
-                return Err(Reserved::ControlCode);
-            }
+        // The keys `keys::encode` turns into a control code with Ctrl alone.
+        let control_code = match self.key {
+            ChordKey::Char(c) => is_letter(c) || matches!(c, '2'..='8' | '@' | '[' | '\\' | ']' | '^' | '/' | '?'),
+            ChordKey::Named(named) => named == NamedKey::Space,
+        };
+        if self.ctrl && !self.shift && !self.alt && control_code {
+            return Err(Reserved::ControlCode);
         }
         Ok(())
     }
@@ -645,9 +656,16 @@ impl Keymap {
             .collect()
     }
 
-    /// The action bound to a key event.
-    pub fn action_for(&self, key: &Key, modifiers: Modifiers) -> Option<Action> {
+    /// The action bound to a key event; `text` is the text the key produced.
+    pub fn action_for(&self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Option<Action> {
         let chord = Chord::from_event(key, modifiers)?;
+        // Shift is dropped for symbols, so Ctrl+Shift+- would match Ctrl+Minus. If
+        // the shifted key gives a control code (Ctrl+_ = 0x1f, the readline undo;
+        // Ctrl+{ = ESC; Ctrl+~ = 0x1e), the terminal gets it instead.
+        let shifted_symbol = modifiers.control() && modifiers.shift() && matches!(chord.key, ChordKey::Char(_)) && !chord.shift;
+        if shifted_symbol && crate::keys::control_char(text).is_some() {
+            return None;
+        }
         Action::ALL.into_iter().find(|action| self.chord(*action) == chord)
     }
 }
@@ -666,7 +684,7 @@ mod tests {
     }
 
     fn pressed(keymap: &Keymap, key: Key, modifiers: Modifiers) -> Option<Action> {
-        keymap.action_for(&key, modifiers)
+        keymap.action_for(&key, modifiers, None)
     }
 
     const CS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);
@@ -699,6 +717,81 @@ mod tests {
             let default = action.default_chord();
             assert_eq!(chord(&default.to_config_string()), default, "{action:?}");
         }
+    }
+
+    #[test]
+    fn layout_symbols_are_accepted() {
+        // Ctrl+# and Ctrl+< (German), Ctrl+$ ! ( : (AZERTY).
+        for c in ["#", "<", "$", "!", "(", ":", "§", "\"", "~"] {
+            let text = format!("ctrl+{c}");
+            let parsed = chord(&text);
+            assert_eq!(parsed.check_assignable(), Ok(()), "{text}");
+            assert_eq!(chord(&parsed.to_config_string()), parsed, "{text}");
+        }
+        // Letters of any script: Ctrl+Shift+ü or Ctrl+Alt+ü.
+        assert_eq!(chord("ctrl+alt+ü").to_config_string(), "ctrl+alt+ü");
+        assert_eq!(chord("ctrl+shift+Ü"), chord("ctrl+shift+ü"));
+        assert_eq!(chord("ctrl+#").to_config_string(), "ctrl+#");
+        assert_eq!(chord("ctrl+shift+#"), chord("ctrl+#"));
+        // Assigned in the settings, saved, and read back without a notice.
+        let mut keymap = Keymap::default();
+        let hash = Chord::from_event(&character("#"), Modifiers::CTRL).unwrap();
+        keymap.set(Action::ZoomIn, hash).unwrap();
+        let (restored, notices) = Keymap::from_overrides(&keymap.overrides());
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(restored, keymap);
+    }
+
+    #[test]
+    fn every_event_chord_survives_format_and_parse() {
+        let mut keys: Vec<Key> = (0x20u32..0x2000)
+            .chain(0x3040..0x3100)
+            .filter_map(char::from_u32)
+            .map(|c| character(&c.to_string()))
+            .collect();
+        for named in [
+            Named::ArrowLeft, Named::ArrowRight, Named::ArrowUp, Named::ArrowDown, Named::PageUp,
+            Named::PageDown, Named::Home, Named::End, Named::Insert, Named::Delete, Named::Backspace,
+            Named::Space, Named::Tab, Named::Enter, Named::Escape, Named::F1, Named::F7, Named::F12,
+        ] {
+            keys.push(Key::Named(named));
+        }
+        let mut checked = 0;
+        for key in &keys {
+            for bits in 0..8u8 {
+                let mut modifiers = Modifiers::empty();
+                if bits & 1 != 0 {
+                    modifiers |= Modifiers::CTRL;
+                }
+                if bits & 2 != 0 {
+                    modifiers |= Modifiers::SHIFT;
+                }
+                if bits & 4 != 0 {
+                    modifiers |= Modifiers::ALT;
+                }
+                let Some(event_chord) = Chord::from_event(key, modifiers) else {
+                    continue;
+                };
+                let text = event_chord.to_config_string();
+                assert_eq!(Chord::parse(&text), Ok(event_chord), "{key:?} {modifiers:?} -> {text:?}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 8 * 1000, "{checked}");
+    }
+
+    #[test]
+    fn shifted_symbols_with_a_control_code_go_to_the_terminal() {
+        let keymap = Keymap::default();
+        let minus = character("-");
+        // Ctrl+Shift+- produces Ctrl+_ (0x1f): readline undo, not zoom out.
+        assert_eq!(keymap.action_for(&minus, CS, Some("\u{1f}")), None);
+        assert_eq!(keymap.action_for(&minus, CS, Some("_")), Some(Action::ZoomOut));
+        assert_eq!(keymap.action_for(&minus, Modifiers::CTRL, Some("-")), Some(Action::ZoomOut));
+        // Ctrl+Shift+= (US) gives "+", no control code: still zoom in.
+        assert_eq!(keymap.action_for(&character("="), CS, Some("+")), Some(Action::ZoomIn));
+        // Letters keep their shortcuts even though Ctrl+Shift+C produces ETX.
+        assert_eq!(keymap.action_for(&character("c"), CS, Some("\u{3}")), Some(Action::Copy));
     }
 
     #[test]
@@ -841,6 +934,13 @@ mod tests {
         assert_eq!(reserved("left"), Err(Reserved::NeedsModifier));
         assert_eq!(reserved("ctrl+c"), Err(Reserved::ControlCode));
         assert_eq!(reserved("ctrl+bracketleft"), Err(Reserved::ControlCode));
+        // Everything else that `keys::encode` turns into a control code with Ctrl alone.
+        for text in ["ctrl+space", "ctrl+2", "ctrl+5", "ctrl+8", "ctrl+slash", "ctrl+@", "ctrl+^", "ctrl+?", "ctrl+backslash"] {
+            assert_eq!(reserved(text), Err(Reserved::ControlCode), "{text}");
+        }
+        for text in ["ctrl+shift+space", "ctrl+alt+space", "ctrl+alt+2", "ctrl+1", "ctrl+9", "ctrl+0", "ctrl+#", "ctrl+<"] {
+            assert_eq!(reserved(text), Ok(()), "{text}");
+        }
         assert_eq!(reserved("f5"), Ok(()));
         assert_eq!(reserved("ctrl+tab"), Ok(()));
         assert_eq!(reserved("alt+x"), Ok(()));
