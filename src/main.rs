@@ -538,10 +538,11 @@ impl App {
                         cwd: pane.and_then(|p| p.session.working_directory()).and_then(|p| p.to_str().map(str::to_owned)),
                         // A launched pane (e.g. ssh) comes back as a plain shell: its host name would mislead.
                         name: pane.filter(|p| !p.launched).and_then(|p| p.name.clone()),
+                        ..PaneSnap::default()
                     }
                 });
                 let focus = session_state::leaf_handles(tab.panes.layout()).iter().position(|h| *h == tab.focus);
-                TabSnap { title: tab.title.clone(), focus: focus.unwrap_or(0), layout }
+                TabSnap { title: tab.title.clone(), focus: focus.unwrap_or(0), layout, group: None }
             })
             .collect();
         session_state::Snapshot { version: session_state::VERSION, active: self.active, tabs }
@@ -4463,7 +4464,7 @@ mod tests {
         use session_state::{Layout, Snapshot, SplitAxis, TabSnap};
         let dir = state_dir("restore");
         let file = dir.join("patina").join("session.json");
-        let pane = |cwd: &str| Layout::Pane { cwd: Some(cwd.to_owned()), name: None };
+        let pane = |cwd: &str| Layout::Pane { cwd: Some(cwd.to_owned()), name: None, launch: None, excluded: false };
         let nested = Layout::Split {
             axis: SplitAxis::Vertical,
             ratio: 0.3,
@@ -4478,7 +4479,7 @@ mod tests {
         let snapshot = Snapshot {
             version: session_state::VERSION,
             active: 1,
-            tabs: vec![TabSnap { title: None, focus: 1, layout: nested.clone() }, TabSnap { title: None, focus: 0, layout: pane("/usr") }],
+            tabs: vec![TabSnap { title: None, group: None, focus: 1, layout: nested.clone() }, TabSnap { title: None, group: None, focus: 0, layout: pane("/usr") }],
         };
         session_state::save(&file, &snapshot).unwrap();
 
