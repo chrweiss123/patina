@@ -13,6 +13,7 @@ mod panename;
 mod search;
 mod session;
 mod session_state;
+mod terminal_settings;
 mod titlebar;
 mod updater;
 mod view;
@@ -179,6 +180,8 @@ struct App {
     config_stamp: Option<config::Stamp>,
     /// Hints for the user (config problems, save errors) shown in the notice bar.
     notices: Vec<String>,
+    /// Applied terminal settings: font family, cursor blink phase, session options.
+    fx: terminal_settings::Effects,
 }
 
 /// What the update banner is currently showing.
@@ -241,6 +244,10 @@ enum Message {
     ConfigPoll,
     /// "Close" in the notice bar.
     NoticesDismiss,
+    /// The cursor blink timer fired.
+    BlinkTick,
+    /// The window gained (`true`) or lost the keyboard focus.
+    WindowFocus(bool),
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -334,8 +341,11 @@ impl App {
             settings,
             config_path,
             notices,
+            fx: terminal_settings::Effects::default(),
         };
-        let size = grid_size(INITIAL_SIZE, metrics);
+        let applied = app.settings.clone();
+        app.apply_terminal_settings(&applied);
+        let size = grid_size(INITIAL_SIZE, app.metrics);
         let snapshot = restore.then(|| app.state_file.as_deref().and_then(session_state::load)).flatten();
         if let Some(snapshot) = &snapshot {
             app.restore_tabs(snapshot, size);
@@ -497,7 +507,7 @@ impl App {
     /// Starts a new session with a fresh pane ID.
     fn spawn_pane(&mut self, size: GridSize, cwd: Option<std::path::PathBuf>) -> Option<Pane> {
         let id = self.next_id;
-        match Session::new(id, self.shell.clone(), cwd, size, cell_pixels(self.metrics), self.tx.clone()) {
+        match Session::new(id, self.shell.clone(), cwd, size, cell_pixels(self.metrics), self.tx.clone(), self.fx.options) {
             Ok(session) => {
                 self.next_id += 1;
                 Some(Pane::new(id, session))
@@ -732,7 +742,17 @@ impl App {
                     self.settings = settings;
                     self.save_settings();
                     self.apply_settings();
+                    let applied = self.settings.clone();
+                    self.apply_terminal_settings(&applied);
                 }
+                return Task::none();
+            }
+            Message::BlinkTick => {
+                self.blink_tick();
+                return Task::none();
+            }
+            Message::WindowFocus(focused) => {
+                self.set_window_focus(focused);
                 return Task::none();
             }
             Message::ConfigPoll => {
@@ -796,6 +816,10 @@ impl App {
                 if matches!(event, TermEvent::Exit) {
                     return self.close_pane_at(index, handle);
                 }
+                // Output in the focused pane restarts the cursor blink.
+                if matches!(event, TermEvent::Wakeup) && index == self.active && handle == self.tabs[index].focus {
+                    self.restart_blink();
+                }
                 let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
                     return Task::none();
                 };
@@ -825,6 +849,7 @@ impl App {
             Message::View(id, event) => return self.update_view(id, event),
             Message::Key(keyboard::Event::KeyPressed { key, modifiers, text, .. }) => {
                 self.modifiers = modifiers;
+                self.restart_blink();
                 return self.key_pressed(&key, modifiers, text.as_deref());
             }
             Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
@@ -883,7 +908,7 @@ impl App {
         pane.session.select_all();
         pane.cache.clear();
         match pane.session.selection_text() {
-            Some(text) if !text.is_empty() => iced::clipboard::write_primary(text),
+            Some(text) if !text.is_empty() => terminal_settings::publish_selection(text, self.settings.terminal.copy_on_select),
             _ => Task::none(),
         }
     }
@@ -1033,7 +1058,7 @@ impl App {
     /// Adapts all panes in all tabs to the cell size of `size`.
     fn apply_font_size(&mut self, size: f32) {
         let old = self.metrics;
-        self.metrics = measure_cell(size);
+        self.metrics = self.fx.measure(size);
         let metrics = self.metrics;
         // Hidden tabs too: their drawing areas do not report a new size.
         for tab in &mut self.tabs {
@@ -1259,6 +1284,7 @@ impl App {
             self.set_focus(handle);
         }
         let metrics = self.metrics;
+        let copy_on_select = self.settings.terminal.copy_on_select;
         let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -1299,7 +1325,7 @@ impl App {
                 }
                 Selecting::End => match pane.session.selection_text() {
                     // Selected text lands in the primary selection as usual.
-                    Some(text) => return iced::clipboard::write_primary(text),
+                    Some(text) => return terminal_settings::publish_selection(text, copy_on_select),
                     // Plain click without dragging: clear the selection.
                     None => {
                         pane.session.clear_selection();
@@ -1331,6 +1357,7 @@ impl App {
                 cache: &pane.cache,
                 metrics: self.metrics,
                 focused,
+                cursor_visible: self.fx.blink.is_on(),
                 highlight: pane.search.as_ref().map_or(search::Highlight::NONE, SearchState::highlight),
             };
             let id = pane.id;
@@ -1488,6 +1515,8 @@ impl App {
                     Some(Message::SearchKey(event))
                 }
                 iced::Event::Keyboard(event) => Some(Message::Key(event)),
+                iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocus(true)),
+                iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::WindowFocus(false)),
                 _ => None,
             }),
             if self.settings.general.check_updates {
@@ -1508,6 +1537,7 @@ impl App {
                     .then_some(Message::TabDragEnd)
             }));
         }
+        subscriptions.push(self.blink_subscription());
         if self.config_path.is_some() {
             subscriptions.push(config::poll().map(|()| Message::ConfigPoll));
         }

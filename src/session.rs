@@ -15,6 +15,7 @@ use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
 use alacritty_terminal::tty::{self, Options, Shell};
+use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use iced::futures::channel::mpsc::UnboundedSender;
 
 /// Identifier of a pane; routes events to the right session.
@@ -23,8 +24,39 @@ pub type PaneId = u64;
 /// Maximum length of a window title in characters.
 const MAX_TITLE_CHARS: usize = 128;
 
-/// Lines of scrollback.
-const SCROLLBACK_LINES: usize = 10_000;
+/// Lines of scrollback unless the settings say otherwise.
+pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+
+/// The terminal options that can change while sessions are running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TermOptions {
+    /// Lines of history kept per session.
+    pub scrollback_lines: usize,
+    /// The cursor shape used until a program requests another one (DECSCUSR);
+    /// a requested shape wins while it is active, and resetting it (`CSI 0 q`)
+    /// returns to this default.
+    pub default_cursor_shape: CursorShape,
+}
+
+impl Default for TermOptions {
+    fn default() -> Self {
+        Self { scrollback_lines: DEFAULT_SCROLLBACK_LINES, default_cursor_shape: CursorShape::Block }
+    }
+}
+
+impl TermOptions {
+    /// The terminal core's configuration for these options.
+    fn config(self) -> Config {
+        Config {
+            scrolling_history: self.scrollback_lines,
+            // Blinking is handled by the GUI (see `terminal_settings`), not by the core.
+            default_cursor_style: CursorStyle { shape: self.default_cursor_shape, blinking: false },
+            // Security: OSC 52 (clipboard access by programs) is disabled.
+            osc52: Osc52::Disabled,
+            ..Config::default()
+        }
+    }
+}
 
 /// Forwards events from the terminal core to the GUI.
 #[derive(Clone)]
@@ -92,13 +124,9 @@ impl Session {
         size: GridSize,
         cell: (u16, u16),
         tx: UnboundedSender<(PaneId, Event)>,
+        options: TermOptions,
     ) -> io::Result<Self> {
-        let config = Config {
-            scrolling_history: SCROLLBACK_LINES,
-            // Security: OSC 52 (clipboard access by programs) is disabled.
-            osc52: Osc52::Disabled,
-            ..Config::default()
-        };
+        let config = options.config();
         let wakeup_pending = Arc::new(AtomicBool::new(false));
         let listener = Listener { id, tx, wakeup_pending: wakeup_pending.clone() };
         let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
@@ -107,9 +135,9 @@ impl Session {
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
         ]);
-        let options = Options { shell, env, working_directory, ..Options::default() };
+        let pty_options = Options { shell, env, working_directory, ..Options::default() };
         let window_size = window_size(size, cell);
-        let pty = tty::new(&options, window_size, id)?;
+        let pty = tty::new(&pty_options, window_size, id)?;
         let child_pid = pty.child().id();
 
         let event_loop = EventLoop::new(term.clone(), listener, pty, false, false)?;
@@ -118,6 +146,12 @@ impl Session {
         event_loop.spawn();
 
         Ok(Self { term, notifier, child_pid, wakeup_pending, window_size })
+    }
+
+    /// Applies new options to the running session: a smaller history drops the
+    /// oldest lines right away.
+    pub fn set_options(&self, options: TermOptions) {
+        self.term.lock().set_options(options.config());
     }
 
     /// Sends bytes (keyboard input, paste) to the shell.
@@ -289,7 +323,7 @@ mod tests {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 80, lines: 24 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let mut session = Session::new(1, Some(shell), None, size, (8, 16), tx).unwrap();
+        let mut session = Session::new(1, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
 
         // The result of a calculation can only come from the running shell, not from the echo.
         session.write(b"echo hello-$((6*7))\n".as_slice());
@@ -308,7 +342,7 @@ mod tests {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 80, lines: 24 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(5, Some(shell), None, size, (8, 16), tx).unwrap();
+        let session = Session::new(5, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
         session.write(b"echo a=${XDG_ACTIVATION_TOKEN:-empty} b=${DESKTOP_STARTUP_ID:-empty}\n".as_slice());
         assert!(wait_for(&session, "a=empty b=empty"), "{}", session.visible_text());
 
@@ -322,7 +356,7 @@ mod tests {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 80, lines: 24 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(4, Some(shell), Some(PathBuf::from("/usr")), size, (8, 16), tx).unwrap();
+        let session = Session::new(4, Some(shell), Some(PathBuf::from("/usr")), size, (8, 16), tx, TermOptions::default()).unwrap();
         // The shell needs a moment before it has changed to its directory.
         let end = Instant::now() + Duration::from_secs(5);
         while session.working_directory() != Some(PathBuf::from("/usr")) && Instant::now() < end {
@@ -336,7 +370,7 @@ mod tests {
         let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 80, lines: 24 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(2, Some(shell), None, size, (8, 16), tx).unwrap();
+        let session = Session::new(2, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
 
         // OSC 52 puts "aGVsbG8=" (hello) on the clipboard; then a marker follows.
         session.write(b"printf '\\033]52;c;aGVsbG8=\\007marker-ok\\n'\n".as_slice());
@@ -351,7 +385,7 @@ mod tests {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 40, lines: 5 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(3, Some(shell), None, size, (8, 16), tx).unwrap();
+        let session = Session::new(3, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
 
         session.write(b"seq 1 100; echo done\n".as_slice());
         assert!(wait_for(&session, "done\n$"));
@@ -372,7 +406,7 @@ mod tests {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 40, lines: 5 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(5, Some(shell), None, size, (8, 16), tx).unwrap();
+        let session = Session::new(5, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
 
         assert_eq!(session.selection_text(), None);
         session.write(b"seq 1 30; echo done\n".as_slice());
@@ -387,5 +421,43 @@ mod tests {
         }
         session.clear_selection();
         assert_eq!(session.selection_text(), None);
+    }
+
+    #[test]
+    fn smaller_scrollback_drops_history_at_once() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 40, lines: 5 };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let options = TermOptions { scrollback_lines: 100, ..TermOptions::default() };
+        let session = Session::new(6, Some(shell), None, size, (8, 16), tx, options).unwrap();
+        session.write(b"seq 1 300; echo done\n".as_slice());
+        assert!(wait_for(&session, "done\n$"));
+        assert_eq!(session.term.lock().history_size(), 100);
+
+        session.set_options(TermOptions { scrollback_lines: 10, ..options });
+        assert_eq!(session.term.lock().history_size(), 10);
+        session.set_options(TermOptions { scrollback_lines: 0, ..options });
+        assert_eq!(session.term.lock().history_size(), 0);
+    }
+
+    #[test]
+    fn requested_cursor_shape_wins_over_the_default() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 40, lines: 5 };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let options = TermOptions { default_cursor_shape: CursorShape::Beam, ..TermOptions::default() };
+        let session = Session::new(7, Some(shell), None, size, (8, 16), tx, options).unwrap();
+        assert_eq!(session.term.lock().cursor_style().shape, CursorShape::Beam);
+
+        // The program asks for a steady underline: that wins, even over a new default.
+        session.write(b"printf '\\033[4 qok-%s\\n' $((6*7))\n".as_slice());
+        assert!(wait_for(&session, "ok-42"));
+        session.set_options(TermOptions { default_cursor_shape: CursorShape::Block, ..options });
+        assert_eq!(session.term.lock().cursor_style().shape, CursorShape::Underline);
+
+        // Resetting the request returns to the default.
+        session.write(b"printf '\\033[0 qr-%s\\n' $((6*7))\n".as_slice());
+        assert!(wait_for(&session, "r-42"));
+        assert_eq!(session.term.lock().cursor_style().shape, CursorShape::Block);
     }
 }
