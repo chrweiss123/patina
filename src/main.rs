@@ -47,7 +47,7 @@ use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
-use iced::widget::{button, column, container, keyed, row, stack, text};
+use iced::widget::{column, container, keyed, stack, text};
 use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
 use theme::PaneKind;
 use iced::{Border, Color, Element, Length, Padding, Size, Subscription, Task, Theme};
@@ -1789,7 +1789,7 @@ impl App {
             // An ended or disconnected connection: its bar below the terminal.
             let bar = pane.launch.as_ref().and_then(|launch| connection::bar(id, pane.status, &launch.title(), connect_all));
             let canvas: Element<'_, Message> = match bar {
-                Some(bar) => column![canvas, bar.map(Message::Connection)].into(),
+                Some(bar) => column![canvas, bar.map(Message::Connection)].spacing(theme::dim::space_s()).into(),
                 None => canvas,
             };
             // The rounded pane: its padding keeps text away from the corners and the
@@ -1924,23 +1924,34 @@ impl App {
         if self.notices.is_empty() {
             return None;
         }
-        let lines = column(self.notices.iter().take(MAX_NOTICES_SHOWN).map(|notice| text(notice.as_str()).size(14).into()))
-            .spacing(2)
-            .width(Length::Fill);
-        let close = button(text(tr("Close")).size(14)).on_press(Message::NoticesDismiss).padding([2, 10]);
-        let content = row![lines, close].spacing(8).align_y(iced::Alignment::Start);
-        Some(container(content).padding([4, 8]).width(Length::Fill).style(banner_style).into())
+        let lines = column(
+            self.notices.iter().take(MAX_NOTICES_SHOWN).map(|notice| text(notice.as_str()).size(theme::dim::font_ui()).into()),
+        )
+        .spacing(theme::dim::space_xxs())
+        .width(Length::Fill);
+        let close = overlay::compact_action(tr("Close"), theme::ButtonKind::Secondary, Some(Message::NoticesDismiss));
+        Some(Self::banner(overlay::bar_row(lines.into(), vec![close])))
+    }
+
+    /// A banner under the title bar: a soft strip with the same gap to the window edge as the panes.
+    fn banner(content: Element<'_, Message>) -> Element<'_, Message> {
+        let gap = theme::dim::pane_gap();
+        container(overlay::bar(content, overlay::BarKind::Accent))
+            .padding(Padding { top: 0.0, right: gap, bottom: gap, left: gap })
+            .into()
     }
 
     /// Subtle notice at the top of the window while there is something to say about updates.
     fn update_banner(&self) -> Option<Element<'_, Message>> {
-        let action = |label: &'static str, message: Message| button(text(tr(label)).size(14)).on_press(message).padding([2, 10]);
+        let action = |label: &'static str, message: Message| {
+            overlay::compact_action(tr(label), theme::ButtonKind::Secondary, Some(message))
+        };
         let (message, buttons): (String, Vec<Element<'_, Message>>) = match &self.update {
             UpdateState::Idle => return None,
             UpdateState::Available(a) if a.installable() => (
                 tr("Patina {version} is available.").replace("{version}", &a.version),
                 vec![
-                    action("Update now", Message::UpdateAccept).into(),
+                    overlay::compact_action(tr("Update now"), theme::ButtonKind::Primary, Some(Message::UpdateAccept)),
                     action("Later", Message::UpdateDismiss).into(),
                 ],
             ),
@@ -1960,17 +1971,8 @@ impl App {
                 vec![action("Close", Message::UpdateDismiss).into()],
             ),
         };
-        let content = row![text(message).size(14).width(Length::Fill)]
-            .extend(buttons)
-            .spacing(8)
-            .align_y(iced::Alignment::Center);
-        Some(
-            container(content)
-                .padding([4, 8])
-                .width(Length::Fill)
-                .style(banner_style)
-                .into(),
-        )
+        let message = text(message).size(theme::dim::font_ui()).width(Length::Fill);
+        Some(Self::banner(overlay::bar_row(message.into(), buttons)))
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -3033,16 +3035,6 @@ fn apply_language(setting: config::LanguageSetting) {
         config::LanguageSetting::English => i18n::Lang::En,
         config::LanguageSetting::German => i18n::Lang::De,
     });
-}
-
-/// Look of the bars at the top of the window (notices, update banner).
-fn banner_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(iced::Background::Color(theme::tokens().banner)),
-        text_color: Some(theme::tokens().text),
-        border: Border { color: theme::tokens().verdigris, width: 1.0, radius: 0.0.into() },
-        ..container::Style::default()
-    }
 }
 
 /// Tab title until the shell has set one: the shell's name from `$SHELL`.

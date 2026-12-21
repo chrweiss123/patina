@@ -16,18 +16,20 @@ use std::time::{Duration, Instant};
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, center, column, container, mouse_area, opaque, responsive, row, scrollable, text, text_input};
-use iced::{Background, Border, Color, Element, Length, Size};
+use iced::widget::{button, column, container, responsive, row, scrollable, text, text_input};
+use iced::{Element, Length, Padding, Size};
 
-use crate::colors::{self, to_iced};
-use crate::theme;
+use crate::fonts;
+use crate::icons::{self, Glyph};
+use crate::overlay::{self, CardKind, Place};
+use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr};
 
 /// Most rows shown at once (the best matches); keeps typing fast with many hosts.
 pub const MAX_ROWS: usize = 200;
-/// Height of one row in the list.
-pub const ROW_HEIGHT: f32 = 30.0;
+/// Pitch of the rows in the list: the row (40) and the gap below it (2).
+pub const ROW_HEIGHT: f32 = 42.0;
 /// Rows moved by PageUp / PageDown.
 const PAGE_ROWS: isize = 10;
 /// Two clicks on the same row within this time open it.
@@ -35,9 +37,13 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Source id of the row offered for a typed host name.
 pub const SOURCE_TYPED: &str = "typed";
 
-const PANEL_WIDTH: f32 = 620.0;
+/// Height of the panel (the list scrolls), its distance from the top edge and the
+/// room kept at the other window edges (design pixels).
 const PANEL_HEIGHT: f32 = 480.0;
+const PANEL_TOP: f32 = 104.0;
 const PANEL_MARGIN: f32 = 24.0;
+/// Gap below each row (part of the row pitch).
+const ROW_GAP: f32 = 2.0;
 
 /// Messages of the picker's widgets.
 #[derive(Clone, Debug)]
@@ -384,89 +390,70 @@ pub fn connection_to_record(last: &mut Option<Seen>, current: Option<Seen>) -> O
 }
 
 fn panel_size(window: Size) -> Size {
+    let top = dim::scaled(PANEL_TOP);
     Size::new(
-        PANEL_WIDTH.min((window.width - 2.0 * PANEL_MARGIN).max(0.0)),
-        PANEL_HEIGHT.min((window.height - 2.0 * PANEL_MARGIN).max(0.0)),
+        dim::picker_width().min((window.width - 2.0 * PANEL_MARGIN).max(0.0)),
+        PANEL_HEIGHT.min((window.height - top - PANEL_MARGIN).max(0.0)),
     )
 }
 
-fn field_style(_theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
-    let t = theme::tokens();
-        let palette = colors::palette();
-    let focused = matches!(status, text_input::Status::Focused { .. });
-    text_input::Style {
-        background: Background::Color(t.pane),
-        border: Border {
-            color: if focused { t.verdigris } else { t.line },
-            width: 1.0,
-            radius: 3.0.into(),
-        },
-        icon: t.text_tertiary,
-        placeholder: t.text_tertiary,
-        value: t.text,
-        selection: to_iced(palette.selection),
+/// The name split into runs, each flagged whether it matches the query (shown in
+/// verdigris). Every whitespace-separated term is marked where it occurs as a
+/// whole; a term that is only a scattered subsequence (fuzzy match) is marked
+/// letter by letter.
+pub fn match_spans(name: &str, query: &str) -> Vec<(String, bool)> {
+    let chars: Vec<char> = name.chars().collect();
+    let lower: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let mut marked = vec![false; chars.len()];
+    for term in query.split_whitespace() {
+        let term: Vec<char> = term.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect();
+        if term.is_empty() || term.len() > lower.len() {
+            continue;
+        }
+        let mut found = false;
+        for start in 0..=lower.len() - term.len() {
+            if lower[start..start + term.len()] == term[..] {
+                marked[start..start + term.len()].fill(true);
+                found = true;
+            }
+        }
+        if !found {
+            let mut next = 0;
+            let mut hits = Vec::new();
+            for &letter in &term {
+                match lower[next..].iter().position(|&c| c == letter) {
+                    Some(offset) => {
+                        hits.push(next + offset);
+                        next += offset + 1;
+                    }
+                    None => {
+                        hits.clear();
+                        break;
+                    }
+                }
+            }
+            for index in hits {
+                marked[index] = true;
+            }
+        }
     }
+    let mut spans: Vec<(String, bool)> = Vec::new();
+    for (c, flag) in chars.into_iter().zip(marked) {
+        match spans.last_mut() {
+            Some((run, last)) if *last == flag => run.push(c),
+            _ => spans.push((c.to_string(), flag)),
+        }
+    }
+    spans
 }
 
-fn action_button<'a>(label: &'static str, message: Option<Msg>, primary: bool) -> Element<'a, Msg> {
-    button(text(tr(label)).size(14))
-        .padding([4, 14])
-        .on_press_maybe(message)
-        .style(move |_theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let disabled = matches!(status, button::Status::Disabled);
-            let t = theme::tokens();
-            let background = match (primary, hovered) {
-                (true, _) if disabled => t.fill_subtle,
-                (true, _) => t.verdigris,
-                (false, false) => t.card,
-                (false, true) => t.fill_subtle,
-            };
-            let text_color = match (primary, disabled) {
-                (_, true) => t.text_weak,
-                (true, false) => t.pane,
-                (false, false) => t.text,
-            };
-            let border = if hovered { t.text } else { t.line };
-            button::Style {
-                background: Some(Background::Color(background)),
-                text_color: text_color,
-                border: Border { color: border, width: 1.0, radius: 3.0.into() },
-                ..button::Style::default()
-            }
-        })
-        .into()
-}
-
-/// The small source tag at the end of a row.
-fn tag<'a>(label: String) -> Element<'a, Msg> {
-    container(text(label).size(11).color(theme::tokens().text_tertiary))
-        .padding([1, 6])
-        .style(|_theme| container::Style {
-            border: Border { color: theme::tokens().line, width: 1.0, radius: 3.0.into() },
-            ..container::Style::default()
-        })
-        .into()
-}
-
-/// The selection mark at the start of a row: a small box, filled when selected.
-fn mark<'a>(selected: bool) -> Element<'a, Msg> {
-    container(iced::widget::Space::new())
-        .width(Length::Fixed(12.0))
-        .height(Length::Fixed(12.0))
-        .style(move |_theme| {
-            let t = theme::tokens();
-            container::Style {
-                background: selected.then_some(Background::Color(t.verdigris)),
-                border: Border {
-                    color: if selected { t.verdigris } else { t.line },
-                    width: 1.0,
-                    radius: 2.0.into(),
-                },
-                ..container::Style::default()
-            }
-        })
-        .into()
+/// Colour family of a source tag.
+fn source_kind(source: &SourceId) -> PillKind {
+    match source {
+        SourceId::List(_) => PillKind::Copper,
+        SourceId::Teleport => PillKind::Info,
+        SourceId::SshConfig | SourceId::History | SourceId::Other { .. } => PillKind::Neutral,
+    }
 }
 
 impl Picker {
@@ -475,129 +462,132 @@ impl Picker {
         let selected = self.is_selected(host);
         let typed = self.has_typed_row() && index == 0;
         let t = theme::tokens();
-        let name = if typed { fill(tr("Connect to {host}"), &[("host", &host.target())]) } else { host.name.clone() };
-        let mut line = row![mark(selected), text(name).size(14)].spacing(10).align_y(iced::Alignment::Center);
+        let name: Element<'_, Msg> = if typed {
+            text(fill(tr("Connect to {host}"), &[("host", &host.target())])).size(dim::font_ui()).into()
+        } else {
+            let spans = match_spans(&host.name, &self.query).into_iter().map(|(run, hit)| {
+                text(run).size(dim::font_mono()).font(fonts::TERMINAL_FONT).color(if hit { t.verdigris_text } else { t.text }).into()
+            });
+            row(spans).into()
+        };
+        let mut line = row![overlay::checkbox_mark(selected), name].spacing(dim::space_l()).align_y(iced::Alignment::Center);
         if let (Some(user), false) = (&host.user, typed) {
-            line = line.push(text(user.clone()).size(13).color(t.text_tertiary));
+            line = line.push(text(format!("· {user}")).size(dim::font_small()).color(t.text_weak));
         }
         let source = match &host.source {
             SourceId::SshConfig => "ssh".to_owned(),
             other => other.label(),
         };
-        line = line.push(iced::widget::space::horizontal()).push(tag(source));
-        button(line)
+        line = line.push(iced::widget::space::horizontal()).push(overlay::tag(source, source_kind(&host.source)));
+        let row = button(container(line).center_y(Length::Fill))
             .width(Length::Fill)
-            .height(Length::Fixed(ROW_HEIGHT))
-            .padding([4, 10])
+            .height(Length::Fixed(dim::list_row_height()))
+            .padding([0.0, 10.0])
             .on_press(Msg::Click(index))
-            .style(move |_theme, status| {
-                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-                let t = theme::tokens();
-                let background = if highlighted {
-                    Some(Background::Color(t.card))
-                } else {
-                    hovered.then_some(Background::Color(t.fill_subtle))
-                };
-                button::Style {
-                    background,
-                    text_color: t.text,
-                    border: Border {
-                        color: if highlighted { t.verdigris } else { Color::TRANSPARENT },
-                        width: if highlighted { 1.0 } else { 0.0 },
-                        radius: 3.0.into(),
-                    },
-                    ..button::Style::default()
-                }
-            })
-            .into()
+            .style(overlay::row_style(highlighted, dim::radius_button_large()));
+        // The pitch of the rows (`ROW_HEIGHT`) includes the gap below each.
+        container(row).padding(Padding { bottom: ROW_GAP, ..Padding::ZERO }).into()
+    }
+
+    /// The search field with its magnifier, and the user field.
+    fn header(&self) -> Element<'_, Msg> {
+        let t = theme::tokens();
+        let search = text_input(tr("Search hosts"), &self.query)
+            .id(self.search_id.clone())
+            .on_input(Msg::Query)
+            .size(dim::font_heading())
+            .padding(0)
+            .width(Length::Fill)
+            .style(overlay::bare_input_style);
+        let user = text_input(tr("User (optional)"), &self.user)
+            .id(self.user_id.clone())
+            .on_input(Msg::User)
+            .size(dim::font_small())
+            .font(fonts::UI_MEDIUM)
+            .padding(0)
+            .width(Length::Fill)
+            .style(overlay::bare_input_style);
+        let user = container(user)
+            .padding([0.0, dim::space_l() - 2.0])
+            .width(Length::Fixed(dim::scaled(170.0)))
+            .height(Length::Fixed(dim::scaled(30.0)))
+            .align_y(iced::alignment::Vertical::Center)
+            .style(overlay::field_frame_style(dim::radius_button(), false));
+        let line = row![icons::icon(Glyph::Search, t.verdigris_text, dim::scaled(18.0)), search, user]
+            .spacing(dim::space_l())
+            .align_y(iced::Alignment::Center);
+        container(line).padding([14.0, dim::space_xl()]).width(Length::Fill).into()
     }
 
     fn panel(&self, size: Size) -> Element<'_, Msg> {
         let t = theme::tokens();
-        let muted = t.text_tertiary;
-        let search = text_input(tr("Search hosts"), &self.query)
-            .id(self.search_id.clone())
-            .on_input(Msg::Query)
-            .size(14)
-            .padding([5, 8])
-            .width(Length::Fill)
-            .style(field_style);
-        let user = text_input(tr("User (optional)"), &self.user)
-            .id(self.user_id.clone())
-            .on_input(Msg::User)
-            .size(14)
-            .padding([5, 8])
-            .width(Length::Fixed(170.0))
-            .style(field_style);
-        let title = text(tr("Connect to host")).size(18);
-        let mut content = column![title, row![search, user].spacing(8)].spacing(10);
+        let mut content = column![self.header(), overlay::divider()];
 
         let mut status: Vec<Element<'_, Msg>> = Vec::new();
         if self.loading() {
-            status.push(text(tr("Loading hosts…")).size(12).color(muted).into());
+            status.push(overlay::hint(tr("Loading hosts…")));
         }
         for error in &self.errors {
-            status.push(text(error.clone()).size(12).color(muted).into());
+            status.push(overlay::hint(error.clone()));
         }
         if !self.user_ok() {
-            status.push(text(tr("Invalid user name")).size(12).color(t.live_text).into());
+            status.push(overlay::hint_colored(tr("Invalid user name"), t.live_text));
         }
         if !status.is_empty() {
-            content = content.push(column(status).spacing(2));
+            content = content.push(container(column(status).spacing(dim::space_xxs())).padding([dim::space_s(), dim::space_xl()]));
         }
 
         let list: Element<'_, Msg> = if self.rows().is_empty() && !self.loading() {
-            container(text(tr("No matching hosts")).size(14).color(muted)).padding(10).height(Length::Fill).into()
+            container(text(tr("No matching hosts")).size(dim::font_ui()).color(t.text_tertiary)).padding(dim::space_xl()).height(Length::Fill).into()
         } else {
-            let rows = column(self.rows().iter().enumerate().map(|(index, host)| self.row_view(index, host))).spacing(0);
-            scrollable(container(rows).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO }).width(Length::Fill))
+            let rows = column(self.rows().iter().enumerate().map(|(index, host)| self.row_view(index, host)));
+            scrollable(container(rows).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
                 .id(self.list_id.clone())
                 .on_scroll(|viewport| Msg::Scrolled { offset: viewport.absolute_offset().y, height: viewport.bounds().height })
                 .height(Length::Fill)
                 .into()
         };
-        content = content.push(list);
+        content = content.push(container(list).padding([dim::space_s(), dim::space_m()]).height(Length::Fill));
 
-        let hint = text(tr("↑↓ move · Tab select · Enter connect · Esc close")).size(12).color(muted);
+        let hints = row![
+            overlay::key_hint("↑↓", tr("move")),
+            overlay::key_hint("Tab", tr("select")),
+            overlay::key_hint("Enter", tr("connect")),
+        ]
+        .spacing(dim::space_xl() - 2.0);
         let count: Element<'_, Msg> = if self.selected().is_empty() {
             iced::widget::Space::new().into()
         } else {
-            text(fill(tr("{count} selected"), &[("count", &self.selected().len().to_string())])).size(13).into()
+            text(fill(tr("{count} selected"), &[("count", &self.selected().len().to_string())]))
+                .size(dim::font_small())
+                .color(t.text_icon)
+                .into()
         };
         let can_open = self.open_request().is_some();
         let footer = row![
-            hint,
+            hints,
             iced::widget::space::horizontal(),
             count,
-            action_button("Cancel", Some(Msg::Close), false),
-            action_button("Connect", can_open.then_some(Msg::Connect), true)
+            overlay::compact_action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Close)),
+            overlay::compact_action(tr("Connect"), ButtonKind::Primary, can_open.then_some(Msg::Connect)),
         ]
-        .spacing(10)
+        .spacing(dim::space_l())
         .align_y(iced::Alignment::Center);
-        content = content.push(footer);
+        let footer = container(footer)
+            .padding([10.0, dim::space_xl()])
+            .width(Length::Fill)
+            .style(overlay::footer_style(CardKind::Panel.radius()));
+        content = content.push(overlay::divider()).push(footer);
 
-        container(content.padding(16))
-            .width(Length::Fixed(size.width))
-            .height(Length::Fixed(size.height))
-            .style(move |_theme| container::Style {
-                background: Some(Background::Color(t.card)),
-                text_color: Some(t.text),
-                border: Border { color: t.verdigris, width: 1.0, radius: 6.0.into() },
-                ..container::Style::default()
-            })
-            .into()
+        overlay::card(content, CardKind::Panel).width(Length::Fixed(size.width)).height(Length::Fixed(size.height)).into()
     }
 
     /// The modal picker over the whole window.
     pub fn view(&self) -> Element<'_, Msg> {
         responsive(move |window| {
-            let panel = opaque(self.panel(panel_size(window)));
-            let backdrop = container(center(panel)).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-                background: Some(Background::Color(theme::tokens().scrim)),
-                ..container::Style::default()
-            });
-            // A click beside the panel closes it; `opaque` keeps everything below inert.
-            opaque(mouse_area(backdrop).on_press(Msg::Close))
+            let panel = self.panel(panel_size(window));
+            // A click beside the panel closes it.
+            overlay::modal(panel, Place::Top(PANEL_TOP), Some(Msg::Close))
         })
         .into()
     }
@@ -807,6 +797,31 @@ mod tests {
         assert_eq!(key_command(&Key::Character("a".into()), none), None);
         assert_eq!(key_command(&Key::Named(Named::Backspace), none), None);
         assert_eq!(key_command(&Key::Named(Named::Tab), Modifiers::CTRL), None);
+    }
+
+    #[test]
+    fn matching_letters_are_marked() {
+        let spans = |name: &str, query: &str| match_spans(name, query);
+        assert_eq!(spans("web01", ""), [("web01".to_owned(), false)]);
+        assert_eq!(
+            spans("dns-live-rec-01", "dns live"),
+            [("dns".to_owned(), true), ("-".to_owned(), false), ("live".to_owned(), true), ("-rec-01".to_owned(), false)]
+        );
+        // Case does not matter; every occurrence is marked.
+        assert_eq!(spans("Web-web", "WEB"), [("Web".to_owned(), true), ("-".to_owned(), false), ("web".to_owned(), true)]);
+        // A scattered (fuzzy) term marks its letters one by one.
+        assert_eq!(
+            spans("db-prod", "dpd"),
+            [("d".to_owned(), true), ("b-".to_owned(), false), ("p".to_owned(), true), ("ro".to_owned(), false), ("d".to_owned(), true)]
+        );
+        // No match, nothing marked; the runs always add up to the name.
+        assert_eq!(spans("abc", "xyz"), [("abc".to_owned(), false)]);
+        assert_eq!(spans("grüße.example", "grü").iter().map(|(run, _)| run.as_str()).collect::<String>(), "grüße.example");
+    }
+
+    #[test]
+    fn row_pitch_includes_the_gap() {
+        assert_eq!(dim::list_row_height() + ROW_GAP, ROW_HEIGHT);
     }
 
     #[test]

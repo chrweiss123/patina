@@ -6,10 +6,11 @@
 //! vector: every (re)connect builds the command again through
 //! [`crate::hosts::command`], which validates host and user again.
 
-use iced::widget::{button, container, row, space, text};
-use iced::{Background, Border, Element, Length};
+use iced::widget::text;
+use iced::{Element, Length};
 
-use crate::theme;
+use crate::overlay::{self, BarKind};
+use crate::theme::{self, ButtonKind};
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr};
 use crate::session::PaneId;
@@ -115,12 +116,10 @@ pub fn disconnected_text(target: &str) -> String {
     fill(tr("Disconnected – {host}"), &[("host", target)])
 }
 
-/// Height of the bar; the terminal above it shrinks by this much.
-pub const BAR_HEIGHT: f32 = 30.0;
-
 /// The bar at the bottom of a pane that is not running, `None` while it runs.
 /// `target` is the launch title; `connect_all` offers "Connect all" (the pane
-/// belongs to a group, or its tab has several such panes).
+/// belongs to a group, or its tab has several such panes). The terminal above
+/// it shrinks by the bar's height.
 pub fn bar<'a>(id: PaneId, status: Status, target: &str, connect_all: bool) -> Option<Element<'a, Msg>> {
     let t = theme::tokens();
     let (message, buttons): (String, Vec<Element<'a, Msg>>) = match status {
@@ -138,53 +137,14 @@ pub fn bar<'a>(id: PaneId, status: Status, target: &str, connect_all: bool) -> O
         }
     };
     let ended = matches!(status, Status::Ended { .. });
-    let label = text(message).size(13).color(if ended { t.text } else { t.text_tertiary });
-    let content = row![label, space::horizontal()].extend(buttons).spacing(8).align_y(iced::Alignment::Center);
-    Some(
-        container(content)
-            .padding([0, 8])
-            .width(Length::Fill)
-            .height(Length::Fixed(BAR_HEIGHT))
-            .align_y(iced::alignment::Vertical::Center)
-            .style(move |_theme| {
-                let t = theme::tokens();
-                container::Style {
-                    background: Some(Background::Color(t.card)),
-                    border: Border {
-                        color: if ended { t.verdigris } else { t.line },
-                        width: 1.0,
-                        radius: 0.0.into(),
-                    },
-                    ..container::Style::default()
-                }
-            })
-            .into(),
-    )
+    let label = text(message).size(theme::dim::font_ui()).color(if ended { t.text } else { t.text_secondary }).width(Length::Fill);
+    let kind = if ended { BarKind::Accent } else { BarKind::Neutral };
+    Some(overlay::bar(overlay::bar_row(label.into(), buttons), kind).into())
 }
 
-/// A small button in the style of the dialogs: the primary one filled with the accent.
+/// A bar button: the primary one filled with the accent.
 fn action<'a>(label: &'static str, message: Msg, primary: bool) -> Element<'a, Msg> {
-    button(text(label).size(13))
-        .padding([2, 10])
-        .on_press(message)
-        .style(move |_theme, status| {
-            let t = theme::tokens();
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let background = match (primary, hovered) {
-                (true, false) => t.verdigris,
-                (true, true) => t.verdigris_hover,
-                (false, false) => t.card,
-                (false, true) => t.fill_subtle,
-            };
-            let border = if hovered { t.text } else { t.line };
-            button::Style {
-                background: Some(Background::Color(background)),
-                text_color: if primary { t.on_verdigris } else { t.text },
-                border: Border { color: border, width: 1.0, radius: 3.0.into() },
-                ..button::Style::default()
-            }
-        })
-        .into()
+    overlay::compact_action(tr(label), if primary { ButtonKind::Primary } else { ButtonKind::Secondary }, Some(message))
 }
 
 #[cfg(test)]

@@ -9,9 +9,6 @@
 //! click-catcher), so an appearance animation (fade, slide) only has to be added
 //! to these two functions.
 
-// Some helpers are used by only one overlay yet (settings follow in a later stage).
-#![allow(dead_code)]
-
 use crate::fonts;
 use crate::icons::{self, Glyph};
 use crate::theme::{self, dim, ButtonKind, PillKind, Surface};
@@ -88,6 +85,7 @@ pub fn modal<'a, M: Clone + 'a>(card: impl Into<Element<'a, M>>, place: Place, o
 // ---- Text ----
 
 /// Dialog title: Inter SemiBold.
+#[allow(dead_code)] // for the settings dialog (next stage)
 pub fn title<'a, M: 'a>(label: impl IntoFragment<'a>) -> Element<'a, M> {
     text(label).size(dim::font_heading()).font(fonts::UI_SEMIBOLD).into()
 }
@@ -157,14 +155,10 @@ pub fn footer_style(card_radius: f32) -> impl Fn(&iced::Theme) -> container::Sty
     }
 }
 
-/// The line between a dialog's header/body/footer sections, drawn as a card-wide strip.
-pub fn section<'a, M: 'a>(content: impl Into<Element<'a, M>>, padding: impl Into<Padding>) -> Container<'a, M> {
-    container(content).padding(padding).width(Length::Fill)
-}
-
 // ---- Pills, chips and tags ----
 
 /// A fully round small label (11 px semibold), as in the pane header.
+#[allow(dead_code)] // for the settings dialog (next stage)
 pub fn pill<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<'a, M> {
     container(text(label).size(dim::font_caption()).font(fonts::UI_SEMIBOLD))
         .padding(theme::pill_padding())
@@ -432,11 +426,6 @@ pub fn bar<'a, M: 'a>(content: impl Into<Element<'a, M>>, kind: BarKind) -> Cont
 /// The bar's row: message on the left (filling), the buttons right.
 pub fn bar_row<'a, M: 'a>(message: Element<'a, M>, buttons: Vec<Element<'a, M>>) -> Element<'a, M> {
     row![message].extend(buttons).spacing(dim::space_m()).align_y(alignment::Vertical::Center).into()
-}
-
-/// Gives a stack of `column!` children the standard dialog spacing.
-pub fn stack_spacing() -> f32 {
-    dim::space_l()
 }
 
 /// A labelled field: small secondary label above the field.

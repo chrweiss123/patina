@@ -12,5 +12,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Invalid user name", "Ungültiger Benutzername"),
     ("No matching hosts", "Keine passenden Hosts"),
     ("{count} selected", "{count} ausgewählt"),
-    ("↑↓ move · Tab select · Enter connect · Esc close", "↑↓ wählen · Tab markieren · Enter verbinden · Esc schließen"),
+    ("move", "wählen"),
+    ("select", "markieren"),
+    ("connect", "verbinden"),
 ];

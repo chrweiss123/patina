@@ -11,11 +11,13 @@
 //! confirmation shown before a dangerous command reaches a live host.
 //! `main.rs` keeps the state and decides when to ask (`App::broadcast_send`).
 
-use iced::widget::{button, center, column, container, mouse_area, opaque, row, text};
-use iced::{Background, Border, Color, Element, Length};
+use iced::widget::{column, container, row, text};
+use iced::{Element, Length};
 
 use crate::broadcast::Origin;
-use crate::theme;
+use crate::icons::Glyph;
+use crate::overlay::{self, CardKind, Place};
+use crate::theme::{self, ButtonKind, PillKind};
 use crate::i18n::{fill, tr};
 use crate::session::PaneId;
 
@@ -782,11 +784,6 @@ pub fn host_lines(hosts: &[String]) -> Vec<String> {
     lines
 }
 
-/// The muted red of the live mark (distinct from the copper of broadcast).
-fn live_color(alpha: f32) -> Color {
-    Color { a: alpha, ..theme::tokens().live_text }
-}
-
 /// The "LIVE" pill in a live pane's header row.
 pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
     container(text(tr("LIVE")).size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))
@@ -799,56 +796,37 @@ pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
 /// Cancel is the default: Enter and Escape cancel, as does a click beside the
 /// panel; only the button or Ctrl+Enter runs the command.
 pub fn confirm_dialog(pending: &PendingRun) -> Element<'_, Msg> {
-    let action = |label: &'static str, message: Msg, danger: bool| {
-        button(text(tr(label)).size(14)).padding([4, 14]).on_press(message).style(move |_theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let t = theme::tokens();
-            let background = match (danger, hovered) {
-                (true, _) => t.live_text,
-                (false, false) => t.card,
-                (false, true) => t.fill_subtle,
-            };
-            let border = if hovered { t.text } else if danger { t.live_text } else { t.verdigris };
-            button::Style {
-                background: Some(Background::Color(background)),
-                text_color: if danger { t.pane } else { t.text },
-                border: Border { color: border, width: 1.0, radius: 3.0.into() },
-                ..button::Style::default()
-            }
-        })
-    };
-    let muted = || theme::tokens().text_tertiary;
+    let t = theme::tokens();
     let run = if matches!(pending.origin, Origin::Paste(_)) { "Paste" } else { "Run" };
-    let mut content = column![].spacing(10);
+    let header = row![overlay::icon_tile(Glyph::Warning, PillKind::Live), text(question(pending)).size(theme::dim::font_heading()).font(crate::fonts::UI_SEMIBOLD).width(Length::Fill)]
+        .spacing(theme::dim::space_l())
+        .align_y(iced::Alignment::Center);
+    let mut content = column![header].spacing(theme::dim::space_l() + 2.0);
     if let Some(note) = paste_note(pending) {
-        content = content.push(text(note).size(14));
+        content = content.push(text(note).size(theme::dim::font_ui()).color(t.text_secondary));
     }
-    content = content.push(text(question(pending)).size(15));
-    let hosts = column(host_lines(&pending.warning.hosts).into_iter().map(|host| text(host).size(13).color(live_color(1.0)).into()))
-        .spacing(2);
-    content = content.push(hosts);
+    let hosts = column(
+        host_lines(&pending.warning.hosts)
+            .into_iter()
+            .map(|host| text(host).size(theme::dim::font_small()).font(crate::fonts::TERMINAL_FONT).color(t.text_icon).into()),
+    )
+    .spacing(theme::dim::space_xxs() + 1.0);
+    content = content.push(overlay::inset(hosts).padding([theme::dim::space_m(), theme::dim::space_l()]).width(Length::Fill));
     let rule = fill(tr("Matches the rule “{rule}”."), &[("rule", &shown_command(&pending.warning.rule))]);
-    content = content.push(text(rule).size(12).color(muted()));
+    content = content.push(overlay::hint(rule));
     if pending.warning.uncertain {
-        content = content.push(text(tr("The line was edited in ways Patina cannot follow; the shell may see more.")).size(12).color(muted()));
+        content = content.push(overlay::hint(tr("The line was edited in ways Patina cannot follow; the shell may see more.")));
     }
-    content = content.push(text(tr("Enter cancels, Ctrl+Enter confirms.")).size(12).color(muted()));
-    let buttons = row![iced::widget::space::horizontal(), action("Cancel", Msg::Cancel, false), action(run, Msg::Run, true)].spacing(8);
-    let panel = container(content.push(buttons))
-        .padding(16)
-        .width(Length::Fixed(440.0))
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(theme::tokens().card)),
-            text_color: Some(theme::tokens().text),
-            border: Border { color: live_color(1.0), width: 1.0, radius: 6.0.into() },
-            ..container::Style::default()
-        });
-    let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-        background: Some(Background::Color(theme::tokens().scrim)),
-        ..container::Style::default()
-    });
-    // A click beside the panel cancels; `opaque` keeps everything below inert.
-    opaque(mouse_area(backdrop).on_press(Msg::Cancel))
+    content = content.push(overlay::hint(tr("Enter cancels, Ctrl+Enter confirms.")));
+    // Cancel is the default (Enter, Escape, a click beside the card); only this button or Ctrl+Enter runs.
+    let buttons = row![
+        iced::widget::space::horizontal(),
+        overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
+        overlay::action(tr(run), ButtonKind::Danger, Some(Msg::Run)),
+    ]
+    .spacing(theme::dim::space_m());
+    let card = overlay::card(content.push(buttons), CardKind::Panel).padding(22).width(Length::Fixed(theme::dim::confirm_width()));
+    overlay::modal(card, Place::Center, Some(Msg::Cancel))
 }
 
 // ---------------------------------------------------------------------------

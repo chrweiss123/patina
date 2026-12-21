@@ -9,10 +9,14 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, center, checkbox, column, container, opaque, row, text, text_editor, text_input};
-use iced::{Background, Border, Color, Element, Length};
+use iced::widget::{button, column, container, responsive, row, scrollable, space, text, text_editor, text_input};
+use iced::Element;
+use iced::Length;
 
-use crate::theme;
+use crate::fonts;
+use crate::icons::{self, Glyph};
+use crate::overlay::{self, CardKind, Place};
+use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::hosts::lists::{HostList, MAX_NAME_CHARS};
 use crate::hosts::{self, Connect, Host, ParsedList, SourceId};
 use crate::i18n::{fill, tr};
@@ -21,10 +25,11 @@ use crate::i18n::{fill, tr};
 pub const MAX_INVALID_SHOWN: usize = 6;
 /// Longest invalid entry shown, in characters.
 const MAX_TOKEN_CHARS: usize = 24;
-const PANEL_WIDTH: f32 = 540.0;
-const EDITOR_HEIGHT: f32 = 200.0;
-const LABEL_SIZE: f32 = 14.0;
-const HINT_SIZE: f32 = 12.0;
+/// Height of the dialog and the room kept at the window edges (design pixels).
+const PANEL_HEIGHT: f32 = 640.0;
+const MARGIN: f32 = 24.0;
+/// Recognised hosts listed in the preview; the rest is summed up.
+const MAX_PREVIEW_HOSTS: usize = 200;
 
 /// Messages of the dialog.
 #[derive(Clone, Debug)]
@@ -238,18 +243,57 @@ impl State {
 
     /// The modal dialog over the whole window.
     pub fn view(&self) -> Element<'_, Msg> {
-        let t = theme::tokens();
-        let form = &self.form;
-        let muted = t.text_tertiary;
-        let danger = t.live_text;
+        responsive(move |window| {
+            let width = dim::host_list_width().min((window.width - 2.0 * MARGIN).max(0.0));
+            let height = PANEL_HEIGHT.min((window.height - 2.0 * MARGIN).max(0.0));
+            let card = overlay::card(self.panel(), CardKind::Dialog).width(Length::Fixed(width)).height(Length::Fixed(height));
+            // A click beside the card does not cancel, so a pasted list is not lost by accident.
+            overlay::modal(card, Place::Center, None)
+        })
+        .into()
+    }
 
+    /// Title, the two columns (pasted list; what was recognised and the fields) and the footer.
+    fn panel(&self) -> Element<'_, Msg> {
+        let columns = row![self.list_column(), self.recognised_column()].spacing(18).height(Length::Fill);
+        column![
+            self.header(),
+            overlay::divider(),
+            container(columns).padding([18.0, 22.0]).height(Length::Fill),
+            overlay::divider(),
+            self.footer(),
+        ]
+        .into()
+    }
+
+    fn header(&self) -> Element<'_, Msg> {
+        let t = theme::tokens();
+        let heading = column![
+            overlay::title_sized(tr("Open hosts"), 17.0),
+            overlay::hint(tr("Paste or type host names: one per line or separated by spaces, tabs, commas or semicolons. user@host keeps its own user.")),
+        ]
+        .spacing(dim::space_xxs())
+        .width(Length::Fill);
+        let close = button(container(icons::icon(Glyph::TabClose, t.text_tertiary, dim::scaled(13.0))).center(Length::Fill))
+            .padding(0)
+            .width(Length::Fixed(dim::scaled(30.0)))
+            .height(Length::Fixed(dim::scaled(30.0)))
+            .on_press(Msg::Cancel)
+            .style(theme::button_style(ButtonKind::Secondary));
+        container(row![heading, close].spacing(dim::space_l()).align_y(iced::Alignment::Center)).padding([18.0, 22.0]).into()
+    }
+
+    /// Left: the editor with the pasted text.
+    fn list_column(&self) -> Element<'_, Msg> {
         let editor = text_editor(&self.content)
             .id(self.editor_id.clone())
             .placeholder("web01 web02 web03\nroot@db01, db02")
             .on_action(Msg::Edit)
-            .height(Length::Fixed(EDITOR_HEIGHT))
-            .size(LABEL_SIZE)
-            .padding(6)
+            .height(Length::Fill)
+            .size(dim::font_small())
+            .font(fonts::TERMINAL_FONT)
+            .padding(12)
+            .style(overlay::editor_style(10.0))
             // Ctrl+Enter and Escape are the dialog's (handled by the app), not the editor's.
             .key_binding(|press| {
                 if is_open_chord(&press.key, press.modifiers) || matches!(press.key, Key::Named(Named::Escape)) {
@@ -257,126 +301,111 @@ impl State {
                 }
                 text_editor::Binding::from_key_press(press)
             });
+        column![overlay::section_label(tr("Pasted list")), editor].spacing(dim::space_m()).width(Length::FillPortion(1)).into()
+    }
 
-        let mut status = vec![text(form.count_text()).size(LABEL_SIZE).into()];
+    /// Right: chips with the counts, the recognised hosts, the user and list name fields.
+    fn recognised_column(&self) -> Element<'_, Msg> {
+        let t = theme::tokens();
+        let form = &self.form;
+        let valid = form.parsed.valid.len();
+        let mut chips: Vec<Element<'_, Msg>> = vec![overlay::chip(form.count_text(), if valid > 0 { PillKind::Verdigris } else { PillKind::Neutral })];
         if let Some(duplicates) = form.duplicates_text() {
-            status.push(text("·").size(LABEL_SIZE).color(muted).into());
-            status.push(text(duplicates).size(LABEL_SIZE).color(muted).into());
+            chips.push(overlay::chip(duplicates, PillKind::Neutral));
         }
-        let mut body: Vec<Element<'_, Msg>> = vec![
-            text(tr("Open hosts")).size(18).into(),
-            hint(
-                tr("Paste or type host names: one per line or separated by spaces, tabs, commas or semicolons. user@host keeps its own user.").to_owned(),
-                muted,
-            ),
-            editor.into(),
-            row(status).spacing(6).into(),
-        ];
+        let invalid = form.parsed.invalid.len();
+        if invalid > 0 {
+            chips.push(overlay::chip(fill(tr("{count} invalid"), &[("count", &invalid.to_string())]), PillKind::Live));
+        }
+
+        let mut lines: Vec<Element<'_, Msg>> = form
+            .parsed
+            .valid
+            .iter()
+            .take(MAX_PREVIEW_HOSTS)
+            .map(|host| {
+                let shown = match &host.user {
+                    Some(user) => format!("{user}@{}", host.host),
+                    None => host.host.clone(),
+                };
+                text(shown).size(dim::font_small()).font(fonts::TERMINAL_FONT).color(t.text_icon).into()
+            })
+            .collect();
+        if valid > MAX_PREVIEW_HOSTS {
+            lines.push(overlay::hint(fill(tr("and {count} more"), &[("count", &(valid - MAX_PREVIEW_HOSTS).to_string())])));
+        }
         if let Some(invalid) = form.invalid_text() {
-            body.push(hint(invalid, danger));
+            lines.push(overlay::hint_colored(invalid, t.live_text));
         }
+        let preview = overlay::inset(scrollable(column(lines).spacing(dim::space_s()).width(Length::Fill)).width(Length::Fill).height(Length::Fill))
+            .padding([dim::space_m(), dim::space_l()])
+            .width(Length::Fill)
+            .height(Length::Fill);
 
         let user = text_input(tr("ssh default"), &form.user)
             .on_input(Msg::User)
             .on_submit(Msg::Open)
-            .size(LABEL_SIZE)
-            .padding([3, 6])
-            .width(Length::Fixed(200.0));
-        body.push(
-            row![
-                column![
-                    text(tr("User")).size(LABEL_SIZE),
-                    hint(tr("Overrides the user of every host. Empty: user@host or the ssh default.").to_owned(), muted),
-                ]
-                .spacing(2)
-                .width(Length::Fill),
-                user,
-            ]
-            .spacing(12)
-            .align_y(iced::Alignment::Center)
-            .into(),
-        );
-        if !form.user_valid() {
-            body.push(hint(tr("Not a valid user name.").to_owned(), danger));
-        }
+            .size(dim::font_ui())
+            .padding([0.0, 10.0])
+            .width(Length::Fill)
+            .style(overlay::input_style(dim::radius_button()));
+        // The name only applies with "Save as host list": inert (greyed) without it.
+        let name = text_input(tr("List name"), &form.name)
+            .on_input_maybe(form.save.then_some(Msg::Name))
+            .on_submit(Msg::Open)
+            .size(dim::font_ui())
+            .padding([0.0, 10.0])
+            .width(Length::Fill)
+            .style(overlay::input_style(dim::radius_button()));
+        let user = container(user).height(Length::Fixed(dim::control_height())).align_y(iced::alignment::Vertical::Center);
+        let name = container(name).height(Length::Fixed(dim::control_height())).align_y(iced::alignment::Vertical::Center);
+        let fields = row![overlay::labeled(tr("User"), user), overlay::labeled(tr("List name"), name)].spacing(10);
 
-        body.push(checkbox(form.save).label(tr("Save as host list")).on_toggle(Msg::Save).size(16).text_size(LABEL_SIZE).into());
+        let mut notes: Vec<Element<'_, Msg>> =
+            vec![overlay::hint(tr("Overrides the user of every host. Empty: user@host or the ssh default."))];
+        if !form.user_valid() {
+            notes.push(overlay::hint_colored(tr("Not a valid user name."), t.live_text));
+        }
         if form.save {
-            body.push(
-                text_input(tr("List name"), &form.name)
-                    .on_input(Msg::Name)
-                    .on_submit(Msg::Open)
-                    .size(LABEL_SIZE)
-                    .padding([3, 6])
-                    .into(),
-            );
             if !form.name_valid() {
-                body.push(hint(tr("Enter a name for the list (up to 100 characters).").to_owned(), danger));
+                notes.push(overlay::hint_colored(tr("Enter a name for the list (up to 100 characters)."), t.live_text));
             } else if form.replaces_existing() {
-                body.push(hint(tr("Replaces the existing list with this name.").to_owned(), t.copper));
+                notes.push(overlay::hint_colored(tr("Replaces the existing list with this name."), t.copper_text_strong));
             }
             if form.users_lost() {
-                body.push(hint(tr("The list keeps one user for all hosts; users from user@host entries are not saved.").to_owned(), muted));
+                notes.push(overlay::hint(tr("The list keeps one user for all hosts; users from user@host entries are not saved.")));
             }
         }
 
-        let buttons = row![
-            container(hint(tr("Ctrl+Enter opens, Esc cancels.").to_owned(), muted)).width(Length::Fill),
-            action_button(tr("Cancel"), Some(Msg::Cancel), false),
-            action_button(tr("Open"), form.can_open().then_some(Msg::Open), true),
+        column![
+            overlay::section_label(tr("Recognized")),
+            row(chips).spacing(dim::space_s()).wrap(),
+            preview,
+            fields,
+            column(notes).spacing(dim::space_xxs()),
         ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center);
-        body.push(buttons.into());
-
-        let panel = container(column(body).spacing(10))
-            .padding(16)
-            .width(Length::Fixed(PANEL_WIDTH))
-            .style(|_theme| {
-                let t = theme::tokens();
-                container::Style {
-                    background: Some(Background::Color(t.card)),
-                    text_color: Some(t.text),
-                    border: Border { color: t.line, width: 1.0, radius: 6.0.into() },
-                    ..container::Style::default()
-                }
-            });
-        let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-            background: Some(Background::Color(theme::tokens().scrim)),
-            ..container::Style::default()
-        });
-        // `opaque` keeps everything below inert. A click beside the panel does not
-        // cancel, so a pasted list is not lost by accident.
-        opaque(backdrop)
+        .spacing(dim::space_l())
+        .width(Length::FillPortion(1))
+        .into()
     }
-}
 
-/// A small line of text below a field.
-fn hint<'a>(message: String, color: Color) -> Element<'a, Msg> {
-    text(message).size(HINT_SIZE).color(color).into()
-}
-
-/// "Open" (copper, the primary action) and "Cancel"; `None` = disabled.
-fn action_button<'a>(label: &'static str, message: Option<Msg>, primary: bool) -> Element<'a, Msg> {
-    button(text(label).size(LABEL_SIZE)).padding([4, 14]).on_press_maybe(message).style(move |_theme, status| {
-        let t = theme::tokens();
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let disabled = matches!(status, button::Status::Disabled);
-        let (background, foreground) = match (primary, disabled, hovered) {
-            (_, true, _) => (t.card, t.text_weak),
-            (true, false, _) => (t.copper, t.pane),
-            (false, false, false) => (t.card, t.text),
-            (false, false, true) => (t.fill_subtle, t.text),
-        };
-        let border = if hovered && !disabled { t.text } else { t.line };
-        button::Style {
-            background: Some(Background::Color(background)),
-            text_color: foreground,
-            border: Border { color: border, width: 1.0, radius: 3.0.into() },
-            ..button::Style::default()
-        }
-    })
-    .into()
+    fn footer(&self) -> Element<'_, Msg> {
+        let form = &self.form;
+        let line = row![
+            overlay::switch(form.save, tr("Save as host list"), Msg::Save),
+            overlay::hint(tr("Ctrl+Enter opens, Esc cancels.")),
+            space::horizontal(),
+            overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
+            overlay::action(tr("Open"), ButtonKind::Primary, form.can_open().then_some(Msg::Open)),
+        ]
+        .spacing(dim::space_xl())
+        .align_y(iced::Alignment::Center);
+        container(line)
+            .padding([14.0, 22.0])
+            .width(Length::Fill)
+            .style(overlay::footer_style(CardKind::Dialog.radius()))
+            .into()
+    }
 }
 
 #[cfg(test)]

@@ -7,12 +7,15 @@
 //! confirmation, what the input line sends) and the small widgets (badge,
 //! border, input line, paste confirmation). `main.rs` keeps the state.
 
-use iced::widget::{button, center, column, container, mouse_area, opaque, row, text, text_input};
-use iced::{Background, Border, Color, Element, Length};
+use iced::widget::{button, column, container, row, text, text_input};
+use iced::{Background, Border, Color, Element, Length, Padding};
 
 use crate::fonts;
-use crate::theme::{self, PillKind};
-use crate::i18n::tr;
+use crate::icons::{self, Glyph};
+use crate::overlay;
+use crate::overlay::{CardKind, Place};
+use crate::theme::{self, ButtonKind, PillKind, Surface};
+use crate::i18n::{fill, tr};
 use crate::session::PaneId;
 use crate::titlebar::TabId;
 
@@ -106,10 +109,6 @@ pub fn input_line_bytes(line: &str) -> Vec<u8> {
     bytes
 }
 
-fn copper() -> Color {
-    theme::tokens().copper
-}
-
 /// The pill at the start of a pane's header row while its tab broadcasts:
 /// "Broadcast" in copper, or a muted "Broadcast off" for an excluded pane.
 /// A click toggles the pane's exclusion.
@@ -134,69 +133,57 @@ pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
         .into()
 }
 
-/// The input line row at the bottom of a broadcasting tab.
+/// The input line row at the bottom of a broadcasting tab: a copper-bordered
+/// card with the broadcast icon, the field, the number of target panes and "Send".
 pub fn input_bar(line: &InputLine, panes: usize) -> Element<'_, Msg> {
-    let hint = crate::i18n::fill(tr("Send to {panes} panes"), &[("panes", &panes.to_string())]);
-    let label = text(tr("Broadcast")).size(13).color(copper());
-    let field = text_input(&hint, &line.value)
+    let t = theme::tokens();
+    let count = panes.to_string();
+    let placeholder = fill(tr("Send to {panes} panes"), &[("panes", &count)]);
+    let field = text_input(&placeholder, &line.value)
         .id(line.id.clone())
         .on_input(Msg::Input)
         .on_submit(Msg::Submit)
-        .size(13)
-        .padding([3, 6])
-        .width(Length::Fill);
-    container(row![label, field].spacing(8).align_y(iced::Alignment::Center))
-        .padding([4, 8])
+        .size(theme::dim::font_mono())
+        .font(fonts::TERMINAL_FONT)
+        .padding(0)
         .width(Length::Fill)
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(theme::tokens().card)),
-            border: Border { color: copper(), width: 1.0, radius: 0.0.into() },
-            ..container::Style::default()
-        })
+        .style(overlay::bare_input_style);
+    let content = row![
+        icons::icon(Glyph::Broadcast, t.copper_text, theme::dim::scaled(16.0)),
+        field,
+        text(fill(tr("to {panes} panes"), &[("panes", &count)])).size(theme::dim::font_small()).color(t.text_tertiary),
+        overlay::action(tr("Send"), ButtonKind::Copper, Some(Msg::Submit)),
+    ]
+    .spacing(10)
+    .align_y(iced::Alignment::Center);
+    container(content)
+        .padding(Padding { top: 0.0, right: theme::dim::space_m(), bottom: 0.0, left: 14.0 })
+        .width(Length::Fill)
+        .height(Length::Fixed(theme::dim::scaled(48.0)))
+        .align_y(iced::alignment::Vertical::Center)
+        .style(theme::container_style(Surface::BroadcastBar, theme::dim::radius_card()))
         .into()
 }
 
 /// The modal paste confirmation: Paste / Cancel (Enter / Escape).
 pub fn confirm_dialog(pending: &PendingPaste) -> Element<'_, Msg> {
-    let action = |label: &'static str, message: Msg, primary: bool| {
-        button(text(tr(label)).size(14)).padding([4, 14]).on_press(message).style(move |_theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let t = theme::tokens();
-            let background = match (primary, hovered) {
-                (true, _) => t.copper,
-                (false, false) => t.card,
-                (false, true) => t.fill_subtle,
-            };
-            let border = if hovered { t.text } else { t.line };
-            button::Style {
-                background: Some(Background::Color(background)),
-                text_color: if primary { t.on_copper } else { t.text },
-                border: Border { color: border, width: 1.0, radius: 3.0.into() },
-                ..button::Style::default()
-            }
-        })
-    };
+    let header = row![
+        overlay::icon_tile(Glyph::Broadcast, PillKind::Copper),
+        text(question(pending)).size(theme::dim::font_heading()).font(fonts::UI_SEMIBOLD).width(Length::Fill),
+    ]
+    .spacing(theme::dim::space_l())
+    .align_y(iced::Alignment::Center);
     let buttons = row![
         iced::widget::space::horizontal(),
-        action("Cancel", Msg::CancelPaste, false),
-        action("Paste", Msg::ConfirmPaste, true)
+        overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::CancelPaste)),
+        overlay::action(tr("Paste"), ButtonKind::Copper, Some(Msg::ConfirmPaste)),
     ]
-    .spacing(8);
-    let panel = container(column![text(question(pending)).size(15), buttons].spacing(16))
-        .padding(16)
-        .width(Length::Fixed(380.0))
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(theme::tokens().card)),
-            text_color: Some(theme::tokens().text),
-            border: Border { color: copper(), width: 1.0, radius: 6.0.into() },
-            ..container::Style::default()
-        });
-    let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-        background: Some(Background::Color(theme::tokens().scrim)),
-        ..container::Style::default()
-    });
-    // A click beside the panel cancels; `opaque` keeps everything below inert.
-    opaque(mouse_area(backdrop).on_press(Msg::CancelPaste))
+    .spacing(theme::dim::space_m());
+    let card = overlay::card(column![header, buttons].spacing(theme::dim::space_xxl()), CardKind::Panel)
+        .padding(22)
+        .width(Length::Fixed(theme::dim::confirm_width()));
+    // A click beside the card cancels.
+    overlay::modal(card, Place::Center, Some(Msg::CancelPaste))
 }
 
 #[cfg(test)]
