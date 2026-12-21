@@ -26,6 +26,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 minisign-verify = "0.3.2"
 serde_json = "1.0.157"
 serde = { version = "1.0.230", features = ["derive"] }
+png = "0.18.1"
 
 [profile.dev]
 # Weniger Debug-Info spart Bauzeit und Speicher

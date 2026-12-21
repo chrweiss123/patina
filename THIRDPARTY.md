@@ -8,10 +8,14 @@ mehreren Lizenzen („OR“) gilt die jeweils frei wählbare Alternative; für
 Mitgeliefert wird außerdem die Schrift DejaVu Sans Mono (Bitstream-Vera-Lizenz,
 siehe `assets/fonts/LIZENZ-DejaVu.txt`).
 
+Das Logo (`assets/logo`) enthält den Schriftzug „Patina“ in Space Grotesk SemiBold
+(SIL Open Font License 1.1) als Pfade; die Schrift selbst wird nicht mitgeliefert.
+
 | Crate | Version | Lizenz |
 |-------|---------|--------|
 | ab_glyph | 0.2.33 | Apache-2.0 |
 | ab_glyph_rasterizer | 0.1.10 | Apache-2.0 |
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | ahash | 0.8.17 | MIT OR Apache-2.0 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
 | alacritty_terminal | 0.26.0 | Apache-2.0 |
@@ -40,6 +44,7 @@ siehe `assets/fonts/LIZENZ-DejaVu.txt`).
 | codespan-reporting | 0.12.0 | Apache-2.0 |
 | core_maths | 0.1.1 | MIT |
 | cosmic-text | 0.15.0 | MIT OR Apache-2.0 |
+| crc32fast | 1.5.6 | MIT OR Apache-2.0 |
 | cryoglyph | 0.1.0 | MIT OR Apache-2.0 OR Zlib |
 | ctor | 0.10.1 | Apache-2.0 OR MIT |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib |
@@ -52,7 +57,9 @@ siehe `assets/fonts/LIZENZ-DejaVu.txt`).
 | etagere | 0.2.15 | MIT/Apache-2.0 |
 | euclid | 0.22.14 | MIT OR Apache-2.0 |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT |
+| fdeflate | 0.3.7 | MIT OR Apache-2.0 |
 | find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 |
 | float_next_after | 1.0.0 | MIT |
 | foldhash | 0.1.5 | Zlib |
 | foldhash | 0.2.0 | Zlib |
@@ -123,6 +130,8 @@ siehe `assets/fonts/LIZENZ-DejaVu.txt`).
 | memchr | 2.8.4 | Unlicense OR MIT |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 |
 | minisign-verify | 0.3.2 | MIT |
+| miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | naga | 27.0.3 | MIT OR Apache-2.0 |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
@@ -133,6 +142,7 @@ siehe `assets/fonts/LIZENZ-DejaVu.txt`).
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 |
+| png | 0.18.1 | MIT OR Apache-2.0 |
 | polling | 3.12.0 | Apache-2.0 OR MIT |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | profiling | 1.0.18 | MIT OR Apache-2.0 |
@@ -166,6 +176,7 @@ siehe `assets/fonts/LIZENZ-DejaVu.txt`).
 | shlex | 2.0.1 | MIT OR Apache-2.0 |
 | signal-hook | 0.4.6 | MIT OR Apache-2.0 |
 | signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 |
+| simd-adler32 | 0.3.10 | MIT |
 | skrifa | 0.37.0 | MIT OR Apache-2.0 |
 | skrifa | 0.50.0 | MIT OR Apache-2.0 |
 | slab | 0.4.12 | MIT |

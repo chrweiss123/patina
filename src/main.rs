@@ -27,6 +27,8 @@ use session::{sanitize_title, GridSize, PaneId, Session};
 use view::{measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent};
 
 const APP_TITLE: &str = "Patina";
+/// Fenster-Icon (256 px), fest eingebettet.
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/logo/png/patina-icon-256.png");
 const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
 /// Kleinste Rastergröße, die an die Shell gemeldet wird.
 const MIN_COLUMNS: usize = 2;
@@ -37,6 +39,20 @@ const PANE_SPACING: f32 = 4.0;
 const SPLIT_GRAB_MARGIN: f32 = 4.0;
 /// Kleinste Pane-Größe in Pixeln beim Ziehen eines Trenners.
 const MIN_PANE_SIZE: f32 = 60.0;
+
+/// Dekodiert das eingebettete Icon. Unter Wayland zeigt der Desktop das Icon über den
+/// Eintrag der `.desktop`-Datei (App-ID); das Fenster-Icon wirkt dort, wo es unterstützt wird (X11).
+fn window_icon() -> Option<iced::window::Icon> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(WINDOW_ICON_PNG)).read_info().ok()?;
+    let (color, depth) = reader.output_color_type();
+    if color != png::ColorType::Rgba || depth != png::BitDepth::Eight {
+        return None;
+    }
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    pixels.truncate(info.buffer_size());
+    iced::window::icon::from_rgba(pixels, info.width, info.height).ok()
+}
 
 fn main() -> iced::Result {
     // `--version` für Paket-Rauchtests und Fehlerberichte; startet kein Fenster.
@@ -54,6 +70,7 @@ fn main() -> iced::Result {
         .subscription(App::subscription)
         .window(iced::window::Settings {
             size: INITIAL_SIZE,
+            icon: window_icon(),
             platform_specific: iced::window::settings::PlatformSpecific {
                 application_id: "io.github.chrweiss123.Patina".to_owned(),
                 ..Default::default()
@@ -740,6 +757,11 @@ mod tests {
         assert_eq!(app.update, UpdateState::Idle);
         let _ = app.update(Message::UpdateFinished(Ok("9.9.9".into())));
         assert_eq!(app.update, UpdateState::Installed("9.9.9".into()));
+    }
+
+    #[test]
+    fn embedded_window_icon_decodes() {
+        assert!(window_icon().is_some());
     }
 
     #[test]

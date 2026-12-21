@@ -36,6 +36,8 @@ print("mehreren Lizenzen („OR“) gilt die jeweils frei wählbare Alternative;
 print("`Apache-2.0 OR GPL-2.0-only` wird Apache-2.0 gewählt.\n")
 print("Mitgeliefert wird außerdem die Schrift DejaVu Sans Mono (Bitstream-Vera-Lizenz,")
 print("siehe `assets/fonts/LIZENZ-DejaVu.txt`).\n")
+print("Das Logo (`assets/logo`) enthält den Schriftzug „Patina“ in Space Grotesk SemiBold")
+print("(SIL Open Font License 1.1) als Pfade; die Schrift selbst wird nicht mitgeliefert.\n")
 print("| Crate | Version | Lizenz |")
 print("|-------|---------|--------|")
 for name, version, lic, _repo in rows:
