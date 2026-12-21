@@ -1415,6 +1415,7 @@ impl App {
                     != (usize::from(current.num_cols), usize::from(current.num_lines))
                 {
                     pane.session.resize(grid, cell_pixels(metrics));
+                    pane.search_after_reflow();
                 }
                 pane.cache.clear();
             }
@@ -1743,6 +1744,7 @@ impl Pane {
         let current = self.session.window_size();
         if (grid.columns, grid.lines) != (usize::from(current.num_cols), usize::from(current.num_lines)) {
             self.session.resize(grid, cell_pixels(metrics));
+            self.search_after_reflow();
         }
     }
 
@@ -1756,7 +1758,16 @@ impl Pane {
             Size::new(f32::from(current.num_cols) * old.width, f32::from(current.num_lines) * old.height)
         };
         self.session.resize(grid_size(area, new), cell_pixels(new));
+        self.search_after_reflow();
         self.cache.clear();
+    }
+
+    /// A resize rewraps the lines and renumbers them; an open search must find its
+    /// matches again right away, not only with the next output.
+    fn search_after_reflow(&mut self) {
+        if let Some(search) = &mut self.search {
+            search.reflowed(&self.session.term.lock());
+        }
     }
 }
 
@@ -2938,6 +2949,27 @@ mod tests {
         type_text(&mut app, "echo back-again");
         enter(&mut app);
         assert!(wait_for(&app, "back-again"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn search_is_recomputed_when_zoom_reflows_the_grid() {
+        let mut app = app();
+        type_text(&mut app, "seq 1 80; echo finished");
+        enter(&mut app);
+        assert!(wait_for(&app, "finished"));
+        chord(&mut app, "F");
+        let id = app.focused().id;
+        let _ = app.update(Message::Search(id, SearchMsg::Input("finished".into())));
+        let fresh = |app: &App| search::find_all(&app.focused().session.term.lock(), "finished", false).0;
+        let before = app.focused().search.as_ref().unwrap().matches.clone();
+        assert_eq!(before, fresh(&app));
+
+        // Bigger cells: fewer rows and columns, the lines get new numbers.
+        ctrl(&mut app, "+", false);
+        let search = app.focused().search.as_ref().unwrap();
+        assert_ne!(search.matches, before, "the zoom should have moved the lines");
+        assert_eq!(search.matches, fresh(&app));
+        assert!(search.current.is_some_and(|i| i < search.matches.len()));
     }
 
     #[test]

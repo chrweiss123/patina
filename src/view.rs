@@ -375,12 +375,23 @@ impl Program<ViewEvent> for TerminalView<'_> {
         let mut geometries = vec![geometry];
         // The underline lives in its own layer and does not need the cache.
         if state.ctrl {
-            if let Some((row, link)) = cursor.position_in(bounds).and_then(|p| self.link_row_under(p)) {
+            if let Some(link) = cursor.position_in(bounds).and_then(|p| self.link_under(p)) {
+                let (offset, columns, lines) = {
+                    let term = self.term.lock();
+                    (term.grid().display_offset() as i32, term.columns(), term.screen_lines() as i32)
+                };
                 let mut frame = Frame::new(renderer, bounds.size());
-                let x = link.start as f32 * self.metrics.width;
-                let width = (link.end - link.start + 1) as f32 * self.metrics.width;
-                let y = (row as f32 + 1.0) * self.metrics.height - LINE_THICKNESS - 1.0;
-                frame.fill_rectangle(Point::new(x, y), Size::new(width, LINE_THICKNESS), to_iced(colors::palette().accent_pale));
+                // A URL on a soft-wrapped line covers several rows; the visible ones get underlined.
+                for (line, first, last) in link.rows(columns) {
+                    let row = line + offset;
+                    if !(0..lines).contains(&row) {
+                        continue;
+                    }
+                    let x = first as f32 * self.metrics.width;
+                    let width = (last - first + 1) as f32 * self.metrics.width;
+                    let y = (row as f32 + 1.0) * self.metrics.height - LINE_THICKNESS - 1.0;
+                    frame.fill_rectangle(Point::new(x, y), Size::new(width, LINE_THICKNESS), to_iced(colors::palette().accent_pale));
+                }
                 geometries.push(frame.into_geometry());
             }
         }
@@ -404,8 +415,8 @@ impl Program<ViewEvent> for TerminalView<'_> {
 }
 
 impl TerminalView<'_> {
-    /// URL under a position in the canvas, together with its screen row.
-    fn link_row_under(&self, position: Point) -> Option<(i32, links::Link)> {
+    /// URL under a position in the canvas.
+    fn link_under(&self, position: Point) -> Option<links::Link> {
         let term = self.term.lock();
         let offset = term.grid().display_offset() as i32;
         let column = (position.x / self.metrics.width).floor();
@@ -413,12 +424,7 @@ impl TerminalView<'_> {
         if column < 0.0 || row < 0.0 || column as usize >= term.columns() || row as usize >= term.screen_lines() {
             return None;
         }
-        let link = links::link_at(&term, row as i32 - offset, column as usize)?;
-        Some((row as i32, link))
-    }
-
-    fn link_under(&self, position: Point) -> Option<links::Link> {
-        self.link_row_under(position).map(|(_, link)| link)
+        links::link_at(&term, row as i32 - offset, column as usize)
     }
 
     /// Grid cell and cell half for a position in the canvas.
