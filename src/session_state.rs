@@ -3,10 +3,20 @@
 //! `session.rs`, which wraps the PTY).
 //!
 //! What is stored: the tabs (order and which one is active), each tab's split
-//! tree (axis and ratio of every split) and, per pane, its working directory and
-//! its user-chosen name, plus the fixed title of host group tabs. Nothing else -
-//! in particular no screen contents. Group panes (e.g. `ssh`) come back as plain
-//! shells without their host name; the group itself and broadcast are not kept.
+//! tree (axis and ratio of every split) and, per pane, its working directory,
+//! its name and whether it is excluded from broadcast. Host panes also keep
+//! their connection ([`LaunchSnap`]: host, optional user, ssh or tsh), and tabs
+//! of a host group their fixed title and their group ([`GroupSnap`]). Nothing
+//! else - in particular no screen contents, no commands or argument vectors and
+//! no credentials. Whether broadcast was on is not kept either.
+//!
+//! The group and launch fields were added to format version 1 as optional
+//! fields: files without them load as before (plain tabs and shells), and older
+//! versions of the app ignore them. A field of the wrong shape counts as absent.
+//!
+//! Restoring (in the app): a host pane comes back disconnected, showing its host
+//! and a button to connect; it never connects by itself. Use
+//! [`PaneSnap::valid_launch`] per pane and [`groups`] per snapshot.
 //!
 //! Semantics:
 //! - The file always describes the most recent state that had at least one pane.
@@ -22,6 +32,7 @@
 //! - Reading never fails loudly: a missing, corrupt, oversized, hostile or
 //!   foreign-version file simply means "no session" and a fresh tab is opened.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -29,6 +40,8 @@ use std::path::{Path, PathBuf};
 
 use iced::widget::pane_grid::{self, Axis, Configuration};
 use serde::{Deserialize, Serialize};
+
+use crate::hosts::{self, Connect};
 
 /// Schema version of the file; other versions are ignored.
 pub const VERSION: u32 = 1;
@@ -44,6 +57,10 @@ const MIN_RATIO: f32 = 0.1;
 const MAX_RATIO: f32 = 0.9;
 const FILE_NAME: &str = "session.json";
 const DIR_NAME: &str = "patina";
+
+/// Longest group name kept; the same room as `group.rs` leaves for " (12/12)"
+/// in the tab title.
+const MAX_GROUP_NAME_CHARS: usize = crate::panename::MAX_NAME_CHARS - 12;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -62,6 +79,42 @@ pub struct TabSnap {
     #[serde(default)]
     pub focus: usize,
     pub layout: Layout,
+    /// The host group this tab belongs to. Build it with [`GroupSnap::new`] and the
+    /// snapshot with [`Snapshot::new`]; read it back through [`groups`].
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub group: Option<GroupSnap>,
+}
+
+/// Membership of a tab in a host group.
+///
+/// All tabs of one group carry the same `key`. It only ties them together in
+/// the file: on load the app gives each group a fresh runtime id. `index` and
+/// `count` number the group's tabs in tab order (0-based) and are filled in by
+/// [`Snapshot::new`]; they let the loader detect a group whose tabs do not fit
+/// together (such a group falls back to plain tabs that keep their titles).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupSnap {
+    pub key: u64,
+    /// Name of the group (without the " (1/2)" of the tab title).
+    pub name: String,
+    pub index: usize,
+    pub count: usize,
+}
+
+/// The connection a pane ran: host, optional user and ssh/tsh - nothing else.
+/// Never an argument vector, a command or credentials; the app builds the
+/// command again from these with `hosts::command`.
+///
+/// The fields are private so that a value is either built by [`LaunchSnap::new`]
+/// (validated) or read from a file (validated again by [`sanitize`] and by
+/// [`PaneSnap::valid_launch`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchSnap {
+    host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    #[serde(default)]
+    connect: Connect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +133,10 @@ pub enum Layout {
         cwd: Option<String>,
         #[serde(default)]
         name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+        launch: Option<LaunchSnap>,
+        #[serde(default, skip_serializing_if = "is_false", deserialize_with = "lenient")]
+        excluded: bool,
     },
 }
 
@@ -88,6 +145,105 @@ pub enum Layout {
 pub struct PaneSnap {
     pub cwd: Option<String>,
     pub name: Option<String>,
+    /// The host connection of a host pane; `None` for a plain shell.
+    pub launch: Option<LaunchSnap>,
+    /// Excluded from broadcast.
+    pub excluded: bool,
+}
+
+impl PaneSnap {
+    /// The saved connection, only if it passes the host and user checks. Use this,
+    /// not the field, to decide whether a restored pane is a host pane.
+    #[allow(dead_code)] // wired up by the session restore of groups
+    pub fn valid_launch(&self) -> Option<&LaunchSnap> {
+        self.launch.as_ref().filter(|launch| launch.is_valid())
+    }
+}
+
+impl LaunchSnap {
+    /// The connection to save for a host pane; `None` if `host` or `user` would not
+    /// pass `hosts::validate_host` / `validate_user` (nothing invalid is written).
+    #[allow(dead_code)] // wired up by the session restore of groups
+    pub fn new(host: &str, user: Option<&str>, connect: Connect) -> Option<Self> {
+        let launch = Self { host: host.to_owned(), user: user.map(str::to_owned), connect };
+        launch.is_valid().then_some(launch)
+    }
+
+    #[allow(dead_code)] // wired up by the session restore of groups
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    #[allow(dead_code)] // wired up by the session restore of groups
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
+    }
+
+    #[allow(dead_code)] // wired up by the session restore of groups
+    pub fn connect(&self) -> Connect {
+        self.connect
+    }
+
+    fn is_valid(&self) -> bool {
+        hosts::validate_host(&self.host) && self.user.as_deref().is_none_or(hosts::validate_user)
+    }
+}
+
+impl GroupSnap {
+    /// Group membership for a tab while building a snapshot. `key` is the runtime
+    /// group id (any value shared by the group's tabs will do); `index` and
+    /// `count` are set by [`Snapshot::new`].
+    #[allow(dead_code)] // wired up by the session restore of groups
+    pub fn new(key: u64, name: &str) -> Self {
+        Self { key, name: name.to_owned(), index: 0, count: 0 }
+    }
+}
+
+impl Snapshot {
+    /// A snapshot ready to be written. Numbers the tabs of every group (`index`,
+    /// `count` of [`GroupSnap`]) in tab order, so tabs closed or moved since the
+    /// group was opened still form a consistent group.
+    #[allow(dead_code)] // wired up by the session restore of groups
+    pub fn new(active: usize, mut tabs: Vec<TabSnap>) -> Self {
+        let mut counts: HashMap<u64, usize> = HashMap::new();
+        for group in tabs.iter().filter_map(|tab| tab.group.as_ref()) {
+            *counts.entry(group.key).or_default() += 1;
+        }
+        let mut next: HashMap<u64, usize> = HashMap::new();
+        for group in tabs.iter_mut().filter_map(|tab| tab.group.as_mut()) {
+            let index = next.entry(group.key).or_default();
+            group.index = *index;
+            group.count = counts[&group.key];
+            *index += 1;
+        }
+        Self { version: VERSION, active, tabs }
+    }
+}
+
+/// The host groups of a snapshot: for each group, the indices of its tabs in
+/// `snapshot.tabs`, in tab order; groups in the order of their first tab. Only
+/// consistent groups are listed (see [`GroupSnap`]); tabs of any other group
+/// are plain tabs. All tabs of one inner list belong to one group, whose name is
+/// in their `group`.
+#[allow(dead_code)] // wired up by the session restore of groups
+pub fn groups(snapshot: &Snapshot) -> Vec<Vec<usize>> {
+    valid_groups(&snapshot.tabs)
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Reads one of the optional fields added after the first file format
+/// leniently: a value of the wrong shape counts as absent instead of rejecting
+/// the whole session.
+fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 impl From<Axis> for SplitAxis {
@@ -119,8 +275,8 @@ impl Layout {
                 b: Box::new(Self::from_node(b, leaf)),
             },
             pane_grid::Node::Pane(pane) => {
-                let PaneSnap { cwd, name } = leaf(*pane);
-                Self::Pane { cwd, name }
+                let PaneSnap { cwd, name, launch, excluded } = leaf(*pane);
+                Self::Pane { cwd, name, launch, excluded }
             }
         }
     }
@@ -130,7 +286,10 @@ impl Layout {
     /// `None` only if no leaf could be created at all.
     pub fn to_configuration<T>(&self, make: &mut dyn FnMut(PaneSnap) -> Option<T>) -> Option<Configuration<T>> {
         match self {
-            Self::Pane { cwd, name } => make(PaneSnap { cwd: cwd.clone(), name: name.clone() }).map(Configuration::Pane),
+            Self::Pane { cwd, name, launch, excluded } => {
+                make(PaneSnap { cwd: cwd.clone(), name: name.clone(), launch: launch.clone(), excluded: *excluded })
+                    .map(Configuration::Pane)
+            }
             Self::Split { axis, ratio, a, b } => {
                 let a = a.to_configuration(make);
                 let b = b.to_configuration(make);
@@ -182,13 +341,17 @@ pub fn leaf_handles(node: &pane_grid::Node) -> Vec<pane_grid::Pane> {
 
 /// Clamps and validates a snapshot read from disk. `None`: unusable (wrong
 /// version or nothing left). Tabs beyond `MAX_TABS` are cut off; a tab with too
-/// many panes or too deep nesting is dropped (both are logged).
+/// many panes or too deep nesting is dropped (both are logged). Below that level
+/// nothing is rejected, only dropped (and logged once): a launch with an invalid
+/// host or user (the pane becomes a plain shell), a group that is incomplete or
+/// inconsistent (its tabs become plain tabs and keep their titles).
 pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     if snapshot.version != VERSION {
         return None;
     }
     let wanted = snapshot.active;
     let mut dropped_before = 0;
+    let mut dropped_launches = 0;
     let mut tabs = Vec::new();
     let total = snapshot.tabs.len();
     for (index, tab) in snapshot.tabs.into_iter().enumerate() {
@@ -197,7 +360,7 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
             break;
         }
         let mut panes = 0;
-        let Some(layout) = sanitize_layout(tab.layout, 0, &mut panes) else {
+        let Some(layout) = sanitize_layout(tab.layout, 0, &mut panes, &mut dropped_launches) else {
             eprintln!(
                 "Session: tab {} is not restored (more than {MAX_PANES_PER_TAB} panes or nested deeper than {MAX_DEPTH})",
                 index + 1
@@ -210,35 +373,101 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
         };
         let focus = if tab.focus < panes { tab.focus } else { 0 };
         let title = tab.title.as_deref().and_then(crate::panename::sanitize_name);
-        tabs.push(TabSnap { title, focus, layout });
+        let group = tab.group.map(|group| GroupSnap { name: clean_group_name(&group.name).unwrap_or_default(), ..group });
+        tabs.push(TabSnap { title, focus, layout, group });
     }
     if tabs.is_empty() {
         return None;
+    }
+    if dropped_launches > 0 {
+        eprintln!("Session: {dropped_launches} host panes come back as plain shells (invalid host or user name)");
+    }
+    let grouped: HashSet<usize> = valid_groups(&tabs).into_iter().flatten().collect();
+    let mut ungrouped = 0;
+    for (index, tab) in tabs.iter_mut().enumerate() {
+        if !grouped.contains(&index) && tab.group.take().is_some() {
+            ungrouped += 1;
+        }
+    }
+    if ungrouped > 0 {
+        eprintln!("Session: {ungrouped} tabs come back without their host group (the saved group is incomplete or inconsistent)");
     }
     let active = wanted - dropped_before.min(wanted);
     let active = if active < tabs.len() { active } else { 0 };
     Some(Snapshot { version: VERSION, active, tabs })
 }
 
-fn sanitize_layout(layout: Layout, depth: usize, panes: &mut usize) -> Option<Layout> {
+fn sanitize_layout(layout: Layout, depth: usize, panes: &mut usize, dropped_launches: &mut usize) -> Option<Layout> {
     if depth > MAX_DEPTH {
         return None;
     }
     match layout {
-        Layout::Pane { cwd, name } => {
+        Layout::Pane { cwd, name, launch, excluded } => {
             *panes += 1;
             if *panes > MAX_PANES_PER_TAB {
                 return None;
             }
-            Some(Layout::Pane { cwd: cwd.and_then(valid_cwd), name: name.as_deref().and_then(crate::panename::sanitize_name) })
+            let launch = launch.filter(|launch| {
+                let valid = launch.is_valid();
+                *dropped_launches += usize::from(!valid);
+                valid
+            });
+            Some(Layout::Pane {
+                cwd: cwd.and_then(valid_cwd),
+                name: name.as_deref().and_then(crate::panename::sanitize_name),
+                launch,
+                excluded,
+            })
         }
         Layout::Split { axis, ratio, a, b } => {
             let ratio = if ratio.is_finite() { ratio.clamp(MIN_RATIO, MAX_RATIO) } else { 0.5 };
-            let a = sanitize_layout(*a, depth + 1, panes)?;
-            let b = sanitize_layout(*b, depth + 1, panes)?;
+            let a = sanitize_layout(*a, depth + 1, panes, dropped_launches)?;
+            let b = sanitize_layout(*b, depth + 1, panes, dropped_launches)?;
             Some(Layout::Split { axis, ratio, a: Box::new(a), b: Box::new(b) })
         }
     }
+}
+
+/// A group name as shown: like a pane name (no control characters, trimmed),
+/// cut to `MAX_GROUP_NAME_CHARS`. `None` if nothing is left.
+fn clean_group_name(raw: &str) -> Option<String> {
+    let name: String = crate::panename::sanitize_name(raw)?.chars().take(MAX_GROUP_NAME_CHARS).collect();
+    let name = name.trim_end();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The consistent groups among `tabs` (see [`groups`]). A group is consistent
+/// when its tabs, in tab order, carry `index` 0, 1, 2, ..., all carry the same
+/// `count` equal to the number of its tabs, and the same valid name.
+fn valid_groups(tabs: &[TabSnap]) -> Vec<Vec<usize>> {
+    let mut order = Vec::new();
+    let mut members: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (index, tab) in tabs.iter().enumerate() {
+        if let Some(group) = &tab.group {
+            members
+                .entry(group.key)
+                .or_insert_with(|| {
+                    order.push(group.key);
+                    Vec::new()
+                })
+                .push(index);
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|key| {
+            let indices = members.remove(&key)?;
+            let name = &tabs[*indices.first()?].group.as_ref()?.name;
+            let name_ok = clean_group_name(name).as_ref() == Some(name);
+            let consistent = indices.iter().enumerate().all(|(position, &tab)| {
+                tabs[tab]
+                    .group
+                    .as_ref()
+                    .is_some_and(|group| group.index == position && group.count == indices.len() && group.name == *name)
+            });
+            (name_ok && consistent).then_some(indices)
+        })
+        .collect()
 }
 
 /// A working directory must be an absolute path without control characters.
@@ -331,7 +560,7 @@ mod tests {
     use super::*;
 
     fn pane(cwd: &str, name: Option<&str>) -> Layout {
-        Layout::Pane { cwd: Some(cwd.to_owned()), name: name.map(str::to_owned) }
+        Layout::Pane { cwd: Some(cwd.to_owned()), name: name.map(str::to_owned), launch: None, excluded: false }
     }
 
     fn split(axis: SplitAxis, ratio: f32, a: Layout, b: Layout) -> Layout {
@@ -343,9 +572,10 @@ mod tests {
             version: VERSION,
             active: 1,
             tabs: vec![
-                TabSnap { title: None, focus: 0, layout: pane("/usr", None) },
+                TabSnap { title: None, group: None, focus: 0, layout: pane("/usr", None) },
                 TabSnap {
                     title: None,
+                    group: None,
                     focus: 2,
                     layout: split(
                         SplitAxis::Vertical,
@@ -417,7 +647,7 @@ mod tests {
         let dir = temp_dir("limits");
         let file = dir.join("session.json");
         // Many tabs: the first MAX_TABS are kept, in order.
-        let tabs: Vec<TabSnap> = (0..MAX_TABS + 44).map(|i| TabSnap { title: None, focus: 0, layout: pane(&format!("/t{i}"), None) }).collect();
+        let tabs: Vec<TabSnap> = (0..MAX_TABS + 44).map(|i| TabSnap { title: None, group: None, focus: 0, layout: pane(&format!("/t{i}"), None) }).collect();
         save(&file, &Snapshot { version: VERSION, active: 3, tabs }).unwrap();
         let loaded = load(&file).unwrap();
         assert_eq!(loaded.tabs.len(), MAX_TABS);
@@ -436,7 +666,7 @@ mod tests {
         let snapshot = Snapshot {
             version: VERSION,
             active: 1,
-            tabs: vec![TabSnap { title: None, focus: MAX_DEPTH, layout: chain }, TabSnap { title: None, focus: 200, layout: wide }],
+            tabs: vec![TabSnap { title: None, group: None, focus: MAX_DEPTH, layout: chain }, TabSnap { title: None, group: None, focus: 200, layout: wide }],
         };
         save(&file, &snapshot).unwrap();
         assert_eq!(load(&file), Some(snapshot));
@@ -477,7 +707,7 @@ mod tests {
             split(SplitAxis::Vertical, 5.0, pane("relative/path", Some("  \u{1b}[31mred\n  ")), pane("/ok\nbad", Some("   "))),
             pane(&"/".repeat(MAX_PATH_BYTES + 1), Some(&"x".repeat(500))),
         );
-        let snapshot = Snapshot { version: VERSION, active: 9, tabs: vec![TabSnap { title: None, focus: 7, layout }] };
+        let snapshot = Snapshot { version: VERSION, active: 9, tabs: vec![TabSnap { title: None, group: None, focus: 7, layout }] };
         let clean = sanitize(snapshot).unwrap();
         assert_eq!(clean.active, 0);
         assert_eq!(clean.tabs[0].focus, 0);
@@ -485,15 +715,15 @@ mod tests {
         assert_eq!(*ratio, 0.5);
         let Layout::Split { ratio, a: x, b: y, .. } = &**a else { panic!() };
         assert_eq!(*ratio, MAX_RATIO);
-        assert_eq!(**x, Layout::Pane { cwd: None, name: Some("[31mred".to_owned()) });
-        assert_eq!(**y, Layout::Pane { cwd: None, name: None });
-        let Layout::Pane { cwd, name } = &**b else { panic!() };
+        assert_eq!(**x, Layout::Pane { cwd: None, name: Some("[31mred".to_owned()), launch: None, excluded: false });
+        assert_eq!(**y, Layout::Pane { cwd: None, name: None, launch: None, excluded: false });
+        let Layout::Pane { cwd, name, .. } = &**b else { panic!() };
         assert_eq!(*cwd, None);
         assert_eq!(name.as_ref().unwrap().chars().count(), crate::panename::MAX_NAME_CHARS);
         let low = sanitize(Snapshot {
             version: VERSION,
             active: 0,
-            tabs: vec![TabSnap { title: None, focus: 0, layout: split(SplitAxis::Vertical, -3.0, pane("/", None), pane("/", None)) }],
+            tabs: vec![TabSnap { title: None, group: None, focus: 0, layout: split(SplitAxis::Vertical, -3.0, pane("/", None), pane("/", None)) }],
         })
         .unwrap();
         assert!(matches!(low.tabs[0].layout, Layout::Split { ratio, .. } if ratio == MIN_RATIO));
@@ -508,7 +738,7 @@ mod tests {
         snapshot.version = 0;
         assert_eq!(sanitize(snapshot), None);
         // Too many tabs: cut off.
-        let tabs = (0..MAX_TABS + 10).map(|_| TabSnap { title: None, focus: 0, layout: pane("/", None) }).collect();
+        let tabs = (0..MAX_TABS + 10).map(|_| TabSnap { title: None, group: None, focus: 0, layout: pane("/", None) }).collect();
         let many = sanitize(Snapshot { version: VERSION, active: 5, tabs }).unwrap();
         assert_eq!(many.tabs.len(), MAX_TABS);
         // Too many panes or too deep: the tab is dropped, the active index follows.
@@ -524,10 +754,10 @@ mod tests {
             version: VERSION,
             active: 3,
             tabs: vec![
-                TabSnap { title: None, focus: 0, layout: chain },
-                TabSnap { title: None, focus: 0, layout: wide },
-                TabSnap { title: None, focus: 0, layout: pane("/a", None) },
-                TabSnap { title: None, focus: 0, layout: pane("/b", None) },
+                TabSnap { title: None, group: None, focus: 0, layout: chain },
+                TabSnap { title: None, group: None, focus: 0, layout: wide },
+                TabSnap { title: None, group: None, focus: 0, layout: pane("/a", None) },
+                TabSnap { title: None, group: None, focus: 0, layout: pane("/b", None) },
             ],
         })
         .unwrap();
@@ -571,8 +801,250 @@ mod tests {
         // Unknown extra fields and missing optional ones are fine.
         write(b"{\"version\":1,\"active\":0,\"extra\":true,\"tabs\":[{\"layout\":{\"type\":\"pane\",\"cwd\":\"/tmp\"}}]}");
         let loaded = load(&file).unwrap();
-        assert_eq!(loaded.tabs[0].layout, Layout::Pane { cwd: Some("/tmp".to_owned()), name: None });
+        assert_eq!(loaded.tabs[0].layout, Layout::Pane { cwd: Some("/tmp".to_owned()), name: None, launch: None, excluded: false });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn host_pane(host: &str, user: Option<&str>, connect: Connect, excluded: bool) -> Layout {
+        Layout::Pane { cwd: None, name: Some(host.to_owned()), launch: LaunchSnap::new(host, user, connect), excluded }
+    }
+
+    fn group_tab(key: u64, name: &str, layout: Layout) -> TabSnap {
+        TabSnap { title: Some(format!("{name} tab")), group: Some(GroupSnap::new(key, name)), focus: 0, layout }
+    }
+
+    fn launch_of(layout: &Layout) -> Option<&LaunchSnap> {
+        match layout {
+            Layout::Pane { launch, .. } => launch.as_ref(),
+            Layout::Split { .. } => panic!("not a pane"),
+        }
+    }
+
+    /// A tab built by hand with arbitrary group numbers (as a hostile file could).
+    fn raw_group_tab(key: u64, name: &str, index: usize, count: usize) -> TabSnap {
+        TabSnap {
+            title: Some(format!("t{key}/{index}")),
+            group: Some(GroupSnap { key, name: name.to_owned(), index, count }),
+            focus: 0,
+            layout: pane("/", None),
+        }
+    }
+
+    #[test]
+    fn old_format_files_load_unchanged() {
+        // Exactly what version 0.5.0 wrote: no launch, excluded or group fields.
+        let old = r#"{
+          "version": 1,
+          "active": 1,
+          "tabs": [
+            { "focus": 0, "layout": { "type": "pane", "cwd": "/usr", "name": null } },
+            { "title": "DNS live (1/2)", "focus": 1, "layout": {
+                "type": "split", "axis": "vertical", "ratio": 0.5,
+                "a": { "type": "pane", "cwd": null, "name": null },
+                "b": { "type": "pane", "cwd": "/tmp", "name": "build" } } }
+          ]
+        }"#;
+        let dir = temp_dir("old-format");
+        let file = dir.join("session.json");
+        std::fs::write(&file, old).unwrap();
+        let loaded = load(&file).unwrap();
+        assert_eq!(loaded.active, 1);
+        assert_eq!(loaded.tabs.len(), 2);
+        assert_eq!(loaded.tabs[1].title.as_deref(), Some("DNS live (1/2)"));
+        assert!(loaded.tabs.iter().all(|tab| tab.group.is_none()));
+        assert!(groups(&loaded).is_empty());
+        assert_eq!(
+            loaded.tabs[1].layout,
+            split(SplitAxis::Vertical, 0.5, Layout::Pane { cwd: None, name: None, launch: None, excluded: false }, pane("/tmp", Some("build")))
+        );
+        // A session without the new data is written in the old shape, so older
+        // versions of the app read it as before.
+        let json = serde_json::to_string(&sample()).unwrap();
+        for key in ["launch", "excluded", "group"] {
+            assert!(!json.contains(key), "{json}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hosts_groups_and_exclusions_round_trip() {
+        let dir = temp_dir("groups");
+        let file = dir.join("session.json");
+        let grid = split(
+            SplitAxis::Vertical,
+            0.5,
+            host_pane("dns-live-01", Some("root"), Connect::Ssh, false),
+            host_pane("fe80::1%eth0", None, Connect::Tsh, true),
+        );
+        let snapshot = Snapshot::new(2, vec![
+            TabSnap { title: None, group: None, focus: 0, layout: pane("/usr", Some("mine")) },
+            group_tab(41, "DNS live", grid),
+            group_tab(41, "DNS live", host_pane("[2001:db8::1]", Some("ops.user"), Connect::Ssh, false)),
+        ]);
+        assert_eq!(snapshot.version, VERSION);
+        assert_eq!(snapshot.tabs[1].group, Some(GroupSnap { key: 41, name: "DNS live".into(), index: 0, count: 2 }));
+        assert_eq!(snapshot.tabs[2].group, Some(GroupSnap { key: 41, name: "DNS live".into(), index: 1, count: 2 }));
+        save(&file, &snapshot).unwrap();
+        let loaded = load(&file).unwrap();
+        assert_eq!(loaded, snapshot);
+        assert_eq!(groups(&loaded), vec![vec![1, 2]]);
+        // Only host, user and ssh/tsh are written: no command line.
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"connect\": \"tsh\"") && !text.contains("argv") && !text.contains("\"-l\""), "{text}");
+
+        // Through a pane grid, per pane, in leaf order.
+        let mut leaves = Vec::new();
+        loaded.tabs[1].layout.to_configuration(&mut |leaf| {
+            leaves.push(leaf);
+            Some(())
+        });
+        let first = leaves[0].valid_launch().unwrap();
+        assert_eq!((first.host(), first.user(), first.connect()), ("dns-live-01", Some("root"), Connect::Ssh));
+        assert!(!leaves[0].excluded);
+        let second = leaves[1].valid_launch().unwrap();
+        assert_eq!((second.host(), second.user(), second.connect()), ("fe80::1%eth0", None, Connect::Tsh));
+        assert!(leaves[1].excluded);
+        let mut plain = Vec::new();
+        loaded.tabs[0].layout.to_configuration(&mut |leaf| {
+            plain.push(leaf);
+            Some(())
+        });
+        assert_eq!(plain[0].valid_launch(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excluded_survives_a_pane_grid_and_json() {
+        let layout = split(SplitAxis::Horizontal, 0.4, Layout::Pane { cwd: None, name: None, launch: None, excluded: true }, pane("/", None));
+        let state = pane_grid::State::with_configuration(layout.to_configuration(&mut |leaf| Some(leaf)).unwrap());
+        let back = Layout::from_node(state.layout(), &|handle| state.get(handle).unwrap().clone());
+        assert_eq!(back, layout);
+        let snapshot = Snapshot::new(0, vec![TabSnap { title: None, group: None, focus: 1, layout }]);
+        let json = serde_json::to_string(&snapshot).unwrap();
+        assert_eq!(json.matches("\"excluded\":true").count(), 1, "{json}");
+        assert_eq!(sanitize(serde_json::from_str(&json).unwrap()), Some(snapshot));
+    }
+
+    #[test]
+    fn invalid_host_or_user_drops_only_the_launch() {
+        assert!(LaunchSnap::new("-oProxyCommand=evil", None, Connect::Ssh).is_none());
+        assert!(LaunchSnap::new("web01", Some("-l"), Connect::Ssh).is_none());
+        assert!(LaunchSnap::new("web01", Some(""), Connect::Tsh).is_none());
+        assert!(LaunchSnap::new("web 01", None, Connect::Ssh).is_none());
+        assert!(LaunchSnap::new("web01", Some("root"), Connect::Tsh).is_some());
+        let json = r#"{"version":1,"active":0,"tabs":[{"layout":{"type":"split","axis":"vertical","ratio":0.5,
+            "a":{"type":"pane","cwd":"/tmp","name":"web01","launch":{"host":"web01","user":"root;id","connect":"ssh"},"excluded":true},
+            "b":{"type":"pane","launch":{"host":"db1","connect":"tsh"}}}}]}"#;
+        let loaded = sanitize(serde_json::from_str(json).unwrap()).unwrap();
+        let Layout::Split { a, b, .. } = &loaded.tabs[0].layout else { panic!() };
+        // The pane stays (a plain shell in its directory), only its launch is gone.
+        assert_eq!(**a, Layout::Pane { cwd: Some("/tmp".into()), name: Some("web01".into()), launch: None, excluded: true });
+        assert_eq!(launch_of(b), LaunchSnap::new("db1", None, Connect::Tsh).as_ref());
+        // The accessor checks again, even on a snapshot that never went through `sanitize`.
+        let unchecked = PaneSnap { launch: Some(LaunchSnap { host: "-x".into(), user: None, connect: Connect::Ssh }), ..PaneSnap::default() };
+        assert_eq!(unchecked.valid_launch(), None);
+    }
+
+    #[test]
+    fn hostile_group_and_host_fields_are_cleaned_or_dropped() {
+        let huge = "N".repeat(100_000);
+        let json = format!(
+            r#"{{"version":1,"active":0,"tabs":[
+              {{"title":"a","group":{{"key":1,"name":"{huge}","index":0,"count":1}},"layout":{{"type":"split","axis":"vertical","ratio":0.5,
+                "a":{{"type":"pane","launch":{{"host":"-oProxyCommand=sh","connect":"ssh"}}}},
+                "b":{{"type":"pane","launch":{{"host":"web01\u001b[2J","user":"root"}}}}}}}},
+              {{"title":"b","group":{{"key":2,"name":"\u001b]0;pwned\u0007 ops\n","index":0,"count":1}},"layout":{{"type":"split","axis":"vertical","ratio":0.5,
+                "a":{{"type":"pane","launch":{{"host":"{huge}"}}}},
+                "b":{{"type":"pane","launch":{{"host":"ok","connect":"rsh"}},"excluded":"yes"}}}}}},
+              {{"title":"c","group":{{"key":3,"name":"\u0007\u0008  ","index":0,"count":1}},"layout":{{"type":"pane","launch":5}}}},
+              {{"title":"d","group":"everything","layout":{{"type":"pane","launch":null,"excluded":null}}}},
+              {{"title":"e","group":{{"key":-1,"name":"x","index":0,"count":1}},"layout":{{"type":"pane"}}}}
+            ]}}"#
+        );
+        let dir = temp_dir("hostile-groups");
+        let file = dir.join("session.json");
+        std::fs::write(&file, &json).unwrap();
+        // Nothing of this rejects the session.
+        let loaded = load(&file).unwrap();
+        assert_eq!(loaded.tabs.len(), 5);
+        let titles: Vec<_> = loaded.tabs.iter().map(|tab| tab.title.as_deref().unwrap()).collect();
+        assert_eq!(titles, ["a", "b", "c", "d", "e"]);
+        // A huge name is cut, control characters are removed.
+        let name = &loaded.tabs[0].group.as_ref().unwrap().name;
+        assert_eq!(name.chars().count(), MAX_GROUP_NAME_CHARS);
+        assert_eq!(loaded.tabs[1].group.as_ref().unwrap().name, "]0;pwned ops");
+        // A name that is empty once cleaned, or a group of the wrong shape: plain tabs.
+        assert!(loaded.tabs[2..].iter().all(|tab| tab.group.is_none()));
+        assert_eq!(groups(&loaded), vec![vec![0], vec![1]]);
+        // No launch survives: option-like host, control characters, oversized host,
+        // unknown connect value, wrong shapes. Wrong shapes elsewhere count as absent.
+        let mut leaves = Vec::new();
+        for tab in &loaded.tabs {
+            tab.layout.to_configuration(&mut |leaf| {
+                leaves.push(leaf);
+                Some(())
+            });
+        }
+        assert_eq!(leaves.len(), 7);
+        assert!(leaves.iter().all(|leaf| leaf.launch.is_none() && !leaf.excluded), "{leaves:?}");
+        // The cleaned file is small again.
+        save(&file, &loaded).unwrap();
+        assert!(std::fs::metadata(&file).unwrap().len() < 4096);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn groups_regroup_by_key_and_inconsistent_groups_become_plain_tabs() {
+        // Interleaved groups (tabs moved by the user) regroup by key, in tab order.
+        let snapshot = Snapshot::new(0, vec![
+            group_tab(7, "web", pane("/", None)),
+            group_tab(3, "db", pane("/", None)),
+            TabSnap { title: None, group: None, focus: 0, layout: pane("/", None) },
+            group_tab(7, "web", pane("/", None)),
+            group_tab(3, "db", pane("/", None)),
+            group_tab(7, "web", pane("/", None)),
+        ]);
+        let loaded = sanitize(snapshot.clone()).unwrap();
+        assert_eq!(loaded, snapshot);
+        assert_eq!(groups(&loaded), vec![vec![0, 3, 5], vec![1, 4]]);
+        assert_eq!(loaded.tabs[5].group.as_ref().map(|g| (g.index, g.count)), Some((2, 3)));
+
+        // Inconsistent groups: wrong count, a missing or repeated index, indices out
+        // of tab order, differing names, never numbered. A good group stays.
+        let cleaned = sanitize(Snapshot {
+            version: VERSION,
+            active: 0,
+            tabs: vec![
+                raw_group_tab(1, "count", 0, 3),
+                raw_group_tab(1, "count", 1, 3),
+                raw_group_tab(2, "gap", 0, 2),
+                raw_group_tab(2, "gap", 0, 2),
+                raw_group_tab(3, "order", 1, 2),
+                raw_group_tab(3, "order", 0, 2),
+                raw_group_tab(4, "name", 0, 2),
+                raw_group_tab(4, "other", 1, 2),
+                group_tab(5, "unnumbered", pane("/", None)),
+                raw_group_tab(6, "good", 0, 2),
+                raw_group_tab(6, "good", 1, 2),
+            ],
+        })
+        .unwrap();
+        assert_eq!(groups(&cleaned), vec![vec![9, 10]]);
+        assert!(cleaned.tabs[..9].iter().all(|tab| tab.group.is_none()));
+        // The tabs themselves and their titles stay.
+        assert_eq!(cleaned.tabs.len(), 11);
+        assert_eq!(cleaned.tabs[3].title.as_deref(), Some("t2/0"));
+
+        // A group tab dropped for its size leaves the rest of its group incomplete.
+        let mut wide = pane("/", None);
+        for _ in 0..MAX_PANES_PER_TAB {
+            wide = split(SplitAxis::Vertical, 0.5, wide, pane("/", None));
+        }
+        let partial = sanitize(Snapshot::new(0, vec![group_tab(9, "big", wide), group_tab(9, "big", pane("/", None))])).unwrap();
+        assert_eq!(partial.tabs.len(), 1);
+        assert_eq!(partial.tabs[0].group, None);
+        assert_eq!(partial.tabs[0].title.as_deref(), Some("big tab"));
+        assert!(groups(&partial).is_empty());
     }
 
     #[test]

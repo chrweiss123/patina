@@ -371,6 +371,14 @@ the divider ratios, the working directory and name of each pane, and the
 title of group tabs (see [Groups and broadcast](#groups-and-broadcast)).
 Screen contents are never saved.
 
+Host panes and groups are saved too: per pane the host, the user and ssh or
+tsh, per group its name, how it is spread over tabs and which panes are
+excluded from broadcast. Never passwords or commands. They come back
+disconnected: each host pane shows its host and a button to connect, nothing
+connects by itself, and broadcast starts off. A saved host or user name that
+fails the usual checks turns that pane into a plain shell; a group whose
+saved tabs do not fit together comes back as plain tabs.
+
 The state is written to `$XDG_STATE_HOME/patina/session.json`, by default
 `~/.local/state/patina/session.json` (directory mode 700, file mode 600),
 when you close the window and every few seconds while something changes. At
