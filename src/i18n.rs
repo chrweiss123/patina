@@ -198,7 +198,12 @@ mod tests {
     #[test]
     fn core_ui_texts_have_german_translations() {
         // Texts passed to `tr()` as literals in these files.
-        for source in [include_str!("updater.rs"), include_str!("search.rs")] {
+        for source in [
+            include_str!("updater.rs"),
+            include_str!("search.rs"),
+            include_str!("settings_ui.rs"),
+            include_str!("settings_pages.rs"),
+        ] {
             for part in source.split("tr(\"").skip(1) {
                 let key = &part[..part.find('"').expect("closing quote")];
                 assert!(has_german(key), "missing German text: {key}");

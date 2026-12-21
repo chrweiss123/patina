@@ -57,7 +57,7 @@ const LOGO_SIZE: f32 = 24.0;
 /// Space in the header bar besides the tab strip: padding, logo, window
 /// buttons, the gaps between them and the fixed "+" button.
 const CHROME_WIDTH: f32 =
-    2.0 * 8.0 + LOGO_SIZE + 8.0 + 3.0 * BUTTON_SIZE + 2.0 * 4.0 + 8.0 + TAB_SPACING + BUTTON_SIZE;
+    2.0 * 8.0 + LOGO_SIZE + 8.0 + 4.0 * BUTTON_SIZE + 3.0 * 4.0 + 8.0 + TAB_SPACING + BUTTON_SIZE;
 
 /// Width of the invisible zones for resizing the window.
 const EDGE: f32 = 4.0;
@@ -79,6 +79,8 @@ pub enum Event {
     /// Pointer enters a tab or leaves all of them.
     HoverTab(Option<TabId>),
     NewTab,
+    /// The gear button: open the settings dialog.
+    OpenSettings,
     /// Press on free space of the bar: drag the window, maximize on double click.
     BarPress,
     Minimize,
@@ -237,6 +239,7 @@ impl<M> Program<M> for Logo {
 #[derive(Clone, Copy)]
 enum Glyph {
     Plus,
+    Gear,
     Minimize,
     Maximize,
     Restore,
@@ -267,6 +270,16 @@ impl<M> Program<M> for GlyphProgram {
                 let r = w * 0.28;
                 line(&mut frame, (cx - r, cy), (cx + r, cy));
                 line(&mut frame, (cx, cy - r), (cx, cy + r));
+            }
+            Glyph::Gear => {
+                // A ring with eight teeth.
+                frame.stroke(&Path::circle(Point::new(cx, cy), w * 0.17), stroke);
+                for step in 0..8 {
+                    let angle = step as f32 * std::f32::consts::FRAC_PI_4;
+                    let (sin, cos) = angle.sin_cos();
+                    let (inner, outer) = (w * 0.27, w * 0.38);
+                    line(&mut frame, (cx + cos * inner, cy + sin * inner), (cx + cos * outer, cy + sin * outer));
+                }
             }
             Glyph::Minimize => line(&mut frame, (cx - 4.0, cy + 2.0), (cx + 4.0, cy + 2.0)),
             Glyph::Maximize => square(&mut frame, cx - 4.0, cy - 4.0, 8.0),
@@ -356,7 +369,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<
         .into()
 }
 
-/// The header bar: logo, tabs, "+" and window buttons.
+/// The header bar: logo, tabs, "+", the settings gear and window buttons.
 pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let layout = strip_layout(bar.window_width, bar.tabs.len());
     let chars = title_chars(bar.window_width, bar.tabs.len());
@@ -377,6 +390,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .align_y(iced::Alignment::Center);
     let maximize = if bar.maximized { Glyph::Restore } else { Glyph::Maximize };
     let controls = row![
+        glyph_button(Glyph::Gear, BUTTON_SIZE, text_color(), Event::OpenSettings),
         glyph_button(Glyph::Minimize, BUTTON_SIZE, text_color(), Event::Minimize),
         glyph_button(maximize, BUTTON_SIZE, text_color(), Event::ToggleMaximize),
         glyph_button(Glyph::Close, BUTTON_SIZE, text_color(), Event::CloseWindow),

@@ -47,6 +47,7 @@ pub enum Action {
     SplitBeside,
     Rename,
     ClosePane,
+    Settings,
 }
 
 /// Messages from the menu to the application.
@@ -68,6 +69,7 @@ impl Action {
             Action::SplitBeside => keymap::Action::SplitBeside,
             Action::Rename => keymap::Action::RenamePane,
             Action::ClosePane => keymap::Action::ClosePane,
+            Action::Settings => keymap::Action::OpenSettings,
         }
     }
 }
@@ -111,6 +113,8 @@ pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
         Item::Separator,
         entry(Action::Rename, "Rename pane", true),
         entry(Action::ClosePane, "Close pane", true),
+        Item::Separator,
+        entry(Action::Settings, "Settings", true),
     ]
 }
 
@@ -247,6 +251,7 @@ mod tests {
             Action::SplitBeside,
             Action::Rename,
             Action::ClosePane,
+            Action::Settings,
         ] {
             assert!(entry(&items(false, &Keymap::default()), action).enabled);
         }
@@ -273,6 +278,8 @@ mod tests {
                 "-",
                 "Rename pane [Ctrl+Shift+R]",
                 "Close pane [Ctrl+Shift+W]",
+                "-",
+                "Settings [Ctrl+Comma]",
             ]
         );
     }
@@ -289,7 +296,7 @@ mod tests {
     fn menu_size_adds_items_separators_and_padding() {
         let size = menu_size(&items(true, &Keymap::default()));
         assert_eq!(size.width, MENU_WIDTH);
-        assert_eq!(size.height, 7.0 * ITEM_HEIGHT + 2.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
+        assert_eq!(size.height, 8.0 * ITEM_HEIGHT + 3.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
     }
 
     #[test]

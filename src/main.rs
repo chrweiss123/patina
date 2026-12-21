@@ -4,6 +4,7 @@
 mod boxdraw;
 mod colors;
 mod config;
+mod fonts;
 mod i18n;
 mod keymap;
 mod keys;
@@ -15,6 +16,8 @@ mod session;
 mod session_state;
 mod settings_keys;
 mod terminal_settings;
+mod settings_pages;
+mod settings_ui;
 mod titlebar;
 mod updater;
 mod view;
@@ -183,6 +186,12 @@ struct App {
     notices: Vec<String>,
     /// Applied terminal settings: font family, cursor blink phase, session options.
     fx: terminal_settings::Effects,
+    /// The open settings dialog, otherwise `None`.
+    settings_dialog: Option<settings_ui::State>,
+    /// Color scheme setting that is currently in effect (`None`: nothing applied yet).
+    applied_scheme: Option<config::SchemeSetting>,
+    /// Shortcut overrides the current keymap was built from (`None`: nothing applied yet).
+    applied_keys: Option<std::collections::BTreeMap<String, String>>,
 }
 
 /// What the update banner is currently showing.
@@ -249,6 +258,8 @@ enum Message {
     BlinkTick,
     /// The window gained (`true`) or lost the keyboard focus.
     WindowFocus(bool),
+    /// Message from the settings dialog.
+    Settings(settings_ui::Message),
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -343,7 +354,12 @@ impl App {
             config_path,
             notices,
             fx: terminal_settings::Effects::default(),
+            settings_dialog: None,
+            applied_scheme: None,
+            applied_keys: None,
         };
+        // Scheme and shortcuts from the settings (language and font size are applied above).
+        app.apply_settings();
         let applied = app.settings.clone();
         app.apply_terminal_settings(&applied);
         let size = grid_size(INITIAL_SIZE, app.metrics);
@@ -448,7 +464,6 @@ impl App {
 
     /// Rebuilds the keymap from the config overrides (`settings.keys`); returns notices
     /// for entries that had to fall back to the default.
-    #[allow(dead_code)] // called by the settings-changed handler
     fn rebuild_keymap(&mut self, overrides: &std::collections::BTreeMap<String, String>) -> Vec<String> {
         let (keymap, notices) = Keymap::from_overrides(overrides);
         self.keymap = keymap;
@@ -674,6 +689,7 @@ impl App {
                 }
             }
             Bar::NewTab => self.new_tab(),
+            Bar::OpenSettings => self.open_settings(),
             Bar::BarPress => {
                 let now = Instant::now();
                 let double = self.last_bar_press.is_some_and(|last| now.duration_since(last) < DOUBLE_CLICK_INTERVAL);
@@ -756,6 +772,7 @@ impl App {
                 self.set_window_focus(focused);
                 return Task::none();
             }
+            Message::Settings(message) => return self.settings_message(message),
             Message::ConfigPoll => {
                 self.reload_settings();
                 return Task::none();
@@ -857,6 +874,11 @@ impl App {
             | Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => self.modifiers = modifiers,
             Message::SearchKey(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                 self.modifiers = modifiers;
+                // Input of the settings dialog's own fields (including the Escape that
+                // only leaves a field); nothing for the terminal behind it.
+                if self.settings_dialog.is_some() {
+                    return Task::none();
+                }
                 // An open context menu closes first (Escape only closes the menu).
                 if self.menu.take().is_some() {
                     return Task::none();
@@ -928,11 +950,55 @@ impl App {
             menu::Action::SplitBelow => self.split_focused(Axis::Horizontal),
             menu::Action::SplitBeside => self.split_focused(Axis::Vertical),
             menu::Action::ClosePane => return self.close_pane(self.tab().focus),
+            menu::Action::Settings => self.open_settings(),
+        }
+        Task::none()
+    }
+
+    /// Opens the settings dialog (one at a time) above everything else.
+    fn open_settings(&mut self) {
+        self.menu = None;
+        if self.settings_dialog.is_none() {
+            self.settings_dialog = Some(settings_ui::State::new());
+        }
+    }
+
+    /// Handles a message of the settings dialog; changes go through `SettingsChanged`.
+    fn settings_message(&mut self, message: settings_ui::Message) -> Task<Message> {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return Task::none();
+        };
+        match dialog.update(message, &self.settings) {
+            settings_ui::Outcome::Nothing => Task::none(),
+            settings_ui::Outcome::Close => {
+                self.settings_dialog = None;
+                Task::none()
+            }
+            settings_ui::Outcome::Apply(settings) => self.update_message(Message::SettingsChanged(settings)),
+        }
+    }
+
+    /// Keys while the settings dialog is open: nothing reaches the shell. Escape and the
+    /// settings shortcut close the dialog; zoom keeps working (the page shows the new size).
+    fn dialog_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        if matches!(key, Key::Named(Named::Escape)) {
+            self.settings_dialog = None;
+            return Task::none();
+        }
+        match self.keymap.action_for(key, modifiers) {
+            Some(Action::OpenSettings) => self.settings_dialog = None,
+            Some(Action::ZoomIn) => self.zoom(Zoom::In),
+            Some(Action::ZoomOut) => self.zoom(Zoom::Out),
+            Some(Action::ZoomReset) => self.zoom(Zoom::Reset),
+            _ => {}
         }
         Task::none()
     }
 
     fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Task<Message> {
+        if self.settings_dialog.is_some() {
+            return self.dialog_key(key, modifiers);
+        }
         // Any key closes the open context menu (Escape only the menu); pure modifier keys do not.
         let is_modifier = matches!(
             key,
@@ -1015,9 +1081,10 @@ impl App {
                 self.move_active_tab(1);
                 return Task::none();
             }
-            // The settings dialog is wired in later; the shortcut is already
-            // reserved so the keys never reach the shell.
-            Some(Action::OpenSettings) => return Task::none(),
+            Some(Action::OpenSettings) => {
+                self.open_settings();
+                return Task::none();
+            }
             None => {}
         }
         // While an input field is open, nothing reaches the shell. If the rename field
@@ -1054,6 +1121,9 @@ impl App {
         // The zoom level is the saved font size.
         self.settings.appearance.font_size = target;
         self.save_settings();
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.clear_edits();
+        }
     }
 
     /// Adapts all panes in all tabs to the cell size of `size`.
@@ -1069,12 +1139,32 @@ impl App {
         }
     }
 
-    /// Makes the current settings take effect (language, font size); the rest is read where it is used.
+    /// Makes the current settings take effect (language, font size, color scheme,
+    /// shortcuts); the rest is read where it is used. Update checking follows
+    /// `settings.general.check_updates` in `subscription()`.
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
         let size = self.settings.appearance.font_size;
         if size != self.metrics.font_size {
             self.apply_font_size(size);
+        }
+        // "Follow system" is detected when the scheme setting is applied, not continuously.
+        let scheme = self.settings.appearance.scheme;
+        if self.applied_scheme != Some(scheme) {
+            self.applied_scheme = Some(scheme);
+            self.apply_scheme(colors::resolve_scheme(match scheme {
+                config::SchemeSetting::PatinaDark => Some(colors::Scheme::PatinaDark),
+                config::SchemeSetting::PatinaLight => Some(colors::Scheme::PatinaLight),
+                config::SchemeSetting::System => None,
+            }));
+        }
+        // Rebuilding only for changed overrides keeps dismissed notices from coming back.
+        if self.applied_keys.as_ref() != Some(&self.settings.keys) {
+            let keys = self.settings.keys.clone();
+            for notice in self.rebuild_keymap(&keys) {
+                self.add_notice(notice);
+            }
+            self.applied_keys = Some(keys);
         }
     }
 
@@ -1110,6 +1200,9 @@ impl App {
                 self.notices = report.notices;
                 self.settings = report.settings;
                 self.apply_settings();
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.clear_edits();
+                }
             }
         }
     }
@@ -1445,6 +1538,10 @@ impl App {
         if let Some(state) = self.menu {
             layers.push(menu::overlay(state, &self.keymap).map(Message::Menu));
         }
+        // The settings dialog covers everything, the menu included.
+        if let Some(dialog) = &self.settings_dialog {
+            layers.push(dialog.view(&self.settings).map(Message::Settings));
+        }
         stack(layers).into()
     }
 
@@ -1571,8 +1668,6 @@ impl App {
 
     /// Activates a color scheme. Widget styles read the palette at draw time;
     /// the terminal canvases additionally need their caches cleared.
-    // Called by the settings dialog (not wired up yet).
-    #[allow(dead_code)]
     fn apply_scheme(&self, scheme: colors::Scheme) {
         colors::set_scheme(scheme);
         for tab in &self.tabs {
@@ -2284,6 +2379,214 @@ mod tests {
         let restarted = app_with_config(&dir);
         assert_eq!(restarted.metrics.font_size, 16.0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Restores the global color scheme when a test ends.
+    struct ResetScheme;
+    impl Drop for ResetScheme {
+        fn drop(&mut self) {
+            colors::set_scheme(colors::Scheme::PatinaDark);
+        }
+    }
+
+    fn ctrl_comma(app: &mut App) {
+        let _ = app.update(press(Key::Character(",".into()), Modifiers::CTRL, None));
+    }
+
+    fn escape(app: &mut App) {
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+    }
+
+    #[test]
+    fn settings_dialog_opens_and_closes() {
+        let mut app = app();
+        assert!(app.settings_dialog.is_none());
+        // Shortcut: opens, the same shortcut closes.
+        ctrl_comma(&mut app);
+        assert!(app.settings_dialog.is_some());
+        ctrl_comma(&mut app);
+        assert!(app.settings_dialog.is_none());
+        // Gear button in the title bar; Escape closes.
+        let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
+        assert!(app.settings_dialog.is_some());
+        escape(&mut app);
+        assert!(app.settings_dialog.is_none());
+        // Context menu entry: closes the menu, opens the dialog.
+        let id = app.focused().id;
+        let position = iced::Point::new(10.0, 20.0);
+        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position }));
+        assert!(app.menu.is_some());
+        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::Settings)));
+        assert!(app.menu.is_none());
+        assert!(app.settings_dialog.is_some());
+        // Only one dialog: opening again keeps the open one (and its page).
+        let _ = app.update(Message::Settings(settings_ui::Message::Select(settings_ui::Category::Terminal)));
+        let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
+        assert_eq!(app.settings_dialog.as_ref().map(|d| d.category), Some(settings_ui::Category::Terminal));
+        // The ×, the backdrop and a text field's own Escape (captured) behave as specified.
+        let _ = app.update(Message::Settings(settings_ui::Message::Close));
+        assert!(app.settings_dialog.is_none());
+        let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
+        let _ = app.update(Message::SearchKey(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modified_key: Key::Named(Named::Escape),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }));
+        assert!(app.settings_dialog.is_some(), "an Escape captured by a text field only leaves the field");
+    }
+
+    #[test]
+    fn settings_shortcut_works_with_a_changed_keymap() {
+        let mut app = app();
+        let overrides = [("open_settings".to_owned(), "ctrl+alt+p".to_owned())].into_iter().collect();
+        let mut settings = app.settings.clone();
+        settings.keys = overrides;
+        let _ = app.update(Message::SettingsChanged(settings));
+        ctrl_comma(&mut app);
+        assert!(app.settings_dialog.is_none(), "the old chord is free now");
+        let _ = app.update(press(Key::Character("p".into()), Modifiers::CTRL | Modifiers::ALT, None));
+        assert!(app.settings_dialog.is_some());
+        assert!(app.notices.is_empty());
+        // An invalid override falls back to the default and tells the user.
+        let mut settings = app.settings.clone();
+        settings.keys = [("open_settings".to_owned(), "ctrl+q+z".to_owned())].into_iter().collect();
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(app.notices.len(), 1);
+        let _ = app.update(Message::Settings(settings_ui::Message::Close));
+        ctrl_comma(&mut app);
+        assert!(app.settings_dialog.is_some());
+    }
+
+    #[test]
+    fn keys_do_not_reach_the_shell_while_the_dialog_is_open() {
+        let mut app = app();
+        ctrl_comma(&mut app);
+        type_text(&mut app, "echo hidden-$((6*7))");
+        enter(&mut app);
+        // Zoom still works and nothing else does (e.g. a new tab).
+        ctrl(&mut app, "t", true);
+        assert_eq!(app.tabs.len(), 1);
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.settings.appearance.font_size, 15.0);
+        escape(&mut app);
+        enter(&mut app);
+        assert!(wait_for(&app, "$"), "{}", screen(&app));
+        assert!(!has_output(&app, "hidden-42"), "{}", screen(&app));
+        assert!(!has_output(&app, "echo hidden"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn dialog_changes_go_through_settings_changed() {
+        let dir = temp_dir("dialog");
+        let mut app = app_with_config(&dir);
+        ctrl_comma(&mut app);
+        let set = |app: &mut App, change| {
+            let _ = app.update(Message::Settings(settings_ui::Message::Set(change)));
+        };
+        set(&mut app, settings_ui::Change::CheckUpdates(false));
+        set(&mut app, settings_ui::Change::RestoreSession(false));
+        set(&mut app, settings_ui::Change::CursorBlink(true));
+        set(&mut app, settings_ui::Change::CopyOnSelect(true));
+        set(&mut app, settings_ui::Change::CursorShape(config::CursorShapeSetting::Beam));
+        set(&mut app, settings_ui::Change::FontFamily(Some("Hack".into())));
+        assert!(!app.settings.general.check_updates);
+        assert!(!app.settings.general.restore_session);
+        assert!(app.settings.terminal.cursor_blink && app.settings.terminal.copy_on_select);
+        assert_eq!(app.settings.terminal.cursor_shape, config::CursorShapeSetting::Beam);
+        assert_eq!(app.settings.appearance.font_family.as_deref(), Some("Hack"));
+        // Saved, too.
+        let saved = config::load_from(&dir.join("patina").join("config.toml")).settings;
+        assert_eq!(saved, app.settings);
+        // Language applies at once.
+        set(&mut app, settings_ui::Change::Language(config::LanguageSetting::German));
+        assert_eq!(i18n::language(), i18n::Lang::De);
+        set(&mut app, settings_ui::Change::Language(config::LanguageSetting::English));
+        assert_eq!(i18n::language(), i18n::Lang::En);
+        // Typed numbers: invalid input is not applied, valid input is.
+        let input = |app: &mut App, message| {
+            let _ = app.update(Message::Settings(message));
+        };
+        input(&mut app, settings_ui::Message::ScrollbackInput("abc".into()));
+        assert_eq!(app.settings.terminal.scrollback_lines, config::DEFAULT_SCROLLBACK_LINES);
+        input(&mut app, settings_ui::Message::ScrollbackInput("100001".into()));
+        assert_eq!(app.settings.terminal.scrollback_lines, config::DEFAULT_SCROLLBACK_LINES);
+        input(&mut app, settings_ui::Message::ScrollbackInput("2500".into()));
+        assert_eq!(app.settings.terminal.scrollback_lines, 2500);
+        input(&mut app, settings_ui::Message::FontSizeInput("40".into()));
+        assert_eq!(app.settings.appearance.font_size, DEFAULT_FONT_SIZE);
+        input(&mut app, settings_ui::Message::FontSizeInput("18".into()));
+        assert_eq!(app.settings.appearance.font_size, 18.0);
+        assert_eq!(app.metrics.font_size, 18.0);
+        // Zoom with the keys while the dialog is open: the field shows the new value.
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.settings.appearance.font_size, 19.0);
+        let dialog = app.settings_dialog.as_ref().expect("still open");
+        assert_eq!(dialog.edits, settings_ui::Edits::default());
+        assert_eq!(settings_pages::font_size_text(dialog.edits.font_size.as_deref(), 19.0), "19");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scheme_change_switches_the_palette() {
+        let _reset = ResetScheme;
+        let mut app = app();
+        ctrl_comma(&mut app);
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+        let dark_background = colors::palette().background;
+        let _ = app.update(Message::Settings(settings_ui::Message::Set(settings_ui::Change::Scheme(
+            config::SchemeSetting::PatinaLight,
+        ))));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
+        assert_ne!(colors::palette().background, dark_background);
+        assert_eq!(app.applied_scheme, Some(config::SchemeSetting::PatinaLight));
+        let _ = app.update(Message::Settings(settings_ui::Message::Set(settings_ui::Change::Scheme(
+            config::SchemeSetting::PatinaDark,
+        ))));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+        assert_eq!(colors::palette().background, dark_background);
+    }
+
+    #[test]
+    fn scheme_from_the_config_is_applied_at_startup() {
+        let _reset = ResetScheme;
+        let dir = temp_dir("startscheme");
+        let path = dir.join("patina").join("config.toml");
+        let mut settings = config::Settings::default();
+        settings.appearance.scheme = config::SchemeSetting::PatinaLight;
+        config::save_to(&path, &settings).unwrap();
+        let app = app_with_config(&dir);
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
+        assert_eq!(app.settings.appearance.scheme, config::SchemeSetting::PatinaLight);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keymap_comes_from_the_config_at_startup() {
+        let dir = temp_dir("startkeys");
+        let path = dir.join("patina").join("config.toml");
+        let mut settings = config::Settings::default();
+        settings.keys.insert("open_settings".into(), "ctrl+alt+p".into());
+        config::save_to(&path, &settings).unwrap();
+        let mut app = app_with_config(&dir);
+        assert_eq!(app.keymap.shortcut_label(keymap::Action::OpenSettings), "Ctrl+Alt+P");
+        let _ = app.update(press(Key::Character("p".into()), Modifiers::CTRL | Modifiers::ALT, None));
+        assert!(app.settings_dialog.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_checking_follows_the_setting() {
+        // The subscription is only added while the setting is on (see `subscription`).
+        let mut app = app();
+        assert!(app.settings.general.check_updates);
+        let mut settings = app.settings.clone();
+        settings.general.check_updates = false;
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert!(!app.settings.general.check_updates);
     }
 
     #[test]
