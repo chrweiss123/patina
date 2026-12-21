@@ -412,7 +412,7 @@ mod tests {
         app.focused().session.write(b"echo word-$((6*7))\n".as_slice());
         assert!(wait_until(|| app.focused().session.visible_text().contains("word-42")));
         let id = app.focused().id;
-        let select_all = |app: &mut App| app.update(Message::Menu(menu::Message::Choose(menu::Action::SelectAll))).units();
+        let select_all = |app: &mut App| app.update(Message::Menu(menu::Message::Choose(crate::keymap::Action::SelectAll))).units();
         let double_click = |app: &mut App| {
             let point = Point::new(Line(1), Column(1));
             let kind = SelectionType::Semantic;

@@ -932,17 +932,43 @@ impl App {
         let menu::Message::Choose(action) = message else {
             return Task::none();
         };
+        self.run_action(action)
+    }
+
+    /// Carries out an app action, from a shortcut or the context menu.
+    fn run_action(&mut self, action: Action) -> Task<Message> {
         match action {
-            menu::Action::Copy => return self.copy_selection(),
-            menu::Action::Paste => return iced::clipboard::read().map(Message::Paste),
-            menu::Action::SelectAll => return self.select_all(),
-            menu::Action::Rename => return self.open_rename(),
-            menu::Action::SplitBelow => self.split_focused(Axis::Horizontal),
-            menu::Action::SplitBeside => self.split_focused(Axis::Vertical),
-            menu::Action::ClosePane => return self.close_pane(self.tab().focus),
-            menu::Action::Settings => self.open_settings(),
+            Action::Search => return self.open_search(),
+            Action::RenamePane => return self.open_rename(),
+            Action::ZoomIn => self.zoom(Zoom::In),
+            Action::ZoomOut => self.zoom(Zoom::Out),
+            Action::ZoomReset => self.zoom(Zoom::Reset),
+            Action::Copy => return self.copy_selection(),
+            Action::Paste => return iced::clipboard::read().map(Message::Paste),
+            Action::SelectAll => return self.select_all(),
+            Action::SplitBelow => self.split_focused(Axis::Horizontal),
+            Action::SplitBeside => self.split_focused(Axis::Vertical),
+            Action::ClosePane => return self.close_pane(self.tab().focus),
+            Action::FocusLeft => self.focus_neighbor(Direction::Left),
+            Action::FocusRight => self.focus_neighbor(Direction::Right),
+            Action::FocusUp => self.focus_neighbor(Direction::Up),
+            Action::FocusDown => self.focus_neighbor(Direction::Down),
+            Action::NewTab => self.new_tab(),
+            Action::NextTab => self.step_tab(1),
+            Action::PrevTab => self.step_tab(-1),
+            Action::MoveTabLeft => self.move_active_tab(-1),
+            Action::MoveTabRight => self.move_active_tab(1),
+            Action::OpenSettings => self.open_settings(),
         }
         Task::none()
+    }
+
+    /// Moves the focus to the neighboring pane in the visible tab, if there is one.
+    fn focus_neighbor(&mut self, direction: Direction) {
+        let tab = self.tab();
+        if let Some(next) = tab.panes.adjacent(tab.focus, direction) {
+            self.set_focus(next);
+        }
     }
 
     /// Opens the settings dialog (one at a time) above everything else.
@@ -985,9 +1011,7 @@ impl App {
         }
         match self.keymap.action_for(key, modifiers) {
             Some(Action::OpenSettings) => self.settings_dialog = None,
-            Some(Action::ZoomIn) => self.zoom(Zoom::In),
-            Some(Action::ZoomOut) => self.zoom(Zoom::Out),
-            Some(Action::ZoomReset) => self.zoom(Zoom::Reset),
+            Some(action @ (Action::ZoomIn | Action::ZoomOut | Action::ZoomReset)) => return self.run_action(action),
             _ => {}
         }
         Task::none()
@@ -1017,73 +1041,12 @@ impl App {
                 return task;
             }
         }
-        match self.keymap.action_for(key, modifiers) {
-            Some(Action::Search) => return self.open_search(),
-            Some(Action::RenamePane) => return self.open_rename(),
-            Some(Action::ZoomIn) => {
-                self.zoom(Zoom::In);
-                return Task::none();
-            }
-            Some(Action::ZoomOut) => {
-                self.zoom(Zoom::Out);
-                return Task::none();
-            }
-            Some(Action::ZoomReset) => {
-                self.zoom(Zoom::Reset);
-                return Task::none();
-            }
+        if let Some(action) = self.keymap.action_for(key, modifiers) {
             // While the search bar or the rename field is open, nothing reaches the shell.
-            Some(Action::Paste) if searching || renaming => return Task::none(),
-            Some(Action::Copy) => return self.copy_selection(),
-            Some(Action::Paste) => return iced::clipboard::read().map(Message::Paste),
-            Some(Action::SelectAll) => return self.select_all(),
-            Some(Action::SplitBelow) => {
-                self.split_focused(Axis::Horizontal);
+            if action == Action::Paste && (searching || renaming) {
                 return Task::none();
             }
-            Some(Action::SplitBeside) => {
-                self.split_focused(Axis::Vertical);
-                return Task::none();
-            }
-            Some(Action::ClosePane) => return self.close_pane(self.tab().focus),
-            Some(action @ (Action::FocusLeft | Action::FocusRight | Action::FocusUp | Action::FocusDown)) => {
-                let direction = match action {
-                    Action::FocusLeft => Direction::Left,
-                    Action::FocusRight => Direction::Right,
-                    Action::FocusUp => Direction::Up,
-                    _ => Direction::Down,
-                };
-                let tab = self.tab();
-                if let Some(next) = tab.panes.adjacent(tab.focus, direction) {
-                    self.set_focus(next);
-                }
-                return Task::none();
-            }
-            Some(Action::NewTab) => {
-                self.new_tab();
-                return Task::none();
-            }
-            Some(Action::NextTab) => {
-                self.step_tab(1);
-                return Task::none();
-            }
-            Some(Action::PrevTab) => {
-                self.step_tab(-1);
-                return Task::none();
-            }
-            Some(Action::MoveTabLeft) => {
-                self.move_active_tab(-1);
-                return Task::none();
-            }
-            Some(Action::MoveTabRight) => {
-                self.move_active_tab(1);
-                return Task::none();
-            }
-            Some(Action::OpenSettings) => {
-                self.open_settings();
-                return Task::none();
-            }
-            None => {}
+            return self.run_action(action);
         }
         // While an input field is open, nothing reaches the shell. If the rename field
         // lost the focus (e.g. a click on the title bar), the key puts it back.
@@ -2297,7 +2260,7 @@ mod tests {
         assert_eq!(app.menu, Some(menu::State { position, can_copy: false }));
 
         // "Select all" closes the menu and selects; afterwards Copy is available.
-        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::SelectAll)));
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::SelectAll)));
         assert!(app.menu.is_none());
         assert!(app.focused().session.selection_text().is_some());
         let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
@@ -2311,9 +2274,9 @@ mod tests {
         assert!(app.menu.is_none());
 
         // Splitting and closing use the same actions as the keyboard shortcuts.
-        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::SplitBelow)));
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBelow)));
         assert_eq!(app.tab().panes.len(), 3);
-        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::ClosePane)));
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::ClosePane)));
         assert_eq!(app.tab().panes.len(), 2);
     }
 
@@ -2399,7 +2362,7 @@ mod tests {
         let position = iced::Point::new(10.0, 20.0);
         let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position }));
         assert!(app.menu.is_some());
-        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::Settings)));
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::OpenSettings)));
         assert!(app.menu.is_none());
         assert!(app.settings_dialog.is_some());
         // Only one dialog: opening again keeps the open one (and its page).
@@ -2875,7 +2838,7 @@ mod tests {
         assert_eq!(app.focused().id, id);
 
         // Menu entry opens the input as well.
-        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::Rename)));
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::RenamePane)));
         assert!(app.focused().rename.is_some());
         rename_msg(&mut app, RenameMsg::Cancel);
         assert!(app.focused().rename.is_none());

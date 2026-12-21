@@ -5,7 +5,7 @@
 use alacritty_terminal::term::TermMode;
 use crate::colors::{self, to_iced};
 use crate::i18n::tr;
-use crate::keymap::{self, Keymap};
+use crate::keymap::{Action, Keymap};
 use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space, text};
 use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
 
@@ -37,41 +37,12 @@ const SEPARATOR_HEIGHT: f32 = 9.0;
 const MENU_PADDING: f32 = 4.0;
 const TEXT_SIZE: f32 = 14.0;
 
-/// Actions the menu can trigger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    Copy,
-    Paste,
-    SelectAll,
-    SplitBelow,
-    SplitBeside,
-    Rename,
-    ClosePane,
-    Settings,
-}
-
 /// Messages from the menu to the application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Message {
     /// Click outside the menu.
     Close,
     Choose(Action),
-}
-
-impl Action {
-    /// The shortcut action whose chord the menu shows for this entry.
-    fn shortcut_action(self) -> keymap::Action {
-        match self {
-            Action::Copy => keymap::Action::Copy,
-            Action::Paste => keymap::Action::Paste,
-            Action::SelectAll => keymap::Action::SelectAll,
-            Action::SplitBelow => keymap::Action::SplitBelow,
-            Action::SplitBeside => keymap::Action::SplitBeside,
-            Action::Rename => keymap::Action::RenamePane,
-            Action::ClosePane => keymap::Action::ClosePane,
-            Action::Settings => keymap::Action::OpenSettings,
-        }
-    }
 }
 
 /// A menu entry with a label and the displayed shortcut.
@@ -101,7 +72,7 @@ pub struct State {
 /// The menu entries in display order; the shortcut texts come from the keymap.
 pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
     let entry = |action: Action, label, enabled| {
-        Item::Entry(Entry { action, label, shortcut: keymap.shortcut_label(action.shortcut_action()), enabled })
+        Item::Entry(Entry { action, label, shortcut: keymap.shortcut_label(action), enabled })
     };
     vec![
         entry(Action::Copy, "Copy", can_copy),
@@ -111,10 +82,10 @@ pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
         entry(Action::SplitBelow, "Split below", true),
         entry(Action::SplitBeside, "Split beside", true),
         Item::Separator,
-        entry(Action::Rename, "Rename pane", true),
+        entry(Action::RenamePane, "Rename pane", true),
         entry(Action::ClosePane, "Close pane", true),
         Item::Separator,
-        entry(Action::Settings, "Settings", true),
+        entry(Action::OpenSettings, "Settings", true),
     ]
 }
 
@@ -249,9 +220,9 @@ mod tests {
             Action::SelectAll,
             Action::SplitBelow,
             Action::SplitBeside,
-            Action::Rename,
+            Action::RenamePane,
             Action::ClosePane,
-            Action::Settings,
+            Action::OpenSettings,
         ] {
             assert!(entry(&items(false, &Keymap::default()), action).enabled);
         }
@@ -287,7 +258,7 @@ mod tests {
     #[test]
     fn shortcut_labels_follow_the_keymap() {
         let mut keymap = Keymap::default();
-        keymap.set(keymap::Action::Copy, keymap::Chord::parse("ctrl+alt+k").unwrap()).unwrap();
+        keymap.set(Action::Copy, crate::keymap::Chord::parse("ctrl+alt+k").unwrap()).unwrap();
         assert_eq!(entry(&items(true, &keymap), Action::Copy).shortcut, "Ctrl+Alt+K");
         assert_eq!(entry(&items(true, &keymap), Action::Paste).shortcut, "Ctrl+Shift+V");
     }
