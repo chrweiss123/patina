@@ -24,4 +24,6 @@ done
 install -Dm644 "$root/README.md" "$dest/usr/share/doc/patina/README.md"
 install -Dm644 "$root/THIRDPARTY.md" "$dest/usr/share/doc/patina/THIRDPARTY.md"
 install -Dm644 "$root/assets/fonts/LICENSE-DejaVu.txt" "$dest/usr/share/doc/patina/LICENSE-DejaVu.txt"
+install -Dm644 "$root/assets/fonts/LICENSE-Inter.txt" "$dest/usr/share/doc/patina/LICENSE-Inter.txt"
+install -Dm644 "$root/assets/fonts/LICENSE-JetBrainsMono.txt" "$dest/usr/share/doc/patina/LICENSE-JetBrainsMono.txt"
 install -Dm644 "$root/LICENSE" "$dest/usr/share/licenses/patina/LICENSE"

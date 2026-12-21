@@ -82,7 +82,8 @@ const TOP_CORNER: f32 = (BAR_HEIGHT - BUTTON_SIZE) / 2.0;
 const STRIP_ID: &str = "tab-strip";
 
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo/png/patina-icon-24.png");
-const FONT: Font = Font::with_name("DejaVu Sans Mono");
+/// Tab labels stay monospaced until the tab bar is redesigned (`TAB_CHAR_WIDTH` assumes it).
+const FONT: Font = crate::fonts::TERMINAL_FONT;
 
 /// What the header bar reports.
 #[derive(Clone, Debug)]

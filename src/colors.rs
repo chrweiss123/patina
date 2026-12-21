@@ -56,7 +56,7 @@ const DANGER_DARK: Rgb = rgb(0xe8, 0x80, 0x6f);
 
 /// Patina Dark: the logo's dark background with light text.
 pub static PATINA_DARK: Palette = Palette {
-    foreground: rgb(0xf4, 0xf0, 0xe8), // the logo's "light"
+    foreground: rgb(0xe9, 0xe3, 0xd9), // the terminal text of the designs (softer than the UI text)
     background: rgb_hex(theme::PANE_DARK), // the pane color
     cursor: COPPER_DARK,
     selection: rgb(0x24, 0x35, 0x30), // dark, muted verdigris

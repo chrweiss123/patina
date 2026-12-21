@@ -26,7 +26,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Patina Light", "Patina Hell"),
     ("Follow system", "Wie System"),
     ("Font", "Schrift"),
-    ("Default (DejaVu Sans Mono)", "Standard (DejaVu Sans Mono)"),
+    ("Default (JetBrains Mono)", "Standard (JetBrains Mono)"),
     ("Font size", "Schriftgröße"),
     ("The same value as zoom (Ctrl+Plus / Ctrl+Minus).", "Derselbe Wert wie der Zoom (Strg+Plus / Strg+Minus)."),
     ("Enter a number from {min} to {max}.", "Gib eine Zahl von {min} bis {max} ein."),

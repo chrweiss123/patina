@@ -115,10 +115,11 @@ fn main() -> iced::Result {
     startup::remember_token();
     session::clear_startup_env();
     let mut app = iced::application(App::new, App::update, App::view);
-    for font in view::FONT_FILES {
+    for font in fonts::FONT_FILES {
         app = app.font(font);
     }
     app
+        .default_font(fonts::UI_FONT)
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)

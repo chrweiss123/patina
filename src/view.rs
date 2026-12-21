@@ -39,15 +39,8 @@ const MULTI_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 /// Thickness of underlines and the beam cursor in pixels.
 const LINE_THICKNESS: f32 = 1.5;
 
-/// Bundled font (see `assets/fonts`), so rendering and cell metrics are the same everywhere.
-pub const FONT_FILES: [&[u8]; 4] = [
-    include_bytes!("../assets/fonts/DejaVuSansMono.ttf"),
-    include_bytes!("../assets/fonts/DejaVuSansMono-Bold.ttf"),
-    include_bytes!("../assets/fonts/DejaVuSansMono-Oblique.ttf"),
-    include_bytes!("../assets/fonts/DejaVuSansMono-BoldOblique.ttf"),
-];
-/// The bundled font.
-pub const DEFAULT_FONT: Font = Font::with_name("DejaVu Sans Mono");
+/// The default terminal font (bundled; see `fonts`).
+pub const DEFAULT_FONT: Font = crate::fonts::TERMINAL_FONT;
 
 /// Size of a grid cell in pixels together with its font and font size.
 #[derive(Clone, Copy, Debug)]
@@ -65,7 +58,7 @@ fn load_bundled_fonts() {
     static FONTS_LOADED: std::sync::Once = std::sync::Once::new();
     FONTS_LOADED.call_once(|| {
         let mut fonts = font_system().write().expect("font system not poisoned");
-        for bytes in FONT_FILES {
+        for bytes in crate::fonts::FONT_FILES {
             fonts.load_font(std::borrow::Cow::Borrowed(bytes));
         }
     });
@@ -815,7 +808,10 @@ mod tests {
         assert!(measure_family(Some("No Such Family 4711"), 14.0).is_none());
         let default = measure_family(None, 14.0).unwrap();
         assert!(default.width > 0.0 && default.height > 0.0);
-        let named = measure_family(Some("DejaVu Sans Mono"), 14.0).unwrap();
+        let named = measure_family(Some("JetBrains Mono"), 14.0).unwrap();
         assert_eq!(named.width, default.width);
+        // DejaVu Sans Mono stays selectable by name and has its own cell width.
+        let dejavu = measure_family(Some("DejaVu Sans Mono"), 14.0).unwrap();
+        assert!(dejavu.width > default.width, "DejaVu {} vs JetBrains Mono {}", dejavu.width, default.width);
     }
 }

@@ -251,12 +251,18 @@ pub static LIGHT: Tokens = Tokens {
     shadow: hexa(0x000000, 0.22),
 };
 
-/// The tokens of the active scheme.
-pub fn tokens() -> &'static Tokens {
-    match colors::scheme() {
+/// The tokens of a given scheme, independent of the active one (for the scheme
+/// preview cards in the settings).
+pub fn tokens_for(scheme: Scheme) -> &'static Tokens {
+    match scheme {
         Scheme::PatinaDark => &DARK,
         Scheme::PatinaLight => &LIGHT,
     }
+}
+
+/// The tokens of the active scheme.
+pub fn tokens() -> &'static Tokens {
+    tokens_for(colors::scheme())
 }
 
 /// `color` (with its alpha) drawn over the opaque `background`.
@@ -648,6 +654,30 @@ mod tests {
         assert!((d.live_soft.a - 0.16).abs() < 1e-6);
         assert!((d.scrim.a - 0.6).abs() < 1e-6);
         assert!((d.line.a - 0.10).abs() < 1e-6 && (d.line_subtle.a - 0.07).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tokens_for_returns_each_scheme_regardless_of_the_active_one() {
+        colors::set_scheme(Scheme::PatinaLight);
+        assert_eq!(rgb8(tokens_for(Scheme::PatinaDark).window), (0x14, 0x11, 0x10));
+        assert_eq!(rgb8(tokens().window), rgb8(LIGHT.window));
+        colors::set_scheme(Scheme::PatinaDark);
+        assert_eq!(rgb8(tokens_for(Scheme::PatinaLight).card), rgb8(LIGHT.card));
+        assert_eq!(rgb8(tokens().card), rgb8(DARK.card));
+        // The previews need all six key colors to differ between the schemes.
+        let (d, l) = (tokens_for(Scheme::PatinaDark), tokens_for(Scheme::PatinaLight));
+        for (a, b) in [(d.window, l.window), (d.pane, l.pane), (d.card, l.card), (d.text, l.text), (d.verdigris, l.verdigris), (d.copper, l.copper)] {
+            assert_ne!(rgb8(a), rgb8(b));
+        }
+    }
+
+    #[test]
+    fn terminal_text_matches_the_design() {
+        // The designs draw terminal text in #E9E3D9 (dark) and #2A1F1A (light).
+        let p = &colors::PATINA_DARK;
+        assert_eq!((p.foreground.r, p.foreground.g, p.foreground.b), (0xe9, 0xe3, 0xd9));
+        let p = &colors::PATINA_LIGHT;
+        assert_eq!((p.foreground.r, p.foreground.g, p.foreground.b), (0x2a, 0x1f, 0x1a));
     }
 
     #[test]

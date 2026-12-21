@@ -210,7 +210,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | General            | Check for updates      | on / off                                            |
 | General            | Restore session        | on / off                                            |
 | Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system            |
-| Appearance         | Font                   | bundled DejaVu Sans Mono, or an installed monospace font |
+| Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
@@ -263,7 +263,7 @@ restore_session = true
 
 [appearance]
 scheme = "patina-dark"     # "patina-dark", "patina-light", "system"
-# font_family = "DejaVu Sans Mono"   # unset = bundled font
+# font_family = "DejaVu Sans Mono"   # unset = bundled JetBrains Mono
 font_size = 14.0           # 8 to 32; also the zoom level
 
 [terminal]
@@ -438,7 +438,11 @@ GPL-3.0-or-later, see `LICENSE`. Licenses of the crates used: `THIRDPARTY.md`.
 
 ## Font
 
-DejaVu Sans Mono is bundled (`assets/fonts`, license: `LICENSE-DejaVu.txt`).
+All fonts are bundled (`assets/fonts`, static files; no network access):
+Inter for the interface, JetBrains Mono as the default terminal font (ligatures
+are off: terminal text is drawn with basic shaping), and DejaVu Sans Mono as a
+selectable alternative. Licenses (SIL OFL 1.1 / Bitstream Vera): `LICENSE-Inter.txt`,
+`LICENSE-JetBrainsMono.txt`, `LICENSE-DejaVu.txt`; see `THIRDPARTY.md`.
 
 ## Not yet included
 
