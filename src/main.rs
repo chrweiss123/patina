@@ -3,6 +3,7 @@
 
 mod boxdraw;
 mod colors;
+mod config;
 mod i18n;
 mod keys;
 mod links;
@@ -13,6 +14,7 @@ mod titlebar;
 mod updater;
 mod view;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,6 +31,7 @@ use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
 use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
 use colors::to_iced;
+use i18n::tr;
 use session::{sanitize_title, GridSize, PaneId, Session};
 use search::{SearchMsg, SearchState};
 use titlebar::{Bar, TabId, TabLabel};
@@ -51,6 +54,9 @@ const SPLIT_GRAB_MARGIN: f32 = 4.0;
 const MIN_PANE_SIZE: f32 = 60.0;
 /// Longest interval between two clicks on the title bar that counts as a double click.
 const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
+/// Notices kept and shown at the same time.
+const MAX_NOTICES: usize = 8;
+const MAX_NOTICES_SHOWN: usize = 5;
 
 /// Decodes the embedded icon. Under Wayland the desktop shows the icon via the
 /// `.desktop` entry (app ID); the window icon takes effect where it is supported (X11).
@@ -145,6 +151,14 @@ struct App {
     logo: titlebar::Logo,
     /// Last known keyboard modifier state.
     modifiers: Modifiers,
+    /// The user's settings (see `config.rs`); changes go through `Message::SettingsChanged`.
+    settings: config::Settings,
+    /// Config file to save to and watch; `None` disables both (tests).
+    config_path: Option<PathBuf>,
+    /// State of the config file after our last read or write (to spot outside changes).
+    config_stamp: Option<config::Stamp>,
+    /// Hints for the user (config problems, save errors) shown in the notice bar.
+    notices: Vec<String>,
 }
 
 /// What the update banner is currently showing.
@@ -195,6 +209,12 @@ enum Message {
     Search(PaneId, SearchMsg),
     /// Escape and Alt+C, which the search bar's input field has already handled.
     SearchKey(keyboard::Event),
+    /// New settings (from the settings dialog): stored, saved and applied.
+    SettingsChanged(config::Settings),
+    /// Time to check whether the config file was changed from outside.
+    ConfigPoll,
+    /// "Close" in the notice bar.
+    NoticesDismiss,
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -296,12 +316,21 @@ fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
 
 impl App {
     fn new() -> (Self, Task<Message>) {
-        Self::with_shell(None)
+        let config_path = config::config_path();
+        let report = config_path.as_deref().map_or_else(config::LoadReport::default, config::load_from);
+        Self::build(None, config_path, report)
     }
 
-    /// Starts with a specific shell (`None`: `$SHELL`).
+    /// Starts with a specific shell (`None`: `$SHELL`), default settings and no config file.
+    #[cfg(test)]
     fn with_shell(shell: Option<Shell>) -> (Self, Task<Message>) {
-        let metrics = measure_cell(DEFAULT_FONT_SIZE);
+        Self::build(shell, None, config::LoadReport::default())
+    }
+
+    fn build(shell: Option<Shell>, config_path: Option<PathBuf>, report: config::LoadReport) -> (Self, Task<Message>) {
+        let config::LoadReport { settings, notices } = report;
+        apply_language(settings.general.language);
+        let metrics = measure_cell(settings.appearance.font_size);
         let (tx, rx) = mpsc::unbounded();
         let size = grid_size(INITIAL_SIZE, metrics);
         let session = match Session::new(1, shell.clone(), None, size, cell_pixels(metrics), tx.clone()) {
@@ -343,6 +372,10 @@ impl App {
             last_bar_press: None,
             logo: titlebar::Logo::load(),
             modifiers: Modifiers::empty(),
+            config_stamp: config_path.as_deref().and_then(config::stamp_of),
+            settings,
+            config_path,
+            notices,
         };
         (app, Task::stream(events))
     }
@@ -583,6 +616,23 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::SettingsChanged(settings) => {
+                let settings = settings.clamped();
+                if settings != self.settings {
+                    self.settings = settings;
+                    self.save_settings();
+                    self.apply_settings();
+                }
+                return Task::none();
+            }
+            Message::ConfigPoll => {
+                self.reload_settings();
+                return Task::none();
+            }
+            Message::NoticesDismiss => {
+                self.notices.clear();
+                return Task::none();
+            }
             Message::UpdateFound(available) => {
                 // Only show if nothing else is going on and "Later" was not chosen.
                 if self.update == UpdateState::Idle && self.update_dismissed.as_ref() != Some(&available.version) {
@@ -818,14 +868,73 @@ impl App {
         if target == current {
             return;
         }
+        self.apply_font_size(target);
+        // The zoom level is the saved font size.
+        self.settings.appearance.font_size = target;
+        self.save_settings();
+    }
+
+    /// Adapts all panes in all tabs to the cell size of `size`.
+    fn apply_font_size(&mut self, size: f32) {
         let old = self.metrics;
-        self.metrics = measure_cell(target);
+        self.metrics = measure_cell(size);
         let metrics = self.metrics;
         // Hidden tabs too: their drawing areas do not report a new size.
         for tab in &mut self.tabs {
             for (_, pane) in tab.panes.iter_mut() {
                 pane.apply_metrics(old, metrics);
             }
+        }
+    }
+
+    /// Makes the current settings take effect (language, font size); the rest is read where it is used.
+    fn apply_settings(&mut self) {
+        apply_language(self.settings.general.language);
+        let size = self.settings.appearance.font_size;
+        if size != self.metrics.font_size {
+            self.apply_font_size(size);
+        }
+    }
+
+    /// Writes the settings to disk; a failure becomes a notice.
+    fn save_settings(&mut self) {
+        let Some(path) = &self.config_path else {
+            return;
+        };
+        match config::save_to(path, &self.settings) {
+            Ok(()) => self.config_stamp = config::stamp_of(path),
+            Err(err) => {
+                let notice = tr("Settings could not be saved: {error}").replace("{error}", &err.to_string());
+                self.add_notice(notice);
+            }
+        }
+    }
+
+    /// Re-reads the config file if it was changed by someone else.
+    fn reload_settings(&mut self) {
+        let Some(path) = self.config_path.clone() else {
+            return;
+        };
+        let stamp = config::stamp_of(&path);
+        if stamp == self.config_stamp {
+            return;
+        }
+        self.config_stamp = stamp;
+        match config::reload_from(&path, &self.settings) {
+            // Deleted: the running settings stay until the next save recreates the file.
+            config::Reload::Missing => {}
+            config::Reload::Unusable(notice) => self.notices = vec![notice],
+            config::Reload::Loaded(report) => {
+                self.notices = report.notices;
+                self.settings = report.settings;
+                self.apply_settings();
+            }
+        }
+    }
+
+    fn add_notice(&mut self, text: String) {
+        if self.notices.len() < MAX_NOTICES && !self.notices.contains(&text) {
+            self.notices.push(text);
         }
     }
 
@@ -1025,6 +1134,10 @@ impl App {
             Some(banner) => column![banner, grid].into(),
             None => grid.into(),
         };
+        let body: Element<'_, Message> = match self.notice_bar() {
+            Some(notices) => column![notices, body].into(),
+            None => body,
+        };
         let labels: Vec<TabLabel> = self
             .tabs
             .iter()
@@ -1046,6 +1159,19 @@ impl App {
             layers.push(menu::overlay(state).map(Message::Menu));
         }
         stack(layers).into()
+    }
+
+    /// Bar with hints for the user (problems with the config file etc.) until they close it.
+    fn notice_bar(&self) -> Option<Element<'_, Message>> {
+        if self.notices.is_empty() {
+            return None;
+        }
+        let lines = column(self.notices.iter().take(MAX_NOTICES_SHOWN).map(|notice| text(notice.as_str()).size(14).into()))
+            .spacing(2)
+            .width(Length::Fill);
+        let close = button(text(tr("Close")).size(14)).on_press(Message::NoticesDismiss).padding([2, 10]);
+        let content = row![lines, close].spacing(8).align_y(iced::Alignment::Start);
+        Some(container(content).padding([4, 8]).width(Length::Fill).style(banner_style).into())
     }
 
     /// Subtle notice at the top of the window while there is something to say about updates.
@@ -1103,7 +1229,11 @@ impl App {
                 iced::Event::Keyboard(event) => Some(Message::Key(event)),
                 _ => None,
             }),
-            updater::subscription().map(Message::UpdateFound),
+            if self.settings.general.check_updates {
+                updater::subscription().map(Message::UpdateFound)
+            } else {
+                Subscription::none()
+            },
             iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
         ];
         // The release can happen anywhere in the window, not only over the tab.
@@ -1112,6 +1242,9 @@ impl App {
                 matches!(event, iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)))
                     .then_some(Message::TabDragEnd)
             }));
+        }
+        if self.config_path.is_some() {
+            subscriptions.push(config::poll().map(|()| Message::ConfigPoll));
         }
         Subscription::batch(subscriptions)
     }
@@ -1152,6 +1285,25 @@ impl Pane {
         };
         self.session.resize(grid_size(area, new), cell_pixels(new));
         self.cache.clear();
+    }
+}
+
+/// `Auto` follows the system language.
+fn apply_language(setting: config::LanguageSetting) {
+    i18n::set_language(match setting {
+        config::LanguageSetting::Auto => i18n::detect_system_language(),
+        config::LanguageSetting::English => i18n::Lang::En,
+        config::LanguageSetting::German => i18n::Lang::De,
+    });
+}
+
+/// Look of the bars at the top of the window (notices, update banner).
+fn banner_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(iced::Background::Color(to_iced(colors::BANNER))),
+        text_color: Some(to_iced(colors::FOREGROUND)),
+        border: Border { color: to_iced(colors::ACCENT), width: 1.0, radius: 0.0.into() },
+        ..container::Style::default()
     }
 }
 
@@ -1684,6 +1836,124 @@ mod tests {
     fn ctrl(app: &mut App, character: &str, shift: bool) {
         let modifiers = if shift { Modifiers::CTRL | Modifiers::SHIFT } else { Modifiers::CTRL };
         let _ = app.update(press(Key::Character(character.into()), modifiers, None));
+    }
+
+    /// An app whose settings live in a fresh temporary config file.
+    fn app_with_config(dir: &std::path::Path) -> App {
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let path = dir.join("patina").join("config.toml");
+        let report = config::load_from(&path);
+        App::build(Some(shell), Some(path), report).0
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("patina-main-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn font_size_limits_match_the_config_limits() {
+        assert_eq!(config::DEFAULT_FONT_SIZE, DEFAULT_FONT_SIZE);
+        assert_eq!(config::MIN_FONT_SIZE, MIN_FONT_SIZE);
+        assert_eq!(config::MAX_FONT_SIZE, MAX_FONT_SIZE);
+    }
+
+    #[test]
+    fn zoom_is_saved_and_used_at_the_next_start() {
+        let dir = temp_dir("zoom");
+        let mut app = app_with_config(&dir);
+        assert!(!dir.join("patina").exists(), "nothing is written before the first change");
+        ctrl(&mut app, "+", false);
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.settings.appearance.font_size, 16.0);
+        let saved = config::load_from(&dir.join("patina").join("config.toml"));
+        assert_eq!(saved.settings.appearance.font_size, 16.0);
+        assert!(saved.notices.is_empty());
+        let restarted = app_with_config(&dir);
+        assert_eq!(restarted.metrics.font_size, 16.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_changed_stores_saves_and_applies() {
+        let dir = temp_dir("changed");
+        let mut app = app_with_config(&dir);
+        let mut settings = app.settings.clone();
+        settings.appearance.font_size = 20.0;
+        settings.general.language = config::LanguageSetting::German;
+        settings.terminal.scrollback_lines = 7;
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(app.metrics.font_size, 20.0);
+        assert_eq!(i18n::language(), i18n::Lang::De);
+        let saved = config::load_from(&dir.join("patina").join("config.toml")).settings;
+        assert_eq!(saved, app.settings);
+        assert_eq!(saved.terminal.scrollback_lines, 7);
+        // Out-of-range input is limited.
+        let mut settings = app.settings.clone();
+        settings.appearance.font_size = 1000.0;
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(app.settings.appearance.font_size, MAX_FONT_SIZE);
+        // Back to English for the other tests.
+        let mut settings = app.settings.clone();
+        settings.general.language = config::LanguageSetting::English;
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(i18n::language(), i18n::Lang::En);
+        assert!(app.notices.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_errors_become_notices() {
+        let dir = temp_dir("saveerror");
+        // A file where the config directory should be.
+        std::fs::write(dir.join("patina"), "x").unwrap();
+        let mut app = app_with_config(&dir);
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.metrics.font_size, 15.0, "the zoom still works");
+        // One from loading (the path is unusable), one from saving.
+        assert_eq!(app.notices.len(), 2);
+        let _ = app.update(Message::NoticesDismiss);
+        assert!(app.notices.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn outside_changes_are_reloaded_but_not_our_own() {
+        let dir = temp_dir("reload");
+        let path = dir.join("patina").join("config.toml");
+        let mut app = app_with_config(&dir);
+        ctrl(&mut app, "+", false);
+        let stamp = app.config_stamp;
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.config_stamp, stamp);
+        assert!(app.notices.is_empty());
+
+        // Edited from outside: applied at once.
+        std::fs::write(&path, "[appearance]\nfont_size = 22\n[general]\ncheck_updates = false\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.metrics.font_size, 22.0);
+        assert!(!app.settings.general.check_updates);
+        assert!(app.notices.is_empty());
+
+        // A typo keeps the running value and says so.
+        std::fs::write(&path, "[appearance]\nfont_size = \"big\"\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.metrics.font_size, 22.0);
+        assert_eq!(app.notices.len(), 1);
+
+        // Complete garbage: nothing changes, one notice.
+        std::fs::write(&path, "[[[\n???\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.metrics.font_size, 22.0);
+        assert_eq!(app.notices.len(), 1);
+
+        // Deleted: running settings stay.
+        std::fs::remove_file(&path).unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.metrics.font_size, 22.0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
