@@ -15,6 +15,7 @@ use iced::advanced::graphics::text::{font_system, Paragraph};
 use iced::advanced::text::{Paragraph as _, Text as CoreText};
 use iced::alignment::Vertical;
 use iced::font::{Style, Weight};
+use iced::keyboard;
 use iced::mouse::{self, ScrollDelta};
 use iced::widget::canvas::{self, Action, Cache, Event, Frame, Geometry, Program, Text};
 use iced::widget::text::{Alignment, LineHeight, Shaping, Wrapping};
@@ -23,10 +24,17 @@ use std::time::{Duration, Instant};
 
 use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index, to_iced};
+use crate::links;
+use crate::search::{self, Highlight};
 use crate::session::Listener;
 
-/// Schriftgröße in logischen Pixeln.
-pub const FONT_SIZE: f32 = 14.0;
+/// Standard-Schriftgröße in logischen Pixeln.
+pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+/// Grenzen und Schrittweite der Schriftgröße beim Zoomen.
+pub const MIN_FONT_SIZE: f32 = 8.0;
+pub const MAX_FONT_SIZE: f32 = 32.0;
+/// Farbe der Unterstreichung einer Adresse bei Strg+Hover (helles Grünspan).
+const LINK_COLOR: Rgb = Rgb { r: 0x6f, g: 0xbf, b: 0xaa };
 /// Zeilenhöhe als Vielfaches der Schriftgröße.
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
 /// Zeilen pro Mausrad-Raste.
@@ -45,29 +53,31 @@ pub const FONT_FILES: [&[u8]; 4] = [
 ];
 const FONT: Font = Font::with_name("DejaVu Sans Mono");
 
-/// Größe einer Rasterzelle in Pixeln.
+/// Größe einer Rasterzelle in Pixeln samt der zugehörigen Schriftgröße.
 #[derive(Clone, Copy, Debug)]
 pub struct CellMetrics {
     pub width: f32,
     pub height: f32,
+    pub font_size: f32,
 }
 
 /// Misst die Zellgröße der Schrift (Breite aus 100 Zeichen, genauer als eins).
-pub fn measure_cell() -> CellMetrics {
+pub fn measure_cell(font_size: f32) -> CellMetrics {
     const SAMPLES: usize = 100;
     // Die Schrift muss schon vor dem Start der Oberfläche bekannt sein, sonst wird
-    // mit einer Ersatzschrift gemessen. Mehrfaches Laden derselben Daten ist harmlos.
-    {
+    // mit einer Ersatzschrift gemessen. Einmal laden genügt.
+    static FONTS_LOADED: std::sync::Once = std::sync::Once::new();
+    FONTS_LOADED.call_once(|| {
         let mut fonts = font_system().write().expect("Schriftsystem nicht gesperrt");
         for bytes in FONT_FILES {
             fonts.load_font(std::borrow::Cow::Borrowed(bytes));
         }
-    }
+    });
     let sample = "M".repeat(SAMPLES);
     let paragraph = Paragraph::with_text(CoreText {
         content: sample.as_str(),
         bounds: Size::INFINITE,
-        size: Pixels(FONT_SIZE),
+        size: Pixels(font_size),
         line_height: LineHeight::default(),
         font: FONT,
         align_x: Alignment::Left,
@@ -77,7 +87,8 @@ pub fn measure_cell() -> CellMetrics {
     });
     CellMetrics {
         width: paragraph.min_bounds().width / SAMPLES as f32,
-        height: (FONT_SIZE * LINE_HEIGHT_FACTOR).round(),
+        height: (font_size * LINE_HEIGHT_FACTOR).round(),
+        font_size,
     }
 }
 
@@ -94,6 +105,8 @@ pub enum ViewEvent {
     Select(Selecting),
     /// Mittelklick: Primary-Selection einfügen.
     PastePrimary,
+    /// Strg+Klick auf eine Adresse.
+    OpenLink(String),
 }
 
 /// Schritte einer Mausauswahl.
@@ -110,6 +123,8 @@ pub struct TerminalView<'a> {
     pub cache: &'a Cache,
     pub metrics: CellMetrics,
     pub focused: bool,
+    /// Treffer der Suche zum Einfärben.
+    pub highlight: Highlight<'a>,
 }
 
 #[derive(Default)]
@@ -122,6 +137,8 @@ pub struct ViewState {
     last_click: Option<(Instant, GridPoint, u8)>,
     /// Noch nicht ausgewertete Bruchteile von Zeilen beim Scrollen.
     wheel_remainder: f32,
+    /// Strg ist gedrückt (Adressen werden dann hervorgehoben und lassen sich anklicken).
+    ctrl: bool,
 }
 
 impl Program<ViewEvent> for TerminalView<'_> {
@@ -139,12 +156,30 @@ impl Program<ViewEvent> for TerminalView<'_> {
             return Some(Action::publish(ViewEvent::Resized(state.size)));
         }
 
+        if let Event::Keyboard(keyboard_event) = event {
+            let modifiers = match keyboard_event {
+                keyboard::Event::ModifiersChanged(modifiers) => *modifiers,
+                keyboard::Event::KeyPressed { modifiers, .. }
+                | keyboard::Event::KeyReleased { modifiers, .. } => *modifiers,
+            };
+            if state.ctrl != modifiers.control() {
+                state.ctrl = modifiers.control();
+                return Some(Action::request_redraw());
+            }
+            return None;
+        }
         let Event::Mouse(mouse_event) = event else {
             return None;
         };
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let position = cursor.position_in(bounds)?;
+                // Strg+Klick auf eine Adresse öffnet sie und startet keine Auswahl.
+                if state.ctrl {
+                    if let Some(link) = self.link_under(position) {
+                        return Some(Action::publish(ViewEvent::OpenLink(link.url)).and_capture());
+                    }
+                }
                 let (point, side) = self.grid_position(position);
                 let count = match state.last_click {
                     Some((at, last, count))
@@ -183,6 +218,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
             mouse::Event::ButtonReleased(mouse::Button::Left) if state.dragging => {
                 state.dragging = false;
                 return Some(Action::publish(ViewEvent::Select(Selecting::End)));
+            }
+            mouse::Event::CursorMoved { .. } if state.ctrl => {
+                // Unterstreichung der Adresse unter dem Zeiger nachführen.
+                return Some(Action::request_redraw());
             }
             mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
@@ -230,26 +269,40 @@ impl Program<ViewEvent> for TerminalView<'_> {
 
     fn draw(
         &self,
-        _state: &ViewState,
+        state: &ViewState,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
-        _cursor: mouse::Cursor,
+        cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.term.lock();
-            paint(frame, &term, self.metrics, self.focused);
+            paint(frame, &term, self.metrics, self.focused, self.highlight);
         });
-        vec![geometry]
+        let mut geometries = vec![geometry];
+        // Die Unterstreichung liegt in einer eigenen Ebene und braucht den Zwischenspeicher nicht.
+        if state.ctrl {
+            if let Some((row, link)) = cursor.position_in(bounds).and_then(|p| self.link_row_under(p)) {
+                let mut frame = Frame::new(renderer, bounds.size());
+                let x = link.start as f32 * self.metrics.width;
+                let width = (link.end - link.start + 1) as f32 * self.metrics.width;
+                let y = (row as f32 + 1.0) * self.metrics.height - LINE_THICKNESS - 1.0;
+                frame.fill_rectangle(Point::new(x, y), Size::new(width, LINE_THICKNESS), to_iced(LINK_COLOR));
+                geometries.push(frame.into_geometry());
+            }
+        }
+        geometries
     }
 
     fn mouse_interaction(
         &self,
-        _state: &ViewState,
+        state: &ViewState,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if cursor.is_over(bounds) {
+        if state.ctrl && cursor.position_in(bounds).is_some_and(|p| self.link_under(p).is_some()) {
+            mouse::Interaction::Pointer
+        } else if cursor.is_over(bounds) {
             mouse::Interaction::Text
         } else {
             mouse::Interaction::default()
@@ -258,6 +311,23 @@ impl Program<ViewEvent> for TerminalView<'_> {
 }
 
 impl TerminalView<'_> {
+    /// Adresse unter einer Position in der Zeichenfläche samt Bildschirmzeile.
+    fn link_row_under(&self, position: Point) -> Option<(i32, links::Link)> {
+        let term = self.term.lock();
+        let offset = term.grid().display_offset() as i32;
+        let column = (position.x / self.metrics.width).floor();
+        let row = (position.y / self.metrics.height).floor();
+        if column < 0.0 || row < 0.0 || column as usize >= term.columns() || row as usize >= term.screen_lines() {
+            return None;
+        }
+        let link = links::link_at(&term, row as i32 - offset, column as usize)?;
+        Some((row as i32, link))
+    }
+
+    fn link_under(&self, position: Point) -> Option<links::Link> {
+        self.link_row_under(position).map(|(_, link)| link)
+    }
+
     /// Rasterzelle und Zellhälfte zu einer Position in der Zeichenfläche.
     /// Positionen außerhalb werden auf den Rand geklemmt.
     fn grid_position(&self, position: Point) -> (GridPoint, Side) {
@@ -293,7 +363,13 @@ fn mouse_wheel_report(up: bool, column: usize, row: usize, sgr: bool) -> Vec<u8>
 }
 
 /// Zeichnet den sichtbaren Terminalinhalt.
-fn paint(frame: &mut Frame, term: &Term<Listener>, metrics: CellMetrics, focused: bool) {
+fn paint(
+    frame: &mut Frame,
+    term: &Term<Listener>,
+    metrics: CellMetrics,
+    focused: bool,
+    highlight: Highlight<'_>,
+) {
     let content = term.renderable_content();
     let overrides = content.colors;
     let default_bg = rgb_for_index(257, overrides);
@@ -305,6 +381,7 @@ fn paint(frame: &mut Frame, term: &Term<Listener>, metrics: CellMetrics, focused
 
     frame.fill_rectangle(Point::ORIGIN, frame.size(), to_iced(default_bg));
 
+    let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
     let mut painter = RowPainter::new(metrics, default_bg);
     for indexed in content.display_iter {
         let row = indexed.point.line.0 + offset;
@@ -329,6 +406,9 @@ fn paint(frame: &mut Frame, term: &Term<Listener>, metrics: CellMetrics, focused
         }
         if content.selection.is_some_and(|s| s.contains(indexed.point)) {
             bg = colors::SELECTION;
+        }
+        if let Some(kind) = marks.kind_at(indexed.point.line.0, col) {
+            (fg, bg) = search::match_colors(kind, fg);
         }
         if block_cursor && row == cursor_row && col == cursor_col {
             fg = default_bg;
@@ -493,7 +573,7 @@ impl RowPainter {
             position: Point::new(col as f32 * self.metrics.width, self.y()),
             max_width: f32::INFINITY,
             color: to_iced(style.fg),
-            size: Pixels(FONT_SIZE),
+            size: Pixels(self.metrics.font_size),
             line_height: LineHeight::Absolute(Pixels(self.metrics.height)),
             font,
             align_x: Alignment::Left,

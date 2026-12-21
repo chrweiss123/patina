@@ -4,6 +4,8 @@
 mod boxdraw;
 mod colors;
 mod keys;
+mod links;
+mod search;
 mod session;
 mod updater;
 mod view;
@@ -18,13 +20,16 @@ use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{button, column, container, row, stack, text};
 use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
 use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
 use colors::to_iced;
 use session::{sanitize_title, GridSize, PaneId, Session};
-use view::{measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent};
+use search::{SearchMsg, SearchState};
+use view::{
+    measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE,
+};
 
 const APP_TITLE: &str = "Patina";
 /// Fenster-Icon (256 px), fest eingebettet.
@@ -87,6 +92,10 @@ struct Pane {
     cache: Cache,
     /// Von der Shell gesetzter Titel (bereinigt); leer = Standardtitel.
     title: String,
+    /// Zuletzt gemeldete Größe der Zeichenfläche in Pixeln (für das Zoomen).
+    area: Size,
+    /// Suchleiste, solange sie offen ist.
+    search: Option<SearchState>,
 }
 
 struct App {
@@ -102,6 +111,8 @@ struct App {
     update: UpdateState,
     /// Version, für die der Nutzer „Später“ gewählt hat (bis zum nächsten Start).
     update_dismissed: Option<String>,
+    /// Zuletzt bekannter Modifikatorzustand der Tastatur.
+    modifiers: Modifiers,
 }
 
 /// Was der Update-Balken gerade zeigt.
@@ -138,6 +149,10 @@ enum Message {
     Paste(Option<String>),
     /// Ein Trenner wurde mit der Maus gezogen.
     GridResized(pane_grid::ResizeEvent),
+    /// Eingabe in der Suchleiste eines Panes.
+    Search(PaneId, SearchMsg),
+    /// Escape und Alt+C, die das Eingabefeld der Suchleiste schon verarbeitet hat.
+    SearchKey(keyboard::Event),
 }
 
 /// Die für die GUI relevanten Ereignisse des Terminal-Kerns.
@@ -164,6 +179,18 @@ enum Shortcut {
     Close,
     /// Alt+Pfeil: Fokus verschieben.
     Focus(Direction),
+    /// Strg+Umschalt+F: Suchleiste öffnen.
+    Search,
+    /// Strg+Plus/Minus/0: Schriftgröße.
+    Zoom(Zoom),
+}
+
+/// Schritt beim Ändern der Schriftgröße.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zoom {
+    In,
+    Out,
+    Reset,
 }
 
 fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
@@ -179,6 +206,18 @@ fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
             _ => None,
         };
     }
+    // Zoom: „+“ ist auf der deutschen Tastatur eine eigene Taste (auch Ziffernblock);
+    // „=“ bzw. Umschalt+„=“ deckt andere Layouts ab.
+    if modifiers.control() && !modifiers.alt() {
+        if let Key::Character(character) = key {
+            match character.as_str() {
+                "+" | "=" => return Some(Shortcut::Zoom(Zoom::In)),
+                "-" | "_" => return Some(Shortcut::Zoom(Zoom::Out)),
+                "0" => return Some(Shortcut::Zoom(Zoom::Reset)),
+                _ => {}
+            }
+        }
+    }
     if !(modifiers.control() && modifiers.shift()) || modifiers.alt() {
         return None;
     }
@@ -186,6 +225,7 @@ fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
         return None;
     };
     match character.to_lowercase().as_str() {
+        "f" => Some(Shortcut::Search),
         "c" => Some(Shortcut::Copy),
         "v" => Some(Shortcut::Paste),
         "o" => Some(Shortcut::SplitBelow),
@@ -202,7 +242,7 @@ impl App {
 
     /// Startet mit einer bestimmten Shell (`None`: `$SHELL`).
     fn with_shell(shell: Option<Shell>) -> (Self, Task<Message>) {
-        let metrics = measure_cell();
+        let metrics = measure_cell(DEFAULT_FONT_SIZE);
         let (tx, rx) = mpsc::unbounded();
         let size = grid_size(INITIAL_SIZE, metrics);
         let session = match Session::new(1, shell.clone(), None, size, cell_pixels(metrics), tx.clone()) {
@@ -235,6 +275,7 @@ impl App {
             metrics,
             update: UpdateState::Idle,
             update_dismissed: None,
+            modifiers: Modifiers::empty(),
         };
         (app, Task::stream(events))
     }
@@ -245,6 +286,10 @@ impl App {
 
     fn focused(&self) -> &Pane {
         self.panes.get(self.focus).expect("fokussiertes Pane existiert")
+    }
+
+    fn focused_mut(&mut self) -> &mut Pane {
+        self.panes.get_mut(self.focus).expect("fokussiertes Pane existiert")
     }
 
     /// Setzt den Fokus; Cursor-Darstellung beider Panes wird neu gezeichnet.
@@ -366,6 +411,10 @@ impl App {
                 match event {
                     TermEvent::Wakeup => {
                         pane.session.wakeup_handled();
+                        // Neue Ausgabe: Treffer der offenen Suche nachziehen.
+                        if let Some(search) = &mut pane.search {
+                            search.refresh(&pane.session.term.lock());
+                        }
                         pane.cache.clear();
                     }
                     // Titel nur als reiner Text, bereinigt und gekürzt.
@@ -384,9 +433,19 @@ impl App {
             }
             Message::View(id, event) => return self.update_view(id, event),
             Message::Key(keyboard::Event::KeyPressed { key, modifiers, text, .. }) => {
+                self.modifiers = modifiers;
                 return self.key_pressed(&key, modifiers, text.as_deref());
             }
-            Message::Key(_) => {}
+            Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
+            | Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => self.modifiers = modifiers,
+            Message::SearchKey(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                self.modifiers = modifiers;
+                if self.focused().search.is_some() {
+                    return self.search_key(&key, modifiers).unwrap_or_else(Task::none);
+                }
+            }
+            Message::SearchKey(_) => {}
+            Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Paste(Some(text)) => {
                 let pane = self.focused();
                 let bytes = keys::prepare_paste(&text, pane.session.mode());
@@ -401,7 +460,20 @@ impl App {
     }
 
     fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Task<Message> {
+        let searching = self.focused().search.is_some();
+        if searching {
+            if let Some(task) = self.search_key(key, modifiers) {
+                return task;
+            }
+        }
         match shortcut(key, modifiers) {
+            Some(Shortcut::Search) => return self.open_search(),
+            Some(Shortcut::Zoom(step)) => {
+                self.zoom(step);
+                return Task::none();
+            }
+            // Bei offener Suchleiste landet nichts in der Shell.
+            Some(Shortcut::Paste) if searching => return Task::none(),
             Some(Shortcut::Copy) => {
                 return match self.focused().session.selection_text() {
                     Some(text) => iced::clipboard::write(text),
@@ -426,6 +498,9 @@ impl App {
             }
             None => {}
         }
+        if searching {
+            return Task::none();
+        }
         let pane = self.focused();
         if let Some(bytes) = keys::encode(key, modifiers, text, pane.session.mode()) {
             pane.session.clear_selection();
@@ -436,6 +511,84 @@ impl App {
         Task::none()
     }
 
+    /// Ändert die Schriftgröße des Fensters und passt alle Panes an die neue Zellgröße an.
+    fn zoom(&mut self, step: Zoom) {
+        let current = self.metrics.font_size;
+        let target = match step {
+            Zoom::In => current + 1.0,
+            Zoom::Out => current - 1.0,
+            Zoom::Reset => DEFAULT_FONT_SIZE,
+        }
+        .clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        if target == current {
+            return;
+        }
+        let old = self.metrics;
+        self.metrics = measure_cell(target);
+        let metrics = self.metrics;
+        for (_, pane) in self.panes.iter_mut() {
+            pane.apply_metrics(old, metrics);
+        }
+    }
+
+    /// Öffnet die Suchleiste im fokussierten Pane (bzw. setzt den Fokus wieder ins Eingabefeld).
+    fn open_search(&mut self) -> Task<Message> {
+        let pane = self.focused_mut();
+        let search = pane.search.get_or_insert_with(|| {
+            SearchState::new(pane.session.term.lock().grid().display_offset())
+        });
+        iced::widget::operation::focus(search.id.clone())
+    }
+
+    /// Tasten der Suchleiste; `None`, wenn die Taste nicht dazugehört.
+    fn search_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let id = self.focused().id;
+        let msg = match key {
+            Key::Named(Named::Escape) => SearchMsg::Close,
+            Key::Named(Named::Enter) if modifiers.shift() => SearchMsg::Prev,
+            Key::Named(Named::Enter) => SearchMsg::Next,
+            Key::Character(c)
+                if modifiers.alt() && !modifiers.control() && !modifiers.shift() && c.eq_ignore_ascii_case("c") =>
+            {
+                SearchMsg::ToggleCase
+            }
+            _ => return None,
+        };
+        Some(self.update_search(id, msg))
+    }
+
+    fn update_search(&mut self, id: PaneId, msg: SearchMsg) -> Task<Message> {
+        let Some(handle) = self.pane_handle(id) else {
+            return Task::none();
+        };
+        // Alt+C wird vom Eingabefeld zuerst als Zeichen „c“ eingetragen; das gilt nicht als Eingabe.
+        let alt_held = self.modifiers.alt();
+        let Some(pane) = self.panes.get_mut(handle) else {
+            return Task::none();
+        };
+        let Some(search) = &mut pane.search else {
+            return Task::none();
+        };
+        let mut term = pane.session.term.lock();
+        match msg {
+            SearchMsg::Input(query) => {
+                if !alt_held {
+                    search.set_query(&query, &mut term);
+                }
+            }
+            SearchMsg::Next => search.step(true, &mut term),
+            SearchMsg::Prev => search.step(false, &mut term),
+            SearchMsg::ToggleCase => search.toggle_case(&mut term),
+            SearchMsg::Close => {
+                search.restore_position(&mut term);
+                drop(term);
+                pane.search = None;
+            }
+        }
+        pane.cache.clear();
+        Task::none()
+    }
+
     fn update_view(&mut self, id: PaneId, event: ViewEvent) -> Task<Message> {
         let Some(handle) = self.pane_handle(id) else {
             return Task::none();
@@ -443,7 +596,7 @@ impl App {
         // Ein Klick oder Mittelklick in ein Pane gibt ihm den Fokus.
         if matches!(
             event,
-            ViewEvent::Select(Selecting::Start { .. }) | ViewEvent::PastePrimary
+            ViewEvent::Select(Selecting::Start { .. }) | ViewEvent::PastePrimary | ViewEvent::OpenLink(_)
         ) {
             self.set_focus(handle);
         }
@@ -453,6 +606,7 @@ impl App {
         };
         match event {
             ViewEvent::Resized(size) => {
+                pane.area = size;
                 let grid = grid_size(size, metrics);
                 let current = pane.session.window_size();
                 if (grid.columns, grid.lines)
@@ -471,6 +625,10 @@ impl App {
                 Selecting::Start { kind, point, side } => {
                     pane.session.start_selection(kind, point, side);
                     pane.cache.clear();
+                    // Die Eingaben gehören weiter der Suchleiste, nicht der Shell.
+                    if let Some(search) = &pane.search {
+                        return iced::widget::operation::focus(search.id.clone());
+                    }
                 }
                 Selecting::Update { point, side } => {
                     pane.session.update_selection(point, side);
@@ -487,6 +645,11 @@ impl App {
                 },
             },
             ViewEvent::PastePrimary => return iced::clipboard::read_primary().map(Message::Paste),
+            ViewEvent::OpenLink(url) => {
+                if let Err(err) = links::open(&url) {
+                    eprintln!("Adresse konnte nicht geöffnet werden: {err}");
+                }
+            }
         }
         Task::none()
     }
@@ -500,6 +663,7 @@ impl App {
                 cache: &pane.cache,
                 metrics: self.metrics,
                 focused,
+                highlight: pane.search.as_ref().map_or(search::Highlight::NONE, SearchState::highlight),
             };
             let id = pane.id;
             let canvas = Element::from(Canvas::new(terminal).width(Length::Fill).height(Length::Fill))
@@ -518,7 +682,20 @@ impl App {
                     },
                     ..container::Style::default()
                 });
-            pane_grid::Content::new(body)
+            let content: Element<'_, Message> = match &pane.search {
+                Some(search) => {
+                    let bar = Element::from(search::bar(search)).map(move |msg| Message::Search(id, msg));
+                    let overlay = container(bar)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .padding(6)
+                        .align_x(iced::alignment::Horizontal::Right)
+                        .align_y(iced::alignment::Vertical::Top);
+                    stack![body, overlay].into()
+                }
+                None => body.into(),
+            };
+            pane_grid::Content::new(content)
         })
         .width(Length::Fill)
         .height(Length::Fill)
@@ -585,7 +762,15 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            keyboard::listen().map(Message::Key),
+            // Escape und Alt+C verarbeitet das Eingabefeld der Suchleiste zuerst; sie
+            // gelten trotzdem für die Suche. Alles andere kommt nur, wenn es unbehandelt blieb.
+            iced::event::listen_with(|event, status, _window| match event {
+                iced::Event::Keyboard(event) if status == iced::event::Status::Captured => {
+                    Some(Message::SearchKey(event))
+                }
+                iced::Event::Keyboard(event) => Some(Message::Key(event)),
+                _ => None,
+            }),
             updater::subscription().map(Message::UpdateFound),
         ])
     }
@@ -613,7 +798,22 @@ impl App {
 
 impl Pane {
     fn new(id: PaneId, session: Session) -> Self {
-        Self { id, session, cache: Cache::new(), title: String::new() }
+        Self { id, session, cache: Cache::new(), title: String::new(), area: Size::ZERO, search: None }
+    }
+
+    /// Passt das Raster an eine geänderte Zellgröße (Zoom) an und meldet es der Shell.
+    fn apply_metrics(&mut self, old: CellMetrics, new: CellMetrics) {
+        let current = self.session.window_size();
+        let area = if self.area.width >= 1.0 && self.area.height >= 1.0 {
+            self.area
+        } else {
+            Size::new(
+                f32::from(current.num_cols) * old.width,
+                f32::from(current.num_lines) * old.height,
+            )
+        };
+        self.session.resize(grid_size(area, new), cell_pixels(new));
+        self.cache.clear();
     }
 }
 
@@ -866,6 +1066,109 @@ mod tests {
         // Ein weiteres Ereignis des schon geschlossenen Panes wird ignoriert.
         let _ = app.update(Message::Term(closed, TermEvent::Exit));
         assert_eq!(app.panes.len(), 1);
+    }
+
+    fn ctrl(app: &mut App, character: &str, shift: bool) {
+        let modifiers = if shift { Modifiers::CTRL | Modifiers::SHIFT } else { Modifiers::CTRL };
+        let _ = app.update(press(Key::Character(character.into()), modifiers, None));
+    }
+
+    #[test]
+    fn zoom_changes_font_size_within_limits() {
+        let mut app = app();
+        let start = app.metrics;
+        assert_eq!(start.font_size, DEFAULT_FONT_SIZE);
+
+        // „+“ (eigene Taste), „=“ und Umschalt+„=“ vergrößern; „-“ verkleinert.
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.metrics.font_size, 15.0);
+        assert!(app.metrics.width > start.width && app.metrics.height > start.height);
+        ctrl(&mut app, "=", false);
+        ctrl(&mut app, "+", true);
+        assert_eq!(app.metrics.font_size, 17.0);
+        ctrl(&mut app, "-", false);
+        assert_eq!(app.metrics.font_size, 16.0);
+
+        // Strg+0 stellt den Standard wieder her.
+        ctrl(&mut app, "0", false);
+        assert_eq!(app.metrics.font_size, DEFAULT_FONT_SIZE);
+
+        // Grenzen 8 und 32.
+        for _ in 0..40 {
+            ctrl(&mut app, "-", false);
+        }
+        assert_eq!(app.metrics.font_size, MIN_FONT_SIZE);
+        for _ in 0..40 {
+            ctrl(&mut app, "+", false);
+        }
+        assert_eq!(app.metrics.font_size, MAX_FONT_SIZE);
+    }
+
+    #[test]
+    fn zoom_resizes_the_grid_and_the_shell() {
+        let mut app = app();
+        // Fläche wie vom Fenster gemeldet; das Raster folgt der Zellgröße.
+        let _ = app.update(Message::View(1, ViewEvent::Resized(Size::new(800.0, 400.0))));
+        let before = app.focused().session.window_size();
+        ctrl(&mut app, "+", false);
+        ctrl(&mut app, "+", false);
+        ctrl(&mut app, "+", false);
+        let after = app.focused().session.window_size();
+        assert!(after.num_cols < before.num_cols && after.num_lines < before.num_lines);
+        assert_eq!(usize::from(after.num_cols), grid_size(Size::new(800.0, 400.0), app.metrics).columns);
+
+        // Die Shell erfährt die neue Größe.
+        type_text(&mut app, "stty size");
+        enter(&mut app);
+        let expected = format!("{} {}", after.num_lines, after.num_cols);
+        assert!(wait_for(&app, &expected), "{}", screen(&app));
+    }
+
+    #[test]
+    fn search_bar_captures_keys_and_restores_the_view() {
+        let mut app = app();
+        type_text(&mut app, "seq 1 80; echo ende");
+        enter(&mut app);
+        assert!(wait_for(&app, "ende"));
+
+        chord(&mut app, "F");
+        assert!(app.focused().search.is_some());
+
+        // Eingaben gehen nicht an die Shell, auch keine Pfeiltasten oder Enter.
+        let _ = app.update(press(Key::Named(Named::ArrowUp), Modifiers::empty(), None));
+        let _ = app.update(press(Key::Character("x".into()), Modifiers::empty(), Some("x")));
+        let id = app.focused().id;
+        let _ = app.update(Message::Search(id, SearchMsg::Input("7".into())));
+        {
+            let search = app.focused().search.as_ref().unwrap();
+            // 7, 17, 27 … 77 sowie 70–79 in den ausgegebenen Zahlen.
+            assert!(search.matches.len() > 10, "{}", search.matches.len());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!screen(&app).contains("xx"), "{}", screen(&app));
+
+        // Enter / Umschalt+Enter wandern durch die Treffer.
+        let first = app.focused().search.as_ref().unwrap().current;
+        let _ = app.update(press(Key::Named(Named::Enter), Modifiers::empty(), None));
+        let second = app.focused().search.as_ref().unwrap().current;
+        assert_ne!(first, second);
+        let _ = app.update(press(Key::Named(Named::Enter), Modifiers::SHIFT, None));
+        assert_eq!(app.focused().search.as_ref().unwrap().current, first);
+
+        // Alt+C schaltet die Groß-/Kleinschreibung um.
+        assert!(!app.focused().search.as_ref().unwrap().case_sensitive);
+        let _ = app.update(press(Key::Character("c".into()), Modifiers::ALT, None));
+        assert!(app.focused().search.as_ref().unwrap().case_sensitive);
+
+        // Escape schließt die Leiste und stellt die Position wieder her.
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.focused().search.is_none());
+        assert_eq!(app.focused().session.term.lock().grid().display_offset(), 0);
+
+        // Danach erreichen Eingaben die Shell wieder.
+        type_text(&mut app, "echo zurueck");
+        enter(&mut app);
+        assert!(wait_for(&app, "zurueck"), "{}", screen(&app));
     }
 
     #[test]
