@@ -85,7 +85,6 @@ pub fn modal<'a, M: Clone + 'a>(card: impl Into<Element<'a, M>>, place: Place, o
 // ---- Text ----
 
 /// Dialog title: Inter SemiBold.
-#[allow(dead_code)] // for the settings dialog (next stage)
 pub fn title<'a, M: 'a>(label: impl IntoFragment<'a>) -> Element<'a, M> {
     text(label).size(dim::font_heading()).font(fonts::UI_SEMIBOLD).into()
 }
@@ -377,6 +376,11 @@ pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style 
         border_radius: None,
         padding_ratio: 0.2,
     }
+}
+
+/// A switch without a label (settings rows put the label beside it).
+pub fn switch_bare<'a, M: 'a>(on: bool, on_toggle: impl Fn(bool) -> M + 'a) -> Element<'a, M> {
+    toggler(on).on_toggle(on_toggle).size(dim::scaled(20.0)).style(switch_style).into()
 }
 
 /// A labelled switch.

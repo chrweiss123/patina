@@ -30,7 +30,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Font size", "Schriftgröße"),
     ("The same value as zoom (Ctrl+Plus / Ctrl+Minus).", "Derselbe Wert wie der Zoom (Strg+Plus / Strg+Minus)."),
     ("Enter a number from {min} to {max}.", "Gib eine Zahl von {min} bis {max} ein."),
+    // Footer of the dialog
+    ("Changes apply immediately and are saved to {path}", "Änderungen gelten sofort und werden in {path} gespeichert"),
+    ("the config file", "der Konfigurationsdatei"),
     // Terminal
+    ("Cursor", "Cursor"),
+    ("Scrollback and selection", "Verlauf und Markieren"),
     ("Cursor shape", "Cursorform"),
     ("Block", "Block"),
     ("Beam", "Strich"),

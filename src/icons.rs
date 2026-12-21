@@ -31,6 +31,13 @@ pub enum Glyph {
     ChevronDown,
     Check,
     Warning,
+    /// Settings pages: general (clock), appearance (palette), terminal (prompt),
+    /// shortcuts (keyboard), hosts (server).
+    Clock,
+    Palette,
+    Prompt,
+    Keyboard,
+    Server,
 }
 
 impl Glyph {
@@ -45,6 +52,7 @@ impl Glyph {
             Glyph::ChevronUp | Glyph::ChevronDown => (15.0, 2.2),
             Glyph::Check => (12.0, 3.0),
             Glyph::Warning => (20.0, 2.0),
+            Glyph::Clock | Glyph::Palette | Glyph::Prompt | Glyph::Keyboard | Glyph::Server => (16.0, 2.0),
         }
     }
 }
@@ -214,6 +222,36 @@ impl<M> Program<M> for GlyphProgram {
                 frame.stroke(&triangle, stroke);
                 line(&mut frame, (12.0, 10.0), (12.0, 14.0));
                 frame.fill(&Path::circle(p(12.0, 16.8), 1.0 * k), self.color);
+            }
+            Glyph::Clock => {
+                frame.stroke(&Path::circle(p(12.0, 12.0), 9.0 * k), stroke);
+                line(&mut frame, (12.0, 8.0), (12.0, 12.0));
+                line(&mut frame, (12.0, 12.0), (15.0, 14.0));
+            }
+            Glyph::Palette => {
+                frame.stroke(&Path::circle(p(12.0, 12.0), 9.0 * k), stroke);
+                for (x, y) in [(7.5, 11.0), (10.5, 7.5), (15.0, 7.5)] {
+                    frame.fill(&Path::circle(p(x, y), 1.2 * k), self.color);
+                }
+                frame.fill(&Path::circle(p(14.5, 15.5), 1.2 * k), self.color);
+            }
+            Glyph::Prompt => {
+                line(&mut frame, (5.0, 8.0), (10.0, 12.0));
+                line(&mut frame, (10.0, 12.0), (5.0, 16.0));
+                line(&mut frame, (12.0, 17.0), (19.0, 17.0));
+            }
+            Glyph::Keyboard => {
+                frame.stroke(&Path::rounded_rectangle(p(3.0, 6.0), Size::new(18.0 * k, 12.0 * k), (2.0 * k).into()), stroke);
+                for x in [7.0, 11.0, 15.0] {
+                    frame.fill(&Path::circle(p(x, 10.0), 1.0 * k), self.color);
+                }
+                line(&mut frame, (7.0, 14.0), (17.0, 14.0));
+            }
+            Glyph::Server => {
+                for top in [4.0, 13.0] {
+                    frame.stroke(&Path::rounded_rectangle(p(3.0, top), Size::new(18.0 * k, 7.0 * k), (2.0 * k).into()), stroke);
+                    frame.fill(&Path::circle(p(7.0, top + 3.5), 1.0 * k), self.color);
+                }
             }
         }
         vec![frame.into_geometry()]

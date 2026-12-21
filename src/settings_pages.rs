@@ -3,21 +3,26 @@
 //! settings to a column of rows "label + control"; the controls only emit
 //! `Message::Set(Change)` or the text of a number field.
 
-use iced::widget::{button, column, container, pick_list, row, text, text_input, toggler};
-use iced::{Background, Border, Element, Length};
+use iced::widget::{button, column, container, pick_list, row, space, text, text_input};
+use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use crate::theme;
+use crate::colors::Scheme;
 use crate::config::{
     CursorShapeSetting, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
 };
+use crate::fonts;
 use crate::i18n::{fill, tr};
+use crate::icons::{self, Glyph};
+use crate::overlay;
 use crate::settings_ui::{parse_font_size, parse_scrollback, Change, Edits, Message};
+use crate::theme::{self, dim, ButtonKind};
 
-pub(crate) const LABEL_SIZE: f32 = 14.0;
-pub(crate) const HINT_SIZE: f32 = 12.0;
-/// Width of the text and number fields and of the font list.
-pub(crate) const FIELD_WIDTH: f32 = 90.0;
-const FONT_LIST_WIDTH: f32 = 260.0;
+/// Width of the font size / scrollback value between the stepper buttons.
+const VALUE_WIDTH: f32 = 54.0;
+/// Scrollback lines per press of the stepper buttons.
+const SCROLLBACK_STEP: f32 = 1000.0;
+/// Height of the mock window in a scheme card.
+const PREVIEW_HEIGHT: f32 = 76.0;
 
 // ---------------------------------------------------------------------------
 // Building blocks
@@ -25,78 +30,185 @@ const FONT_LIST_WIDTH: f32 = 260.0;
 
 /// A row: label (with an optional hint below) on the left, the control on the right.
 pub(crate) fn setting<'a>(label: String, hint: Option<String>, control: Element<'a, Message>) -> Element<'a, Message> {
-    let mut texts = column![text(label).size(LABEL_SIZE)].spacing(2);
+    let mut texts = column![text(label).size(dim::font_ui())].spacing(dim::space_xxs());
     if let Some(hint) = hint {
-        texts = texts.push(text(hint).size(HINT_SIZE).color(theme::tokens().text_tertiary));
+        texts = texts.push(overlay::hint(hint));
     }
-    row![container(texts).width(Length::Fill), control].spacing(12).align_y(iced::Alignment::Center).into()
+    row![container(texts).width(Length::Fill), control]
+        .spacing(dim::space_xl())
+        .align_y(Alignment::Center)
+        .padding([10.0, 0.0])
+        .into()
 }
 
-pub(crate) fn page<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    column(rows).spacing(14).width(Length::Fill).into()
+/// A group of rows below a small upper-case heading, with a hairline between the rows.
+pub(crate) fn section<'a>(title: Option<&str>, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    let mut body = column![].width(Length::Fill);
+    for (i, element) in rows.into_iter().enumerate() {
+        if i > 0 {
+            body = body.push(overlay::divider());
+        }
+        body = body.push(element);
+    }
+    match title {
+        Some(title) => column![overlay::section_label(title), body].spacing(dim::space_s()).width(Length::Fill).into(),
+        None => body.into(),
+    }
+}
+
+/// A page: its sections one below the other.
+pub(crate) fn page<'a>(sections: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    column(sections).spacing(dim::space_xxl()).width(Length::Fill).into()
 }
 
 pub(crate) fn error_hint<'a>(message: String) -> Element<'a, Message> {
-    text(message).size(HINT_SIZE).color(theme::tokens().live_text).into()
+    overlay::hint_colored(message, theme::tokens().live_text)
 }
 
 pub(crate) fn switch<'a>(on: bool, change: impl Fn(bool) -> Change + 'a) -> Element<'a, Message> {
-    toggler(on).on_toggle(move |value| Message::Set(change(value))).into()
+    overlay::switch_bare(on, move |value| Message::Set(change(value)))
 }
 
-/// A row of buttons of which exactly one is selected.
+/// Which of the options is the selected one (exactly one at most).
+pub(crate) fn segment_states<T: PartialEq>(options: &[(T, String)], selected: &T) -> Vec<bool> {
+    options.iter().map(|(value, _)| value == selected).collect()
+}
+
+/// A track of buttons of which exactly one is selected (2–4 choices).
 pub(crate) fn segmented<'a, T: Copy + PartialEq + 'a>(
     options: Vec<(T, String)>,
     selected: T,
     change: impl Fn(T) -> Change + 'a,
 ) -> Element<'a, Message> {
-    let buttons = options.into_iter().map(|(value, label)| {
-        let is_selected = value == selected;
-        button(text(label).size(LABEL_SIZE))
-            .padding([4, 12])
+    let states = segment_states(&options, &selected);
+    let buttons = options.into_iter().zip(states).map(|((value, label), is_selected)| {
+        let font = if is_selected { fonts::UI_MEDIUM } else { fonts::UI_FONT };
+        button(text(label).size(dim::font_ui()).font(font))
+            .padding([5.0, dim::space_l()])
             .on_press(Message::Set(change(value)))
-            .style(move |_theme, status| choice_style(is_selected, status))
+            .style(move |_, status| segment_style(is_selected, status))
             .into()
     });
-    row(buttons).spacing(4).into()
+    container(row(buttons).spacing(dim::space_xxs()))
+        .padding(3.0)
+        .style(|_| {
+            let t = theme::tokens();
+            container::Style {
+                background: Some(Background::Color(t.fill_subtle)),
+                border: Border { color: t.line, width: dim::border_width(), radius: dim::radius_button_large().into() },
+                ..container::Style::default()
+            }
+        })
+        .into()
 }
 
-pub(crate) fn choice_style(selected: bool, status: button::Status) -> button::Style {
+fn segment_style(selected: bool, status: button::Status) -> button::Style {
     let t = theme::tokens();
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let background = if selected {
-        t.card
+    let (background, text_color) = if selected {
+        (Some(t.verdigris_soft_strong), t.verdigris_text)
     } else if hovered {
-        t.fill_subtle
+        (Some(t.fill_button), t.text)
     } else {
-        t.card
+        (None, t.text_secondary)
     };
     button::Style {
-        background: Some(Background::Color(background)),
-        text_color: t.text,
-        border: Border {
-            color: if selected { t.verdigris } else { t.line },
-            width: 1.0,
-            radius: 4.0.into(),
-        },
+        background: background.map(Background::Color),
+        text_color,
+        border: Border { radius: dim::radius_button().into(), ..Border::default() },
         ..button::Style::default()
     }
 }
 
-pub(crate) fn step_button<'a>(label: &'static str, message: Option<Message>) -> Element<'a, Message> {
-    button(text(label).size(LABEL_SIZE).center())
-        .width(28)
-        .padding([2, 0])
+/// The values the "−" and "+" buttons of a stepper lead to: `None` where the
+/// value already sits at the limit; a step never leaves `min..=max`.
+pub(crate) fn step_targets(value: f32, step: f32, min: f32, max: f32) -> (Option<f32>, Option<f32>) {
+    let down = (value > min).then(|| (value - step).clamp(min, max));
+    let up = (value < max).then(|| (value + step).clamp(min, max));
+    (down, up)
+}
+
+fn step_button<'a>(label: &'static str, message: Option<Message>) -> Element<'a, Message> {
+    button(container(text(label).size(16.0)).center(Length::Fill))
+        .width(Length::Fixed(dim::scaled(40.0)))
+        .height(Length::Fixed(dim::field_height() - 2.0 * dim::border_width()))
+        .padding(0)
         .on_press_maybe(message)
-        .style(|_theme, status| match status {
-            button::Status::Disabled => {
-                let mut style = choice_style(false, status);
-                style.text_color = theme::tokens().text_weak;
-                style
+        .style(|_, status| {
+            let t = theme::tokens();
+            let (background, text_color) = match status {
+                button::Status::Disabled => (None, t.text_weak),
+                button::Status::Hovered | button::Status::Pressed => (Some(t.fill_subtle), t.text),
+                button::Status::Active => (None, t.text_icon),
+            };
+            button::Style {
+                background: background.map(Background::Color),
+                text_color,
+                border: Border { radius: dim::radius_button_large().into(), ..Border::default() },
+                ..button::Style::default()
             }
-            _ => choice_style(false, status),
         })
         .into()
+}
+
+/// A number field with "−" and "+" buttons; `input` is the (typable) value,
+/// `unit` the small text after it, `invalid` marks the frame in the warning colour.
+pub(crate) fn stepper<'a>(
+    input: Element<'a, Message>,
+    unit: Option<&'static str>,
+    minus: Option<Message>,
+    plus: Option<Message>,
+    invalid: bool,
+) -> Element<'a, Message> {
+    let mut middle = row![input].align_y(Alignment::Center);
+    if let Some(unit) = unit {
+        middle = middle.push(text(unit).size(dim::font_ui()).color(theme::tokens().text_tertiary));
+    }
+    let frame = row![step_button("−", minus), middle.spacing(dim::space_xs()), step_button("+", plus)].align_y(Alignment::Center);
+    container(frame)
+        .height(Length::Fixed(dim::field_height()))
+        .align_y(iced::alignment::Vertical::Center)
+        .style(move |_| {
+            let t = theme::tokens();
+            container::Style {
+                background: Some(Background::Color(t.fill_subtle)),
+                border: Border {
+                    color: if invalid { t.live_text } else { t.line },
+                    width: dim::border_width(),
+                    radius: dim::radius_button_large().into(),
+                },
+                ..container::Style::default()
+            }
+        })
+        .into()
+}
+
+/// The typable value of a stepper: centred, without a frame of its own.
+pub(crate) fn value_input<'a>(shown: &str, on_input: impl Fn(String) -> Message + 'a, width: f32) -> Element<'a, Message> {
+    text_input("", shown)
+        .on_input(on_input)
+        .size(dim::font_ui())
+        .padding([dim::space_s(), 0.0])
+        .align_x(Alignment::Center)
+        .width(Length::Fixed(dim::scaled(width)))
+        .style(overlay::bare_input_style)
+        .into()
+}
+
+/// A boxed text field of the given width.
+pub(crate) fn field<'a>(placeholder: &str, value: &str, on_input: impl Fn(String) -> Message + 'a, width: Length) -> Element<'a, Message> {
+    text_input(placeholder, value)
+        .on_input(on_input)
+        .size(dim::font_ui())
+        .padding([10.0, dim::space_l()])
+        .width(width)
+        .style(overlay::input_style(dim::radius_button_large()))
+        .into()
+}
+
+/// A dialog-sized button for settings rows.
+pub(crate) fn button_of<'a>(label: &str, kind: ButtonKind, on_press: Option<Message>) -> Element<'a, Message> {
+    overlay::compact_action(label.to_owned(), kind, on_press)
 }
 
 /// An entry of a pick list: the value and the text shown for it.
@@ -130,23 +242,22 @@ pub fn general(settings: &Settings) -> Element<'_, Message> {
     ];
     let updates_hint = update_check_overridden(std::env::var("PATINA_NO_UPDATE").ok().as_deref())
         .then(|| tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.").to_owned());
-    page(vec![
-        setting(
-            tr("Language").to_owned(),
-            None,
-            segmented(languages, settings.general.language, Change::Language),
-        ),
-        setting(
-            tr("Check for updates automatically").to_owned(),
-            updates_hint,
-            switch(settings.general.check_updates, Change::CheckUpdates),
-        ),
-        setting(
-            tr("Restore session at startup").to_owned(),
-            Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
-            switch(settings.general.restore_session, Change::RestoreSession),
-        ),
-    ])
+    page(vec![section(
+        None,
+        vec![
+            setting(tr("Language").to_owned(), None, segmented(languages, settings.general.language, Change::Language)),
+            setting(
+                tr("Check for updates automatically").to_owned(),
+                updates_hint,
+                switch(settings.general.check_updates, Change::CheckUpdates),
+            ),
+            setting(
+                tr("Restore session at startup").to_owned(),
+                Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
+                switch(settings.general.restore_session, Change::RestoreSession),
+            ),
+        ],
+    )])
 }
 
 // ---------------------------------------------------------------------------
@@ -198,45 +309,200 @@ fn selected_font(choices: &[Choice<Option<String>>], configured: Option<&str>) -
     choices.iter().find(|choice| choice.value.as_deref() == configured).cloned()
 }
 
+/// Colours of the mock terminal in a scheme card, all from the tokens of that scheme.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PreviewColors {
+    pub surface: Color,
+    pub text: Color,
+    pub prompt: Color,
+    pub dollar: Color,
+    pub directory: Color,
+}
+
+pub(crate) fn preview_colors(scheme: Scheme) -> PreviewColors {
+    let t = theme::tokens_for(scheme);
+    PreviewColors {
+        // The design shows the dark card on the window colour, the light one on the pane colour.
+        surface: match scheme {
+            Scheme::PatinaDark => t.window,
+            Scheme::PatinaLight => t.pane,
+        },
+        text: t.text,
+        prompt: t.verdigris_text,
+        dollar: t.copper_text,
+        directory: t.info_text,
+    }
+}
+
+/// The schemes a card shows: `None` for "Follow system" (half dark, half light).
+pub(crate) fn card_schemes(setting: SchemeSetting) -> (Scheme, Option<Scheme>) {
+    match setting {
+        SchemeSetting::PatinaDark => (Scheme::PatinaDark, None),
+        SchemeSetting::PatinaLight => (Scheme::PatinaLight, None),
+        SchemeSetting::System => (Scheme::PatinaDark, Some(Scheme::PatinaLight)),
+    }
+}
+
+fn mono<'a>(label: &'static str, color: Color) -> Element<'a, Message> {
+    text(label).size(dim::font_caption()).font(fonts::TERMINAL_FONT).color(color).into()
+}
+
+/// The small terminal window of a card: `~ $ ls` and a listing.
+fn mock_terminal<'a>(colors: PreviewColors) -> Element<'a, Message> {
+    let lines = column![
+        row![mono("~", colors.prompt), mono(" ", colors.text), mono("$", colors.dollar), mono(" ls", colors.text)],
+        row![mono("src", colors.directory), mono("  Cargo.toml", colors.text)],
+    ]
+    .spacing(dim::space_xxs());
+    container(lines)
+        .padding(10.0)
+        .width(Length::Fill)
+        .height(Length::Fixed(dim::scaled(PREVIEW_HEIGHT)))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(colors.surface)),
+            border: Border { radius: dim::radius_button().into(), ..Border::default() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// "Follow system": the dark and the light surface side by side.
+fn split_preview<'a>(left: PreviewColors, right: PreviewColors) -> Element<'a, Message> {
+    let r = dim::radius_button();
+    let half = |color: Color, radius: iced::border::Radius| {
+        container(space::horizontal())
+            .width(Length::FillPortion(1))
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(color)),
+                border: Border { radius, ..Border::default() },
+                ..container::Style::default()
+            })
+    };
+    row![
+        half(left.surface, iced::border::Radius { top_left: r, bottom_left: r, top_right: 0.0, bottom_right: 0.0 }),
+        half(right.surface, iced::border::Radius { top_left: 0.0, bottom_left: 0.0, top_right: r, bottom_right: r }),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fixed(dim::scaled(PREVIEW_HEIGHT)))
+    .into()
+}
+
+/// One scheme card: preview, name and (when selected) a check; a click selects.
+fn scheme_card<'a>(setting: SchemeSetting, label: &'static str, selected: bool) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let (first, second) = card_schemes(setting);
+    let preview = match second {
+        None => mock_terminal(preview_colors(first)),
+        Some(second) => split_preview(preview_colors(first), preview_colors(second)),
+    };
+    let mut name = row![text(tr(label)).size(dim::font_ui()).font(if selected { fonts::UI_MEDIUM } else { fonts::UI_FONT })
+        .color(if selected { t.text } else { t.text_secondary })]
+    .align_y(Alignment::Center);
+    if selected {
+        name = name.push(space::horizontal()).push(icons::icon(Glyph::Check, t.verdigris_text, dim::scaled(14.0)));
+    }
+    button(column![preview, container(name).padding([dim::space_m(), dim::space_xxs()])].spacing(0))
+        .width(Length::Fill)
+        .padding(10.0)
+        .on_press(Message::Set(Change::Scheme(setting)))
+        .style(move |_, status| {
+            let t = theme::tokens();
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: if selected {
+                    Some(Background::Color(t.verdigris_glow))
+                } else {
+                    hovered.then_some(Background::Color(t.fill_subtle))
+                },
+                text_color: t.text,
+                border: Border {
+                    color: if selected { t.verdigris } else if hovered { t.line_strong } else { t.line },
+                    width: if selected { 2.0 } else { dim::border_width() },
+                    radius: dim::radius_card().into(),
+                },
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
 pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [String]) -> Element<'a, Message> {
-    let schemes = vec![
-        (SchemeSetting::PatinaDark, tr("Patina Dark").to_owned()),
-        (SchemeSetting::PatinaLight, tr("Patina Light").to_owned()),
-        (SchemeSetting::System, tr("Follow system").to_owned()),
-    ];
+    let current = settings.appearance.scheme;
+    let cards = row![
+        scheme_card(SchemeSetting::PatinaDark, "Patina Dark", current == SchemeSetting::PatinaDark),
+        scheme_card(SchemeSetting::PatinaLight, "Patina Light", current == SchemeSetting::PatinaLight),
+        scheme_card(SchemeSetting::System, "Follow system", current == SchemeSetting::System),
+    ]
+    .spacing(dim::space_l());
+
     let choices = font_choices(fonts, settings.appearance.font_family.as_deref());
     let selected = selected_font(&choices, settings.appearance.font_family.as_deref());
     let font_list = pick_list(choices, selected, |choice: Choice<Option<String>>| {
         Message::Set(Change::FontFamily(choice.value))
     })
-    .width(Length::Fixed(FONT_LIST_WIDTH))
-    .text_size(LABEL_SIZE);
+    .width(Length::Fill)
+    .text_size(dim::font_ui())
+    .font(crate::fonts::TERMINAL_FONT)
+    .padding([10.0, dim::space_l()])
+    .style(pick_style)
+    .menu_style(pick_menu_style);
 
     let size = settings.appearance.font_size;
     let shown = font_size_text(edits.font_size.as_deref(), size);
     let invalid = parse_font_size(&shown).is_none();
-    let field = text_input("", &shown)
-        .on_input(Message::FontSizeInput)
-        .size(LABEL_SIZE)
-        .padding([3, 6])
-        .width(Length::Fixed(FIELD_WIDTH - 20.0));
-    let stepper = row![
-        step_button("−", (size > MIN_FONT_SIZE).then(|| Message::Set(Change::FontSize(size - 1.0)))),
-        field,
-        step_button("+", (size < MAX_FONT_SIZE).then(|| Message::Set(Change::FontSize(size + 1.0)))),
-    ]
-    .spacing(4)
-    .align_y(iced::Alignment::Center);
+    let (down, up) = step_targets(size, 1.0, MIN_FONT_SIZE, MAX_FONT_SIZE);
+    let size_stepper = stepper(
+        value_input(&shown, Message::FontSizeInput, VALUE_WIDTH - 20.0),
+        Some("pt"),
+        down.map(|value| Message::Set(Change::FontSize(value))),
+        up.map(|value| Message::Set(Change::FontSize(value))),
+        invalid,
+    );
 
-    let mut rows = vec![
-        setting(tr("Color scheme").to_owned(), None, segmented(schemes, settings.appearance.scheme, Change::Scheme)),
-        setting(tr("Font").to_owned(), None, font_list.into()),
-        setting(tr("Font size").to_owned(), Some(tr("The same value as zoom (Ctrl+Plus / Ctrl+Minus).").to_owned()), stepper.into()),
+    let mut font_rows: Vec<Element<'a, Message>> = vec![
+        row![font_list, size_stepper].spacing(dim::space_l()).align_y(Alignment::Center).into(),
+        overlay::hint(tr("The same value as zoom (Ctrl+Plus / Ctrl+Minus).")),
     ];
     if invalid {
-        rows.push(error_hint(range_hint(MIN_FONT_SIZE as u32, MAX_FONT_SIZE as u32, false)));
+        font_rows.push(error_hint(range_hint(MIN_FONT_SIZE as u32, MAX_FONT_SIZE as u32, false)));
     }
-    page(rows)
+    page(vec![
+        column![overlay::section_label(tr("Color scheme")), cards].spacing(dim::space_m()).into(),
+        column![overlay::section_label(tr("Font")), column(font_rows).spacing(dim::space_s())].spacing(dim::space_m()).into(),
+    ])
+}
+
+fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
+    let t = theme::tokens();
+    let (hovered, opened) = match status {
+        pick_list::Status::Active => (false, false),
+        pick_list::Status::Hovered => (true, false),
+        pick_list::Status::Opened { .. } => (false, true),
+    };
+    pick_list::Style {
+        text_color: t.text,
+        placeholder_color: t.text_weak,
+        handle_color: t.text_tertiary,
+        background: Background::Color(t.fill_subtle),
+        border: Border {
+            color: if opened { t.verdigris_border_soft } else if hovered { t.line_strong } else { t.line },
+            width: dim::border_width(),
+            radius: dim::radius_button_large().into(),
+        },
+    }
+}
+
+fn pick_menu_style(_: &iced::Theme) -> iced::overlay::menu::Style {
+    let t = theme::tokens();
+    iced::overlay::menu::Style {
+        background: Background::Color(t.card),
+        border: Border { color: t.line, width: dim::border_width(), radius: dim::radius_button_large().into() },
+        text_color: t.text_secondary,
+        selected_text_color: t.text,
+        selected_background: Background::Color(t.verdigris_soft_strong),
+        shadow: theme::shadow_menu(),
+    }
 }
 
 pub(crate) fn range_hint(min: u32, max: u32, whole: bool) -> String {
@@ -254,36 +520,43 @@ pub fn terminal<'a>(settings: &'a Settings, edits: &'a Edits) -> Element<'a, Mes
         (CursorShapeSetting::Beam, tr("Beam").to_owned()),
         (CursorShapeSetting::Underline, tr("Underline").to_owned()),
     ];
-    let shown = scrollback_text(edits.scrollback.as_deref(), settings.terminal.scrollback_lines);
+    let lines = settings.terminal.scrollback_lines;
+    let shown = scrollback_text(edits.scrollback.as_deref(), lines);
     let invalid = parse_scrollback(&shown).is_none();
-    let field = text_input("", &shown)
-        .on_input(Message::ScrollbackInput)
-        .size(LABEL_SIZE)
-        .padding([3, 6])
-        .width(Length::Fixed(FIELD_WIDTH));
-    let mut rows = vec![
-        setting(tr("Cursor shape").to_owned(), None, segmented(shapes, settings.terminal.cursor_shape, Change::CursorShape)),
-        setting(tr("Cursor blink").to_owned(), None, switch(settings.terminal.cursor_blink, Change::CursorBlink)),
-        setting(tr("Scrollback lines").to_owned(), None, field.into()),
-    ];
+    let (down, up) = step_targets(lines as f32, SCROLLBACK_STEP, 0.0, MAX_SCROLLBACK_LINES as f32);
+    let to_message = |value: f32| Message::Set(Change::ScrollbackLines(value.round() as u32));
+    let scrollback = stepper(
+        value_input(&shown, Message::ScrollbackInput, 72.0),
+        None,
+        down.map(to_message),
+        up.map(to_message),
+        invalid,
+    );
+    let mut history = vec![setting(tr("Scrollback lines").to_owned(), None, scrollback)];
     if invalid {
-        rows.push(error_hint(range_hint(0, MAX_SCROLLBACK_LINES, true)));
+        history.push(error_hint(range_hint(0, MAX_SCROLLBACK_LINES, true)));
     }
-    rows.push(setting(
+    history.push(setting(
         tr("Copy on select").to_owned(),
         Some(tr("Also copy to the clipboard when text is selected (the primary selection is always set).").to_owned()),
         switch(settings.terminal.copy_on_select, Change::CopyOnSelect),
     ));
-    page(rows)
+    page(vec![
+        section(
+            Some(tr("Cursor")),
+            vec![
+                setting(tr("Cursor shape").to_owned(), None, segmented(shapes, settings.terminal.cursor_shape, Change::CursorShape)),
+                setting(tr("Cursor blink").to_owned(), None, switch(settings.terminal.cursor_blink, Change::CursorBlink)),
+            ],
+        ),
+        section(Some(tr("Scrollback and selection")), history),
+    ])
 }
-
-// ---------------------------------------------------------------------------
-// Keyboard shortcuts
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::GroupLayout;
 
     #[test]
     fn environment_override_is_detected() {
@@ -333,6 +606,68 @@ mod tests {
         assert_eq!(selected(Some("Gone Mono")), Some(Some("Gone Mono".to_owned())));
         // Also when the bundled family is not among the installed fonts.
         assert_eq!(selected_font(&font_choices(&[], Some(BUNDLED_FAMILY)), Some(BUNDLED_FAMILY)).map(|c| c.value), Some(None));
+    }
+
+    #[test]
+    fn stepper_targets_stay_within_the_limits() {
+        // In the middle both directions are open.
+        assert_eq!(step_targets(13.0, 1.0, MIN_FONT_SIZE, MAX_FONT_SIZE), (Some(12.0), Some(14.0)));
+        // At a limit the button is disabled.
+        assert_eq!(step_targets(MIN_FONT_SIZE, 1.0, MIN_FONT_SIZE, MAX_FONT_SIZE), (None, Some(MIN_FONT_SIZE + 1.0)));
+        assert_eq!(step_targets(MAX_FONT_SIZE, 1.0, MIN_FONT_SIZE, MAX_FONT_SIZE), (Some(MAX_FONT_SIZE - 1.0), None));
+        // A big step is cut at the limit instead of leaving the range.
+        assert_eq!(step_targets(250.0, 1000.0, 0.0, 100_000.0), (Some(0.0), Some(1250.0)));
+        assert_eq!(step_targets(99_500.0, 1000.0, 0.0, 100_000.0), (Some(98_500.0), Some(100_000.0)));
+        // A fractional size (set by zoom) steps to the next value in range.
+        assert_eq!(step_targets(8.5, 1.0, MIN_FONT_SIZE, MAX_FONT_SIZE), (Some(MIN_FONT_SIZE), Some(9.5)));
+        // A value outside the range (cannot happen after clamping) still never leads outside.
+        assert_eq!(step_targets(40.0, 1.0, MIN_FONT_SIZE, MAX_FONT_SIZE), (Some(32.0), None));
+    }
+
+    #[test]
+    fn segmented_control_marks_exactly_the_selected_option() {
+        let options = vec![
+            (CursorShapeSetting::Block, "Block".to_owned()),
+            (CursorShapeSetting::Beam, "Beam".to_owned()),
+            (CursorShapeSetting::Underline, "Underline".to_owned()),
+        ];
+        assert_eq!(segment_states(&options, &CursorShapeSetting::Block), [true, false, false]);
+        assert_eq!(segment_states(&options, &CursorShapeSetting::Underline), [false, false, true]);
+        let two = vec![(GroupLayout::Distributed, String::new()), (GroupLayout::SingleTab, String::new())];
+        assert_eq!(segment_states(&two, &GroupLayout::SingleTab), [false, true]);
+        // A value that is not among the options marks nothing.
+        assert_eq!(segment_states(&two[..1], &GroupLayout::SingleTab), [false]);
+    }
+
+    #[test]
+    fn scheme_cards_use_the_tokens_of_their_scheme() {
+        let dark = preview_colors(Scheme::PatinaDark);
+        let light = preview_colors(Scheme::PatinaLight);
+        assert_eq!(dark.surface, theme::DARK.window);
+        assert_eq!(dark.text, theme::DARK.text);
+        assert_eq!(dark.prompt, theme::DARK.verdigris_text);
+        assert_eq!(light.surface, theme::LIGHT.pane);
+        assert_eq!(light.text, theme::LIGHT.text);
+        assert_eq!(light.dollar, theme::LIGHT.copper_text);
+        // The preview does not depend on the active scheme, and stays readable.
+        assert_ne!(dark.surface, light.surface);
+        for colors in [dark, light] {
+            assert!(contrast(colors.text, colors.surface) >= 4.5);
+            assert!(contrast(colors.prompt, colors.surface) >= 4.5);
+            assert!(contrast(colors.dollar, colors.surface) >= 4.5);
+            assert!(contrast(colors.directory, colors.surface) >= 4.5);
+        }
+        assert_eq!(card_schemes(SchemeSetting::PatinaDark), (Scheme::PatinaDark, None));
+        assert_eq!(card_schemes(SchemeSetting::PatinaLight), (Scheme::PatinaLight, None));
+        // "Follow system" shows both halves.
+        assert_eq!(card_schemes(SchemeSetting::System), (Scheme::PatinaDark, Some(Scheme::PatinaLight)));
+    }
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let lum = |c: Color| 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
     #[test]

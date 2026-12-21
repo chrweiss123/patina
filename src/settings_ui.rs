@@ -14,25 +14,35 @@
 //! text fields are applied after a pause in typing, when the page is left and
 //! when the dialog closes (`State::finish`).
 
-use iced::widget::{button, center, column, container, mouse_area, opaque, responsive, row, scrollable, text};
-use iced::{Background, Border, Color, Element, Length, Size, Subscription};
+use std::path::Path;
 
-use crate::theme;
+use iced::widget::{button, column, container, responsive, row, scrollable, space, text};
+use iced::{Alignment, Background, Border, Element, Length, Size, Subscription};
+
+use crate::theme::{self, dim, ButtonKind};
 use crate::config::{
     CursorShapeSetting, GroupLayout, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES,
     MIN_FONT_SIZE,
 };
-use crate::i18n::tr;
+use crate::fonts;
+use crate::i18n::{fill, tr};
+use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
+use crate::overlay::{self, CardKind, Place};
 use crate::settings_hosts;
 use crate::settings_keys;
 use crate::settings_pages;
 
-/// Preferred size of the panel; it shrinks with the window.
-const PANEL_SIZE: Size = Size::new(720.0, 480.0);
+/// Preferred height of the panel (design 5); the width is `dim::settings_width`.
+/// The panel shrinks with the window.
+const PANEL_HEIGHT: f32 = 620.0;
 /// Space kept free around the panel.
 const PANEL_MARGIN: f32 = 16.0;
-const SIDEBAR_WIDTH: f32 = 190.0;
+
+/// Preferred size of the panel.
+fn preferred_size() -> Size {
+    Size::new(dim::settings_width(), dim::scaled(PANEL_HEIGHT))
+}
 
 /// The pages, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +66,17 @@ impl Category {
             Category::Terminal => tr("Terminal"),
             Category::Hosts => tr("Hosts & Broadcast"),
             Category::Keys => tr("Keyboard shortcuts"),
+        }
+    }
+
+    /// The icon in the category list.
+    pub fn glyph(self) -> Glyph {
+        match self {
+            Category::General => Glyph::Clock,
+            Category::Appearance => Glyph::Palette,
+            Category::Terminal => Glyph::Prompt,
+            Category::Hosts => Glyph::Server,
+            Category::Keys => Glyph::Keyboard,
         }
     }
 }
@@ -249,45 +270,58 @@ impl State {
     pub fn view<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap) -> Element<'a, Message> {
         responsive(move |window| {
             let size = panel_size(window);
-            let panel = opaque(self.panel(settings, keymap, size));
-            let backdrop = container(center(panel)).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-                background: Some(Background::Color(theme::tokens().scrim)),
-                ..container::Style::default()
-            });
-            // A click beside the panel closes the dialog; `opaque` keeps everything below inert.
-            opaque(mouse_area(backdrop).on_press(Message::Close))
+            // A click beside the panel closes the dialog; the layer keeps everything below inert.
+            overlay::modal(self.panel(settings, keymap, size), Place::Center, Some(Message::Close))
+        })
+        .into()
+    }
+
+    fn sidebar(&self) -> Element<'_, Message> {
+        let t = theme::tokens();
+        let items = Category::ALL.map(|category| {
+            let selected = category == self.category;
+            let icon_color = if selected { t.verdigris_text } else { t.text_secondary };
+            let label = text(category.label()).size(dim::font_ui()).font(if selected { fonts::UI_MEDIUM } else { fonts::UI_FONT });
+            let content = row![icons::icon(category.glyph(), icon_color, dim::scaled(16.0)), label]
+                .spacing(dim::space_m() + dim::space_xxs())
+                .align_y(Alignment::Center);
+            button(container(content).center_y(Length::Fill))
+                .width(Length::Fill)
+                .height(Length::Fixed(dim::scaled(36.0)))
+                .padding([0.0, 10.0])
+                .on_press(Message::Select(category))
+                .style(move |_theme, status| category_style(selected, status))
+        });
+        let radius = dim::radius_card_large() - dim::border_width();
+        container(
+            column![
+                container(overlay::title(tr("Settings"))).padding(iced::Padding { bottom: 14.0, left: 10.0, right: 10.0, top: 0.0 }),
+                column(items.into_iter().map(Element::from)).spacing(dim::space_xxs()),
+            ],
+        )
+        .padding([18.0, 10.0])
+        .width(Length::Fixed(dim::settings_sidebar_width()))
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(theme::tokens().inset)),
+            border: Border {
+                radius: iced::border::Radius { top_left: radius, bottom_left: radius, top_right: 0.0, bottom_right: 0.0 },
+                ..Border::default()
+            },
+            ..container::Style::default()
         })
         .into()
     }
 
     fn panel<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, size: Size) -> Element<'a, Message> {
-        let t = theme::tokens();
-        let categories = Category::ALL.map(|category| {
-            let selected = category == self.category;
-            button(text(category.label()).size(14))
-                .width(Length::Fill)
-                .padding([6, 10])
-                .on_press(Message::Select(category))
-                .style(move |_theme, status| category_style(selected, status))
-        });
-        let sidebar = container(column(categories.into_iter().map(Element::from)).spacing(2).padding(8))
-            .width(Length::Fixed(SIDEBAR_WIDTH))
-            .height(Length::Fill)
-            .style(|_theme| container::Style {
-                background: Some(Background::Color(theme::tokens().window)),
-                ..container::Style::default()
-            });
-        let close = button(text("×").size(18)).padding([0, 8]).on_press(Message::Close).style(|_theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: hovered.then_some(Background::Color(theme::tokens().fill_subtle)),
-                text_color: theme::tokens().text,
-                border: Border { radius: 3.0.into(), ..Border::default() },
-                ..button::Style::default()
-            }
-        });
-        let title = row![text(self.category.label()).size(20), iced::widget::space::horizontal(), close]
-            .align_y(iced::Alignment::Center);
+        let close = button(container(icons::icon(Glyph::Close, theme::tokens().text_tertiary, dim::scaled(30.0))).center(Length::Fill))
+            .padding(0)
+            .width(Length::Fixed(dim::scaled(30.0)))
+            .height(Length::Fixed(dim::scaled(30.0)))
+            .on_press(Message::Close)
+            .style(theme::button_style_with_radius(ButtonKind::Secondary, dim::radius_button()));
+        let title = row![overlay::title_sized(self.category.label(), dim::font_title()), space::horizontal(), close]
+            .align_y(Alignment::Center);
         let page: Element<'a, Message> = match self.category {
             Category::General => settings_pages::general(settings),
             Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
@@ -295,47 +329,63 @@ impl State {
             Category::Hosts => settings_hosts::view(&self.hosts, settings),
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
         };
-        let content = column![title, scrollable(container(page).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO }).width(Length::Fill)).height(Length::Fill)]
-            .spacing(12)
-            .padding(16)
-            .width(Length::Fill);
-        container(row![sidebar, content])
+        // The shortcut page scrolls its own list and keeps its buttons in view.
+        let body: Element<'a, Message> = if self.category == Category::Keys {
+            page
+        } else {
+            scrollable(container(page).padding(iced::Padding { right: dim::space_l(), ..iced::Padding::ZERO }).width(Length::Fill))
+                .height(Length::Fill)
+                .into()
+        };
+        let footer = overlay::hint(fill(
+            tr("Changes apply immediately and are saved to {path}"),
+            &[("path", &config_location(crate::config::config_path().as_deref(), std::env::var_os("HOME").as_deref().map(Path::new)))],
+        ));
+        let content = column![title, body, footer]
+            .spacing(dim::space_xxl())
+            .padding([22.0, 28.0])
+            .width(Length::Fill)
+            .height(Length::Fill);
+        overlay::card(row![self.sidebar(), content], CardKind::Dialog)
+            .padding(dim::border_width())
             .width(Length::Fixed(size.width))
             .height(Length::Fixed(size.height))
-            .style(move |_theme| container::Style {
-                background: Some(Background::Color(t.card)),
-                border: Border { color: t.line, width: 1.0, radius: 6.0.into() },
-                text_color: Some(t.text),
-                ..container::Style::default()
-            })
             .into()
     }
 }
 
 /// The panel size for a window: the preferred size, but never larger than the window minus a margin.
 pub fn panel_size(window: Size) -> Size {
+    let preferred = preferred_size();
     Size::new(
-        PANEL_SIZE.width.min((window.width - 2.0 * PANEL_MARGIN).max(0.0)),
-        PANEL_SIZE.height.min((window.height - 2.0 * PANEL_MARGIN).max(0.0)),
+        preferred.width.min((window.width - 2.0 * PANEL_MARGIN).max(0.0)),
+        preferred.height.min((window.height - 2.0 * PANEL_MARGIN).max(0.0)),
     )
+}
+
+/// The config file as shown in the footer: `~` for the home folder, a note when there is none.
+pub fn config_location(path: Option<&Path>, home: Option<&Path>) -> String {
+    let Some(path) = path else { return tr("the config file").to_owned() };
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
 }
 
 fn category_style(selected: bool, status: button::Status) -> button::Style {
     let t = theme::tokens();
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let background = if selected {
-        Some(Background::Color(t.card))
+    let (background, text_color) = if selected {
+        (Some(Background::Color(t.verdigris_soft)), t.text)
+    } else if hovered {
+        (Some(Background::Color(t.fill_subtle)), t.text)
     } else {
-        hovered.then_some(Background::Color(t.fill_subtle))
+        (None, t.text_secondary)
     };
     button::Style {
         background,
-        text_color: t.text,
-        border: Border {
-            color: if selected { t.verdigris } else { Color::TRANSPARENT },
-            width: if selected { 1.0 } else { 0.0 },
-            radius: 4.0.into(),
-        },
+        text_color,
+        border: Border { radius: dim::radius_button_large().into(), ..Border::default() },
         ..button::Style::default()
     }
 }
@@ -510,17 +560,53 @@ mod tests {
             for category in Category::ALL {
                 state.category = category;
                 let _ = state.view(&settings, &keymap);
-                let _ = state.panel(&settings, &keymap, PANEL_SIZE);
+                let _ = state.panel(&settings, &keymap, preferred_size());
             }
             state.edits = Edits { font_size: Some("x".into()), scrollback: Some("-1".into()) };
-            let _ = state.panel(&settings, &keymap, PANEL_SIZE);
+            let _ = state.panel(&settings, &keymap, preferred_size());
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
     }
 
     #[test]
+    fn categories_have_their_own_icons() {
+        for (i, a) in Category::ALL.iter().enumerate() {
+            for b in &Category::ALL[i + 1..] {
+                assert_ne!(a.glyph(), b.glyph(), "{a:?} and {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_page_builds_in_both_schemes() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+            colors::set_scheme(scheme);
+            let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
+            for category in Category::ALL {
+                state.category = category;
+                let _ = state.view(&settings, &keymap);
+                let _ = state.panel(&settings, &keymap, preferred_size());
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn config_location_uses_the_home_shorthand() {
+        let home = Path::new("/home/a");
+        assert_eq!(config_location(Some(Path::new("/home/a/.config/patina/config.toml")), Some(home)), "~/.config/patina/config.toml");
+        assert_eq!(config_location(Some(Path::new("/etc/patina/config.toml")), Some(home)), "/etc/patina/config.toml");
+        assert_eq!(config_location(Some(Path::new("/home/a/.config/patina/config.toml")), None), "/home/a/.config/patina/config.toml");
+        assert_eq!(config_location(None, Some(home)), "the config file");
+    }
+
+    #[test]
     fn panel_fits_into_small_windows() {
-        assert_eq!(panel_size(Size::new(1920.0, 1080.0)), PANEL_SIZE);
+        assert_eq!(panel_size(Size::new(1920.0, 1080.0)), preferred_size());
         assert_eq!(panel_size(Size::new(500.0, 300.0)), Size::new(468.0, 268.0));
         assert_eq!(panel_size(Size::new(10.0, 10.0)), Size::new(0.0, 0.0));
     }

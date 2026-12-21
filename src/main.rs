@@ -3618,6 +3618,13 @@ mod tests {
             app.picker = Some(picker);
             app.focused_mut().search = Some(search::SearchState::new(0));
             let _ = app.view();
+            // The settings dialog on every page.
+            for category in settings_ui::Category::ALL {
+                let mut dialog = settings_ui::State::with_hosts(settings_hosts::State::with_paths(None, None));
+                dialog.category = category;
+                app.settings_dialog = Some(dialog);
+                let _ = app.view();
+            }
         }
         colors::set_scheme(colors::Scheme::PatinaDark);
     }

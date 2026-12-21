@@ -15,16 +15,16 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use iced::widget::{button, column, container, row, space, text, text_editor, text_input};
-use iced::{Background, Border, Color, Element, Length, Subscription};
+use iced::widget::{column, container, row, space, text, text_editor};
+use iced::{Background, Border, Element, Length, Subscription};
 
-use crate::theme;
+use crate::overlay;
+use crate::theme::{self, dim, ButtonKind};
 use crate::config::{self, GroupLayout, Settings, MAX_CONFIRM_COMMANDS, MAX_HOSTS_PER_TAB, MIN_HOSTS_PER_TAB};
 use crate::hosts::{self, history, lists, lists::HostList};
 use crate::i18n::{fill, tr};
 use crate::settings_pages::{
-    choice_style, error_hint, page, range_hint, segmented, setting, step_button, switch, FIELD_WIDTH, HINT_SIZE,
-    LABEL_SIZE,
+    button_of, error_hint, field, page, range_hint, section, segmented, setting, step_targets, stepper, switch, value_input,
 };
 use crate::settings_ui::{Change, Message};
 
@@ -35,7 +35,6 @@ const TICK_INTERVAL: Duration = Duration::from_millis(250);
 const TEXT_FIELD_WIDTH: f32 = 220.0;
 /// Room for "→ not live" / "→ nicht live" after the pattern tester.
 const VERDICT_WIDTH: f32 = 100.0;
-const HEADING_SIZE: f32 = 16.0;
 const COMMANDS_HEIGHT: f32 = 140.0;
 const LIST_HOSTS_HEIGHT: f32 = 110.0;
 /// Host name shown in the pattern tester until the user types one.
@@ -445,36 +444,16 @@ fn ticks() -> impl iced::futures::Stream<Item = Msg> {
 // ---------------------------------------------------------------------------
 
 fn muted<'a>(content: String) -> Element<'a, Message> {
-    text(content).size(HINT_SIZE).color(theme::tokens().text_tertiary).into()
-}
-
-fn heading<'a>(label: &'static str) -> Element<'a, Message> {
-    container(text(tr(label)).size(HEADING_SIZE).color(theme::tokens().verdigris))
-        .padding(iced::Padding { top: 6.0, ..iced::Padding::ZERO })
-        .into()
+    overlay::hint(content)
 }
 
 fn msg(msg: Msg) -> Message {
     Message::Hosts(msg)
 }
 
-/// A small push button; `danger` marks the button that confirms a deletion.
-fn action_button<'a>(label: &'static str, on_press: Option<Msg>, danger: bool) -> Element<'a, Message> {
-    button(text(tr(label)).size(LABEL_SIZE))
-        .padding([3, 10])
-        .on_press_maybe(on_press.map(msg))
-        .style(move |_theme, status| {
-            let t = theme::tokens();
-            let mut style = choice_style(false, status);
-            if status == button::Status::Disabled {
-                style.text_color = t.text_weak;
-            } else if danger {
-                style.text_color = t.live_text;
-                style.border.color = t.live_text;
-            }
-            style
-        })
-        .into()
+/// A small push button; `kind` is `Danger` for the ones that delete or clear.
+fn action_button<'a>(label: &'static str, on_press: Option<Msg>, kind: ButtonKind) -> Element<'a, Message> {
+    button_of(tr(label), kind, on_press.map(msg))
 }
 
 fn count_text(count: usize, one: &'static str, many: &'static str) -> String {
@@ -482,60 +461,62 @@ fn count_text(count: usize, one: &'static str, many: &'static str) -> String {
 }
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
-    let mut rows = Vec::new();
-    sources(&mut rows, settings);
-    groups(&mut rows, state, settings);
-    rows.push(heading("Broadcast"));
-    rows.push(setting(
-        tr("Broadcast on for opened groups").to_owned(),
-        None,
-        switch(settings.broadcast.groups_default, Change::BroadcastGroupsDefault),
-    ));
-    live_hosts(&mut rows, state);
-    history_section(&mut rows, state);
-    lists_section(&mut rows, state);
-    page(rows)
+    page(vec![
+        sources(settings),
+        groups(state, settings),
+        section(
+            Some(tr("Broadcast")),
+            vec![setting(
+                tr("Broadcast on for opened groups").to_owned(),
+                None,
+                switch(settings.broadcast.groups_default, Change::BroadcastGroupsDefault),
+            )],
+        ),
+        live_hosts(state),
+        history_section(state),
+        lists_section(state),
+    ])
 }
 
-fn sources<'a>(rows: &mut Vec<Element<'a, Message>>, settings: &'a Settings) {
+fn sources<'a>(settings: &'a Settings) -> Element<'a, Message> {
     let hosts = &settings.hosts;
-    rows.push(heading("Sources"));
-    rows.push(setting(tr("SSH config (~/.ssh/config)").to_owned(), None, switch(hosts.ssh_config, Change::HostsSshConfig)));
-    rows.push(setting(tr("Host lists").to_owned(), None, switch(hosts.lists, Change::HostsLists)));
-    rows.push(setting(tr("History").to_owned(), None, switch(hosts.history, Change::HostsHistory)));
-    rows.push(setting(
-        tr("Teleport (tsh)").to_owned(),
-        Some(tr("Used only when tsh is installed and you are logged in.").to_owned()),
-        switch(hosts.teleport, Change::HostsTeleport),
-    ));
+    section(
+        Some(tr("Sources")),
+        vec![
+            setting(tr("SSH config (~/.ssh/config)").to_owned(), None, switch(hosts.ssh_config, Change::HostsSshConfig)),
+            setting(tr("Host lists").to_owned(), None, switch(hosts.lists, Change::HostsLists)),
+            setting(tr("History").to_owned(), None, switch(hosts.history, Change::HostsHistory)),
+            setting(
+                tr("Teleport (tsh)").to_owned(),
+                Some(tr("Used only when tsh is installed and you are logged in.").to_owned()),
+                switch(hosts.teleport, Change::HostsTeleport),
+            ),
+        ],
+    )
 }
 
-fn groups<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State, settings: &'a Settings) {
+fn groups<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let count = settings.hosts.per_tab;
     let shown = per_tab_text(state.per_tab_edit.as_deref(), count);
     let invalid = parse_per_tab(&shown).is_none();
-    let field = text_input("", &shown)
-        .on_input(|text| msg(Msg::PerTabInput(text)))
-        .size(LABEL_SIZE)
-        .padding([3, 6])
-        .width(Length::Fixed(FIELD_WIDTH - 30.0));
-    let stepper = row![
-        step_button("−", (count > MIN_HOSTS_PER_TAB).then(|| Message::Set(Change::HostsPerTab(count - 1)))),
-        field,
-        step_button("+", (count < MAX_HOSTS_PER_TAB).then(|| Message::Set(Change::HostsPerTab(count + 1)))),
-    ]
-    .spacing(4)
-    .align_y(iced::Alignment::Center);
+    let (down, up) = step_targets(count as f32, 1.0, MIN_HOSTS_PER_TAB as f32, MAX_HOSTS_PER_TAB as f32);
+    let to_message = |value: f32| Message::Set(Change::HostsPerTab(value.round() as u32));
+    let per_tab = stepper(
+        value_input(&shown, |text| msg(Msg::PerTabInput(text)), 40.0),
+        None,
+        down.map(to_message),
+        up.map(to_message),
+        invalid,
+    );
     let layouts = vec![
         (GroupLayout::Distributed, tr("Grid, spread over tabs").to_owned()),
         (GroupLayout::SingleTab, tr("All in one tab").to_owned()),
     ];
-    rows.push(heading("Groups"));
-    rows.push(setting(
+    let mut rows = vec![setting(
         tr("Hosts per tab").to_owned(),
         Some(tr("Larger groups are spread over several tabs.").to_owned()),
-        stepper.into(),
-    ));
+        per_tab,
+    )];
     if invalid {
         rows.push(error_hint(range_hint(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB, true)));
     }
@@ -545,83 +526,69 @@ fn groups<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State, settings: 
         Some(tr("The output stays visible, with Reconnect (R) and Close (Enter). Off: the pane closes like a shell.").to_owned()),
         switch(settings.hosts.keep_ended_connections, Change::HostsKeepEnded),
     ));
+    section(Some(tr("Groups")), rows)
 }
 
-fn live_hosts<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State) {
+fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
     let t = theme::tokens();
-    rows.push(heading("Live hosts"));
-    let pattern = text_input("-live-", &state.pattern)
-        .on_input(|text| msg(Msg::PatternInput(text)))
-        .size(LABEL_SIZE)
-        .padding([3, 6])
-        .width(Length::Fixed(TEXT_FIELD_WIDTH));
-    rows.push(setting(
+    let mut rows = vec![setting(
         tr("Live host pattern").to_owned(),
         Some(tr("Comma-separated, e.g. -live-, *-prod-*").to_owned()),
-        pattern.into(),
-    ));
+        field("-live-", &state.pattern, |text| msg(Msg::PatternInput(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH))),
+    )];
     if !config::usable_text(state.pattern.trim()) {
         rows.push(error_hint(tr("The pattern is too long (at most 200 characters).").to_owned()));
     }
     let live = crate::guard::is_live(&state.sample, state.pattern.trim());
     let verdict = if live { tr("live") } else { tr("not live") };
-    let verdict_color = if live { t.copper } else { t.text_tertiary };
-    let sample = text_input(SAMPLE_HOST, &state.sample)
-        .on_input(|text| msg(Msg::SampleInput(text)))
-        .size(LABEL_SIZE)
-        .padding([3, 6])
-        .width(Length::Fixed(TEXT_FIELD_WIDTH - 70.0));
-    let verdict = text(format!("→ {verdict}")).size(LABEL_SIZE).color(verdict_color);
-    let tester = row![sample, container(verdict).width(Length::Fixed(VERDICT_WIDTH))]
-        .spacing(6)
-        .align_y(iced::Alignment::Center);
+    let verdict_color = if live { t.copper_text } else { t.text_tertiary };
+    let verdict = text(format!("→ {verdict}")).size(dim::font_ui()).color(verdict_color);
+    let tester = row![
+        field(SAMPLE_HOST, &state.sample, |text| msg(Msg::SampleInput(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH - 70.0))),
+        container(verdict).width(Length::Fixed(dim::scaled(VERDICT_WIDTH))),
+    ]
+    .spacing(dim::space_s())
+    .align_y(iced::Alignment::Center);
     rows.push(setting(tr("Try a host name").to_owned(), None, tester.into()));
 
     let (commands, too_long) = commands_from_text(&state.commands.text());
     let is_default = commands == config::default_confirm_commands();
-    rows.push(
-        column![
-            text(tr("Commands that need confirmation on live hosts")).size(LABEL_SIZE),
-            muted(tr("One per line. Options may come in any order; sudo and the like are ignored.").to_owned()),
-        ]
-        .spacing(2)
-        .into(),
-    );
-    rows.push(
-        text_editor(&state.commands)
-            .on_action(|action| msg(Msg::Commands(action)))
-            .size(LABEL_SIZE)
-            .padding(6)
-            .height(Length::Fixed(COMMANDS_HEIGHT))
-            .into(),
-    );
     let status = if commands.is_empty() {
         tr("No confirmation on live hosts.").to_owned()
     } else {
         count_text(commands.len(), "1 command", "{count} commands")
     };
-    rows.push(
+    let mut list = column![
+        text(tr("Commands that need confirmation on live hosts")).size(dim::font_ui()),
+        muted(tr("One per line. Options may come in any order; sudo and the like are ignored.").to_owned()),
+        text_editor(&state.commands)
+            .on_action(|action| msg(Msg::Commands(action)))
+            .size(dim::font_ui())
+            .padding(dim::space_m() + dim::space_xxs())
+            .height(Length::Fixed(dim::scaled(COMMANDS_HEIGHT)))
+            .style(overlay::editor_style(dim::radius_button_large())),
         row![
             muted(status),
             space::horizontal(),
-            action_button("Reset to defaults", (!is_default).then_some(Msg::ResetCommands), false),
+            action_button("Reset to defaults", (!is_default).then_some(Msg::ResetCommands), ButtonKind::Secondary),
         ]
-        .align_y(iced::Alignment::Center)
-        .into(),
-    );
+        .align_y(iced::Alignment::Center),
+    ]
+    .spacing(dim::space_s());
     if too_long {
-        rows.push(error_hint(tr("Lines longer than 200 characters are ignored.").to_owned()));
+        list = list.push(error_hint(tr("Lines longer than 200 characters are ignored.").to_owned()));
     }
     if commands.len() > MAX_CONFIRM_COMMANDS {
-        rows.push(error_hint(tr("Only the first 100 commands are used.").to_owned()));
+        list = list.push(error_hint(tr("Only the first 100 commands are used.").to_owned()));
     }
+    rows.push(container(list).padding([dim::space_l(), 0.0]).into());
+    section(Some(tr("Live hosts")), rows)
 }
 
-fn history_section<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State) {
-    rows.push(heading("History"));
+fn history_section<'a>(state: &'a State) -> Element<'a, Message> {
+    let title = Some(tr("History"));
     if state.history_path.is_none() {
-        rows.push(muted(tr("Not available: no folder for the history.").to_owned()));
-        return;
+        return section(title, vec![muted(tr("Not available: no folder for the history.").to_owned())]);
     }
     let hint = match &state.history_count {
         Ok(count) => count_text(*count, "1 entry", "{count} entries"),
@@ -633,32 +600,33 @@ fn history_section<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State) {
             Err(_) => tr("Clear the history?").to_owned(),
         };
         row![
-            text(question).size(LABEL_SIZE),
-            action_button("Clear", Some(Msg::ClearHistoryConfirm), true),
-            action_button("Cancel", Some(Msg::ClearHistoryCancel), false),
+            text(question).size(dim::font_ui()),
+            action_button("Clear", Some(Msg::ClearHistoryConfirm), ButtonKind::Danger),
+            action_button("Cancel", Some(Msg::ClearHistoryCancel), ButtonKind::Secondary),
         ]
-        .spacing(6)
+        .spacing(dim::space_m())
         .align_y(iced::Alignment::Center)
         .into()
     } else {
         let empty = state.history_count == Ok(0);
-        action_button("Clear history", (!empty).then_some(Msg::ClearHistory), false)
+        action_button("Clear history", (!empty).then_some(Msg::ClearHistory), ButtonKind::Danger)
     };
-    rows.push(setting(tr("Hosts opened before").to_owned(), Some(hint), control));
+    let mut rows = vec![setting(tr("Hosts opened before").to_owned(), Some(hint), control)];
     if state.history_cleared {
         rows.push(muted(tr("History cleared.").to_owned()));
     }
     if let Some(err) = &state.history_error {
         rows.push(error_hint(err.clone()));
     }
+    section(title, rows)
 }
 
-fn lists_section<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State) {
-    rows.push(heading("Host lists"));
+fn lists_section<'a>(state: &'a State) -> Element<'a, Message> {
+    let title = Some(tr("Host lists"));
     if state.lists_path.is_none() {
-        rows.push(muted(tr("Not available: no folder for the host lists.").to_owned()));
-        return;
+        return section(title, vec![muted(tr("Not available: no folder for the host lists.").to_owned())]);
     }
+    let mut rows: Vec<Element<'a, Message>> = Vec::new();
     if let Some(err) = &state.lists_error {
         rows.push(error_hint(err.clone()));
     }
@@ -674,9 +642,10 @@ fn lists_section<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State) {
     match &state.editor {
         Some(editor) if editor.original.is_none() => rows.push(list_editor(editor)),
         _ => rows.push(
-            row![space::horizontal(), action_button("New list", state.editor.is_none().then_some(Msg::NewList), false)].into(),
+            row![space::horizontal(), action_button("New list", state.editor.is_none().then_some(Msg::NewList), ButtonKind::Secondary)].into(),
         ),
     }
+    section(title, vec![column(rows).spacing(dim::space_m()).into()])
 }
 
 fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
@@ -685,54 +654,50 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
         Some(user) => format!("{} · {hosts}", hosts::printable(user)),
         None => hosts,
     };
-    let texts = column![text(hosts::printable(&list.name)).size(LABEL_SIZE), muted(details)].spacing(2);
+    let texts = column![text(hosts::printable(&list.name)).size(dim::font_ui()), muted(details)].spacing(dim::space_xxs());
     let controls: Element<'a, Message> = if state.confirm_delete.as_deref() == Some(list.name.as_str()) {
         row![
-            text(tr("Delete this list?")).size(LABEL_SIZE),
-            action_button("Delete", Some(Msg::DeleteConfirm), true),
-            action_button("Cancel", Some(Msg::DeleteCancel), false),
+            text(tr("Delete this list?")).size(dim::font_ui()),
+            action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
+            action_button("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
         ]
-        .spacing(6)
+        .spacing(dim::space_m())
         .align_y(iced::Alignment::Center)
         .into()
     } else {
         let idle = state.editor.is_none();
         row![
-            action_button("Edit", idle.then(|| Msg::EditList(list.name.clone())), false),
-            action_button("Delete", idle.then(|| Msg::DeleteList(list.name.clone())), false),
+            action_button("Edit", idle.then(|| Msg::EditList(list.name.clone())), ButtonKind::Secondary),
+            action_button("Delete", idle.then(|| Msg::DeleteList(list.name.clone())), ButtonKind::Danger),
         ]
-        .spacing(6)
+        .spacing(dim::space_m())
         .into()
     };
-    row![container(texts).width(Length::Fill), controls].spacing(12).align_y(iced::Alignment::Center).into()
+    overlay::inset(row![container(texts).width(Length::Fill), controls].spacing(dim::space_l()).align_y(iced::Alignment::Center))
+        .padding([10.0, dim::space_l()])
+        .width(Length::Fill)
+        .into()
 }
 
 fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
     let t = theme::tokens();
-    let field = |placeholder: &'static str, value: &str, on_input: fn(String) -> Msg| {
-        text_input(tr(placeholder), value)
-            .on_input(move |text| msg(on_input(text)))
-            .size(LABEL_SIZE)
-            .padding([3, 6])
-            .width(Length::Fixed(TEXT_FIELD_WIDTH))
+    let input = |placeholder: &'static str, value: &str, on_input: fn(String) -> Msg| {
+        field(tr(placeholder), value, move |text| msg(on_input(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH)))
     };
     let mut content = column![
-        setting(tr("Name").to_owned(), None, field("e.g. DNS live", &editor.name, Msg::EditorName).into()),
-        setting(
-            tr("User name").to_owned(),
-            Some(tr("Empty: the ssh default.").to_owned()),
-            field("", &editor.user, Msg::EditorUser).into(),
-        ),
-        text(tr("Hosts")).size(LABEL_SIZE),
+        setting(tr("Name").to_owned(), None, input("e.g. DNS live", &editor.name, Msg::EditorName)),
+        setting(tr("User name").to_owned(), Some(tr("Empty: the ssh default.").to_owned()), input("", &editor.user, Msg::EditorUser)),
+        text(tr("Hosts")).size(dim::font_ui()),
         text_editor(&editor.hosts)
             .placeholder(tr("One per line, or separated by spaces or commas"))
             .on_action(|action| msg(Msg::EditorHosts(action)))
-            .size(LABEL_SIZE)
-            .padding(6)
-            .height(Length::Fixed(LIST_HOSTS_HEIGHT)),
+            .size(dim::font_ui())
+            .padding(dim::space_m() + dim::space_xxs())
+            .height(Length::Fixed(dim::scaled(LIST_HOSTS_HEIGHT)))
+            .style(overlay::editor_style(dim::radius_button_large())),
         muted(fill(tr("Valid hosts: {count}"), &[("count", &editor.parsed.valid.len().to_string())])),
     ]
-    .spacing(8);
+    .spacing(dim::space_m());
     if !editor.parsed.invalid.is_empty() {
         let shown: Vec<String> = editor.parsed.invalid.iter().take(10).map(|token| hosts::printable(token)).collect();
         let mut invalid = shown.join(", ");
@@ -744,18 +709,20 @@ fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
     if let Some(err) = &editor.error {
         content = content.push(error_hint(err.clone()));
     }
-    content = content.push(row![
-        space::horizontal(),
-        action_button("Cancel", Some(Msg::EditorCancel), false),
-        action_button("Save", Some(Msg::EditorSave), false),
-    ]
-    .spacing(6));
+    content = content.push(
+        row![
+            space::horizontal(),
+            action_button("Cancel", Some(Msg::EditorCancel), ButtonKind::Secondary),
+            action_button("Save", Some(Msg::EditorSave), ButtonKind::Primary),
+        ]
+        .spacing(dim::space_m()),
+    );
     container(content)
-        .padding(10)
+        .padding(dim::space_xl())
         .width(Length::Fill)
         .style(move |_theme| container::Style {
-            background: Some(Background::Color(Color { a: 0.12, ..t.verdigris })),
-            border: Border { color: t.line, width: 1.0, radius: 4.0.into() },
+            background: Some(Background::Color(t.verdigris_glow)),
+            border: Border { color: t.verdigris_border_soft, width: dim::border_width(), radius: dim::radius_card().into() },
             ..container::Style::default()
         })
         .into()
@@ -1072,7 +1039,7 @@ mod tests {
         let source = include_str!("settings_hosts.rs");
         let view_part = &source[..source.find("#[cfg(test)]").expect("tests")];
         let mut keys = Vec::new();
-        for call in ["heading(\"", "action_button(\"", "field(\""] {
+        for call in ["action_button(\"", "input(\""] {
             for part in view_part.split(call).skip(1) {
                 keys.push(&part[..part.find('"').expect("closing quote")]);
             }
