@@ -532,8 +532,8 @@ impl App {
                 background: iced::Background::Color(Color::TRANSPARENT),
                 border: Border::default(),
             },
-            hovered_split: pane_grid::Line { color: pane_border(true), width: PANE_SPACING },
-            picked_split: pane_grid::Line { color: pane_border(true), width: PANE_SPACING },
+            hovered_split: pane_grid::Line { color: to_iced(colors::ACCENT), width: PANE_SPACING },
+            picked_split: pane_grid::Line { color: to_iced(colors::ACCENT_LIGHT), width: PANE_SPACING },
         });
         match self.update_banner() {
             Some(banner) => column![banner, grid].into(),
@@ -576,9 +576,9 @@ impl App {
                 .padding([4, 8])
                 .width(Length::Fill)
                 .style(|_theme| container::Style {
-                    background: Some(iced::Background::Color(Color::from_rgb8(0x1e, 0x2a, 0x26))),
+                    background: Some(iced::Background::Color(to_iced(colors::BANNER))),
                     text_color: Some(to_iced(colors::FOREGROUND)),
-                    border: Border { color: pane_border(true), width: 1.0, radius: 0.0.into() },
+                    border: Border { color: to_iced(colors::ACCENT), width: 1.0, radius: 0.0.into() },
                     ..container::Style::default()
                 })
                 .into(),
@@ -604,10 +604,10 @@ impl App {
             iced::theme::Palette {
                 background: to_iced(colors::BACKGROUND),
                 text: to_iced(colors::FOREGROUND),
-                primary: pane_border(true),
-                success: to_iced(colors::FOREGROUND),
-                warning: to_iced(colors::FOREGROUND),
-                danger: to_iced(colors::FOREGROUND),
+                primary: to_iced(colors::ACCENT),
+                success: to_iced(colors::ACCENT_LIGHT),
+                warning: to_iced(colors::COPPER),
+                danger: to_iced(colors::DANGER),
             },
         )
     }
@@ -619,13 +619,9 @@ impl Pane {
     }
 }
 
-/// Rahmenfarbe eines Panes: Akzent bei Fokus, sonst dezent.
+/// Rahmenfarbe eines Panes: Grünspan bei Fokus, sonst dezent.
 fn pane_border(focused: bool) -> Color {
-    if focused {
-        Color::from_rgb8(0x5f, 0x8f, 0xd7)
-    } else {
-        Color::from_rgb8(0x3a, 0x3a, 0x3e)
-    }
+    to_iced(if focused { colors::ACCENT } else { colors::BORDER_INACTIVE })
 }
 
 /// Zellgröße in ganzen Pixeln für die PTY-Größenmeldung.
