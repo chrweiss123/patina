@@ -1403,6 +1403,7 @@ impl App {
         let grid = PaneGrid::new(&tab.panes, |handle, pane, _maximized| {
             let focused = handle == tab.focus;
             let terminal = TerminalView {
+                pane: pane.id,
                 term: &pane.session.term,
                 cache: &pane.cache,
                 metrics: self.metrics,
