@@ -13,6 +13,7 @@ mod panename;
 mod search;
 mod session;
 mod session_state;
+mod settings_keys;
 mod titlebar;
 mod updater;
 mod view;
