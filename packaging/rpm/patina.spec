@@ -9,7 +9,7 @@ Name:           patina
 Version:        %{pkg_version}
 Release:        1
 Summary:        Schlankes Terminal mit Split-Panes
-License:        GPL-3.0-or-later AND MIT AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND Zlib AND ISC AND Unicode-3.0 AND CC0-1.0 AND Unlicense AND Bitstream-Vera
+License:        GPL-3.0-or-later AND MIT AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND Zlib AND ISC AND Unicode-3.0 AND CC0-1.0 AND Unlicense AND CDLA-Permissive-2.0 AND Bitstream-Vera
 URL:            https://github.com/chrweiss123/patina
 ExclusiveArch:  x86_64
 
