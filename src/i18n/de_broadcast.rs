@@ -6,6 +6,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Toggle broadcast input line", "Broadcast-Eingabezeile ein/aus"),
     ("Broadcast", "Broadcast"),
     ("Broadcast off", "Broadcast aus"),
+    ("Broadcast · {n} of {total}", "Broadcast · {n} von {total}"),
     ("Exclude from broadcast", "Vom Broadcast ausnehmen"),
     ("Include in broadcast", "In Broadcast aufnehmen"),
     ("Paste 1 line into {panes} panes?", "1 Zeile in {panes} Panes einfügen?"),

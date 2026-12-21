@@ -811,19 +811,6 @@ pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
         .into()
 }
 
-/// The dot in front of the title of a tab that contains live panes.
-pub fn live_dot<'a, M: 'a>() -> Element<'a, M> {
-    container(Space::new())
-        .width(Length::Fixed(6.0))
-        .height(Length::Fixed(6.0))
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(live_color(0.85))),
-            border: Border { radius: 3.0.into(), ..Border::default() },
-            ..container::Style::default()
-        })
-        .into()
-}
-
 /// The modal confirmation before a dangerous command reaches live hosts.
 /// Cancel is the default: Enter and Escape cancel, as does a click beside the
 /// panel; only the button or Ctrl+Enter runs the command.

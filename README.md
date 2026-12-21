@@ -120,7 +120,9 @@ cancels.
   Shift+right click.
 - Ctrl+click on an `http`/`https` address opens it in the browser.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
-  over the tab bar to scroll when there are many tabs.
+  over the tab bar to scroll when there are many tabs. A dot in front of each
+  tab title shows its state: green for an ordinary tab, copper for a host
+  group or broadcasting tab, red for a tab with live hosts (red wins).
 - Panes can be named: context menu "Rename pane" or Ctrl+Shift+R. The name is
   shown as a small label at the top of the pane and replaces the tab title
   that the shell would set.
@@ -135,7 +137,8 @@ are spread over several tabs (12 panes per tab by default), titled like
 
 Broadcast sends what you type in one pane to every pane of the tab, or to
 every pane of all tabs of a group. Switch it with Ctrl+Shift+B or the
-broadcast button in the title bar.
+broadcast button in the title bar (while on, it shows how many panes receive
+your input).
 
 - Participating panes have a copper frame and a "Broadcast" badge. Click the
   badge (or use the context menu) to exclude a pane; it then shows

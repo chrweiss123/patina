@@ -47,7 +47,7 @@ use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
 use iced::widget::{button, column, container, keyed, row, stack, text};
 use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
-use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
+use iced::{Border, Color, Element, Length, Padding, Size, Subscription, Task, Theme};
 
 use broadcast::Origin;
 use config::DEFAULT_FONT_SIZE;
@@ -66,6 +66,8 @@ const APP_TITLE: &str = "Patina";
 /// Window icon (256 px), embedded in the binary.
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/logo/png/patina-icon-256.png");
 const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
+/// Smallest window: the header bar with its buttons needs this width.
+const MIN_SIZE: Size = Size::new(640.0, 360.0);
 /// Smallest grid size that is reported to the shell.
 const MIN_COLUMNS: usize = 2;
 const MIN_LINES: usize = 1;
@@ -127,6 +129,7 @@ fn main() -> iced::Result {
         .exit_on_close_request(false)
         .window(iced::window::Settings {
             size: INITIAL_SIZE,
+            min_size: Some(MIN_SIZE),
             icon: window_icon(),
             // The title bar (titlebar.rs) replaces the window decorations.
             decorations: false,
@@ -456,7 +459,7 @@ impl App {
             window_width: INITIAL_SIZE.width,
             maximized: false,
             last_bar_press: None,
-            logo: titlebar::Logo::load(),
+            logo: titlebar::Logo::new(),
             modifiers: Modifiers::empty(),
             tab_scroll: 0.0,
             state_file,
@@ -1847,8 +1850,18 @@ impl App {
         let labels: Vec<TabLabel> = self
             .tabs
             .iter()
-            .map(|tab| TabLabel { id: tab.id, title: Self::tab_label(tab), live: tab.panes.iter().any(|(_, pane)| pane.live) })
+            .map(|tab| TabLabel {
+                id: tab.id,
+                title: Self::tab_label(tab),
+                live: tab.panes.iter().any(|(_, pane)| pane.live),
+                grouped: tab.group.is_some(),
+                broadcasting: tab.broadcast,
+            })
             .collect();
+        let broadcast = tab.broadcast.then(|| {
+            let scope = self.broadcast_scope(self.active);
+            titlebar::BroadcastInfo { targets: scope.iter().filter(|(_, excluded)| !excluded).count(), total: scope.len() }
+        });
         let bar = titlebar::view(&Bar {
             tabs: &labels,
             active: tab.id,
@@ -1856,10 +1869,15 @@ impl App {
             dragging: self.dragging_tab,
             window_width: self.window_width,
             maximized: self.maximized,
-            broadcast: tab.broadcast,
+            broadcast,
+            search_open: self.focused().search.is_some(),
         }, &self.logo)
         .map(Message::Title);
         let edges = titlebar::resize_edges(!self.maximized).map(Message::Title);
+        // The panes float on the window colour with a gap to the window edge (design 1);
+        // pane styling itself follows in the pane stage.
+        let gap = theme::dim::pane_gap();
+        let body = container(body).padding(Padding { top: 0.0, right: gap, bottom: gap, left: gap });
         let mut layers: Vec<Element<'_, Message>> = vec![column![bar, body].into(), edges];
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = self.menu {

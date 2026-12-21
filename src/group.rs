@@ -150,8 +150,10 @@ pub fn tab_title(name: &str, index: usize, total: usize) -> String {
 pub fn debug_members(spec: &str) -> Option<(String, Vec<Member>)> {
     let (name, count) = spec.rsplit_once(':')?;
     let count: usize = count.trim().parse().ok().filter(|n| (1..=64).contains(n))?;
+    // A name containing "live" marks the members as live hosts.
+    let live = name.to_lowercase().contains("live");
     let members = (1..=count)
-        .map(|i| Member { title: format!("sh-{i}"), program: "/bin/sh".to_owned(), args: Vec::new(), live: false, host: None, launch: None })
+        .map(|i| Member { title: format!("sh-{i}"), program: "/bin/sh".to_owned(), args: Vec::new(), live, host: None, launch: None })
         .collect();
     Some((name.to_owned(), members))
 }
