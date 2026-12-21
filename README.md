@@ -205,8 +205,8 @@ file is ignored and a single fresh tab opens. Closing the last pane with
 
 ## Languages
 
-English and German. The language follows the system locale (`LC_ALL`, then
-`LC_MESSAGES`, then `LANG`; English if neither is German) and can be
+English and German. The language follows the system locale (the first non-empty of
+`LC_ALL`, `LC_MESSAGES`, `LANG` decides; anything but German means English) and can be
 overridden under Settings, General, Language.
 
 ## Security
