@@ -4,26 +4,61 @@ Patina ist ein schlankes Terminal für Linux mit Split-Panes im Terminator-Stil.
 Wayland nativ, X11 als Rückfall. Gebaut mit Rust, [iced](https://iced.rs)
 (wgpu) und [alacritty_terminal](https://crates.io/crates/alacritty_terminal).
 
-## Bauen
+## Installation
 
-Benötigt Rust (≥ 1.90) und die Entwicklungspakete (Ubuntu):
+Pakete gibt es unter [Releases](https://github.com/chrweiss123/patina/releases)
+(x86_64). Sie laufen auf Ubuntu 22.04+, Debian 12+, aktuellem Fedora,
+AlmaLinux 9+ und Arch.
+
+| System                    | Befehl                                                     |
+|---------------------------|------------------------------------------------------------|
+| Ubuntu, Debian            | `sudo apt install ./patina_<Version>_amd64.deb`            |
+| Fedora, AlmaLinux, RHEL   | `sudo dnf install ./patina-<Version>-1.x86_64.rpm`         |
+| Arch (AUR)                | `yay -S patina-bin`                                        |
+| Überall (AppImage)        | `chmod +x Patina-<Version>-x86_64.AppImage` und starten    |
+
+Nach der Installation startet Patina über das Anwendungsmenü oder mit `patina`.
+Grafiktreiber (Vulkan oder OpenGL) und Wayland bzw. X11 müssen vorhanden sein.
+
+### Signaturen prüfen
+
+Jede Datei hat eine Signatur (`.minisig`). Prüfen mit [minisign](https://jedisct1.github.io/minisign/):
 
 ```bash
-sudo apt install rustc cargo libwayland-dev libxkbcommon-dev libx11-dev \
-  libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan-dev
-cargo build --release
+minisign -Vm <Datei> -P RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx
 ```
 
-Der Release-Build braucht auf schwachen Rechnern einige Minuten;
-`cargo build -j 2` begrenzt die Last.
+## Updates
 
-## Starten
+Patina fragt beim Start und danach alle 24 Stunden bei GitHub, ob es eine neuere
+Version gibt, und zeigt dann einen Hinweis. Erst nach „Jetzt aktualisieren“ wird
+geladen. Installiert wird nur, was eine gültige Signatur des in Patina
+eingebauten Schlüssels trägt. Laufende Shells bleiben offen; die neue Version
+gilt nach einem Neustart.
+
+| Installation | Update                                                        |
+|--------------|---------------------------------------------------------------|
+| .deb         | `pkexec apt install` (Passwortabfrage des Systems)            |
+| .rpm         | `pkexec dnf install`                                          |
+| AppImage     | Die Datei wird ersetzt                                        |
+| Arch (AUR)   | Nur Hinweis, Update mit dem AUR-Helper                        |
+
+Abschalten mit `PATINA_NO_UPDATE=1`. Das ist die einzige Netzwerkverbindung von
+Patina; es gibt keine Telemetrie.
+
+## Bauen
+
+Benötigt Rust (≥ 1.90) und einen C-Compiler (für `ring`). Grafik- und
+Fensterbibliotheken werden erst zur Laufzeit geladen.
 
 ```bash
+sudo apt install rustc cargo gcc
+cargo build --release
 cargo run --release
 ```
 
-Gestartet wird die Shell aus `$SHELL`.
+Auf schwachen Rechnern begrenzt `cargo build -j 2` die Last. Gestartet wird
+die Shell aus `$SHELL`.
 
 ## Tastenkürzel
 
@@ -46,7 +81,7 @@ ein Pane, die Trenner lassen sich ziehen, das Mausrad scrollt den Verlauf.
 - OSC 52 (Clipboard-Zugriff durch Programme) ist abgeschaltet.
 - Fenstertitel aus Escape-Sequenzen werden als reiner Text übernommen und gekürzt.
 - Eingefügter Text wird bei „Bracketed Paste“ von Escape-Zeichen befreit.
-- Keine Netzwerkzugriffe, keine Telemetrie.
+- Netzwerk nur für die Update-Prüfung (HTTPS, nur GitHub), signierte Pakete, keine Telemetrie.
 
 ## Lizenz
 
