@@ -6,6 +6,8 @@
 //! German entries live in `i18n/de_<area>.rs` (one file per feature area, so
 //! parallel work does not collide). Missing entries fall back to English.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 mod de_config;
@@ -71,11 +73,13 @@ pub fn tr(text: &'static str) -> &'static str {
     if language() == Lang::En {
         return text;
     }
-    TABLES
-        .iter()
-        .flat_map(|table| table.iter())
-        .find(|(english, _)| *english == text)
-        .map_or(text, |(_, german)| german)
+    german().get(text).copied().unwrap_or(text)
+}
+
+/// All German entries, indexed once on first use (`tr()` runs on every redraw).
+fn german() -> &'static HashMap<&'static str, &'static str> {
+    static INDEX: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    INDEX.get_or_init(|| TABLES.iter().flat_map(|table| table.iter().copied()).collect())
 }
 
 /// Replaces `{name}` placeholders in a (translated) template.
