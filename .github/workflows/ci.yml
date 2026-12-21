@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Bei jedem Push: testen, bauen, Pakete erzeugen und auf Zielsystemen prüfen.
+# Bei einem Tag v*: zusätzlich signieren und als GitHub-Release veröffentlichen.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: '1.93.1'
+  # Älteste unterstützte glibc (AlmaLinux 9)
+  MAX_GLIBC: '2.34'
+  APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+  APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ hashFiles('Cargo.lock') }}
+      - name: Rust bereitstellen
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - name: Testen
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --locked -- --test-threads=1
+
+  build:
+    name: Binary (glibc 2.34)
+    runs-on: ubuntu-latest
+    # AlmaLinux 9 liefert die älteste unterstützte glibc; das Binary läuft damit
+    # auch auf Ubuntu 22.04+, Debian 12+, Fedora und Arch.
+    container: almalinux:9
+    steps:
+      - run: dnf install -y gcc git binutils tar gzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust bereitstellen
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: build-${{ hashFiles('Cargo.lock') }}
+      - name: Release-Binary bauen
+        run: cargo build --release --locked
+      - name: glibc-Anforderung prüfen
+        run: packaging/check-glibc.sh target/release/patina "$MAX_GLIBC"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary
+          path: target/release/patina
+          if-no-files-found: error
+
+  package:
+    name: Pakete
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary
+          path: bin
+      - name: Version bestimmen
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} passt nicht zur Version ${version} in Cargo.toml" >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Werkzeuge installieren
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm minisign desktop-file-utils
+      - name: appimagetool laden (feste Version, geprüfte Prüfsumme)
+        run: |
+          curl -fsSL -o appimagetool.AppImage "$APPIMAGETOOL_URL"
+          echo "$APPIMAGETOOL_SHA256  appimagetool.AppImage" | sha256sum -c -
+          chmod +x appimagetool.AppImage
+      - name: Pakete bauen
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          chmod +x bin/patina
+          desktop-file-validate packaging/io.github.chrweiss123.Patina.desktop
+          packaging/build-deb.sh "$VERSION" bin/patina out
+          packaging/build-rpm.sh "$VERSION" bin/patina out
+          packaging/build-tarball.sh "$VERSION" bin/patina out
+          APPIMAGETOOL="$PWD/appimagetool.AppImage --appimage-extract-and-run" \
+            packaging/build-appimage.sh "$VERSION" bin/patina out
+          # PKGBUILD mit Version und Prüfsumme des Tarballs
+          sum=$(sha256sum "out/patina-$VERSION-x86_64-linux.tar.gz" | cut -d' ' -f1)
+          sed "s/^pkgver=.*/pkgver=$VERSION/; s/^sha256sums=.*/sha256sums=('$sum')/" \
+            packaging/arch/PKGBUILD > out/PKGBUILD
+          ls -la out
+      - name: AppImage-Rauchtest
+        run: ./out/Patina-*.AppImage --appimage-extract-and-run --version
+      - name: Signieren und Signaturen gegenprüfen (nur Tags)
+        if: github.ref_type == 'tag'
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          umask 077
+          keyfile=$(mktemp)
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keyfile"
+          for file in out/*; do
+            printf '%s\n' "$MINISIGN_PASSWORD" \
+              | minisign -S -s "$keyfile" -m "$file" -t "Patina ${GITHUB_REF_NAME}"
+            # Der in die App eingebaute öffentliche Schlüssel muss die Signatur bestätigen.
+            minisign -V -p assets/minisign.pub -m "$file"
+          done
+          ls -la out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: out/*
+          if-no-files-found: error
+
+  smoke:
+    name: Rauchtest ${{ matrix.image }}
+    needs: package
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: 'ubuntu:22.04', kind: deb}
+          - {image: 'ubuntu:24.04', kind: deb}
+          - {image: 'debian:12', kind: deb}
+          - {image: 'fedora:latest', kind: rpm}
+          - {image: 'almalinux:9', kind: rpm}
+          - {image: 'archlinux:latest', kind: tar}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: out
+      - name: Installieren und starten (deb)
+        if: matrix.kind == 'deb'
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./out/patina_*_amd64.deb
+          patina --version
+          test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+      - name: Installieren und starten (rpm)
+        if: matrix.kind == 'rpm'
+        run: |
+          dnf install -y -q ./out/patina-*.x86_64.rpm
+          patina --version
+          test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+      - name: Installieren und starten (Arch-Tarball)
+        if: matrix.kind == 'tar'
+        run: |
+          pacman -Sy --noconfirm --needed wayland libxkbcommon
+          tar -xzf out/patina-*-x86_64-linux.tar.gz -C /
+          patina --version
+
+  release:
+    name: Veröffentlichen
+    if: github.ref_type == 'tag'
+    needs: [test, package, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: out
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          pubkey=$(sed -n '2p' assets/minisign.pub)
+          cat > notes.md <<NOTES
+          Patina $version
+
+          Installationsanleitung: siehe README. Jede Datei hat eine Signatur (.minisig).
+          Prüfen mit: \`minisign -Vm <Datei> -P $pubkey\`
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Patina $version" --notes-file notes.md out/*

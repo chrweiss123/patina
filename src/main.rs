@@ -38,6 +38,11 @@ const SPLIT_GRAB_MARGIN: f32 = 4.0;
 const MIN_PANE_SIZE: f32 = 60.0;
 
 fn main() -> iced::Result {
+    // `--version` für Paket-Rauchtests und Fehlerberichte; startet kein Fenster.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        println!("patina {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let mut app = iced::application(App::new, App::update, App::view);
     for font in view::FONT_FILES {
         app = app.font(font);
