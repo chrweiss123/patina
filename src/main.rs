@@ -2764,9 +2764,12 @@ mod tests {
         type_text(&mut app, "echo word-xyz");
         enter(&mut app);
         assert!(wait_for(&app, "word-xyz"));
-        let row = screen(&app).lines().position(|l| l == "word-xyz").unwrap();
+        // The same test `has_output` uses: the output line, not the echoed command.
+        let shown = screen(&app);
+        let (row, line) = shown.lines().enumerate().find(|(_, l)| l.ends_with("word-xyz") && !l.contains("echo")).unwrap();
+        let column = line.chars().count() - "word-xyz".len() + 2;
 
-        let point = Point::new(Line(row as i32), Column(2));
+        let point = Point::new(Line(row as i32), Column(column));
         let _ = app.update(Message::View(
             1,
             ViewEvent::Select(Selecting::Start { kind: SelectionType::Semantic, point, side: Side::Left }),
