@@ -5,10 +5,12 @@ mod boxdraw;
 mod colors;
 mod keys;
 mod session;
+mod titlebar;
 mod updater;
 mod view;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, WindowSize};
 use alacritty_terminal::tty::Shell;
@@ -18,12 +20,13 @@ use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{button, column, container, keyed, row, stack, text};
 use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
 use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
 use colors::to_iced;
 use session::{sanitize_title, GridSize, PaneId, Session};
+use titlebar::{Bar, TabId, TabLabel};
 use view::{measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent};
 
 const APP_TITLE: &str = "Patina";
@@ -39,6 +42,8 @@ const PANE_SPACING: f32 = 4.0;
 const SPLIT_GRAB_MARGIN: f32 = 4.0;
 /// Kleinste Pane-Größe in Pixeln beim Ziehen eines Trenners.
 const MIN_PANE_SIZE: f32 = 60.0;
+/// Größter Abstand zweier Klicks auf die Kopfleiste für einen Doppelklick.
+const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 
 /// Dekodiert das eingebettete Icon. Unter Wayland zeigt der Desktop das Icon über den
 /// Eintrag der `.desktop`-Datei (App-ID); das Fenster-Icon wirkt dort, wo es unterstützt wird (X11).
@@ -73,6 +78,8 @@ fn main() -> iced::Result {
         .window(iced::window::Settings {
             size: INITIAL_SIZE,
             icon: window_icon(),
+            // Die Kopfleiste (titlebar.rs) ersetzt die Fensterdekoration.
+            decorations: false,
             platform_specific: iced::window::settings::PlatformSpecific {
                 application_id: "io.github.chrweiss123.Patina".to_owned(),
                 ..Default::default()
@@ -91,10 +98,20 @@ struct Pane {
     title: String,
 }
 
-struct App {
+/// Ein Tab mit eigenen Split-Panes.
+struct Tab {
+    id: TabId,
     panes: pane_grid::State<Pane>,
     focus: pane_grid::Pane,
+}
+
+struct App {
+    tabs: Vec<Tab>,
+    /// Index des sichtbaren Tabs in `tabs`.
+    active: usize,
+    /// Pane-IDs sind über alle Tabs hinweg eindeutig.
     next_id: PaneId,
+    next_tab_id: TabId,
     /// Kanal, über den alle Sitzungen ihre Ereignisse melden.
     tx: UnboundedSender<(PaneId, Event)>,
     /// Feste Shell für neue Panes (nur Tests); sonst `$SHELL`.
@@ -104,6 +121,15 @@ struct App {
     update: UpdateState,
     /// Version, für die der Nutzer „Später“ gewählt hat (bis zum nächsten Start).
     update_dismissed: Option<String>,
+    /// Tab unter dem Mauszeiger.
+    hovered_tab: Option<TabId>,
+    /// Tab, der gerade mit der Maus verschoben wird.
+    dragging_tab: Option<TabId>,
+    window_width: f32,
+    maximized: bool,
+    /// Zeitpunkt des letzten Drucks auf die freie Kopfleiste (Doppelklick).
+    last_bar_press: Option<Instant>,
+    logo: titlebar::Logo,
 }
 
 /// Was der Update-Balken gerade zeigt.
@@ -140,6 +166,14 @@ enum Message {
     Paste(Option<String>),
     /// Ein Trenner wurde mit der Maus gezogen.
     GridResized(pane_grid::ResizeEvent),
+    /// Ereignis der Kopfleiste.
+    Title(titlebar::Event),
+    /// Die linke Maustaste wurde losgelassen, während ein Tab gezogen wurde.
+    TabDragEnd,
+    /// Neue Fenstergröße.
+    WindowResized(Size),
+    /// Ist das Fenster maximiert?
+    Maximized(bool),
 }
 
 /// Die für die GUI relevanten Ereignisse des Terminal-Kerns.
@@ -166,9 +200,22 @@ enum Shortcut {
     Close,
     /// Alt+Pfeil: Fokus verschieben.
     Focus(Direction),
+    /// Strg+Umschalt+T: neuer Tab.
+    NewTab,
+    /// Strg+Bild↑/↓: vorheriger bzw. nächster Tab (zyklisch).
+    SwitchTab(isize),
+    /// Strg+Umschalt+Bild↑/↓: aktiven Tab nach links bzw. rechts verschieben.
+    MoveTab(isize),
 }
 
 fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
+    // Strg+Bild↑/↓ gehört den Tabs und darf nie bei der Shell ankommen.
+    if modifiers.control() && !modifiers.alt() {
+        if let Key::Named(named @ (Named::PageUp | Named::PageDown)) = key {
+            let step = if matches!(named, Named::PageUp) { -1 } else { 1 };
+            return Some(if modifiers.shift() { Shortcut::MoveTab(step) } else { Shortcut::SwitchTab(step) });
+        }
+    }
     if modifiers.alt() && !modifiers.control() && !modifiers.shift() {
         let Key::Named(named) = key else {
             return None;
@@ -193,6 +240,7 @@ fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
         "o" => Some(Shortcut::SplitBelow),
         "e" => Some(Shortcut::SplitBeside),
         "w" => Some(Shortcut::Close),
+        "t" => Some(Shortcut::NewTab),
         _ => None,
     }
 }
@@ -229,37 +277,83 @@ impl App {
             Some(Message::Term(id, event))
         });
         let app = Self {
-            panes,
-            focus,
+            tabs: vec![Tab { id: 1, panes, focus }],
+            active: 0,
             next_id: 2,
+            next_tab_id: 2,
             tx,
             shell,
             metrics,
             update: UpdateState::Idle,
             update_dismissed: None,
+            hovered_tab: None,
+            dragging_tab: None,
+            window_width: INITIAL_SIZE.width,
+            maximized: false,
+            last_bar_press: None,
+            logo: titlebar::Logo::load(),
         };
         (app, Task::stream(events))
     }
 
+    /// Der sichtbare Tab.
+    fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+
+    /// Pane im sichtbaren Tab.
+    #[allow(dead_code)] // Schnittstelle für Funktionen, die ein Pane per ID ansprechen
     fn pane_handle(&self, id: PaneId) -> Option<pane_grid::Pane> {
-        self.panes.iter().find(|(_, pane)| pane.id == id).map(|(handle, _)| *handle)
+        self.tab().panes.iter().find(|(_, pane)| pane.id == id).map(|(handle, _)| *handle)
+    }
+
+    /// Tab-Index und Pane in beliebigem Tab (auch unsichtbaren).
+    fn locate(&self, id: PaneId) -> Option<(usize, pane_grid::Pane)> {
+        self.tabs.iter().enumerate().find_map(|(index, tab)| {
+            tab.panes.iter().find(|(_, pane)| pane.id == id).map(|(handle, _)| (index, *handle))
+        })
+    }
+
+    fn tab_index(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id)
     }
 
     fn focused(&self) -> &Pane {
-        self.panes.get(self.focus).expect("fokussiertes Pane existiert")
+        let tab = self.tab();
+        tab.panes.get(tab.focus).expect("fokussiertes Pane existiert")
     }
 
-    /// Setzt den Fokus; Cursor-Darstellung beider Panes wird neu gezeichnet.
+    /// Setzt den Fokus im sichtbaren Tab; Cursor-Darstellung beider Panes wird neu gezeichnet.
     fn set_focus(&mut self, handle: pane_grid::Pane) {
-        if handle == self.focus {
+        let tab = self.tab_mut();
+        if handle == tab.focus {
             return;
         }
-        for h in [self.focus, handle] {
-            if let Some(pane) = self.panes.get(h) {
+        for h in [tab.focus, handle] {
+            if let Some(pane) = tab.panes.get(h) {
                 pane.cache.clear();
             }
         }
-        self.focus = handle;
+        tab.focus = handle;
+    }
+
+    /// Startet eine neue Sitzung mit frischer Pane-ID.
+    fn spawn_pane(&mut self, size: GridSize, cwd: Option<std::path::PathBuf>) -> Option<Pane> {
+        let id = self.next_id;
+        match Session::new(id, self.shell.clone(), cwd, size, cell_pixels(self.metrics), self.tx.clone()) {
+            Ok(session) => {
+                self.next_id += 1;
+                Some(Pane::new(id, session))
+            }
+            Err(err) => {
+                eprintln!("Neue Shell konnte nicht gestartet werden: {err}");
+                None
+            }
+        }
     }
 
     /// Teilt das fokussierte Pane; die neue Shell startet im selben Verzeichnis.
@@ -272,38 +366,161 @@ impl App {
             Axis::Vertical => GridSize { columns: (columns / 2).max(MIN_COLUMNS), lines },
         };
         let cwd = focused.session.working_directory();
-        let id = self.next_id;
-        let session = Session::new(
-            id,
-            self.shell.clone(),
-            cwd,
-            size,
-            cell_pixels(self.metrics),
-            self.tx.clone(),
-        );
-        match session {
-            Ok(session) => {
-                if let Some((handle, _)) = self.panes.split(axis, self.focus, Pane::new(id, session)) {
-                    self.next_id += 1;
-                    self.set_focus(handle);
-                }
-            }
-            Err(err) => eprintln!("Neue Shell konnte nicht gestartet werden: {err}"),
+        let Some(pane) = self.spawn_pane(size, cwd) else {
+            return;
+        };
+        let tab = self.tab_mut();
+        let focus = tab.focus;
+        if let Some((handle, _)) = tab.panes.split(axis, focus, pane) {
+            self.set_focus(handle);
         }
     }
 
-    /// Schließt ein Pane; das letzte Pane beendet das Programm.
+    /// Schließt ein Pane im sichtbaren Tab; das letzte Pane schließt den Tab.
     fn close_pane(&mut self, handle: pane_grid::Pane) -> Task<Message> {
-        if self.panes.len() <= 1 {
-            return iced::exit();
+        self.close_pane_at(self.active, handle)
+    }
+
+    /// Schließt ein Pane in einem beliebigen Tab. Das letzte Pane schließt den Tab,
+    /// der letzte Tab das Fenster.
+    fn close_pane_at(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        let tab = &mut self.tabs[index];
+        if tab.panes.len() <= 1 {
+            return self.close_tab(index);
         }
-        if let Some((_closed, sibling)) = self.panes.close(handle) {
-            if handle == self.focus {
-                self.focus = sibling;
-                if let Some(pane) = self.panes.get(sibling) {
+        if let Some((_closed, sibling)) = tab.panes.close(handle) {
+            if handle == tab.focus {
+                tab.focus = sibling;
+                if let Some(pane) = tab.panes.get(sibling) {
                     pane.cache.clear();
                 }
             }
+        }
+        Task::none()
+    }
+
+    /// Öffnet einen Tab mit einer Shell im Arbeitsverzeichnis des aktiven Panes.
+    fn new_tab(&mut self) {
+        let focused = self.focused();
+        let current = focused.session.window_size();
+        let size = GridSize {
+            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
+            lines: usize::from(current.num_lines).max(MIN_LINES),
+        };
+        let cwd = focused.session.working_directory();
+        let Some(pane) = self.spawn_pane(size, cwd) else {
+            return;
+        };
+        let (panes, focus) = pane_grid::State::new(pane);
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        self.tabs.push(Tab { id, panes, focus });
+        self.select_tab(self.tabs.len() - 1);
+    }
+
+    fn select_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.active = index;
+        // Die Zeichenflächen des Tabs werden neu aufgebaut.
+        for (_, pane) in self.tabs[index].panes.iter() {
+            pane.cache.clear();
+        }
+    }
+
+    /// Wechselt zyklisch um `delta` Tabs.
+    fn step_tab(&mut self, delta: isize) {
+        let count = self.tabs.len() as isize;
+        self.select_tab((self.active as isize + delta).rem_euclid(count) as usize);
+    }
+
+    /// Verschiebt den Tab von `from` nach `to`; der aktive Tab bleibt derselbe.
+    fn move_tab(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return;
+        }
+        let active_id = self.tab().id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = self.tab_index(active_id).unwrap_or(0);
+    }
+
+    /// Verschiebt den aktiven Tab um `delta` Plätze (ohne Umbruch am Rand).
+    fn move_active_tab(&mut self, delta: isize) {
+        if let Some(target) = self.active.checked_add_signed(delta) {
+            self.move_tab(self.active, target);
+        }
+    }
+
+    /// Schließt einen Tab samt seiner Shells; der letzte Tab schließt das Fenster.
+    fn close_tab(&mut self, index: usize) -> Task<Message> {
+        if self.tabs.len() <= 1 {
+            return iced::exit();
+        }
+        let closed = self.tabs.remove(index);
+        if self.hovered_tab == Some(closed.id) {
+            self.hovered_tab = None;
+        }
+        if self.dragging_tab == Some(closed.id) {
+            self.dragging_tab = None;
+        }
+        if index < self.active {
+            self.active -= 1;
+        } else {
+            self.active = self.active.min(self.tabs.len() - 1);
+            self.select_tab(self.active);
+        }
+        Task::none()
+    }
+
+    /// Titel eines Tabs: Titel des aktiven Panes, sonst `None`.
+    fn tab_title(tab: &Tab) -> Option<&str> {
+        let title = tab.panes.get(tab.focus).map(|pane| pane.title.as_str())?;
+        (!title.is_empty()).then_some(title)
+    }
+
+    /// Fensterkommandos gehen an das (einzige) Fenster der Anwendung.
+    fn window_task(task: impl Fn(iced::window::Id) -> Task<Message> + Send + 'static) -> Task<Message> {
+        iced::window::oldest().and_then(task)
+    }
+
+    fn update_title(&mut self, event: titlebar::Event) -> Task<Message> {
+        use titlebar::Event as Bar;
+        match event {
+            Bar::SelectTab(id) => {
+                if let Some(index) = self.tab_index(id) {
+                    self.select_tab(index);
+                    self.dragging_tab = Some(id);
+                }
+            }
+            Bar::CloseTab(id) => {
+                if let Some(index) = self.tab_index(id) {
+                    return self.close_tab(index);
+                }
+            }
+            Bar::HoverTab(hovered) => {
+                self.hovered_tab = hovered;
+                // Beim Ziehen springt der Tab an die Stelle, über die er gezogen wird.
+                if let (Some(dragged), Some(over)) = (self.dragging_tab, hovered) {
+                    if let (Some(from), Some(to)) = (self.tab_index(dragged), self.tab_index(over)) {
+                        self.move_tab(from, to);
+                    }
+                }
+            }
+            Bar::NewTab => self.new_tab(),
+            Bar::BarPress => {
+                let now = Instant::now();
+                let double = self.last_bar_press.is_some_and(|last| now.duration_since(last) < DOUBLE_CLICK_INTERVAL);
+                self.last_bar_press = (!double).then_some(now);
+                return Self::window_task(move |id| {
+                    if double { iced::window::toggle_maximize(id) } else { iced::window::drag(id) }
+                });
+            }
+            Bar::Minimize => return Self::window_task(|id| iced::window::minimize(id, true)),
+            Bar::ToggleMaximize => return Self::window_task(iced::window::toggle_maximize),
+            Bar::CloseWindow => return iced::exit(),
+            Bar::Resize(direction) => return Self::window_task(move |id| iced::window::drag_resize(id, direction)),
         }
         Task::none()
     }
@@ -356,13 +573,14 @@ impl App {
                 return Task::none();
             }
             Message::Term(id, event) => {
-                let Some(handle) = self.pane_handle(id) else {
+                // Ereignisse erreichen Panes in allen Tabs, auch in unsichtbaren.
+                let Some((index, handle)) = self.locate(id) else {
                     return Task::none();
                 };
                 if matches!(event, TermEvent::Exit) {
-                    return self.close_pane(handle);
+                    return self.close_pane_at(index, handle);
                 }
-                let Some(pane) = self.panes.get_mut(handle) else {
+                let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
                     return Task::none();
                 };
                 match event {
@@ -397,7 +615,14 @@ impl App {
                 pane.cache.clear();
             }
             Message::Paste(None) => {}
-            Message::GridResized(event) => self.panes.resize(event.split, event.ratio),
+            Message::GridResized(event) => self.tab_mut().panes.resize(event.split, event.ratio),
+            Message::Title(event) => return self.update_title(event),
+            Message::TabDragEnd => self.dragging_tab = None,
+            Message::WindowResized(size) => {
+                self.window_width = size.width;
+                return Self::window_task(|id| iced::window::is_maximized(id).map(Message::Maximized));
+            }
+            Message::Maximized(maximized) => self.maximized = maximized,
         }
         Task::none()
     }
@@ -419,11 +644,24 @@ impl App {
                 self.split_focused(Axis::Vertical);
                 return Task::none();
             }
-            Some(Shortcut::Close) => return self.close_pane(self.focus),
+            Some(Shortcut::Close) => return self.close_pane(self.tab().focus),
             Some(Shortcut::Focus(direction)) => {
-                if let Some(next) = self.panes.adjacent(self.focus, direction) {
+                let tab = self.tab();
+                if let Some(next) = tab.panes.adjacent(tab.focus, direction) {
                     self.set_focus(next);
                 }
+                return Task::none();
+            }
+            Some(Shortcut::NewTab) => {
+                self.new_tab();
+                return Task::none();
+            }
+            Some(Shortcut::SwitchTab(delta)) => {
+                self.step_tab(delta);
+                return Task::none();
+            }
+            Some(Shortcut::MoveTab(delta)) => {
+                self.move_active_tab(delta);
                 return Task::none();
             }
             None => {}
@@ -439,18 +677,20 @@ impl App {
     }
 
     fn update_view(&mut self, id: PaneId, event: ViewEvent) -> Task<Message> {
-        let Some(handle) = self.pane_handle(id) else {
+        let Some((index, handle)) = self.locate(id) else {
             return Task::none();
         };
         // Ein Klick oder Mittelklick in ein Pane gibt ihm den Fokus.
-        if matches!(
-            event,
-            ViewEvent::Select(Selecting::Start { .. }) | ViewEvent::PastePrimary
-        ) {
+        if index == self.active
+            && matches!(
+                event,
+                ViewEvent::Select(Selecting::Start { .. }) | ViewEvent::PastePrimary
+            )
+        {
             self.set_focus(handle);
         }
         let metrics = self.metrics;
-        let Some(pane) = self.panes.get_mut(handle) else {
+        let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
         match event {
@@ -494,9 +734,10 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let single = self.panes.len() == 1;
-        let grid = PaneGrid::new(&self.panes, |handle, pane, _maximized| {
-            let focused = handle == self.focus;
+        let tab = self.tab();
+        let single = tab.panes.len() == 1;
+        let grid = PaneGrid::new(&tab.panes, |handle, pane, _maximized| {
+            let focused = handle == tab.focus;
             let terminal = TerminalView {
                 term: &pane.session.term,
                 cache: &pane.cache,
@@ -535,10 +776,29 @@ impl App {
             hovered_split: pane_grid::Line { color: to_iced(colors::ACCENT), width: PANE_SPACING },
             picked_split: pane_grid::Line { color: to_iced(colors::ACCENT_LIGHT), width: PANE_SPACING },
         });
-        match self.update_banner() {
+        // Der Schlüssel (Tab-ID) gibt jedem Tab eigenen Widget-Zustand; so meldet die
+        // Zeichenfläche nach einem Wechsel ihre Größe neu und die Shell wird angepasst.
+        let grid = keyed::Column::with_children([(tab.id, Element::from(grid))]).width(Length::Fill).height(Length::Fill);
+        let body: Element<'_, Message> = match self.update_banner() {
             Some(banner) => column![banner, grid].into(),
             None => grid.into(),
-        }
+        };
+        let labels: Vec<TabLabel> = self
+            .tabs
+            .iter()
+            .map(|tab| TabLabel { id: tab.id, title: Self::tab_title(tab).unwrap_or(&fallback_title()).to_owned() })
+            .collect();
+        let bar = titlebar::view(&Bar {
+            tabs: &labels,
+            active: tab.id,
+            hovered: self.hovered_tab,
+            dragging: self.dragging_tab,
+            window_width: self.window_width,
+            maximized: self.maximized,
+        }, &self.logo)
+        .map(Message::Title);
+        let edges = titlebar::resize_edges(!self.maximized).map(Message::Title);
+        stack![column![bar, body], edges].into()
     }
 
     /// Dezenter Hinweis oben im Fenster, solange es etwas zum Update zu sagen gibt.
@@ -586,16 +846,24 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
+        let mut subscriptions = vec![
             keyboard::listen().map(Message::Key),
             updater::subscription().map(Message::UpdateFound),
-        ])
+            iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
+        ];
+        // Das Loslassen kann überall im Fenster geschehen, nicht nur über dem Tab.
+        if self.dragging_tab.is_some() {
+            subscriptions.push(iced::event::listen_with(|event, _status, _window| {
+                matches!(event, iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)))
+                    .then_some(Message::TabDragEnd)
+            }));
+        }
+        Subscription::batch(subscriptions)
     }
 
-    /// Fenstertitel: Titel der Shell im fokussierten Pane.
+    /// Fenstertitel: Titel des aktiven Tabs (Titel der Shell im fokussierten Pane).
     fn title(&self) -> String {
-        let title = &self.focused().title;
-        if title.is_empty() { APP_TITLE.to_owned() } else { title.clone() }
+        Self::tab_title(self.tab()).unwrap_or(APP_TITLE).to_owned()
     }
 
     fn theme(&self) -> Theme {
@@ -622,6 +890,15 @@ impl Pane {
 /// Rahmenfarbe eines Panes: Grünspan bei Fokus, sonst dezent.
 fn pane_border(focused: bool) -> Color {
     to_iced(if focused { colors::ACCENT } else { colors::BORDER_INACTIVE })
+}
+
+/// Tab-Titel, solange die Shell keinen gesetzt hat: Name der Shell aus `$SHELL`.
+fn fallback_title() -> String {
+    std::env::var("SHELL")
+        .ok()
+        .and_then(|path| path.rsplit('/').next().map(str::to_owned))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| APP_TITLE.to_owned())
 }
 
 /// Zellgröße in ganzen Pixeln für die PTY-Größenmeldung.
@@ -812,15 +1089,15 @@ mod tests {
     #[test]
     fn split_focus_and_close() {
         let mut app = app();
-        let first = app.focus;
+        let first = app.tab().focus;
         type_text(&mut app, "echo erstes");
         enter(&mut app);
         assert!(wait_for(&app, "erstes"));
 
         // Strg+Umschalt+O: darunter teilen, Fokus wandert ins neue Pane.
         chord(&mut app, "O");
-        assert_eq!(app.panes.len(), 2);
-        let second = app.focus;
+        assert_eq!(app.tab().panes.len(), 2);
+        let second = app.tab().focus;
         assert_ne!(first, second);
         type_text(&mut app, "echo zweites");
         enter(&mut app);
@@ -829,55 +1106,264 @@ mod tests {
 
         // Alt+Pfeil hoch/runter wechselt den Fokus; in Richtung Rand passiert nichts.
         alt_arrow(&mut app, Named::ArrowUp);
-        assert_eq!(app.focus, first);
+        assert_eq!(app.tab().focus, first);
         alt_arrow(&mut app, Named::ArrowUp);
-        assert_eq!(app.focus, first);
+        assert_eq!(app.tab().focus, first);
         alt_arrow(&mut app, Named::ArrowLeft);
-        assert_eq!(app.focus, first);
+        assert_eq!(app.tab().focus, first);
         alt_arrow(&mut app, Named::ArrowDown);
-        assert_eq!(app.focus, second);
+        assert_eq!(app.tab().focus, second);
 
         // Strg+Umschalt+E teilt daneben; links/rechts wechseln den Fokus.
         chord(&mut app, "E");
-        assert_eq!(app.panes.len(), 3);
-        let third = app.focus;
+        assert_eq!(app.tab().panes.len(), 3);
+        let third = app.tab().focus;
         alt_arrow(&mut app, Named::ArrowLeft);
-        assert_eq!(app.focus, second);
+        assert_eq!(app.tab().focus, second);
         alt_arrow(&mut app, Named::ArrowRight);
-        assert_eq!(app.focus, third);
+        assert_eq!(app.tab().focus, third);
 
         // Strg+Umschalt+W schließt das fokussierte Pane, der Fokus geht an den Nachbarn.
         chord(&mut app, "W");
-        assert_eq!(app.panes.len(), 2);
-        assert_eq!(app.focus, second);
+        assert_eq!(app.tab().panes.len(), 2);
+        assert_eq!(app.tab().focus, second);
     }
 
     #[test]
     fn exit_in_the_shell_closes_only_that_pane() {
         let mut app = app();
         chord(&mut app, "E");
-        assert_eq!(app.panes.len(), 2);
+        assert_eq!(app.tab().panes.len(), 2);
         let closed = app.focused().id;
         let _ = app.update(Message::Term(closed, TermEvent::Exit));
-        assert_eq!(app.panes.len(), 1);
+        assert_eq!(app.tab().panes.len(), 1);
         assert_ne!(app.focused().id, closed);
         // Ein weiteres Ereignis des schon geschlossenen Panes wird ignoriert.
         let _ = app.update(Message::Term(closed, TermEvent::Exit));
-        assert_eq!(app.panes.len(), 1);
+        assert_eq!(app.tab().panes.len(), 1);
     }
 
     #[test]
     fn click_focuses_a_pane() {
         let mut app = app();
-        let first = app.focus;
+        let first = app.tab().focus;
         let first_id = app.focused().id;
         chord(&mut app, "E");
-        assert_ne!(app.focus, first);
+        assert_ne!(app.tab().focus, first);
         let point = Point::new(Line(0), Column(0));
         let _ = app.update(Message::View(
             first_id,
             ViewEvent::Select(Selecting::Start { kind: SelectionType::Simple, point, side: Side::Left }),
         ));
-        assert_eq!(app.focus, first);
+        assert_eq!(app.tab().focus, first);
+    }
+
+    fn named_key(app: &mut App, named: Named, modifiers: Modifiers) {
+        let _ = app.update(press(Key::Named(named), modifiers, None));
+    }
+
+    fn tab_ids(app: &App) -> Vec<TabId> {
+        app.tabs.iter().map(|tab| tab.id).collect()
+    }
+
+    fn set_title(app: &mut App, pane: PaneId, title: &str) {
+        let _ = app.update(Message::Term(pane, TermEvent::Title(title.to_owned())));
+    }
+
+    #[test]
+    fn new_tab_opens_in_the_working_directory_of_the_active_pane() {
+        let mut app = app();
+        type_text(&mut app, "cd /usr");
+        enter(&mut app);
+        let end = Instant::now() + Duration::from_secs(5);
+        while app.focused().session.working_directory() != Some("/usr".into()) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        chord(&mut app, "T");
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.active, 1);
+        assert_ne!(app.tabs[0].id, app.tabs[1].id);
+        let end = Instant::now() + Duration::from_secs(5);
+        while app.focused().session.working_directory() != Some("/usr".into()) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(app.focused().session.working_directory(), Some("/usr".into()));
+        // Pane-IDs sind über Tabs hinweg eindeutig.
+        assert_ne!(app.tabs[0].panes.iter().next().unwrap().1.id, app.focused().id);
+    }
+
+    #[test]
+    fn ctrl_page_keys_switch_tabs_cyclically_and_stay_away_from_the_shell() {
+        assert!(matches!(shortcut(&Key::Named(Named::PageUp), Modifiers::CTRL), Some(Shortcut::SwitchTab(-1))));
+        assert!(matches!(shortcut(&Key::Named(Named::PageDown), Modifiers::CTRL), Some(Shortcut::SwitchTab(1))));
+        assert!(shortcut(&Key::Named(Named::PageUp), Modifiers::empty()).is_none());
+
+        let mut app = app();
+        chord(&mut app, "T");
+        chord(&mut app, "T");
+        assert_eq!(app.active, 2);
+        named_key(&mut app, Named::PageDown, Modifiers::CTRL);
+        assert_eq!(app.active, 0, "nach dem letzten Tab folgt der erste");
+        named_key(&mut app, Named::PageUp, Modifiers::CTRL);
+        assert_eq!(app.active, 2, "vor dem ersten Tab liegt der letzte");
+        named_key(&mut app, Named::PageUp, Modifiers::CTRL);
+        assert_eq!(app.active, 1);
+
+        // Es wurde nichts an die Shell geschickt: eine Marke ist die erste Ausgabe.
+        type_text(&mut app, "echo marke-$((1+1))");
+        enter(&mut app);
+        assert!(wait_for(&app, "marke-2"), "{}", screen(&app));
+        assert!(!screen(&app).contains("[5~") && !screen(&app).contains("[6~"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn ctrl_shift_page_keys_move_the_active_tab() {
+        let mut app = app();
+        chord(&mut app, "T");
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        let moved = app.tab().id;
+        assert_eq!(moved, ids[2]);
+
+        let both = Modifiers::CTRL | Modifiers::SHIFT;
+        named_key(&mut app, Named::PageUp, both);
+        assert_eq!(tab_ids(&app), vec![ids[0], ids[2], ids[1]]);
+        assert_eq!(app.tab().id, moved, "der verschobene Tab bleibt aktiv");
+        named_key(&mut app, Named::PageUp, both);
+        named_key(&mut app, Named::PageUp, both);
+        assert_eq!(tab_ids(&app), vec![ids[2], ids[0], ids[1]], "am Rand kein Umbruch");
+        assert_eq!(app.active, 0);
+        named_key(&mut app, Named::PageDown, both);
+        assert_eq!(tab_ids(&app), vec![ids[0], ids[2], ids[1]]);
+        assert_eq!(app.active, 1);
+    }
+
+    #[test]
+    fn tabs_can_be_reordered_with_the_mouse() {
+        let mut app = app();
+        chord(&mut app, "T");
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+
+        // Tab 0 packen und über Tab 2 ziehen: er wandert an dessen Stelle.
+        let _ = app.update(Message::Title(titlebar::Event::SelectTab(ids[0])));
+        assert_eq!(app.active, 0);
+        let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(ids[1]))));
+        assert_eq!(tab_ids(&app), vec![ids[1], ids[0], ids[2]]);
+        let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(ids[2]))));
+        assert_eq!(tab_ids(&app), vec![ids[1], ids[2], ids[0]]);
+        assert_eq!(app.tab().id, ids[0]);
+
+        // Nach dem Loslassen bewirkt der Zeiger über anderen Tabs nichts mehr.
+        let _ = app.update(Message::TabDragEnd);
+        let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(ids[1]))));
+        assert_eq!(tab_ids(&app), vec![ids[1], ids[2], ids[0]]);
+    }
+
+    #[test]
+    fn closing_tabs_keeps_a_sensible_active_tab() {
+        let mut app = app();
+        chord(&mut app, "T");
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+
+        // Mittelklick bzw. „×“ auf einen Tab vor dem aktiven: aktiver Tab bleibt derselbe.
+        let _ = app.update(Message::Title(titlebar::Event::CloseTab(ids[0])));
+        assert_eq!(tab_ids(&app), vec![ids[1], ids[2]]);
+        assert_eq!(app.tab().id, ids[2]);
+
+        // Der aktive Tab ganz rechts schließt: der Nachbar links wird aktiv.
+        let _ = app.update(Message::Title(titlebar::Event::CloseTab(ids[2])));
+        assert_eq!(tab_ids(&app), vec![ids[1]]);
+        assert_eq!(app.active, 0);
+
+        // Ein unbekannter Tab ist egal; der letzte Tab bleibt bis zum Beenden bestehen.
+        let _ = app.update(Message::Title(titlebar::Event::CloseTab(999)));
+        assert_eq!(app.tabs.len(), 1);
+    }
+
+    #[test]
+    fn closing_the_last_pane_closes_the_tab() {
+        let mut app = app();
+        chord(&mut app, "T");
+        chord(&mut app, "E");
+        assert_eq!(app.tab().panes.len(), 2);
+        // Strg+Umschalt+W: erst das Pane, dann (letztes Pane) der Tab.
+        chord(&mut app, "W");
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tab().panes.len(), 1);
+        chord(&mut app, "W");
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.active, 0);
+    }
+
+    #[test]
+    fn exit_in_an_inactive_tab_closes_its_pane_or_tab() {
+        let mut app = app();
+        let first_tab = app.tab().id;
+        chord(&mut app, "E");
+        let split_ids: Vec<PaneId> = app.tabs[0].panes.iter().map(|(_, p)| p.id).collect();
+        chord(&mut app, "T");
+        assert_eq!(app.active, 1);
+
+        // Ein Pane des ersten (unsichtbaren) Tabs endet: nur dieses Pane verschwindet.
+        let _ = app.update(Message::Term(split_ids[0], TermEvent::Exit));
+        assert_eq!(app.tabs[0].panes.len(), 1);
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tab().panes.len(), 1);
+
+        // Das letzte Pane des unsichtbaren Tabs endet: der Tab verschwindet, der aktive bleibt.
+        let active_pane = app.focused().id;
+        let _ = app.update(Message::Term(split_ids[1], TermEvent::Exit));
+        assert_eq!(app.tabs.len(), 1);
+        assert_ne!(app.tab().id, first_tab);
+        assert_eq!(app.focused().id, active_pane);
+        assert_eq!(app.active, 0);
+    }
+
+    #[test]
+    fn tab_title_follows_the_focused_pane_of_that_tab() {
+        let mut app = app();
+        let first_pane = app.focused().id;
+        chord(&mut app, "T");
+        let second_pane = app.focused().id;
+        assert_eq!(App::tab_title(&app.tabs[1]), None);
+        assert_eq!(app.title(), APP_TITLE);
+
+        // Der Titel eines Panes im unsichtbaren Tab erreicht diesen Tab, nicht den Fenstertitel.
+        set_title(&mut app, first_pane, "erster");
+        assert_eq!(App::tab_title(&app.tabs[0]), Some("erster"));
+        assert_eq!(app.title(), APP_TITLE);
+        set_title(&mut app, second_pane, "zweiter\x1b[31m");
+        assert_eq!(app.title(), "zweiter[31m");
+
+        // Nach einem Wechsel gilt der Titel des neuen Tabs für das Fenster.
+        named_key(&mut app, Named::PageUp, Modifiers::CTRL);
+        assert_eq!(app.title(), "erster");
+
+        // Im geteilten Tab zählt das fokussierte Pane.
+        chord(&mut app, "E");
+        let inner = app.focused().id;
+        assert_ne!(inner, first_pane);
+        assert_eq!(app.title(), APP_TITLE);
+        set_title(&mut app, inner, "innen");
+        assert_eq!(app.title(), "innen");
+        let _ = app.update(Message::Term(inner, TermEvent::ResetTitle));
+        assert_eq!(App::tab_title(app.tab()), None);
+    }
+
+    #[test]
+    fn view_events_reach_panes_of_inactive_tabs() {
+        let mut app = app();
+        let first_pane = app.focused().id;
+        chord(&mut app, "T");
+        let before = app.tab().id;
+        let point = Point::new(Line(0), Column(0));
+        let _ = app.update(Message::View(
+            first_pane,
+            ViewEvent::Select(Selecting::Start { kind: SelectionType::Simple, point, side: Side::Left }),
+        ));
+        // Ein Klick aus einem unsichtbaren Tab wechselt weder Tab noch Fokus.
+        assert_eq!(app.tab().id, before);
     }
 }
