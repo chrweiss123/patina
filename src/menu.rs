@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kontextmenü (Rechtsklick) im Terminal-Pane: Einträge, Zustand, Positionierung
-//! am Fensterrand und Darstellung als Overlay über der Hauptansicht.
+//! Context menu (right click) in the terminal pane: entries, state, positioning
+//! at the window edge and rendering as an overlay above the main view.
 
 use alacritty_terminal::term::TermMode;
 use crate::colors::{self, to_iced};
 use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space, text};
 use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
 
-// Farben aus dem Patina-Schema (colors.rs).
+// Colors from the Patina scheme (colors.rs).
 fn menu_background() -> Color {
     to_iced(colors::SURFACE)
 }
@@ -23,17 +23,17 @@ fn menu_text() -> Color {
 fn menu_text_muted() -> Color {
     to_iced(colors::TEXT_MUTED)
 }
-/// Ausgegraute Einträge: gedämpfter als der normale gedämpfte Text.
+/// Disabled entries: more muted than the normal muted text.
 const MENU_TEXT_DISABLED: Color = Color::from_rgb8(0x6b, 0x64, 0x5b);
 
 const MENU_WIDTH: f32 = 280.0;
 const ITEM_HEIGHT: f32 = 28.0;
 const SEPARATOR_HEIGHT: f32 = 9.0;
-/// Innenabstand des Menürahmens.
+/// Inner padding of the menu frame.
 const MENU_PADDING: f32 = 4.0;
 const TEXT_SIZE: f32 = 14.0;
 
-/// Aktionen, die das Menü auslösen kann.
+/// Actions the menu can trigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Copy,
@@ -44,15 +44,15 @@ pub enum Action {
     ClosePane,
 }
 
-/// Meldungen des Menüs an die Anwendung.
+/// Messages from the menu to the application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Message {
-    /// Klick außerhalb des Menüs.
+    /// Click outside the menu.
     Close,
     Choose(Action),
 }
 
-/// Ein Menüeintrag mit Beschriftung und angezeigtem Tastenkürzel.
+/// A menu entry with a label and the displayed shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
     pub action: Action,
@@ -67,39 +67,39 @@ pub enum Item {
     Separator,
 }
 
-/// Zustand des geöffneten Menüs.
+/// State of the open menu.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct State {
-    /// Mausposition beim Öffnen (Fensterkoordinaten).
+    /// Mouse position when opened (window coordinates).
     pub position: Point,
-    /// „Kopieren“ ist nur bei vorhandener Auswahl möglich (Stand beim Öffnen).
+    /// "Copy" is only possible with a selection (state when opened).
     pub can_copy: bool,
 }
 
-/// Die Einträge des Menüs in Anzeigereihenfolge.
+/// The menu entries in display order.
 pub fn items(can_copy: bool) -> Vec<Item> {
     let entry = |action, label, shortcut, enabled| Item::Entry(Entry { action, label, shortcut, enabled });
     vec![
-        entry(Action::Copy, "Kopieren", "Strg+Umschalt+C", can_copy),
-        entry(Action::Paste, "Einfügen", "Strg+Umschalt+V", true),
-        entry(Action::SelectAll, "Alles markieren", "Strg+Umschalt+A", true),
+        entry(Action::Copy, "Copy", "Ctrl+Shift+C", can_copy),
+        entry(Action::Paste, "Paste", "Ctrl+Shift+V", true),
+        entry(Action::SelectAll, "Select all", "Ctrl+Shift+A", true),
         Item::Separator,
-        entry(Action::SplitBelow, "Darunter teilen", "Strg+Umschalt+O", true),
-        entry(Action::SplitBeside, "Daneben teilen", "Strg+Umschalt+E", true),
+        entry(Action::SplitBelow, "Split below", "Ctrl+Shift+O", true),
+        entry(Action::SplitBeside, "Split beside", "Ctrl+Shift+E", true),
         Item::Separator,
-        entry(Action::ClosePane, "Pane schließen", "Strg+Umschalt+W", true),
+        entry(Action::ClosePane, "Close pane", "Ctrl+Shift+W", true),
     ]
 }
 
-/// Ob ein Rechtsklick das Menü öffnet: Programme mit Mausmodus bekommen den
-/// Rechtsklick selbst, mit gehaltener Umschalttaste öffnet das Menü trotzdem.
-/// (Patina meldet Mausklicks noch nicht an Programme; im Mausmodus ohne
-/// Umschalttaste passiert deshalb vorerst nichts.)
+/// Whether a right click opens the menu: programs in mouse mode receive the
+/// right click themselves; with Shift held the menu opens anyway.
+/// (Patina does not report mouse clicks to programs yet, so nothing happens
+/// in mouse mode without Shift for now.)
 pub fn opens_on_right_click(mode: TermMode, shift: bool) -> bool {
     shift || !mode.intersects(TermMode::MOUSE_MODE)
 }
 
-/// Größe des Menüs in Pixeln (feste Breite, Höhe aus den Einträgen).
+/// Size of the menu in pixels (fixed width, height from the entries).
 pub fn menu_size(items: &[Item]) -> Size {
     let content: f32 = items
         .iter()
@@ -111,15 +111,15 @@ pub fn menu_size(items: &[Item]) -> Size {
     Size::new(MENU_WIDTH, content + 2.0 * MENU_PADDING)
 }
 
-/// Linke obere Ecke des Menüs: an der Mausposition, aber so verschoben,
-/// dass es vollständig im Fenster liegt (ist das Fenster zu klein: am Rand 0).
+/// Top-left corner of the menu: at the mouse position, but shifted so it lies
+/// fully inside the window (if the window is too small: 0 at the edge).
 pub fn place(position: Point, menu: Size, window: Size) -> Point {
     let x = position.x.min(window.width - menu.width).max(0.0);
     let y = position.y.min(window.height - menu.height).max(0.0);
     Point::new(x, y)
 }
 
-/// Das Menü als Overlay über dem ganzen Fenster; ein Klick daneben schließt es.
+/// The menu as an overlay over the whole window; a click outside closes it.
 pub fn overlay<'a>(state: State) -> Element<'a, Message> {
     responsive(move |window| {
         let items = items(state.can_copy);
@@ -170,7 +170,7 @@ fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
         text(entry.shortcut).size(TEXT_SIZE - 1.0).color(shortcut_color),
     ]
     .align_y(iced::Alignment::Center);
-    // Ohne `on_press` ist der Knopf deaktiviert und reagiert nicht auf die Maus.
+    // Without `on_press` the button is disabled and does not react to the mouse.
     let on_press = entry.enabled.then_some(Message::Choose(entry.action));
     let slot = container(
         button(content)
@@ -209,14 +209,14 @@ mod tests {
                 Item::Entry(e) if e.action == action => Some(*e),
                 _ => None,
             })
-            .expect("Eintrag vorhanden")
+            .expect("entry exists")
     }
 
     #[test]
     fn copy_is_enabled_only_with_a_selection() {
         assert!(!entry(&items(false), Action::Copy).enabled);
         assert!(entry(&items(true), Action::Copy).enabled);
-        // Alle anderen Einträge sind immer verfügbar.
+        // All other entries are always available.
         for action in [Action::Paste, Action::SelectAll, Action::SplitBelow, Action::SplitBeside, Action::ClosePane] {
             assert!(entry(&items(false), action).enabled);
         }
@@ -234,14 +234,14 @@ mod tests {
         assert_eq!(
             shape,
             [
-                "Kopieren [Strg+Umschalt+C]",
-                "Einfügen [Strg+Umschalt+V]",
-                "Alles markieren [Strg+Umschalt+A]",
+                "Copy [Ctrl+Shift+C]",
+                "Paste [Ctrl+Shift+V]",
+                "Select all [Ctrl+Shift+A]",
                 "-",
-                "Darunter teilen [Strg+Umschalt+O]",
-                "Daneben teilen [Strg+Umschalt+E]",
+                "Split below [Ctrl+Shift+O]",
+                "Split beside [Ctrl+Shift+E]",
                 "-",
-                "Pane schließen [Strg+Umschalt+W]",
+                "Close pane [Ctrl+Shift+W]",
             ]
         );
     }
@@ -257,13 +257,13 @@ mod tests {
     fn menu_stays_inside_the_window() {
         let menu = Size::new(280.0, 200.0);
         let window = Size::new(960.0, 600.0);
-        // Genug Platz: genau an der Mausposition.
+        // Enough room: exactly at the mouse position.
         assert_eq!(place(Point::new(100.0, 50.0), menu, window), Point::new(100.0, 50.0));
-        // Rechts bzw. unten zu knapp: nach links bzw. oben verschoben.
+        // Too close to the right or bottom: shifted left or up.
         assert_eq!(place(Point::new(900.0, 50.0), menu, window), Point::new(680.0, 50.0));
         assert_eq!(place(Point::new(100.0, 550.0), menu, window), Point::new(100.0, 400.0));
         assert_eq!(place(Point::new(959.0, 599.0), menu, window), Point::new(680.0, 400.0));
-        // Zu kleines Fenster: nie negative Koordinaten.
+        // Window too small: never negative coordinates.
         assert_eq!(place(Point::new(10.0, 10.0), menu, Size::new(100.0, 100.0)), Point::new(0.0, 0.0));
     }
 
@@ -276,7 +276,7 @@ mod tests {
             assert!(!opens_on_right_click(mode, false), "{mode:?}");
             assert!(opens_on_right_click(mode, true), "{mode:?}");
         }
-        // Andere Modi (z. B. Alternativbildschirm) ändern nichts.
+        // Other modes (e.g. alternate screen) change nothing.
         assert!(opens_on_right_click(TermMode::ALT_SCREEN | TermMode::SGR_MOUSE, false));
     }
 }

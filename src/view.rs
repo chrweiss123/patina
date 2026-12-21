@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Darstellung des Terminal-Rasters als iced-Canvas: Hintergründe, Text,
-//! Cursor, Auswahl sowie Mausrad (Scrollback bzw. Weitergabe an Programme).
+//! Rendering of the terminal grid as an iced canvas: backgrounds, text,
+//! cursor, selection and the mouse wheel (scrollback or forwarding to programs).
 
 use std::sync::Arc;
 
@@ -29,21 +29,21 @@ use crate::menu;
 use crate::search::{self, Highlight};
 use crate::session::Listener;
 
-/// Standard-Schriftgröße in logischen Pixeln.
+/// Default font size in logical pixels.
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
-/// Grenzen und Schrittweite der Schriftgröße beim Zoomen.
+/// Font size limits when zooming.
 pub const MIN_FONT_SIZE: f32 = 8.0;
 pub const MAX_FONT_SIZE: f32 = 32.0;
-/// Zeilenhöhe als Vielfaches der Schriftgröße.
+/// Line height as a multiple of the font size.
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
-/// Zeilen pro Mausrad-Raste.
+/// Lines per mouse wheel notch.
 const WHEEL_LINES: f32 = 3.0;
-/// Größter Abstand zwischen Klicks für Doppel- und Dreifachklick.
+/// Longest interval between clicks for double and triple clicks.
 const MULTI_CLICK_INTERVAL: Duration = Duration::from_millis(400);
-/// Dicke von Unterstreichung und Strich-/Beam-Cursor in Pixeln.
+/// Thickness of underlines and the beam cursor in pixels.
 const LINE_THICKNESS: f32 = 1.5;
 
-/// Mitgelieferte Schrift (siehe `assets/fonts`), damit Darstellung und Zellmaße überall gleich sind.
+/// Bundled font (see `assets/fonts`), so rendering and cell metrics are the same everywhere.
 pub const FONT_FILES: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/DejaVuSansMono.ttf"),
     include_bytes!("../assets/fonts/DejaVuSansMono-Bold.ttf"),
@@ -52,7 +52,7 @@ pub const FONT_FILES: [&[u8]; 4] = [
 ];
 const FONT: Font = Font::with_name("DejaVu Sans Mono");
 
-/// Größe einer Rasterzelle in Pixeln samt der zugehörigen Schriftgröße.
+/// Size of a grid cell in pixels together with its font size.
 #[derive(Clone, Copy, Debug)]
 pub struct CellMetrics {
     pub width: f32,
@@ -60,14 +60,14 @@ pub struct CellMetrics {
     pub font_size: f32,
 }
 
-/// Misst die Zellgröße der Schrift (Breite aus 100 Zeichen, genauer als eins).
+/// Measures the font's cell size (width from 100 characters, more precise than one).
 pub fn measure_cell(font_size: f32) -> CellMetrics {
     const SAMPLES: usize = 100;
-    // Die Schrift muss schon vor dem Start der Oberfläche bekannt sein, sonst wird
-    // mit einer Ersatzschrift gemessen. Einmal laden genügt.
+    // The font must be known before the UI starts, otherwise a fallback font is
+    // measured. Loading it once is enough.
     static FONTS_LOADED: std::sync::Once = std::sync::Once::new();
     FONTS_LOADED.call_once(|| {
-        let mut fonts = font_system().write().expect("Schriftsystem nicht gesperrt");
+        let mut fonts = font_system().write().expect("font system not poisoned");
         for bytes in FONT_FILES {
             fonts.load_font(std::borrow::Cow::Borrowed(bytes));
         }
@@ -91,26 +91,26 @@ pub fn measure_cell(font_size: f32) -> CellMetrics {
     }
 }
 
-/// Meldungen der Ansicht an die Anwendung.
+/// Messages from the view to the application.
 #[derive(Debug, Clone)]
 pub enum ViewEvent {
-    /// Die Zeichenfläche hat eine neue Größe.
+    /// The canvas has a new size.
     Resized(Size),
-    /// Scrollback verschieben (positiv = in den Verlauf).
+    /// Move the scrollback (positive = into the history).
     Scroll(i32),
-    /// Bytes an die Shell senden (Mausrad für Programme mit Mausmodus).
+    /// Send bytes to the shell (mouse wheel for programs in mouse mode).
     Write(Vec<u8>),
-    /// Auswahl mit der Maus.
+    /// Selection with the mouse.
     Select(Selecting),
-    /// Mittelklick: Primary-Selection einfügen.
+    /// Middle click: paste the primary selection.
     PastePrimary,
-    /// Strg+Klick auf eine Adresse.
+    /// Ctrl+click on a URL.
     OpenLink(String),
-    /// Rechtsklick: Kontextmenü an dieser Fensterposition öffnen.
+    /// Right click: open the context menu at this window position.
     ContextMenu { position: Point },
 }
 
-/// Schritte einer Mausauswahl.
+/// Steps of a mouse selection.
 #[derive(Debug, Clone)]
 pub enum Selecting {
     Start { kind: SelectionType, point: GridPoint, side: Side },
@@ -118,13 +118,13 @@ pub enum Selecting {
     End,
 }
 
-/// Zeichenfläche für ein Terminal.
+/// Canvas for a terminal.
 pub struct TerminalView<'a> {
     pub term: &'a Arc<FairMutex<Term<Listener>>>,
     pub cache: &'a Cache,
     pub metrics: CellMetrics,
     pub focused: bool,
-    /// Treffer der Suche zum Einfärben.
+    /// Search matches to highlight.
     pub highlight: Highlight<'a>,
 }
 
@@ -132,15 +132,15 @@ pub struct TerminalView<'a> {
 pub struct ViewState {
     size: Size,
     dragging: bool,
-    /// Zelle und Hälfte der letzten gemeldeten Auswahlposition (spart Neuzeichnen).
+    /// Cell and half of the last reported selection position (saves redraws).
     drag_cell: Option<(GridPoint, Side)>,
-    /// Zeitpunkt, Rasterzelle und Anzahl des letzten Klicks (für Doppel-/Dreifachklick).
+    /// Time, grid cell and count of the last click (for double/triple click).
     last_click: Option<(Instant, GridPoint, u8)>,
-    /// Noch nicht ausgewertete Bruchteile von Zeilen beim Scrollen.
+    /// Fractions of lines from scrolling that have not been applied yet.
     wheel_remainder: f32,
-    /// Strg ist gedrückt (Adressen werden dann hervorgehoben und lassen sich anklicken).
+    /// Ctrl is held (URLs are then highlighted and clickable).
     ctrl: bool,
-    /// Ob die Umschalttaste gehalten wird (Shift+Rechtsklick öffnet das Menü auch im Mausmodus).
+    /// Whether Shift is held (Shift+right click opens the menu even in mouse mode).
     shift: bool,
 }
 
@@ -178,7 +178,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let position = cursor.position_in(bounds)?;
-                // Strg+Klick auf eine Adresse öffnet sie und startet keine Auswahl.
+                // Ctrl+click on a URL opens it and does not start a selection.
                 if state.ctrl {
                     if let Some(link) = self.link_under(position) {
                         return Some(Action::publish(ViewEvent::OpenLink(link.url)).and_capture());
@@ -201,14 +201,14 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     2 => SelectionType::Semantic,
                     _ => SelectionType::Lines,
                 };
-                // Auswahl wird erst durch Ziehen (oder Mehrfachklick) sichtbar.
+                // The selection only becomes visible by dragging (or multi-click).
                 return Some(
                     Action::publish(ViewEvent::Select(Selecting::Start { kind, point, side }))
                         .and_capture(),
                 );
             }
             mouse::Event::CursorMoved { .. } if state.dragging => {
-                // Auch außerhalb der Fläche weiterziehen; die Position wird eingeklemmt.
+                // Keep dragging outside the canvas too; the position is clamped.
                 let absolute = cursor.position()?;
                 let position = Point::new(absolute.x - bounds.x, absolute.y - bounds.y);
                 let cell = self.grid_position(position);
@@ -224,15 +224,15 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 return Some(Action::publish(ViewEvent::Select(Selecting::End)));
             }
             mouse::Event::CursorMoved { .. } if state.ctrl => {
-                // Unterstreichung der Adresse unter dem Zeiger nachführen.
+                // Keep the underline of the URL under the pointer up to date.
                 return Some(Action::request_redraw());
             }
             mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
             }
             mouse::Event::ButtonPressed(mouse::Button::Right) if cursor.is_over(bounds) => {
-                // Programme mit Mausmodus bekommen den Rechtsklick selbst; Patina meldet
-                // Mausklicks noch nicht an Programme, daher passiert dort ohne Umschalttaste nichts.
+                // Programs in mouse mode receive the right click themselves; Patina does not
+                // report mouse clicks to programs yet, so nothing happens there without Shift.
                 let mode = *self.term.lock().mode();
                 if menu::opens_on_right_click(mode, state.shift) {
                     let position = cursor.position()?;
@@ -267,7 +267,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
             let report = mouse_wheel_report(up, column, row, mode.contains(TermMode::SGR_MOUSE));
             ViewEvent::Write(report.repeat(count))
         } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
-            // Alternativbildschirm (less, vim): Mausrad wird zu Pfeiltasten.
+            // Alternate screen (less, vim): the mouse wheel becomes arrow keys.
             let arrow: &[u8] = match (up, mode.contains(TermMode::APP_CURSOR)) {
                 (true, true) => b"\x1bOA",
                 (true, false) => b"\x1b[A",
@@ -294,7 +294,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
             paint(frame, &term, self.metrics, self.focused, self.highlight);
         });
         let mut geometries = vec![geometry];
-        // Die Unterstreichung liegt in einer eigenen Ebene und braucht den Zwischenspeicher nicht.
+        // The underline lives in its own layer and does not need the cache.
         if state.ctrl {
             if let Some((row, link)) = cursor.position_in(bounds).and_then(|p| self.link_row_under(p)) {
                 let mut frame = Frame::new(renderer, bounds.size());
@@ -325,7 +325,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
 }
 
 impl TerminalView<'_> {
-    /// Adresse unter einer Position in der Zeichenfläche samt Bildschirmzeile.
+    /// URL under a position in the canvas, together with its screen row.
     fn link_row_under(&self, position: Point) -> Option<(i32, links::Link)> {
         let term = self.term.lock();
         let offset = term.grid().display_offset() as i32;
@@ -342,8 +342,8 @@ impl TerminalView<'_> {
         self.link_row_under(position).map(|(_, link)| link)
     }
 
-    /// Rasterzelle und Zellhälfte zu einer Position in der Zeichenfläche.
-    /// Positionen außerhalb werden auf den Rand geklemmt.
+    /// Grid cell and cell half for a position in the canvas.
+    /// Positions outside are clamped to the edge.
     fn grid_position(&self, position: Point) -> (GridPoint, Side) {
         let term = self.term.lock();
         let columns = term.columns();
@@ -364,19 +364,19 @@ impl TerminalView<'_> {
     }
 }
 
-/// Mausrad-Meldung für Programme mit Mausmodus (Spalte und Zeile ab 1).
+/// Mouse wheel report for programs in mouse mode (column and row start at 1).
 fn mouse_wheel_report(up: bool, column: usize, row: usize, sgr: bool) -> Vec<u8> {
     let button = if up { 64 } else { 65 };
     if sgr {
         format!("\x1b[<{button};{column};{row}M").into_bytes()
     } else {
-        // Klassisches Format: Werte um 32 verschoben, höchstens ein Byte.
+        // Classic format: values offset by 32, at most one byte.
         let byte = |v: usize| (32 + v).min(255) as u8;
         vec![0x1b, b'[', b'M', byte(button), byte(column), byte(row)]
     }
 }
 
-/// Zeichnet den sichtbaren Terminalinhalt.
+/// Draws the visible terminal content.
 fn paint(
     frame: &mut Frame,
     term: &Term<Listener>,
@@ -462,7 +462,7 @@ fn paint(
     }
     painter.finish_row(frame);
 
-    // Cursor-Formen, die nicht die Zelle einfärben (Block bei Fokus ist oben erledigt).
+    // Cursor shapes that do not color the cell (the focused block is handled above).
     let on_screen = cursor_row >= 0 && (cursor_row as f32) * metrics.height < frame.height();
     if on_screen && cursor.shape != CursorShape::Hidden {
         let color = to_iced(rgb_for_index(258, overrides));
@@ -499,13 +499,13 @@ struct TextRun {
     style: TextStyle,
 }
 
-/// Sammelt Zellen einer Zeile zu Hintergrund- und Textläufen, damit nur wenige
-/// Zeichenbefehle nötig sind.
+/// Collects the cells of a row into background and text runs, so only a few
+/// draw commands are needed.
 struct RowPainter {
     metrics: CellMetrics,
     default_bg: Rgb,
     row: i32,
-    /// (erste Spalte, Anzahl, Farbe) des offenen Hintergrundlaufs.
+    /// (first column, count, color) of the open background run.
     background: Option<(usize, usize, Rgb)>,
     run: Option<TextRun>,
 }
@@ -535,13 +535,13 @@ impl RowPainter {
     fn flush_background(&mut self, frame: &mut Frame) {
         if let Some((start, len, color)) = self.background.take() {
             let at = Point::new(start as f32 * self.metrics.width, self.y());
-            // Etwas überlappen, damit zwischen Zellen keine Haarlinien entstehen.
+            // Overlap slightly so no hairlines appear between cells.
             let size = Size::new(len as f32 * self.metrics.width + 0.5, self.metrics.height);
             frame.fill_rectangle(at, size, to_iced(color));
         }
     }
 
-    /// Leerzeichen bleiben im Lauf, damit Wörter nicht einzeln gezeichnet werden.
+    /// Spaces stay in the run so words are not drawn individually.
     fn push_space(&mut self) {
         if let Some(run) = &mut self.run {
             run.text.push(' ');
@@ -567,7 +567,7 @@ impl RowPainter {
         }
     }
 
-    /// Zeichnet Text ab einer Spalte; vorher wird ein offener Lauf abgeschlossen.
+    /// Draws text starting at a column; an open run is flushed first.
     fn draw_text(
         &mut self,
         frame: &mut Frame,
@@ -596,18 +596,18 @@ impl RowPainter {
         });
     }
 
-    /// Zeichnet Rahmen- und Blockzeichen selbst; `false`, wenn `c` keines ist.
+    /// Draws box-drawing and block characters itself; `false` if `c` is neither.
     fn draw_box(&mut self, frame: &mut Frame, col: usize, c: char, fg: Rgb) -> bool {
         if !('\u{2500}'..='\u{259f}').contains(&c) {
             return false;
         }
-        // Ein offener Textlauf darf nicht über das Zeichen hinweg weiterlaufen.
+        // An open text run must not continue across this character.
         self.flush_run(frame);
         let (x, y) = (col as f32 * self.metrics.width, self.y());
         boxdraw::draw(frame, c, x, y, self.metrics.width, self.metrics.height, to_iced(fg))
     }
 
-    /// Waagerechte Linie über eine Zelle (Unterstreichung, Durchstreichung).
+    /// Horizontal line across a cell (underline, strikethrough).
     fn line(&self, frame: &mut Frame, col: usize, dy: f32, color: Rgb) {
         let at = Point::new(col as f32 * self.metrics.width, self.y() + dy);
         frame.fill_rectangle(at, Size::new(self.metrics.width, LINE_THICKNESS), to_iced(color));
