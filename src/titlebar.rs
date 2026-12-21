@@ -612,7 +612,7 @@ mod tests {
     #[test]
     fn chrome_width_matches_the_bar_layout() {
         // Outer row: padding, logo, tab row, controls and the two gaps between them.
-        let outer = 2.0 * 8.0 + LOGO_SIZE + (5.0 * BUTTON_SIZE + 4.0 * 4.0) + 2.0 * 8.0;
+        let outer = 2.0 * 8.0 + LOGO_SIZE + (6.0 * BUTTON_SIZE + 5.0 * 4.0) + 2.0 * 8.0;
         // Tab row `[strip, +, filler]`: the "+" button and two gaps.
         let tab_row = BUTTON_SIZE + 2.0 * TAB_SPACING;
         assert_eq!(CHROME_WIDTH, outer + tab_row);
