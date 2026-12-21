@@ -674,7 +674,7 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
         .into()
     };
     overlay::inset(row![container(texts).width(Length::Fill), controls].spacing(dim::space_l()).align_y(iced::Alignment::Center))
-        .padding([10.0, dim::space_l()])
+        .padding([dim::scaled(10.0), dim::space_l()])
         .width(Length::Fill)
         .into()
 }

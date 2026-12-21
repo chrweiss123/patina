@@ -73,14 +73,14 @@ pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMs
                 .id(state.id.clone())
                 .on_input(move |value| on_rename(RenameMsg::Input(value)))
                 .size(size)
-                .padding([1.0, theme::dim::pill_padding_x()])
+                .padding([theme::dim::scaled(1.0), theme::dim::pill_padding_x()])
                 .width(Length::Fixed(theme::dim::pane_name_input_width()))
                 .style(rename_style)
                 .into(),
         ),
         None => name.map(|name| -> Element<'a, M> {
             if with_pills {
-                container(text(name).size(size).color(theme::tokens().text_tertiary)).padding([0.0, 4.0]).into()
+                container(text(name).size(size).color(theme::tokens().text_tertiary)).padding([0.0, theme::dim::space_xs()]).into()
             } else {
                 let kind = if focused { theme::PillKind::Verdigris } else { theme::PillKind::Neutral };
                 container(text(name).size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))

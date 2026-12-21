@@ -8,7 +8,7 @@
 //!   derived (darker accent texts, inverted surfaces) and keeps every text/background
 //!   pair at ≥ 4.5:1 (see the tests).
 //! * Dimensions: the functions in [`dim`] (radii, spacing, bar and control sizes,
-//!   font sizes). They are functions so a scale factor can be applied in one place.
+//!   font sizes). They are functions so the interface scale is applied in one place.
 //! * Shadows: [`shadow_overlay`] & co. return an `iced::Shadow`.
 //! * Styles: [`container_style`], [`pane_style`], [`pill_style`], [`scrim_style`],
 //!   [`button_style`] — ready-made closures for `.style(...)`.
@@ -283,13 +283,96 @@ pub fn with_alpha(color: Color, alpha: f32) -> Color {
 
 // ---- Dimensions ----
 
-/// Design dimensions in logical pixels. Each is a function so that a global scale
-/// factor (HiDPI, zoom) can be applied in [`scaled`] without touching the callers.
+/// Design dimensions in logical pixels, multiplied by the interface scale (setting
+/// `ui_scale`, default 100 %). The window system's scale factor (HiDPI) is applied by
+/// iced to all logical pixels, so it needs no handling here; the terminal zoom changes
+/// only the terminal font and leaves the interface alone.
 pub mod dim {
-    /// The one place that would apply a scale factor.
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Smallest and largest interface scale in percent, and the step of the setting.
+    pub const UI_SCALE_MIN: u32 = 70;
+    pub const UI_SCALE_MAX: u32 = 200;
+    pub const UI_SCALE_DEFAULT: u32 = 100;
+    pub const UI_SCALE_STEP: u32 = 10;
+
+    /// The percentage limited to the supported range.
+    pub fn clamp_ui_scale(percent: u32) -> u32 {
+        percent.clamp(UI_SCALE_MIN, UI_SCALE_MAX)
+    }
+
+    /// `value` scaled by `factor`. Identity at 1.0; otherwise rounded to half a
+    /// logical pixel (a whole device pixel at 200 % window scale) so that sizes that
+    /// are equal stay equal and nothing ends up at an arbitrary fraction.
+    pub fn apply(value: f32, factor: f32) -> f32 {
+        if factor == 1.0 { value } else { (value * factor * 2.0).round() / 2.0 }
+    }
+
+    /// Like [`apply`], but a positive value never drops below one logical pixel
+    /// (borders and hairlines must not vanish when shrinking).
+    pub fn apply_hairline(value: f32, factor: f32) -> f32 {
+        let scaled = apply(value, factor);
+        if value > 0.0 { scaled.max(1.0) } else { scaled }
+    }
+
+    /// The active factor (the bits of an `f32`), set by the app and read while building,
+    /// laying out and drawing. Tests get a value per thread, so parallel tests cannot disturb each other.
+    #[cfg(not(test))]
+    static FACTOR: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
+    #[cfg(test)]
+    thread_local! {
+        static FACTOR: AtomicU32 = const { AtomicU32::new(0x3f80_0000) };
+    }
+
+    fn store(factor: f32) {
+        #[cfg(not(test))]
+        FACTOR.store(factor.to_bits(), Ordering::Relaxed);
+        #[cfg(test)]
+        FACTOR.with(|f| f.store(factor.to_bits(), Ordering::Relaxed));
+    }
+
+    fn load() -> f32 {
+        #[cfg(not(test))]
+        let bits = FACTOR.load(Ordering::Relaxed);
+        #[cfg(test)]
+        let bits = FACTOR.with(|f| f.load(Ordering::Relaxed));
+        f32::from_bits(bits)
+    }
+
+    /// Makes `percent` (limited to the supported range) the interface scale; takes effect on the next view.
+    pub fn set_ui_scale(percent: u32) {
+        store(clamp_ui_scale(percent) as f32 / 100.0);
+    }
+
+    /// The active interface scale factor (1.0 = 100 %).
+    pub fn ui_scale() -> f32 {
+        load()
+    }
+
+    /// Runs `f` with the interface scale at `percent` and restores the previous one afterwards, even on a panic.
+    #[cfg(test)]
+    pub fn with_ui_scale<R>(percent: u32, f: impl FnOnce() -> R) -> R {
+        struct Restore(f32);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                store(self.0);
+            }
+        }
+        let _restore = Restore(ui_scale());
+        set_ui_scale(percent);
+        f()
+    }
+
+    /// The one place that applies the interface scale to a design value.
     #[inline]
     pub fn scaled(value: f32) -> f32 {
-        value
+        apply(value, ui_scale())
+    }
+
+    /// For borders and hairlines: scaled, but at least one logical pixel.
+    #[inline]
+    pub fn scaled_hairline(value: f32) -> f32 {
+        apply_hairline(value, ui_scale())
     }
 
     macro_rules! dims {
@@ -344,6 +427,35 @@ pub mod dim {
         logo = 22.0;
         icon_header = 17.0;
 
+        // Title bar
+        /// Maximum width of a tab.
+        tab_max_width = 200.0;
+        /// Minimum width of a tab; with more tabs than fit, the strip scrolls.
+        tab_min_width = 120.0;
+        /// Pixels scrolled per wheel notch.
+        wheel_step = 60.0;
+        /// Room above and below the tabs inside the strip, so the active tab's shadow
+        /// is not clipped by the scrollable.
+        strip_margin = 6.0;
+        /// Space between the logo and the first tab (on top of the row's spacing).
+        tabs_inset = 10.0;
+        /// Header padding on the left and right.
+        bar_pad_left = 14.0;
+        bar_pad_right = 10.0;
+        /// Gap between the elements of the header row and between the controls.
+        bar_gap = 6.0;
+        /// Space on each side of the divider before the window buttons.
+        bar_divider_margin = 6.0;
+        bar_divider_height = 20.0;
+        /// Width of the broadcast button while broadcast is on (icon and label).
+        broadcast_wide = 200.0;
+        broadcast_padding = 12.0;
+        broadcast_icon = 16.0;
+        /// Width of the invisible zones for resizing the window.
+        resize_edge = 4.0;
+        /// Side of the square bottom corner zones.
+        resize_corner = 12.0;
+
         // Pills and rows
         pill_height = 20.0;
         pill_padding_x = 9.0;
@@ -353,7 +465,6 @@ pub mod dim {
         list_row_height_large = 44.0;
         control_height = 36.0;
         field_height = 40.0;
-        border_width = 1.0;
         glow_width = 3.0;
 
         // Overlay widths
@@ -372,6 +483,12 @@ pub mod dim {
         font_heading = 16.0;
         font_title = 20.0;
         font_mono = 13.0;
+    }
+
+    /// Width of borders and lines (never below one logical pixel).
+    #[inline]
+    pub fn border_width() -> f32 {
+        scaled_hairline(1.0)
     }
 }
 
@@ -418,7 +535,7 @@ pub fn glow(color: Color) -> Shadow {
     Shadow {
         color: with_alpha(color, (color.a * 2.5).min(1.0)),
         offset: Vector::ZERO,
-        blur_radius: dim::scaled(dim::glow_width() * 2.0),
+        blur_radius: dim::glow_width() * 2.0,
     }
 }
 
@@ -474,6 +591,16 @@ pub fn container_style(surface: Surface, radius: f32) -> impl Fn(&iced::Theme) -
             },
         }
     }
+}
+
+/// The bar of a vertical scroll area: iced's default 10 px, scaled with the interface.
+pub fn scrollbar() -> iced::widget::scrollable::Scrollbar {
+    iced::widget::scrollable::Scrollbar::new().width(dim::scaled(10.0)).scroller_width(dim::scaled(10.0))
+}
+
+/// Direction of a vertical scroll area with the scaled [`scrollbar`].
+pub fn scroll_vertical() -> iced::widget::scrollable::Direction {
+    iced::widget::scrollable::Direction::Vertical(scrollbar())
 }
 
 /// A quiet scrollbar: no rail, a thin round scroller in a weak text colour that
@@ -641,6 +768,88 @@ fn over_alpha(color: Color, factor: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scale_is_the_identity_at_100_percent() {
+        for value in [0.0, 0.28, 1.0, 1.5, 3.0, 6.0, 13.0, 17.5, 999.0, -8.0] {
+            assert_eq!(dim::apply(value, 1.0), value);
+            assert_eq!(dim::scaled(value), value);
+            if value <= 0.0 || value >= 1.0 {
+                assert_eq!(dim::apply_hairline(value, 1.0), value);
+            }
+        }
+        assert_eq!(dim::ui_scale(), 1.0);
+        assert_eq!((dim::header_height(), dim::pane_gap(), dim::font_ui(), dim::border_width()), (48.0, 8.0, 13.0, 1.0));
+    }
+
+    #[test]
+    fn scale_is_proportional_at_larger_factors() {
+        dim::with_ui_scale(150, || {
+            assert_eq!(dim::ui_scale(), 1.5);
+            assert_eq!((dim::header_height(), dim::pane_gap(), dim::radius_pane(), dim::font_ui()), (72.0, 12.0, 18.0, 19.5));
+            assert_eq!(dim::menu_width(), 450.0);
+        });
+        dim::with_ui_scale(200, || {
+            assert_eq!((dim::header_height(), dim::pane_gap(), dim::tab_height(), dim::font_heading()), (96.0, 16.0, 64.0, 32.0));
+            assert_eq!(dim::settings_width(), 1760.0);
+            assert_eq!(dim::border_width(), 2.0);
+        });
+        assert_eq!(dim::header_height(), 48.0, "restored");
+    }
+
+    #[test]
+    fn scaled_values_are_rounded_to_half_pixels_and_stay_ordered() {
+        for percent in (dim::UI_SCALE_MIN..=dim::UI_SCALE_MAX).step_by(5) {
+            let factor = percent as f32 / 100.0;
+            let mut last = 0.0;
+            for step in 0..=400 {
+                let value = step as f32 * 0.5;
+                let scaled = dim::apply(value, factor);
+                assert_eq!(scaled * 2.0, (scaled * 2.0).round(), "{percent}% {value}");
+                assert!(scaled >= last, "monotonic at {percent}% {value}");
+                assert!((scaled - value * factor).abs() <= 0.25 + 1e-4, "{percent}% {value} -> {scaled}");
+                // The same input always gives the same output.
+                assert_eq!(scaled, dim::apply(value, factor));
+                last = scaled;
+            }
+        }
+    }
+
+    #[test]
+    fn hairlines_never_vanish() {
+        for percent in (dim::UI_SCALE_MIN..=dim::UI_SCALE_MAX).step_by(10) {
+            dim::with_ui_scale(percent, || {
+                assert!(dim::border_width() >= 1.0, "{percent}");
+                assert!(dim::scaled_hairline(1.5) >= 1.0);
+                assert_eq!(dim::scaled_hairline(0.0), 0.0);
+            });
+        }
+        dim::with_ui_scale(70, || assert_eq!(dim::border_width(), 1.0));
+        dim::with_ui_scale(200, || assert_eq!(dim::border_width(), 2.0));
+    }
+
+    #[test]
+    fn the_scale_is_limited_and_restored() {
+        assert_eq!(dim::clamp_ui_scale(1), dim::UI_SCALE_MIN);
+        assert_eq!(dim::clamp_ui_scale(1000), dim::UI_SCALE_MAX);
+        assert_eq!(dim::clamp_ui_scale(130), 130);
+        dim::with_ui_scale(5000, || assert_eq!(dim::ui_scale(), 2.0));
+        dim::with_ui_scale(1, || assert_eq!(dim::ui_scale(), 0.7));
+        let panicked = std::panic::catch_unwind(|| dim::with_ui_scale(150, || panic!("boom")));
+        assert!(panicked.is_err());
+        assert_eq!(dim::ui_scale(), 1.0, "a panic does not leak the scale");
+    }
+
+    #[test]
+    fn shadows_and_glow_scale() {
+        let base = (shadow_overlay(), glow(DARK.verdigris_glow));
+        dim::with_ui_scale(200, || {
+            let (shadow, glow) = (shadow_overlay(), glow(DARK.verdigris_glow));
+            assert_eq!(shadow.blur_radius, 2.0 * base.0.blur_radius);
+            assert_eq!(shadow.offset.y, 2.0 * base.0.offset.y);
+            assert_eq!(glow.blur_radius, 2.0 * base.1.blur_radius);
+        });
+    }
 
     const SCHEMES: [(&str, &Tokens); 2] = [("dark", &DARK), ("light", &LIGHT)];
 

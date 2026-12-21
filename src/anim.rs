@@ -192,7 +192,7 @@ pub fn read_system_setting() -> Option<bool> {
 
 /// How far a modal card still has to slide (design pixels) at progress `anim`.
 pub fn slide_offset(anim: f32) -> f32 {
-    SLIDE_PX * (1.0 - anim.clamp(0.0, 1.0))
+    SLIDE_PX * crate::theme::dim::ui_scale() * (1.0 - anim.clamp(0.0, 1.0))
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ use iced::{Border, Color, Element, Length, Padding, Size, Subscription, Task, Th
 
 use broadcast::Origin;
 use config::DEFAULT_FONT_SIZE;
-use divider::{MIN_PANE_SIZE, PANE_PADDING_X, PANE_PADDING_Y, PANE_SPACING, SPLIT_GRAB_MARGIN};
+use divider::{min_pane_size, pane_padding_x, pane_padding_y, pane_spacing, split_grab_margin};
 use i18n::tr;
 use keymap::{Action, Keymap};
 use session::{sanitize_title, GridSize, PaneId, Session};
@@ -72,6 +72,12 @@ const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/logo/png/patina-icon-25
 const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
 /// Smallest window: the header bar with its buttons needs this width.
 const MIN_SIZE: Size = Size::new(640.0, 360.0);
+
+/// A window size in design pixels at the current interface scale. The window
+/// system's scale factor is not involved: sizes are logical pixels.
+fn scaled_size(size: Size) -> Size {
+    Size::new(theme::dim::scaled(size.width), theme::dim::scaled(size.height))
+}
 /// Smallest grid size that is reported to the shell.
 const MIN_COLUMNS: usize = 2;
 const MIN_LINES: usize = 1;
@@ -120,6 +126,10 @@ fn main() -> iced::Result {
     // it on to child processes.
     startup::remember_token();
     session::clear_startup_env();
+    // The interface scale decides the window sizes below, so it is read first.
+    if let Some(path) = config::config_path() {
+        theme::dim::set_ui_scale(config::load_from(&path).settings.appearance.ui_scale);
+    }
     let mut app = iced::application(App::new, App::update, App::view);
     for font in fonts::FONT_FILES {
         app = app.font(font);
@@ -132,8 +142,8 @@ fn main() -> iced::Result {
         // The close request is handled by the app so the layout is saved first.
         .exit_on_close_request(false)
         .window(iced::window::Settings {
-            size: INITIAL_SIZE,
-            min_size: Some(MIN_SIZE),
+            size: scaled_size(INITIAL_SIZE),
+            min_size: Some(scaled_size(MIN_SIZE)),
             icon: window_icon(),
             // The title bar (titlebar.rs) replaces the window decorations.
             decorations: false,
@@ -455,6 +465,7 @@ impl App {
     ) -> (Self, Task<Message>) {
         let config::LoadReport { settings, notices } = report;
         apply_language(settings.general.language);
+        theme::dim::set_ui_scale(settings.appearance.ui_scale);
         let metrics = measure_cell(settings.appearance.font_size);
         let (tx, rx) = mpsc::unbounded();
         let events = rx.filter_map(|(id, event): (PaneId, Event)| async move {
@@ -485,7 +496,7 @@ impl App {
             menu: None,
             hovered_tab: None,
             dragging_tab: None,
-            window_width: INITIAL_SIZE.width,
+            window_width: scaled_size(INITIAL_SIZE).width,
             maximized: false,
             last_bar_press: None,
             logo: titlebar::Logo::new(),
@@ -520,7 +531,7 @@ impl App {
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
-        let size = grid_size(INITIAL_SIZE, app.metrics);
+        let size = grid_size(scaled_size(INITIAL_SIZE), app.metrics);
         let snapshot = restore.then(|| app.state_file.as_deref().and_then(session_state::load)).flatten();
         if let Some(snapshot) = &snapshot {
             app.restore_tabs(snapshot, size);
@@ -943,9 +954,10 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.tab_view_state();
         let animations_before = self.settings.general.animations;
+        let scale_before = theme::dim::ui_scale();
         let task = self.update_message(message);
         self.commit_stale_renames();
-        let task = Task::batch([task, self.sync_animations(animations_before)]);
+        let task = Task::batch([task, self.sync_animations(animations_before), self.sync_window_limits(scale_before)]);
         let after = self.tab_view_state();
         if before == after {
             return task;
@@ -953,10 +965,20 @@ impl App {
         Task::batch([task, self.scroll_active_tab_into_view(), self.focus_search()])
     }
 
+    /// The smallest window size follows the interface scale (the header bar needs
+    /// its width); a changed scale also asks the window to grow if it became too small.
+    fn sync_window_limits(&self, scale_before: f32) -> Task<Message> {
+        if theme::dim::ui_scale() == scale_before {
+            return Task::none();
+        }
+        let min = scaled_size(MIN_SIZE);
+        Self::window_task(move |id| iced::window::set_min_size(id, Some(min)))
+    }
+
     /// What decides the tab strip position and the search focus: the active
     /// tab and its place, the tab count and the width available to the strip.
-    fn tab_view_state(&self) -> (TabId, usize, usize, u32) {
-        (self.tab().id, self.active, self.tabs.len(), self.window_width.to_bits())
+    fn tab_view_state(&self) -> (TabId, usize, usize, u32, u32) {
+        (self.tab().id, self.active, self.tabs.len(), self.window_width.to_bits(), theme::dim::ui_scale().to_bits())
     }
 
     /// Scrolls the tab strip so that the active tab is fully visible.
@@ -1485,6 +1507,7 @@ impl App {
     /// `settings.general.check_updates` in `subscription()`.
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
+        theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
         let size = self.settings.appearance.font_size;
         if size != self.metrics.font_size {
             self.apply_font_size(size);
@@ -1856,7 +1879,7 @@ impl App {
                 PaneKind::Normal
             };
             let body = container(canvas)
-                .padding(Padding { top: PANE_PADDING_Y, bottom: PANE_PADDING_Y, left: PANE_PADDING_X, right: PANE_PADDING_X })
+                .padding(Padding { top: pane_padding_y(), bottom: pane_padding_y(), left: pane_padding_x(), right: pane_padding_x() })
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(theme::pane_style(kind));
@@ -1867,7 +1890,7 @@ impl App {
                     let overlay = container(bar)
                         .width(Length::Fill)
                         .height(Length::Fill)
-                        .padding(Padding { top: 10.0, right: 12.0, bottom: 0.0, left: 0.0 })
+                        .padding(Padding { top: theme::dim::scaled(10.0), right: theme::dim::space_l(), bottom: 0.0, left: 0.0 })
                         .align_x(iced::alignment::Horizontal::Right)
                         .align_y(iced::alignment::Vertical::Top);
                     stack![body, overlay].into()
@@ -1878,16 +1901,16 @@ impl App {
         })
         .width(Length::Fill)
         .height(Length::Fill)
-        .spacing(PANE_SPACING)
-        .min_size(MIN_PANE_SIZE)
-        .on_resize(SPLIT_GRAB_MARGIN, Message::GridResized)
+        .spacing(pane_spacing())
+        .min_size(min_pane_size())
+        .on_resize(split_grab_margin(), Message::GridResized)
         .style(|_theme| pane_grid::Style {
             hovered_region: pane_grid::Highlight {
                 background: iced::Background::Color(Color::TRANSPARENT),
                 border: Border::default(),
             },
-            hovered_split: pane_grid::Line { color: theme::tokens().verdigris, width: PANE_SPACING },
-            picked_split: pane_grid::Line { color: theme::tokens().verdigris_hover, width: PANE_SPACING },
+            hovered_split: pane_grid::Line { color: theme::tokens().verdigris, width: pane_spacing() },
+            picked_split: pane_grid::Line { color: theme::tokens().verdigris_hover, width: pane_spacing() },
         });
         // The key (tab ID) gives each tab its own widget state; this way the drawing
         // area reports its size again after a switch and the shell is adapted.
@@ -3802,9 +3825,12 @@ mod tests {
 
     #[test]
     fn every_overlay_builds_in_both_schemes() {
-        for scheme in [colors::Scheme::PatinaDark, colors::Scheme::PatinaLight] {
+        // Also at other interface scales (the first is the default look).
+        let cases = [(colors::Scheme::PatinaDark, 100), (colors::Scheme::PatinaLight, 100), (colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)];
+        for (scheme, percent) in cases {
             colors::set_scheme(scheme);
             let mut app = app();
+            theme::dim::set_ui_scale(percent);
             let id = app.focused().id;
             app.menu = Some(menu::State { position: iced::Point::new(10.0, 20.0), can_copy: true, broadcast: Some((id, false)) });
             app.pending_paste = Some(broadcast::PendingPaste { source: id, text: "a\nb".into(), panes: 3 });
@@ -3829,6 +3855,7 @@ mod tests {
             }
         }
         colors::set_scheme(colors::Scheme::PatinaDark);
+        theme::dim::set_ui_scale(100);
     }
 
     #[test]
@@ -4395,6 +4422,41 @@ mod tests {
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(app.metrics.font_size, 22.0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ui_scale_follows_the_setting_and_not_the_terminal_zoom() {
+        let mut app = app();
+        assert_eq!(theme::dim::ui_scale(), 1.0);
+        assert_eq!(scaled_size(MIN_SIZE), MIN_SIZE, "the default look is unchanged");
+        let before = app.tab_view_state();
+
+        let mut settings = app.settings.clone();
+        settings.appearance.ui_scale = 150;
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(theme::dim::ui_scale(), 1.5);
+        assert_eq!(scaled_size(MIN_SIZE), Size::new(960.0, 540.0));
+        assert_ne!(app.tab_view_state(), before, "the tab strip is laid out again");
+        assert_eq!(panename::strip_height(), 1.5 * (22.0 + 6.0));
+
+        // The terminal zoom changes the terminal font only.
+        let metrics = app.metrics;
+        ctrl(&mut app, "+", false);
+        assert!(app.metrics.width > metrics.width);
+        assert_eq!(theme::dim::ui_scale(), 1.5);
+        assert_eq!(panename::strip_height(), 1.5 * (22.0 + 6.0));
+
+        // A value from outside the range is limited.
+        let mut settings = app.settings.clone();
+        settings.appearance.ui_scale = 5000;
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(app.settings.appearance.ui_scale, theme::dim::UI_SCALE_MAX);
+        assert_eq!(theme::dim::ui_scale(), 2.0);
+
+        // A new window starts from its own settings again.
+        let fresh = App::build(None, None, config::LoadReport::default(), None, false).0;
+        assert_eq!(fresh.settings.appearance.ui_scale, 100);
+        assert_eq!(theme::dim::ui_scale(), 1.0);
     }
 
     #[test]

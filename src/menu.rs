@@ -211,7 +211,7 @@ fn row_widget<'a>(glyph: Glyph, label: &'static str, shortcut: &str, enabled: bo
         icons::icon(glyph, icon_color, dim::scaled(15.0)),
         text(tr(label)).size(dim::font_ui()).color(text_color).width(Length::Fill),
     ]
-    .spacing(dim::space_l() - 2.0)
+    .spacing(dim::scaled(10.0))
     .align_y(iced::Alignment::Center);
     if !shortcut.is_empty() {
         content = content.push(text(shortcut.to_owned()).size(dim::font_caption()).color(shortcut_color));
@@ -221,7 +221,7 @@ fn row_widget<'a>(glyph: Glyph, label: &'static str, shortcut: &str, enabled: bo
         .on_press_maybe(on_press)
         .width(Length::Fill)
         .height(Length::Fixed(item_height()))
-        .padding([0.0, 10.0])
+        .padding([0.0, dim::scaled(10.0)])
         .style(overlay::row_style(false, dim::radius_button()))
         .into()
 }

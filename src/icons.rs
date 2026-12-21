@@ -41,11 +41,11 @@ pub enum Glyph {
 }
 
 impl Glyph {
-    /// Icon size in px and stroke width in 24-unit design coordinates.
+    /// Icon size in design px (before the interface scale) and stroke width in 24-unit design coordinates.
     pub fn spec(self) -> (f32, f32) {
         match self {
             Glyph::Plus => (15.0, 2.0),
-            Glyph::Search | Glyph::Gear | Glyph::Broadcast => (dim::icon_header(), 2.0),
+            Glyph::Search | Glyph::Gear | Glyph::Broadcast => (17.0, 2.0),
             Glyph::Minimize | Glyph::Maximize | Glyph::Restore | Glyph::Close => (11.0, 2.4),
             Glyph::TabClose => (12.0, 2.2),
             Glyph::Copy | Glyph::Paste | Glyph::SelectAll | Glyph::SplitBeside | Glyph::SplitBelow | Glyph::Pencil | Glyph::List => (15.0, 2.0),
@@ -60,7 +60,7 @@ impl Glyph {
 pub struct GlyphProgram {
     glyph: Glyph,
     color: Color,
-    /// Icon size in px; `None`: the glyph's own.
+    /// Icon size in (already scaled) px; `None`: the glyph's own, scaled.
     icon: Option<f32>,
 }
 
@@ -69,7 +69,7 @@ impl<M> Program<M> for GlyphProgram {
 
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: iced::mouse::Cursor) -> Vec<Geometry> {
         let (default_icon, units) = self.glyph.spec();
-        let icon = dim::scaled(self.icon.unwrap_or(default_icon));
+        let icon = self.icon.unwrap_or_else(|| dim::scaled(default_icon));
         let k = icon / 24.0;
         let (left, top) = ((bounds.width - icon) / 2.0, (bounds.height - icon) / 2.0);
         let p = |x: f32, y: f32| Point::new(left + x * k, top + y * k);

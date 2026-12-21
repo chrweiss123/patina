@@ -216,6 +216,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system            |
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
+| Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop) |
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
@@ -270,6 +271,7 @@ animations = true          # subtle fades; see Troubleshooting
 scheme = "patina-dark"     # "patina-dark", "patina-light", "system"
 # font_family = "DejaVu Sans Mono"   # unset = bundled JetBrains Mono
 font_size = 14.0           # 8 to 32; also the zoom level
+ui_scale = 100             # interface size in percent, 70 to 200
 
 [terminal]
 cursor_shape = "block"     # "block", "beam", "underline"

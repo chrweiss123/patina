@@ -22,30 +22,6 @@ use iced::{Background, Border, Color, Element, Length, Padding, Point, Rectangle
 /// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
 
-/// Maximum width of a tab.
-const TAB_MAX_WIDTH: f32 = 200.0;
-/// Minimum width of a tab; with more tabs than fit, the strip scrolls.
-const TAB_MIN_WIDTH: f32 = 120.0;
-/// Pixels scrolled per wheel notch.
-const WHEEL_STEP: f32 = 60.0;
-/// Room above and below the tabs inside the strip, so the active tab's shadow
-/// is not clipped by the scrollable.
-const STRIP_MARGIN: f32 = 6.0;
-/// Space between the logo and the first tab (on top of the row's spacing).
-const TABS_INSET: f32 = 10.0;
-/// Header padding on the left and right.
-const PAD_LEFT: f32 = 14.0;
-const PAD_RIGHT: f32 = 10.0;
-/// Gap between the elements of the header row and between the controls.
-const BAR_GAP: f32 = 6.0;
-/// Space on each side of the divider before the window buttons.
-const DIVIDER_MARGIN: f32 = 6.0;
-const DIVIDER_HEIGHT: f32 = 20.0;
-/// Width of the broadcast button while broadcast is on (icon and label).
-const BROADCAST_WIDE: f32 = 200.0;
-const BROADCAST_PADDING: f32 = 12.0;
-const BROADCAST_ICON: f32 = 16.0;
-
 /// Buttons on the right: search, broadcast, settings and the three window buttons.
 const HEADER_BUTTONS: f32 = 3.0;
 const WINDOW_BUTTONS: f32 = 3.0;
@@ -55,16 +31,16 @@ const WINDOW_BUTTONS: f32 = 3.0;
 /// three window buttons, with the gaps between all seven elements.
 fn controls_width() -> f32 {
     HEADER_BUTTONS * dim::header_button()
-        + (1.0 + 2.0 * DIVIDER_MARGIN)
+        + (dim::border_width() + 2.0 * dim::bar_divider_margin())
         + WINDOW_BUTTONS * dim::window_button()
-        + 6.0 * BAR_GAP
+        + 6.0 * dim::bar_gap()
 }
 
 /// What the wide broadcast button needs beyond the narrow one. The tab strip
 /// always leaves this room, so the button can grow without pushing the tabs
 /// into the window buttons.
 fn broadcast_extra() -> f32 {
-    BROADCAST_WIDE - dim::header_button()
+    dim::broadcast_wide() - dim::header_button()
 }
 
 /// Space in the header bar besides the tab strip: padding, logo, the controls
@@ -72,21 +48,17 @@ fn broadcast_extra() -> f32 {
 /// them and the fixed "+" button. The tab row `[strip, +, filler]` has two
 /// gaps, and the flex layout reserves both.
 fn chrome_width() -> f32 {
-    PAD_LEFT
-        + PAD_RIGHT
+    dim::bar_pad_left()
+        + dim::bar_pad_right()
         + dim::logo()
-        + 2.0 * BAR_GAP
-        + TABS_INSET
+        + 2.0 * dim::bar_gap()
+        + dim::tabs_inset()
         + dim::new_tab_button()
         + 2.0 * dim::tab_gap()
         + controls_width()
         + broadcast_extra()
 }
 
-/// Width of the invisible zones for resizing the window.
-const EDGE: f32 = 4.0;
-/// Side of the square bottom corner zones.
-const CORNER: f32 = 12.0;
 /// Side of the square top corner zones. They lie above the header bar's
 /// window buttons (which are centred vertically), so a click on a button
 /// never starts a resize.
@@ -261,7 +233,7 @@ pub fn strip_layout(window_width: f32, tab_count: usize) -> StripLayout {
     let count = tab_count.max(1) as f32;
     let gaps = (count - 1.0) * dim::tab_gap();
     let available = (window_width - chrome_width()).max(0.0);
-    let tab_width = ((available - gaps) / count).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
+    let tab_width = ((available - gaps) / count).clamp(dim::tab_min_width(), dim::tab_max_width());
     let content = count * tab_width + gaps;
     StripLayout { tab_width, viewport: content.min(available), content }
 }
@@ -296,7 +268,7 @@ impl StripLayout {
 /// Offset change for a wheel event: wheel down (negative `y`) scrolls right.
 pub fn wheel_delta(delta: ScrollDelta) -> f32 {
     match delta {
-        ScrollDelta::Lines { x, y } => -(x + y) * WHEEL_STEP,
+        ScrollDelta::Lines { x, y } => -(x + y) * dim::wheel_step(),
         ScrollDelta::Pixels { x, y } => -(x + y),
     }
 }
@@ -371,19 +343,19 @@ fn broadcast_button(info: Option<BroadcastInfo>) -> Element<'static, Event> {
         return icon_button(Glyph::Broadcast, dim::header_button(), ButtonKind::Ghost, radius, t.text_tertiary, Event::ToggleBroadcast);
     };
     let label = fill(tr("Broadcast · {n} of {total}"), &[("n", &info.targets.to_string()), ("total", &info.total.to_string())]);
-    let room = BROADCAST_WIDE - 2.0 * BROADCAST_PADDING - BROADCAST_ICON - dim::space_m();
+    let room = dim::broadcast_wide() - 2.0 * dim::broadcast_padding() - dim::broadcast_icon() - dim::space_m();
     // Semibold is a little wider than the estimate's regular weight.
     let label = fit_title(&label, room / 1.05, dim::font_ui());
     let content = row![
-        glyph_canvas(Glyph::Broadcast, t.copper_text_strong, Some(BROADCAST_ICON), BROADCAST_ICON, BROADCAST_ICON),
+        glyph_canvas(Glyph::Broadcast, t.copper_text_strong, Some(dim::broadcast_icon()), dim::broadcast_icon(), dim::broadcast_icon()),
         text(label).size(dim::font_ui()).font(fonts::UI_SEMIBOLD).wrapping(text::Wrapping::None),
     ]
     .spacing(dim::space_m())
     .height(Length::Fill)
     .align_y(iced::Alignment::Center);
     button(content)
-        .padding([0.0, BROADCAST_PADDING])
-        .width(BROADCAST_WIDE)
+        .padding([0.0, dim::broadcast_padding()])
+        .width(dim::broadcast_wide())
         .height(dim::header_button())
         .on_press(Event::ToggleBroadcast)
         .style(theme::button_style_with_radius(ButtonKind::SoftCopper, radius))
@@ -509,7 +481,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
     let mut tabs = row![]
         .spacing(dim::tab_gap())
-        .padding(Padding { top: STRIP_MARGIN, right: 0.0, bottom: STRIP_MARGIN, left: 0.0 })
+        .padding(Padding { top: dim::strip_margin(), right: 0.0, bottom: dim::strip_margin(), left: 0.0 })
         .align_y(iced::Alignment::Center);
     for tab in bar.tabs {
         tabs = tabs.push(tab_view(bar, tab, layout.tab_width));
@@ -519,12 +491,12 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .id(STRIP_ID)
         .direction(scrollable::Direction::Horizontal(Scrollbar::new().width(0).scroller_width(0).margin(0)))
         .width(layout.viewport)
-        .height(dim::tab_height() + 2.0 * STRIP_MARGIN)
+        .height(dim::tab_height() + 2.0 * dim::strip_margin())
         .on_scroll(|viewport| Event::Scrolled(viewport.absolute_offset().x));
     let plus = icon_button(Glyph::Plus, dim::new_tab_button(), ButtonKind::Ghost, dim::radius_button(), t.text_tertiary, Event::NewTab);
     let tabs = row![strip, plus, Space::new().width(Length::Fill)]
         .spacing(dim::tab_gap())
-        .padding(Padding { left: TABS_INSET, ..Padding::ZERO })
+        .padding(Padding { left: dim::tabs_inset(), ..Padding::ZERO })
         .align_y(iced::Alignment::Center);
     let header_button = dim::header_button();
     let radius = dim::radius_button_large();
@@ -536,11 +508,11 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let settings = icon_button(Glyph::Gear, header_button, ButtonKind::Ghost, radius, t.text_tertiary, Event::OpenSettings);
     let divider = container(
         container(Space::new())
-            .width(1)
-            .height(DIVIDER_HEIGHT)
+            .width(dim::border_width())
+            .height(dim::bar_divider_height())
             .style(|_| container::Style { background: Some(Background::Color(theme::tokens().line_divider)), ..container::Style::default() }),
     )
-    .padding([0.0, DIVIDER_MARGIN]);
+    .padding([0.0, dim::bar_divider_margin()]);
     let round = dim::radius_pill();
     let window_button = |glyph: Glyph, event: Event| icon_button(glyph, dim::window_button(), ButtonKind::Secondary, round, t.text_icon, event);
     let maximize = if bar.maximized { Glyph::Restore } else { Glyph::Maximize };
@@ -553,11 +525,11 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         window_button(maximize, Event::ToggleMaximize),
         window_button(Glyph::Close, Event::CloseWindow),
     ]
-    .spacing(BAR_GAP)
+    .spacing(dim::bar_gap())
     .align_y(iced::Alignment::Center);
     let content = row![logo, tabs.width(Length::Fill), controls]
-        .spacing(BAR_GAP)
-        .padding(Padding { top: 0.0, right: PAD_RIGHT, bottom: 0.0, left: PAD_LEFT })
+        .spacing(dim::bar_gap())
+        .padding(Padding { top: 0.0, right: dim::bar_pad_right(), bottom: 0.0, left: dim::bar_pad_left() })
         .align_y(iced::Alignment::Center)
         .height(dim::header_height());
     let styled = container(content).width(Length::Fill).height(dim::header_height()).style(theme::container_style(theme::Surface::Window, 0.0));
@@ -572,16 +544,16 @@ fn resize_zones(size: Size) -> [(Direction, Rectangle, Interaction); 8] {
     let (w, h) = (size.width, size.height);
     let top = top_corner();
     let top_w = w - 2.0 * top;
-    let side_h = h - top - CORNER;
+    let side_h = h - top - dim::resize_corner();
     [
         (Direction::NorthWest, rect(0.0, 0.0, top, top), Interaction::ResizingDiagonallyDown),
         (Direction::NorthEast, rect(w - top, 0.0, top, top), Interaction::ResizingDiagonallyUp),
-        (Direction::SouthWest, rect(0.0, h - CORNER, CORNER, CORNER), Interaction::ResizingDiagonallyUp),
-        (Direction::SouthEast, rect(w - CORNER, h - CORNER, CORNER, CORNER), Interaction::ResizingDiagonallyDown),
-        (Direction::North, rect(top, 0.0, top_w, EDGE), Interaction::ResizingVertically),
-        (Direction::South, rect(CORNER, h - EDGE, w - 2.0 * CORNER, EDGE), Interaction::ResizingVertically),
-        (Direction::West, rect(0.0, top, EDGE, side_h), Interaction::ResizingHorizontally),
-        (Direction::East, rect(w - EDGE, top, EDGE, side_h), Interaction::ResizingHorizontally),
+        (Direction::SouthWest, rect(0.0, h - dim::resize_corner(), dim::resize_corner(), dim::resize_corner()), Interaction::ResizingDiagonallyUp),
+        (Direction::SouthEast, rect(w - dim::resize_corner(), h - dim::resize_corner(), dim::resize_corner(), dim::resize_corner()), Interaction::ResizingDiagonallyDown),
+        (Direction::North, rect(top, 0.0, top_w, dim::resize_edge()), Interaction::ResizingVertically),
+        (Direction::South, rect(dim::resize_corner(), h - dim::resize_edge(), w - 2.0 * dim::resize_corner(), dim::resize_edge()), Interaction::ResizingVertically),
+        (Direction::West, rect(0.0, top, dim::resize_edge(), side_h), Interaction::ResizingHorizontally),
+        (Direction::East, rect(w - dim::resize_edge(), top, dim::resize_edge(), side_h), Interaction::ResizingHorizontally),
     ]
 }
 
@@ -612,11 +584,9 @@ pub fn resize_edges(enabled: bool) -> Element<'static, Event> {
 mod tests {
     use super::*;
 
-    const TAB_SPACING: f32 = 4.0;
-
     #[test]
     fn tab_gap_matches_the_design() {
-        assert_eq!(dim::tab_gap(), TAB_SPACING);
+        assert_eq!(dim::tab_gap(), 4.0);
     }
 
     #[test]
@@ -736,28 +706,28 @@ mod tests {
         assert_eq!(at(798.0, 300.0), "Some(East)");
         // Inside the window and just past the zones: nothing.
         assert_eq!(at(400.0, 300.0), "None");
-        assert_eq!(at(400.0, EDGE + 1.0), "None");
-        assert_eq!(at(EDGE + 1.0, 300.0), "None");
-        assert_eq!(at(CORNER + 1.0, CORNER + 1.0), "None");
+        assert_eq!(at(400.0, dim::resize_edge() + 1.0), "None");
+        assert_eq!(at(dim::resize_edge() + 1.0, 300.0), "None");
+        assert_eq!(at(dim::resize_corner() + 1.0, dim::resize_corner() + 1.0), "None");
         assert_eq!(at(top + 1.0, top + 1.0), "None");
-        assert_eq!(at(799.0 - CORNER, 599.0 - CORNER), "None");
+        assert_eq!(at(799.0 - dim::resize_corner(), 599.0 - dim::resize_corner()), "None");
     }
 
     /// Bounds of the logo and all buttons in a bar of `width` with the wide
     /// broadcast button, as `view` lays them out (padding, gaps, centred).
     fn bar_controls(width: f32) -> Vec<Rectangle> {
         let centred = |x: f32, w: f32, h: f32| Rectangle { x, y: (dim::header_height() - h) / 2.0, width: w, height: h };
-        let mut controls = vec![centred(PAD_LEFT, dim::logo(), dim::logo())];
-        let mut right = width - PAD_RIGHT;
+        let mut controls = vec![centred(dim::bar_pad_left(), dim::logo(), dim::logo())];
+        let mut right = width - dim::bar_pad_right();
         for _ in 0..WINDOW_BUTTONS as usize {
             controls.push(centred(right - dim::window_button(), dim::window_button(), dim::window_button()));
-            right -= dim::window_button() + BAR_GAP;
+            right -= dim::window_button() + dim::bar_gap();
         }
-        right -= 1.0 + 2.0 * DIVIDER_MARGIN + BAR_GAP;
+        right -= dim::border_width() + 2.0 * dim::bar_divider_margin() + dim::bar_gap();
         for wide in [false, true, false] {
-            let w = if wide { BROADCAST_WIDE } else { dim::header_button() };
+            let w = if wide { dim::broadcast_wide() } else { dim::header_button() };
             controls.push(centred(right - w, w, dim::header_button()));
-            right -= w + BAR_GAP;
+            right -= w + dim::bar_gap();
         }
         controls
     }
@@ -783,10 +753,10 @@ mod tests {
     #[test]
     fn chrome_width_matches_the_bar_layout() {
         // Outer row: padding, logo, tab row, controls and the two gaps between them.
-        let outer = PAD_LEFT + PAD_RIGHT + dim::logo() + controls_width() + 2.0 * BAR_GAP;
+        let outer = dim::bar_pad_left() + dim::bar_pad_right() + dim::logo() + controls_width() + 2.0 * dim::bar_gap();
         assert_eq!(controls_width(), 3.0 * 34.0 + 13.0 + 3.0 * 26.0 + 6.0 * 6.0);
         // Tab row `[strip, +, filler]`: the inset, the "+" button and two gaps.
-        let tab_row = TABS_INSET + dim::new_tab_button() + 2.0 * TAB_SPACING;
+        let tab_row = dim::tabs_inset() + dim::new_tab_button() + 2.0 * dim::tab_gap();
         assert_eq!(chrome_width(), outer + tab_row + broadcast_extra());
         // The strip leaves room for the broadcast button in its wide form.
         assert!(bar_controls(1000.0).iter().all(|c| c.x >= 0.0));
@@ -795,26 +765,26 @@ mod tests {
         assert!(layout.content > layout.viewport);
         let wide_controls = controls_width() + broadcast_extra();
         // Everything in the row with the strip at full size and the wide broadcast button.
-        let total = PAD_LEFT
+        let total = dim::bar_pad_left()
             + dim::logo()
-            + BAR_GAP
-            + (TABS_INSET + layout.viewport + 2.0 * TAB_SPACING + dim::new_tab_button())
-            + BAR_GAP
+            + dim::bar_gap()
+            + (dim::tabs_inset() + layout.viewport + 2.0 * dim::tab_gap() + dim::new_tab_button())
+            + dim::bar_gap()
             + wide_controls
-            + PAD_RIGHT;
+            + dim::bar_pad_right();
         assert!((total - width).abs() < 0.01, "total {total} vs window {width}");
     }
 
     #[test]
     fn header_fits_the_smallest_window() {
         // Logo, "+", all controls with the wide broadcast button and room for one tab.
-        let needed = chrome_width() + TAB_MIN_WIDTH;
+        let needed = chrome_width() + dim::tab_min_width();
         assert!(needed <= 640.0, "{needed}");
     }
 
     #[test]
     fn broadcast_label_fits_the_wide_button() {
-        let room = BROADCAST_WIDE - 2.0 * BROADCAST_PADDING - BROADCAST_ICON - dim::space_m();
+        let room = dim::broadcast_wide() - 2.0 * dim::broadcast_padding() - dim::broadcast_icon() - dim::space_m();
         for label in ["Broadcast · 3 of 4", "Broadcast · 12 von 12"] {
             assert!(text_width(label, 13.0) * 1.05 <= room, "{label} needs {} of {room}", text_width(label, 13.0));
         }
@@ -825,7 +795,7 @@ mod tests {
         assert_eq!(dim::header_height(), 48.0);
         assert_eq!(dim::tab_height(), 32.0);
         // Tabs and header buttons fit into the bar with room for the active tab's shadow.
-        assert!(dim::tab_height() + 2.0 * STRIP_MARGIN <= dim::header_height());
+        assert!(dim::tab_height() + 2.0 * dim::strip_margin() <= dim::header_height());
         assert!(dim::header_button() <= dim::header_height());
     }
 
@@ -842,7 +812,7 @@ mod tests {
     #[test]
     fn few_tabs_fit_without_scrolling() {
         let layout = strip_layout(1400.0, 3);
-        assert_eq!(layout.tab_width, TAB_MAX_WIDTH);
+        assert_eq!(layout.tab_width, dim::tab_max_width());
         assert_eq!(layout.viewport, layout.content);
         assert_eq!(layout.clamp(500.0), 0.0);
     }
@@ -850,7 +820,7 @@ mod tests {
     #[test]
     fn many_tabs_keep_their_minimum_width_and_scroll() {
         let layout = strip_layout(1000.0, 20);
-        assert_eq!(layout.tab_width, TAB_MIN_WIDTH);
+        assert_eq!(layout.tab_width, dim::tab_min_width());
         assert!(layout.content > layout.viewport);
         assert!(layout.viewport <= 1000.0 - chrome_width() + 0.01);
         let max = layout.content - layout.viewport;
@@ -861,7 +831,7 @@ mod tests {
     #[test]
     fn active_tab_is_scrolled_into_view() {
         let layout = strip_layout(1000.0, 20);
-        let step = layout.tab_width + TAB_SPACING;
+        let step = layout.tab_width + dim::tab_gap();
         // Already visible: no change.
         assert_eq!(layout.ensure_visible(0.0, 0), 0.0);
         // Beyond the right edge: its right edge lines up with the viewport's.
@@ -874,6 +844,34 @@ mod tests {
         assert_eq!(layout.ensure_visible(0.0, 19), layout.content - layout.viewport);
         // A stale offset beyond the end is repaired.
         assert_eq!(layout.ensure_visible(1.0e6, 19), layout.content - layout.viewport);
+    }
+
+    #[test]
+    fn header_geometry_follows_the_interface_scale() {
+        let base_chrome = chrome_width();
+        let base_edge = dim::resize_edge();
+        for percent in [70, 100, 120, 150, 200] {
+            dim::with_ui_scale(percent, || {
+                let factor = percent as f32 / 100.0;
+                // The chrome is the sum of scaled parts, so it stays within rounding (half a pixel each) of the proportional value.
+                assert!((chrome_width() - base_chrome * factor).abs() <= 12.0, "{percent}: {}", chrome_width());
+                // The header still fits the smallest window at that scale, with at least one tab.
+                assert!(chrome_width() + dim::tab_min_width() <= dim::scaled(640.0), "{percent}");
+                // The tab strip keeps its limits in step with the scale.
+                let layout = strip_layout(dim::scaled(1400.0), 3);
+                assert_eq!(layout.tab_width, dim::tab_max_width());
+                assert_eq!(strip_layout(dim::scaled(1000.0), 20).tab_width, dim::tab_min_width());
+                // Grab zones scale and stay disjoint.
+                assert!(dim::resize_edge() >= (base_edge * factor).floor());
+                let zones = resize_zones(Size::new(dim::scaled(800.0), dim::scaled(600.0)));
+                for (i, (_, a, _)) in zones.iter().enumerate() {
+                    for (_, b, _) in &zones[i + 1..] {
+                        assert!(a.intersection(b).is_none(), "{percent}: {a:?} overlaps {b:?}");
+                    }
+                }
+            });
+        }
+        assert_eq!(chrome_width(), base_chrome, "the scale is restored afterwards");
     }
 
     #[test]

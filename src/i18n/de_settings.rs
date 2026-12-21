@@ -35,6 +35,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Patina Light", "Patina Hell"),
     ("Follow system", "Wie System"),
     ("Font", "Schrift"),
+    ("Interface size", "Größe der Oberfläche"),
+    ("Scales bars, buttons and dialogs. The terminal text keeps its own size.", "Skaliert Leisten, Schaltflächen und Dialoge. Die Schrift im Terminal behält ihre eigene Größe."),
     ("Default (JetBrains Mono)", "Standard (JetBrains Mono)"),
     ("Font size", "Schriftgröße"),
     ("The same value as zoom (Ctrl+Plus / Ctrl+Minus).", "Derselbe Wert wie der Zoom (Strg+Plus / Strg+Minus)."),

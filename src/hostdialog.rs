@@ -26,8 +26,12 @@ pub const MAX_INVALID_SHOWN: usize = 6;
 /// Longest invalid entry shown, in characters.
 const MAX_TOKEN_CHARS: usize = 24;
 /// Height of the dialog and the room kept at the window edges (design pixels).
-const PANEL_HEIGHT: f32 = 640.0;
-const MARGIN: f32 = 24.0;
+fn panel_height() -> f32 {
+    dim::scaled(640.0)
+}
+fn margin() -> f32 {
+    dim::scaled(24.0)
+}
 /// Recognised hosts listed in the preview; the rest is summed up.
 const MAX_PREVIEW_HOSTS: usize = 200;
 
@@ -244,8 +248,8 @@ impl State {
     /// The modal dialog over the whole window.
     pub fn view(&self, anim: f32) -> Element<'_, Msg> {
         responsive(move |window| {
-            let width = dim::host_list_width().min((window.width - 2.0 * MARGIN).max(0.0));
-            let height = PANEL_HEIGHT.min((window.height - 2.0 * MARGIN).max(0.0));
+            let width = dim::host_list_width().min((window.width - 2.0 * margin()).max(0.0));
+            let height = panel_height().min((window.height - 2.0 * margin()).max(0.0));
             let card = overlay::card(self.panel(), CardKind::Dialog, anim).width(Length::Fixed(width)).height(Length::Fixed(height));
             // A click beside the card does not cancel, so a pasted list is not lost by accident.
             overlay::modal(card, Place::Center, None, anim)
@@ -255,11 +259,11 @@ impl State {
 
     /// Title, the two columns (pasted list; what was recognised and the fields) and the footer.
     fn panel(&self) -> Element<'_, Msg> {
-        let columns = row![self.list_column(), self.recognised_column()].spacing(18).height(Length::Fill);
+        let columns = row![self.list_column(), self.recognised_column()].spacing(dim::scaled(18.0)).height(Length::Fill);
         column![
             self.header(),
             overlay::divider(),
-            container(columns).padding([18.0, 22.0]).height(Length::Fill),
+            container(columns).padding([dim::scaled(18.0), dim::scaled(22.0)]).height(Length::Fill),
             overlay::divider(),
             self.footer(),
         ]
@@ -269,7 +273,7 @@ impl State {
     fn header(&self) -> Element<'_, Msg> {
         let t = theme::tokens();
         let heading = column![
-            overlay::title_sized(tr("Open hosts"), 17.0),
+            overlay::title_sized(tr("Open hosts"), dim::scaled(17.0)),
             overlay::hint(tr("Paste or type host names: one per line or separated by spaces, tabs, commas or semicolons. user@host keeps its own user.")),
         ]
         .spacing(dim::space_xxs())
@@ -280,7 +284,7 @@ impl State {
             .height(Length::Fixed(dim::scaled(30.0)))
             .on_press(Msg::Cancel)
             .style(theme::button_style(ButtonKind::Secondary));
-        container(row![heading, close].spacing(dim::space_l()).align_y(iced::Alignment::Center)).padding([18.0, 22.0]).into()
+        container(row![heading, close].spacing(dim::space_l()).align_y(iced::Alignment::Center)).padding([dim::scaled(18.0), dim::scaled(22.0)]).into()
     }
 
     /// Left: the editor with the pasted text.
@@ -292,8 +296,8 @@ impl State {
             .height(Length::Fill)
             .size(dim::font_small())
             .font(fonts::TERMINAL_FONT)
-            .padding(12)
-            .style(overlay::editor_style(10.0))
+            .padding(dim::space_l())
+            .style(overlay::editor_style(dim::scaled(10.0)))
             // Ctrl+Enter and Escape are the dialog's (handled by the app), not the editor's.
             .key_binding(|press| {
                 if is_open_chord(&press.key, press.modifiers) || matches!(press.key, Key::Named(Named::Escape)) {
@@ -337,7 +341,7 @@ impl State {
         if let Some(invalid) = form.invalid_text() {
             lines.push(overlay::hint_colored(invalid, t.live_text));
         }
-        let preview = overlay::inset(scrollable(column(lines).spacing(dim::space_s()).width(Length::Fill)).width(Length::Fill).height(Length::Fill))
+        let preview = overlay::inset(scrollable(column(lines).spacing(dim::space_s()).width(Length::Fill)).direction(theme::scroll_vertical()).width(Length::Fill).height(Length::Fill))
             .padding([dim::space_m(), dim::space_l()])
             .width(Length::Fill)
             .height(Length::Fill);
@@ -346,7 +350,7 @@ impl State {
             .on_input(Msg::User)
             .on_submit(Msg::Open)
             .size(dim::font_ui())
-            .padding([10.0, 10.0])
+            .padding(dim::scaled(10.0))
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
         // The name only applies with "Save as host list": inert (greyed) without it.
@@ -354,10 +358,10 @@ impl State {
             .on_input_maybe(form.save.then_some(Msg::Name))
             .on_submit(Msg::Open)
             .size(dim::font_ui())
-            .padding([10.0, 10.0])
+            .padding(dim::scaled(10.0))
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
-        let fields = row![overlay::labeled(tr("User"), user), overlay::labeled(tr("List name"), name)].spacing(10);
+        let fields = row![overlay::labeled(tr("User"), user), overlay::labeled(tr("List name"), name)].spacing(dim::scaled(10.0));
 
         let mut notes: Vec<Element<'_, Msg>> =
             vec![overlay::hint(tr("Overrides the user of every host. Empty: user@host or the ssh default."))];
@@ -399,7 +403,7 @@ impl State {
         .spacing(dim::space_xl())
         .align_y(iced::Alignment::Center);
         container(line)
-            .padding([14.0, 22.0])
+            .padding([dim::scaled(14.0), dim::scaled(22.0)])
             .width(Length::Fill)
             .style(overlay::footer_style(CardKind::Dialog.radius()))
             .into()

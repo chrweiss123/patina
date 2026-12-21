@@ -514,7 +514,7 @@ pub fn bar(state: &SearchState, anim: f32) -> Element<'_, SearchMsg> {
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center),
     )
-    .padding([0.0, 10.0])
+    .padding([0.0, dim::scaled(10.0)])
     .width(Length::Fill)
     .height(Length::Fixed(dim::scaled(34.0)))
     .align_y(iced::alignment::Vertical::Center)
@@ -523,7 +523,7 @@ pub fn bar(state: &SearchState, anim: f32) -> Element<'_, SearchMsg> {
         .padding([0.0, dim::space_m()])
         .height(Length::Fixed(dim::scaled(30.0)))
         .on_press(SearchMsg::ToggleCase)
-        .style(theme::button_style_with_radius(if state.case_sensitive { ButtonKind::Soft } else { ButtonKind::Ghost }, 7.0));
+        .style(theme::button_style_with_radius(if state.case_sensitive { ButtonKind::Soft } else { ButtonKind::Ghost }, dim::scaled(7.0)));
     let content = row![
         field,
         case,

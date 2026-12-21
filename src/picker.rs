@@ -29,7 +29,9 @@ use crate::i18n::{fill, tr};
 /// Most rows shown at once (the best matches); keeps typing fast with many hosts.
 pub const MAX_ROWS: usize = 200;
 /// Pitch of the rows in the list: the row (40) and the gap below it (2).
-pub const ROW_HEIGHT: f32 = 42.0;
+pub fn row_height() -> f32 {
+    dim::list_row_height() + row_gap()
+}
 /// Rows moved by PageUp / PageDown.
 const PAGE_ROWS: isize = 10;
 /// Two clicks on the same row within this time open it.
@@ -39,11 +41,18 @@ pub const SOURCE_TYPED: &str = "typed";
 
 /// Height of the panel (the list scrolls), its distance from the top edge and the
 /// room kept at the other window edges (design pixels).
-const PANEL_HEIGHT: f32 = 480.0;
+fn panel_height() -> f32 {
+    dim::scaled(480.0)
+}
+/// Distance of the panel from the top edge in design pixels (scaled by the modal layer).
 const PANEL_TOP: f32 = 104.0;
-const PANEL_MARGIN: f32 = 24.0;
+fn panel_margin() -> f32 {
+    dim::scaled(24.0)
+}
 /// Gap below each row (part of the row pitch).
-const ROW_GAP: f32 = 2.0;
+fn row_gap() -> f32 {
+    dim::scaled(2.0)
+}
 
 /// Messages of the picker's widgets.
 #[derive(Clone, Debug)]
@@ -156,7 +165,7 @@ impl Picker {
             highlight: 0,
             selected: Vec::new(),
             last_click: None,
-            viewport: (0.0, 10.0 * ROW_HEIGHT),
+            viewport: (0.0, 10.0 * row_height()),
         };
         picker.refilter();
         picker
@@ -302,11 +311,11 @@ impl Picker {
     /// The scroll offset that brings the highlighted row into view, if it is not.
     pub fn scroll_target(&self) -> Option<f32> {
         let (offset, height) = self.viewport;
-        let top = self.highlight as f32 * ROW_HEIGHT;
+        let top = self.highlight as f32 * row_height();
         if top < offset {
             Some(top)
-        } else if top + ROW_HEIGHT > offset + height {
-            Some((top + ROW_HEIGHT - height).max(0.0))
+        } else if top + row_height() > offset + height {
+            Some((top + row_height() - height).max(0.0))
         } else {
             None
         }
@@ -392,8 +401,8 @@ pub fn connection_to_record(last: &mut Option<Seen>, current: Option<Seen>) -> O
 fn panel_size(window: Size) -> Size {
     let top = dim::scaled(PANEL_TOP);
     Size::new(
-        dim::picker_width().min((window.width - 2.0 * PANEL_MARGIN).max(0.0)),
-        PANEL_HEIGHT.min((window.height - top - PANEL_MARGIN).max(0.0)),
+        dim::picker_width().min((window.width - 2.0 * panel_margin()).max(0.0)),
+        panel_height().min((window.height - top - panel_margin()).max(0.0)),
     )
 }
 
@@ -482,11 +491,11 @@ impl Picker {
         let row = button(container(line).center_y(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fixed(dim::list_row_height()))
-            .padding([0.0, 10.0])
+            .padding([0.0, dim::scaled(10.0)])
             .on_press(Msg::Click(index))
             .style(overlay::row_style(highlighted, dim::radius_button_large()));
-        // The pitch of the rows (`ROW_HEIGHT`) includes the gap below each.
-        container(row).padding(Padding { bottom: ROW_GAP, ..Padding::ZERO }).into()
+        // The pitch of the rows (`row_height()`) includes the gap below each.
+        container(row).padding(Padding { bottom: row_gap(), ..Padding::ZERO }).into()
     }
 
     /// The search field with its magnifier, and the user field.
@@ -508,7 +517,7 @@ impl Picker {
             .width(Length::Fill)
             .style(overlay::bare_input_style);
         let user = container(user)
-            .padding([0.0, dim::space_l() - 2.0])
+            .padding([0.0, dim::scaled(10.0)])
             .width(Length::Fixed(dim::scaled(170.0)))
             .height(Length::Fixed(dim::scaled(30.0)))
             .align_y(iced::alignment::Vertical::Center)
@@ -516,7 +525,7 @@ impl Picker {
         let line = row![icons::icon(Glyph::Search, t.verdigris_text, dim::scaled(18.0)), search, user]
             .spacing(dim::space_l())
             .align_y(iced::Alignment::Center);
-        container(line).padding([14.0, dim::space_xl()]).width(Length::Fill).into()
+        container(line).padding([dim::scaled(14.0), dim::space_xl()]).width(Length::Fill).into()
     }
 
     fn panel(&self, size: Size, anim: f32) -> Element<'_, Msg> {
@@ -542,6 +551,7 @@ impl Picker {
         } else {
             let rows = column(self.rows().iter().enumerate().map(|(index, host)| self.row_view(index, host)));
             scrollable(container(rows).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
+                .direction(theme::scroll_vertical())
                 .id(self.list_id.clone())
                 .on_scroll(|viewport| Msg::Scrolled { offset: viewport.absolute_offset().y, height: viewport.bounds().height })
                 .height(Length::Fill)
@@ -554,7 +564,7 @@ impl Picker {
             overlay::key_hint("Tab", tr("select")),
             overlay::key_hint("Enter", tr("connect")),
         ]
-        .spacing(dim::space_xl() - 2.0);
+        .spacing(dim::scaled(14.0));
         let count: Element<'_, Msg> = if self.selected().is_empty() {
             iced::widget::Space::new().into()
         } else {
@@ -574,7 +584,7 @@ impl Picker {
         .spacing(dim::space_l())
         .align_y(iced::Alignment::Center);
         let footer = container(footer)
-            .padding([10.0, dim::space_xl()])
+            .padding([dim::scaled(10.0), dim::space_xl()])
             .width(Length::Fill)
             .style(overlay::footer_style(CardKind::Panel.radius()));
         content = content.push(overlay::divider()).push(footer);
@@ -821,19 +831,19 @@ mod tests {
 
     #[test]
     fn row_pitch_includes_the_gap() {
-        assert_eq!(dim::list_row_height() + ROW_GAP, ROW_HEIGHT);
+        assert_eq!(dim::list_row_height() + row_gap(), row_height());
     }
 
     #[test]
     fn scrolling_keeps_the_highlight_visible() {
         let many: Vec<Host> = (0..50).map(|i| host(&format!("h{i}"), None, SourceId::History)).collect();
         let mut picker = loaded_picker(many);
-        picker.scrolled(0.0, 5.0 * ROW_HEIGHT);
+        picker.scrolled(0.0, 5.0 * row_height());
         assert_eq!(picker.scroll_target(), None);
         picker.move_highlight(5);
-        assert_eq!(picker.scroll_target(), Some(ROW_HEIGHT));
-        picker.scrolled(10.0 * ROW_HEIGHT, 5.0 * ROW_HEIGHT);
-        assert_eq!(picker.scroll_target(), Some(5.0 * ROW_HEIGHT));
+        assert_eq!(picker.scroll_target(), Some(row_height()));
+        picker.scrolled(10.0 * row_height(), 5.0 * row_height());
+        assert_eq!(picker.scroll_target(), Some(5.0 * row_height()));
     }
 
     fn argv(line: &str) -> Vec<String> {

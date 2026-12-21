@@ -37,7 +37,7 @@ pub(crate) fn setting<'a>(label: String, hint: Option<String>, control: Element<
     row![container(texts).width(Length::Fill), control]
         .spacing(dim::space_xl())
         .align_y(Alignment::Center)
-        .padding([10.0, 0.0])
+        .padding([dim::scaled(10.0), 0.0])
         .into()
 }
 
@@ -84,13 +84,13 @@ pub(crate) fn segmented<'a, T: Copy + PartialEq + 'a>(
     let buttons = options.into_iter().zip(states).map(|((value, label), is_selected)| {
         let font = if is_selected { fonts::UI_MEDIUM } else { fonts::UI_FONT };
         button(text(label).size(dim::font_ui()).font(font))
-            .padding([5.0, dim::space_l()])
+            .padding([dim::scaled(5.0), dim::space_l()])
             .on_press(Message::Set(change(value)))
             .style(move |_, status| segment_style(is_selected, status))
             .into()
     });
     container(row(buttons).spacing(dim::space_xxs()))
-        .padding(3.0)
+        .padding(dim::scaled(3.0))
         .style(|_| {
             let t = theme::tokens();
             container::Style {
@@ -129,7 +129,7 @@ pub(crate) fn step_targets(value: f32, step: f32, min: f32, max: f32) -> (Option
 }
 
 fn step_button<'a>(label: &'static str, message: Option<Message>) -> Element<'a, Message> {
-    button(container(text(label).size(16.0)).center(Length::Fill))
+    button(container(text(label).size(dim::scaled(16.0))).center(Length::Fill))
         .width(Length::Fixed(dim::scaled(40.0)))
         .height(Length::Fixed(dim::field_height() - 2.0 * dim::border_width()))
         .padding(0)
@@ -200,7 +200,7 @@ pub(crate) fn field<'a>(placeholder: &str, value: &str, on_input: impl Fn(String
     text_input(placeholder, value)
         .on_input(on_input)
         .size(dim::font_ui())
-        .padding([10.0, dim::space_l()])
+        .padding([dim::scaled(10.0), dim::space_l()])
         .width(width)
         .style(overlay::input_style(dim::radius_button_large()))
         .into()
@@ -369,7 +369,7 @@ fn mock_terminal<'a>(colors: PreviewColors) -> Element<'a, Message> {
     ]
     .spacing(dim::space_xxs());
     container(lines)
-        .padding(10.0)
+        .padding(dim::scaled(10.0))
         .width(Length::Fill)
         .height(Length::Fixed(dim::scaled(PREVIEW_HEIGHT)))
         .style(move |_| container::Style {
@@ -418,7 +418,7 @@ fn scheme_card<'a>(setting: SchemeSetting, label: &'static str, selected: bool) 
     }
     button(column![preview, container(name).padding([dim::space_m(), dim::space_xxs()])].spacing(0))
         .width(Length::Fill)
-        .padding(10.0)
+        .padding(dim::scaled(10.0))
         .on_press(Message::Set(Change::Scheme(setting)))
         .style(move |_, status| {
             let t = theme::tokens();
@@ -432,7 +432,7 @@ fn scheme_card<'a>(setting: SchemeSetting, label: &'static str, selected: bool) 
                 text_color: t.text,
                 border: Border {
                     color: if selected { t.verdigris } else if hovered { t.line_strong } else { t.line },
-                    width: if selected { 2.0 } else { dim::border_width() },
+                    width: if selected { dim::scaled_hairline(2.0) } else { dim::border_width() },
                     radius: dim::radius_card().into(),
                 },
                 ..button::Style::default()
@@ -458,7 +458,7 @@ pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [Stri
     .width(Length::Fill)
     .text_size(dim::font_ui())
     .font(crate::fonts::TERMINAL_FONT)
-    .padding([10.0, dim::space_l()])
+    .padding([dim::scaled(10.0), dim::space_l()])
     .style(pick_style)
     .menu_style(pick_menu_style);
 
@@ -484,7 +484,29 @@ pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [Stri
     page(vec![
         column![overlay::section_label(tr("Color scheme")), cards].spacing(dim::space_m()).into(),
         column![overlay::section_label(tr("Font")), column(font_rows).spacing(dim::space_s())].spacing(dim::space_m()).into(),
+        column![
+            overlay::section_label(tr("Interface size")),
+            row![ui_scale_stepper(settings.appearance.ui_scale)].align_y(Alignment::Center),
+            overlay::hint(tr("Scales bars, buttons and dialogs. The terminal text keeps its own size.")),
+        ]
+        .spacing(dim::space_s())
+        .into(),
     ])
+}
+
+/// The "−  100 %  +" control of the interface size (steps of `UI_SCALE_STEP`).
+fn ui_scale_stepper<'a>(percent: u32) -> Element<'a, Message> {
+    let (down, up) = step_targets(percent as f32, dim::UI_SCALE_STEP as f32, dim::UI_SCALE_MIN as f32, dim::UI_SCALE_MAX as f32);
+    let value = container(text(percent.to_string()).size(dim::font_ui()).color(theme::tokens().text))
+        .width(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)))
+        .align_x(iced::alignment::Horizontal::Center);
+    stepper(
+        value.into(),
+        Some("%"),
+        down.map(|value| Message::Set(Change::UiScale(value as u32))),
+        up.map(|value| Message::Set(Change::UiScale(value as u32))),
+        false,
+    )
 }
 
 fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {

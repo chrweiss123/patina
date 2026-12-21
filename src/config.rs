@@ -27,6 +27,8 @@ use iced::futures::channel::mpsc;
 use iced::futures::Stream;
 use iced::Subscription;
 
+use crate::theme::dim::{UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN};
+
 use crate::i18n::{fill, tr};
 
 /// Schema version written to and expected in the file.
@@ -82,6 +84,9 @@ pub struct Appearance {
     pub font_family: Option<String>,
     /// Also the zoom level; clamped to `MIN_FONT_SIZE..=MAX_FONT_SIZE`.
     pub font_size: f32,
+    /// Size of the interface (bars, buttons, dialogs) in percent; the terminal text
+    /// has its own size. Clamped to `UI_SCALE_MIN..=UI_SCALE_MAX`.
+    pub ui_scale: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,7 +173,7 @@ impl Default for General {
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { scheme: SchemeSetting::PatinaDark, font_family: None, font_size: DEFAULT_FONT_SIZE }
+        Self { scheme: SchemeSetting::PatinaDark, font_family: None, font_size: DEFAULT_FONT_SIZE, ui_scale: UI_SCALE_DEFAULT }
     }
 }
 
@@ -250,6 +255,7 @@ impl Settings {
     /// Brings numeric values into their valid range (for values that come from the UI).
     pub fn clamped(mut self) -> Self {
         self.appearance.font_size = clamp_font_size(self.appearance.font_size);
+        self.appearance.ui_scale = crate::theme::dim::clamp_ui_scale(self.appearance.ui_scale);
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES);
         self.hosts.per_tab = self.hosts.per_tab.clamp(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB);
         self.broadcast.confirm_commands.truncate(MAX_CONFIRM_COMMANDS);
@@ -751,6 +757,22 @@ impl Reader<'_> {
                 };
                 true
             }
+            ("appearance", "ui_scale") => {
+                self.out.appearance.ui_scale = match value {
+                    Value::Int(percent) => {
+                        let clamped = percent.clamp(i64::from(UI_SCALE_MIN), i64::from(UI_SCALE_MAX));
+                        if clamped != percent {
+                            self.limited(&name, &clamped.to_string());
+                        }
+                        clamped as u32
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.appearance.ui_scale
+                    }
+                };
+                true
+            }
             ("terminal", "cursor_shape") => {
                 self.out.terminal.cursor_shape = self.choice(&name, &value, CursorShapeSetting::from_id, base.terminal.cursor_shape);
                 true
@@ -933,7 +955,8 @@ pub fn serialize(settings: &Settings) -> String {
     if let Some(family) = &settings.appearance.font_family {
         out.push_str(&format!("font_family = {}\n", quote(family)));
     }
-    out.push_str(&format!("font_size = {}\n\n", float(clamp_font_size(settings.appearance.font_size))));
+    out.push_str(&format!("font_size = {}\n", float(clamp_font_size(settings.appearance.font_size))));
+    out.push_str(&format!("ui_scale = {}\n\n", crate::theme::dim::clamp_ui_scale(settings.appearance.ui_scale)));
 
     out.push_str("[terminal]\n");
     out.push_str(&format!("cursor_shape = {}\n", quote(settings.terminal.cursor_shape.id())));
@@ -1244,6 +1267,7 @@ mod tests {
         settings.appearance.scheme = SchemeSetting::System;
         settings.appearance.font_family = Some("Fira \"Code\" \\ Mono".to_owned());
         settings.appearance.font_size = 12.5;
+        settings.appearance.ui_scale = 130;
         settings.terminal.cursor_shape = CursorShapeSetting::Underline;
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
@@ -1271,7 +1295,7 @@ mod tests {
     fn defaults_match_the_contract() {
         let settings = Settings::default();
         assert_eq!(settings.general, General { language: LanguageSetting::Auto, check_updates: true, restore_session: true, animations: true });
-        assert_eq!(settings.appearance, Appearance { scheme: SchemeSetting::PatinaDark, font_family: None, font_size: 14.0 });
+        assert_eq!(settings.appearance, Appearance { scheme: SchemeSetting::PatinaDark, font_family: None, font_size: 14.0, ui_scale: 100 });
         assert_eq!(settings.terminal.scrollback_lines, 10_000);
         assert_eq!(settings.terminal.cursor_shape, CursorShapeSetting::Block);
         assert!(!settings.terminal.cursor_blink && !settings.terminal.copy_on_select);
@@ -1524,6 +1548,26 @@ mod tests {
         assert!(report.notices.is_empty());
         // Huge float: parsed as infinity → invalid, not a limit.
         assert_eq!(parse("[appearance]\nfont_size = 1e999\n").settings.appearance.font_size, DEFAULT_FONT_SIZE);
+    }
+
+    #[test]
+    fn ui_scale_is_read_limited_and_written() {
+        assert_eq!(parse("").settings.appearance.ui_scale, 100);
+        let report = parse("[appearance]\nui_scale = 150\n");
+        assert_eq!(report.settings.appearance.ui_scale, 150);
+        assert!(report.notices.is_empty());
+        let report = parse("[appearance]\nui_scale = 500\n");
+        assert_eq!(report.settings.appearance.ui_scale, UI_SCALE_MAX);
+        assert_eq!(report.notices.len(), 1);
+        assert_eq!(parse("[appearance]\nui_scale = 10\n").settings.appearance.ui_scale, UI_SCALE_MIN);
+        let report = parse("[appearance]\nui_scale = \"big\"\n");
+        assert_eq!(report.settings.appearance.ui_scale, 100, "an invalid value gives the default");
+        assert_eq!(report.notices.len(), 1);
+        assert_eq!(parse("[appearance]\nui_scale = 1.5\n").settings.appearance.ui_scale, 100);
+        assert!(serialize(&Settings::default()).contains("ui_scale = 100\n"));
+        let mut settings = Settings::default();
+        settings.appearance.ui_scale = 9999;
+        assert_eq!(settings.clamped().appearance.ui_scale, UI_SCALE_MAX);
     }
 
     #[test]

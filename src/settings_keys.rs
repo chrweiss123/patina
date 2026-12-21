@@ -112,7 +112,7 @@ pub fn key_parts(label: &str) -> Vec<&str> {
 /// One key cap: a small rounded plate with the key name.
 fn key_cap<'a>(label: &str, modified: bool) -> Element<'a, Msg> {
     container(text(label.to_owned()).size(dim::font_small()).font(fonts::UI_MEDIUM))
-        .padding([2.0, 7.0])
+        .padding([dim::scaled(2.0), dim::scaled(7.0)])
         .style(move |_| {
             let t = theme::tokens();
             container::Style {
@@ -138,6 +138,7 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
     let reset_all = overlay::compact_action(tr("Reset all shortcuts"), ButtonKind::Secondary, any_override.then_some(Msg::ResetAll));
     column![
         scrollable(container(list).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
+            .direction(theme::scroll_vertical())
             .height(Length::Fill)
             .style(theme::scrollbar_style),
         row![space::horizontal(), reset_all],

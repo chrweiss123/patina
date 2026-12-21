@@ -801,7 +801,7 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32) -> Element<'_, Msg> {
     let header = row![overlay::icon_tile(Glyph::Warning, PillKind::Live), text(question(pending)).size(theme::dim::font_heading()).font(crate::fonts::UI_SEMIBOLD).width(Length::Fill)]
         .spacing(theme::dim::space_l())
         .align_y(iced::Alignment::Center);
-    let mut content = column![header].spacing(theme::dim::space_l() + 2.0);
+    let mut content = column![header].spacing(theme::dim::scaled(14.0));
     if let Some(note) = paste_note(pending) {
         content = content.push(text(note).size(theme::dim::font_ui()).color(t.text_secondary));
     }
@@ -810,7 +810,7 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32) -> Element<'_, Msg> {
             .into_iter()
             .map(|host| text(host).size(theme::dim::font_small()).font(crate::fonts::TERMINAL_FONT).color(t.text_icon).into()),
     )
-    .spacing(theme::dim::space_xxs() + 1.0);
+    .spacing(theme::dim::scaled(3.0));
     content = content.push(overlay::inset(hosts).padding([theme::dim::space_m(), theme::dim::space_l()]).width(Length::Fill));
     let rule = fill(tr("Matches the rule “{rule}”."), &[("rule", &shown_command(&pending.warning.rule))]);
     content = content.push(overlay::hint(rule));
@@ -825,7 +825,7 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32) -> Element<'_, Msg> {
         overlay::action(tr(run), ButtonKind::Danger, Some(Msg::Run)),
     ]
     .spacing(theme::dim::space_m());
-    let card = overlay::card(content.push(buttons), CardKind::Panel, anim).padding(22).width(Length::Fixed(theme::dim::confirm_width()));
+    let card = overlay::card(content.push(buttons), CardKind::Panel, anim).padding(theme::dim::scaled(22.0)).width(Length::Fixed(theme::dim::confirm_width()));
     overlay::modal(card, Place::Center, Some(Msg::Cancel), anim)
 }
 

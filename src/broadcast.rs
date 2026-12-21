@@ -154,10 +154,10 @@ pub fn input_bar(line: &InputLine, panes: usize) -> Element<'_, Msg> {
         text(fill(tr("to {panes} panes"), &[("panes", &count)])).size(theme::dim::font_small()).color(t.text_tertiary),
         overlay::action(tr("Send"), ButtonKind::Copper, Some(Msg::Submit)),
     ]
-    .spacing(10)
+    .spacing(theme::dim::scaled(10.0))
     .align_y(iced::Alignment::Center);
     container(content)
-        .padding(Padding { top: 0.0, right: theme::dim::space_m(), bottom: 0.0, left: 14.0 })
+        .padding(Padding { top: 0.0, right: theme::dim::space_m(), bottom: 0.0, left: theme::dim::scaled(14.0) })
         .width(Length::Fill)
         .height(Length::Fixed(theme::dim::scaled(48.0)))
         .align_y(iced::alignment::Vertical::Center)
@@ -180,7 +180,7 @@ pub fn confirm_dialog(pending: &PendingPaste, anim: f32) -> Element<'_, Msg> {
     ]
     .spacing(theme::dim::space_m());
     let card = overlay::card(column![header, buttons].spacing(theme::dim::space_xxl()), CardKind::Panel, anim)
-        .padding(22)
+        .padding(theme::dim::scaled(22.0))
         .width(Length::Fixed(theme::dim::confirm_width()));
     // A click beside the card cancels.
     overlay::modal(card, Place::Center, Some(Msg::CancelPaste), anim)

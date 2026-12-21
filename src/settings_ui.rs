@@ -91,6 +91,8 @@ pub enum Change {
     Scheme(SchemeSetting),
     FontFamily(Option<String>),
     FontSize(f32),
+    /// Interface size in percent.
+    UiScale(u32),
     CursorShape(CursorShapeSetting),
     CursorBlink(bool),
     ScrollbackLines(u32),
@@ -121,6 +123,7 @@ impl Change {
             Change::Scheme(value) => settings.appearance.scheme = value,
             Change::FontFamily(value) => settings.appearance.font_family = value,
             Change::FontSize(value) => settings.appearance.font_size = value,
+            Change::UiScale(value) => settings.appearance.ui_scale = value,
             Change::CursorShape(value) => settings.terminal.cursor_shape = value,
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
@@ -290,18 +293,18 @@ impl State {
             button(container(content).center_y(Length::Fill))
                 .width(Length::Fill)
                 .height(Length::Fixed(dim::scaled(36.0)))
-                .padding([0.0, 10.0])
+                .padding([0.0, dim::scaled(10.0)])
                 .on_press(Message::Select(category))
                 .style(move |_theme, status| category_style(selected, status))
         });
         let radius = dim::radius_card_large() - dim::border_width();
         container(
             column![
-                container(overlay::title(tr("Settings"))).padding(iced::Padding { bottom: 14.0, left: 10.0, right: 10.0, top: 0.0 }),
+                container(overlay::title(tr("Settings"))).padding(iced::Padding { bottom: dim::scaled(14.0), left: dim::scaled(10.0), right: dim::scaled(10.0), top: 0.0 }),
                 column(items.into_iter().map(Element::from)).spacing(dim::space_xxs()),
             ],
         )
-        .padding([18.0, 10.0])
+        .padding([dim::scaled(18.0), dim::scaled(10.0)])
         .width(Length::Fixed(dim::settings_sidebar_width()))
         .height(Length::Fill)
         .style(move |_| container::Style {
@@ -336,6 +339,7 @@ impl State {
             page
         } else {
             scrollable(container(page).padding(iced::Padding { right: dim::space_l(), ..iced::Padding::ZERO }).width(Length::Fill))
+                .direction(theme::scroll_vertical())
                 .height(Length::Fill)
                 .style(theme::scrollbar_style)
                 .into()
@@ -346,7 +350,7 @@ impl State {
         ));
         let content = column![title, body, footer]
             .spacing(dim::space_xxl())
-            .padding([22.0, 28.0])
+            .padding([dim::scaled(22.0), dim::scaled(28.0)])
             .width(Length::Fill)
             .height(Length::Fill);
         overlay::card(row![self.sidebar(), content], CardKind::Dialog, anim)
@@ -361,8 +365,8 @@ impl State {
 pub fn panel_size(window: Size) -> Size {
     let preferred = preferred_size();
     Size::new(
-        preferred.width.min((window.width - 2.0 * PANEL_MARGIN).max(0.0)),
-        preferred.height.min((window.height - 2.0 * PANEL_MARGIN).max(0.0)),
+        preferred.width.min((window.width - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
+        preferred.height.min((window.height - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
     )
 }
 
@@ -432,6 +436,7 @@ mod tests {
                 Box::new(|s| s.appearance.font_family = Some("Hack".into())),
             ),
             (Change::FontSize(18.0), Box::new(|s| s.appearance.font_size = 18.0)),
+            (Change::UiScale(130), Box::new(|s| s.appearance.ui_scale = 130)),
             (Change::CursorShape(CursorShapeSetting::Beam), Box::new(|s| s.terminal.cursor_shape = CursorShapeSetting::Beam)),
             (Change::CursorBlink(true), Box::new(|s| s.terminal.cursor_blink = true)),
             (Change::ScrollbackLines(500), Box::new(|s| s.terminal.scrollback_lines = 500)),

@@ -113,7 +113,7 @@ pub fn modal<'a, M: Clone + 'a>(card: impl Into<Element<'a, M>>, place: Place, o
 /// The padding of the modal layer: the card's top offset plus the slide still to go.
 /// A centred card moves by half the top padding, so it gets twice the slide.
 pub fn layer_padding(place: Place, anim: f32) -> Padding {
-    let slide = dim::scaled(anim::slide_offset(anim));
+    let slide = anim::slide_offset(anim);
     match place {
         Place::Center => Padding { top: 2.0 * slide, ..Padding::ZERO },
         Place::Top(offset) => Padding { top: dim::scaled(offset) + slide, ..Padding::ZERO },
@@ -206,7 +206,7 @@ pub fn pill<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<
 /// A round status chip (12 px), e.g. "8 hosts", "1 invalid"; also the filter chips.
 pub fn chip<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<'a, M> {
     container(text(label).size(dim::font_small()).font(fonts::UI_MEDIUM))
-        .padding([dim::space_xs(), 10.0])
+        .padding([dim::space_xs(), dim::scaled(10.0)])
         .style(theme::pill_style(kind))
         .into()
 }
@@ -214,7 +214,7 @@ pub fn chip<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<
 /// A square-ish source tag at the end of a list row ("List", "History").
 pub fn tag<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<'a, M> {
     container(text(label).size(dim::font_caption()))
-        .padding([3.0, dim::space_m()])
+        .padding([dim::scaled(3.0), dim::space_m()])
         .style(theme::tag_style(kind))
         .into()
 }
@@ -230,7 +230,7 @@ pub fn icon_tile<'a, M: 'a>(glyph: Glyph, kind: PillKind) -> Element<'a, M> {
         .center_y(Length::Fixed(dim::scaled(size)))
         .style(move |_| container::Style {
             background: Some(Background::Color(background)),
-            border: Border { radius: 10.0.into(), ..Border::default() },
+            border: Border { radius: dim::scaled(10.0).into(), ..Border::default() },
             ..container::Style::default()
         })
         .into()
@@ -245,7 +245,7 @@ pub fn action<'a, M: Clone + 'a>(label: impl IntoFragment<'a>, kind: ButtonKind,
 
 /// A compact button (30 px high, radius 8) for bars and footers.
 pub fn compact_action<'a, M: Clone + 'a>(label: impl IntoFragment<'a>, kind: ButtonKind, on_press: Option<M>) -> Element<'a, M> {
-    sized_action(label, kind, on_press, 30.0, dim::radius_button(), dim::space_l())
+    sized_action(label, kind, on_press, dim::scaled(30.0), dim::radius_button(), dim::space_l())
 }
 
 fn sized_action<'a, M: Clone + 'a>(
@@ -273,7 +273,7 @@ pub fn icon_action<'a, M: Clone + 'a>(glyph: Glyph, color: Color, on_press: M) -
         .width(Length::Fixed(dim::scaled(size)))
         .height(Length::Fixed(dim::scaled(size)))
         .on_press(on_press)
-        .style(theme::button_style_with_radius(ButtonKind::Ghost, 7.0))
+        .style(theme::button_style_with_radius(ButtonKind::Ghost, dim::scaled(7.0)))
         .into()
 }
 
@@ -388,8 +388,8 @@ pub fn checkbox_mark<'a, M: 'a>(selected: bool) -> Element<'a, M> {
                 background: selected.then_some(Background::Color(t.verdigris)),
                 border: Border {
                     color: if selected { t.verdigris } else { t.text_weak },
-                    width: if selected { 0.0 } else { 1.5 },
-                    radius: 5.0.into(),
+                    width: if selected { 0.0 } else { dim::scaled_hairline(1.5) },
+                    radius: dim::scaled(5.0).into(),
                 },
                 ..container::Style::default()
             }
