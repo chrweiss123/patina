@@ -29,11 +29,6 @@ use crate::menu;
 use crate::search::{self, Highlight};
 use crate::session::Listener;
 
-/// Default font size in logical pixels.
-pub const DEFAULT_FONT_SIZE: f32 = 14.0;
-/// Font size limits when zooming.
-pub const MIN_FONT_SIZE: f32 = 8.0;
-pub const MAX_FONT_SIZE: f32 = 32.0;
 /// Line height as a multiple of the font size.
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
 /// Lines per mouse wheel notch.

@@ -133,9 +133,9 @@ pub fn publish_selection(text: String, copy_on_select: bool) -> Task<Message> {
 
 impl App {
     /// Makes the terminal-related settings take effect: font family, cursor shape,
-    /// scrollback and blinking. Called at startup and after every settings change.
-    pub(crate) fn apply_terminal_settings(&mut self, settings: &Settings) {
-        let options = term_options(settings);
+    /// scrollback and blinking. Part of `App::apply_settings`.
+    pub(crate) fn apply_terminal_settings(&mut self) {
+        let options = term_options(&self.settings);
         if options != self.fx.options {
             self.fx.options = options;
             for tab in &self.tabs {
@@ -146,9 +146,9 @@ impl App {
             }
         }
 
-        let requested = settings.appearance.font_family.clone();
+        let requested = self.settings.appearance.font_family.clone();
         if requested != self.fx.requested_family {
-            let size = settings.appearance.font_size;
+            let size = self.settings.appearance.font_size;
             if measure_family(requested.as_deref(), size).is_some() {
                 self.fx.family = requested.clone();
             } else {

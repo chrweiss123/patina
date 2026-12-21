@@ -25,7 +25,7 @@ pub type PaneId = u64;
 const MAX_TITLE_CHARS: usize = 128;
 
 /// Lines of scrollback unless the settings say otherwise.
-pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+pub const DEFAULT_SCROLLBACK_LINES: usize = crate::config::DEFAULT_SCROLLBACK_LINES as usize;
 
 /// The terminal options that can change while sessions are running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

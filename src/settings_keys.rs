@@ -124,7 +124,7 @@ fn with_alpha(color: Color, a: f32) -> Color {
 
 /// The page: a scrollable list of all actions and a "Reset all" button.
 pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
-    let rows = column(Keymap::all_actions().iter().map(|action| action_row(state, keymap, *action)))
+    let rows = column(Action::ALL.iter().map(|action| action_row(state, keymap, *action)))
         .spacing(2)
         .width(Length::Fill);
     let any_override = !keymap.overrides().is_empty();

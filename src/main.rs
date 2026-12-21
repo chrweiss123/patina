@@ -39,6 +39,7 @@ use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
 use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
 use colors::to_iced;
+use config::DEFAULT_FONT_SIZE;
 use i18n::tr;
 use keymap::{Action, Keymap};
 use session::{sanitize_title, GridSize, PaneId, Session};
@@ -46,7 +47,7 @@ use panename::{RenameMsg, RenameState};
 use search::{SearchMsg, SearchState};
 use titlebar::{Bar, TabId, TabLabel};
 use view::{
-    measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE,
+    measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent,
 };
 
 const APP_TITLE: &str = "Patina";
@@ -88,7 +89,6 @@ fn main() -> iced::Result {
         println!("patina {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    i18n::set_language(i18n::detect_system_language());
     // Do not pass the startup-notification token on to child processes.
     session::clear_startup_env();
     let mut app = iced::application(App::new, App::update, App::view);
@@ -360,8 +360,6 @@ impl App {
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
-        let applied = app.settings.clone();
-        app.apply_terminal_settings(&applied);
         let size = grid_size(INITIAL_SIZE, app.metrics);
         let snapshot = restore.then(|| app.state_file.as_deref().and_then(session_state::load)).flatten();
         if let Some(snapshot) = &snapshot {
@@ -399,7 +397,7 @@ impl App {
             let handles = session_state::leaf_handles(panes.layout());
             for (handle, name) in handles.iter().zip(names) {
                 if let Some(pane) = panes.get_mut(*handle) {
-                    set_pane_name(pane, name);
+                    pane.name = name;
                 }
             }
             // Leaf counts differ if shells failed to start; then the focus falls back to the first.
@@ -427,7 +425,7 @@ impl App {
                     let pane = tab.panes.get(handle);
                     PaneSnap {
                         cwd: pane.and_then(|p| p.session.working_directory()).and_then(|p| p.to_str().map(str::to_owned)),
-                        name: pane.and_then(pane_name),
+                        name: pane.and_then(|p| p.name.clone()),
                     }
                 });
                 let focus = session_state::leaf_handles(tab.panes.layout()).iter().position(|h| *h == tab.focus);
@@ -477,12 +475,6 @@ impl App {
 
     fn tab_mut(&mut self) -> &mut Tab {
         &mut self.tabs[self.active]
-    }
-
-    /// Pane in the visible tab.
-    #[allow(dead_code)] // Interface for functions that address a pane by ID
-    fn pane_handle(&self, id: PaneId) -> Option<pane_grid::Pane> {
-        self.tab().panes.iter().find(|(_, pane)| pane.id == id).map(|(handle, _)| *handle)
     }
 
     /// Tab index and pane in any tab (including hidden ones).
@@ -759,8 +751,6 @@ impl App {
                     self.settings = settings;
                     self.save_settings();
                     self.apply_settings();
-                    let applied = self.settings.clone();
-                    self.apply_terminal_settings(&applied);
                 }
                 return Task::none();
             }
@@ -1116,12 +1106,11 @@ impl App {
     /// Changes the window's font size and adapts all panes in all tabs to the new cell size.
     fn zoom(&mut self, step: Zoom) {
         let current = self.metrics.font_size;
-        let target = match step {
+        let target = config::clamp_font_size(match step {
             Zoom::In => current + 1.0,
             Zoom::Out => current - 1.0,
             Zoom::Reset => DEFAULT_FONT_SIZE,
-        }
-        .clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        });
         if target == current {
             return;
         }
@@ -1148,7 +1137,8 @@ impl App {
     }
 
     /// Makes the current settings take effect (language, font size, color scheme,
-    /// shortcuts); the rest is read where it is used. Update checking follows
+    /// shortcuts, terminal options). The single place for this: startup, the
+    /// settings dialog and config reloads all end up here. Update checking follows
     /// `settings.general.check_updates` in `subscription()`.
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
@@ -1174,6 +1164,7 @@ impl App {
             }
             self.applied_keys = Some(keys);
         }
+        self.apply_terminal_settings();
     }
 
     /// Writes the settings to disk; a failure becomes a notice.
@@ -1686,16 +1677,6 @@ impl App {
     }
 }
 
-/// The user-chosen name of a pane, as stored in the remembered session.
-fn pane_name(pane: &Pane) -> Option<String> {
-    pane.name.clone()
-}
-
-/// Sets the user-chosen name of a pane (used when restoring a session).
-fn set_pane_name(pane: &mut Pane, name: Option<String>) {
-    pane.name = name;
-}
-
 /// How often the remembered layout is compared with the live one.
 const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -1815,6 +1796,7 @@ mod tests {
     use iced::keyboard::Location;
 
     use super::*;
+    use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
 
     fn app() -> App {
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
@@ -2367,13 +2349,6 @@ mod tests {
     }
 
     #[test]
-    fn font_size_limits_match_the_config_limits() {
-        assert_eq!(config::DEFAULT_FONT_SIZE, DEFAULT_FONT_SIZE);
-        assert_eq!(config::MIN_FONT_SIZE, MIN_FONT_SIZE);
-        assert_eq!(config::MAX_FONT_SIZE, MAX_FONT_SIZE);
-    }
-
-    #[test]
     fn zoom_is_saved_and_used_at_the_next_start() {
         let dir = temp_dir("zoom");
         let mut app = app_with_config(&dir);
@@ -2652,10 +2627,16 @@ mod tests {
         assert!(app.notices.is_empty());
 
         // Edited from outside: applied at once.
-        std::fs::write(&path, "[appearance]\nfont_size = 22\n[general]\ncheck_updates = false\n").unwrap();
+        std::fs::write(
+            &path,
+            "[appearance]\nfont_size = 22\n[general]\ncheck_updates = false\n[terminal]\nscrollback_lines = 123\n",
+        )
+        .unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(app.metrics.font_size, 22.0);
         assert!(!app.settings.general.check_updates);
+        // Terminal options reach the running sessions too.
+        assert_eq!(app.fx.options.scrollback_lines, 123);
         assert!(app.notices.is_empty());
 
         // A typo keeps the running value and says so.

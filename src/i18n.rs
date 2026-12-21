@@ -43,14 +43,6 @@ pub fn set_language(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
 
-/// Applies the language setting: `None` = automatic (system language).
-/// This is the single seam between the settings and the translation layer.
-#[allow(dead_code)] // called by the settings once they exist
-pub fn apply_language(setting: Option<Lang>) {
-    set_language(setting.unwrap_or_else(detect_system_language));
-}
-
-#[allow(dead_code)] // used by the settings dialog
 pub fn language() -> Lang {
     if CURRENT.load(Ordering::Relaxed) == Lang::De as u8 { Lang::De } else { Lang::En }
 }
@@ -163,15 +155,6 @@ mod tests {
         assert_eq!(tr("No such text"), "No such text");
         set_language(Lang::En);
         assert_eq!(tr("Copy"), "Copy");
-    }
-
-    #[test]
-    fn apply_language_overrides_the_system_language() {
-        let _reset = ResetLanguage;
-        apply_language(Some(Lang::De));
-        assert_eq!(language(), Lang::De);
-        apply_language(Some(Lang::En));
-        assert_eq!(language(), Lang::En);
     }
 
     #[test]

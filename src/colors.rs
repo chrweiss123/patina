@@ -183,21 +183,18 @@ pub fn palette() -> &'static Palette {
 
 /// Resolves a configured scheme: `None` means "follow the system" and is
 /// detected anew on every call (nothing is cached).
-#[allow(dead_code)] // wired up by the settings/config work
 pub fn resolve_scheme(setting: Option<Scheme>) -> Scheme {
     setting.unwrap_or_else(detect_system_scheme)
 }
 
 /// Color scheme preferred by the desktop. Asks `gsettings` once (local process,
 /// bounded wait), falls back to `$GTK_THEME`, defaults to dark.
-#[allow(dead_code)] // wired up by the settings/config work
 pub fn detect_system_scheme() -> Scheme {
     scheme_from_hints(gsettings_color_scheme().as_deref(), std::env::var("GTK_THEME").ok().as_deref())
 }
 
 /// `gsettings` output (`'prefer-dark'`, `'prefer-light'`, `'default'`) → scheme.
 /// `default` and anything unknown mean "no preference".
-#[allow(dead_code)] // wired up by the settings/config work
 pub fn parse_gsettings_color_scheme(output: &str) -> Option<Scheme> {
     let value = output.trim().trim_matches(['\'', '"']);
     match value {
@@ -209,7 +206,6 @@ pub fn parse_gsettings_color_scheme(output: &str) -> Option<Scheme> {
 
 /// Decision from the system hints: an explicit gsettings preference wins; then
 /// `$GTK_THEME` (containing "dark" → dark, any other theme → light); otherwise dark.
-#[allow(dead_code)] // wired up by the settings/config work
 pub fn scheme_from_hints(gsettings: Option<&str>, gtk_theme: Option<&str>) -> Scheme {
     if let Some(scheme) = gsettings.and_then(parse_gsettings_color_scheme) {
         return scheme;
@@ -222,7 +218,6 @@ pub fn scheme_from_hints(gsettings: Option<&str>, gtk_theme: Option<&str>) -> Sc
 
 /// Output of `gsettings get org.gnome.desktop.interface color-scheme`; `None` if
 /// the tool is missing, fails or does not answer within the time limit.
-#[allow(dead_code)] // wired up by the settings/config work
 fn gsettings_color_scheme() -> Option<String> {
     const TIMEOUT: Duration = Duration::from_millis(500);
     let mut child = Command::new("gsettings")

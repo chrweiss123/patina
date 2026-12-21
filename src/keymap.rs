@@ -42,11 +42,6 @@ use iced::keyboard::{Key, Modifiers};
 
 use crate::i18n::tr;
 
-/// Localizes a chord display text.
-fn localized(label: &str) -> String {
-    crate::i18n::tr_chord(label)
-}
-
 /// Every fixed application shortcut, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Action {
@@ -467,7 +462,7 @@ impl Chord {
 
     /// Localized display form (e.g. `Ctrl+Shift+T`).
     pub fn display_localized(&self) -> String {
-        localized(&self.to_string())
+        crate::i18n::tr_chord(&self.to_string())
     }
 
     fn format(&self, display: bool) -> String {
@@ -552,11 +547,6 @@ fn index(action: Action) -> usize {
 }
 
 impl Keymap {
-    /// All actions in display order.
-    pub fn all_actions() -> &'static [Action] {
-        &Action::ALL
-    }
-
     /// Builds a keymap from the config overrides. Problems never fail: the affected
     /// action keeps (or returns to) its default chord and a notice is returned.
     pub fn from_overrides(overrides: &BTreeMap<String, String>) -> (Keymap, Vec<String>) {
@@ -606,11 +596,6 @@ impl Keymap {
 
     pub fn chord(&self, action: Action) -> Chord {
         self.chords[index(action)]
-    }
-
-    #[allow(dead_code)] // part of the editing API; the editor uses `Action::default_chord`
-    pub fn default_chord(&self, action: Action) -> Chord {
-        action.default_chord()
     }
 
     pub fn is_default(&self, action: Action) -> bool {
@@ -838,7 +823,6 @@ mod tests {
             assert!(keymap.is_default(*a));
         }
         assert!(keymap.overrides().is_empty());
-        assert_eq!(Keymap::all_actions(), &Action::ALL);
     }
 
     #[test]
