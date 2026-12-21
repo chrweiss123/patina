@@ -14,6 +14,7 @@ mod de_broadcast;
 mod de_config;
 mod de_core;
 mod de_fixes;
+mod de_guard;
 mod de_hosts;
 mod de_hostdialog;
 mod de_keymap;
@@ -24,7 +25,7 @@ mod de_settings;
 mod de_keysui;
 mod de_terminal;
 
-const TABLES: [&[(&str, &str)]; 13] = [
+const TABLES: [&[(&str, &str)]; 14] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -38,6 +39,7 @@ const TABLES: [&[(&str, &str)]; 13] = [
     de_hosts::ENTRIES,
     de_hostdialog::ENTRIES,
     de_picker::ENTRIES,
+    de_guard::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,6 +204,7 @@ mod tests {
             include_str!("broadcast.rs"),
             include_str!("hostdialog.rs"),
             include_str!("picker.rs"),
+            include_str!("guard.rs"),
         ] {
             for part in source.split("tr(\"").skip(1) {
                 let key = &part[..part.find('"').expect("closing quote")];
@@ -217,7 +220,7 @@ mod tests {
         for key in ["Update now", "Later", "Close"] {
             assert!(has_german(key), "missing German text: {key}");
         }
-        for key in ["Exclude from broadcast", "Include in broadcast"] {
+        for key in ["Exclude from broadcast", "Include in broadcast", "Run", "Paste"] {
             assert!(has_german(key), "missing German text: {key}");
         }
     }

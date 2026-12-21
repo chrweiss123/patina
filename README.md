@@ -144,6 +144,8 @@ broadcast button in the title bar.
 - The input line (Ctrl+Shift+I) at the bottom of the tab sends its text plus
   Enter to all participating panes. Opening it turns broadcast on; turning
   broadcast off closes it.
+- Hosts whose names match the live pattern are marked, and dangerous commands
+  ask before they reach them, see [Live hosts](#live-hosts).
 
 When a session is restored, group tabs keep their title and layout, but their
 panes come back as plain shells without host names, and broadcast is off.
@@ -327,19 +329,38 @@ case is ignored. An entry with `*` or `?` must match the whole name
 included: `-live-` matches `dns-live-01`, but not `dns-live01` or
 `live-dns-01`.
 
-Before a command from `confirm_commands` runs on a live host, Patina asks.
-Rules are compared word by word after stripping `sudo`, `env`, `nohup` and
-similar; options may come in any order or bundled (`rm -rf` also catches
-`rm -fr`, `rm -r -f`, `rm --recursive --force`), and every command of a line
-joined with `;`, `&&`, `|` and so on is checked.
+Live panes are marked permanently: a thin red line and a "LIVE" tag in the
+label strip above the terminal, and a red dot in front of the tab title. When
+`live_pattern` changes, every open host pane is checked again.
+
+Before a command from `confirm_commands` runs on a live host, Patina asks:
+"Run “rm -rf /tmp/x” on 2 live hosts?", with up to five host names. This
+also applies with broadcast off (a single live pane), and when a broadcast
+mixes live and other panes (one question for all). Panes that are not live
+never ask. Rules are compared word by word after stripping `sudo`, `env`,
+`nohup` and similar; options may come in any order or bundled (`rm -rf` also
+catches `rm -fr`, `rm -r -f`, `rm --recursive --force`), and every command of
+a line joined with `;`, `&&`, `|` and so on is checked.
+
+- Cancel is the default: Enter, Esc or a click beside the dialog cancel. Only
+  the "Run" button or Ctrl+Enter sends the command.
+- Typing: the Enter key is held back. Cancel drops just that key, so the
+  command stays unsent on the shell's line (edit it, or clear it with Ctrl+C).
+- Input line: Cancel keeps the text in the input line.
+- Paste: a paste with a line break whose lines contain a dangerous command
+  asks too. Into several panes, the same dialog also says "Paste 3 lines into
+  4 panes?"; there is only one question. Text after the last line break is
+  checked when you press Enter.
 
 The input line of a broadcast is checked reliably. For typing directly into a
-pane, Patina keeps its own copy of the line, which is a best effort: it only
-sees the keys, not the shell. After cursor movement, history (Up/Down,
-Ctrl+R), Tab completion or editing in the middle of the line it no longer
-knows the exact line and only checks the part it knows. It also cannot tell
-whether a shell prompt is waiting at all. This is a safety net against slips,
-not a protection.
+pane, Patina keeps its own copy of the line per pane, fed with exactly what is
+sent to that pane. This is a best effort: it only sees the keys, not the
+shell. After cursor movement, history (Up/Down, Ctrl+R), Tab completion or
+editing in the middle of the line it no longer knows the exact line and only
+checks the part it knows (the dialog then says so). It also cannot tell
+whether a shell prompt is waiting at all; while a full-screen program (vim,
+less) is shown, nothing is checked. This is a safety net against slips, not a
+protection.
 
 ## Session
 

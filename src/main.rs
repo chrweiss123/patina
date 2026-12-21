@@ -154,8 +154,15 @@ struct Pane {
     rename: Option<RenameState>,
     /// Started with its own program (a group member such as `ssh`), not the shell.
     launched: bool,
-    /// The pane's target is a live host.
+    /// The pane's target is a live host: marked in the view, and dangerous
+    /// commands ask first (see `App::broadcast_send`).
     live: bool,
+    /// Host the pane is connected to (opened through `open_hosts`; without the
+    /// user). `live` is evaluated again from it when the live pattern changes.
+    host: Option<String>,
+    /// Best-effort copy of the command line typed into this pane, fed with the
+    /// bytes actually sent to it (see `guard::LineBuffer`).
+    line: guard::LineBuffer,
     /// Left out of its tab's broadcast.
     broadcast_excluded: bool,
     /// The ssh/tsh connection last seen in the foreground (recorded in the host
@@ -247,6 +254,8 @@ struct App {
     next_group_id: group::GroupId,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
+    /// Input with a dangerous command for live hosts, held back until confirmed.
+    pending_run: Option<guard::PendingRun>,
     /// The broadcast input line of the visible tab has the keyboard focus (as far as
     /// we know: set when it is opened or typed in, cleared by clicks elsewhere).
     input_line_focused: bool,
@@ -330,6 +339,8 @@ enum Message {
     Picker(picker::Msg),
     /// Time to look for ssh/tsh connections started in a pane (host history).
     ConnectionTick,
+    /// Answer of the confirmation before a dangerous command on live hosts.
+    Guard(guard::Msg),
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -446,6 +457,7 @@ impl App {
             applied_keys: None,
             next_group_id: 1,
             pending_paste: None,
+            pending_run: None,
             input_line_focused: false,
             host_dialog: None,
             picker: None,
@@ -896,6 +908,7 @@ impl App {
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
             Message::ConnectionTick => return self.watch_connections(),
+            Message::Guard(message) => return self.guard_message(message),
             Message::ConfigPoll => {
                 self.reload_settings();
                 return Task::none();
@@ -1027,6 +1040,9 @@ impl App {
                 // only leaves a field); nothing for the terminal behind it.
                 if self.settings_dialog.is_some() {
                     return Task::none();
+                }
+                if self.pending_run.is_some() {
+                    return self.run_confirmation_key(&key, modifiers);
                 }
                 // The "Open hosts" dialog: its fields take the keys; Escape (which a text
                 // field captures) still cancels the dialog.
@@ -1255,6 +1271,10 @@ impl App {
         if self.settings_dialog.is_some() {
             return self.dialog_key(key, modifiers, text);
         }
+        // The live host confirmation is modal: Ctrl+Enter runs, Enter and Escape cancel.
+        if self.pending_run.is_some() {
+            return self.run_confirmation_key(key, modifiers);
+        }
         if self.host_dialog.is_some() {
             return self.host_dialog_key(key, modifiers);
         }
@@ -1374,6 +1394,7 @@ impl App {
             self.applied_keys = Some(keys);
         }
         self.apply_terminal_settings();
+        self.reevaluate_live();
     }
 
     /// Writes the settings to disk; a failure becomes a notice.
@@ -1669,7 +1690,7 @@ impl App {
                 .map(move |event| Message::View(id, event));
             // The label strip only exists with a name or while renaming; the canvas shrinks by it.
             let canvas: Element<'_, Message> = if pane.has_strip() {
-                let strip = Element::from(panename::strip(pane.name.as_deref(), pane.rename.as_ref()))
+                let strip = Element::from(panename::strip(pane.name.as_deref(), pane.rename.as_ref(), pane.live))
                     .map(move |msg| Message::Rename(id, msg));
                 column![strip, canvas].into()
             } else {
@@ -1751,7 +1772,7 @@ impl App {
         let labels: Vec<TabLabel> = self
             .tabs
             .iter()
-            .map(|tab| TabLabel { id: tab.id, title: Self::tab_label(tab) })
+            .map(|tab| TabLabel { id: tab.id, title: Self::tab_label(tab), live: tab.panes.iter().any(|(_, pane)| pane.live) })
             .collect();
         let bar = titlebar::view(&Bar {
             tabs: &labels,
@@ -1771,6 +1792,9 @@ impl App {
         }
         if let Some(pending) = &self.pending_paste {
             layers.push(Element::from(broadcast::confirm_dialog(pending)).map(Message::Broadcast));
+        }
+        if let Some(pending) = &self.pending_run {
+            layers.push(Element::from(guard::confirm_dialog(pending)).map(Message::Guard));
         }
         if let Some(dialog) = &self.host_dialog {
             layers.push(dialog.view().map(Message::HostDialog));
@@ -2069,7 +2093,7 @@ impl App {
                 None => host.name.clone(),
             };
             let live = guard::is_live(&host.name, &self.settings.broadcast.live_pattern);
-            members.push(group::Member { title, program, args, live });
+            members.push(group::Member { title, program, args, live, host: Some(host.name.clone()) });
             self.record_host(host, shown_user.as_deref());
         }
         if rejected > 0 {
@@ -2130,6 +2154,7 @@ impl App {
         pane.name = panename::sanitize_name(&member.title);
         pane.launched = true;
         pane.live = member.live;
+        pane.host = member.host;
         Some(pane)
     }
 
@@ -2184,17 +2209,26 @@ impl App {
     /// every line of the broadcast input line passes through here, with broadcast
     /// on or off (then the only target is the source pane). `bytes` are the bytes
     /// to send; for `Origin::Paste` they are the pasted text, prepared per target
-    /// for its terminal mode. The live-host guard check belongs here: it sees the
-    /// origin, the bytes and `self.input_targets(origin)` (with each pane's `live`
-    /// flag) before anything is written, and can hold the input back by returning
-    /// a confirmation instead of delivering.
+    /// for its terminal mode.
+    ///
+    /// The live host guard sits here: if a dangerous command (see
+    /// `guard::dangerous`) would run on a live target, the whole input is held
+    /// back and the confirmation opens instead (see `guard_hold`). Input that
+    /// arrives while the confirmation is open is dropped.
     fn broadcast_send(&mut self, bytes: Vec<u8>, origin: Origin) -> Task<Message> {
+        if self.pending_run.is_some() {
+            return Task::none();
+        }
         let targets = self.input_targets(origin);
+        if self.guard_hold(&targets, &bytes, origin) {
+            return Task::none();
+        }
         self.deliver(&targets, &bytes, origin);
         Task::none()
     }
 
-    /// Writes input to the given panes, without any checks.
+    /// Writes input to the given panes, without any checks. Each pane's line
+    /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
         for id in targets {
             let Some(pane) = self.pane_mut(*id) else {
@@ -2208,16 +2242,162 @@ impl App {
                 }
                 Origin::InputLine(_) => bytes.to_vec(),
             };
+            // A full-screen program (vim, less) is not a shell prompt: its keys
+            // say nothing about the next command line.
+            if pane.session.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) {
+                pane.line.reset();
+            } else {
+                pane.line.feed(&data);
+            }
             pane.session.scroll_to_bottom();
             pane.session.write(data);
             pane.cache.clear();
         }
     }
 
+    /// A pane in any tab, by ID.
+    fn pane_by_id(&self, id: PaneId) -> Option<&Pane> {
+        let (index, handle) = self.locate(id)?;
+        self.tabs[index].panes.get(handle)
+    }
+
+    /// What would make `bytes` from `origin` need a confirmation: a dangerous
+    /// command that some live pane among `targets` would run. Each live pane is
+    /// checked with its own line buffer (typing may have reached the panes
+    /// differently before):
+    ///
+    /// - typed keys: the line the buffer says Enter submits (`peek`), also when
+    ///   the buffer is uncertain (then only the known part counts);
+    /// - the input line: its text itself (reliable), and the pane's line with it;
+    /// - a paste: the pane's line followed by the pasted lines up to the last
+    ///   line break (text after it does not run until Enter, which is checked then).
+    ///
+    /// Panes that are not live, and panes showing a full-screen program, are
+    /// never checked.
+    fn live_warning(&self, targets: &[PaneId], bytes: &[u8], origin: Origin) -> Option<guard::LiveWarning> {
+        let rules = &self.settings.broadcast.confirm_commands;
+        if rules.is_empty() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(bytes);
+        let mut found: Option<(String, String)> = None;
+        let mut hosts = Vec::new();
+        let mut uncertain = false;
+        for id in targets {
+            let Some(pane) = self.pane_by_id(*id) else {
+                continue;
+            };
+            if !pane.live || pane.session.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) {
+                continue;
+            }
+            let mut candidates = Vec::new();
+            match origin {
+                Origin::Typed(_) => candidates.extend(pane.line.peek(bytes)),
+                Origin::InputLine(_) => {
+                    candidates.push(text.trim_end_matches('\r').to_owned());
+                    candidates.extend(pane.line.peek(bytes));
+                }
+                Origin::Paste(_) => {
+                    let complete = guard::pasted_complete_lines(&text);
+                    if !complete.is_empty() {
+                        candidates.push(format!("{}{complete}", pane.line.line()));
+                    }
+                }
+            }
+            let Some(hit) = candidates.iter().find_map(|line| guard::dangerous_line(line, rules)) else {
+                continue;
+            };
+            found.get_or_insert(hit);
+            uncertain |= pane.line.uncertain() && !matches!(origin, Origin::InputLine(_));
+            let name = pane.host.clone().or_else(|| pane.name.clone()).unwrap_or_else(|| format!("#{}", pane.id));
+            hosts.push(name);
+        }
+        let (line, rule) = found?;
+        Some(guard::LiveWarning { line, rule, hosts, uncertain })
+    }
+
+    /// Holds the input back and opens the live host confirmation if it needs
+    /// one (see `live_warning`). Returns whether it did.
+    fn guard_hold(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) -> bool {
+        let Some(warning) = self.live_warning(targets, bytes, origin) else {
+            return false;
+        };
+        self.menu = None;
+        self.pending_run = Some(guard::PendingRun { origin, bytes: bytes.to_vec(), targets: targets.to_vec(), warning });
+        true
+    }
+
+    /// Keys while the live host confirmation is open. Cancel is the safe
+    /// default: Enter and Escape cancel; only Ctrl+Enter (or the button) runs.
+    fn run_confirmation_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        match key {
+            Key::Named(Named::Enter) if modifiers.control() => self.guard_message(guard::Msg::Run),
+            Key::Named(Named::Enter | Named::Escape) => self.guard_message(guard::Msg::Cancel),
+            _ => Task::none(),
+        }
+    }
+
+    /// Answer of the live host confirmation. "Run" sends the held input to the
+    /// panes it was going to; "Cancel" drops all of it. For typing that is the
+    /// key with the Enter, so the command stays unsent on the shell's line; the
+    /// input line keeps its text.
+    fn guard_message(&mut self, message: guard::Msg) -> Task<Message> {
+        let Some(pending) = self.pending_run.take() else {
+            return Task::none();
+        };
+        if message == guard::Msg::Run {
+            self.deliver(&pending.targets, &pending.bytes, pending.origin);
+        }
+        let Origin::InputLine(tab) = pending.origin else {
+            return Task::none();
+        };
+        let Some(line) = self.tab_index(tab).and_then(|index| self.tabs[index].input_line.as_mut()) else {
+            return Task::none();
+        };
+        if message == guard::Msg::Run {
+            line.value.clear();
+        }
+        let id = line.id.clone();
+        if self.tab().id != tab {
+            return Task::none();
+        }
+        self.input_line_focused = true;
+        iced::widget::operation::focus(id)
+    }
+
+    /// Evaluates `live` again for every pane with a host, after the live
+    /// pattern may have changed. A pane that becomes live gets its label strip.
+    fn reevaluate_live(&mut self) {
+        let pattern = self.settings.broadcast.live_pattern.clone();
+        let metrics = self.metrics;
+        for tab in &mut self.tabs {
+            for (_, pane) in tab.panes.iter_mut() {
+                let Some(host) = pane.host.as_deref() else {
+                    continue;
+                };
+                let live = guard::is_live(host, &pattern);
+                if live != pane.live {
+                    let had_strip = pane.has_strip();
+                    pane.live = live;
+                    pane.strip_changed(had_strip, metrics);
+                }
+            }
+        }
+    }
+
     /// Pastes `text` into `source` (and, while broadcasting, every participating
     /// pane). Text with a line break bound for several panes waits for confirmation.
+    /// A dangerous command for a live host asks instead, in one dialog that also
+    /// names the panes (see `guard::confirm_dialog`).
     fn paste(&mut self, source: PaneId, text: String) -> Task<Message> {
-        let panes = self.input_targets(Origin::Paste(source)).len();
+        if self.pending_run.is_some() {
+            return Task::none();
+        }
+        let targets = self.input_targets(Origin::Paste(source));
+        if self.guard_hold(&targets, text.as_bytes(), Origin::Paste(source)) {
+            return Task::none();
+        }
+        let panes = targets.len();
         if broadcast::needs_confirmation(&text, panes) {
             self.menu = None;
             self.pending_paste = Some(broadcast::PendingPaste { source, text, panes });
@@ -2285,6 +2465,8 @@ impl App {
     fn broadcast_message(&mut self, message: broadcast::Msg) -> Task<Message> {
         match message {
             broadcast::Msg::TogglePane(id) => self.toggle_excluded(id),
+            // The field keeps its text while the live host confirmation is open.
+            broadcast::Msg::Input(_) | broadcast::Msg::Submit if self.pending_run.is_some() => {}
             broadcast::Msg::Input(value) => {
                 self.input_line_focused = true;
                 if let Some(line) = self.tab_mut().input_line.as_mut() {
@@ -2298,8 +2480,15 @@ impl App {
                 let Some(line) = tab.input_line.as_mut() else {
                     return Task::none();
                 };
-                let bytes = broadcast::input_line_bytes(&std::mem::take(&mut line.value));
-                return self.broadcast_send(bytes, Origin::InputLine(id));
+                let bytes = broadcast::input_line_bytes(&line.value);
+                let task = self.broadcast_send(bytes, Origin::InputLine(id));
+                // Held back for confirmation: the text stays until "Run".
+                if self.pending_run.is_none() {
+                    if let Some(line) = self.tab_mut().input_line.as_mut() {
+                        line.value.clear();
+                    }
+                }
+                return task;
             }
             broadcast::Msg::ConfirmPaste => {
                 if let Some(pending) = self.pending_paste.take() {
@@ -2487,14 +2676,17 @@ impl Pane {
             rename: None,
             launched: false,
             live: false,
+            host: None,
+            line: guard::LineBuffer::new(),
             broadcast_excluded: false,
             connection: None,
         }
     }
 
-    /// Whether the label strip above the canvas is shown.
+    /// Whether the label strip above the canvas is shown (live panes always
+    /// have it, for their mark).
     fn has_strip(&self) -> bool {
-        self.name.is_some() || self.rename.is_some()
+        self.name.is_some() || self.rename.is_some() || self.live
     }
 
     /// The strip appeared or disappeared: the drawing area changes by its height. The
@@ -4317,7 +4509,7 @@ mod tests {
 
     fn members(count: usize) -> Vec<group::Member> {
         (1..=count)
-            .map(|i| group::Member { title: format!("host-{i}"), program: "/bin/sh".to_owned(), args: Vec::new(), live: i == 2 })
+            .map(|i| group::Member { title: format!("host-{i}"), program: "/bin/sh".to_owned(), args: Vec::new(), live: i == 2, host: None })
             .collect()
     }
 
@@ -4538,6 +4730,285 @@ mod tests {
         chord(&mut app, "I");
         chord(&mut app, "I");
         assert!(app.tabs[1].input_line.is_none() && app.tabs[1].broadcast);
+    }
+
+    /// Marks a pane as connected to the live host `host`.
+    fn make_live(app: &mut App, id: PaneId, host: &str) {
+        let pane = app.pane_mut(id).expect("pane exists");
+        pane.live = true;
+        pane.host = Some(host.to_owned());
+    }
+
+    fn ctrl_enter(app: &mut App) {
+        let _ = app.update(press(Key::Named(Named::Enter), Modifiers::CTRL, None));
+    }
+
+    /// Ctrl+C, then a moment for the shell to print its new prompt (keys typed
+    /// before that may be discarded along with the interrupted line).
+    fn ctrl_c(app: &mut App) {
+        let _ = app.update(press(Key::Character("c".into()), Modifiers::CTRL, Some("\u{3}")));
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    /// Nothing shows up in `ids` for a moment.
+    fn stays_silent(app: &App, ids: &[PaneId], output: &str) -> bool {
+        std::thread::sleep(Duration::from_millis(300));
+        ids.iter().all(|id| !pane_has_output(app, *id, output))
+    }
+
+    #[test]
+    fn input_line_asks_before_dangerous_commands_on_live_hosts_only() {
+        let mut app = app_with_group(2, false);
+        let ids = tab_panes(&app, 1);
+        chord(&mut app, "I");
+        // `members` marks the second member live; here only the first one is.
+        app.pane_mut(ids[1]).unwrap().live = false;
+        make_live(&mut app, ids[0], "dns-live-01");
+        let line = "echo il-$((4*4)); rm -rf /tmp/patina-guard-none";
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(line.to_owned())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let pending = app.pending_run.clone().expect("asks first");
+        assert_eq!(pending.warning.hosts, ["dns-live-01"]);
+        assert_eq!(pending.warning.rule, "rm -rf");
+        assert_eq!(pending.targets, ids, "both panes would get it, only one is live");
+        assert_eq!(guard::question(&pending), format!("Run “{line}” on 1 live host?"));
+        // Typing in the field and another Enter change nothing while it is open.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("x".to_owned())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert_eq!(app.pending_run, Some(pending));
+        // Enter is Cancel: nothing is sent, the text stays in the input line.
+        enter(&mut app);
+        assert!(app.pending_run.is_none());
+        assert_eq!(app.tabs[1].input_line.as_ref().map(|l| l.value.as_str()), Some(line));
+        assert!(app.input_line_focused);
+        assert!(stays_silent(&app, &ids, "il-16"));
+        // Escape cancels as well.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(app.pending_run.is_some());
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.pending_run.is_none());
+        // Ctrl+Enter runs it on every participating pane and empties the field.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        ctrl_enter(&mut app);
+        assert!(app.pending_run.is_none());
+        assert!(wait_for_all(&app, &ids, "il-16"));
+        assert_eq!(app.tabs[1].input_line.as_ref().map(|l| l.value.as_str()), Some(""));
+        // A harmless line on the live host goes straight through.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("echo ok-$((2+3))".to_owned())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(app.pending_run.is_none());
+        assert!(wait_for_all(&app, &ids, "ok-5"));
+        // Without live panes a dangerous line never asks.
+        app.pane_mut(ids[0]).unwrap().live = false;
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("echo nl-$((3+4)); rm -rf /tmp/patina-guard-none".to_owned())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(app.pending_run.is_none());
+        assert!(wait_for_all(&app, &ids, "nl-7"));
+        // An empty rule list never asks either.
+        make_live(&mut app, ids[0], "dns-live-01");
+        app.settings.broadcast.confirm_commands.clear();
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("echo nr-$((4+4)); rm -rf /tmp/patina-guard-none".to_owned())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(app.pending_run.is_none());
+        assert!(wait_for_all(&app, &ids, "nr-8"));
+    }
+
+    #[test]
+    fn typing_a_dangerous_command_into_a_live_pane_is_held_back() {
+        let mut app = app();
+        let id = app.focused().id;
+        make_live(&mut app, id, "web-live-1");
+        // Broadcast is off: the single live pane still asks.
+        type_text(&mut app, "echo held-$((3*3)); rm -rf /tmp/patina-guard-none");
+        assert!(app.pending_run.is_none(), "only Enter can run a command");
+        enter(&mut app);
+        let pending = app.pending_run.clone().expect("Enter is held back");
+        assert_eq!(pending.origin, Origin::Typed(id));
+        assert_eq!(pending.bytes, b"\r");
+        assert_eq!(pending.warning.hosts, ["web-live-1"]);
+        assert!(stays_silent(&app, &[id], "held-9"));
+        // Other keys do nothing meanwhile.
+        type_text(&mut app, "zz");
+        assert_eq!(app.pending_run.as_ref(), Some(&pending));
+        // Run sends the held Enter: the command runs.
+        let _ = app.update(Message::Guard(guard::Msg::Run));
+        assert!(app.pending_run.is_none());
+        assert!(wait_for_all(&app, &[id], "held-9"));
+        assert_eq!(app.focused().line.line(), "", "the line was submitted");
+
+        // Cancel drops the Enter only: the text stays on the shell's line.
+        type_text(&mut app, "echo kept-$((2*5)); rm -fr /tmp/patina-guard-none");
+        enter(&mut app);
+        assert!(app.pending_run.is_some());
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        assert!(app.pending_run.is_none());
+        assert!(stays_silent(&app, &[id], "kept-10"));
+        assert_eq!(app.focused().line.line(), "echo kept-$((2*5)); rm -fr /tmp/patina-guard-none");
+        // Asked again on the next Enter, which (in the dialog) cancels.
+        enter(&mut app);
+        assert!(app.pending_run.is_some());
+        enter(&mut app);
+        assert!(app.pending_run.is_none());
+        // Ctrl+C clears the line; harmless commands run without a question.
+        ctrl_c(&mut app);
+        assert_eq!(app.focused().line.line(), "");
+        type_text(&mut app, "echo free-$((1+4))");
+        enter(&mut app);
+        assert!(app.pending_run.is_none());
+        assert!(wait_for_all(&app, &[id], "free-5"), "{}", pane_screen(&app, id));
+        assert!(!pane_has_output(&app, id, "kept-10"));
+
+        // After a key Patina cannot follow, the known part is still checked.
+        type_text(&mut app, "echo unc-$((5+6)); rm -rf /tmp/patina-guard-none");
+        let _ = app.update(press(Key::Named(Named::Tab), Modifiers::empty(), Some("\t")));
+        assert!(app.focused().line.uncertain());
+        enter(&mut app);
+        let pending = app.pending_run.clone().expect("the known part is dangerous");
+        assert!(pending.warning.uncertain);
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        ctrl_c(&mut app);
+        // A pane that is not live never asks.
+        app.focused_mut().live = false;
+        type_text(&mut app, "echo nolive-$((6+6)); rm -rf /tmp/patina-guard-none");
+        enter(&mut app);
+        assert!(app.pending_run.is_none());
+        assert!(wait_for_all(&app, &[id], "nolive-12"));
+    }
+
+    #[test]
+    fn broadcast_with_live_and_other_panes_asks_once() {
+        let mut app = app_with_group(3, true);
+        let ids = tab_panes(&app, 1);
+        // `members` marks the second member live; give it (and the third) a host.
+        assert!(app.pane_by_id(ids[1]).unwrap().live);
+        make_live(&mut app, ids[1], "db-live-2");
+        make_live(&mut app, ids[2], "db-live-3");
+        type_text(&mut app, "echo bc-$((5+5)); env rm -r -f /tmp/patina-guard-none");
+        enter(&mut app);
+        let pending = app.pending_run.clone().expect("asks once for the whole broadcast");
+        assert_eq!(pending.warning.hosts, ["db-live-2", "db-live-3"]);
+        assert_eq!(pending.warning.rule, "rm -rf");
+        assert_eq!(pending.targets, ids);
+        assert!(guard::question(&pending).ends_with("on 2 live hosts?"));
+        assert!(stays_silent(&app, &ids, "bc-10"));
+        let _ = app.update(Message::Guard(guard::Msg::Run));
+        assert!(app.pending_run.is_none(), "one answer covers every pane");
+        assert!(wait_for_all(&app, &ids, "bc-10"));
+        // An excluded live pane takes no part, so nothing asks.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[1])));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        type_text(&mut app, "echo ex-$((7+7)); rm -rf /tmp/patina-guard-none");
+        enter(&mut app);
+        assert!(app.pending_run.is_none());
+        assert!(wait_for_all(&app, &[ids[0]], "ex-14"));
+    }
+
+    #[test]
+    fn line_buffers_follow_what_each_pane_receives() {
+        let mut app = app_with_group(3, true);
+        let ids = tab_panes(&app, 1);
+        let line = |app: &App, id: PaneId| app.pane_by_id(id).unwrap().line.line().to_owned();
+        // Broadcast typing reaches every participant's buffer.
+        type_text(&mut app, "abc");
+        assert!(ids.iter().all(|id| line(&app, *id) == "abc"));
+        ctrl_c(&mut app);
+        assert!(ids.iter().all(|id| line(&app, *id).is_empty()));
+        // Typing in an excluded pane only reaches that pane's buffer.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        let handle = app.locate(ids[2]).unwrap().1;
+        app.set_focus(handle);
+        type_text(&mut app, "rm -rf ");
+        assert_eq!(line(&app, ids[2]), "rm -rf ");
+        assert!(line(&app, ids[0]).is_empty() && line(&app, ids[1]).is_empty());
+        // Included again, it gets the rest of a broadcast line on top of its own
+        // part: only there does the line become dangerous.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        make_live(&mut app, ids[0], "a-live-1");
+        make_live(&mut app, ids[2], "c-live-3");
+        let first = app.locate(ids[0]).unwrap().1;
+        app.set_focus(first);
+        type_text(&mut app, "/tmp/patina-guard-none");
+        assert_eq!(line(&app, ids[0]), "/tmp/patina-guard-none");
+        assert_eq!(line(&app, ids[2]), "rm -rf /tmp/patina-guard-none");
+        enter(&mut app);
+        let pending = app.pending_run.clone().expect("the third pane would run rm -rf");
+        assert_eq!(pending.warning.hosts, ["c-live-3"]);
+        assert_eq!(pending.warning.line, "rm -rf /tmp/patina-guard-none");
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        ctrl_c(&mut app);
+        assert!(ids.iter().all(|id| line(&app, *id).is_empty()));
+        // A paste is fed as well (here without bracketed paste mode).
+        let _ = app.update(Message::Paste(Some("xy".to_owned())));
+        assert!(ids.iter().all(|id| line(&app, *id) == "xy"));
+        ctrl_c(&mut app);
+    }
+
+    #[test]
+    fn dangerous_paste_into_a_live_pane_asks() {
+        let mut app = app();
+        let id = app.focused().id;
+        make_live(&mut app, id, "web-live-1");
+        // Without a line break nothing runs yet, so nothing asks.
+        let _ = app.update(Message::Paste(Some("rm -rf /tmp/patina-guard-none".to_owned())));
+        assert!(app.pending_run.is_none());
+        ctrl_c(&mut app);
+        let text = "echo pp-$((2*4))\nrm -rf /tmp/patina-guard-none\n";
+        let _ = app.update(Message::Paste(Some(text.to_owned())));
+        let pending = app.pending_run.clone().expect("asks first");
+        assert!(app.pending_paste.is_none());
+        assert_eq!(pending.origin, Origin::Paste(id));
+        assert_eq!(pending.warning.line, "rm -rf /tmp/patina-guard-none");
+        assert_eq!(guard::paste_note(&pending), None, "a single pane needs no paste question");
+        assert!(stays_silent(&app, &[id], "pp-8"));
+        ctrl_enter(&mut app);
+        assert!(app.pending_run.is_none());
+        assert!(wait_for_all(&app, &[id], "pp-8"));
+
+        // Into a broadcast: one dialog covers the multi-line paste and the live host.
+        let mut app = app_with_group(2, true);
+        let ids = tab_panes(&app, 1);
+        make_live(&mut app, ids[1], "db-live-2");
+        let _ = app.update(Message::Paste(Some("echo mp-$((3*3))\ndd if=/dev/null of=/dev/null count=0\n".to_owned())));
+        let pending = app.pending_run.clone().expect("asks first");
+        assert!(app.pending_paste.is_none(), "one dialog, not two");
+        assert_eq!(guard::paste_note(&pending).as_deref(), Some("Paste 2 lines into 2 panes?"));
+        assert_eq!(pending.warning.hosts, ["db-live-2"]);
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.pending_run.is_none());
+        assert!(stays_silent(&app, &ids, "mp-9"));
+        // A harmless multi-line paste gets the plain paste question.
+        let _ = app.update(Message::Paste(Some("echo a\necho b\n".to_owned())));
+        assert!(app.pending_run.is_none() && app.pending_paste.is_some());
+    }
+
+    #[test]
+    fn live_pattern_change_reevaluates_live() {
+        let mut app = app();
+        let member = |title: &str, host: Option<&str>| group::Member {
+            title: title.to_owned(),
+            program: "/bin/sh".to_owned(),
+            args: Vec::new(),
+            live: false,
+            host: host.map(str::to_owned),
+        };
+        let members = vec![member("root@prod-db1", Some("prod-db1")), member("web-live-1", Some("web-live-1")), member("shell", None)];
+        let _ = app.open_group("mixed".to_owned(), members, group::DEFAULT_PER_TAB, group::Layout::Distributed, false);
+        let ids = tab_panes(&app, 1);
+        assert_eq!(app.pane_by_id(ids[0]).unwrap().host.as_deref(), Some("prod-db1"), "the host is kept without the user");
+        // A pane without a host keeps its flag whatever the pattern.
+        app.pane_mut(ids[2]).unwrap().live = true;
+        let live = |app: &App| ids.iter().map(|id| app.pane_by_id(*id).unwrap().live).collect::<Vec<_>>();
+        let mut settings = app.settings.clone();
+        settings.broadcast.live_pattern = "prod-*".to_owned();
+        let _ = app.update(Message::SettingsChanged(settings.clone()));
+        assert_eq!(live(&app), [true, false, true]);
+        assert!(app.pane_by_id(ids[0]).unwrap().has_strip());
+        settings.broadcast.live_pattern = "-live-, prod-*".to_owned();
+        let _ = app.update(Message::SettingsChanged(settings.clone()));
+        assert_eq!(live(&app), [true, true, true]);
+        settings.broadcast.live_pattern = String::new();
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(live(&app), [false, false, true]);
     }
 
     #[test]

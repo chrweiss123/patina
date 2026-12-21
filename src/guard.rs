@@ -6,9 +6,18 @@
 //! The checks are a safety net against slips, not a security boundary: a user
 //! who wants to run a command can always phrase it in a way no check
 //! recognizes.
+//!
+//! The bottom half holds the widgets: the live mark of panes and tabs and the
+//! confirmation shown before a dangerous command reaches a live host.
+//! `main.rs` keeps the state and decides when to ask (`App::broadcast_send`).
 
-// Wired up by the broadcast guard.
-#![allow(dead_code)]
+use iced::widget::{button, center, column, container, mouse_area, opaque, row, text, Space};
+use iced::{Background, Border, Color, Element, Length};
+
+use crate::broadcast::Origin;
+use crate::colors::{self, to_iced};
+use crate::i18n::{fill, tr};
+use crate::session::PaneId;
 
 // ---------------------------------------------------------------------------
 // Live hosts
@@ -481,12 +490,6 @@ impl LineBuffer {
         self.paste = paste;
     }
 
-    /// The line that pressing Enter now would submit; `None` inside a
-    /// bracketed paste, where Enter only adds a line break.
-    pub fn check_enter(&self) -> Option<&str> {
-        (!self.paste).then_some(self.line.as_str())
-    }
-
     /// What `feed(bytes)` would return, without changing the buffer: lets the
     /// caller check a chunk (a key, or a paste without bracketed paste mode)
     /// before it is forwarded to the PTY.
@@ -668,6 +671,213 @@ impl LineBuffer {
             self.line.pop();
         }
     }
+}
+
+/// The first dangerous line of `text` and the rule it matches. Every line is
+/// checked on its own first, so the confirmation can show the line that
+/// matters; then the whole text, which catches commands continued over lines.
+pub fn dangerous_line(text: &str, commands: &[String]) -> Option<(String, String)> {
+    if commands.is_empty() {
+        return None;
+    }
+    text.lines()
+        .find_map(|line| dangerous(line, commands).map(|rule| (line.to_owned(), rule)))
+        .or_else(|| dangerous(text, commands).map(|rule| (text.to_owned(), rule)))
+}
+
+/// The part of a paste that a shell without bracketed paste would run right
+/// away: everything up to and including the last line break. Empty if the text
+/// has no line break.
+pub fn pasted_complete_lines(text: &str) -> &str {
+    match text.rfind(['\n', '\r']) {
+        Some(index) => &text[..=index],
+        None => "",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Confirmation
+// ---------------------------------------------------------------------------
+
+/// Most live host names the confirmation lists by name.
+pub const MAX_HOSTS_SHOWN: usize = 5;
+/// Longest command shown in the confirmation, in characters.
+const MAX_COMMAND_CHARS: usize = 80;
+
+/// Why input is held back: a dangerous command bound for live hosts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveWarning {
+    /// The dangerous command line, as far as Patina knows it.
+    pub line: String,
+    /// The rule of `confirm_commands` it matches, as written there.
+    pub rule: String,
+    /// Names of the live hosts that would run it, in target order.
+    pub hosts: Vec<String>,
+    /// Patina's copy of a typed line may differ from the shell's
+    /// (see `LineBuffer::uncertain`).
+    pub uncertain: bool,
+}
+
+/// Input held back until the user answers the confirmation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRun {
+    pub origin: Origin,
+    /// The input as it was about to be sent (for a paste: the pasted text).
+    pub bytes: Vec<u8>,
+    /// Every pane it was going to, live or not; "Run" sends to exactly these.
+    pub targets: Vec<PaneId>,
+    pub warning: LiveWarning,
+}
+
+/// Answers of the confirmation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Msg {
+    /// Send the held input.
+    Run,
+    /// Drop the held input (the input line keeps its text).
+    Cancel,
+}
+
+/// The command as shown in the confirmation: one line, control characters
+/// replaced, long ones shortened.
+fn shown_command(line: &str) -> String {
+    let flat: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let flat = flat.trim();
+    if flat.chars().count() > MAX_COMMAND_CHARS {
+        let mut cut: String = flat.chars().take(MAX_COMMAND_CHARS - 1).collect();
+        cut.push('…');
+        cut
+    } else {
+        flat.to_owned()
+    }
+}
+
+/// The question of the confirmation, e.g. "Run “rm -rf /tmp/x” on 2 live hosts?".
+pub fn question(pending: &PendingRun) -> String {
+    let command = shown_command(&pending.warning.line);
+    let count = pending.warning.hosts.len();
+    let template = if count == 1 { tr("Run “{command}” on 1 live host?") } else { tr("Run “{command}” on {count} live hosts?") };
+    // The count first: the command is user text and may contain "{count}".
+    fill(template, &[("count", &count.to_string()), ("command", &command)])
+}
+
+/// For a paste into several panes: the line the multi-line paste confirmation
+/// would have shown, so one dialog covers both questions.
+pub fn paste_note(pending: &PendingRun) -> Option<String> {
+    let Origin::Paste(source) = pending.origin else {
+        return None;
+    };
+    let text = String::from_utf8_lossy(&pending.bytes).into_owned();
+    let paste = crate::broadcast::PendingPaste { source, text, panes: pending.targets.len() };
+    (paste.panes > 1).then(|| crate::broadcast::question(&paste))
+}
+
+/// The live host names listed in the confirmation, at most `MAX_HOSTS_SHOWN`,
+/// then "and N more".
+pub fn host_lines(hosts: &[String]) -> Vec<String> {
+    let mut lines: Vec<String> = hosts.iter().take(MAX_HOSTS_SHOWN).map(|host| shown_command(host)).collect();
+    if hosts.len() > MAX_HOSTS_SHOWN {
+        lines.push(fill(tr("and {count} more"), &[("count", &(hosts.len() - MAX_HOSTS_SHOWN).to_string())]));
+    }
+    lines
+}
+
+/// The muted red of the live mark (distinct from the copper of broadcast).
+fn live_color(alpha: f32) -> Color {
+    Color { a: alpha, ..to_iced(colors::palette().danger) }
+}
+
+/// The thin line along the top of a live pane's label strip.
+pub fn live_line<'a, M: 'a>(height: f32) -> Element<'a, M> {
+    container(Space::new())
+        .width(Length::Fill)
+        .height(Length::Fixed(height))
+        .style(|_theme| container::Style {
+            background: Some(Background::Color(live_color(0.7))),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// The small "LIVE" tag in a live pane's label strip.
+pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
+    container(text(tr("LIVE")).size(10).color(live_color(1.0)))
+        .padding([0, 4])
+        .style(|_theme| container::Style {
+            background: Some(Background::Color(live_color(0.12))),
+            border: Border { color: live_color(0.6), width: 1.0, radius: 3.0.into() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// The dot in front of the title of a tab that contains live panes.
+pub fn live_dot<'a, M: 'a>() -> Element<'a, M> {
+    container(Space::new())
+        .width(Length::Fixed(6.0))
+        .height(Length::Fixed(6.0))
+        .style(|_theme| container::Style {
+            background: Some(Background::Color(live_color(0.85))),
+            border: Border { radius: 3.0.into(), ..Border::default() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// The modal confirmation before a dangerous command reaches live hosts.
+/// Cancel is the default: Enter and Escape cancel, as does a click beside the
+/// panel; only the button or Ctrl+Enter runs the command.
+pub fn confirm_dialog(pending: &PendingRun) -> Element<'_, Msg> {
+    let action = |label: &'static str, message: Msg, danger: bool| {
+        button(text(tr(label)).size(14)).padding([4, 14]).on_press(message).style(move |_theme, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let palette = colors::palette();
+            let background = match (danger, hovered) {
+                (true, _) => palette.danger,
+                (false, false) => palette.surface,
+                (false, true) => palette.surface_hover,
+            };
+            let border = if hovered { palette.foreground } else if danger { palette.danger } else { palette.accent };
+            button::Style {
+                background: Some(Background::Color(to_iced(background))),
+                text_color: to_iced(if danger { palette.background } else { palette.foreground }),
+                border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
+                ..button::Style::default()
+            }
+        })
+    };
+    let muted = || to_iced(colors::palette().text_muted);
+    let run = if matches!(pending.origin, Origin::Paste(_)) { "Paste" } else { "Run" };
+    let mut content = column![].spacing(10);
+    if let Some(note) = paste_note(pending) {
+        content = content.push(text(note).size(14));
+    }
+    content = content.push(text(question(pending)).size(15));
+    let hosts = column(host_lines(&pending.warning.hosts).into_iter().map(|host| text(host).size(13).color(live_color(1.0)).into()))
+        .spacing(2);
+    content = content.push(hosts);
+    let rule = fill(tr("Matches the rule “{rule}”."), &[("rule", &shown_command(&pending.warning.rule))]);
+    content = content.push(text(rule).size(12).color(muted()));
+    if pending.warning.uncertain {
+        content = content.push(text(tr("The line was edited in ways Patina cannot follow; the shell may see more.")).size(12).color(muted()));
+    }
+    content = content.push(text(tr("Enter cancels, Ctrl+Enter confirms.")).size(12).color(muted()));
+    let buttons = row![iced::widget::space::horizontal(), action("Cancel", Msg::Cancel, false), action(run, Msg::Run, true)].spacing(8);
+    let panel = container(content.push(buttons))
+        .padding(16)
+        .width(Length::Fixed(440.0))
+        .style(|_theme| container::Style {
+            background: Some(Background::Color(to_iced(colors::palette().surface))),
+            text_color: Some(to_iced(colors::palette().foreground)),
+            border: Border { color: live_color(1.0), width: 1.0, radius: 6.0.into() },
+            ..container::Style::default()
+        });
+    let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
+        background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
+        ..container::Style::default()
+    });
+    // A click beside the panel cancels; `opaque` keeps everything below inert.
+    opaque(mouse_area(backdrop).on_press(Msg::Cancel))
 }
 
 // ---------------------------------------------------------------------------
@@ -942,7 +1152,7 @@ mod tests {
         let buffer = fed(b"rm -rf /tmp");
         assert_eq!(buffer.line(), "rm -rf /tmp");
         assert!(!buffer.uncertain());
-        assert_eq!(buffer.check_enter(), Some("rm -rf /tmp"));
+        assert_eq!(buffer.peek(b"\r").as_deref(), Some("rm -rf /tmp"));
 
         assert_eq!(fed(b"lsx\x7f -l").line(), "ls -l");
         assert_eq!(fed(b"lsx\x08").line(), "ls");
@@ -1026,7 +1236,7 @@ mod tests {
             assert!(buffer.uncertain(), "{keys:?}");
             // The known part is still there to check.
             assert!(buffer.line().starts_with("echo "), "{keys:?}");
-            assert_eq!(buffer.check_enter(), Some(buffer.line()));
+            assert_eq!(buffer.peek(b"\r").as_deref(), Some(buffer.line()));
         }
         // Focus reports do not count as typing.
         assert!(!fed(b"ls\x1b[I\x1b[O").uncertain());
@@ -1036,7 +1246,7 @@ mod tests {
     fn line_buffer_bracketed_paste() {
         let mut buffer = LineBuffer::new();
         assert_eq!(buffer.feed(b"echo \x1b[200~cd /\nrm -rf x\r\tz"), None);
-        assert_eq!(buffer.check_enter(), None, "Enter inside a paste does not submit");
+        assert_eq!(buffer.peek(b"\r"), None, "Enter inside a paste does not submit");
         assert_eq!(buffer.feed(b"\x7f\x1b[A\x1b[201~"), None);
         assert!(!buffer.uncertain(), "keys inside a paste are text, not movement");
         assert_eq!(buffer.line(), "echo cd /\nrm -rf x\n\tz");
@@ -1072,6 +1282,60 @@ mod tests {
         let buffer = fed(b"\x1b[12;\x07ls");
         assert!(buffer.uncertain());
         assert_eq!(buffer.line(), "ls");
+    }
+
+    #[test]
+    fn dangerous_line_names_the_line_that_matters() {
+        let rules = default_confirm_commands();
+        assert_eq!(
+            dangerous_line("cd /tmp\nrm -rf x\nls", &rules),
+            Some(("rm -rf x".to_owned(), "rm -rf".to_owned()))
+        );
+        // A command continued over lines is found as a whole.
+        let text = "rm \\\n -rf x";
+        assert_eq!(dangerous_line(text, &rules), Some((text.to_owned(), "rm -rf".to_owned())));
+        assert_eq!(dangerous_line("ls\npwd", &rules), None);
+        assert_eq!(dangerous_line("rm -rf x", &[]), None);
+        assert_eq!(pasted_complete_lines("ls\nrm -rf x"), "ls\n");
+        assert_eq!(pasted_complete_lines("a\r\nb\r\n"), "a\r\nb\r\n");
+        assert_eq!(pasted_complete_lines("rm -rf x"), "");
+    }
+
+    fn pending(line: &str, hosts: usize, origin: Origin, targets: usize) -> PendingRun {
+        PendingRun {
+            origin,
+            bytes: line.as_bytes().to_vec(),
+            targets: (1..=targets as PaneId).collect(),
+            warning: LiveWarning {
+                line: line.to_owned(),
+                rule: "rm -rf".to_owned(),
+                hosts: (1..=hosts).map(|i| format!("dns-live-{i:02}")).collect(),
+                uncertain: false,
+            },
+        }
+    }
+
+    #[test]
+    fn confirmation_texts() {
+        assert_eq!(question(&pending("rm -rf /tmp/x", 1, Origin::Typed(1), 1)), "Run “rm -rf /tmp/x” on 1 live host?");
+        assert_eq!(question(&pending("rm -rf /tmp/x", 3, Origin::InputLine(1), 4)), "Run “rm -rf /tmp/x” on 3 live hosts?");
+        // Placeholders in the command are not filled in.
+        assert_eq!(question(&pending("rm -rf {count}", 2, Origin::Typed(1), 2)), "Run “rm -rf {count}” on 2 live hosts?");
+        // One line, control characters gone, long commands cut.
+        assert_eq!(question(&pending("a\nrm -rf\x1b x", 1, Origin::Typed(1), 1)), "Run “a rm -rf  x” on 1 live host?");
+        let long = format!("rm -rf {}", "y".repeat(200));
+        let shown = question(&pending(&long, 1, Origin::Typed(1), 1));
+        assert!(shown.contains('…') && shown.chars().count() < 120, "{shown}");
+        // Up to five host names, then a count.
+        assert_eq!(host_lines(&pending("x", 5, Origin::Typed(1), 5).warning.hosts).len(), 5);
+        let lines = host_lines(&pending("x", 8, Origin::Typed(1), 8).warning.hosts);
+        assert_eq!(lines.len(), MAX_HOSTS_SHOWN + 1);
+        assert_eq!(lines[0], "dns-live-01");
+        assert_eq!(lines[5], "and 3 more");
+        // A paste into several panes also says how much is pasted where.
+        assert_eq!(paste_note(&pending("ls\nrm -rf x\n", 1, Origin::Paste(1), 3)).as_deref(), Some("Paste 2 lines into 3 panes?"));
+        assert_eq!(paste_note(&pending("rm -rf x\n", 1, Origin::Paste(1), 1)), None);
+        assert_eq!(paste_note(&pending("rm -rf x\n", 1, Origin::Typed(1), 3)), None);
     }
 
     #[test]
