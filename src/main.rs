@@ -13,10 +13,14 @@ use alacritty_terminal::tty::Shell;
 use alacritty_terminal::vte::ansi::Rgb;
 use iced::futures::channel::mpsc::{self, UnboundedSender};
 use iced::futures::StreamExt;
-use iced::widget::canvas::{Cache, Canvas};
+use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
-use iced::{Element, Length, Size, Subscription, Task, Theme};
+use iced::widget::canvas::{Cache, Canvas};
+use iced::widget::container;
+use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
+use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
+use colors::to_iced;
 use session::{sanitize_title, GridSize, PaneId, Session};
 use view::{measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent};
 
@@ -25,58 +29,65 @@ const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
 /// Kleinste Rastergröße, die an die Shell gemeldet wird.
 const MIN_COLUMNS: usize = 2;
 const MIN_LINES: usize = 1;
+/// Abstand zwischen Panes in Pixeln (hier sitzt der ziehbare Trenner).
+const PANE_SPACING: f32 = 4.0;
+/// Zusätzlicher Greifbereich um einen Trenner in Pixeln.
+const SPLIT_GRAB_MARGIN: f32 = 4.0;
+/// Kleinste Pane-Größe in Pixeln beim Ziehen eines Trenners.
+const MIN_PANE_SIZE: f32 = 60.0;
 
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
+    let mut app = iced::application(App::new, App::update, App::view);
+    for font in view::FONT_FILES {
+        app = app.font(font);
+    }
+    app
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)
-        .window_size(INITIAL_SIZE)
+        .window(iced::window::Settings {
+            size: INITIAL_SIZE,
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: "terminal".to_owned(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
         .run()
 }
 
 /// Ein Terminal samt Zeichenzwischenspeicher.
 struct Pane {
+    id: PaneId,
     session: Session,
     cache: Cache,
+    /// Von der Shell gesetzter Titel (bereinigt); leer = Standardtitel.
+    title: String,
 }
 
 struct App {
-    pane: Option<Pane>,
+    panes: pane_grid::State<Pane>,
+    focus: pane_grid::Pane,
+    next_id: PaneId,
+    /// Kanal, über den alle Sitzungen ihre Ereignisse melden.
+    tx: UnboundedSender<(PaneId, Event)>,
+    /// Feste Shell für neue Panes (nur Tests); sonst `$SHELL`.
+    shell: Option<Shell>,
     metrics: CellMetrics,
-    title: String,
 }
 
 #[derive(Clone)]
 enum Message {
     /// Ereignis aus einer Sitzung.
-    Term(#[allow(dead_code)] PaneId, TermEvent),
+    Term(PaneId, TermEvent),
     /// Meldung einer Ansicht.
-    View(#[allow(dead_code)] PaneId, ViewEvent),
+    View(PaneId, ViewEvent),
     /// Tastaturereignis des Fensters.
     Key(keyboard::Event),
     /// Text aus dem Clipboard (oder der Primary-Selection) zum Einfügen.
     Paste(Option<String>),
-}
-
-/// Fest eingebaute Tastenkürzel des Terminals.
-enum Shortcut {
-    Copy,
-    Paste,
-}
-
-fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
-    if !(modifiers.control() && modifiers.shift()) || modifiers.alt() {
-        return None;
-    }
-    let Key::Character(character) = key else {
-        return None;
-    };
-    match character.to_lowercase().as_str() {
-        "c" => Some(Shortcut::Copy),
-        "v" => Some(Shortcut::Paste),
-        _ => None,
-    }
+    /// Ein Trenner wurde mit der Maus gezogen.
+    GridResized(pane_grid::ResizeEvent),
 }
 
 /// Die für die GUI relevanten Ereignisse des Terminal-Kerns.
@@ -91,6 +102,49 @@ enum TermEvent {
     Exit,
 }
 
+/// Fest eingebaute Tastenkürzel des Terminals.
+enum Shortcut {
+    Copy,
+    Paste,
+    /// Strg+Umschalt+O: darunter teilen.
+    SplitBelow,
+    /// Strg+Umschalt+E: daneben teilen.
+    SplitBeside,
+    /// Strg+Umschalt+W: Pane schließen.
+    Close,
+    /// Alt+Pfeil: Fokus verschieben.
+    Focus(Direction),
+}
+
+fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
+    if modifiers.alt() && !modifiers.control() && !modifiers.shift() {
+        let Key::Named(named) = key else {
+            return None;
+        };
+        return match named {
+            Named::ArrowLeft => Some(Shortcut::Focus(Direction::Left)),
+            Named::ArrowRight => Some(Shortcut::Focus(Direction::Right)),
+            Named::ArrowUp => Some(Shortcut::Focus(Direction::Up)),
+            Named::ArrowDown => Some(Shortcut::Focus(Direction::Down)),
+            _ => None,
+        };
+    }
+    if !(modifiers.control() && modifiers.shift()) || modifiers.alt() {
+        return None;
+    }
+    let Key::Character(character) = key else {
+        return None;
+    };
+    match character.to_lowercase().as_str() {
+        "c" => Some(Shortcut::Copy),
+        "v" => Some(Shortcut::Paste),
+        "o" => Some(Shortcut::SplitBelow),
+        "e" => Some(Shortcut::SplitBeside),
+        "w" => Some(Shortcut::Close),
+        _ => None,
+    }
+}
+
 impl App {
     fn new() -> (Self, Task<Message>) {
         Self::with_shell(None)
@@ -99,17 +153,17 @@ impl App {
     /// Startet mit einer bestimmten Shell (`None`: `$SHELL`).
     fn with_shell(shell: Option<Shell>) -> (Self, Task<Message>) {
         let metrics = measure_cell();
-        let (tx, rx): (UnboundedSender<(PaneId, Event)>, _) = mpsc::unbounded();
+        let (tx, rx) = mpsc::unbounded();
         let size = grid_size(INITIAL_SIZE, metrics);
-        let cell = (metrics.width as u16, metrics.height as u16);
-        let pane = match Session::new(1, shell, size, cell, tx) {
-            Ok(session) => Some(Pane { session, cache: Cache::new() }),
+        let session = match Session::new(1, shell.clone(), None, size, cell_pixels(metrics), tx.clone()) {
+            Ok(session) => session,
             Err(err) => {
                 eprintln!("Shell konnte nicht gestartet werden: {err}");
-                None
+                std::process::exit(1);
             }
         };
-        let events = rx.filter_map(|(id, event)| async move {
+        let (panes, focus) = pane_grid::State::new(Pane::new(1, session));
+        let events = rx.filter_map(|(id, event): (PaneId, Event)| async move {
             let event = match event {
                 Event::Wakeup => TermEvent::Wakeup,
                 Event::Title(title) => TermEvent::Title(title),
@@ -122,129 +176,305 @@ impl App {
             };
             Some(Message::Term(id, event))
         });
-        let app = Self { pane, metrics, title: APP_TITLE.to_owned() };
+        let app = Self { panes, focus, next_id: 2, tx, shell, metrics };
         (app, Task::stream(events))
     }
 
-    fn update(&mut self, message: Message) -> Task<Message> {
-        let Some(pane) = &mut self.pane else {
-            return Task::none();
+    fn pane_handle(&self, id: PaneId) -> Option<pane_grid::Pane> {
+        self.panes.iter().find(|(_, pane)| pane.id == id).map(|(handle, _)| *handle)
+    }
+
+    fn focused(&self) -> &Pane {
+        self.panes.get(self.focus).expect("fokussiertes Pane existiert")
+    }
+
+    /// Setzt den Fokus; Cursor-Darstellung beider Panes wird neu gezeichnet.
+    fn set_focus(&mut self, handle: pane_grid::Pane) {
+        if handle == self.focus {
+            return;
+        }
+        for h in [self.focus, handle] {
+            if let Some(pane) = self.panes.get(h) {
+                pane.cache.clear();
+            }
+        }
+        self.focus = handle;
+    }
+
+    /// Teilt das fokussierte Pane; die neue Shell startet im selben Verzeichnis.
+    fn split_focused(&mut self, axis: Axis) {
+        let focused = self.focused();
+        let current = focused.session.window_size();
+        let (columns, lines) = (usize::from(current.num_cols), usize::from(current.num_lines));
+        let size = match axis {
+            Axis::Horizontal => GridSize { columns, lines: (lines / 2).max(MIN_LINES) },
+            Axis::Vertical => GridSize { columns: (columns / 2).max(MIN_COLUMNS), lines },
         };
-        match message {
-            Message::Term(_, event) => match event {
-                TermEvent::Wakeup => {
-                    pane.session.wakeup_handled();
-                    pane.cache.clear();
+        let cwd = focused.session.working_directory();
+        let id = self.next_id;
+        let session = Session::new(
+            id,
+            self.shell.clone(),
+            cwd,
+            size,
+            cell_pixels(self.metrics),
+            self.tx.clone(),
+        );
+        match session {
+            Ok(session) => {
+                if let Some((handle, _)) = self.panes.split(axis, self.focus, Pane::new(id, session)) {
+                    self.next_id += 1;
+                    self.set_focus(handle);
                 }
-                // Titel nur als reiner Text, bereinigt und gekürzt.
-                TermEvent::Title(title) => self.title = sanitize_title(&title),
-                TermEvent::ResetTitle => self.title = APP_TITLE.to_owned(),
-                TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
-                TermEvent::ColorRequest(index, format) => {
-                    let color = colors::rgb_for_index(index, pane.session.term.lock().colors());
-                    pane.session.write(format(color).into_bytes());
-                }
-                TermEvent::TextAreaSizeRequest(format) => {
-                    pane.session.write(format(pane.session.window_size()).into_bytes());
-                }
-                TermEvent::Exit => return iced::exit(),
-            },
-            Message::Key(keyboard::Event::KeyPressed { key, modifiers, text, .. }) => {
-                match shortcut(&key, modifiers) {
-                    Some(Shortcut::Copy) => {
-                        return match pane.session.selection_text() {
-                            Some(text) => iced::clipboard::write(text),
-                            None => Task::none(),
-                        };
-                    }
-                    Some(Shortcut::Paste) => return iced::clipboard::read().map(Message::Paste),
-                    None => {}
-                }
-                let mode = pane.session.mode();
-                if let Some(bytes) = keys::encode(&key, modifiers, text.as_deref(), mode) {
-                    pane.session.clear_selection();
-                    pane.session.scroll_to_bottom();
-                    pane.session.write(bytes);
+            }
+            Err(err) => eprintln!("Neue Shell konnte nicht gestartet werden: {err}"),
+        }
+    }
+
+    /// Schließt ein Pane; das letzte Pane beendet das Programm.
+    fn close_pane(&mut self, handle: pane_grid::Pane) -> Task<Message> {
+        if self.panes.len() <= 1 {
+            return iced::exit();
+        }
+        if let Some((_closed, sibling)) = self.panes.close(handle) {
+            if handle == self.focus {
+                self.focus = sibling;
+                if let Some(pane) = self.panes.get(sibling) {
                     pane.cache.clear();
                 }
             }
+        }
+        Task::none()
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Term(id, event) => {
+                let Some(handle) = self.pane_handle(id) else {
+                    return Task::none();
+                };
+                if matches!(event, TermEvent::Exit) {
+                    return self.close_pane(handle);
+                }
+                let Some(pane) = self.panes.get_mut(handle) else {
+                    return Task::none();
+                };
+                match event {
+                    TermEvent::Wakeup => {
+                        pane.session.wakeup_handled();
+                        pane.cache.clear();
+                    }
+                    // Titel nur als reiner Text, bereinigt und gekürzt.
+                    TermEvent::Title(title) => pane.title = sanitize_title(&title),
+                    TermEvent::ResetTitle => pane.title.clear(),
+                    TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
+                    TermEvent::ColorRequest(index, format) => {
+                        let color = colors::rgb_for_index(index, pane.session.term.lock().colors());
+                        pane.session.write(format(color).into_bytes());
+                    }
+                    TermEvent::TextAreaSizeRequest(format) => {
+                        pane.session.write(format(pane.session.window_size()).into_bytes());
+                    }
+                    TermEvent::Exit => {}
+                }
+            }
+            Message::View(id, event) => return self.update_view(id, event),
+            Message::Key(keyboard::Event::KeyPressed { key, modifiers, text, .. }) => {
+                return self.key_pressed(&key, modifiers, text.as_deref());
+            }
             Message::Key(_) => {}
             Message::Paste(Some(text)) => {
+                let pane = self.focused();
                 let bytes = keys::prepare_paste(&text, pane.session.mode());
                 pane.session.scroll_to_bottom();
                 pane.session.write(bytes);
                 pane.cache.clear();
             }
             Message::Paste(None) => {}
-            Message::View(_, event) => match event {
-                ViewEvent::Resized(size) => {
-                    let grid = grid_size(size, self.metrics);
-                    let current = pane.session.window_size();
-                    if (grid.columns, grid.lines)
-                        != (usize::from(current.num_cols), usize::from(current.num_lines))
-                    {
-                        let cell = (self.metrics.width as u16, self.metrics.height as u16);
-                        pane.session.resize(grid, cell);
-                    }
+            Message::GridResized(event) => self.panes.resize(event.split, event.ratio),
+        }
+        Task::none()
+    }
+
+    fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Task<Message> {
+        match shortcut(key, modifiers) {
+            Some(Shortcut::Copy) => {
+                return match self.focused().session.selection_text() {
+                    Some(text) => iced::clipboard::write(text),
+                    None => Task::none(),
+                };
+            }
+            Some(Shortcut::Paste) => return iced::clipboard::read().map(Message::Paste),
+            Some(Shortcut::SplitBelow) => {
+                self.split_focused(Axis::Horizontal);
+                return Task::none();
+            }
+            Some(Shortcut::SplitBeside) => {
+                self.split_focused(Axis::Vertical);
+                return Task::none();
+            }
+            Some(Shortcut::Close) => return self.close_pane(self.focus),
+            Some(Shortcut::Focus(direction)) => {
+                if let Some(next) = self.panes.adjacent(self.focus, direction) {
+                    self.set_focus(next);
+                }
+                return Task::none();
+            }
+            None => {}
+        }
+        let pane = self.focused();
+        if let Some(bytes) = keys::encode(key, modifiers, text, pane.session.mode()) {
+            pane.session.clear_selection();
+            pane.session.scroll_to_bottom();
+            pane.session.write(bytes);
+            pane.cache.clear();
+        }
+        Task::none()
+    }
+
+    fn update_view(&mut self, id: PaneId, event: ViewEvent) -> Task<Message> {
+        let Some(handle) = self.pane_handle(id) else {
+            return Task::none();
+        };
+        // Ein Klick oder Mittelklick in ein Pane gibt ihm den Fokus.
+        if matches!(
+            event,
+            ViewEvent::Select(Selecting::Start { .. }) | ViewEvent::PastePrimary
+        ) {
+            self.set_focus(handle);
+        }
+        let metrics = self.metrics;
+        let Some(pane) = self.panes.get_mut(handle) else {
+            return Task::none();
+        };
+        match event {
+            ViewEvent::Resized(size) => {
+                let grid = grid_size(size, metrics);
+                let current = pane.session.window_size();
+                if (grid.columns, grid.lines)
+                    != (usize::from(current.num_cols), usize::from(current.num_lines))
+                {
+                    pane.session.resize(grid, cell_pixels(metrics));
+                }
+                pane.cache.clear();
+            }
+            ViewEvent::Scroll(lines) => {
+                pane.session.scroll(lines);
+                pane.cache.clear();
+            }
+            ViewEvent::Write(bytes) => pane.session.write(bytes),
+            ViewEvent::Select(step) => match step {
+                Selecting::Start { kind, point, side } => {
+                    pane.session.start_selection(kind, point, side);
                     pane.cache.clear();
                 }
-                ViewEvent::Scroll(lines) => {
-                    pane.session.scroll(lines);
+                Selecting::Update { point, side } => {
+                    pane.session.update_selection(point, side);
                     pane.cache.clear();
                 }
-                ViewEvent::Write(bytes) => pane.session.write(bytes),
-                ViewEvent::Select(step) => match step {
-                    Selecting::Start { kind, point, side } => {
-                        pane.session.start_selection(kind, point, side);
+                Selecting::End => match pane.session.selection_text() {
+                    // Markierter Text landet wie üblich in der Primary-Selection.
+                    Some(text) => return iced::clipboard::write_primary(text),
+                    // Einfacher Klick ohne Ziehen: Markierung aufheben.
+                    None => {
+                        pane.session.clear_selection();
                         pane.cache.clear();
                     }
-                    Selecting::Update { point, side } => {
-                        pane.session.update_selection(point, side);
-                        pane.cache.clear();
-                    }
-                    Selecting::End => match pane.session.selection_text() {
-                        // Markierter Text landet wie üblich in der Primary-Selection.
-                        Some(text) => return iced::clipboard::write_primary(text),
-                        // Einfacher Klick ohne Ziehen: Markierung aufheben.
-                        None => {
-                            pane.session.clear_selection();
-                            pane.cache.clear();
-                        }
-                    },
                 },
-                ViewEvent::PastePrimary => {
-                    return iced::clipboard::read_primary().map(Message::Paste);
-                }
             },
+            ViewEvent::PastePrimary => return iced::clipboard::read_primary().map(Message::Paste),
         }
         Task::none()
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let Some(pane) = &self.pane else {
-            return iced::widget::text("Shell konnte nicht gestartet werden.").into();
-        };
-        let view = TerminalView {
-            term: &pane.session.term,
-            cache: &pane.cache,
-            metrics: self.metrics,
-            focused: true,
-        };
-        Element::from(Canvas::new(view).width(Length::Fill).height(Length::Fill))
-            .map(|event| Message::View(1, event))
+        let single = self.panes.len() == 1;
+        let grid = PaneGrid::new(&self.panes, |handle, pane, _maximized| {
+            let focused = handle == self.focus;
+            let terminal = TerminalView {
+                term: &pane.session.term,
+                cache: &pane.cache,
+                metrics: self.metrics,
+                focused,
+            };
+            let id = pane.id;
+            let canvas = Element::from(Canvas::new(terminal).width(Length::Fill).height(Length::Fill))
+                .map(move |event| Message::View(id, event));
+            // Ein Pixel Innenabstand, damit der Rahmen nicht vom Canvas überdeckt wird.
+            let body = container(canvas)
+                .padding(1)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_theme| container::Style {
+                    border: Border {
+                        // Der Fokus-Rahmen erscheint erst, wenn es mehrere Panes gibt.
+                        color: if single { Color::TRANSPARENT } else { pane_border(focused) },
+                        width: 1.0,
+                        radius: 0.0.into(),
+                    },
+                    ..container::Style::default()
+                });
+            pane_grid::Content::new(body)
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .spacing(PANE_SPACING)
+        .min_size(MIN_PANE_SIZE)
+        .on_resize(SPLIT_GRAB_MARGIN, Message::GridResized)
+        .style(|_theme| pane_grid::Style {
+            hovered_region: pane_grid::Highlight {
+                background: iced::Background::Color(Color::TRANSPARENT),
+                border: Border::default(),
+            },
+            hovered_split: pane_grid::Line { color: pane_border(true), width: PANE_SPACING },
+            picked_split: pane_grid::Line { color: pane_border(true), width: PANE_SPACING },
+        });
+        grid.into()
     }
 
     fn subscription(&self) -> Subscription<Message> {
         keyboard::listen().map(Message::Key)
     }
 
+    /// Fenstertitel: Titel der Shell im fokussierten Pane.
     fn title(&self) -> String {
-        self.title.clone()
+        let title = &self.focused().title;
+        if title.is_empty() { APP_TITLE.to_owned() } else { title.clone() }
     }
 
     fn theme(&self) -> Theme {
-        Theme::Dark
+        Theme::custom(
+            "Terminal",
+            iced::theme::Palette {
+                background: to_iced(colors::BACKGROUND),
+                text: to_iced(colors::FOREGROUND),
+                primary: pane_border(true),
+                success: to_iced(colors::FOREGROUND),
+                warning: to_iced(colors::FOREGROUND),
+                danger: to_iced(colors::FOREGROUND),
+            },
+        )
     }
+}
+
+impl Pane {
+    fn new(id: PaneId, session: Session) -> Self {
+        Self { id, session, cache: Cache::new(), title: String::new() }
+    }
+}
+
+/// Rahmenfarbe eines Panes: Akzent bei Fokus, sonst dezent.
+fn pane_border(focused: bool) -> Color {
+    if focused {
+        Color::from_rgb8(0x5f, 0x8f, 0xd7)
+    } else {
+        Color::from_rgb8(0x3a, 0x3a, 0x3e)
+    }
+}
+
+/// Zellgröße in ganzen Pixeln für die PTY-Größenmeldung.
+fn cell_pixels(metrics: CellMetrics) -> (u16, u16) {
+    (metrics.width as u16, metrics.height as u16)
 }
 
 /// Rasterzellen, die in eine Fläche passen.
@@ -261,7 +491,7 @@ mod tests {
 
     use alacritty_terminal::index::{Column, Line, Point, Side};
     use alacritty_terminal::selection::SelectionType;
-    use iced::keyboard::key::{Named, NativeCode, Physical};
+    use iced::keyboard::key::{NativeCode, Physical};
     use iced::keyboard::Location;
 
     use super::*;
@@ -294,8 +524,20 @@ mod tests {
         let _ = app.update(press(Key::Named(Named::Enter), Modifiers::empty(), None));
     }
 
+    fn chord(app: &mut App, letter: &str) {
+        let _ = app.update(press(
+            Key::Character(letter.into()),
+            Modifiers::CTRL | Modifiers::SHIFT,
+            None,
+        ));
+    }
+
+    fn alt_arrow(app: &mut App, named: Named) {
+        let _ = app.update(press(Key::Named(named), Modifiers::ALT, None));
+    }
+
     fn screen(app: &App) -> String {
-        app.pane.as_ref().unwrap().session.visible_text()
+        app.focused().session.visible_text()
     }
 
     /// Eine Zeile mit der Ausgabe `output` (Zeilen mit dem getippten Befehl zählen nicht).
@@ -343,7 +585,7 @@ mod tests {
     }
 
     #[test]
-    fn double_click_selects_a_word_and_copy_finds_it() {
+    fn double_click_selects_a_word_and_typing_clears_it() {
         let mut app = app();
         type_text(&mut app, "echo wort-xyz");
         enter(&mut app);
@@ -355,11 +597,81 @@ mod tests {
             1,
             ViewEvent::Select(Selecting::Start { kind: SelectionType::Semantic, point, side: Side::Left }),
         ));
-        let session = &app.pane.as_ref().unwrap().session;
-        assert_eq!(session.selection_text().as_deref(), Some("wort-xyz"));
+        assert_eq!(app.focused().session.selection_text().as_deref(), Some("wort-xyz"));
 
-        // Tippen hebt die Markierung auf.
         type_text(&mut app, "x");
-        assert_eq!(app.pane.as_ref().unwrap().session.selection_text(), None);
+        assert_eq!(app.focused().session.selection_text(), None);
+    }
+
+    #[test]
+    fn split_focus_and_close() {
+        let mut app = app();
+        let first = app.focus;
+        type_text(&mut app, "echo erstes");
+        enter(&mut app);
+        assert!(wait_for(&app, "erstes"));
+
+        // Strg+Umschalt+O: darunter teilen, Fokus wandert ins neue Pane.
+        chord(&mut app, "O");
+        assert_eq!(app.panes.len(), 2);
+        let second = app.focus;
+        assert_ne!(first, second);
+        type_text(&mut app, "echo zweites");
+        enter(&mut app);
+        assert!(wait_for(&app, "zweites"));
+        assert!(!screen(&app).contains("erstes"), "neues Pane hat eigenen Bildschirm");
+
+        // Alt+Pfeil hoch/runter wechselt den Fokus; in Richtung Rand passiert nichts.
+        alt_arrow(&mut app, Named::ArrowUp);
+        assert_eq!(app.focus, first);
+        alt_arrow(&mut app, Named::ArrowUp);
+        assert_eq!(app.focus, first);
+        alt_arrow(&mut app, Named::ArrowLeft);
+        assert_eq!(app.focus, first);
+        alt_arrow(&mut app, Named::ArrowDown);
+        assert_eq!(app.focus, second);
+
+        // Strg+Umschalt+E teilt daneben; links/rechts wechseln den Fokus.
+        chord(&mut app, "E");
+        assert_eq!(app.panes.len(), 3);
+        let third = app.focus;
+        alt_arrow(&mut app, Named::ArrowLeft);
+        assert_eq!(app.focus, second);
+        alt_arrow(&mut app, Named::ArrowRight);
+        assert_eq!(app.focus, third);
+
+        // Strg+Umschalt+W schließt das fokussierte Pane, der Fokus geht an den Nachbarn.
+        chord(&mut app, "W");
+        assert_eq!(app.panes.len(), 2);
+        assert_eq!(app.focus, second);
+    }
+
+    #[test]
+    fn exit_in_the_shell_closes_only_that_pane() {
+        let mut app = app();
+        chord(&mut app, "E");
+        assert_eq!(app.panes.len(), 2);
+        let closed = app.focused().id;
+        let _ = app.update(Message::Term(closed, TermEvent::Exit));
+        assert_eq!(app.panes.len(), 1);
+        assert_ne!(app.focused().id, closed);
+        // Ein weiteres Ereignis des schon geschlossenen Panes wird ignoriert.
+        let _ = app.update(Message::Term(closed, TermEvent::Exit));
+        assert_eq!(app.panes.len(), 1);
+    }
+
+    #[test]
+    fn click_focuses_a_pane() {
+        let mut app = app();
+        let first = app.focus;
+        let first_id = app.focused().id;
+        chord(&mut app, "E");
+        assert_ne!(app.focus, first);
+        let point = Point::new(Line(0), Column(0));
+        let _ = app.update(Message::View(
+            first_id,
+            ViewEvent::Select(Selecting::Start { kind: SelectionType::Simple, point, side: Side::Left }),
+        ));
+        assert_eq!(app.focus, first);
     }
 }

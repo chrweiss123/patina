@@ -10,7 +10,7 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{CursorShape, Rgb};
-use iced::advanced::graphics::text::Paragraph;
+use iced::advanced::graphics::text::{font_system, Paragraph};
 use iced::advanced::text::{Paragraph as _, Text as CoreText};
 use iced::alignment::Vertical;
 use iced::font::{Style, Weight};
@@ -35,7 +35,14 @@ const MULTI_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 /// Dicke von Unterstreichung und Strich-/Beam-Cursor in Pixeln.
 const LINE_THICKNESS: f32 = 1.5;
 
-const FONT: Font = Font::MONOSPACE;
+/// Mitgelieferte Schrift (siehe `assets/fonts`), damit Darstellung und Zellmaße überall gleich sind.
+pub const FONT_FILES: [&[u8]; 4] = [
+    include_bytes!("../assets/fonts/DejaVuSansMono.ttf"),
+    include_bytes!("../assets/fonts/DejaVuSansMono-Bold.ttf"),
+    include_bytes!("../assets/fonts/DejaVuSansMono-Oblique.ttf"),
+    include_bytes!("../assets/fonts/DejaVuSansMono-BoldOblique.ttf"),
+];
+const FONT: Font = Font::with_name("DejaVu Sans Mono");
 
 /// Größe einer Rasterzelle in Pixeln.
 #[derive(Clone, Copy, Debug)]
@@ -44,9 +51,17 @@ pub struct CellMetrics {
     pub height: f32,
 }
 
-/// Misst die Zellgröße der Monospace-Schrift (Breite aus 100 Zeichen, genauer als eins).
+/// Misst die Zellgröße der Schrift (Breite aus 100 Zeichen, genauer als eins).
 pub fn measure_cell() -> CellMetrics {
     const SAMPLES: usize = 100;
+    // Die Schrift muss schon vor dem Start der Oberfläche bekannt sein, sonst wird
+    // mit einer Ersatzschrift gemessen. Mehrfaches Laden derselben Daten ist harmlos.
+    {
+        let mut fonts = font_system().write().expect("Schriftsystem nicht gesperrt");
+        for bytes in FONT_FILES {
+            fonts.load_font(std::borrow::Cow::Borrowed(bytes));
+        }
+    }
     let sample = "M".repeat(SAMPLES);
     let paragraph = Paragraph::with_text(CoreText {
         content: sample.as_str(),
@@ -469,7 +484,7 @@ impl RowPainter {
         self.flush_run(frame);
         let font = Font {
             weight: if style.bold { Weight::Bold } else { Weight::Normal },
-            style: if style.italic { Style::Italic } else { Style::Normal },
+            style: if style.italic { Style::Oblique } else { Style::Normal },
             ..FONT
         };
         frame.fill_text(Text {

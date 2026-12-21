@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -75,16 +76,18 @@ impl Dimensions for GridSize {
 pub struct Session {
     pub term: Arc<FairMutex<Term<Listener>>>,
     notifier: Notifier,
+    child_pid: u32,
     wakeup_pending: Arc<AtomicBool>,
     window_size: WindowSize,
 }
 
 impl Session {
-    /// Startet eine Shell im PTY. Ohne `shell` wird `$SHELL` verwendet
-    /// (Rückfall: Shell aus der Benutzerdatenbank).
+    /// Startet eine Shell im PTY, optional in einem Arbeitsverzeichnis. Ohne `shell`
+    /// wird `$SHELL` verwendet (Rückfall: Shell aus der Benutzerdatenbank).
     pub fn new(
         id: PaneId,
         shell: Option<Shell>,
+        working_directory: Option<PathBuf>,
         size: GridSize,
         cell: (u16, u16),
         tx: UnboundedSender<(PaneId, Event)>,
@@ -103,16 +106,17 @@ impl Session {
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
         ]);
-        let options = Options { shell, env, ..Options::default() };
+        let options = Options { shell, env, working_directory, ..Options::default() };
         let window_size = window_size(size, cell);
         let pty = tty::new(&options, window_size, id)?;
+        let child_pid = pty.child().id();
 
         let event_loop = EventLoop::new(term.clone(), listener, pty, false, false)?;
         let notifier = Notifier(event_loop.channel());
         // Der Thread endet mit Msg::Shutdown (siehe Drop) bzw. beim Ende der Shell.
         event_loop.spawn();
 
-        Ok(Self { term, notifier, wakeup_pending, window_size })
+        Ok(Self { term, notifier, child_pid, wakeup_pending, window_size })
     }
 
     /// Schickt Bytes (Tastatureingabe, Einfügen) an die Shell.
@@ -125,6 +129,11 @@ impl Session {
         self.window_size = window_size(size, cell);
         self.term.lock().resize(size);
         self.notifier.on_resize(self.window_size);
+    }
+
+    /// Aktuelles Arbeitsverzeichnis der Shell (für neue Panes), falls ermittelbar.
+    pub fn working_directory(&self) -> Option<PathBuf> {
+        std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()
     }
 
     /// Aktuelle Größe in Zellen und Pixeln.
@@ -256,7 +265,7 @@ mod tests {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 80, lines: 24 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let mut session = Session::new(1, Some(shell), size, (8, 16), tx).unwrap();
+        let mut session = Session::new(1, Some(shell), None, size, (8, 16), tx).unwrap();
 
         // Ergebnis einer Rechnung kommt nur von der laufenden Shell, nicht vom Echo.
         session.write(b"echo hallo-$((6*7))\n".as_slice());
@@ -268,11 +277,25 @@ mod tests {
     }
 
     #[test]
+    fn starts_in_the_given_directory() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 80, lines: 24 };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let session = Session::new(4, Some(shell), Some(PathBuf::from("/usr")), size, (8, 16), tx).unwrap();
+        // Die Shell braucht einen Moment, bis sie ihr Verzeichnis gesetzt hat.
+        let end = Instant::now() + Duration::from_secs(5);
+        while session.working_directory() != Some(PathBuf::from("/usr")) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(session.working_directory(), Some(PathBuf::from("/usr")));
+    }
+
+    #[test]
     fn osc52_does_not_reach_the_gui() {
         let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 80, lines: 24 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(2, Some(shell), size, (8, 16), tx).unwrap();
+        let session = Session::new(2, Some(shell), None, size, (8, 16), tx).unwrap();
 
         // OSC 52 setzt "aGFsbG8=" (hallo) ins Clipboard; danach eine Marke.
         session.write(b"printf '\\033]52;c;aGFsbG8=\\007marke-ok\\n'\n".as_slice());
@@ -287,7 +310,7 @@ mod tests {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize { columns: 40, lines: 5 };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(3, Some(shell), size, (8, 16), tx).unwrap();
+        let session = Session::new(3, Some(shell), None, size, (8, 16), tx).unwrap();
 
         session.write(b"seq 1 100; echo fertig\n".as_slice());
         assert!(wait_for(&session, "fertig\n$"));
