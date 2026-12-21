@@ -9,6 +9,7 @@ mod divider;
 mod fonts;
 mod group;
 mod guard;
+mod hosts;
 mod i18n;
 mod keymap;
 mod keys;

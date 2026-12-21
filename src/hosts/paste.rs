@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Host names from pasted text (the "Open hosts" dialog).
+
+use super::launch::{validate_host, validate_user};
+
+/// A host recognised in pasted text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedHost {
+    pub host: String,
+    /// From a `user@host` token; `None` for a bare host.
+    pub user: Option<String>,
+}
+
+/// Result of [`parse_list`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParsedList {
+    /// Valid hosts in their original order, without duplicates.
+    pub valid: Vec<ParsedHost>,
+    /// Tokens that are no valid host (or `user@host`), in order, each once.
+    pub invalid: Vec<String>,
+    /// How many valid tokens were dropped as duplicates.
+    pub duplicates: usize,
+}
+
+/// Splits pasted text into hosts.
+///
+/// - Separators: line breaks, spaces, tabs, commas and semicolons.
+/// - `#` starts a comment up to the line end (lists from `/etc/hosts` or files).
+/// - Quotes around a token are removed (`"web01"`, `'web01'`), as are brackets
+///   around a list (`[a, b]`, `(a b)`); a bracketed IPv6 address (`[::1]`) stays.
+/// - `user@host` tokens give the user separately (split at the last `@`). A
+///   duplicate is the same host (case-insensitive) with the same user.
+pub fn parse_list(text: &str) -> ParsedList {
+    let mut parsed = ParsedList::default();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("");
+        for token in line.split([' ', '\t', '\r', ',', ';']).map(clean).filter(|token| !token.is_empty()) {
+            match recognise(token) {
+                Some(host) => {
+                    let duplicate = parsed.valid.iter().any(|known| {
+                        known.host.eq_ignore_ascii_case(&host.host) && known.user == host.user
+                    });
+                    if duplicate {
+                        parsed.duplicates += 1;
+                    } else {
+                        parsed.valid.push(host);
+                    }
+                }
+                None => {
+                    if !parsed.invalid.iter().any(|known| known == token) {
+                        parsed.invalid.push(token.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    parsed
+}
+
+/// Removes surrounding quotes and list brackets.
+fn clean(token: &str) -> &str {
+    let mut token = token.trim();
+    loop {
+        let before = token;
+        token = token.trim_matches(['"', '\'']);
+        // `[::1]` is an address, not a list.
+        let bracketed_ipv6 = token.starts_with('[') && token.ends_with(']') && token.contains(':');
+        if !bracketed_ipv6 {
+            token = token.trim_start_matches(['[', '(']).trim_end_matches([']', ')']);
+        }
+        if token == before {
+            return token;
+        }
+    }
+}
+
+fn recognise(token: &str) -> Option<ParsedHost> {
+    let (user, host) = match token.rsplit_once('@') {
+        Some((user, host)) => (Some(user), host),
+        None => (None, token),
+    };
+    if !validate_host(host) || user.is_some_and(|user| !validate_user(user)) {
+        return None;
+    }
+    Some(ParsedHost { host: host.to_owned(), user: user.map(str::to_owned) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hosts(parsed: &ParsedList) -> Vec<String> {
+        parsed
+            .valid
+            .iter()
+            .map(|h| match &h.user {
+                Some(user) => format!("{user}@{}", h.host),
+                None => h.host.clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn all_separators() {
+        let parsed = parse_list("a b\tc,d;e\nf\r\ng , h;;\n\n  i  ");
+        assert_eq!(hosts(&parsed), ["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+        assert!(parsed.invalid.is_empty());
+        assert_eq!(parsed.duplicates, 0);
+    }
+
+    #[test]
+    fn duplicates_are_counted_and_order_kept() {
+        let parsed = parse_list("web02 web01 WEB02 web01 root@web01 root@WEB01 admin@web01");
+        assert_eq!(hosts(&parsed), ["web02", "web01", "root@web01", "admin@web01"]);
+        assert_eq!(parsed.duplicates, 3);
+    }
+
+    #[test]
+    fn invalid_tokens_are_marked_once() {
+        let parsed = parse_list("good -bad host:22 a@b@c bad\u{1b}x -bad @host user@ ok");
+        assert_eq!(hosts(&parsed), ["good", "ok"]);
+        assert_eq!(parsed.invalid, ["-bad", "host:22", "a@b@c", "bad\u{1b}x", "@host", "user@"]);
+    }
+
+    #[test]
+    fn comments_quotes_brackets() {
+        let parsed = parse_list("# inventory\n10.0.0.1 web01 # main\n[\"db1\", 'db2']\n(x y)\n[::1] fe80::1 [2001:db8::1]\n");
+        assert_eq!(hosts(&parsed), ["10.0.0.1", "web01", "db1", "db2", "x", "y", "[::1]", "fe80::1", "[2001:db8::1]"]);
+        assert!(parsed.invalid.is_empty(), "{:?}", parsed.invalid);
+    }
+
+    #[test]
+    fn empty_input() {
+        assert_eq!(parse_list(""), ParsedList::default());
+        assert_eq!(parse_list(" ,;\n\t# x"), ParsedList::default());
+    }
+}
