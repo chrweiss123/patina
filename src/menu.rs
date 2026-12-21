@@ -4,6 +4,7 @@
 
 use alacritty_terminal::term::TermMode;
 use crate::colors::{self, to_iced};
+use crate::keymap::{self, Keymap};
 use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space, text};
 use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
 
@@ -52,16 +53,30 @@ pub enum Message {
     Choose(Action),
 }
 
+impl Action {
+    /// The shortcut action whose chord the menu shows for this entry.
+    fn shortcut_action(self) -> keymap::Action {
+        match self {
+            Action::Copy => keymap::Action::Copy,
+            Action::Paste => keymap::Action::Paste,
+            Action::SelectAll => keymap::Action::SelectAll,
+            Action::SplitBelow => keymap::Action::SplitBelow,
+            Action::SplitBeside => keymap::Action::SplitBeside,
+            Action::ClosePane => keymap::Action::ClosePane,
+        }
+    }
+}
+
 /// A menu entry with a label and the displayed shortcut.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub action: Action,
     pub label: &'static str,
-    pub shortcut: &'static str,
+    pub shortcut: String,
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     Entry(Entry),
     Separator,
@@ -76,18 +91,20 @@ pub struct State {
     pub can_copy: bool,
 }
 
-/// The menu entries in display order.
-pub fn items(can_copy: bool) -> Vec<Item> {
-    let entry = |action, label, shortcut, enabled| Item::Entry(Entry { action, label, shortcut, enabled });
+/// The menu entries in display order; the shortcut texts come from the keymap.
+pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
+    let entry = |action: Action, label, enabled| {
+        Item::Entry(Entry { action, label, shortcut: keymap.shortcut_label(action.shortcut_action()), enabled })
+    };
     vec![
-        entry(Action::Copy, "Copy", "Ctrl+Shift+C", can_copy),
-        entry(Action::Paste, "Paste", "Ctrl+Shift+V", true),
-        entry(Action::SelectAll, "Select all", "Ctrl+Shift+A", true),
+        entry(Action::Copy, "Copy", can_copy),
+        entry(Action::Paste, "Paste", true),
+        entry(Action::SelectAll, "Select all", true),
         Item::Separator,
-        entry(Action::SplitBelow, "Split below", "Ctrl+Shift+O", true),
-        entry(Action::SplitBeside, "Split beside", "Ctrl+Shift+E", true),
+        entry(Action::SplitBelow, "Split below", true),
+        entry(Action::SplitBeside, "Split beside", true),
         Item::Separator,
-        entry(Action::ClosePane, "Close pane", "Ctrl+Shift+W", true),
+        entry(Action::ClosePane, "Close pane", true),
     ]
 }
 
@@ -120,9 +137,9 @@ pub fn place(position: Point, menu: Size, window: Size) -> Point {
 }
 
 /// The menu as an overlay over the whole window; a click outside closes it.
-pub fn overlay<'a>(state: State) -> Element<'a, Message> {
+pub fn overlay<'a>(state: State, keymap: &Keymap) -> Element<'a, Message> {
+    let items = items(state.can_copy, keymap);
     responsive(move |window| {
-        let items = items(state.can_copy);
         let origin = place(state.position, menu_size(&items), window);
         let positioned = container(opaque(menu_widget(&items)))
             .padding(Padding { top: origin.y, left: origin.x, right: 0.0, bottom: 0.0 })
@@ -135,7 +152,7 @@ pub fn overlay<'a>(state: State) -> Element<'a, Message> {
 
 fn menu_widget<'a>(items: &[Item]) -> Element<'a, Message> {
     let rows = items.iter().map(|item| match item {
-        Item::Entry(entry) => entry_widget(*entry),
+        Item::Entry(entry) => entry_widget(entry.clone()),
         Item::Separator => container(
             container(space::horizontal())
                 .width(Length::Fill)
@@ -206,7 +223,7 @@ mod tests {
         items
             .iter()
             .find_map(|item| match item {
-                Item::Entry(e) if e.action == action => Some(*e),
+                Item::Entry(e) if e.action == action => Some(e.clone()),
                 _ => None,
             })
             .expect("entry exists")
@@ -214,17 +231,17 @@ mod tests {
 
     #[test]
     fn copy_is_enabled_only_with_a_selection() {
-        assert!(!entry(&items(false), Action::Copy).enabled);
-        assert!(entry(&items(true), Action::Copy).enabled);
+        assert!(!entry(&items(false, &Keymap::default()), Action::Copy).enabled);
+        assert!(entry(&items(true, &Keymap::default()), Action::Copy).enabled);
         // All other entries are always available.
         for action in [Action::Paste, Action::SelectAll, Action::SplitBelow, Action::SplitBeside, Action::ClosePane] {
-            assert!(entry(&items(false), action).enabled);
+            assert!(entry(&items(false, &Keymap::default()), action).enabled);
         }
     }
 
     #[test]
     fn entries_follow_the_specified_order_with_shortcuts() {
-        let shape: Vec<_> = items(true)
+        let shape: Vec<_> = items(true, &Keymap::default())
             .iter()
             .map(|item| match item {
                 Item::Entry(e) => format!("{} [{}]", e.label, e.shortcut),
@@ -247,8 +264,16 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_labels_follow_the_keymap() {
+        let mut keymap = Keymap::default();
+        keymap.set(keymap::Action::Copy, keymap::Chord::parse("ctrl+alt+k").unwrap()).unwrap();
+        assert_eq!(entry(&items(true, &keymap), Action::Copy).shortcut, "Ctrl+Alt+K");
+        assert_eq!(entry(&items(true, &keymap), Action::Paste).shortcut, "Ctrl+Shift+V");
+    }
+
+    #[test]
     fn menu_size_adds_items_separators_and_padding() {
-        let size = menu_size(&items(true));
+        let size = menu_size(&items(true, &Keymap::default()));
         assert_eq!(size.width, MENU_WIDTH);
         assert_eq!(size.height, 6.0 * ITEM_HEIGHT + 2.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
     }
