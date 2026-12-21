@@ -3599,6 +3599,30 @@ mod tests {
     }
 
     #[test]
+    fn every_overlay_builds_in_both_schemes() {
+        for scheme in [colors::Scheme::PatinaDark, colors::Scheme::PatinaLight] {
+            colors::set_scheme(scheme);
+            let mut app = app();
+            let id = app.focused().id;
+            app.menu = Some(menu::State { position: iced::Point::new(10.0, 20.0), can_copy: true, broadcast: Some((id, false)) });
+            app.pending_paste = Some(broadcast::PendingPaste { source: id, text: "a\nb".into(), panes: 3 });
+            app.pending_run = Some(guard::PendingRun {
+                origin: Origin::InputLine(app.tab().id),
+                bytes: b"reboot\r".to_vec(),
+                targets: vec![id],
+                warning: guard::LiveWarning { line: "reboot".into(), rule: "reboot".into(), hosts: vec!["db-live-1".into()], uncertain: true },
+            });
+            app.host_dialog = Some(hostdialog::State::new(vec!["list".into()]));
+            let mut picker = picker::Picker::new();
+            picker.set_query("dns".into());
+            app.picker = Some(picker);
+            app.focused_mut().search = Some(search::SearchState::new(0));
+            let _ = app.view();
+        }
+        colors::set_scheme(colors::Scheme::PatinaDark);
+    }
+
+    #[test]
     fn context_menu_opens_focuses_and_dispatches() {
         let mut app = app();
         let first = app.tab().focus;

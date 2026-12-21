@@ -346,7 +346,7 @@ impl State {
             .on_input(Msg::User)
             .on_submit(Msg::Open)
             .size(dim::font_ui())
-            .padding([0.0, 10.0])
+            .padding([10.0, 10.0])
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
         // The name only applies with "Save as host list": inert (greyed) without it.
@@ -354,11 +354,9 @@ impl State {
             .on_input_maybe(form.save.then_some(Msg::Name))
             .on_submit(Msg::Open)
             .size(dim::font_ui())
-            .padding([0.0, 10.0])
+            .padding([10.0, 10.0])
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
-        let user = container(user).height(Length::Fixed(dim::control_height())).align_y(iced::alignment::Vertical::Center);
-        let name = container(name).height(Length::Fixed(dim::control_height())).align_y(iced::alignment::Vertical::Center);
         let fields = row![overlay::labeled(tr("User"), user), overlay::labeled(tr("List name"), name)].spacing(10);
 
         let mut notes: Vec<Element<'_, Msg>> =
