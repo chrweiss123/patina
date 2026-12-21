@@ -1,0 +1,3 @@
+[build]
+# Systemlast niedrig halten
+jobs = 2

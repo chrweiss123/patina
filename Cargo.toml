@@ -1,0 +1,22 @@
+[package]
+name = "terminal"
+version = "0.1.0"
+edition = "2021"
+description = "Schlankes Terminal mit Split-Panes"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Standard-Features aus: kein D-Bus-Themenerkennung, nur das Nötige
+iced = { version = "0.14", default-features = false, features = [
+    "wgpu",
+    "tiny-skia",
+    "wayland",
+    "x11",
+    "canvas",
+    "thread-pool",
+] }
+
+[profile.dev]
+# Weniger Debug-Info spart Bauzeit und Speicher
+debug = 1
