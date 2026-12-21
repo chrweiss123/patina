@@ -9,6 +9,7 @@ mod divider;
 mod fonts;
 mod group;
 mod guard;
+mod hostdialog;
 mod hosts;
 mod i18n;
 mod keymap;
@@ -229,6 +230,8 @@ struct App {
     /// The broadcast input line of the visible tab has the keyboard focus (as far as
     /// we know: set when it is opened or typed in, cleared by clicks elsewhere).
     input_line_focused: bool,
+    /// The open "Open hosts" dialog, otherwise `None`.
+    host_dialog: Option<hostdialog::State>,
 }
 
 /// What the update banner is currently showing.
@@ -299,6 +302,8 @@ enum Message {
     Settings(settings_ui::Message),
     /// Broadcast badge, input line or paste confirmation.
     Broadcast(broadcast::Msg),
+    /// Message from the "Open hosts" dialog.
+    HostDialog(hostdialog::Msg),
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -416,6 +421,7 @@ impl App {
             next_group_id: 1,
             pending_paste: None,
             input_line_focused: false,
+            host_dialog: None,
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -856,6 +862,7 @@ impl App {
             }
             Message::Settings(message) => return self.settings_message(message),
             Message::Broadcast(message) => return self.broadcast_message(message),
+            Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::ConfigPoll => {
                 self.reload_settings();
                 return Task::none();
@@ -985,6 +992,14 @@ impl App {
                 if self.settings_dialog.is_some() {
                     return Task::none();
                 }
+                // The "Open hosts" dialog: its fields take the keys; Escape (which a text
+                // field captures) still cancels the dialog.
+                if self.host_dialog.is_some() {
+                    if matches!(key, Key::Named(Named::Escape)) {
+                        self.host_dialog = None;
+                    }
+                    return Task::none();
+                }
                 if self.pending_paste.is_some() {
                     return self.paste_confirmation_key(&key);
                 }
@@ -1029,7 +1044,7 @@ impl App {
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
-                if self.focused().search.is_some() || self.focused().rename.is_some() {
+                if self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() {
                     return Task::none();
                 }
                 let source = self.focused().id;
@@ -1106,6 +1121,7 @@ impl App {
             Action::MoveTabLeft => self.move_active_tab(-1),
             Action::MoveTabRight => self.move_active_tab(1),
             Action::OpenSettings => self.open_settings(),
+            Action::OpenHostList => return self.open_host_dialog(),
             Action::ToggleBroadcast => self.toggle_broadcast(self.active),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight => {
@@ -1195,6 +1211,9 @@ impl App {
     fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Task<Message> {
         if self.settings_dialog.is_some() {
             return self.dialog_key(key, modifiers, text);
+        }
+        if self.host_dialog.is_some() {
+            return self.host_dialog_key(key, modifiers);
         }
         // The paste confirmation is modal: Enter pastes, Escape cancels, nothing else counts.
         if self.pending_paste.is_some() {
@@ -1706,6 +1725,9 @@ impl App {
         if let Some(pending) = &self.pending_paste {
             layers.push(Element::from(broadcast::confirm_dialog(pending)).map(Message::Broadcast));
         }
+        if let Some(dialog) = &self.host_dialog {
+            layers.push(dialog.view().map(Message::HostDialog));
+        }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = &self.settings_dialog {
             layers.push(dialog.view(&self.settings, &self.keymap).map(Message::Settings));
@@ -1842,6 +1864,61 @@ impl App {
     }
 }
 
+/// The "Open hosts" dialog.
+impl App {
+    /// Opens the dialog (one at a time) with the focus in its list field. The
+    /// names of the saved host lists are read once, for the "replaces" hint.
+    fn open_host_dialog(&mut self) -> Task<Message> {
+        self.menu = None;
+        self.input_line_focused = false;
+        let dialog = self.host_dialog.get_or_insert_with(|| {
+            let existing = hosts::lists::default_path()
+                .and_then(|path| hosts::lists::load(&path).ok())
+                .map(|lists| lists.into_iter().map(|list| list.name).collect())
+                .unwrap_or_default();
+            hostdialog::State::new(existing)
+        });
+        iced::widget::operation::focus(dialog.editor_id.clone())
+    }
+
+    /// Handles a message of the dialog; "Open" saves the list if asked to and opens the hosts.
+    fn host_dialog_message(&mut self, message: hostdialog::Msg) -> Task<Message> {
+        let Some(dialog) = &mut self.host_dialog else {
+            return Task::none();
+        };
+        match dialog.update(message) {
+            hostdialog::Outcome::Nothing => Task::none(),
+            hostdialog::Outcome::Cancel => {
+                self.host_dialog = None;
+                Task::none()
+            }
+            hostdialog::Outcome::Open(request) => {
+                self.host_dialog = None;
+                // A failed save is reported, the hosts are opened anyway.
+                if let (Some(list), Some(path)) = (request.save, hosts::lists::default_path()) {
+                    if let Err(err) = hosts::lists::add_list(&path, list) {
+                        self.add_notice(err);
+                    }
+                }
+                self.open_hosts(request.name, request.hosts, request.user)
+            }
+        }
+    }
+
+    /// Keys the dialog's fields left unhandled: nothing reaches the shell. Escape
+    /// cancels, Ctrl+Enter opens.
+    fn host_dialog_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        if matches!(key, Key::Named(Named::Escape)) {
+            self.host_dialog = None;
+            return Task::none();
+        }
+        if hostdialog::is_open_chord(key, modifiers) {
+            return self.host_dialog_message(hostdialog::Msg::Open);
+        }
+        Task::none()
+    }
+}
+
 /// Host groups and broadcast.
 impl App {
     /// Text of a tab in the tab strip: its fixed title (group tabs), otherwise the
@@ -1919,7 +1996,6 @@ impl App {
     /// validated again by `hosts::command` (invalid ones are skipped with a notice),
     /// ssh/tsh start directly without a shell, and each opened host is recorded in
     /// the history when that source is enabled.
-    #[allow(dead_code)] // wired up by the host picker and the "Open hosts" dialog
     fn open_hosts(&mut self, name: String, chosen: Vec<hosts::Host>, user: Option<String>) -> Task<Message> {
         let user = user.as_deref().map(str::trim).filter(|user| !user.is_empty());
         let mut members = Vec::new();
@@ -3039,6 +3115,74 @@ mod tests {
         assert!(wait_for(&app, "$"), "{}", screen(&app));
         assert!(!has_output(&app, "hidden-42"), "{}", screen(&app));
         assert!(!has_output(&app, "echo hidden"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn host_dialog_opens_and_closes() {
+        let mut app = app();
+        assert!(app.host_dialog.is_none());
+        // Shortcut: opens; Escape cancels.
+        ctrl(&mut app, "l", true);
+        assert!(app.host_dialog.is_some());
+        escape(&mut app);
+        assert!(app.host_dialog.is_none());
+        // Context menu entry: closes the menu, opens the dialog.
+        let id = app.focused().id;
+        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 20.0) }));
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::OpenHostList)));
+        assert!(app.menu.is_none());
+        assert!(app.host_dialog.is_some());
+        // An Escape captured by a text field cancels too; so does "Cancel".
+        let _ = app.update(Message::SearchKey(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modified_key: Key::Named(Named::Escape),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }));
+        assert!(app.host_dialog.is_none());
+        ctrl(&mut app, "l", true);
+        let _ = app.update(Message::HostDialog(hostdialog::Msg::Cancel));
+        assert!(app.host_dialog.is_none());
+        // Ctrl+Enter with nothing to open (no hosts, then an invalid user) keeps it open.
+        ctrl(&mut app, "l", true);
+        let ctrl_enter = || press(Key::Named(Named::Enter), Modifiers::CTRL, None);
+        let _ = app.update(ctrl_enter());
+        assert!(app.host_dialog.is_some());
+        let paste = iced::widget::text_editor::Edit::Paste(Arc::new("web01 web02".to_owned()));
+        let _ = app.update(Message::HostDialog(hostdialog::Msg::Edit(iced::widget::text_editor::Action::Edit(paste))));
+        let _ = app.update(Message::HostDialog(hostdialog::Msg::User("-oProxyCommand=x".to_owned())));
+        let _ = app.update(ctrl_enter());
+        let _ = app.update(Message::HostDialog(hostdialog::Msg::Open));
+        assert!(app.host_dialog.is_some());
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tab().panes.len(), 1, "nothing was opened");
+        // Opening the dialog again keeps its content.
+        ctrl(&mut app, "l", true);
+        assert_eq!(app.host_dialog.as_ref().map(|d| d.form.parsed().valid.len()), Some(2));
+        let _ = app.view();
+    }
+
+    #[test]
+    fn keys_do_not_reach_the_shell_while_the_host_dialog_is_open() {
+        let mut app = app();
+        ctrl(&mut app, "l", true);
+        type_text(&mut app, "echo hidden-$((6*7))");
+        enter(&mut app);
+        // No shortcut works behind the dialog (e.g. a new tab), and pastes are dropped.
+        ctrl(&mut app, "t", true);
+        assert_eq!(app.tabs.len(), 1);
+        let _ = app.update(Message::Paste(Some("echo pasted-$((6*7))\n".to_owned())));
+        assert!(app.pending_paste.is_none());
+        escape(&mut app);
+        assert!(app.host_dialog.is_none());
+        enter(&mut app);
+        assert!(wait_for(&app, "$"), "{}", screen(&app));
+        assert!(!has_output(&app, "hidden-42"), "{}", screen(&app));
+        assert!(!has_output(&app, "pasted-42"), "{}", screen(&app));
+        assert!(!screen(&app).contains("echo"), "{}", screen(&app));
     }
 
     #[test]

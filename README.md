@@ -93,6 +93,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+0                  | Reset zoom                                     | `zoom_reset`    |
 | Ctrl+Shift+R            | Rename pane                                    | `rename_pane`   |
 | Ctrl+Comma              | Open settings                                  | `open_settings` |
+| Ctrl+Shift+L            | Open a host list (paste host names)            | `open_host_list` |
 | Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 
@@ -112,8 +113,8 @@ cancels.
 - A click focuses a pane. Dividers between panes can be dragged. The mouse
   wheel scrolls the history.
 - Right click opens the context menu (copy, paste, select all, split, rename
-  pane, close pane, settings). In programs that use mouse mode, use
-  Shift+right click.
+  pane, close pane, open host list, settings). In programs that use mouse
+  mode, use Shift+right click.
 - Ctrl+click on an `http`/`https` address opens it in the browser.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
   over the tab bar to scroll when there are many tabs.
@@ -145,6 +146,21 @@ broadcast button in the title bar.
 
 When a session is restored, group tabs keep their title and layout, but their
 panes come back as plain shells without host names, and broadcast is off.
+
+### Open a host list
+
+Ctrl+Shift+L (or "Open host list…" in the context menu) opens a dialog for
+any list of host names: paste it from a spreadsheet, a ticket or a file.
+
+- Host names may be separated by line breaks, spaces, tabs, commas or
+  semicolons; `#` starts a comment. Duplicates are removed, entries that are
+  no valid host name are listed in red and skipped.
+- User: empty uses each entry's own user (`root@web01`) or the ssh default;
+  a name here applies to all hosts.
+- "Save as host list" stores the hosts under a name (an existing list with
+  that name is replaced). A saved list keeps one user for all its hosts.
+- Ctrl+Enter or "Open" opens one host in a new pane, several as a group (see
+  above). Esc cancels.
 
 ## Settings
 
