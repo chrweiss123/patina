@@ -27,7 +27,7 @@ use crate::colors::{self, dimmed, rgb_for_index, to_iced};
 use crate::links;
 use crate::menu;
 use crate::search::{self, Highlight};
-use crate::session::Listener;
+use crate::session::{Listener, PaneId};
 
 /// Line height as a multiple of the font size.
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
@@ -174,6 +174,9 @@ pub enum Selecting {
 
 /// Canvas for a terminal.
 pub struct TerminalView<'a> {
+    /// The pane shown. iced may hand this canvas the state of another tab's pane
+    /// (pane grids of all tabs start with the same handles), so the state remembers it.
+    pub pane: PaneId,
     pub term: &'a Arc<FairMutex<Term<Listener>>>,
     pub cache: &'a Cache,
     pub metrics: CellMetrics,
@@ -186,6 +189,8 @@ pub struct TerminalView<'a> {
 
 #[derive(Default)]
 pub struct ViewState {
+    /// Pane this state belongs to (`None`: not used yet).
+    pane: Option<PaneId>,
     size: Size,
     dragging: bool,
     /// Cell and half of the last reported selection position (saves redraws).
@@ -200,6 +205,23 @@ pub struct ViewState {
     shift: bool,
 }
 
+impl ViewState {
+    /// Claims the state for `pane` and returns the size to report, if it is new.
+    /// State left over from another pane is reset, so its size is reported again
+    /// and its clicks and drags do not carry over; the modifiers stay, they are
+    /// the keyboard's and not the pane's.
+    fn track(&mut self, pane: PaneId, size: Size) -> Option<Size> {
+        if self.pane != Some(pane) {
+            *self = ViewState { pane: Some(pane), ctrl: self.ctrl, shift: self.shift, ..ViewState::default() };
+        }
+        if size != self.size && size.width >= 1.0 && size.height >= 1.0 {
+            self.size = size;
+            return Some(size);
+        }
+        None
+    }
+}
+
 impl Program<ViewEvent> for TerminalView<'_> {
     type State = ViewState;
 
@@ -210,9 +232,8 @@ impl Program<ViewEvent> for TerminalView<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<Action<ViewEvent>> {
-        if bounds.size() != state.size && bounds.width >= 1.0 && bounds.height >= 1.0 {
-            state.size = bounds.size();
-            return Some(Action::publish(ViewEvent::Resized(state.size)));
+        if let Some(size) = state.track(self.pane, bounds.size()) {
+            return Some(Action::publish(ViewEvent::Resized(size)));
         }
 
         if let Event::Keyboard(keyboard_event) = event {
@@ -314,12 +335,14 @@ impl Program<ViewEvent> for TerminalView<'_> {
             return None;
         }
 
-        let mode = *self.term.lock().mode();
+        let (mode, columns, lines) = {
+            let term = self.term.lock();
+            (*term.mode(), term.columns(), term.screen_lines())
+        };
         let up = steps > 0.0;
         let count = steps.abs() as usize;
         let message = if mode.intersects(TermMode::MOUSE_MODE) {
-            let column = (position.x / self.metrics.width) as usize + 1;
-            let row = (position.y / self.metrics.height) as usize + 1;
+            let (column, row) = report_cell(position, self.metrics, columns, lines);
             let report = mouse_wheel_report(up, column, row, mode.contains(TermMode::SGR_MOUSE));
             ViewEvent::Write(report.repeat(count))
         } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
@@ -420,6 +443,23 @@ impl TerminalView<'_> {
     }
 }
 
+/// Cell for a mouse report (column and row start at 1). The canvas can be up to
+/// a cell larger than the grid, so the position is clamped to the grid.
+fn report_cell(position: Point, metrics: CellMetrics, columns: usize, lines: usize) -> (usize, usize) {
+    let cell = |at: f32, size: f32, count: usize| ((at / size).floor().max(0.0) as usize).min(count.max(1) - 1) + 1;
+    (cell(position.x, metrics.width, columns), cell(position.y, metrics.height, lines))
+}
+
+/// Whether the cursor at this screen row and column lies inside the grid.
+fn cursor_on_screen(row: i32, col: usize, lines: usize, columns: usize) -> bool {
+    (0..lines as i32).contains(&row) && col < columns
+}
+
+/// Whether the cursor (on a wide character: two cells) covers this cell.
+fn cursor_covers(cursor: (i32, usize), wide: bool, row: i32, col: usize) -> bool {
+    row == cursor.0 && (col == cursor.1 || (wide && col == cursor.1 + 1))
+}
+
 /// Mouse wheel report for programs in mouse mode (column and row start at 1).
 fn mouse_wheel_report(up: bool, column: usize, row: usize, sgr: bool) -> Vec<u8> {
     let button = if up { 64 } else { 65 };
@@ -448,6 +488,8 @@ fn paint(
     let cursor = content.cursor;
     let cursor_row = cursor.point.line.0 + offset;
     let cursor_col = cursor.point.column.0;
+    // A wide character (CJK, emoji) takes two cells; the cursor covers both.
+    let cursor_wide = term.grid()[cursor.point].flags.contains(Flags::WIDE_CHAR);
     // In the "off" phase of blinking the focused pane shows no cursor at all.
     let blink_hidden = focused && !cursor_visible;
     let block_cursor = focused && !blink_hidden && cursor.shape == CursorShape::Block;
@@ -483,7 +525,7 @@ fn paint(
         if let Some(kind) = marks.kind_at(indexed.point.line.0, col) {
             (fg, bg) = search::match_colors(kind, fg);
         }
-        if block_cursor && row == cursor_row && col == cursor_col {
+        if block_cursor && cursor_covers((cursor_row, cursor_col), cursor_wide, row, col) {
             fg = default_bg;
             bg = rgb_for_index(258, overrides);
         }
@@ -522,11 +564,14 @@ fn paint(
     painter.finish_row(frame);
 
     // Cursor shapes that do not color the cell (the focused block is handled above).
-    let on_screen = cursor_row >= 0 && (cursor_row as f32) * metrics.height < frame.height();
+    // The canvas can be up to a cell larger than the grid: no cursor in that strip
+    // when the cursor row is scrolled out of view.
+    let on_screen = cursor_on_screen(cursor_row, cursor_col, term.screen_lines(), term.columns());
     if on_screen && !blink_hidden && cursor.shape != CursorShape::Hidden {
         let color = to_iced(rgb_for_index(258, overrides));
         let origin = Point::new(cursor_col as f32 * metrics.width, cursor_row as f32 * metrics.height);
-        let cell = Size::new(metrics.width, metrics.height);
+        let cells = if cursor_wide { 2.0 } else { 1.0 };
+        let cell = Size::new(cells * metrics.width, metrics.height);
         match cursor.shape {
             CursorShape::Block if focused => {}
             CursorShape::Block | CursorShape::HollowBlock => {
@@ -535,7 +580,7 @@ fn paint(
             }
             CursorShape::Underline => {
                 let at = Point::new(origin.x, origin.y + metrics.height - LINE_THICKNESS);
-                frame.fill_rectangle(at, Size::new(metrics.width, LINE_THICKNESS), color);
+                frame.fill_rectangle(at, Size::new(cell.width, LINE_THICKNESS), color);
             }
             CursorShape::Beam => {
                 frame.fill_rectangle(origin, Size::new(LINE_THICKNESS, metrics.height), color);
@@ -686,6 +731,64 @@ mod tests {
     fn wheel_report_formats() {
         assert_eq!(mouse_wheel_report(true, 5, 7, true), b"\x1b[<64;5;7M".to_vec());
         assert_eq!(mouse_wheel_report(false, 5, 7, false), vec![0x1b, b'[', b'M', 97, 37, 39]);
+    }
+
+    fn metrics() -> CellMetrics {
+        CellMetrics { width: 10.0, height: 20.0, font_size: 14.0, font: DEFAULT_FONT }
+    }
+
+    #[test]
+    fn mouse_reports_stay_inside_the_grid() {
+        let m = metrics();
+        assert_eq!(report_cell(Point::new(0.0, 0.0), m, 80, 24), (1, 1));
+        assert_eq!(report_cell(Point::new(45.0, 61.0), m, 80, 24), (5, 4));
+        // The strip right of and below the grid belongs to the last column and row.
+        assert_eq!(report_cell(Point::new(805.0, 485.0), m, 80, 24), (80, 24));
+        assert_eq!(report_cell(Point::new(5000.0, 5000.0), m, 80, 24), (80, 24));
+        assert_eq!(report_cell(Point::new(-3.0, -3.0), m, 80, 24), (1, 1));
+    }
+
+    #[test]
+    fn cursor_outside_the_grid_is_not_drawn() {
+        assert!(cursor_on_screen(0, 0, 24, 80));
+        assert!(cursor_on_screen(23, 79, 24, 80));
+        assert!(!cursor_on_screen(24, 0, 24, 80), "leftover strip below the grid");
+        assert!(!cursor_on_screen(-1, 0, 24, 80), "scrolled out at the top");
+        assert!(!cursor_on_screen(5, 80, 24, 80));
+    }
+
+    #[test]
+    fn cursor_on_a_wide_character_covers_both_cells() {
+        let term = crate::search::tests::term_with(3, 10, "a\u{4e2d}\x1b[1;2H");
+        let point = term.renderable_content().cursor.point;
+        assert_eq!(point.column.0, 1);
+        assert!(term.grid()[point].flags.contains(Flags::WIDE_CHAR));
+        assert!(cursor_covers((0, 1), true, 0, 1));
+        assert!(cursor_covers((0, 1), true, 0, 2));
+        assert!(!cursor_covers((0, 1), false, 0, 2));
+        assert!(!cursor_covers((0, 1), true, 1, 2));
+        // Cursor placed on the spacer half: alacritty moves it onto the character.
+        let term = crate::search::tests::term_with(3, 10, "a\u{4e2d}\x1b[1;3H");
+        assert_eq!(term.renderable_content().cursor.point.column.0, 1);
+    }
+
+    #[test]
+    fn view_state_from_another_pane_is_reset() {
+        let size = Size::new(800.0, 480.0);
+        let mut state = ViewState::default();
+        assert_eq!(state.track(1, size), Some(size));
+        assert_eq!(state.track(1, size), None);
+        state.dragging = true;
+        state.last_click = Some((Instant::now(), GridPoint::new(Line(0), Column(0)), 1));
+        state.ctrl = true;
+        // Same size, but another pane (another tab reusing the widget tree).
+        assert_eq!(state.track(2, size), Some(size));
+        assert!(!state.dragging && state.last_click.is_none());
+        assert!(state.ctrl, "modifiers belong to the keyboard");
+        // Too small: no report, but the pane is claimed.
+        let mut state = ViewState::default();
+        assert_eq!(state.track(3, Size::new(0.0, 0.0)), None);
+        assert_eq!(state.track(3, size), Some(size));
     }
 
     #[test]
