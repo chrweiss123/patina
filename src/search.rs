@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Suche im Terminalinhalt einschließlich Scrollback: Treffer, Zustand der
-//! Suchleiste und deren Darstellung.
+//! Search in the terminal content including the scrollback: matches, search
+//! bar state and its rendering.
 //!
-//! Gesucht wird ausschließlich als literaler Text über die Zellen des Rasters
-//! (kein regulärer Ausdruck), damit Eingaben nichts auslösen können und die
-//! Laufzeit beschränkt bleibt.
+//! Only literal text is searched across the grid cells (no regular
+//! expressions), so input cannot trigger anything and the running time stays
+//! bounded.
 
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
@@ -17,12 +17,12 @@ use crate::colors::{self, to_iced};
 use iced::widget::{button, container, row, text, text_input};
 use iced::{Border, Element, Length};
 
-/// Längste Suchanfrage in Zeichen (begrenzt den Aufwand pro Zeile).
+/// Longest search query in characters (bounds the work per row).
 pub const MAX_QUERY_CHARS: usize = 128;
-/// Mehr Treffer werden nicht gesammelt.
+/// No more matches are collected beyond this.
 pub const MAX_MATCHES: usize = 10_000;
 
-/// Ein Treffer: Zeile (Rasterkoordinate, Verlauf ist negativ) und Spaltenbereich (einschließlich).
+/// A match: line (grid coordinate, history is negative) and column range (inclusive).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Match {
     pub line: i32,
@@ -30,33 +30,33 @@ pub struct Match {
     pub end: usize,
 }
 
-/// Art der Hervorhebung einer Zelle.
+/// Kind of highlight for a cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatchKind {
     Normal,
     Active,
 }
 
-/// Farben (Vordergrund, Hintergrund) einer Trefferzelle.
+/// Colors (foreground, background) of a match cell.
 pub fn match_colors(kind: MatchKind, fg: Rgb) -> (Rgb, Rgb) {
     match kind {
         MatchKind::Normal => (fg, colors::SEARCH_MATCH),
-        // Dunkle Schrift auf Kupfer (Kontrast in colors.rs geprüft).
+        // Dark text on copper (contrast checked in colors.rs).
         MatchKind::Active => (colors::BACKGROUND, colors::SEARCH_MATCH_ACTIVE),
     }
 }
 
-/// Eine darstellbare Zelle einer Zeile (ohne Platzhalter breiter Zeichen).
+/// A displayable cell of a row (without placeholders for wide characters).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowCell {
     pub c: char,
-    /// Erste Spalte der Zelle.
+    /// First column of the cell.
     pub col: usize,
-    /// Belegte Spalten (2 bei breiten Zeichen).
+    /// Occupied columns (2 for wide characters).
     pub width: usize,
 }
 
-/// Die Zellen einer Rasterzeile; Leerzellen werden zu Leerzeichen.
+/// The cells of a grid row; empty cells become spaces.
 pub fn row_cells(grid: &Grid<Cell>, line: i32) -> Vec<RowCell> {
     let row = &grid[Line(line)];
     let mut cells = Vec::with_capacity(grid.columns());
@@ -72,7 +72,7 @@ pub fn row_cells(grid: &Grid<Cell>, line: i32) -> Vec<RowCell> {
     cells
 }
 
-/// Vereinheitlicht Groß-/Kleinschreibung für den Vergleich.
+/// Normalizes letter case for comparison.
 fn fold(c: char, case_sensitive: bool) -> char {
     if case_sensitive {
         c
@@ -81,8 +81,8 @@ fn fold(c: char, case_sensitive: bool) -> char {
     }
 }
 
-/// Alle Treffer von `query` im ganzen Raster (Verlauf und Bildschirm), sortiert und
-/// überlappungsfrei. Zweiter Wert: `true`, wenn bei [`MAX_MATCHES`] abgebrochen wurde.
+/// All matches of `query` in the whole grid (history and screen), sorted and
+/// non-overlapping. Second value: `true` if it stopped at [`MAX_MATCHES`].
 pub fn find_all<T>(term: &Term<T>, query: &str, case_sensitive: bool) -> (Vec<Match>, bool) {
     let needle: Vec<char> =
         query.chars().take(MAX_QUERY_CHARS).map(|c| fold(c, case_sensitive)).collect();
@@ -112,7 +112,7 @@ pub fn find_all<T>(term: &Term<T>, query: &str, case_sensitive: bool) -> (Vec<Ma
     (found, false)
 }
 
-/// Scrollt so, dass der Treffer sichtbar ist (mittig, falls er es noch nicht war).
+/// Scrolls so the match is visible (centered if it was not visible before).
 pub fn reveal<T: EventListener>(term: &mut Term<T>, found: &Match) {
     let offset = term.grid().display_offset() as i32;
     let screen = term.screen_lines() as i32;
@@ -125,18 +125,18 @@ pub fn reveal<T: EventListener>(term: &mut Term<T>, found: &Match) {
     term.scroll_display(Scroll::Delta(target - offset));
 }
 
-/// Zustand der Suchleiste eines Panes.
+/// State of a pane's search bar.
 pub struct SearchState {
-    /// Kennung des Eingabefelds (für den Fokus).
+    /// Identifier of the input field (for focus).
     pub id: iced::widget::Id,
     pub query: String,
     pub case_sensitive: bool,
     pub matches: Vec<Match>,
-    /// Index des aktuellen Treffers in `matches`.
+    /// Index of the current match in `matches`.
     pub current: Option<usize>,
-    /// Wegen Obergrenze unvollständig.
+    /// Incomplete because of the upper limit.
     truncated: bool,
-    /// Scroll-Position beim Öffnen; wird beim Schließen wiederhergestellt.
+    /// Scroll position when opened; restored on close.
     saved_offset: usize,
 }
 
@@ -153,7 +153,7 @@ impl SearchState {
         }
     }
 
-    /// Neue Eingabe: sucht neu und springt zum ersten Treffer ab der sichtbaren Oberkante.
+    /// New input: searches again and jumps to the first match from the visible top edge.
     pub fn set_query<T: EventListener>(&mut self, query: &str, term: &mut Term<T>) {
         self.query = query.chars().take(MAX_QUERY_CHARS).collect();
         self.recompute(term);
@@ -161,20 +161,20 @@ impl SearchState {
         self.current = if self.matches.is_empty() {
             None
         } else {
-            // Erster Treffer ab der Oberkante, sonst der letzte (jüngste) davor.
+            // First match from the top edge, otherwise the last (most recent) one before it.
             Some(self.matches.iter().position(|m| m.line >= top).unwrap_or(self.matches.len() - 1))
         };
         self.reveal_current(term);
     }
 
-    /// Schaltet die Beachtung der Groß-/Kleinschreibung um und sucht neu.
+    /// Toggles case sensitivity and searches again.
     pub fn toggle_case<T: EventListener>(&mut self, term: &mut Term<T>) {
         self.case_sensitive = !self.case_sensitive;
         let query = self.query.clone();
         self.set_query(&query, term);
     }
 
-    /// Springt zum nächsten (`forward`) bzw. vorigen Treffer; am Ende geht es von vorn weiter.
+    /// Jumps to the next (`forward`) or previous match; wraps around at the end.
     pub fn step<T: EventListener>(&mut self, forward: bool, term: &mut Term<T>) {
         let count = self.matches.len();
         if count == 0 {
@@ -189,7 +189,7 @@ impl SearchState {
         self.reveal_current(term);
     }
 
-    /// Aktualisiert die Treffer nach neuer Ausgabe; der aktuelle Treffer bleibt, wenn möglich.
+    /// Updates the matches after new output; the current match is kept if possible.
     pub fn refresh<T>(&mut self, term: &Term<T>) {
         let previous = self.current.and_then(|i| self.matches.get(i).copied());
         let fallback = self.current.unwrap_or(0);
@@ -202,7 +202,7 @@ impl SearchState {
         });
     }
 
-    /// Stellt die Scroll-Position von vor der Suche wieder her.
+    /// Restores the scroll position from before the search.
     pub fn restore_position<T: EventListener>(&self, term: &mut Term<T>) {
         let offset = term.grid().display_offset() as i32;
         term.scroll_display(Scroll::Delta(self.saved_offset as i32 - offset));
@@ -218,13 +218,13 @@ impl SearchState {
         }
     }
 
-    /// Anzeige „3/17“, „keine Treffer“ oder leer bei leerer Eingabe.
+    /// Display "3/17", "No matches" or empty for empty input.
     pub fn counter(&self) -> String {
         if self.query.is_empty() {
             return String::new();
         }
         match self.current {
-            None => "keine Treffer".to_owned(),
+            None => "No matches".to_owned(),
             Some(i) => format!("{}/{}{}", i + 1, self.matches.len(), if self.truncated { "+" } else { "" }),
         }
     }
@@ -234,7 +234,7 @@ impl SearchState {
     }
 }
 
-/// Treffer zum Einfärben beim Zeichnen.
+/// Matches to highlight when drawing.
 #[derive(Clone, Copy)]
 pub struct Highlight<'a> {
     pub matches: &'a [Match],
@@ -244,7 +244,7 @@ pub struct Highlight<'a> {
 impl<'a> Highlight<'a> {
     pub const NONE: Highlight<'static> = Highlight { matches: &[], current: None };
 
-    /// Läufer über die Treffer der sichtbaren Zeilen `top..=bottom` (Rasterkoordinaten).
+    /// Cursor over the matches of the visible rows `top..=bottom` (grid coordinates).
     pub fn visible(&self, top: i32, bottom: i32) -> MatchCursor<'a> {
         let first = self.matches.partition_point(|m| m.line < top);
         let last = self.matches.partition_point(|m| m.line <= bottom);
@@ -252,7 +252,7 @@ impl<'a> Highlight<'a> {
     }
 }
 
-/// Fragt zeilenweise (aufsteigend) ab, ob eine Zelle in einem Treffer liegt.
+/// Queries row by row (ascending) whether a cell lies within a match.
 pub struct MatchCursor<'a> {
     matches: &'a [Match],
     base: usize,
@@ -261,7 +261,7 @@ pub struct MatchCursor<'a> {
 }
 
 impl MatchCursor<'_> {
-    /// Muss mit aufsteigenden Zellen (Zeile, dann Spalte) aufgerufen werden.
+    /// Must be called with ascending cells (row, then column).
     pub fn kind_at(&mut self, line: i32, col: usize) -> Option<MatchKind> {
         while let Some(m) = self.matches.get(self.next) {
             if m.line < line || (m.line == line && m.end < col) {
@@ -279,7 +279,7 @@ impl MatchCursor<'_> {
     }
 }
 
-/// Meldungen der Suchleiste.
+/// Messages from the search bar.
 #[derive(Clone, Debug)]
 pub enum SearchMsg {
     Input(String),
@@ -289,7 +289,7 @@ pub enum SearchMsg {
     Close,
 }
 
-/// Die Suchleiste (wird oben rechts im Pane eingeblendet).
+/// The search bar (shown at the top right of the pane).
 pub fn bar(state: &SearchState) -> Element<'_, SearchMsg> {
     let small = |label: &'static str| text(label).size(13);
     let case_button = button(small("Aa"))
@@ -298,7 +298,7 @@ pub fn bar(state: &SearchState) -> Element<'_, SearchMsg> {
         .style(if state.case_sensitive { button::primary } else { button::secondary });
     let counter = text(state.counter()).size(13).width(Length::Shrink);
     let content = row![
-        text_input("Suchen …", &state.query)
+        text_input("Search…", &state.query)
             .id(state.id.clone())
             .on_input(SearchMsg::Input)
             .size(13)
@@ -349,7 +349,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Terminal mit `lines` Zeilen und Verlauf; `input` wird wie Shell-Ausgabe verarbeitet.
+    /// Terminal with `lines` rows and history; `input` is processed like shell output.
     pub(crate) fn term_with(lines: usize, columns: usize, input: &str) -> Term<Quiet> {
         let config = Config { scrolling_history: 100, ..Config::default() };
         let mut term = Term::new(config, &Size(lines, columns), Quiet);
@@ -360,8 +360,8 @@ pub(crate) mod tests {
 
     #[test]
     fn finds_literal_matches_ignoring_case_by_default() {
-        let term = term_with(5, 30, "Hallo Welt\r\nhallo hallo\r\n");
-        let (found, truncated) = find_all(&term, "HALLO", false);
+        let term = term_with(5, 30, "Hello World\r\nhello hello\r\n");
+        let (found, truncated) = find_all(&term, "HELLO", false);
         assert!(!truncated);
         assert_eq!(
             found,
@@ -371,7 +371,7 @@ pub(crate) mod tests {
                 Match { line: 1, start: 6, end: 10 },
             ]
         );
-        let (exact, _) = find_all(&term, "Hallo", true);
+        let (exact, _) = find_all(&term, "Hello", true);
         assert_eq!(exact, vec![Match { line: 0, start: 0, end: 4 }]);
     }
 
@@ -401,31 +401,31 @@ pub(crate) mod tests {
 
     #[test]
     fn searches_scrollback_and_scrolls_to_matches() {
-        let input: String = (1..=30).map(|n| format!("zeile {n}\r\n")).collect();
+        let input: String = (1..=30).map(|n| format!("line {n}\r\n")).collect();
         let mut term = term_with(5, 30, &input);
-        let (found, _) = find_all(&term, "zeile 3", true);
-        // „zeile 3“ und „zeile 30“ – letztere liegt im Bildschirm, erstere im Verlauf.
+        let (found, _) = find_all(&term, "line 3", true);
+        // "line 3" and "line 30": the latter is on screen, the former in the history.
         assert_eq!(found.len(), 2);
         assert!(found[0].line < 0);
 
         let mut state = SearchState::new(0);
-        state.set_query("zeile 3", &mut term);
+        state.set_query("line 3", &mut term);
         assert_eq!(state.counter(), "2/2");
         assert_eq!(term.grid().display_offset(), 0);
 
-        // Zurück zum Treffer im Verlauf: Ansicht scrollt dorthin.
+        // Back to the match in the history: the view scrolls there.
         state.step(false, &mut term);
         assert_eq!(state.counter(), "1/2");
         let offset = term.grid().display_offset() as i32;
-        assert!((0..5).contains(&(found[0].line + offset)), "Treffer sichtbar");
+        assert!((0..5).contains(&(found[0].line + offset)), "match visible");
 
-        // Weiter springt zum zweiten, Umlauf zurück zum ersten.
+        // Next jumps to the second one, wrapping around returns to the first.
         state.step(true, &mut term);
         assert_eq!(state.counter(), "2/2");
         state.step(true, &mut term);
         assert_eq!(state.counter(), "1/2");
 
-        // Schließen stellt die Ausgangsposition wieder her.
+        // Closing restores the original position.
         state.restore_position(&mut term);
         assert_eq!(term.grid().display_offset(), 0);
     }
@@ -436,11 +436,11 @@ pub(crate) mod tests {
         let mut state = SearchState::new(0);
         assert_eq!(state.counter(), "");
         state.set_query("zzz", &mut term);
-        assert_eq!(state.counter(), "keine Treffer");
+        assert_eq!(state.counter(), "No matches");
         state.set_query("B", &mut term);
         assert_eq!(state.counter(), "1/1");
         state.toggle_case(&mut term);
-        assert_eq!(state.counter(), "keine Treffer");
+        assert_eq!(state.counter(), "No matches");
     }
 
     #[test]

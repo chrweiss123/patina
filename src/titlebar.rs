@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kopfleiste mit Tabs und Fenstersteuerung (Client-side Decorations).
+//! Header bar with tabs and window controls (client-side decorations).
 //!
-//! Das Modul zeichnet nur und meldet Ereignisse als [`Event`]; die Zustandsänderungen
-//! (Tabs, Fenster) führt die Anwendung aus.
+//! This module only draws and reports events as [`Event`]; the application
+//! performs the state changes (tabs, window).
 
 use iced::mouse::Interaction;
 use iced::widget::canvas::{self, Cache, Canvas, Geometry, LineCap, Path, Program, Stroke};
@@ -10,10 +10,10 @@ use iced::widget::{button, column, container, mouse_area, row, text, Space};
 use iced::window::Direction;
 use iced::{Background, Border, Color, Element, Font, Length, Point, Rectangle, Renderer, Size, Theme};
 
-/// Kennung eines Tabs; bleibt beim Umsortieren gleich.
+/// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
 
-// TODO: später durch die Konstanten aus `colors.rs` ersetzen.
+// TODO: replace with the constants from `colors.rs`.
 const BAR_BACKGROUND: Color = Color::from_rgb(0x1b as f32 / 255.0, 0x18 as f32 / 255.0, 0x16 as f32 / 255.0);
 const TAB_ACTIVE: Color = Color::from_rgb(0x26 as f32 / 255.0, 0x20 as f32 / 255.0, 0x1c as f32 / 255.0);
 const HOVER: Color = Color::from_rgb(0x2a as f32 / 255.0, 0x1f as f32 / 255.0, 0x1a as f32 / 255.0);
@@ -21,66 +21,66 @@ const ACCENT: Color = Color::from_rgb(0x4f as f32 / 255.0, 0xa2 as f32 / 255.0, 
 const TEXT: Color = Color::from_rgb(0xf4 as f32 / 255.0, 0xf0 as f32 / 255.0, 0xe8 as f32 / 255.0);
 const MUTED: Color = Color::from_rgb(0xa3 as f32 / 255.0, 0x9a as f32 / 255.0, 0x8e as f32 / 255.0);
 
-/// Höhe der Kopfleiste in Pixeln.
+/// Height of the header bar in pixels.
 pub const BAR_HEIGHT: f32 = 38.0;
 const TAB_HEIGHT: f32 = 30.0;
-/// Größte Breite eines Tabs.
+/// Maximum width of a tab.
 const TAB_MAX_WIDTH: f32 = 220.0;
 const TAB_FONT_SIZE: f32 = 13.0;
-/// Zeichenbreite der (nichtproportionalen) Tab-Schrift.
+/// Character width of the (monospace) tab font.
 const TAB_CHAR_WIDTH: f32 = TAB_FONT_SIZE * 0.602;
 const TAB_PADDING: f32 = 8.0;
 const CLOSE_SIZE: f32 = 18.0;
 const BUTTON_SIZE: f32 = 26.0;
 const LOGO_SIZE: f32 = 24.0;
-/// Platz der Kopfleiste neben den Tabs: Logo, „+“, Fenstertasten und Abstände.
+/// Space in the header bar besides the tabs: logo, "+", window buttons and gaps.
 const CHROME_WIDTH: f32 = 8.0 + LOGO_SIZE + 8.0 + 6.0 + BUTTON_SIZE + 8.0 + 3.0 * BUTTON_SIZE + 2.0 * 4.0 + 8.0;
-/// Kleinste Breite eines Tabs, auch bei sehr vielen Tabs.
+/// Minimum width of a tab, even with very many tabs.
 const TAB_MIN_WIDTH: f32 = 48.0;
 
-/// Breite der unsichtbaren Zonen zum Ändern der Fenstergröße.
+/// Width of the invisible zones for resizing the window.
 const EDGE: f32 = 4.0;
 const CORNER: f32 = 12.0;
 
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo/png/patina-icon-24.png");
 const FONT: Font = Font::with_name("DejaVu Sans Mono");
 
-/// Was die Kopfleiste meldet.
+/// What the header bar reports.
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// Tab angeklickt (auch Beginn des Ziehens).
+    /// Tab clicked (also the start of a drag).
     SelectTab(TabId),
     CloseTab(TabId),
-    /// Zeiger betritt einen Tab bzw. verlässt alle.
+    /// Pointer enters a tab or leaves all of them.
     HoverTab(Option<TabId>),
     NewTab,
-    /// Druck auf freie Fläche der Leiste: Fenster ziehen, bei Doppelklick maximieren.
+    /// Press on free space of the bar: drag the window, maximize on double click.
     BarPress,
     Minimize,
     ToggleMaximize,
     CloseWindow,
-    /// Größenänderung an einer Kante oder Ecke beginnen.
+    /// Start resizing at an edge or corner.
     Resize(Direction),
 }
 
-/// Ein Tab, wie ihn die Leiste zeigt.
+/// A tab as the bar shows it.
 pub struct TabLabel {
     pub id: TabId,
     pub title: String,
 }
 
-/// Alles, was die Kopfleiste zum Zeichnen braucht.
+/// Everything the header bar needs to draw.
 pub struct Bar<'a> {
     pub tabs: &'a [TabLabel],
     pub active: TabId,
     pub hovered: Option<TabId>,
-    /// Tab, der gerade mit der Maus verschoben wird.
+    /// Tab currently being moved with the mouse.
     pub dragging: Option<TabId>,
     pub window_width: f32,
     pub maximized: bool,
 }
 
-/// Kürzt einen Titel auf höchstens `max_chars` Zeichen und hängt bei Bedarf „…“ an.
+/// Shortens a title to at most `max_chars` characters and appends "…" if needed.
 pub fn truncate_title(title: &str, max_chars: usize) -> String {
     if title.chars().count() <= max_chars {
         return title.to_owned();
@@ -91,26 +91,26 @@ pub fn truncate_title(title: &str, max_chars: usize) -> String {
     short
 }
 
-/// Breite eines Tabs: gleichmäßig aufgeteilt, höchstens `TAB_MAX_WIDTH`.
+/// Width of a tab: evenly divided, at most `TAB_MAX_WIDTH`.
 fn tab_width(window_width: f32, tab_count: usize) -> f32 {
     let count = tab_count.max(1) as f32;
     ((window_width - CHROME_WIDTH) / count).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
 }
 
-/// Zeichen, die in einen Tab bei dieser Fensterbreite passen.
+/// Characters that fit in a tab at this window width.
 fn title_chars(window_width: f32, tab_count: usize) -> usize {
     let inner = tab_width(window_width, tab_count) - 2.0 * TAB_PADDING - CLOSE_SIZE - 4.0;
     (inner / TAB_CHAR_WIDTH).floor().max(2.0) as usize
 }
 
-/// Das Logo als Pixelraster, einmal aus dem eingebetteten PNG gelesen.
+/// The logo as a pixel grid, read once from the embedded PNG.
 pub struct Logo {
     pixels: Vec<(f32, f32, Color)>,
     cache: Cache,
 }
 
 impl Logo {
-    /// Liest das PNG; schlägt das fehl, bleibt der Platz leer.
+    /// Reads the PNG; if that fails, the space stays empty.
     pub fn load() -> Self {
         Self { pixels: decode_logo().unwrap_or_default(), cache: Cache::new() }
     }
@@ -139,7 +139,7 @@ impl<M> Program<M> for Logo {
 
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: iced::mouse::Cursor) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
-            // Leicht überlappende Quadrate, damit bei gebrochenen Skalierungen keine Nähte entstehen.
+            // Slightly overlapping squares so no seams appear at fractional scales.
             for (x, y, color) in &self.pixels {
                 frame.fill_rectangle(Point::new(*x, *y), Size::new(1.15, 1.15), *color);
             }
@@ -148,7 +148,7 @@ impl<M> Program<M> for Logo {
     }
 }
 
-/// Symbole der Tasten, selbst gezeichnet (unabhängig von Systemschriften).
+/// Button icons, drawn by hand (independent of system fonts).
 #[derive(Clone, Copy)]
 enum Glyph {
     Plus,
@@ -200,7 +200,7 @@ impl<M> Program<M> for GlyphProgram {
     }
 }
 
-/// Runde Taste mit gezeichnetem Symbol.
+/// Round button with a drawn icon.
 fn glyph_button(glyph: Glyph, size: f32, color: Color, event: Event) -> Element<'static, Event> {
     let icon = Canvas::new(GlyphProgram { glyph, color }).width(size).height(size);
     button(icon)
@@ -239,7 +239,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<
         .padding([0.0, TAB_PADDING])
         .align_y(iced::Alignment::Center)
         .height(Length::Fill);
-    // Unterstrich: Akzent beim aktiven (und beim gezogenen) Tab.
+    // Underline: accent on the active (and the dragged) tab.
     let underline = container(Space::new())
         .width(Length::Fill)
         .height(2)
@@ -271,7 +271,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<
         .into()
 }
 
-/// Die Kopfleiste: Logo, Tabs, „+“ und Fenstertasten.
+/// The header bar: logo, tabs, "+" and window buttons.
 pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let width = tab_width(bar.window_width, bar.tabs.len());
     let chars = title_chars(bar.window_width, bar.tabs.len());
@@ -302,12 +302,12 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
             background: Some(Background::Color(BAR_BACKGROUND)),
             ..container::Style::default()
         });
-    // Alles, was die Elemente nicht selbst behandeln, zieht das Fenster.
+    // Anything the elements do not handle themselves drags the window.
     mouse_area(styled).on_press(Event::BarPress).into()
 }
 
-/// Unsichtbare Zonen an Kanten und Ecken zum Ändern der Fenstergröße; ohne Rahmen
-/// der Dekoration gäbe es sonst keinen Griff. Im maximierten Zustand leer.
+/// Invisible zones at edges and corners for resizing the window; without a
+/// decoration frame there would be no handle otherwise. Empty when maximized.
 pub fn resize_edges(enabled: bool) -> Element<'static, Event> {
     if !enabled {
         return Space::new().width(Length::Fill).height(Length::Fill).into();
@@ -359,7 +359,7 @@ mod tests {
         let many = title_chars(1200.0, 12);
         assert!(many < one);
         assert!(many >= 2);
-        // Bei einem Tab begrenzt die Höchstbreite, nicht das Fenster.
+        // With one tab the maximum width limits, not the window.
         assert_eq!(one, title_chars(3000.0, 1));
     }
 

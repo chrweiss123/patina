@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Rahmen- und Blockzeichen (U+2500–U+259F) werden selbst gezeichnet, damit
-//! Linien lückenlos über Zellgrenzen laufen (Schriftglyphen sind kürzer als die Zeile).
+//! Box-drawing and block characters (U+2500–U+259F) are drawn by hand so lines
+//! run seamlessly across cell boundaries (font glyphs are shorter than the row).
 
 use iced::widget::canvas::Frame;
 use iced::{Color, Point, Size};
 
-/// Arme je Zeichen U+2500..=U+257F in der Reihenfolge links, rechts, oben, unten.
-/// 0 = kein Arm, 1 = dünn, 2 = dick, 3 = doppelt. Nur Nullen = nicht selbst gezeichnet
-/// (Diagonalen).
+/// Arms per character U+2500..=U+257F in the order left, right, up, down.
+/// 0 = no arm, 1 = thin, 2 = thick, 3 = double. All zeros = not drawn by hand
+/// (diagonals).
 const BOX_ARMS: [[u8; 4]; 128] = [
     [1, 1, 0, 0], [2, 2, 0, 0], [0, 0, 1, 1], [0, 0, 2, 2],
     [1, 1, 0, 0], [2, 2, 0, 0], [0, 0, 1, 1], [0, 0, 2, 2],
@@ -43,8 +43,8 @@ const BOX_ARMS: [[u8; 4]; 128] = [
     [1, 2, 0, 0], [0, 0, 1, 2], [2, 1, 0, 0], [0, 0, 2, 1],
 ];
 
-/// Zeichnet `c` in die Zelle bei (`x`, `y`) mit Größe `w`×`h`.
-/// Gibt `false` zurück, wenn das Zeichen nicht selbst gezeichnet wird.
+/// Draws `c` into the cell at (`x`, `y`) of size `w`×`h`.
+/// Returns `false` if the character is not drawn by hand.
 pub fn draw(frame: &mut Frame, c: char, x: f32, y: f32, w: f32, h: f32, color: Color) -> bool {
     match c {
         '\u{2500}'..='\u{257f}' => draw_lines(frame, BOX_ARMS[c as usize - 0x2500], x, y, w, h, color),
@@ -53,8 +53,8 @@ pub fn draw(frame: &mut Frame, c: char, x: f32, y: f32, w: f32, h: f32, color: C
     }
 }
 
-/// Füllt ein Rechteck, dessen Ränder auf ganze Pixel gerundet werden (scharfe Linien,
-/// nahtlose Übergänge zwischen Zellen).
+/// Fills a rectangle whose edges are rounded to whole pixels (sharp lines,
+/// seamless transitions between cells).
 fn rect(frame: &mut Frame, x: f32, y: f32, w: f32, h: f32, color: Color) {
     let (x0, y0) = (x.round(), y.round());
     let (x1, y1) = ((x + w).round(), (y + h).round());
@@ -67,16 +67,16 @@ fn draw_lines(frame: &mut Frame, arms: [u8; 4], x: f32, y: f32, w: f32, h: f32, 
     }
     let light = (h / 14.0).round().max(1.0);
     let thickness = |weight: u8| if weight == 2 { light * 2.0 } else { light };
-    // Mittelpunkt auf ganze Pixel legen, damit Linien scharf bleiben.
+    // Snap the center to whole pixels so lines stay sharp.
     let cx = (x + w / 2.0).round();
     let cy = (y + h / 2.0).round();
     let [left, right, up, down] = arms;
-    // Dicke der waagerechten und senkrechten Arme, bestimmt, wie weit Arme über die Mitte ragen.
+    // Thickness of the horizontal and vertical arms; determines how far arms extend past the center.
     let span = |a: u8, b: u8| thickness(a).max(thickness(b)) * if a == 3 || b == 3 { 3.0 } else { 1.0 };
     let horizontal = span(left, right);
     let vertical = span(up, down);
 
-    // Ein Arm: `lanes` sind die Mittellinien-Versätze (einfach: 0, doppelt: ±Dicke).
+    // One arm: `lanes` are the center-line offsets (single: 0, double: ±thickness).
     let lanes = |weight: u8| -> Vec<f32> {
         if weight == 3 { vec![-light, light] } else { vec![0.0] }
     };
@@ -87,7 +87,7 @@ fn draw_lines(frame: &mut Frame, arms: [u8; 4], x: f32, y: f32, w: f32, h: f32, 
         let t = thickness(weight);
         for offset in lanes(weight) {
             match i {
-                // links: von der Zellkante bis über die Mitte
+                // left: from the cell edge past the center
                 0 => rect(frame, x, cy + offset - t / 2.0, cx - x + vertical / 2.0, t, color),
                 1 => rect(frame, cx - vertical / 2.0, cy + offset - t / 2.0, x + w - cx + vertical / 2.0, t, color),
                 2 => rect(frame, cx + offset - t / 2.0, y, t, cy - y + horizontal / 2.0, color),
@@ -99,7 +99,7 @@ fn draw_lines(frame: &mut Frame, arms: [u8; 4], x: f32, y: f32, w: f32, h: f32, 
 }
 
 fn draw_blocks(frame: &mut Frame, c: char, x: f32, y: f32, w: f32, h: f32, color: Color) -> bool {
-    // Anteile (links, oben, Breite, Höhe) der Zelle.
+    // Fractions (left, top, width, height) of the cell.
     let part = |l: f32, t: f32, pw: f32, ph: f32| (l, t, pw, ph);
     let quadrant = |ul: bool, ur: bool, ll: bool, lr: bool| {
         let mut parts = Vec::new();

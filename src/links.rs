@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Erkennung von Web-Adressen im Terminaltext und sicheres Öffnen per `xdg-open`.
+//! Detection of web URLs in terminal text and safe opening via `xdg-open`.
 //!
-//! Erkannt und geöffnet werden ausschließlich `http://` und `https://`. Die Prüfung
-//! läuft vor dem Start noch einmal, unabhängig von der Erkennung.
+//! Only `http://` and `https://` are detected and opened. The check runs once
+//! more before launching, independently of the detection.
 
 use std::ops::Range;
 use std::process::{Command, Stdio};
@@ -12,10 +12,10 @@ use alacritty_terminal::term::Term;
 
 use crate::search::{row_cells, RowCell};
 
-/// Längste erkannte bzw. geöffnete Adresse in Zeichen.
+/// Longest detected or opened URL in characters.
 const MAX_URL_CHARS: usize = 2048;
 
-/// Eine Adresse in einer Zeile; Spalten einschließlich.
+/// A URL in a row; columns inclusive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub start: usize,
@@ -23,7 +23,7 @@ pub struct Link {
     pub url: String,
 }
 
-/// Länge des Schemas („http://“ bzw. „https://“) an Position `at`, ohne Beachtung der Schreibweise.
+/// Length of the scheme ("http://" or "https://") at position `at`, case-insensitive.
 fn scheme_len(chars: &[char], at: usize) -> Option<usize> {
     let starts = |prefix: &str| {
         let len = prefix.chars().count();
@@ -39,17 +39,17 @@ fn scheme_len(chars: &[char], at: usize) -> Option<usize> {
     }
 }
 
-/// Zeichen, die eine Adresse beenden.
+/// Characters that end a URL.
 fn ends_url(c: char) -> bool {
     c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`' | '\\')
 }
 
-/// Unsichtbare Steuerzeichen für die Schreibrichtung usw., die in Adressen nichts verloren haben.
+/// Invisible formatting characters (text direction etc.) that do not belong in URLs.
 fn is_invisible_format(c: char) -> bool {
     matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
-/// Schneidet Satzzeichen und unausgewogene schließende Klammern am Ende ab.
+/// Trims trailing punctuation and unbalanced closing brackets.
 fn trim_end(chars: &[char], start: usize, mut end: usize) -> usize {
     while end > start {
         let last = chars[end - 1];
@@ -73,7 +73,7 @@ fn trim_end(chars: &[char], start: usize, mut end: usize) -> usize {
     end
 }
 
-/// Zeichenbereiche aller Adressen in `chars`.
+/// Character ranges of all URLs in `chars`.
 pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut i = 0;
@@ -89,7 +89,7 @@ pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
             end += 1;
         }
         let end = trim_end(chars, i, end);
-        // Der Rechnername muss mit einem Buchstaben, einer Ziffer oder „[“ (IPv6) beginnen.
+        // The host name must start with a letter, a digit or "[" (IPv6).
         if end > body && (chars[body].is_alphanumeric() || chars[body] == '[') {
             found.push(i..end);
             i = end;
@@ -100,7 +100,7 @@ pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
     found
 }
 
-/// Alle Adressen einer Zeile mit ihren Spalten.
+/// All URLs of a row with their columns.
 pub fn find_links(cells: &[RowCell]) -> Vec<Link> {
     let chars: Vec<char> = cells.iter().map(|cell| cell.c).collect();
     find_url_ranges(&chars)
@@ -116,7 +116,7 @@ pub fn find_links(cells: &[RowCell]) -> Vec<Link> {
         .collect()
 }
 
-/// Die Adresse, die in Zeile `line` (Rasterkoordinate) die Spalte `col` überdeckt.
+/// The URL that covers column `col` in row `line` (grid coordinate).
 pub fn link_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Link> {
     let grid = term.grid();
     if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
@@ -125,8 +125,8 @@ pub fn link_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Link> {
     find_links(&row_cells(grid, line)).into_iter().find(|link| (link.start..=link.end).contains(&col))
 }
 
-/// Darf diese Adresse geöffnet werden? Nur http/https mit Rechnernamen, ohne
-/// Steuer- und Leerzeichen, in begrenzter Länge.
+/// May this URL be opened? Only http/https with a host name, without control
+/// characters or whitespace, of limited length.
 pub fn is_openable(url: &str) -> bool {
     if url.is_empty() || url.chars().count() > MAX_URL_CHARS {
         return false;
@@ -143,21 +143,21 @@ pub fn is_openable(url: &str) -> bool {
     rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '[')
 }
 
-/// Der Befehl zum Öffnen. Die Adresse ist ein einzelnes Argument ohne Shell; weil sie
-/// mit „http“ beginnt, kann sie nicht als Option gelesen werden.
+/// The command to open it. The URL is a single argument without a shell; because
+/// it starts with "http", it cannot be read as an option.
 fn command(url: &str) -> Command {
     let mut command = Command::new("xdg-open");
     command.arg(url).stdin(Stdio::null()).stdout(Stdio::null());
     command
 }
 
-/// Öffnet die Adresse im Standardbrowser; der Prozess läuft abgekoppelt weiter.
+/// Opens the URL in the default browser; the process keeps running detached.
 pub fn open(url: &str) -> Result<(), String> {
     if !is_openable(url) {
-        return Err("Adresse abgelehnt (nur http und https)".to_owned());
+        return Err("URL rejected (only http and https)".to_owned());
     }
-    let mut child = command(url).spawn().map_err(|err| format!("xdg-open konnte nicht gestartet werden: {err}"))?;
-    // Der Thread sammelt den beendeten Prozess ein (kein Zombie).
+    let mut child = command(url).spawn().map_err(|err| format!("could not start xdg-open: {err}"))?;
+    // The thread reaps the finished process (no zombie).
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn finds_plain_urls() {
-        assert_eq!(urls("siehe https://example.org/pfad?a=1&b=2#x ok"), ["https://example.org/pfad?a=1&b=2#x"]);
+        assert_eq!(urls("see https://example.org/path?a=1&b=2#x ok"), ["https://example.org/path?a=1&b=2#x"]);
         assert_eq!(urls("http://localhost:8080/"), ["http://localhost:8080/"]);
         assert_eq!(urls("a http://a.de b https://b.de"), ["http://a.de", "https://b.de"]);
         assert_eq!(urls("HTTPS://Example.ORG"), ["HTTPS://Example.ORG"]);
@@ -185,8 +185,8 @@ mod tests {
 
     #[test]
     fn trims_trailing_punctuation() {
-        assert_eq!(urls("Siehe https://example.org."), ["https://example.org"]);
-        assert_eq!(urls("https://example.org, und"), ["https://example.org"]);
+        assert_eq!(urls("See https://example.org."), ["https://example.org"]);
+        assert_eq!(urls("https://example.org, and"), ["https://example.org"]);
         assert_eq!(urls("(https://example.org/a)"), ["https://example.org/a"]);
         assert_eq!(urls("\"https://example.org\""), ["https://example.org"]);
         assert_eq!(urls("'https://example.org';"), ["https://example.org"]);
@@ -196,8 +196,8 @@ mod tests {
 
     #[test]
     fn keeps_balanced_parentheses() {
-        assert_eq!(urls("https://de.wikipedia.org/wiki/Rust_(Programmiersprache)"), ["https://de.wikipedia.org/wiki/Rust_(Programmiersprache)"]);
-        assert_eq!(urls("(https://de.wikipedia.org/wiki/Rust_(Sprache))."), ["https://de.wikipedia.org/wiki/Rust_(Sprache)"]);
+        assert_eq!(urls("https://en.wikipedia.org/wiki/Rust_(programming_language)"), ["https://en.wikipedia.org/wiki/Rust_(programming_language)"]);
+        assert_eq!(urls("(https://en.wikipedia.org/wiki/Rust_(language))."), ["https://en.wikipedia.org/wiki/Rust_(language)"]);
         assert_eq!(urls("https://example.org/a]"), ["https://example.org/a"]);
         assert_eq!(urls("https://example.org/[a]"), ["https://example.org/[a]"]);
     }
@@ -206,7 +206,7 @@ mod tests {
     fn ignores_non_http_and_incomplete() {
         assert!(urls("javascript:alert(1)").is_empty());
         assert!(urls("file:///etc/passwd ftp://x.de").is_empty());
-        assert!(urls("http:// leer").is_empty());
+        assert!(urls("http:// empty").is_empty());
         assert!(urls("https://.").is_empty());
         assert!(urls("xhttps://example.org").is_empty());
         assert!(urls("http:/example.org").is_empty());
@@ -236,7 +236,7 @@ mod tests {
         assert!(!is_openable("example.org"));
         assert!(!is_openable("http://"));
         assert!(!is_openable("https:// example.org"));
-        assert!(!is_openable("-oBeispiel"));
+        assert!(!is_openable("-oExample"));
         assert!(!is_openable("https://exa mple.org"));
     }
 
@@ -269,9 +269,9 @@ mod tests {
 
     #[test]
     fn finds_link_in_terminal_row() {
-        let term = term_with(3, 60, "x \u{65e5} https://example.org/a. fertig\r\n");
-        // Das breite Zeichen belegt zwei Spalten: x, Leerzeichen, 日 (2), Leerzeichen → Start bei Spalte 5.
-        let link = link_at(&term, 0, 5).expect("Adresse an Spalte 5");
+        let term = term_with(3, 60, "x \u{65e5} https://example.org/a. done\r\n");
+        // The wide character occupies two columns: x, space, 日 (2), space → start at column 5.
+        let link = link_at(&term, 0, 5).expect("URL at column 5");
         assert_eq!(link.url, "https://example.org/a");
         assert_eq!((link.start, link.end), (5, 25));
         assert!(link_at(&term, 0, 25).is_some());
