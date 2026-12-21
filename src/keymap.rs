@@ -64,6 +64,10 @@ pub enum Action {
     Paste,
     SelectAll,
     Search,
+    DeleteWordLeft,
+    DeleteWordRight,
+    WordLeft,
+    WordRight,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -73,7 +77,7 @@ pub enum Action {
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 25] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -90,6 +94,10 @@ impl Action {
         Action::Paste,
         Action::SelectAll,
         Action::Search,
+        Action::DeleteWordLeft,
+        Action::DeleteWordRight,
+        Action::WordLeft,
+        Action::WordRight,
         Action::ZoomIn,
         Action::ZoomOut,
         Action::ZoomReset,
@@ -116,6 +124,10 @@ impl Action {
             Action::Paste => "paste",
             Action::SelectAll => "select_all",
             Action::Search => "search",
+            Action::DeleteWordLeft => "delete_word_left",
+            Action::DeleteWordRight => "delete_word_right",
+            Action::WordLeft => "word_left",
+            Action::WordRight => "word_right",
             Action::ZoomIn => "zoom_in",
             Action::ZoomOut => "zoom_out",
             Action::ZoomReset => "zoom_reset",
@@ -147,6 +159,10 @@ impl Action {
             Action::Paste => "Paste",
             Action::SelectAll => "Select all",
             Action::Search => "Search",
+            Action::DeleteWordLeft => "Delete word left",
+            Action::DeleteWordRight => "Delete word right",
+            Action::WordLeft => "Word left",
+            Action::WordRight => "Word right",
             Action::ZoomIn => "Zoom in",
             Action::ZoomOut => "Zoom out",
             Action::ZoomReset => "Reset zoom",
@@ -182,11 +198,29 @@ impl Action {
             Action::Paste => ctrl_shift('v'),
             Action::SelectAll => ctrl_shift('a'),
             Action::Search => ctrl_shift('f'),
+            Action::DeleteWordLeft => ctrl(ChordKey::Named(NamedKey::Backspace)),
+            Action::DeleteWordRight => ctrl(ChordKey::Named(NamedKey::Delete)),
+            Action::WordLeft => ctrl(ChordKey::Named(NamedKey::Left)),
+            Action::WordRight => ctrl(ChordKey::Named(NamedKey::Right)),
             Action::ZoomIn => ctrl(ChordKey::Char('+')),
             Action::ZoomOut => ctrl(ChordKey::Char('-')),
             Action::ZoomReset => ctrl(ChordKey::Char('0')),
             Action::RenamePane => ctrl_shift('r'),
             Action::OpenSettings => ctrl(ChordKey::Char(',')),
+        }
+    }
+
+    /// What a word editing action types into the shell, in the Emacs/readline
+    /// convention most shells understand: ESC DEL (delete the word to the left),
+    /// ESC d (the word to the right), ESC b and ESC f (one word back and forward).
+    /// `None` for all other actions.
+    pub fn shell_bytes(self) -> Option<&'static [u8]> {
+        match self {
+            Action::DeleteWordLeft => Some(b"\x1b\x7f"),
+            Action::DeleteWordRight => Some(b"\x1bd"),
+            Action::WordLeft => Some(b"\x1bb"),
+            Action::WordRight => Some(b"\x1bf"),
+            _ => None,
         }
     }
 }
@@ -795,6 +829,67 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_shift_letters_match_as_wayland_delivers_them() {
+        // winit 0.30 (xkb) with Ctrl+Shift+F held: `key` is the unshifted base
+        // key "f", `modified_key` "F", and the text with all modifiers is the
+        // control character Ctrl+F (0x06). The control-code rule for shifted
+        // symbols must never swallow letters.
+        let keymap = Keymap::default();
+        for action in Action::ALL {
+            let chord = action.default_chord();
+            let ChordKey::Char(letter) = chord.key else {
+                continue;
+            };
+            if !(chord.ctrl && chord.shift && letter.is_ascii_lowercase()) {
+                continue;
+            }
+            let control = ((letter as u8 - b'a' + 1) as char).to_string();
+            for key in [letter.to_string(), letter.to_ascii_uppercase().to_string()] {
+                for text in [Some(control.as_str()), Some(key.as_str()), None] {
+                    assert_eq!(keymap.action_for(&character(&key), CS, text), Some(action), "{key:?} {text:?}");
+                }
+            }
+        }
+        assert_eq!(keymap.action_for(&character("f"), CS, Some("\u{6}")), Some(Action::Search));
+    }
+
+    #[test]
+    fn word_editing_shortcuts() {
+        let keymap = Keymap::default();
+        let key = |named, modifiers| pressed(&keymap, Key::Named(named), modifiers);
+        assert_eq!(key(Named::Backspace, Modifiers::CTRL), Some(Action::DeleteWordLeft));
+        assert_eq!(key(Named::Delete, Modifiers::CTRL), Some(Action::DeleteWordRight));
+        assert_eq!(key(Named::ArrowLeft, Modifiers::CTRL), Some(Action::WordLeft));
+        assert_eq!(key(Named::ArrowRight, Modifiers::CTRL), Some(Action::WordRight));
+        // Other modifiers keep their own meaning (Alt+Left moves the focus).
+        for named in [Named::Backspace, Named::Delete, Named::ArrowLeft, Named::ArrowRight] {
+            assert_eq!(key(named, Modifiers::empty()), None, "{named:?}");
+            assert_eq!(key(named, CS), None, "{named:?}");
+            assert_eq!(key(named, Modifiers::CTRL | Modifiers::ALT), None, "{named:?}");
+        }
+        assert_eq!(key(Named::ArrowLeft, Modifiers::ALT), Some(Action::FocusLeft));
+        // The readline sequences.
+        assert_eq!(Action::DeleteWordLeft.shell_bytes(), Some(&b"\x1b\x7f"[..]));
+        assert_eq!(Action::DeleteWordRight.shell_bytes(), Some(&b"\x1bd"[..]));
+        assert_eq!(Action::WordLeft.shell_bytes(), Some(&b"\x1bb"[..]));
+        assert_eq!(Action::WordRight.shell_bytes(), Some(&b"\x1bf"[..]));
+        assert_eq!(Action::Copy.shell_bytes(), None);
+        // Config names and display form.
+        assert_eq!(Action::DeleteWordLeft.default_chord().to_config_string(), "ctrl+backspace");
+        assert_eq!(Action::DeleteWordRight.default_chord().to_string(), "Ctrl+Delete");
+        assert_eq!(Action::WordLeft.default_chord().to_config_string(), "ctrl+left");
+        assert_eq!(Action::from_id("word_right"), Some(Action::WordRight));
+        // Changeable like every other shortcut; the old chord is free afterwards.
+        let mut keymap = Keymap::default();
+        keymap.set(Action::WordLeft, chord("alt+b")).unwrap();
+        assert_eq!(pressed(&keymap, character("b"), Modifiers::ALT), Some(Action::WordLeft));
+        assert_eq!(pressed(&keymap, Key::Named(Named::ArrowLeft), Modifiers::CTRL), None);
+        let (restored, notices) = Keymap::from_overrides(&keymap.overrides());
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(restored, keymap);
+    }
+
+    #[test]
     fn display_form_is_english() {
         assert_eq!(chord("ctrl+shift+t").to_string(), "Ctrl+Shift+T");
         assert_eq!(chord("alt+left").to_string(), "Alt+Left");
@@ -946,6 +1041,10 @@ mod tests {
         assert_eq!(reserved("alt+x"), Ok(()));
         assert_eq!(reserved("ctrl+shift+x"), Ok(()));
         assert_eq!(reserved("ctrl+period"), Ok(()));
+        // Ctrl with Backspace, Delete or an arrow is no control code.
+        for text in ["ctrl+backspace", "ctrl+delete", "ctrl+left", "ctrl+right"] {
+            assert_eq!(reserved(text), Ok(()), "{text}");
+        }
         assert_eq!(
             keymap.set(Action::Copy, chord("escape")),
             Err(Conflict::Reserved(Reserved::FixedKey))

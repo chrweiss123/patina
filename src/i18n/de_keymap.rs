@@ -19,6 +19,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Zoom in", "Vergrößern"),
     ("Zoom out", "Verkleinern"),
     ("Reset zoom", "Zoom zurücksetzen"),
+    ("Delete word left", "Wort links löschen"),
+    ("Delete word right", "Wort rechts löschen"),
+    ("Word left", "Ein Wort nach links"),
+    ("Word right", "Ein Wort nach rechts"),
     ("This key is reserved and cannot be used.", "Diese Taste ist reserviert und kann nicht verwendet werden."),
     ("Shortcuts need Ctrl or Alt.", "Kürzel brauchen Strg oder Alt."),
     (

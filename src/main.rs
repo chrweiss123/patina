@@ -712,6 +712,7 @@ impl App {
             }
             Bar::NewTab => self.new_tab(),
             Bar::OpenSettings => self.open_settings(),
+            Bar::OpenSearch => return self.open_search(),
             Bar::BarPress => {
                 let now = Instant::now();
                 let double = self.last_bar_press.is_some_and(|last| now.duration_since(last) < DOUBLE_CLICK_INTERVAL);
@@ -1032,8 +1033,39 @@ impl App {
             Action::MoveTabLeft => self.move_active_tab(-1),
             Action::MoveTabRight => self.move_active_tab(1),
             Action::OpenSettings => self.open_settings(),
+            Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight => {
+                return self.type_word_action(action);
+            }
         }
         Task::none()
+    }
+
+    /// Types the readline sequence of a word editing action into the focused
+    /// pane, exactly like a key press. While an input field is open nothing
+    /// reaches the shell; the key puts the focus back into the field.
+    fn type_word_action(&mut self, action: Action) -> Task<Message> {
+        let Some(bytes) = action.shell_bytes() else {
+            return Task::none();
+        };
+        if let Some(rename) = self.focused().rename.as_ref() {
+            return iced::widget::operation::focus(rename.id.clone());
+        }
+        if let Some(search) = self.focused().search.as_ref() {
+            return iced::widget::operation::focus(search.id.clone());
+        }
+        let pane = self.focused();
+        pane.session.clear_selection();
+        pane.session.scroll_to_bottom();
+        pane.session.write(bytes.to_vec());
+        pane.cache.clear();
+        Task::none()
+    }
+
+    /// Word editing shortcuts are for the shell's line editor. Full-screen
+    /// programs (alternate screen: vim, less, mc) get the key's normal xterm
+    /// encoding instead, e.g. `CSI 1;5D` for Ctrl+Left.
+    fn shortcut_applies(&self, action: Action) -> bool {
+        action.shell_bytes().is_none() || !self.focused().session.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
     }
 
     /// Moves the focus to the neighboring pane in the visible tab, if there is one.
@@ -1115,7 +1147,7 @@ impl App {
             }
         }
         // A paste while an input field is open is dropped in `Message::Paste`.
-        if let Some(action) = self.keymap.action_for(key, modifiers, text) {
+        if let Some(action) = self.keymap.action_for(key, modifiers, text).filter(|a| self.shortcut_applies(*a)) {
             return self.run_action(action);
         }
         // While an input field is open, nothing reaches the shell. If the field lost
@@ -3002,6 +3034,123 @@ mod tests {
         assert!(app.focused().search.is_some());
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
         assert!(app.focused().search.is_none());
+    }
+
+    /// Ctrl+Shift+<letter> exactly as winit 0.30 (xkb) delivers it on Wayland:
+    /// the unshifted base key, the shifted key, the physical key and, as text,
+    /// the control character the letter gives with Ctrl.
+    fn ctrl_shift_letter(letter: char, code: Code) -> Message {
+        let control = char::from(letter as u8 - b'a' + 1).to_string();
+        Message::Key(key_event(
+            Key::Character(letter.to_string().into()),
+            Key::Character(letter.to_ascii_uppercase().to_string().into()),
+            code,
+            Location::Standard,
+            Modifiers::CTRL | Modifiers::SHIFT,
+            Some(&control),
+        ))
+    }
+
+    #[test]
+    fn ctrl_shift_shortcuts_work_with_the_keys_wayland_delivers() {
+        let mut app = app();
+        let _ = app.update(ctrl_shift_letter('f', Code::KeyF));
+        assert!(app.focused().search.is_some(), "Ctrl+Shift+F opens the search bar");
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.focused().search.is_none());
+        // Cyrillic layout: the F key gives "а"; the physical key decides.
+        let cyrillic = || Key::Character("а".into());
+        let event = key_event(cyrillic(), cyrillic(), Code::KeyF, Location::Standard, Modifiers::CTRL | Modifiers::SHIFT, Some("\u{6}"));
+        let _ = app.update(Message::Key(event));
+        assert!(app.focused().search.is_some(), "Ctrl+Shift+F on a Cyrillic layout");
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+
+        // The other letter shortcuts arrive the same way.
+        let _ = app.update(ctrl_shift_letter('t', Code::KeyT));
+        assert_eq!(app.tabs.len(), 2);
+        let _ = app.update(ctrl_shift_letter('e', Code::KeyE));
+        assert_eq!(app.tab().panes.len(), 2);
+        let _ = app.update(ctrl_shift_letter('w', Code::KeyW));
+        assert_eq!(app.tab().panes.len(), 1);
+        let _ = app.update(ctrl_shift_letter('r', Code::KeyR));
+        assert!(app.focused().rename.is_some());
+    }
+
+    #[test]
+    fn search_opens_from_the_context_menu_and_the_header_bar() {
+        let mut app = app();
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::Search)));
+        assert!(app.focused().search.is_some());
+        assert!(app.menu.is_none());
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.focused().search.is_none());
+
+        let task = app.update(Message::Title(titlebar::Event::OpenSearch));
+        assert!(app.focused().search.is_some());
+        assert!(task.units() > 0, "the search field gets the focus");
+        // A second click only puts the focus back; the bar stays open.
+        let _ = app.update(Message::Title(titlebar::Event::OpenSearch));
+        assert!(app.focused().search.is_some());
+    }
+
+    /// bash with readline's default (emacs) key bindings, independent of the user's inputrc.
+    fn bash_app() -> App {
+        let args = ["INPUTRC=/dev/null", "PS1=$ ", "bash", "--norc", "--noprofile"];
+        let shell = Shell::new("/usr/bin/env".to_owned(), args.map(str::to_owned).to_vec());
+        App::with_shell(Some(shell)).0
+    }
+
+    fn ctrl_named(app: &mut App, named: Named, text: Option<&str>) -> Task<Message> {
+        app.update(press(Key::Named(named), Modifiers::CTRL, text))
+    }
+
+    #[test]
+    fn word_editing_shortcuts_reach_the_shell() {
+        let mut app = bash_app();
+        // Before readline runs, the tty itself would take DEL as erase.
+        let end = Instant::now() + Duration::from_secs(5);
+        while !screen(&app).starts_with('$') && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        type_text(&mut app, "echo aa bb cc");
+        // Ctrl+Backspace deletes "cc" (xkb gives the text BS with Ctrl+Backspace).
+        let _ = ctrl_named(&mut app, Named::Backspace, Some("\u{8}"));
+        type_text(&mut app, "dd");
+        // Two words back (before "bb"), Ctrl+Delete deletes "bb".
+        let _ = ctrl_named(&mut app, Named::ArrowLeft, None);
+        let _ = ctrl_named(&mut app, Named::ArrowLeft, None);
+        let _ = ctrl_named(&mut app, Named::Delete, None);
+        // One word forward: behind "dd".
+        let _ = ctrl_named(&mut app, Named::ArrowRight, None);
+        type_text(&mut app, "ee");
+        enter(&mut app);
+        assert!(wait_for(&app, "aa ddee"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn word_editing_shortcuts_stay_out_of_input_fields_and_full_screen_programs() {
+        let mut app = app();
+        // With the search bar open nothing reaches the shell; the key refocuses the field.
+        chord(&mut app, "F");
+        let task = ctrl_named(&mut app, Named::ArrowLeft, None);
+        assert!(task.units() > 0);
+        assert!(app.focused().search.is_some());
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+
+        // In the alternate screen (vim, less) the keys keep their xterm encoding.
+        assert!(app.shortcut_applies(Action::WordLeft));
+        type_text(&mut app, "printf '\\033[?1049h'; sleep 30");
+        enter(&mut app);
+        let alt_screen = |app: &App| app.focused().session.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !alt_screen(&app) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(alt_screen(&app), "{}", screen(&app));
+        for action in [Action::DeleteWordLeft, Action::DeleteWordRight, Action::WordLeft, Action::WordRight] {
+            assert!(!app.shortcut_applies(action), "{action:?}");
+        }
+        assert!(app.shortcut_applies(Action::Search));
     }
 
     fn rename_msg(app: &mut App, msg: RenameMsg) {
