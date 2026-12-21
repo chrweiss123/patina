@@ -60,7 +60,7 @@ pub fn strip<'a>(name: Option<&'a str>, rename: Option<&'a RenameState>) -> Elem
             .into(),
         None => text(name.unwrap_or_default())
             .size(TEXT_SIZE)
-            .color(to_iced(colors::TEXT_MUTED))
+            .color(to_iced(colors::palette().text_muted))
             .into(),
     };
     container(content)
@@ -69,7 +69,7 @@ pub fn strip<'a>(name: Option<&'a str>, rename: Option<&'a RenameState>) -> Elem
         .height(Length::Fixed(STRIP_HEIGHT))
         .align_y(iced::alignment::Vertical::Center)
         .style(|_theme| container::Style {
-            background: Some(iced::Background::Color(to_iced(colors::SURFACE))),
+            background: Some(iced::Background::Color(to_iced(colors::palette().surface))),
             ..container::Style::default()
         })
         .into()

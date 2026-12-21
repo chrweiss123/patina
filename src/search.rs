@@ -41,9 +41,9 @@ pub enum MatchKind {
 /// Colors (foreground, background) of a match cell.
 pub fn match_colors(kind: MatchKind, fg: Rgb) -> (Rgb, Rgb) {
     match kind {
-        MatchKind::Normal => (fg, colors::SEARCH_MATCH),
+        MatchKind::Normal => (fg, colors::palette().search_match),
         // Dark text on copper (contrast checked in colors.rs).
-        MatchKind::Active => (colors::BACKGROUND, colors::SEARCH_MATCH_ACTIVE),
+        MatchKind::Active => (colors::palette().background, colors::palette().search_match_active),
     }
 }
 
@@ -316,8 +316,8 @@ pub fn bar(state: &SearchState) -> Element<'_, SearchMsg> {
     container(content)
         .padding(4)
         .style(|_theme| container::Style {
-            background: Some(iced::Background::Color(to_iced(colors::SURFACE))),
-            border: Border { color: to_iced(colors::ACCENT), width: 1.0, radius: 4.0.into() },
+            background: Some(iced::Background::Color(to_iced(colors::palette().surface))),
+            border: Border { color: to_iced(colors::palette().accent), width: 1.0, radius: 4.0.into() },
             ..container::Style::default()
         })
         .into()

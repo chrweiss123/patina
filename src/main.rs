@@ -1309,8 +1309,8 @@ impl App {
                 background: iced::Background::Color(Color::TRANSPARENT),
                 border: Border::default(),
             },
-            hovered_split: pane_grid::Line { color: to_iced(colors::ACCENT), width: PANE_SPACING },
-            picked_split: pane_grid::Line { color: to_iced(colors::ACCENT_LIGHT), width: PANE_SPACING },
+            hovered_split: pane_grid::Line { color: to_iced(colors::palette().accent), width: PANE_SPACING },
+            picked_split: pane_grid::Line { color: to_iced(colors::palette().accent_light), width: PANE_SPACING },
         });
         // The key (tab ID) gives each tab its own widget state; this way the drawing
         // area reports its size again after a switch and the shell is adapted.
@@ -1379,9 +1379,9 @@ impl App {
                 .padding([4, 8])
                 .width(Length::Fill)
                 .style(|_theme| container::Style {
-                    background: Some(iced::Background::Color(to_iced(colors::BANNER))),
-                    text_color: Some(to_iced(colors::FOREGROUND)),
-                    border: Border { color: to_iced(colors::ACCENT), width: 1.0, radius: 0.0.into() },
+                    background: Some(iced::Background::Color(to_iced(colors::palette().banner))),
+                    text_color: Some(to_iced(colors::palette().foreground)),
+                    border: Border { color: to_iced(colors::palette().accent), width: 1.0, radius: 0.0.into() },
                     ..container::Style::default()
                 })
                 .into(),
@@ -1422,17 +1422,35 @@ impl App {
     }
 
     fn theme(&self) -> Theme {
+        let p = colors::palette();
+        let name = match colors::scheme() {
+            colors::Scheme::PatinaDark => "Patina Dark",
+            colors::Scheme::PatinaLight => "Patina Light",
+        };
         Theme::custom(
-            "Patina",
+            name,
             iced::theme::Palette {
-                background: to_iced(colors::BACKGROUND),
-                text: to_iced(colors::FOREGROUND),
-                primary: to_iced(colors::ACCENT),
-                success: to_iced(colors::ACCENT_LIGHT),
-                warning: to_iced(colors::COPPER),
-                danger: to_iced(colors::DANGER),
+                background: to_iced(p.background),
+                text: to_iced(p.foreground),
+                primary: to_iced(p.accent),
+                success: to_iced(p.accent_light),
+                warning: to_iced(p.copper),
+                danger: to_iced(p.danger),
             },
         )
+    }
+
+    /// Activates a color scheme. Widget styles read the palette at draw time;
+    /// the terminal canvases additionally need their caches cleared.
+    // Called by the settings dialog (not wired up yet).
+    #[allow(dead_code)]
+    fn apply_scheme(&self, scheme: colors::Scheme) {
+        colors::set_scheme(scheme);
+        for tab in &self.tabs {
+            for (_, pane) in tab.panes.iter() {
+                pane.cache.clear();
+            }
+        }
     }
 }
 
@@ -1509,7 +1527,7 @@ impl Pane {
 
 /// Border colour of a pane: verdigris when focused, otherwise subdued.
 fn pane_border(focused: bool) -> Color {
-    to_iced(if focused { colors::ACCENT } else { colors::BORDER_INACTIVE })
+    to_iced(if focused { colors::palette().accent } else { colors::palette().border_inactive })
 }
 
 /// Tab title until the shell has set one: the shell's name from `$SHELL`.

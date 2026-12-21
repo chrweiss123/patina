@@ -10,22 +10,24 @@ use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
 
 // Colors from the Patina scheme (colors.rs).
 fn menu_background() -> Color {
-    to_iced(colors::SURFACE)
+    to_iced(colors::palette().surface)
 }
 fn menu_border() -> Color {
-    to_iced(colors::BORDER_INACTIVE)
+    to_iced(colors::palette().border_inactive)
 }
 fn menu_hover() -> Color {
-    to_iced(colors::SURFACE_HOVER)
+    to_iced(colors::palette().surface_hover)
 }
 fn menu_text() -> Color {
-    to_iced(colors::FOREGROUND)
+    to_iced(colors::palette().foreground)
 }
 fn menu_text_muted() -> Color {
-    to_iced(colors::TEXT_MUTED)
+    to_iced(colors::palette().text_muted)
 }
 /// Disabled entries: more muted than the normal muted text.
-const MENU_TEXT_DISABLED: Color = Color::from_rgb8(0x6b, 0x64, 0x5b);
+fn menu_text_disabled() -> Color {
+    to_iced(colors::palette().text_disabled)
+}
 
 const MENU_WIDTH: f32 = 280.0;
 const ITEM_HEIGHT: f32 = 28.0;
@@ -166,7 +168,7 @@ fn menu_widget<'a>(items: &[Item]) -> Element<'a, Message> {
 }
 
 fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
-    let shortcut_color = if entry.enabled { menu_text_muted() } else { MENU_TEXT_DISABLED };
+    let shortcut_color = if entry.enabled { menu_text_muted() } else { menu_text_disabled() };
     let content = row![
         text(tr(entry.label)).size(TEXT_SIZE),
         space::horizontal(),
@@ -191,7 +193,7 @@ fn entry_style(status: button::Status) -> button::Style {
     let (background, text_color) = match status {
         button::Status::Active => (Color::TRANSPARENT, menu_text()),
         button::Status::Hovered | button::Status::Pressed => (menu_hover(), menu_text()),
-        button::Status::Disabled => (Color::TRANSPARENT, MENU_TEXT_DISABLED),
+        button::Status::Disabled => (Color::TRANSPARENT, menu_text_disabled()),
     };
     button::Style {
         background: Some(Background::Color(background)),

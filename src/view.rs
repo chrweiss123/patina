@@ -301,7 +301,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 let x = link.start as f32 * self.metrics.width;
                 let width = (link.end - link.start + 1) as f32 * self.metrics.width;
                 let y = (row as f32 + 1.0) * self.metrics.height - LINE_THICKNESS - 1.0;
-                frame.fill_rectangle(Point::new(x, y), Size::new(width, LINE_THICKNESS), to_iced(colors::ACCENT_PALE));
+                frame.fill_rectangle(Point::new(x, y), Size::new(width, LINE_THICKNESS), to_iced(colors::palette().accent_pale));
                 geometries.push(frame.into_geometry());
             }
         }
@@ -419,7 +419,7 @@ fn paint(
             fg = dimmed(fg);
         }
         if content.selection.is_some_and(|s| s.contains(indexed.point)) {
-            bg = colors::SELECTION;
+            bg = colors::palette().selection;
         }
         if let Some(kind) = marks.kind_at(indexed.point.line.0, col) {
             (fg, bg) = search::match_colors(kind, fg);
