@@ -199,7 +199,7 @@ mod tests {
             }
         }
         // Texts that reach `tr()` through variables.
-        for entry in crate::menu::items(true) {
+        for entry in crate::menu::items(true, &crate::keymap::Keymap::default()) {
             if let crate::menu::Item::Entry(entry) = entry {
                 assert!(has_german(entry.label), "missing German text: {}", entry.label);
             }

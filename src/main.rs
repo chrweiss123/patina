@@ -4,6 +4,7 @@
 mod boxdraw;
 mod colors;
 mod i18n;
+mod keymap;
 mod keys;
 mod links;
 mod menu;
@@ -32,6 +33,7 @@ use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
 use colors::to_iced;
 use i18n::tr;
+use keymap::{Action, Keymap};
 use session::{sanitize_title, GridSize, PaneId, Session};
 use panename::{RenameMsg, RenameState};
 use search::{SearchMsg, SearchState};
@@ -162,6 +164,8 @@ struct App {
     state_file: Option<std::path::PathBuf>,
     /// What was last written to `state_file` (avoids pointless writes).
     last_saved: Option<session_state::Snapshot>,
+    /// Current assignment of the app shortcuts.
+    keymap: Keymap,
 }
 
 /// What the update banner is currently showing.
@@ -232,92 +236,12 @@ enum TermEvent {
     Exit,
 }
 
-/// The terminal's built-in keyboard shortcuts.
-enum Shortcut {
-    Copy,
-    Paste,
-    /// Ctrl+Shift+A: select all.
-    SelectAll,
-    /// Ctrl+Shift+O: split below.
-    SplitBelow,
-    /// Ctrl+Shift+E: split beside.
-    SplitBeside,
-    /// Ctrl+Shift+W: close pane.
-    Close,
-    /// Alt+Arrow: move focus.
-    Focus(Direction),
-    /// Ctrl+Shift+F: open the search bar.
-    Search,
-    /// Ctrl+Shift+R: rename the pane.
-    Rename,
-    /// Ctrl+Plus/Minus/0: font size.
-    Zoom(Zoom),
-    /// Ctrl+Shift+T: new tab.
-    NewTab,
-    /// Ctrl+Page Up/Down: previous or next tab (cyclic).
-    SwitchTab(isize),
-    /// Ctrl+Shift+Page Up/Down: move the active tab left or right.
-    MoveTab(isize),
-}
-
 /// Step when changing the font size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Zoom {
     In,
     Out,
     Reset,
-}
-
-fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
-    // Ctrl+Page Up/Down belongs to the tabs and must never reach the shell.
-    if modifiers.control() && !modifiers.alt() {
-        if let Key::Named(named @ (Named::PageUp | Named::PageDown)) = key {
-            let step = if matches!(named, Named::PageUp) { -1 } else { 1 };
-            return Some(if modifiers.shift() { Shortcut::MoveTab(step) } else { Shortcut::SwitchTab(step) });
-        }
-    }
-    if modifiers.alt() && !modifiers.control() && !modifiers.shift() {
-        let Key::Named(named) = key else {
-            return None;
-        };
-        return match named {
-            Named::ArrowLeft => Some(Shortcut::Focus(Direction::Left)),
-            Named::ArrowRight => Some(Shortcut::Focus(Direction::Right)),
-            Named::ArrowUp => Some(Shortcut::Focus(Direction::Up)),
-            Named::ArrowDown => Some(Shortcut::Focus(Direction::Down)),
-            _ => None,
-        };
-    }
-    // Zoom: "+" is a key of its own on the German keyboard (also on the numeric keypad);
-    // "=" or Shift+"=" covers other layouts.
-    if modifiers.control() && !modifiers.alt() {
-        if let Key::Character(character) = key {
-            match character.as_str() {
-                "+" | "=" => return Some(Shortcut::Zoom(Zoom::In)),
-                "-" | "_" => return Some(Shortcut::Zoom(Zoom::Out)),
-                "0" => return Some(Shortcut::Zoom(Zoom::Reset)),
-                _ => {}
-            }
-        }
-    }
-    if !(modifiers.control() && modifiers.shift()) || modifiers.alt() {
-        return None;
-    }
-    let Key::Character(character) = key else {
-        return None;
-    };
-    match character.to_lowercase().as_str() {
-        "f" => Some(Shortcut::Search),
-        "r" => Some(Shortcut::Rename),
-        "c" => Some(Shortcut::Copy),
-        "v" => Some(Shortcut::Paste),
-        "a" => Some(Shortcut::SelectAll),
-        "o" => Some(Shortcut::SplitBelow),
-        "e" => Some(Shortcut::SplitBeside),
-        "w" => Some(Shortcut::Close),
-        "t" => Some(Shortcut::NewTab),
-        _ => None,
-    }
 }
 
 impl App {
@@ -370,6 +294,7 @@ impl App {
             tab_scroll: 0.0,
             state_file,
             last_saved: None,
+            keymap: Keymap::default(),
         };
         let size = grid_size(INITIAL_SIZE, metrics);
         let snapshot = restore.then(|| app.state_file.as_deref().and_then(session_state::load)).flatten();
@@ -469,6 +394,15 @@ impl App {
     fn quit(&mut self) -> Task<Message> {
         self.save_session();
         iced::exit()
+    }
+
+    /// Rebuilds the keymap from the config overrides (`settings.keys`); returns notices
+    /// for entries that had to fall back to the default.
+    #[allow(dead_code)] // called by the settings-changed handler
+    fn rebuild_keymap(&mut self, overrides: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+        let (keymap, notices) = Keymap::from_overrides(overrides);
+        self.keymap = keymap;
+        notices
     }
 
     /// The visible tab.
@@ -937,46 +871,71 @@ impl App {
                 return task;
             }
         }
-        match shortcut(key, modifiers) {
-            Some(Shortcut::Search) => return self.open_search(),
-            Some(Shortcut::Rename) => return self.open_rename(),
-            Some(Shortcut::Zoom(step)) => {
-                self.zoom(step);
+        match self.keymap.action_for(key, modifiers) {
+            Some(Action::Search) => return self.open_search(),
+            Some(Action::RenamePane) => return self.open_rename(),
+            Some(Action::ZoomIn) => {
+                self.zoom(Zoom::In);
                 return Task::none();
             }
-            // While the search bar is open, nothing reaches the shell.
-            Some(Shortcut::Paste) if searching || renaming => return Task::none(),
-            Some(Shortcut::Copy) => return self.copy_selection(),
-            Some(Shortcut::Paste) => return iced::clipboard::read().map(Message::Paste),
-            Some(Shortcut::SelectAll) => return self.select_all(),
-            Some(Shortcut::SplitBelow) => {
+            Some(Action::ZoomOut) => {
+                self.zoom(Zoom::Out);
+                return Task::none();
+            }
+            Some(Action::ZoomReset) => {
+                self.zoom(Zoom::Reset);
+                return Task::none();
+            }
+            // While the search bar or the rename field is open, nothing reaches the shell.
+            Some(Action::Paste) if searching || renaming => return Task::none(),
+            Some(Action::Copy) => return self.copy_selection(),
+            Some(Action::Paste) => return iced::clipboard::read().map(Message::Paste),
+            Some(Action::SelectAll) => return self.select_all(),
+            Some(Action::SplitBelow) => {
                 self.split_focused(Axis::Horizontal);
                 return Task::none();
             }
-            Some(Shortcut::SplitBeside) => {
+            Some(Action::SplitBeside) => {
                 self.split_focused(Axis::Vertical);
                 return Task::none();
             }
-            Some(Shortcut::Close) => return self.close_pane(self.tab().focus),
-            Some(Shortcut::Focus(direction)) => {
+            Some(Action::ClosePane) => return self.close_pane(self.tab().focus),
+            Some(action @ (Action::FocusLeft | Action::FocusRight | Action::FocusUp | Action::FocusDown)) => {
+                let direction = match action {
+                    Action::FocusLeft => Direction::Left,
+                    Action::FocusRight => Direction::Right,
+                    Action::FocusUp => Direction::Up,
+                    _ => Direction::Down,
+                };
                 let tab = self.tab();
                 if let Some(next) = tab.panes.adjacent(tab.focus, direction) {
                     self.set_focus(next);
                 }
                 return Task::none();
             }
-            Some(Shortcut::NewTab) => {
+            Some(Action::NewTab) => {
                 self.new_tab();
                 return Task::none();
             }
-            Some(Shortcut::SwitchTab(delta)) => {
-                self.step_tab(delta);
+            Some(Action::NextTab) => {
+                self.step_tab(1);
                 return Task::none();
             }
-            Some(Shortcut::MoveTab(delta)) => {
-                self.move_active_tab(delta);
+            Some(Action::PrevTab) => {
+                self.step_tab(-1);
                 return Task::none();
             }
+            Some(Action::MoveTabLeft) => {
+                self.move_active_tab(-1);
+                return Task::none();
+            }
+            Some(Action::MoveTabRight) => {
+                self.move_active_tab(1);
+                return Task::none();
+            }
+            // The settings dialog is wired in later; the shortcut is already
+            // reserved so the keys never reach the shell.
+            Some(Action::OpenSettings) => return Task::none(),
             None => {}
         }
         // While an input field is open, nothing reaches the shell. If the rename field
@@ -1337,7 +1296,7 @@ impl App {
         let mut layers: Vec<Element<'_, Message>> = vec![column![bar, body].into(), edges];
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = self.menu {
-            layers.push(menu::overlay(state).map(Message::Menu));
+            layers.push(menu::overlay(state, &self.keymap).map(Message::Menu));
         }
         stack(layers).into()
     }
@@ -1832,9 +1791,10 @@ mod tests {
 
     #[test]
     fn ctrl_page_keys_switch_tabs_cyclically_and_stay_away_from_the_shell() {
-        assert!(matches!(shortcut(&Key::Named(Named::PageUp), Modifiers::CTRL), Some(Shortcut::SwitchTab(-1))));
-        assert!(matches!(shortcut(&Key::Named(Named::PageDown), Modifiers::CTRL), Some(Shortcut::SwitchTab(1))));
-        assert!(shortcut(&Key::Named(Named::PageUp), Modifiers::empty()).is_none());
+        let keymap = Keymap::default();
+        assert_eq!(keymap.action_for(&Key::Named(Named::PageUp), Modifiers::CTRL), Some(Action::PrevTab));
+        assert_eq!(keymap.action_for(&Key::Named(Named::PageDown), Modifiers::CTRL), Some(Action::NextTab));
+        assert!(keymap.action_for(&Key::Named(Named::PageUp), Modifiers::empty()).is_none());
 
         let mut app = app();
         chord(&mut app, "T");
