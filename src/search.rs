@@ -12,21 +12,15 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::Term;
 use alacritty_terminal::vte::ansi::Rgb;
+
+use crate::colors::{self, to_iced};
 use iced::widget::{button, container, row, text, text_input};
-use iced::{Border, Color, Element, Length};
+use iced::{Border, Element, Length};
 
 /// Längste Suchanfrage in Zeichen (begrenzt den Aufwand pro Zeile).
 pub const MAX_QUERY_CHARS: usize = 128;
 /// Mehr Treffer werden nicht gesammelt.
 pub const MAX_MATCHES: usize = 10_000;
-
-// Später durch die Konstanten aus colors.rs ersetzen (SEARCH_MATCH, SEARCH_MATCH_ACTIVE).
-/// Hintergrund der übrigen Treffer: gedämpftes Grünspan.
-const SEARCH_MATCH: Rgb = Rgb { r: 0x2c, g: 0x5a, b: 0x50 };
-/// Hintergrund des aktuellen Treffers: Kupfer.
-const SEARCH_MATCH_ACTIVE: Rgb = Rgb { r: 0xb8, g: 0x73, b: 0x33 };
-/// Textfarbe auf dem aktuellen Treffer (dunkel, gut lesbar auf Kupfer).
-const SEARCH_MATCH_ACTIVE_TEXT: Rgb = Rgb { r: 0x14, g: 0x11, b: 0x10 };
 
 /// Ein Treffer: Zeile (Rasterkoordinate, Verlauf ist negativ) und Spaltenbereich (einschließlich).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,8 +40,9 @@ pub enum MatchKind {
 /// Farben (Vordergrund, Hintergrund) einer Trefferzelle.
 pub fn match_colors(kind: MatchKind, fg: Rgb) -> (Rgb, Rgb) {
     match kind {
-        MatchKind::Normal => (fg, SEARCH_MATCH),
-        MatchKind::Active => (SEARCH_MATCH_ACTIVE_TEXT, SEARCH_MATCH_ACTIVE),
+        MatchKind::Normal => (fg, colors::SEARCH_MATCH),
+        // Dunkle Schrift auf Kupfer (Kontrast in colors.rs geprüft).
+        MatchKind::Active => (colors::BACKGROUND, colors::SEARCH_MATCH_ACTIVE),
     }
 }
 
@@ -320,8 +315,8 @@ pub fn bar(state: &SearchState) -> Element<'_, SearchMsg> {
     container(content)
         .padding(4)
         .style(|_theme| container::Style {
-            background: Some(iced::Background::Color(Color::from_rgb8(0x1e, 0x1b, 0x19))),
-            border: Border { color: Color::from_rgb8(0x4f, 0xa2, 0x8e), width: 1.0, radius: 4.0.into() },
+            background: Some(iced::Background::Color(to_iced(colors::SURFACE))),
+            border: Border { color: to_iced(colors::ACCENT), width: 1.0, radius: 4.0.into() },
             ..container::Style::default()
         })
         .into()

@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index, to_iced};
 use crate::links;
+use crate::menu;
 use crate::search::{self, Highlight};
 use crate::session::Listener;
 
@@ -33,8 +34,6 @@ pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 /// Grenzen und Schrittweite der Schriftgröße beim Zoomen.
 pub const MIN_FONT_SIZE: f32 = 8.0;
 pub const MAX_FONT_SIZE: f32 = 32.0;
-/// Farbe der Unterstreichung einer Adresse bei Strg+Hover (helles Grünspan).
-const LINK_COLOR: Rgb = Rgb { r: 0x6f, g: 0xbf, b: 0xaa };
 /// Zeilenhöhe als Vielfaches der Schriftgröße.
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
 /// Zeilen pro Mausrad-Raste.
@@ -107,6 +106,8 @@ pub enum ViewEvent {
     PastePrimary,
     /// Strg+Klick auf eine Adresse.
     OpenLink(String),
+    /// Rechtsklick: Kontextmenü an dieser Fensterposition öffnen.
+    ContextMenu { position: Point },
 }
 
 /// Schritte einer Mausauswahl.
@@ -139,6 +140,8 @@ pub struct ViewState {
     wheel_remainder: f32,
     /// Strg ist gedrückt (Adressen werden dann hervorgehoben und lassen sich anklicken).
     ctrl: bool,
+    /// Ob die Umschalttaste gehalten wird (Shift+Rechtsklick öffnet das Menü auch im Mausmodus).
+    shift: bool,
 }
 
 impl Program<ViewEvent> for TerminalView<'_> {
@@ -162,6 +165,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 keyboard::Event::KeyPressed { modifiers, .. }
                 | keyboard::Event::KeyReleased { modifiers, .. } => *modifiers,
             };
+            state.shift = modifiers.shift();
             if state.ctrl != modifiers.control() {
                 state.ctrl = modifiers.control();
                 return Some(Action::request_redraw());
@@ -226,6 +230,16 @@ impl Program<ViewEvent> for TerminalView<'_> {
             mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
             }
+            mouse::Event::ButtonPressed(mouse::Button::Right) if cursor.is_over(bounds) => {
+                // Programme mit Mausmodus bekommen den Rechtsklick selbst; Patina meldet
+                // Mausklicks noch nicht an Programme, daher passiert dort ohne Umschalttaste nichts.
+                let mode = *self.term.lock().mode();
+                if menu::opens_on_right_click(mode, state.shift) {
+                    let position = cursor.position()?;
+                    return Some(Action::publish(ViewEvent::ContextMenu { position }).and_capture());
+                }
+                return None;
+            }
             _ => {}
         }
 
@@ -287,7 +301,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 let x = link.start as f32 * self.metrics.width;
                 let width = (link.end - link.start + 1) as f32 * self.metrics.width;
                 let y = (row as f32 + 1.0) * self.metrics.height - LINE_THICKNESS - 1.0;
-                frame.fill_rectangle(Point::new(x, y), Size::new(width, LINE_THICKNESS), to_iced(LINK_COLOR));
+                frame.fill_rectangle(Point::new(x, y), Size::new(width, LINE_THICKNESS), to_iced(colors::ACCENT_PALE));
                 geometries.push(frame.into_geometry());
             }
         }
