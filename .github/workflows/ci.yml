@@ -89,7 +89,7 @@ jobs:
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
       - name: Werkzeuge installieren
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm minisign desktop-file-utils
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm desktop-file-utils
       - name: appimagetool laden (feste Version, geprüfte Prüfsumme)
         run: |
           curl -fsSL -o appimagetool.AppImage "$APPIMAGETOOL_URL"
@@ -113,23 +113,6 @@ jobs:
           ls -la out
       - name: AppImage-Rauchtest
         run: ./out/Patina-*.AppImage --appimage-extract-and-run --version
-      - name: Signieren und Signaturen gegenprüfen (nur Tags)
-        if: github.ref_type == 'tag'
-        env:
-          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
-          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
-        run: |
-          umask 077
-          keyfile=$(mktemp)
-          trap 'rm -f "$keyfile"' EXIT
-          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keyfile"
-          for file in out/*; do
-            printf '%s\n' "$MINISIGN_PASSWORD" \
-              | minisign -S -s "$keyfile" -m "$file" -t "Patina ${GITHUB_REF_NAME}"
-            # Der in die App eingebaute öffentliche Schlüssel muss die Signatur bestätigen.
-            minisign -V -p assets/minisign.pub -m "$file"
-          done
-          ls -la out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
@@ -177,10 +160,13 @@ jobs:
           patina --version
 
   release:
-    name: Veröffentlichen
+    name: Signieren und veröffentlichen
     if: github.ref_type == 'tag'
     needs: [test, package, smoke]
     runs-on: ubuntu-latest
+    # Nur dieser Job sieht die Signier-Secrets und darf schreiben.
+    # Die Umgebung verlangt eine manuelle Freigabe und gilt nur für Tags v*.
+    environment: release
     permissions:
       contents: write
     steps:
@@ -189,6 +175,24 @@ jobs:
         with:
           name: packages
           path: out
+      - name: minisign installieren
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+      - name: Signieren und mit dem eingebauten Schlüssel gegenprüfen
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          umask 077
+          keyfile=$(mktemp)
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keyfile"
+          for file in out/*; do
+            printf '%s\n' "$MINISIGN_PASSWORD" \
+              | minisign -S -s "$keyfile" -m "$file" -t "Patina ${GITHUB_REF_NAME}"
+            # Der in die App eingebaute öffentliche Schlüssel muss die Signatur bestätigen.
+            minisign -V -p assets/minisign.pub -m "$file"
+          done
+          ls -la out
       - name: Release anlegen
         env:
           GH_TOKEN: ${{ github.token }}
