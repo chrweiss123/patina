@@ -3,6 +3,10 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("SSH config", "SSH-Konfiguration"),
+    (
+        "{count} hosts were skipped because their names are not valid.",
+        "{count} Hosts wurden übersprungen, weil ihre Namen ungültig sind.",
+    ),
     ("History", "Verlauf"),
     ("Host lists", "Hostlisten"),
     ("The source failed unexpectedly.", "Die Quelle ist unerwartet fehlgeschlagen."),

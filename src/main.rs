@@ -1912,6 +1912,84 @@ impl App {
         Task::none()
     }
 
+    /// Opens hosts chosen in the host picker or the "Open hosts" dialog. One host
+    /// opens in a new pane beside the focused one; several open as a group called
+    /// `name`, with the layout, hosts per tab and broadcast default from the
+    /// settings. A non-empty `user` overrides each host's own user. Every host is
+    /// validated again by `hosts::command` (invalid ones are skipped with a notice),
+    /// ssh/tsh start directly without a shell, and each opened host is recorded in
+    /// the history when that source is enabled.
+    #[allow(dead_code)] // wired up by the host picker and the "Open hosts" dialog
+    fn open_hosts(&mut self, name: String, chosen: Vec<hosts::Host>, user: Option<String>) -> Task<Message> {
+        let user = user.as_deref().map(str::trim).filter(|user| !user.is_empty());
+        let mut members = Vec::new();
+        let mut rejected = 0;
+        for host in &chosen {
+            let Ok((program, args)) = hosts::command(host, user) else {
+                rejected += 1;
+                continue;
+            };
+            let shown_user = user.map(str::to_owned).or_else(|| host.user.clone());
+            let title = match &shown_user {
+                Some(shown) => format!("{shown}@{}", host.name),
+                None => host.name.clone(),
+            };
+            let live = guard::is_live(&host.name, &self.settings.broadcast.live_pattern);
+            members.push(group::Member { title, program, args, live });
+            self.record_host(host, shown_user.as_deref());
+        }
+        if rejected > 0 {
+            self.add_notice(i18n::fill(tr("{count} hosts were skipped because their names are not valid."), &[(
+                "count",
+                &rejected.to_string(),
+            )]));
+        }
+        if members.len() == 1 {
+            if let Some(member) = members.pop() {
+                self.split_with_member(Axis::Vertical, member);
+            }
+            return Task::none();
+        }
+        let per_tab = self.settings.hosts.per_tab as usize;
+        let layout = match self.settings.hosts.layout {
+            config::GroupLayout::Distributed => group::Layout::Distributed,
+            config::GroupLayout::SingleTab => group::Layout::SingleTab,
+        };
+        let broadcast = self.settings.broadcast.groups_default;
+        self.open_group(name, members, per_tab, layout, broadcast)
+    }
+
+    /// Adds an opened host to the history (if the history source is enabled).
+    fn record_host(&self, host: &hosts::Host, user: Option<&str>) {
+        if !self.settings.hosts.history {
+            return;
+        }
+        let Some(path) = hosts::history::default_path() else {
+            return;
+        };
+        if let Err(err) = hosts::history::record(&path, &host.name, user, host.connect) {
+            eprintln!("Could not update the host history: {err}");
+        }
+    }
+
+    /// Splits the focused pane and starts `member` in the new half.
+    fn split_with_member(&mut self, axis: Axis, member: group::Member) {
+        let current = self.focused().session.window_size();
+        let (columns, lines) = (usize::from(current.num_cols), usize::from(current.num_lines));
+        let size = match axis {
+            Axis::Horizontal => GridSize { columns, lines: (lines / 2).max(MIN_LINES) },
+            Axis::Vertical => GridSize { columns: (columns / 2).max(MIN_COLUMNS), lines },
+        };
+        let Some(pane) = self.spawn_member(size, member) else {
+            return;
+        };
+        let tab = self.tab_mut();
+        let focus = tab.focus;
+        if let Some((handle, _)) = tab.panes.split(axis, focus, pane) {
+            self.set_focus(handle);
+        }
+    }
+
     /// Starts one group member in a fresh pane.
     fn spawn_member(&mut self, size: GridSize, member: group::Member) -> Option<Pane> {
         let mut pane = self.spawn_pane_with(size, None, Some(Shell::new(member.program, member.args)))?;
@@ -2501,6 +2579,22 @@ mod tests {
 
     fn set_title(app: &mut App, pane: PaneId, title: &str) {
         let _ = app.update(Message::Term(pane, TermEvent::Title(title.to_owned())));
+    }
+
+    #[test]
+    fn hosts_with_invalid_names_are_never_started() {
+        let (mut app, _) = App::with_shell(sh());
+        let host = |name: &str| hosts::Host {
+            name: name.to_owned(),
+            user: None,
+            source: hosts::SourceId::History,
+            connect: hosts::Connect::Ssh,
+        };
+        let before = app.tabs.len();
+        let _ = app.open_hosts("x".to_owned(), vec![host("-oProxyCommand=evil"), host("a b")], Some("-l".to_owned()));
+        assert_eq!(app.tabs.len(), before);
+        assert_eq!(app.tabs[app.active].panes.len(), 1);
+        assert!(app.notices.iter().any(|notice| notice.contains('2')));
     }
 
     #[test]
