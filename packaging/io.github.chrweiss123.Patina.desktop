@@ -10,5 +10,5 @@ Icon=io.github.chrweiss123.Patina
 Terminal=false
 Categories=System;TerminalEmulator;
 Keywords=shell;prompt;command;commandline;cmd;terminal;
-StartupNotify=true
+StartupNotify=false
 StartupWMClass=io.github.chrweiss123.Patina

@@ -6,9 +6,11 @@
 
 use iced::mouse::Interaction;
 use iced::widget::canvas::{self, Cache, Canvas, Geometry, LineCap, Path, Program, Stroke};
-use iced::widget::{button, column, container, mouse_area, row, text, Space};
+use iced::mouse::ScrollDelta;
+use iced::widget::scrollable::{self, AbsoluteOffset, Scrollbar};
+use iced::widget::{button, column, container, mouse_area, responsive, row, stack, text, Space};
 use iced::window::Direction;
-use iced::{Background, Border, Color, Element, Font, Length, Point, Rectangle, Renderer, Size, Theme};
+use iced::{Background, Border, Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
 
 /// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
@@ -26,6 +28,12 @@ pub const BAR_HEIGHT: f32 = 38.0;
 const TAB_HEIGHT: f32 = 30.0;
 /// Maximum width of a tab.
 const TAB_MAX_WIDTH: f32 = 220.0;
+/// Minimum width of a tab; with more tabs than fit, the strip scrolls.
+const TAB_MIN_WIDTH: f32 = 120.0;
+/// Gap between tabs (and between the last tab and the "+" button).
+const TAB_SPACING: f32 = 2.0;
+/// Pixels scrolled per wheel notch.
+const WHEEL_STEP: f32 = 60.0;
 const TAB_FONT_SIZE: f32 = 13.0;
 /// Character width of the (monospace) tab font.
 const TAB_CHAR_WIDTH: f32 = TAB_FONT_SIZE * 0.602;
@@ -33,14 +41,18 @@ const TAB_PADDING: f32 = 8.0;
 const CLOSE_SIZE: f32 = 18.0;
 const BUTTON_SIZE: f32 = 26.0;
 const LOGO_SIZE: f32 = 24.0;
-/// Space in the header bar besides the tabs: logo, "+", window buttons and gaps.
-const CHROME_WIDTH: f32 = 8.0 + LOGO_SIZE + 8.0 + 6.0 + BUTTON_SIZE + 8.0 + 3.0 * BUTTON_SIZE + 2.0 * 4.0 + 8.0;
-/// Minimum width of a tab, even with very many tabs.
-const TAB_MIN_WIDTH: f32 = 48.0;
+/// Space in the header bar besides the tab strip: padding, logo, window
+/// buttons, the gaps between them and the fixed "+" button.
+const CHROME_WIDTH: f32 =
+    2.0 * 8.0 + LOGO_SIZE + 8.0 + 3.0 * BUTTON_SIZE + 2.0 * 4.0 + 8.0 + TAB_SPACING + BUTTON_SIZE;
 
 /// Width of the invisible zones for resizing the window.
 const EDGE: f32 = 4.0;
+/// Side of the square corner zones.
 const CORNER: f32 = 12.0;
+
+/// Identifier of the scrollable tab strip.
+const STRIP_ID: &str = "tab-strip";
 
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo/png/patina-icon-24.png");
 const FONT: Font = Font::with_name("DejaVu Sans Mono");
@@ -61,6 +73,10 @@ pub enum Event {
     CloseWindow,
     /// Start resizing at an edge or corner.
     Resize(Direction),
+    /// Mouse wheel over the bar: scroll the tab strip.
+    Wheel(ScrollDelta),
+    /// The tab strip reports its scroll offset (touchpad, programmatic).
+    Scrolled(f32),
 }
 
 /// A tab as the bar shows it.
@@ -91,15 +107,71 @@ pub fn truncate_title(title: &str, max_chars: usize) -> String {
     short
 }
 
-/// Width of a tab: evenly divided, at most `TAB_MAX_WIDTH`.
-fn tab_width(window_width: f32, tab_count: usize) -> f32 {
+/// Geometry of the tab strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StripLayout {
+    /// Width of one tab.
+    pub tab_width: f32,
+    /// Visible width of the strip.
+    pub viewport: f32,
+    /// Total width of all tabs.
+    pub content: f32,
+}
+
+/// Tabs share the available space evenly, between `TAB_MIN_WIDTH` and
+/// `TAB_MAX_WIDTH`; what does not fit scrolls.
+pub fn strip_layout(window_width: f32, tab_count: usize) -> StripLayout {
     let count = tab_count.max(1) as f32;
-    ((window_width - CHROME_WIDTH) / count).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
+    let gaps = (count - 1.0) * TAB_SPACING;
+    let available = (window_width - CHROME_WIDTH).max(0.0);
+    let tab_width = ((available - gaps) / count).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
+    let content = count * tab_width + gaps;
+    StripLayout { tab_width, viewport: content.min(available), content }
+}
+
+impl StripLayout {
+    /// Largest useful scroll offset.
+    fn max_offset(&self) -> f32 {
+        (self.content - self.viewport).max(0.0)
+    }
+
+    /// Keeps an offset inside the scrollable range.
+    pub fn clamp(&self, offset: f32) -> f32 {
+        offset.clamp(0.0, self.max_offset())
+    }
+
+    /// The smallest scroll from `offset` that shows the tab at `index` completely.
+    pub fn ensure_visible(&self, offset: f32, index: usize) -> f32 {
+        let left = index as f32 * (self.tab_width + TAB_SPACING);
+        let right = left + self.tab_width;
+        let offset = self.clamp(offset);
+        let target = if left < offset {
+            left
+        } else if right > offset + self.viewport {
+            right - self.viewport
+        } else {
+            offset
+        };
+        self.clamp(target)
+    }
+}
+
+/// Offset change for a wheel event: wheel down (negative `y`) scrolls right.
+pub fn wheel_delta(delta: ScrollDelta) -> f32 {
+    match delta {
+        ScrollDelta::Lines { x, y } => -(x + y) * WHEEL_STEP,
+        ScrollDelta::Pixels { x, y } => -(x + y),
+    }
+}
+
+/// Task that scrolls the tab strip to `offset`.
+pub fn scroll_strip<M: Send + 'static>(offset: f32) -> iced::Task<M> {
+    iced::widget::operation::scroll_to(STRIP_ID, AbsoluteOffset { x: Some(offset), y: Some(0.0) })
 }
 
 /// Characters that fit in a tab at this window width.
 fn title_chars(window_width: f32, tab_count: usize) -> usize {
-    let inner = tab_width(window_width, tab_count) - 2.0 * TAB_PADDING - CLOSE_SIZE - 4.0;
+    let inner = strip_layout(window_width, tab_count).tab_width - 2.0 * TAB_PADDING - CLOSE_SIZE - 4.0;
     (inner / TAB_CHAR_WIDTH).floor().max(2.0) as usize
 }
 
@@ -273,16 +345,23 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<
 
 /// The header bar: logo, tabs, "+" and window buttons.
 pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
-    let width = tab_width(bar.window_width, bar.tabs.len());
+    let layout = strip_layout(bar.window_width, bar.tabs.len());
     let chars = title_chars(bar.window_width, bar.tabs.len());
     let logo = Canvas::new(logo).width(LOGO_SIZE).height(LOGO_SIZE);
-    let mut tabs = row![].spacing(2).align_y(iced::Alignment::Center);
+    let mut tabs = row![].spacing(TAB_SPACING).align_y(iced::Alignment::Center);
     for tab in bar.tabs {
-        tabs = tabs.push(tab_view(bar, tab, width, chars));
+        tabs = tabs.push(tab_view(bar, tab, layout.tab_width, chars));
     }
-    tabs = tabs
-        .push(glyph_button(Glyph::Plus, BUTTON_SIZE, MUTED, Event::NewTab))
-        .push(Space::new().width(Length::Fill));
+    // The strip scrolls (wheel handling is in `Bar` below); "+" stays next to it.
+    let strip = iced::widget::scrollable(tabs)
+        .id(STRIP_ID)
+        .direction(scrollable::Direction::Horizontal(Scrollbar::new().width(0).scroller_width(0).margin(0)))
+        .width(layout.viewport)
+        .height(TAB_HEIGHT)
+        .on_scroll(|viewport| Event::Scrolled(viewport.absolute_offset().x));
+    let tabs = row![strip, glyph_button(Glyph::Plus, BUTTON_SIZE, MUTED, Event::NewTab), Space::new().width(Length::Fill)]
+        .spacing(TAB_SPACING)
+        .align_y(iced::Alignment::Center);
     let maximize = if bar.maximized { Glyph::Restore } else { Glyph::Maximize };
     let controls = row![
         glyph_button(Glyph::Minimize, BUTTON_SIZE, TEXT, Event::Minimize),
@@ -303,7 +382,25 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
             ..container::Style::default()
         });
     // Anything the elements do not handle themselves drags the window.
-    mouse_area(styled).on_press(Event::BarPress).into()
+    mouse_area(styled).on_press(Event::BarPress).on_scroll(Event::Wheel).into()
+}
+
+/// The zones for resizing the window in a window of `size`: four corner
+/// squares and four edge strips between them. Corners come first.
+fn resize_zones(size: Size) -> [(Direction, Rectangle, Interaction); 8] {
+    let rect = |x: f32, y: f32, width: f32, height: f32| Rectangle { x, y, width: width.max(0.0), height: height.max(0.0) };
+    let (w, h) = (size.width, size.height);
+    let (inner_w, inner_h) = (w - 2.0 * CORNER, h - 2.0 * CORNER);
+    [
+        (Direction::NorthWest, rect(0.0, 0.0, CORNER, CORNER), Interaction::ResizingDiagonallyDown),
+        (Direction::NorthEast, rect(w - CORNER, 0.0, CORNER, CORNER), Interaction::ResizingDiagonallyUp),
+        (Direction::SouthWest, rect(0.0, h - CORNER, CORNER, CORNER), Interaction::ResizingDiagonallyUp),
+        (Direction::SouthEast, rect(w - CORNER, h - CORNER, CORNER, CORNER), Interaction::ResizingDiagonallyDown),
+        (Direction::North, rect(CORNER, 0.0, inner_w, EDGE), Interaction::ResizingVertically),
+        (Direction::South, rect(CORNER, h - EDGE, inner_w, EDGE), Interaction::ResizingVertically),
+        (Direction::West, rect(0.0, CORNER, EDGE, inner_h), Interaction::ResizingHorizontally),
+        (Direction::East, rect(w - EDGE, CORNER, EDGE, inner_h), Interaction::ResizingHorizontally),
+    ]
 }
 
 /// Invisible zones at edges and corners for resizing the window; without a
@@ -312,29 +409,21 @@ pub fn resize_edges(enabled: bool) -> Element<'static, Event> {
     if !enabled {
         return Space::new().width(Length::Fill).height(Length::Fill).into();
     }
-    let zone = |direction: Direction, width: Length, height: Length, interaction: Interaction| -> Element<'static, Event> {
-        mouse_area(Space::new().width(width).height(height))
-            .on_press(Event::Resize(direction))
-            .interaction(interaction)
-            .into()
-    };
-    let top = row![
-        zone(Direction::NorthWest, CORNER.into(), EDGE.into(), Interaction::ResizingDiagonallyDown),
-        zone(Direction::North, Length::Fill, EDGE.into(), Interaction::ResizingVertically),
-        zone(Direction::NorthEast, CORNER.into(), EDGE.into(), Interaction::ResizingDiagonallyUp),
-    ];
-    let middle = row![
-        zone(Direction::West, EDGE.into(), Length::Fill, Interaction::ResizingHorizontally),
-        Space::new().width(Length::Fill).height(Length::Fill),
-        zone(Direction::East, EDGE.into(), Length::Fill, Interaction::ResizingHorizontally),
-    ]
-    .height(Length::Fill);
-    let bottom = row![
-        zone(Direction::SouthWest, CORNER.into(), EDGE.into(), Interaction::ResizingDiagonallyUp),
-        zone(Direction::South, Length::Fill, EDGE.into(), Interaction::ResizingVertically),
-        zone(Direction::SouthEast, CORNER.into(), EDGE.into(), Interaction::ResizingDiagonallyDown),
-    ];
-    column![top, middle, bottom].width(Length::Fill).height(Length::Fill).into()
+    responsive(|size| {
+        let zones = resize_zones(size).into_iter().map(|(direction, area, interaction)| {
+            let handle = mouse_area(Space::new().width(area.width).height(area.height))
+                .on_press(Event::Resize(direction))
+                .interaction(interaction);
+            Element::from(
+                container(handle)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(Padding { top: area.y, left: area.x, right: 0.0, bottom: 0.0 }),
+            )
+        });
+        stack(zones).width(Length::Fill).height(Length::Fill).into()
+    })
+    .into()
 }
 
 #[cfg(test)]
@@ -361,6 +450,87 @@ mod tests {
         assert!(many >= 2);
         // With one tab the maximum width limits, not the window.
         assert_eq!(one, title_chars(3000.0, 1));
+    }
+
+    /// Direction of the resize zone under `point`, if any.
+    fn hit_test(point: Point, size: Size) -> Option<Direction> {
+        resize_zones(size).into_iter().find(|(_, area, _)| area.contains(point)).map(|(direction, _, _)| direction)
+    }
+
+    #[test]
+    fn resize_zones_cover_edges_and_corners() {
+        let size = Size::new(800.0, 600.0);
+        let at = |x: f32, y: f32| format!("{:?}", hit_test(Point::new(x, y), size));
+        // Corners: the whole square, not only the strip along the edges.
+        assert_eq!(at(0.0, 0.0), "Some(NorthWest)");
+        assert_eq!(at(10.0, 10.0), "Some(NorthWest)");
+        assert_eq!(at(790.0, 10.0), "Some(NorthEast)");
+        assert_eq!(at(10.0, 590.0), "Some(SouthWest)");
+        assert_eq!(at(799.0, 599.0), "Some(SouthEast)");
+        // Edges between the corners.
+        assert_eq!(at(400.0, 1.0), "Some(North)");
+        assert_eq!(at(400.0, 598.0), "Some(South)");
+        assert_eq!(at(1.0, 300.0), "Some(West)");
+        assert_eq!(at(798.0, 300.0), "Some(East)");
+        // Inside the window and just past the zones: nothing.
+        assert_eq!(at(400.0, 300.0), "None");
+        assert_eq!(at(400.0, EDGE + 1.0), "None");
+        assert_eq!(at(EDGE + 1.0, 300.0), "None");
+        assert_eq!(at(CORNER + 1.0, CORNER + 1.0), "None");
+    }
+
+    #[test]
+    fn resize_zones_do_not_overlap() {
+        let zones = resize_zones(Size::new(800.0, 600.0));
+        for (i, (_, a, _)) in zones.iter().enumerate() {
+            for (_, b, _) in &zones[i + 1..] {
+                assert!(a.intersection(b).is_none(), "{a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn few_tabs_fit_without_scrolling() {
+        let layout = strip_layout(1200.0, 3);
+        assert_eq!(layout.tab_width, TAB_MAX_WIDTH);
+        assert_eq!(layout.viewport, layout.content);
+        assert_eq!(layout.clamp(500.0), 0.0);
+    }
+
+    #[test]
+    fn many_tabs_keep_their_minimum_width_and_scroll() {
+        let layout = strip_layout(1000.0, 20);
+        assert_eq!(layout.tab_width, TAB_MIN_WIDTH);
+        assert!(layout.content > layout.viewport);
+        assert!(layout.viewport <= 1000.0 - CHROME_WIDTH + 0.01);
+        let max = layout.content - layout.viewport;
+        assert_eq!(layout.clamp(-5.0), 0.0);
+        assert_eq!(layout.clamp(1.0e6), max);
+    }
+
+    #[test]
+    fn active_tab_is_scrolled_into_view() {
+        let layout = strip_layout(1000.0, 20);
+        let step = layout.tab_width + TAB_SPACING;
+        // Already visible: no change.
+        assert_eq!(layout.ensure_visible(0.0, 0), 0.0);
+        // Beyond the right edge: its right edge lines up with the viewport's.
+        let offset = layout.ensure_visible(0.0, 10);
+        assert_eq!(offset, 10.0 * step + layout.tab_width - layout.viewport);
+        assert!(offset > 0.0);
+        // Left of the viewport: its left edge lines up.
+        assert_eq!(layout.ensure_visible(offset, 2), 2.0 * step);
+        // Last tab: clamped to the end.
+        assert_eq!(layout.ensure_visible(0.0, 19), layout.content - layout.viewport);
+        // A stale offset beyond the end is repaired.
+        assert_eq!(layout.ensure_visible(1.0e6, 19), layout.content - layout.viewport);
+    }
+
+    #[test]
+    fn wheel_down_scrolls_right() {
+        assert!(wheel_delta(ScrollDelta::Lines { x: 0.0, y: -1.0 }) > 0.0);
+        assert!(wheel_delta(ScrollDelta::Lines { x: 0.0, y: 1.0 }) < 0.0);
+        assert_eq!(wheel_delta(ScrollDelta::Pixels { x: 0.0, y: -12.0 }), 12.0);
     }
 
     #[test]

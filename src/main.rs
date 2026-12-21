@@ -145,6 +145,8 @@ struct App {
     logo: titlebar::Logo,
     /// Last known keyboard modifier state.
     modifiers: Modifiers,
+    /// Horizontal scroll offset of the tab strip.
+    tab_scroll: f32,
 }
 
 /// What the update banner is currently showing.
@@ -343,6 +345,7 @@ impl App {
             last_bar_press: None,
             logo: titlebar::Logo::load(),
             modifiers: Modifiers::empty(),
+            tab_scroll: 0.0,
         };
         (app, Task::stream(events))
     }
@@ -577,11 +580,55 @@ impl App {
             Bar::ToggleMaximize => return Self::window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return iced::exit(),
             Bar::Resize(direction) => return Self::window_task(move |id| iced::window::drag_resize(id, direction)),
+            Bar::Wheel(delta) => {
+                let layout = titlebar::strip_layout(self.window_width, self.tabs.len());
+                self.tab_scroll = layout.clamp(self.tab_scroll + titlebar::wheel_delta(delta));
+                return titlebar::scroll_strip(self.tab_scroll);
+            }
+            Bar::Scrolled(offset) => self.tab_scroll = offset,
         }
         Task::none()
     }
 
+    /// Handles a message; afterwards keeps the tab strip and the search field
+    /// in step with whatever tab became active.
     fn update(&mut self, message: Message) -> Task<Message> {
+        let before = self.tab_view_state();
+        let task = self.update_message(message);
+        let after = self.tab_view_state();
+        if before == after {
+            return task;
+        }
+        Task::batch([task, self.scroll_active_tab_into_view(), self.focus_search()])
+    }
+
+    /// What decides the tab strip position and the search focus: the active
+    /// tab and its place, the tab count and the width available to the strip.
+    fn tab_view_state(&self) -> (TabId, usize, usize, u32) {
+        (self.tab().id, self.active, self.tabs.len(), self.window_width.to_bits())
+    }
+
+    /// Scrolls the tab strip so that the active tab is fully visible.
+    fn scroll_active_tab_into_view(&mut self) -> Task<Message> {
+        let layout = titlebar::strip_layout(self.window_width, self.tabs.len());
+        self.tab_scroll = layout.ensure_visible(self.tab_scroll, self.active);
+        titlebar::scroll_strip(self.tab_scroll)
+    }
+
+    /// Puts the keyboard focus into the search field of the focused pane, if
+    /// its search bar is open (the focus is lost when another tab was shown).
+    fn focus_search(&self) -> Task<Message> {
+        match self.search_focus_target() {
+            Some(id) => iced::widget::operation::focus(id),
+            None => Task::none(),
+        }
+    }
+
+    fn search_focus_target(&self) -> Option<iced::widget::Id> {
+        self.focused().search.as_ref().map(|search| search.id.clone())
+    }
+
+    fn update_message(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::UpdateFound(available) => {
                 // Only show if nothing else is going on and "Later" was not chosen.
@@ -710,11 +757,16 @@ impl App {
         }
     }
 
-    /// Selects the entire content of the focused pane, including scrollback.
-    fn select_all(&self) {
+    /// Selects the entire content of the focused pane, including scrollback,
+    /// and puts it into the primary selection like a mouse selection does.
+    fn select_all(&self) -> Task<Message> {
         let pane = self.focused();
         pane.session.select_all();
         pane.cache.clear();
+        match pane.session.selection_text() {
+            Some(text) if !text.is_empty() => iced::clipboard::write_primary(text),
+            _ => Task::none(),
+        }
     }
 
     /// Carries out the choice made in the context menu and closes the menu.
@@ -726,7 +778,7 @@ impl App {
         match action {
             menu::Action::Copy => return self.copy_selection(),
             menu::Action::Paste => return iced::clipboard::read().map(Message::Paste),
-            menu::Action::SelectAll => self.select_all(),
+            menu::Action::SelectAll => return self.select_all(),
             menu::Action::SplitBelow => self.split_focused(Axis::Horizontal),
             menu::Action::SplitBeside => self.split_focused(Axis::Vertical),
             menu::Action::ClosePane => return self.close_pane(self.tab().focus),
@@ -759,10 +811,7 @@ impl App {
             Some(Shortcut::Paste) if searching => return Task::none(),
             Some(Shortcut::Copy) => return self.copy_selection(),
             Some(Shortcut::Paste) => return iced::clipboard::read().map(Message::Paste),
-            Some(Shortcut::SelectAll) => {
-                self.select_all();
-                return Task::none();
-            }
+            Some(Shortcut::SelectAll) => return self.select_all(),
             Some(Shortcut::SplitBelow) => {
                 self.split_focused(Axis::Horizontal);
                 return Task::none();
@@ -1504,6 +1553,47 @@ mod tests {
         named_key(&mut app, Named::PageDown, both);
         assert_eq!(tab_ids(&app), vec![ids[0], ids[2], ids[1]]);
         assert_eq!(app.active, 1);
+    }
+
+    #[test]
+    fn search_field_is_refocused_when_its_tab_is_shown_again() {
+        let mut app = app();
+        chord(&mut app, "F");
+        let search_id = app.focused().search.as_ref().expect("search bar open").id.clone();
+        assert_eq!(app.search_focus_target(), Some(search_id.clone()));
+
+        // A new tab has no search bar; going back must target the old one again.
+        let state_before = app.tab_view_state();
+        chord(&mut app, "T");
+        assert_ne!(app.tab_view_state(), state_before, "switching changes the tracked state");
+        assert_eq!(app.search_focus_target(), None);
+        named_key(&mut app, Named::PageUp, Modifiers::CTRL);
+        assert_eq!(app.tab_view_state().0, state_before.0);
+        assert_eq!(app.search_focus_target(), Some(search_id));
+    }
+
+    #[test]
+    fn tab_strip_follows_the_active_tab() {
+        let mut app = app();
+        app.window_width = 600.0;
+        for _ in 0..9 {
+            chord(&mut app, "T");
+        }
+        let layout = titlebar::strip_layout(app.window_width, app.tabs.len());
+        assert!(layout.content > layout.viewport, "the tabs no longer fit");
+        // The newly created last tab was scrolled into view.
+        assert_eq!(app.tab_scroll, layout.content - layout.viewport);
+        // Back to the first tab: scrolled to the start.
+        for _ in 0..9 {
+            named_key(&mut app, Named::PageUp, Modifiers::CTRL);
+        }
+        assert_eq!(app.active, 0);
+        assert_eq!(app.tab_scroll, 0.0);
+        // The mouse wheel scrolls within the range.
+        let _ = app.update(Message::Title(titlebar::Event::Wheel(iced::mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 })));
+        assert!(app.tab_scroll > 0.0);
+        let _ = app.update(Message::Title(titlebar::Event::Wheel(iced::mouse::ScrollDelta::Lines { x: 0.0, y: 1000.0 })));
+        assert_eq!(app.tab_scroll, 0.0);
     }
 
     #[test]
