@@ -36,7 +36,7 @@ minisign -Vm <file> -P RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx
 
 ## Updates
 
-On startup and every 24 hours after that, Patina asks GitHub whether a newer
+On startup and every 24 hours after that (unless turned off in the settings), Patina asks GitHub whether a newer
 version exists and shows a notice. Nothing is downloaded until you click
 "Update now". Only packages carrying a valid signature from the key built into
 Patina are installed. Running shells stay open; the new version takes effect
@@ -49,7 +49,7 @@ after a restart.
 | AppImage     | The file is replaced                                          |
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
 
-Disable with `PATINA_NO_UPDATE=1`. This is Patina's only network connection;
+Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. This is Patina's only network connection;
 there is no telemetry.
 
 ## Building
@@ -68,34 +68,158 @@ is started.
 
 ## Keyboard shortcuts
 
-| Shortcut                  | Action                                   |
-|---------------------------|------------------------------------------|
-| Ctrl+Shift+T              | New tab                                  |
-| Ctrl+PageUp / PageDown    | Previous / next tab                      |
-| Ctrl+Shift+PageUp/Down    | Move tab left / right                    |
-| Ctrl+Shift+O              | Split pane below                         |
-| Ctrl+Shift+E              | Split pane to the right                  |
-| Ctrl+Shift+W              | Close pane (the last one: tab, then window) |
-| Alt+arrow keys            | Focus neighboring pane                   |
-| Ctrl+Shift+C / V          | Copy selection / paste                   |
-| Ctrl+Shift+A              | Select all                               |
-| Ctrl+Shift+F              | Search bar (Enter / Shift+Enter: next / previous match, Alt+C: case sensitivity, Esc: close) |
-| Ctrl+Plus / Minus / 0     | Larger / smaller / default font size     |
+Defaults; all of them can be changed (see [Settings](#settings)).
 
-Mouse: dragging selects (double click word, triple click line) and puts the
-selection into the primary selection; middle click pastes it. A click focuses
-a pane, the dividers can be dragged, the mouse wheel scrolls the history.
-Right click opens the context menu (in programs using mouse mode:
-Shift+right click). Ctrl+click on an `http`/`https` address opens it in the
-browser. Tabs can be dragged in the header bar; middle click closes a tab.
-`exit` in the shell closes the pane.
+| Shortcut                | Action                                         | Id              |
+|-------------------------|------------------------------------------------|-----------------|
+| Ctrl+Shift+T            | New tab                                        | `new_tab`       |
+| Ctrl+PageDown           | Next tab                                       | `next_tab`      |
+| Ctrl+PageUp             | Previous tab                                   | `prev_tab`      |
+| Ctrl+Shift+PageUp       | Move tab left                                  | `move_tab_left` |
+| Ctrl+Shift+PageDown     | Move tab right                                 | `move_tab_right`|
+| Ctrl+Shift+O            | Split pane below                               | `split_below`   |
+| Ctrl+Shift+E            | Split pane to the right                        | `split_beside`  |
+| Ctrl+Shift+W            | Close pane (the last one: tab, then window)    | `close_pane`    |
+| Alt+Left / Right / Up / Down | Focus neighboring pane                    | `focus_left`, `focus_right`, `focus_up`, `focus_down` |
+| Ctrl+Shift+C            | Copy selection                                 | `copy`          |
+| Ctrl+Shift+V            | Paste                                          | `paste`         |
+| Ctrl+Shift+A            | Select all (including scrollback)              | `select_all`    |
+| Ctrl+Shift+F            | Search bar                                     | `search`        |
+| Ctrl+Plus               | Zoom in                                        | `zoom_in`       |
+| Ctrl+Minus              | Zoom out                                       | `zoom_out`      |
+| Ctrl+0                  | Reset zoom                                     | `zoom_reset`    |
+| Ctrl+Shift+R            | Rename pane                                    | `rename_pane`   |
+| Ctrl+Comma              | Open settings                                  | `open_settings` |
+
+Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
+toggles case sensitivity, Esc closes it. Zoom changes the font size and is
+saved. In the rename field, Enter applies the name (empty clears it) and Esc
+cancels.
+
+### Mouse
+
+- Drag selects (double click: word, triple click: line). The selection goes
+  into the primary selection; middle click pastes it.
+- A click focuses a pane. Dividers between panes can be dragged. The mouse
+  wheel scrolls the history.
+- Right click opens the context menu (copy, paste, select all, split, rename
+  pane, close pane, settings). In programs that use mouse mode, use
+  Shift+right click.
+- Ctrl+click on an `http`/`https` address opens it in the browser.
+- Tabs: drag to reorder, middle click or the x button to close, mouse wheel
+  over the tab bar to scroll when there are many tabs.
+- Panes can be named: context menu "Rename pane" or Ctrl+Shift+R. The name is
+  shown as a small label at the top of the pane and replaces the tab title
+  that the shell would set.
+- `exit` in the shell closes the pane.
+
+## Settings
+
+Open with the gear in the title bar, the context menu entry "Settings" or
+Ctrl+Comma. Changes apply immediately and are written to the
+[configuration file](#configuration-file).
+
+| Page               | Option                 | Values (default first)                              |
+|--------------------|------------------------|-----------------------------------------------------|
+| General            | Language               | Automatic, English, Deutsch                         |
+| General            | Check for updates      | on / off                                            |
+| General            | Restore session        | on / off                                            |
+| Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system            |
+| Appearance         | Font                   | bundled DejaVu Sans Mono, or an installed monospace font |
+| Appearance         | Font size              | 14 (8 to 32)                                        |
+| Terminal           | Cursor shape           | Block, Beam, Underline                              |
+| Terminal           | Cursor blink           | off / on                                            |
+| Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
+| Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
+| Keyboard shortcuts | all actions above      | change by pressing the new keys; conflicts are reported; reset one or all |
+
+"Follow system" asks `gsettings` (`color-scheme`), then `$GTK_THEME`, and
+falls back to dark.
+
+A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
+Escape, Enter, Alt+C (search bar) and Ctrl+letter without Shift/Alt (terminal
+control codes such as Ctrl+C).
+
+## Configuration file
+
+`$XDG_CONFIG_HOME/patina/config.toml`, by default
+`~/.config/patina/config.toml` (directory mode 700, file mode 600). The file
+is created when a setting is first changed; you can also write it by hand. It
+uses a small subset of TOML: `[tables]`, strings, booleans, numbers and `#`
+comments.
+
+```toml
+version = 1
+
+[general]
+language = "auto"          # "auto", "en", "de"
+check_updates = true
+restore_session = true
+
+[appearance]
+scheme = "patina-dark"     # "patina-dark", "patina-light", "system"
+# font_family = "DejaVu Sans Mono"   # unset = bundled font
+font_size = 14.0           # 8 to 32; also the zoom level
+
+[terminal]
+cursor_shape = "block"     # "block", "beam", "underline"
+cursor_blink = false
+scrollback_lines = 10000   # 0 to 100000
+copy_on_select = false
+
+[keys]                     # only overrides; chord = ctrl/shift/alt + key
+new_tab = "ctrl+shift+t"
+open_settings = "ctrl+comma"
+```
+
+- `version` is the schema version (currently `1`).
+- `[keys]` maps an action id (last column of the shortcut table) to a chord
+  such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`.
+  Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
+  `comma`, `period`, `plus`, `minus`, `slash`, `backslash`, `semicolon`,
+  `quote`, `bracketleft`, `bracketright`, `backtick`, `left`, `right`, `up`,
+  `down`, `pageup`, `pagedown`, `home`, `end`, `insert`, `delete`,
+  `backspace`, `space`, `tab`, `enter`, `escape`, `f1` to `f12`. With symbols
+  and digits Shift is ignored.
+- Changes made to the file while Patina runs take effect within about two
+  seconds, no restart needed.
+- Patina never crashes on a bad file. A missing or invalid value falls back
+  to its default (when the file is reloaded while running, an invalid value
+  keeps its current value), numbers out of range are limited, and a hint
+  appears in the notice bar. The same applies to unknown settings, reserved
+  or duplicate shortcuts. Files larger than 1 MiB are ignored.
+
+## Session
+
+Patina remembers the tabs (order and active tab), the split layout including
+the divider ratios, and the working directory and name of each pane. Screen
+contents are never saved.
+
+The state is written to `$XDG_STATE_HOME/patina/session.json`, by default
+`~/.local/state/patina/session.json` (directory mode 700, file mode 600),
+when you close the window and every few seconds while something changes. At
+the next start it is restored if "Restore session" is on. A directory that no
+longer exists falls back to your home directory; an unreadable or foreign
+file is ignored and a single fresh tab opens. Closing the last pane with
+`exit` does not overwrite the saved session with an empty one.
+
+## Languages
+
+English and German. The language follows the system locale (`LC_ALL`, then
+`LC_MESSAGES`, then `LANG`; English if neither is German) and can be
+overridden under Settings, General, Language.
 
 ## Security
 
 - OSC 52 (clipboard access by programs) is disabled.
 - Window titles from escape sequences are taken as plain text and truncated.
 - Pasted text is stripped of escape characters in bracketed paste mode.
-- Network only for the update check (HTTPS, GitHub only), signed packages, no telemetry.
+- Links open only if they are `http` or `https`, and without a shell.
+- Network only for the update check (HTTPS, GitHub only), signed packages, no
+  telemetry. The terminal never sends screen contents anywhere.
+- The configuration and session files have mode 600 in directories with mode
+  700 and are written atomically. They are read defensively (size limits, no
+  code is ever executed from them).
 
 ## License
 
@@ -107,5 +231,5 @@ DejaVu Sans Mono is bundled (`assets/fonts`, license: `LICENSE-DejaVu.txt`).
 
 ## Not yet included
 
-Configuration file, selectable themes, font selection, saved font size,
-mouse reports to programs (except the mouse wheel).
+Mouse clicks and drags reported to programs (only the mouse wheel is),
+custom colour schemes, saving of screen contents (by design).
