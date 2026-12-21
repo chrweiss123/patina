@@ -60,6 +60,8 @@ fn main() -> iced::Result {
         println!("patina {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    // Token der Startbenachrichtigung nicht an Kindprozesse weitergeben.
+    session::clear_startup_env();
     let mut app = iced::application(App::new, App::update, App::view);
     for font in view::FONT_FILES {
         app = app.font(font);
