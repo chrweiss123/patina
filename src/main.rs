@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina – schlankes Terminal mit Split-Panes.
 
 mod boxdraw;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Farbpalette: ANSI-16, 6×6×6-Farbwürfel, Graustufen und Truecolor.
 
 use alacritty_terminal::term::color::{Colors, COUNT};

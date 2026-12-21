@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Darstellung des Terminal-Rasters als iced-Canvas: Hintergründe, Text,
 //! Cursor, Auswahl sowie Mausrad (Scrollback bzw. Weitergabe an Programme).
 

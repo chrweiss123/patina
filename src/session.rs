@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Eine Terminal-Sitzung: PTY mit Shell plus VT-Zustand (alacritty_terminal).
 
 use std::collections::HashMap;

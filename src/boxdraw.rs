@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Rahmen- und Blockzeichen (U+2500–U+259F) werden selbst gezeichnet, damit
 //! Linien lückenlos über Zellgrenzen laufen (Schriftglyphen sind kürzer als die Zeile).
 

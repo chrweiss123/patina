@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Übersetzt Tastendrücke und Einfügetext in Bytes für die Shell.
 
 use alacritty_terminal::term::TermMode;

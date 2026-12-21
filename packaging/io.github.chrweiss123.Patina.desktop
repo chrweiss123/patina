@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Patina
+GenericName=Terminal Emulator
+GenericName[de]=Terminal
+Comment=Schlankes Terminal mit Split-Panes
+Comment[de]=Schlankes Terminal mit Split-Panes
+Exec=patina
+Icon=io.github.chrweiss123.Patina
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;cmd;terminal;
+StartupNotify=true
+StartupWMClass=io.github.chrweiss123.Patina

@@ -48,6 +48,10 @@ ein Pane, die Trenner lassen sich ziehen, das Mausrad scrollt den Verlauf.
 - Eingefügter Text wird bei „Bracketed Paste“ von Escape-Zeichen befreit.
 - Keine Netzwerkzugriffe, keine Telemetrie.
 
+## Lizenz
+
+GPL-3.0-or-later, siehe `LICENSE`. Lizenzen der verwendeten Crates: `THIRDPARTY.md`.
+
 ## Schrift
 
 Mitgeliefert ist DejaVu Sans Mono (`assets/fonts`, Lizenz: `LIZENZ-DejaVu.txt`).
