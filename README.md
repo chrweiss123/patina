@@ -137,8 +137,10 @@ Ctrl+Comma. Changes apply immediately and are written to the
 falls back to dark.
 
 A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
-Escape, Enter, Alt+C (search bar) and Ctrl+letter without Shift/Alt (terminal
-control codes such as Ctrl+C).
+Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
+Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as
+Ctrl+C). Ctrl+Shift with a symbol that produces a control code (Ctrl+Shift+-
+is Ctrl+_, undo in readline) always goes to the terminal.
 
 ## Configuration file
 
@@ -179,7 +181,8 @@ open_settings = "ctrl+comma"
   `comma`, `period`, `plus`, `minus`, `slash`, `backslash`, `semicolon`,
   `quote`, `bracketleft`, `bracketright`, `backtick`, `left`, `right`, `up`,
   `down`, `pageup`, `pagedown`, `home`, `end`, `insert`, `delete`,
-  `backspace`, `space`, `tab`, `enter`, `escape`, `f1` to `f12`. With symbols
+  `backspace`, `space`, `tab`, `enter`, `escape`, `f1` to `f12`, and any
+  other single character of the layout (`ctrl+#`, `ctrl+<`). With symbols
   and digits Shift is ignored.
 - Changes made to the file while Patina runs take effect within about two
   seconds, no restart needed.

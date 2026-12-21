@@ -2,20 +2,106 @@
 //! Translates key presses and pasted text into bytes for the shell.
 
 use alacritty_terminal::term::TermMode;
-use iced::keyboard::key::Named;
-use iced::keyboard::{Key, Modifiers};
+use iced::keyboard::key::{Code, Named, Physical};
+use iced::keyboard::{Key, Location, Modifiers};
 
 const ESC: u8 = 0x1b;
 
+/// The physical letter keys A..Z (US positions).
+const LETTER_CODES: [(Code, char); 26] = [
+    (Code::KeyA, 'a'),
+    (Code::KeyB, 'b'),
+    (Code::KeyC, 'c'),
+    (Code::KeyD, 'd'),
+    (Code::KeyE, 'e'),
+    (Code::KeyF, 'f'),
+    (Code::KeyG, 'g'),
+    (Code::KeyH, 'h'),
+    (Code::KeyI, 'i'),
+    (Code::KeyJ, 'j'),
+    (Code::KeyK, 'k'),
+    (Code::KeyL, 'l'),
+    (Code::KeyM, 'm'),
+    (Code::KeyN, 'n'),
+    (Code::KeyO, 'o'),
+    (Code::KeyP, 'p'),
+    (Code::KeyQ, 'q'),
+    (Code::KeyR, 'r'),
+    (Code::KeyS, 's'),
+    (Code::KeyT, 't'),
+    (Code::KeyU, 'u'),
+    (Code::KeyV, 'v'),
+    (Code::KeyW, 'w'),
+    (Code::KeyX, 'x'),
+    (Code::KeyY, 'y'),
+    (Code::KeyZ, 'z'),
+];
+
+/// The key that shortcuts and the terminal act on.
+///
+/// iced reports `key` as the layout's base key, ignoring every modifier, NumLock
+/// included. So:
+/// * On the numeric keypad the key with modifiers (`modified_key`) is used: with
+///   NumLock on, KP1 is the digit "1" and not End, and Ctrl+KP0 is Ctrl+0.
+/// * With Ctrl or Alt held, a non-Latin letter on one of the keys A..Z stands for
+///   the Latin letter of that key (xterm does the same), so Ctrl+С on a Cyrillic
+///   layout sends ETX and Ctrl+Shift+С copies.
+pub fn effective_key(key: Key, modified_key: Key, physical: Physical, location: Location, modifiers: Modifiers) -> Key {
+    if location == Location::Numpad {
+        return modified_key;
+    }
+    if modifiers.control() || modifiers.alt() {
+        if let Key::Character(text) = &key {
+            let mut chars = text.chars();
+            if let (Some(c), None) = (chars.next(), chars.next()) {
+                if c.is_alphabetic() && !c.is_ascii() {
+                    if let Some((_, latin)) = LETTER_CODES.iter().find(|(code, _)| physical == *code) {
+                        return Key::Character(latin.to_string().into());
+                    }
+                }
+            }
+        }
+    }
+    key
+}
+
+/// The byte of `text` if it is exactly one C0 control character or DEL, as the
+/// keyboard produces it with Ctrl (Ctrl+` = NUL, Ctrl+_ = 0x1f, Ctrl+{ = ESC).
+pub fn control_char(text: Option<&str>) -> Option<u8> {
+    let mut chars = text?.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_control() => Some(c as u8),
+        _ => None,
+    }
+}
+
+/// Text that can be sent as typed: non-empty and free of control characters.
+fn printable(text: Option<&str>) -> Option<&str> {
+    text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
+}
+
 /// Encodes a key press like xterm. `text` is the text produced by the keyboard
-/// (taking Shift, Compose and dead keys into account).
+/// (taking Shift, Ctrl, Compose and dead keys into account).
 pub fn encode(key: &Key, modifiers: Modifiers, text: Option<&str>, mode: TermMode) -> Option<Vec<u8>> {
-    let bytes = match key {
-        Key::Named(named) => encode_named(named, modifiers, mode, text)?,
-        Key::Character(character) => encode_character(character, modifiers, text)?,
-        Key::Unidentified => return None,
-    };
-    Some(bytes)
+    let text = text.filter(|t| !t.is_empty());
+    match key {
+        Key::Named(named) => encode_named(named, modifiers, mode, text),
+        Key::Character(character) => encode_character(character, modifiers, text),
+        // E.g. a dead key pressed twice ("^^" gives "^").
+        Key::Unidentified => encode_text(modifiers, text),
+    }
+}
+
+/// A key without a meaning of its own: its printable text, or the control code
+/// that Ctrl produced.
+fn encode_text(modifiers: Modifiers, text: Option<&str>) -> Option<Vec<u8>> {
+    if let Some(text) = printable(text) {
+        return Some(with_alt(modifiers, text.as_bytes().to_vec()));
+    }
+    if modifiers.control() {
+        return control_char(text).map(|byte| with_alt(modifiers, vec![byte]));
+    }
+    None
 }
 
 /// xterm modifier value: 1 + Shift (1) + Alt (2) + Ctrl (4).
@@ -60,6 +146,15 @@ fn encode_named(
     mode: TermMode,
     text: Option<&str>,
 ) -> Option<Vec<u8>> {
+    // A dead key followed by a named key produces the accent itself: "^" then
+    // Space arrives as Space with the text "^". Text other than the key's own
+    // (Space: " ") wins, unless Ctrl asks for the key's control code.
+    if !modifiers.control() {
+        let own_text = matches!(named, Named::Space).then_some(" ");
+        if let Some(text) = printable(text).filter(|text| Some(*text) != own_text) {
+            return Some(with_alt(modifiers, text.as_bytes().to_vec()));
+        }
+    }
     let application = mode.contains(TermMode::APP_CURSOR);
     let bytes = match named {
         Named::Enter => with_alt(modifiers, vec![b'\r']),
@@ -98,10 +193,8 @@ fn encode_named(
         Named::F11 => tilde_sequence(23, modifiers),
         Named::F12 => tilde_sequence(24, modifiers),
 
-        // Everything else (Shift, Ctrl, Caps Lock, ...) produces no characters;
-        // the numeric keypad etc. yields text.
-        _ => return text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
-            .map(|t| with_alt(modifiers, t.as_bytes().to_vec())),
+        // Everything else (Shift, Ctrl, Caps Lock, ...) only sends the text it produces.
+        _ => return encode_text(modifiers, text),
     };
     Some(bytes)
 }
@@ -130,12 +223,12 @@ fn encode_character(character: &str, modifiers: Modifiers, text: Option<&str>) -
             '?' | '8' => Some(0x7f),
             _ => None,
         };
-        if let Some(byte) = control {
+        if let Some(byte) = control.or_else(|| control_char(text)) {
             return Some(with_alt(modifiers, vec![byte]));
         }
     }
     // Produced text takes precedence (capitalisation, umlauts, compose); otherwise the key itself.
-    let produced = text.filter(|t| !t.is_empty()).unwrap_or(character);
+    let produced = text.unwrap_or(character);
     if produced.chars().any(char::is_control) {
         return None;
     }
@@ -217,6 +310,85 @@ mod tests {
         assert_eq!(press(Key::Named(Named::F1), none, None), b"\x1bOP");
         assert_eq!(press(Key::Named(Named::F5), none, None), b"\x1b[15~");
         assert_eq!(press(Key::Named(Named::F12), Modifiers::SHIFT, None), b"\x1b[24;2~");
+    }
+
+    #[test]
+    fn dead_keys_send_the_accent() {
+        let none = Modifiers::empty();
+        let space = Key::Named(Named::Space);
+        // German layout: "^" then Space, Shift+"´" then Space.
+        assert_eq!(press(space.clone(), none, Some("^")), b"^");
+        assert_eq!(press(space.clone(), Modifiers::SHIFT, Some("`")), b"`");
+        assert_eq!(press(space.clone(), Modifiers::ALT, Some("^")), b"\x1b^");
+        // A plain space and Ctrl+Space are unchanged.
+        assert_eq!(press(space.clone(), none, Some(" ")), b" ");
+        assert_eq!(press(space.clone(), none, None), b" ");
+        assert_eq!(press(space.clone(), Modifiers::ALT, Some(" ")), b"\x1b ");
+        assert_eq!(press(space, Modifiers::CTRL, Some("^")), [0]);
+        // "^^": the second press is an unidentified key with the text "^".
+        assert_eq!(press(Key::Unidentified, none, Some("^")), b"^");
+        assert_eq!(press(Key::Unidentified, Modifiers::ALT, Some("´")), "\x1b´".as_bytes());
+        assert!(encode(&Key::Unidentified, none, None, TermMode::empty()).is_none());
+        assert!(encode(&Key::Unidentified, none, Some("\u{7}"), TermMode::empty()).is_none());
+        // Compose / dead key on a letter: the text wins.
+        assert_eq!(press(key("a"), none, Some("â")), "â".as_bytes());
+    }
+
+    #[test]
+    fn control_text_is_sent() {
+        // Ctrl+` (NUL) and Ctrl+Shift+- on US (Ctrl+_, readline undo).
+        assert_eq!(press(key("`"), Modifiers::CTRL, Some("\0")), [0]);
+        assert_eq!(press(key("-"), Modifiers::CTRL | Modifiers::SHIFT, Some("\u{1f}")), [0x1f]);
+        assert_eq!(press(key("-"), Modifiers::CTRL | Modifiers::ALT, Some("\u{1f}")), [0x1b, 0x1f]);
+        assert_eq!(press(Key::Unidentified, Modifiers::CTRL, Some("\u{1e}")), [0x1e]);
+        // Without Ctrl a control character in the text is never sent.
+        assert!(encode(&key("x"), Modifiers::empty(), Some("\u{1}"), TermMode::empty()).is_none());
+        // Ctrl with a key that has no control code still sends its text.
+        assert_eq!(press(key("1"), Modifiers::CTRL, Some("1")), b"1");
+        assert_eq!(control_char(Some("ab")), None);
+        assert_eq!(control_char(Some("\u{7f}")), Some(0x7f));
+    }
+
+    fn effective(key: Key, modified: Key, code: Code, location: Location, modifiers: Modifiers) -> Key {
+        effective_key(key, modified, Physical::Code(code), location, modifiers)
+    }
+
+    #[test]
+    fn numpad_uses_the_key_with_numlock() {
+        let none = Modifiers::empty();
+        // NumLock on: KP1 has End as base key but is the digit "1".
+        let kp1 = effective(Key::Named(Named::End), key("1"), Code::Numpad1, Location::Numpad, none);
+        assert_eq!(kp1, key("1"));
+        assert_eq!(press(kp1, none, Some("1")), b"1");
+        let kp5 = effective(Key::Unidentified, key("5"), Code::Numpad5, Location::Numpad, none);
+        assert_eq!(press(kp5, none, Some("5")), b"5");
+        let decimal = effective(Key::Named(Named::Delete), key(","), Code::NumpadDecimal, Location::Numpad, none);
+        assert_eq!(press(decimal, none, Some(",")), b",");
+        // Ctrl+KP0 is Ctrl+0 (zoom reset).
+        let ctrl_kp0 = effective(Key::Named(Named::Insert), key("0"), Code::Numpad0, Location::Numpad, Modifiers::CTRL);
+        assert_eq!(ctrl_kp0, key("0"));
+        // NumLock off: the navigation keys stay.
+        let end = effective(Key::Named(Named::End), Key::Named(Named::End), Code::Numpad1, Location::Numpad, none);
+        assert_eq!(press(end, none, None), b"\x1b[F");
+        // The normal End key is untouched.
+        let end = effective(Key::Named(Named::End), key("1"), Code::End, Location::Standard, none);
+        assert_eq!(end, Key::Named(Named::End));
+    }
+
+    #[test]
+    fn non_latin_letters_use_the_physical_key_with_ctrl_or_alt() {
+        let es = || key("с"); // Cyrillic es on the C key
+        let ctrl_c = effective(es(), es(), Code::KeyC, Location::Standard, Modifiers::CTRL);
+        assert_eq!(ctrl_c, key("c"));
+        assert_eq!(press(ctrl_c, Modifiers::CTRL, Some("с")), [3]);
+        assert_eq!(effective(es(), es(), Code::KeyC, Location::Standard, Modifiers::ALT), key("c"));
+        // Typing is unchanged, and Latin or non-letter keys are never replaced.
+        assert_eq!(effective(es(), es(), Code::KeyC, Location::Standard, Modifiers::empty()), es());
+        assert_eq!(effective(key("q"), key("q"), Code::KeyA, Location::Standard, Modifiers::CTRL), key("q"));
+        assert_eq!(effective(key("ü"), key("ü"), Code::BracketLeft, Location::Standard, Modifiers::CTRL), key("ü"));
+        // Alt still sends the typed letter.
+        let alt = effective(es(), es(), Code::KeyC, Location::Standard, Modifiers::ALT);
+        assert_eq!(press(alt, Modifiers::ALT, Some("с")), "\x1bс".as_bytes());
     }
 
     #[test]
