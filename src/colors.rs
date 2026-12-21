@@ -187,41 +187,78 @@ pub fn resolve_scheme(setting: Option<Scheme>) -> Scheme {
     setting.unwrap_or_else(detect_system_scheme)
 }
 
-/// Color scheme preferred by the desktop. Asks `gsettings` once (local process,
-/// bounded wait), falls back to `$GTK_THEME`, defaults to dark.
+/// Color scheme preferred by the desktop. Asks `gsettings` for `color-scheme`
+/// (local process, bounded wait), falls back to `$GTK_THEME`, then to the
+/// `gtk-theme` setting when `color-scheme` is `'default'`, and defaults to dark.
 pub fn detect_system_scheme() -> Scheme {
-    scheme_from_hints(gsettings_color_scheme().as_deref(), std::env::var("GTK_THEME").ok().as_deref())
+    scheme_from_hints(
+        gsettings_get("color-scheme").as_deref(),
+        std::env::var("GTK_THEME").ok().as_deref(),
+        || gsettings_get("gtk-theme"),
+    )
+}
+
+/// A `gsettings get` answer without the surrounding quotes and whitespace.
+fn gsettings_value(output: &str) -> &str {
+    output.trim().trim_matches(['\'', '"'])
 }
 
 /// `gsettings` output (`'prefer-dark'`, `'prefer-light'`, `'default'`) → scheme.
 /// `default` and anything unknown mean "no preference".
 pub fn parse_gsettings_color_scheme(output: &str) -> Option<Scheme> {
-    let value = output.trim().trim_matches(['\'', '"']);
-    match value {
+    match gsettings_value(output) {
         "prefer-dark" => Some(Scheme::PatinaDark),
         "prefer-light" => Some(Scheme::PatinaLight),
         _ => None,
     }
 }
 
-/// Decision from the system hints: an explicit gsettings preference wins; then
-/// `$GTK_THEME` (containing "dark" → dark, any other theme → light); otherwise dark.
-pub fn scheme_from_hints(gsettings: Option<&str>, gtk_theme: Option<&str>) -> Scheme {
-    if let Some(scheme) = gsettings.and_then(parse_gsettings_color_scheme) {
-        return scheme;
-    }
-    match gtk_theme.map(str::trim).filter(|theme| !theme.is_empty()) {
-        Some(theme) if !theme.to_ascii_lowercase().contains("dark") => Scheme::PatinaLight,
-        _ => Scheme::PatinaDark,
+/// A GTK theme name (`$GTK_THEME` or the `gtk-theme` setting, quoted or not)
+/// → scheme: containing "dark" (any case) means dark, any other name light.
+/// An empty name gives no hint.
+pub fn scheme_from_gtk_theme(name: &str) -> Option<Scheme> {
+    let name = gsettings_value(name);
+    if name.is_empty() {
+        None
+    } else if name.to_ascii_lowercase().contains("dark") {
+        Some(Scheme::PatinaDark)
+    } else {
+        Some(Scheme::PatinaLight)
     }
 }
 
-/// Output of `gsettings get org.gnome.desktop.interface color-scheme`; `None` if
-/// the tool is missing, fails or does not answer within the time limit.
-fn gsettings_color_scheme() -> Option<String> {
+/// Decision from the system hints, in this order:
+/// 1. an explicit `color-scheme` preference (`prefer-dark`, `prefer-light`);
+/// 2. `$GTK_THEME`, which overrides the theme for GTK applications;
+/// 3. when `color-scheme` answered `'default'` (what GNOME Settings writes for
+///    "Light"), the `gtk-theme` setting, queried only in this case;
+/// 4. otherwise dark.
+pub fn scheme_from_hints(
+    color_scheme: Option<&str>,
+    gtk_theme_env: Option<&str>,
+    gtk_theme_setting: impl FnOnce() -> Option<String>,
+) -> Scheme {
+    if let Some(scheme) = color_scheme.and_then(parse_gsettings_color_scheme) {
+        return scheme;
+    }
+    if let Some(scheme) = gtk_theme_env.and_then(scheme_from_gtk_theme) {
+        return scheme;
+    }
+    if color_scheme.map(gsettings_value) == Some("default") {
+        if let Some(scheme) = gtk_theme_setting().as_deref().and_then(scheme_from_gtk_theme) {
+            return scheme;
+        }
+    }
+    Scheme::PatinaDark
+}
+
+/// Output of `gsettings get org.gnome.desktop.interface <key>`; `None` if the
+/// tool is missing, fails or does not answer within the time limit. At most
+/// 256 bytes are read.
+fn gsettings_get(key: &str) -> Option<String> {
     const TIMEOUT: Duration = Duration::from_millis(500);
     let mut child = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .args(["get", "org.gnome.desktop.interface", key])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -443,16 +480,41 @@ mod tests {
     }
 
     #[test]
+    fn gtk_theme_names() {
+        assert_eq!(scheme_from_gtk_theme("'Adwaita'\n"), Some(Scheme::PatinaLight));
+        assert_eq!(scheme_from_gtk_theme("'Adwaita-dark'\n"), Some(Scheme::PatinaDark));
+        assert_eq!(scheme_from_gtk_theme("Yaru-DARK"), Some(Scheme::PatinaDark));
+        assert_eq!(scheme_from_gtk_theme("Adwaita:dark"), Some(Scheme::PatinaDark));
+        assert_eq!(scheme_from_gtk_theme("Yaru"), Some(Scheme::PatinaLight));
+        assert_eq!(scheme_from_gtk_theme("''\n"), None);
+        assert_eq!(scheme_from_gtk_theme("  "), None);
+    }
+
+    #[test]
     fn system_scheme_decision() {
         use Scheme::{PatinaDark as D, PatinaLight as L};
-        assert_eq!(scheme_from_hints(Some("'prefer-light'"), Some("Adwaita:dark")), L);
-        assert_eq!(scheme_from_hints(Some("'prefer-dark'"), Some("Adwaita")), D);
-        assert_eq!(scheme_from_hints(Some("'default'"), None), D);
-        assert_eq!(scheme_from_hints(None, None), D);
-        assert_eq!(scheme_from_hints(None, Some("Adwaita:dark")), D);
-        assert_eq!(scheme_from_hints(None, Some("Adwaita-DARK")), D);
-        assert_eq!(scheme_from_hints(None, Some("Adwaita")), L);
-        assert_eq!(scheme_from_hints(Some("'default'"), Some("")), D);
+        let none = || None;
+        let theme = |name: &'static str| move || Some(name.to_owned());
+        let unused = || -> Option<String> { panic!("gtk-theme must not be queried") };
+        // An explicit color-scheme wins.
+        assert_eq!(scheme_from_hints(Some("'prefer-light'"), Some("Adwaita:dark"), unused), L);
+        assert_eq!(scheme_from_hints(Some("'prefer-dark'"), Some("Adwaita"), unused), D);
+        // $GTK_THEME comes next.
+        assert_eq!(scheme_from_hints(None, Some("Adwaita:dark"), unused), D);
+        assert_eq!(scheme_from_hints(None, Some("Adwaita-DARK"), unused), D);
+        assert_eq!(scheme_from_hints(None, Some("Adwaita"), unused), L);
+        assert_eq!(scheme_from_hints(Some("'default'\n"), Some("Adwaita-dark"), unused), D);
+        // GNOME "Light" writes 'default': the gtk-theme setting decides.
+        assert_eq!(scheme_from_hints(Some("'default'\n"), None, theme("'Adwaita'\n")), L);
+        assert_eq!(scheme_from_hints(Some("'default'\n"), Some(""), theme("'Adwaita'\n")), L);
+        assert_eq!(scheme_from_hints(Some("'default'\n"), None, theme("'Adwaita-dark'\n")), D);
+        // No usable hint: dark.
+        assert_eq!(scheme_from_hints(Some("'default'"), None, none), D);
+        assert_eq!(scheme_from_hints(Some("'default'"), None, theme("''")), D);
+        assert_eq!(scheme_from_hints(None, None, unused), D);
+        assert_eq!(scheme_from_hints(None, Some(""), unused), D);
+        // gsettings failed or gave an unknown answer: gtk-theme is not asked.
+        assert_eq!(scheme_from_hints(Some("No such schema"), None, unused), D);
     }
 
     #[test]

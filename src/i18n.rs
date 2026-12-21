@@ -208,6 +208,14 @@ mod tests {
     }
 
     #[test]
+    fn every_action_label_has_a_german_translation() {
+        for action in crate::keymap::Action::ALL {
+            let label = action.english_label();
+            assert!(has_german(label), "missing German text for {action:?}: {label}");
+        }
+    }
+
+    #[test]
     fn catalogs_are_consistent() {
         let mut seen = std::collections::HashSet::new();
         for (english, german) in TABLES.iter().flat_map(|table| table.iter()) {

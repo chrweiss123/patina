@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! German translations (keymap). Key = English text exactly as passed to `tr()`.
 //!
-//! Not listed here because the menus and tabs translate them already:
-//! "Copy", "Paste", "Select all", "Split below", "Split beside", "Close pane",
-//! "New tab", "Rename pane", "Settings", "Search".
+//! Not listed here because other catalogs translate them already:
+//! "Copy", "Paste", "Select all", "Split below", "Split beside", "Close pane"
+//! (de_core), "Rename pane" (de_panes), "Settings" (de_settings).
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    ("New tab", "Neuer Tab"),
+    ("Search", "Suchen"),
     ("Next tab", "Nächster Tab"),
     ("Previous tab", "Vorheriger Tab"),
     ("Move tab left", "Tab nach links verschieben"),
