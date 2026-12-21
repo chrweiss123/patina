@@ -335,6 +335,7 @@ impl State {
         } else {
             scrollable(container(page).padding(iced::Padding { right: dim::space_l(), ..iced::Padding::ZERO }).width(Length::Fill))
                 .height(Length::Fill)
+                .style(theme::scrollbar_style)
                 .into()
         };
         let footer = overlay::hint(fill(

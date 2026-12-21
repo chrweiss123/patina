@@ -360,7 +360,7 @@ fn mock_terminal<'a>(colors: PreviewColors) -> Element<'a, Message> {
         .height(Length::Fixed(dim::scaled(PREVIEW_HEIGHT)))
         .style(move |_| container::Style {
             background: Some(Background::Color(colors.surface)),
-            border: Border { radius: dim::radius_button().into(), ..Border::default() },
+            border: Border { color: theme::tokens().line, width: dim::border_width(), radius: dim::radius_button().into() },
             ..container::Style::default()
         })
         .into()
@@ -375,7 +375,7 @@ fn split_preview<'a>(left: PreviewColors, right: PreviewColors) -> Element<'a, M
             .height(Length::Fill)
             .style(move |_| container::Style {
                 background: Some(Background::Color(color)),
-                border: Border { radius, ..Border::default() },
+                border: Border { color: theme::tokens().line, width: dim::border_width(), radius },
                 ..container::Style::default()
             })
     };

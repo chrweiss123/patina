@@ -137,7 +137,9 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
     let any_override = !keymap.overrides().is_empty();
     let reset_all = overlay::compact_action(tr("Reset all shortcuts"), ButtonKind::Secondary, any_override.then_some(Msg::ResetAll));
     column![
-        scrollable(container(list).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill)).height(Length::Fill),
+        scrollable(container(list).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
+            .height(Length::Fill)
+            .style(theme::scrollbar_style),
         row![space::horizontal(), reset_all],
     ]
     .spacing(dim::space_l())

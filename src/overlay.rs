@@ -369,7 +369,8 @@ pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style 
         background: Background::Color(if on { t.verdigris } else { t.fill_button_hover }),
         background_border_width: 0.0,
         background_border_color: Color::TRANSPARENT,
-        foreground: Background::Color(if on { t.text } else { t.text_tertiary }),
+        // The knob is the warm white of the dark scheme in both schemes (a dark knob on the light track reads badly).
+        foreground: Background::Color(if on { theme::DARK.text } else { t.text_tertiary }),
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
         text_color: Some(t.text_secondary),

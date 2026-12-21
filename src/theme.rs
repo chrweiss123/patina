@@ -476,6 +476,25 @@ pub fn container_style(surface: Surface, radius: f32) -> impl Fn(&iced::Theme) -
     }
 }
 
+/// A quiet scrollbar: no rail, a thin round scroller in a weak text colour that
+/// firms up on hover and while dragged.
+pub fn scrollbar_style(theme: &iced::Theme, status: iced::widget::scrollable::Status) -> iced::widget::scrollable::Style {
+    use iced::widget::scrollable::Status;
+    let mut style = iced::widget::scrollable::default(theme, status);
+    let t = tokens();
+    let firm = matches!(
+        status,
+        Status::Hovered { is_vertical_scrollbar_hovered: true, .. } | Status::Dragged { is_vertical_scrollbar_dragged: true, .. }
+    );
+    for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
+        rail.background = None;
+        rail.border = Border::default();
+        rail.scroller.background = Background::Color(with_alpha(t.text_weak, if firm { 0.8 } else { 0.4 }));
+        rail.scroller.border = border(Color::TRANSPARENT, 0.0, dim::radius_pill());
+    }
+    style
+}
+
 /// The dimming layer behind overlays.
 pub fn scrim_style(_: &iced::Theme) -> container::Style {
     container::Style { background: Some(Background::Color(tokens().scrim)), ..container::Style::default() }
