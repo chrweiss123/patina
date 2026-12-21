@@ -551,6 +551,17 @@ mod tests {
         assert!(get(&agent(true).unwrap(), &format!("{base}/p"), 1024, false).is_err());
     }
 
+    /// Echter TLS-Weg zu GitHub; läuft nur auf Anforderung: `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "braucht Netzwerk"]
+    fn live_check_reaches_github() {
+        // Ohne veröffentlichtes Release antwortet GitHub mit 404; sonst kommt eine Antwort.
+        match check() {
+            Ok(_) => {}
+            Err(e) => assert!(e.contains("404"), "{e}"),
+        }
+    }
+
     #[test]
     fn updates_are_off_in_debug_builds() {
         assert!(!enabled());
