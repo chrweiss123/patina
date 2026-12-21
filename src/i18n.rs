@@ -19,11 +19,12 @@ mod de_hostdialog;
 mod de_keymap;
 mod de_palette;
 mod de_panes;
+mod de_picker;
 mod de_settings;
 mod de_keysui;
 mod de_terminal;
 
-const TABLES: [&[(&str, &str)]; 12] = [
+const TABLES: [&[(&str, &str)]; 13] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -36,6 +37,7 @@ const TABLES: [&[(&str, &str)]; 12] = [
     de_broadcast::ENTRIES,
     de_hosts::ENTRIES,
     de_hostdialog::ENTRIES,
+    de_picker::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +200,7 @@ mod tests {
             include_str!("settings_pages.rs"),
             include_str!("broadcast.rs"),
             include_str!("hostdialog.rs"),
+            include_str!("picker.rs"),
         ] {
             for part in source.split("tr(\"").skip(1) {
                 let key = &part[..part.find('"').expect("closing quote")];

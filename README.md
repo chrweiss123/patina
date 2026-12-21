@@ -94,6 +94,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+R            | Rename pane                                    | `rename_pane`   |
 | Ctrl+Comma              | Open settings                                  | `open_settings` |
 | Ctrl+Shift+L            | Open a host list (paste host names)            | `open_host_list` |
+| Ctrl+Shift+H            | Connect to host (quick picker)                 | `connect_to_host` |
 | Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 
@@ -146,6 +147,25 @@ broadcast button in the title bar.
 
 When a session is restored, group tabs keep their title and layout, but their
 panes come back as plain shells without host names, and broadcast is off.
+
+### Host quick picker
+
+Ctrl+Shift+H opens a search over all hosts Patina knows: `~/.ssh/config`,
+your host lists, the history and Teleport (each can be switched off in the
+settings). Type to filter (fuzzy); each row shows its source.
+
+- Up / Down move, Tab (Shift+Tab) selects a row and moves on, a click
+  selects too. Enter opens the selection, or the highlighted host without one.
+  A double click opens that host alone. Esc closes.
+- One host opens in a new pane, several as a group (named after their host
+  list if they all come from one).
+- User: empty leaves it to the host's own user or ssh; a name here applies to
+  all hosts.
+- A host name no source knows (also `user@host`) is offered as "Connect to
+  ...", so any host can be reached.
+- ssh/tsh start directly, without a shell; names are checked strictly first.
+- History: hosts opened this way, and hosts reached with `ssh` or `tsh ssh`
+  in a pane (Patina checks the pane's foreground process every 3 seconds).
 
 ### Open a host list
 

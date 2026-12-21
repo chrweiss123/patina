@@ -17,6 +17,7 @@ mod keys;
 mod links;
 mod menu;
 mod panename;
+mod picker;
 mod search;
 mod session;
 mod session_state;
@@ -156,6 +157,9 @@ struct Pane {
     live: bool,
     /// Left out of its tab's broadcast.
     broadcast_excluded: bool,
+    /// The ssh/tsh connection last seen in the foreground (recorded in the host
+    /// history once per connection).
+    connection: Option<picker::Seen>,
 }
 
 /// A tab with its own split panes.
@@ -247,6 +251,8 @@ struct App {
     input_line_focused: bool,
     /// The open "Open hosts" dialog, otherwise `None`.
     host_dialog: Option<hostdialog::State>,
+    /// The open host quick picker, otherwise `None`.
+    picker: Option<picker::Picker>,
 }
 
 /// What the update banner is currently showing.
@@ -319,6 +325,10 @@ enum Message {
     Broadcast(broadcast::Msg),
     /// Message from the "Open hosts" dialog.
     HostDialog(hostdialog::Msg),
+    /// Message from the host quick picker.
+    Picker(picker::Msg),
+    /// Time to look for ssh/tsh connections started in a pane (host history).
+    ConnectionTick,
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -437,6 +447,7 @@ impl App {
             pending_paste: None,
             input_line_focused: false,
             host_dialog: None,
+            picker: None,
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -853,6 +864,10 @@ impl App {
     }
 
     fn search_focus_target(&self) -> Option<iced::widget::Id> {
+        // The host picker is modal: its search field keeps the focus.
+        if let Some(picker) = &self.picker {
+            return Some(picker.search_id.clone());
+        }
         self.focused().search.as_ref().map(|search| search.id.clone())
     }
 
@@ -878,6 +893,8 @@ impl App {
             Message::Settings(message) => return self.settings_message(message),
             Message::Broadcast(message) => return self.broadcast_message(message),
             Message::HostDialog(message) => return self.host_dialog_message(message),
+            Message::Picker(message) => return self.picker_message(message),
+            Message::ConnectionTick => return self.watch_connections(),
             Message::ConfigPoll => {
                 self.reload_settings();
                 return Task::none();
@@ -1018,6 +1035,10 @@ impl App {
                     }
                     return Task::none();
                 }
+                // Keys the picker's fields took (typing, Escape) never reach a shell.
+                if self.picker.is_some() {
+                    return self.picker_key(&key, modifiers, text.as_deref(), true);
+                }
                 if self.pending_paste.is_some() {
                     return self.paste_confirmation_key(&key);
                 }
@@ -1062,7 +1083,7 @@ impl App {
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
-                if self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() {
+                if self.picker.is_some() || self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() {
                     return Task::none();
                 }
                 let source = self.focused().id;
@@ -1142,6 +1163,7 @@ impl App {
             Action::OpenHostList => return self.open_host_dialog(),
             Action::ToggleBroadcast => self.toggle_broadcast(self.active),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
+            Action::ConnectToHost => return self.toggle_picker(),
             Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight => {
                 return self.type_word_action(action);
             }
@@ -1232,6 +1254,10 @@ impl App {
         }
         if self.host_dialog.is_some() {
             return self.host_dialog_key(key, modifiers);
+        }
+        // The host picker is modal as well: nothing reaches a shell.
+        if self.picker.is_some() {
+            return self.picker_key(key, modifiers, text, false);
         }
         // The paste confirmation is modal: Enter pastes, Escape cancels, nothing else counts.
         if self.pending_paste.is_some() {
@@ -1746,6 +1772,9 @@ impl App {
         if let Some(dialog) = &self.host_dialog {
             layers.push(dialog.view().map(Message::HostDialog));
         }
+        if let Some(picker) = &self.picker {
+            layers.push(picker.view().map(Message::Picker));
+        }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = &self.settings_dialog {
             layers.push(dialog.view(&self.settings, &self.keymap).map(Message::Settings));
@@ -1843,6 +1872,10 @@ impl App {
         subscriptions.push(self.blink_subscription());
         if self.config_path.is_some() {
             subscriptions.push(config::poll().map(|()| Message::ConfigPoll));
+        }
+        // Connections made with ssh/tsh in a pane only matter for the history.
+        if self.settings.hosts.history {
+            subscriptions.push(Subscription::run(connection_ticks));
         }
         Subscription::batch(subscriptions)
     }
@@ -2273,6 +2306,146 @@ impl App {
     }
 }
 
+/// The host quick picker and the connection history.
+impl App {
+    /// Opens the host picker (or closes it, when it is open) and loads the hosts
+    /// of the enabled sources on a background thread.
+    fn toggle_picker(&mut self) -> Task<Message> {
+        if self.picker.take().is_some() {
+            return Task::none();
+        }
+        self.menu = None;
+        let picker = picker::Picker::new();
+        let (id, search) = (picker.load_id, picker.search_id.clone());
+        self.picker = Some(picker);
+        let config::Hosts { ssh_config, lists, history, teleport, .. } = self.settings.hosts;
+        let load = Task::perform(updater::blocking(move || picker::load(ssh_config, lists, history, teleport)), move |result| {
+            Message::Picker(picker::Msg::Loaded(id, result))
+        });
+        Task::batch([iced::widget::operation::focus(search), load])
+    }
+
+    /// Keys while the picker is open; none of them reaches a shell. `captured`:
+    /// one of its input fields has already handled the key (typed text, Escape).
+    /// The picker shortcut closes it again; zoom keeps working.
+    fn picker_key(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>, captured: bool) -> Task<Message> {
+        let action = self.keymap.action_for(key, modifiers, text);
+        let Some(picker) = self.picker.as_mut() else {
+            return Task::none();
+        };
+        if let Some(command) = picker::key_command(key, modifiers) {
+            match command {
+                picker::KeyCommand::Move(delta) => picker.move_highlight(delta),
+                picker::KeyCommand::Toggle(delta) => {
+                    let index = picker.highlight;
+                    picker.toggle(index);
+                    picker.move_highlight(delta);
+                }
+                picker::KeyCommand::Open => {
+                    let request = picker.open_request();
+                    return self.open_picked(request);
+                }
+                picker::KeyCommand::Close => {
+                    self.picker = None;
+                    return Task::none();
+                }
+            }
+            return self.picker_scroll();
+        }
+        match action {
+            Some(Action::ConnectToHost) => {
+                self.picker = None;
+                Task::none()
+            }
+            Some(action @ (Action::ZoomIn | Action::ZoomOut | Action::ZoomReset)) => self.run_action(action),
+            // Typing while neither field has the focus (after a click elsewhere):
+            // back into the search field.
+            _ if !captured && !matches!(key, Key::Named(_)) => iced::widget::operation::focus(picker.search_id.clone()),
+            _ => Task::none(),
+        }
+    }
+
+    /// Scrolls the picker's list so that the highlighted row is visible.
+    fn picker_scroll(&mut self) -> Task<Message> {
+        let Some(picker) = self.picker.as_mut() else {
+            return Task::none();
+        };
+        let Some(offset) = picker.scroll_target() else {
+            return Task::none();
+        };
+        let (_, height) = picker.viewport();
+        picker.scrolled(offset, height);
+        iced::widget::operation::scroll_to(picker.list_id.clone(), iced::widget::operation::AbsoluteOffset { x: 0.0, y: offset })
+    }
+
+    fn picker_message(&mut self, message: picker::Msg) -> Task<Message> {
+        let Some(picker) = self.picker.as_mut() else {
+            return Task::none();
+        };
+        match message {
+            picker::Msg::Query(query) => {
+                picker.set_query(query);
+                let (_, height) = picker.viewport();
+                picker.scrolled(0.0, height);
+                return iced::widget::operation::scroll_to(picker.list_id.clone(), iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 });
+            }
+            picker::Msg::User(user) => picker.user = user,
+            picker::Msg::Loaded(id, result) => picker.loaded(id, result),
+            picker::Msg::Click(index) => {
+                if picker.click(index, Instant::now()) {
+                    let request = picker.open_row(index);
+                    return self.open_picked(request);
+                }
+                return iced::widget::operation::focus(picker.search_id.clone());
+            }
+            picker::Msg::Scrolled { offset, height } => picker.scrolled(offset, height),
+            picker::Msg::Connect => {
+                let request = picker.open_request();
+                return self.open_picked(request);
+            }
+            picker::Msg::Close => self.picker = None,
+        }
+        Task::none()
+    }
+
+    /// Closes the picker and opens what was chosen (nothing: the picker stays).
+    fn open_picked(&mut self, request: Option<picker::Open>) -> Task<Message> {
+        let Some(open) = request else {
+            return Task::none();
+        };
+        self.picker = None;
+        self.open_hosts(open.name, open.hosts, open.user)
+    }
+
+    /// Looks for ssh/tsh connections started in a pane (the pane's foreground
+    /// process, two small reads in /proc per pane) and adds new ones to the host
+    /// history on a background thread. Panes started with their own program by
+    /// Patina are skipped: `open_hosts` has recorded them already.
+    fn watch_connections(&mut self) -> Task<Message> {
+        if !self.settings.hosts.history {
+            return Task::none();
+        }
+        let mut found = Vec::new();
+        for tab in &mut self.tabs {
+            for (_, pane) in tab.panes.iter_mut().filter(|(_, pane)| !pane.launched) {
+                let current = pane.session.foreground_command().and_then(|argv| picker::seen_connection(&argv));
+                found.extend(picker::connection_to_record(&mut pane.connection, current));
+            }
+        }
+        let Some(path) = hosts::history::default_path().filter(|_| !found.is_empty()) else {
+            return Task::none();
+        };
+        Task::future(updater::blocking(move || {
+            for seen in found {
+                if let Err(err) = hosts::history::record(&path, &seen.host, seen.user.as_deref(), seen.connect) {
+                    eprintln!("Could not update the host history: {err}");
+                }
+            }
+        }))
+        .discard()
+    }
+}
+
 /// How often the remembered layout is compared with the live one.
 const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -2281,6 +2454,17 @@ fn session_ticks() -> impl iced::futures::Stream<Item = Message> {
     iced::stream::channel(1, async |mut out| loop {
         let _ = updater::blocking(|| std::thread::sleep(SESSION_SAVE_INTERVAL)).await;
         let _ = iced::futures::SinkExt::send(&mut out, Message::SessionTick).await;
+    })
+}
+
+/// How often the panes' foreground processes are checked for ssh/tsh connections.
+const CONNECTION_WATCH_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Ticks for `Message::ConnectionTick`; the first one comes after one interval.
+fn connection_ticks() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(1, async |mut out| loop {
+        let _ = updater::blocking(|| std::thread::sleep(CONNECTION_WATCH_INTERVAL)).await;
+        let _ = iced::futures::SinkExt::send(&mut out, Message::ConnectionTick).await;
     })
 }
 
@@ -2298,6 +2482,7 @@ impl Pane {
             launched: false,
             live: false,
             broadcast_excluded: false,
+            connection: None,
         }
     }
 
@@ -3202,6 +3387,74 @@ mod tests {
         assert!(!has_output(&app, "hidden-42"), "{}", screen(&app));
         assert!(!has_output(&app, "pasted-42"), "{}", screen(&app));
         assert!(!screen(&app).contains("echo"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn host_picker_opens_closes_and_keeps_keys_from_the_shell() {
+        let mut app = app();
+        chord(&mut app, "h");
+        let picker = app.picker.as_ref().expect("picker opens");
+        assert!(picker.loading());
+        let (load_id, search_id) = (picker.load_id, picker.search_id.clone());
+        assert_eq!(app.search_focus_target(), Some(search_id));
+        // Typing (with or without a focused field) and Enter never reach the shell.
+        type_text(&mut app, "echo hidden-$((6*7))");
+        enter(&mut app);
+        let _ = app.update(Message::Paste(Some("echo pasted-$((5*5))\n".into())));
+        for named in [Named::Tab, Named::ArrowDown, Named::ArrowUp, Named::PageDown, Named::Backspace, Named::Space] {
+            named_key(&mut app, named, Modifiers::empty());
+        }
+        // Other shortcuts do nothing (no new tab); zoom still works.
+        ctrl(&mut app, "t", true);
+        assert_eq!(app.tabs.len(), 1);
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.settings.appearance.font_size, 15.0);
+        // The hosts arrive from the background load; an invalid user blocks Enter.
+        let host = hosts::Host { name: "web01".into(), user: None, source: hosts::SourceId::History, connect: hosts::Connect::Ssh };
+        let _ = app.update(Message::Picker(picker::Msg::Loaded(load_id, Ok((vec![host], vec!["Teleport: offline".into()])))));
+        let _ = app.update(Message::Picker(picker::Msg::Query(String::new())));
+        let _ = app.update(Message::Picker(picker::Msg::User("-oProxyCommand=x".into())));
+        let picker = app.picker.as_ref().expect("still open");
+        assert_eq!(picker.rows().len(), 1);
+        assert_eq!(picker.errors, ["Teleport: offline"]);
+        enter(&mut app);
+        assert!(app.picker.is_some());
+        assert_eq!(app.tab().panes.len(), 1);
+        // The picker shortcut closes it again, Escape too (also when a field took it).
+        chord(&mut app, "h");
+        assert!(app.picker.is_none());
+        chord(&mut app, "h");
+        assert!(app.picker.is_some());
+        let escape_event = keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modified_key: Key::Named(Named::Escape),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        };
+        let _ = app.update(Message::SearchKey(escape_event));
+        assert!(app.picker.is_none());
+        chord(&mut app, "h");
+        let _ = app.update(Message::Picker(picker::Msg::Close));
+        assert!(app.picker.is_none());
+        // A late result for a closed picker is ignored.
+        let _ = app.update(Message::Picker(picker::Msg::Loaded(load_id, Ok((Vec::new(), Vec::new())))));
+        assert!(app.picker.is_none());
+        enter(&mut app);
+        assert!(wait_for(&app, "$"), "{}", screen(&app));
+        assert!(!has_output(&app, "hidden-42"), "{}", screen(&app));
+        assert!(!has_output(&app, "pasted-25"), "{}", screen(&app));
+        assert!(!has_output(&app, "echo hidden"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn connection_watch_skips_plain_shells() {
+        let mut app = app();
+        assert!(app.settings.hosts.history);
+        let _ = app.update(Message::ConnectionTick);
+        assert!(app.focused().connection.is_none());
     }
 
     #[test]
