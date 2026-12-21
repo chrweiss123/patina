@@ -6,12 +6,13 @@
 //! with a timeout and no telemetry. Only packages carrying a valid minisign
 //! signature from the built-in key are installed.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use iced::futures::SinkExt;
@@ -31,7 +32,21 @@ const RELEASES_URL: &str = "https://github.com/chrweiss123/patina/releases";
 /// The built-in public key.
 const PUBLIC_KEY: &str = include_str!("../assets/minisign.pub");
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Limits for the release query and the signatures: small responses, one
+/// budget for the whole exchange.
+const QUERY_TIMEOUTS: Timeouts = Timeouts {
+    connect: Duration::from_secs(30),
+    read: Duration::from_secs(30),
+    total: Duration::from_secs(30),
+};
+/// Limits for the package download: several megabytes may take a while on a
+/// slow line. Connecting and every single read must still make progress; the
+/// total only stops a download that never ends.
+const DOWNLOAD_TIMEOUTS: Timeouts = Timeouts {
+    connect: Duration::from_secs(30),
+    read: Duration::from_secs(30),
+    total: Duration::from_secs(15 * 60),
+};
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Delay before the first check so startup is not slowed down.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
@@ -133,7 +148,7 @@ async fn sleep(duration: Duration) {
 
 /// Asks GitHub for the latest release. `Ok(None)`: nothing new.
 pub fn check() -> Result<Option<Available>, String> {
-    let agent = agent(true)?;
+    let agent = agent(true, QUERY_TIMEOUTS)?;
     let json = get(&agent, API_URL, MAX_JSON_BYTES, true)?;
     let json = String::from_utf8(json).map_err(|_| tr("Response is not text").to_owned())?;
     parse_release(&json, env!("CARGO_PKG_VERSION"), detect_kind())
@@ -171,34 +186,66 @@ fn parse_release(json: &str, current: &str, kind: InstallKind) -> Result<Option<
         return Ok(None);
     }
 
-    let suffix = match kind {
-        InstallKind::Deb => Some("_amd64.deb"),
-        InstallKind::Rpm => Some(".x86_64.rpm"),
-        InstallKind::AppImage(_) => Some("-x86_64.AppImage"),
+    let asset = match kind {
         InstallKind::Arch | InstallKind::Manual => None,
-    };
-    let asset = match suffix {
-        None => None,
-        Some(suffix) => {
-            let find = |name: &str| {
-                release
-                    .assets
-                    .iter()
-                    .find(|a| a.name == name && a.browser_download_url.starts_with(DOWNLOAD_PREFIX))
-                    .map(|a| a.browser_download_url.clone())
-            };
+        InstallKind::Deb | InstallKind::Rpm | InstallKind::AppImage(_) => {
+            // Every file of a release carries the same signed comment, so the
+            // signature alone does not tell the packages apart: the name must
+            // fit the install kind and the URL must point at exactly that file
+            // of exactly this release.
+            let expected_url = |name: &str| format!("{DOWNLOAD_PREFIX}{}/{name}", release.tag_name);
             let package = release
                 .assets
                 .iter()
-                .find(|a| a.name.ends_with(suffix) && a.name.contains(version))
+                .find(|a| is_safe_asset_name(&a.name) && package_name_matches(&kind, &a.name, version))
                 .ok_or_else(|| fill(tr("Release {tag} contains no matching package"), &[("tag", &release.tag_name)]))?;
-            let url = find(&package.name).ok_or(tr("Download URL not trusted"))?;
-            let signature_url = find(&format!("{}.minisig", package.name))
+            let url = expected_url(&package.name);
+            if package.browser_download_url != url {
+                return Err(tr("Download URL not trusted").to_owned());
+            }
+            let signature_name = format!("{}.minisig", package.name);
+            let signature = release
+                .assets
+                .iter()
+                .find(|a| a.name == signature_name)
                 .ok_or_else(|| fill(tr("Release {tag} contains no signature"), &[("tag", &release.tag_name)]))?;
+            let signature_url = expected_url(&signature_name);
+            if signature.browser_download_url != signature_url {
+                return Err(tr("Download URL not trusted").to_owned());
+            }
             Some(Asset { name: package.name.clone(), url, signature_url })
         }
     };
     Ok(Some(Available { tag: release.tag_name.clone(), version: version.to_owned(), kind, asset }))
+}
+
+/// A plain file name: no path parts, no control characters.
+fn is_safe_asset_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && !name.contains(['/', '\\'])
+        && !name.contains("..")
+        && !name.chars().any(char::is_control)
+}
+
+/// Does `name` have the exact form the release build gives the package for
+/// this install kind (see `packaging/build-*.sh`)?
+fn package_name_matches(kind: &InstallKind, name: &str, version: &str) -> bool {
+    match kind {
+        InstallKind::Deb => name == format!("patina_{version}_amd64.deb"),
+        InstallKind::AppImage(_) => name == format!("Patina-{version}-x86_64.AppImage"),
+        // patina-<version>-<release>.x86_64.rpm
+        InstallKind::Rpm => name
+            .strip_prefix(&format!("patina-{version}-"))
+            .and_then(|rest| rest.strip_suffix(".x86_64.rpm"))
+            .is_some_and(|release| !release.is_empty() && release.bytes().all(|b| b.is_ascii_digit())),
+        InstallKind::Arch | InstallKind::Manual => false,
+    }
+}
+
+/// Is `offered` (`X.Y.Z`) a newer version than `than`? Unreadable versions are never newer.
+pub fn is_newer(offered: &str, than: &str) -> bool {
+    matches!((parse_version(offered), parse_version(than)), (Some(offered), Some(than)) if offered > than)
 }
 
 /// Splits `X.Y.Z`; anything else (e.g. with suffixes) is rejected.
@@ -215,12 +262,45 @@ fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
+/// Variables of the AppImage runtime as Patina was started with them.
+struct LaunchEnv {
+    appimage: Option<OsString>,
+    appdir: Option<OsString>,
+}
+
+static LAUNCH_ENV: OnceLock<LaunchEnv> = OnceLock::new();
+
+fn launch_env() -> &'static LaunchEnv {
+    LAUNCH_ENV.get_or_init(|| LaunchEnv {
+        appimage: std::env::var_os("APPIMAGE"),
+        appdir: std::env::var_os("APPDIR"),
+    })
+}
+
+/// Records the AppImage variables before they are removed from the
+/// environment (see `session::clear_startup_env`).
+pub fn remember_launch_env() {
+    launch_env();
+}
+
+/// The AppImage file, if this very program runs from it. `APPIMAGE` alone is
+/// not enough: it is inherited by every process started from a shell inside
+/// the AppImage, including a Patina from a different installation.
+fn appimage_path(appimage: Option<&OsStr>, appdir: Option<&OsStr>, exe: &Path) -> Option<PathBuf> {
+    let appimage = Path::new(appimage.filter(|p| !p.is_empty())?);
+    let appdir = Path::new(appdir.filter(|p| !p.is_empty())?);
+    let appdir = fs::canonicalize(appdir).unwrap_or_else(|_| appdir.to_path_buf());
+    let inside = appimage.is_absolute() && appdir.parent().is_some() && exe.starts_with(&appdir);
+    inside.then(|| appimage.to_path_buf())
+}
+
 /// Detects how Patina was installed.
 fn detect_kind() -> InstallKind {
-    if let Some(path) = std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
-        return InstallKind::AppImage(PathBuf::from(path));
-    }
     let Ok(exe) = std::env::current_exe() else { return InstallKind::Manual };
+    let env = launch_env();
+    if let Some(path) = appimage_path(env.appimage.as_deref(), env.appdir.as_deref(), &exe) {
+        return InstallKind::AppImage(path);
+    }
     // The package manager only owns the file if it knows it.
     let owned_by = |tool: &str, args: &[&str]| {
         Command::new(tool)
@@ -247,7 +327,17 @@ fn detect_kind() -> InstallKind {
 // Downloading and verifying
 // ---------------------------------------------------------------------------
 
-fn agent(https_only: bool) -> Result<ureq::Agent, String> {
+#[derive(Clone, Copy, Debug)]
+struct Timeouts {
+    /// Name lookup and connection setup including TLS, each.
+    connect: Duration,
+    /// Waiting for the response headers, and every single read.
+    read: Duration,
+    /// The whole exchange including the body.
+    total: Duration,
+}
+
+fn agent(https_only: bool, timeouts: Timeouts) -> Result<ureq::Agent, String> {
     // ring offers no post-quantum algorithms; classic TLS 1.3/1.2 is enough for the update query.
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -258,7 +348,11 @@ fn agent(https_only: bool) -> Result<ureq::Agent, String> {
     Ok(ureq::Agent::config_builder()
         .tls_config(tls)
         .https_only(https_only)
-        .timeout_global(Some(REQUEST_TIMEOUT))
+        .timeout_resolve(Some(timeouts.connect))
+        .timeout_connect(Some(timeouts.connect))
+        .timeout_recv_response(Some(timeouts.read))
+        .timeout_per_read(Some(timeouts.read))
+        .timeout_global(Some(timeouts.total))
         .user_agent(format!("patina/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .new_agent())
@@ -296,10 +390,11 @@ fn verify_with(public_key: &str, data: &[u8], signature: &str, tag: &str) -> Res
 }
 
 /// Downloads package and signature and returns the verified package data.
-fn download_verified(agent: &ureq::Agent, asset: &Asset, tag: &str) -> Result<Vec<u8>, String> {
-    let signature = get(agent, &asset.signature_url, MAX_SIGNATURE_BYTES, false)?;
+/// `query` fetches the signature, `download` the package.
+fn download_verified(query: &ureq::Agent, download: &ureq::Agent, asset: &Asset, tag: &str) -> Result<Vec<u8>, String> {
+    let signature = get(query, &asset.signature_url, MAX_SIGNATURE_BYTES, false)?;
     let signature = String::from_utf8(signature).map_err(|_| tr("Signature is not text").to_owned())?;
-    let data = get(agent, &asset.url, MAX_PACKAGE_BYTES, false)?;
+    let data = get(download, &asset.url, MAX_PACKAGE_BYTES, false)?;
     verify(&data, &signature, tag)?;
     Ok(data)
 }
@@ -312,12 +407,33 @@ fn download_verified(agent: &ureq::Agent, asset: &Asset, tag: &str) -> Result<Ve
 /// version only takes effect after a restart.
 pub fn install(available: &Available) -> Result<(), String> {
     let asset = available.asset.as_ref().ok_or(tr("This installation kind has no self-update"))?;
-    let data = download_verified(&agent(true)?, asset, &available.tag)?;
+    let data = download_verified(&agent(true, QUERY_TIMEOUTS)?, &agent(true, DOWNLOAD_TIMEOUTS)?, asset, &available.tag)?;
+    // All files of a release share one signed comment: make sure this one
+    // really is the package for this install kind before handing it on.
+    check_format(&available.kind, &data)?;
     match &available.kind {
         InstallKind::AppImage(target) => replace_file(target, &data),
         InstallKind::Deb => install_package(&data, &asset.name, "apt", &["install", "-y"]),
         InstallKind::Rpm => install_package(&data, &asset.name, "dnf", &["install", "-y"]),
         InstallKind::Arch | InstallKind::Manual => Err(tr("Self-update not possible").to_owned()),
+    }
+}
+
+/// Checks the file format of a verified package against the install kind.
+fn check_format(kind: &InstallKind, data: &[u8]) -> Result<(), String> {
+    let ok = match kind {
+        // ELF executable with the AppImage type 2 marker.
+        InstallKind::AppImage(_) => data.starts_with(b"\x7fELF") && data.get(8..11) == Some(b"AI\x02".as_slice()),
+        // ar archive whose first member is `debian-binary`.
+        InstallKind::Deb => data.starts_with(b"!<arch>\ndebian-binary"),
+        // RPM lead.
+        InstallKind::Rpm => data.starts_with(b"\xed\xab\xee\xdb"),
+        InstallKind::Arch | InstallKind::Manual => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(tr("The downloaded file is not a package for this installation").to_owned())
     }
 }
 
@@ -467,6 +583,126 @@ mod tests {
     }
 
     #[test]
+    fn download_urls_must_point_at_exactly_this_file_of_this_release() {
+        let json = release_json("v0.2.1", "");
+        let image = InstallKind::AppImage("/x/P.AppImage".into());
+        // The signed tarball, renamed as the AppImage (same signed comment).
+        let renamed = json.replace(
+            "v0.2.1/Patina-0.2.1-x86_64.AppImage\"",
+            "v0.2.1/patina-0.2.1-x86_64-linux.tar.gz\"",
+        );
+        assert_ne!(renamed, json);
+        assert!(parse_release(&renamed, "0.2.0", image.clone()).is_err());
+        let renamed_sig = json.replace(
+            "v0.2.1/Patina-0.2.1-x86_64.AppImage.minisig\"",
+            "v0.2.1/patina-0.2.1-x86_64-linux.tar.gz.minisig\"",
+        );
+        assert_ne!(renamed_sig, json);
+        assert!(parse_release(&renamed_sig, "0.2.0", image.clone()).is_err());
+        // A file of a different release under the trusted prefix.
+        let other_tag = json.replace("v0.2.1/patina_0.2.1_amd64.deb\"", "v0.1.0/patina_0.2.1_amd64.deb\"");
+        assert_ne!(other_tag, json);
+        assert!(parse_release(&other_tag, "0.2.0", InstallKind::Deb).is_err());
+        // Extra path parts or query strings are not accepted either.
+        let query = json.replace("v0.2.1/patina_0.2.1_amd64.deb\"", "v0.2.1/patina_0.2.1_amd64.deb?x=1\"");
+        assert!(parse_release(&query, "0.2.0", InstallKind::Deb).is_err());
+    }
+
+    #[test]
+    fn asset_names_must_be_plain_and_fit_the_install_kind() {
+        for bad in ["", ".", "..", "a/b", "a\\b", "../patina_0.2.1_amd64.deb", "x..y", "a\nb", "a\u{7f}b"] {
+            assert!(!is_safe_asset_name(bad), "{bad:?}");
+        }
+        assert!(is_safe_asset_name("patina_0.2.1_amd64.deb"));
+
+        let image = InstallKind::AppImage("/x/P.AppImage".into());
+        assert!(package_name_matches(&InstallKind::Deb, "patina_0.2.1_amd64.deb", "0.2.1"));
+        assert!(package_name_matches(&InstallKind::Rpm, "patina-0.2.1-1.x86_64.rpm", "0.2.1"));
+        assert!(package_name_matches(&InstallKind::Rpm, "patina-0.2.1-12.x86_64.rpm", "0.2.1"));
+        assert!(package_name_matches(&image, "Patina-0.2.1-x86_64.AppImage", "0.2.1"));
+        for (kind, name) in [
+            (&InstallKind::Deb, "patina_0.2.10_amd64.deb"),
+            (&InstallKind::Deb, "evil-patina_0.2.1_amd64.deb"),
+            (&InstallKind::Deb, "patina-0.2.1-1.x86_64.rpm"),
+            (&InstallKind::Rpm, "patina-0.2.1-.x86_64.rpm"),
+            (&InstallKind::Rpm, "patina-0.2.1-1/x.x86_64.rpm"),
+            (&InstallKind::Rpm, "patina_0.2.1_amd64.deb"),
+            (&image, "patina-0.2.1-x86_64-linux.tar.gz-x86_64.AppImage"),
+            (&image, "Patina-0.2.1-x86_64.AppImage.minisig"),
+            (&InstallKind::Arch, "patina_0.2.1_amd64.deb"),
+        ] {
+            assert!(!package_name_matches(kind, name, "0.2.1"), "{kind:?} {name}");
+        }
+
+        // A release whose only "AppImage" is a renamed other file offers nothing to install.
+        let json = release_json("v0.2.1", "").replace("Patina-0.2.1-x86_64.AppImage", "Patina-0.2.1-x86_64.tar.gz-x86_64.AppImage");
+        assert!(parse_release(&json, "0.2.0", image).is_err());
+        let json = release_json("v0.2.1", "").replace("patina_0.2.1_amd64.deb", "..%2Fpatina_0.2.1_amd64.deb");
+        assert!(parse_release(&json, "0.2.0", InstallKind::Deb).is_err());
+    }
+
+    #[test]
+    fn package_contents_must_fit_the_install_kind() {
+        let image = InstallKind::AppImage("/x/P.AppImage".into());
+        let mut appimage = b"\x7fELF\x02\x01\x01\x00AI\x02\x00\x00\x00\x00\x00".to_vec();
+        appimage.extend_from_slice(&[0; 64]);
+        let plain_elf = b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
+        let deb = b"!<arch>\ndebian-binary   1342943816  0     0     100644  4         `\n2.0\n".to_vec();
+        let rpm = b"\xed\xab\xee\xdb\x03\x00\x00\x00".to_vec();
+        let tarball = b"\x1f\x8b\x08\x00\x00\x00\x00\x00".to_vec();
+
+        assert_eq!(check_format(&image, &appimage), Ok(()));
+        assert_eq!(check_format(&InstallKind::Deb, &deb), Ok(()));
+        assert_eq!(check_format(&InstallKind::Rpm, &rpm), Ok(()));
+        for data in [&plain_elf, &deb, &rpm, &tarball, &b"\x7fELF"[..].to_vec(), &Vec::new()] {
+            assert!(check_format(&image, data).is_err());
+        }
+        for data in [&appimage, &rpm, &tarball] {
+            assert!(check_format(&InstallKind::Deb, data).is_err());
+        }
+        for data in [&appimage, &deb, &tarball] {
+            assert!(check_format(&InstallKind::Rpm, data).is_err());
+        }
+        assert!(check_format(&InstallKind::Manual, &appimage).is_err());
+    }
+
+    #[test]
+    fn appimage_is_only_detected_when_running_from_it() {
+        let dir = std::env::temp_dir().join(format!("patina-appdir-{}", std::process::id()));
+        fs::create_dir_all(dir.join("usr/bin")).unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
+        let exe = dir.join("usr/bin/patina");
+        let image = OsStr::new("/home/u/Patina.AppImage");
+        let appdir = dir.as_os_str();
+        assert_eq!(appimage_path(Some(image), Some(appdir), &exe), Some(PathBuf::from("/home/u/Patina.AppImage")));
+        // Inherited from a shell inside the AppImage, but running from a package.
+        assert_eq!(appimage_path(Some(image), Some(appdir), Path::new("/usr/bin/patina")), None);
+        // APPDIR missing or empty, APPIMAGE missing, empty or relative.
+        assert_eq!(appimage_path(Some(image), None, &exe), None);
+        assert_eq!(appimage_path(Some(image), Some(OsStr::new("")), &exe), None);
+        assert_eq!(appimage_path(None, Some(appdir), &exe), None);
+        assert_eq!(appimage_path(Some(OsStr::new("")), Some(appdir), &exe), None);
+        assert_eq!(appimage_path(Some(OsStr::new("Patina.AppImage")), Some(appdir), &exe), None);
+        // "/" contains everything and proves nothing.
+        assert_eq!(appimage_path(Some(image), Some(OsStr::new("/")), &exe), None);
+        // A prefix that is not a path component does not count.
+        let mut sibling = dir.as_os_str().to_owned();
+        sibling.push("-other/usr/bin/patina");
+        assert_eq!(appimage_path(Some(image), Some(appdir), Path::new(&sibling)), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn newer_versions_are_recognized() {
+        assert!(is_newer("0.2.1", "0.2.0"));
+        assert!(is_newer("0.10.0", "0.9.9"));
+        assert!(!is_newer("0.2.1", "0.2.1"));
+        assert!(!is_newer("0.2.0", "0.2.1"));
+        assert!(!is_newer("garbage", "0.2.1"));
+        assert!(!is_newer("0.2.1", "garbage"));
+    }
+
+    #[test]
     fn embedded_public_key_is_valid() {
         PublicKey::decode(PUBLIC_KEY).expect("assets/minisign.pub must be valid");
     }
@@ -532,7 +768,7 @@ mod tests {
     fn download_checks_the_signature_before_returning_data() {
         // `verify` uses the real key; this goes through the test key instead.
         let base = serve(vec![("/p", DATA.to_vec()), ("/p.minisig", TEST_SIGNATURE.as_bytes().to_vec())]);
-        let agent = agent(false).unwrap();
+        let agent = agent(false, QUERY_TIMEOUTS).unwrap();
         let signature = get(&agent, &format!("{base}/p.minisig"), MAX_SIGNATURE_BYTES, false).unwrap();
         let data = get(&agent, &format!("{base}/p"), MAX_PACKAGE_BYTES, false).unwrap();
         assert_eq!(data, DATA);
@@ -544,7 +780,7 @@ mod tests {
             url: format!("{base}/p"),
             signature_url: format!("{base}/p.minisig"),
         };
-        assert!(download_verified(&agent, &asset, "v0.2.1").is_err());
+        assert!(download_verified(&agent, &agent, &asset, "v0.2.1").is_err());
         // Missing file and size limit
         assert!(get(&agent, &format!("{base}/missing"), MAX_PACKAGE_BYTES, false).is_err());
         assert!(get(&agent, &format!("{base}/p"), 4, false).is_err());
@@ -553,7 +789,49 @@ mod tests {
     #[test]
     fn production_agent_refuses_plain_http() {
         let base = serve(vec![("/p", DATA.to_vec())]);
-        assert!(get(&agent(true).unwrap(), &format!("{base}/p"), 1024, false).is_err());
+        assert!(get(&agent(true, QUERY_TIMEOUTS).unwrap(), &format!("{base}/p"), 1024, false).is_err());
+        assert!(get(&agent(true, DOWNLOAD_TIMEOUTS).unwrap(), &format!("{base}/p"), 1024, false).is_err());
+    }
+
+    /// Serves `chunks` of a body with `pause` between them (one connection).
+    fn serve_slowly(chunks: usize, pause: Duration) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {chunks}\r\nConnection: close\r\n\r\n");
+                for _ in 0..chunks {
+                    let _ = stream.flush();
+                    std::thread::sleep(pause);
+                    if stream.write_all(b"x").is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn slow_but_steady_downloads_are_not_cut_off() {
+        let short = Duration::from_millis(400);
+        let query = Timeouts { connect: short, read: short, total: short };
+        let download = Timeouts { connect: short, read: short, total: Duration::from_secs(30) };
+        // Every read arrives in time, the whole body takes longer than `short`.
+        let base = serve_slowly(8, Duration::from_millis(100));
+        assert!(get(&agent(false, query).unwrap(), &format!("{base}/p"), 1024, false).is_err());
+        let base = serve_slowly(8, Duration::from_millis(100));
+        assert_eq!(get(&agent(false, download).unwrap(), &format!("{base}/p"), 1024, false), Ok(b"xxxxxxxx".to_vec()));
+        // A stalled connection still ends after the per-read limit.
+        let base = serve_slowly(2, Duration::from_secs(2));
+        assert!(get(&agent(false, download).unwrap(), &format!("{base}/p"), 1024, false).is_err());
+        // The real limits: the package download gets far more time than the query.
+        assert!(DOWNLOAD_TIMEOUTS.total >= Duration::from_secs(10 * 60));
+        assert!(DOWNLOAD_TIMEOUTS.read <= Duration::from_secs(60));
+        assert!(QUERY_TIMEOUTS.total <= Duration::from_secs(60));
     }
 
     /// Real TLS path to GitHub; only runs on request: `cargo test -- --ignored`.

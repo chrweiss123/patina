@@ -155,6 +155,9 @@ struct App {
     update: UpdateState,
     /// Version for which the user chose "Later" (until the next start).
     update_dismissed: Option<String>,
+    /// Version installed by this instance. The running binary still reports the
+    /// old version, so offers not newer than this one are not shown again.
+    update_installed: Option<String>,
     /// Open context menu (right click), otherwise `None`.
     menu: Option<menu::State>,
     /// Tab under the mouse pointer.
@@ -337,6 +340,7 @@ impl App {
             metrics,
             update: UpdateState::Idle,
             update_dismissed: None,
+            update_installed: None,
             menu: None,
             hovered_tab: None,
             dragging_tab: None,
@@ -778,8 +782,10 @@ impl App {
                 return Task::none();
             }
             Message::UpdateFound(available) => {
-                // Only show if nothing else is going on and "Later" was not chosen.
-                if self.update == UpdateState::Idle && self.update_dismissed.as_ref() != Some(&available.version) {
+                // Only show if nothing else is going on, "Later" was not chosen
+                // and the version is not installed already.
+                let installed = self.update_installed.as_ref().is_some_and(|v| !updater::is_newer(&available.version, v));
+                if self.update == UpdateState::Idle && self.update_dismissed.as_ref() != Some(&available.version) && !installed {
                     self.update = UpdateState::Available(available);
                 }
                 return Task::none();
@@ -817,7 +823,10 @@ impl App {
             }
             Message::UpdateFinished(result) => {
                 self.update = match result {
-                    Ok(version) => UpdateState::Installed(version),
+                    Ok(version) => {
+                        self.update_installed = Some(version.clone());
+                        UpdateState::Installed(version)
+                    }
                     Err(error) => UpdateState::Failed(error),
                 };
                 return Task::none();
@@ -1858,6 +1867,30 @@ mod tests {
         assert_eq!(app.update, UpdateState::Idle);
         let _ = app.update(Message::UpdateFinished(Ok("9.9.9".into())));
         assert_eq!(app.update, UpdateState::Installed("9.9.9".into()));
+    }
+
+    #[test]
+    fn installed_update_is_not_offered_again() {
+        let mut app = app();
+        let deb = offer(updater::InstallKind::Deb, true);
+        let _ = app.update(Message::UpdateFound(deb.clone()));
+        // Pretend the install started and succeeded (no real download in tests).
+        app.update = UpdateState::Installing(deb.clone());
+        let _ = app.update(Message::UpdateFinished(Ok("9.9.9".into())));
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(app.update, UpdateState::Idle);
+        // The running binary is still the old one; the daily check finds 9.9.9 again.
+        let _ = app.update(Message::UpdateFound(deb));
+        assert_eq!(app.update, UpdateState::Idle);
+        let mut older = offer(updater::InstallKind::Deb, true);
+        older.version = "9.9.8".into();
+        let _ = app.update(Message::UpdateFound(older));
+        assert_eq!(app.update, UpdateState::Idle);
+        // A release newer than the installed one is offered.
+        let mut newer = offer(updater::InstallKind::Deb, true);
+        newer.version = "9.10.0".into();
+        let _ = app.update(Message::UpdateFound(newer.clone()));
+        assert_eq!(app.update, UpdateState::Available(newer));
     }
 
     #[test]

@@ -29,6 +29,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Signature unreadable: {error}", "Signatur nicht lesbar: {error}"),
     ("Signature invalid: {error}", "Signatur ungültig: {error}"),
     ("Signature belongs to a different release", "Die Signatur gehört zu einer anderen Version"),
+    (
+        "The downloaded file is not a package for this installation",
+        "Die heruntergeladene Datei ist kein Paket für diese Installation",
+    ),
     ("This installation kind has no self-update", "Diese Installationsart unterstützt keine Selbstaktualisierung"),
     ("Self-update not possible", "Selbstaktualisierung nicht möglich"),
     ("Invalid path of the AppImage file", "Ungültiger Pfad der AppImage-Datei"),
