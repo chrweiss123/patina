@@ -4,7 +4,8 @@
 //!
 //! Only literal text is searched across the grid cells (no regular
 //! expressions), so input cannot trigger anything and the running time stays
-//! bounded.
+//! bounded. Soft-wrapped rows are joined into logical lines first, so a match
+//! may continue on the next row.
 
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
@@ -22,13 +23,34 @@ use iced::{Border, Element, Length};
 pub const MAX_QUERY_CHARS: usize = 128;
 /// No more matches are collected beyond this.
 pub const MAX_MATCHES: usize = 10_000;
+/// Soft-wrapped rows are joined up to about this many cells; a longer logical
+/// line is split into pieces of this size, so one huge line stays cheap.
+pub const MAX_JOINED_CELLS: usize = 4096;
+/// Rows above the active match that are compared to find it again after output.
+const CONTEXT_ROWS: i32 = 3;
+/// At most this many candidates are compared when looking for the active match again.
+const MAX_CANDIDATES: usize = 256;
 
-/// A match: line (grid coordinate, history is negative) and column range (inclusive).
+/// A grid position: line (history is negative) and column.
+/// Ordered like the text: by line, then by column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Pos {
+    pub line: i32,
+    pub col: usize,
+}
+
+impl Pos {
+    pub const fn new(line: i32, col: usize) -> Self {
+        Self { line, col }
+    }
+}
+
+/// A match from `start` to `end` (both inclusive). On a soft-wrapped line the
+/// two may lie on different rows; everything between them in reading order belongs to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Match {
-    pub line: i32,
-    pub start: usize,
-    pub end: usize,
+    pub start: Pos,
+    pub end: Pos,
 }
 
 /// Kind of highlight for a cell.
@@ -47,20 +69,35 @@ pub fn match_colors(kind: MatchKind, fg: Rgb) -> (Rgb, Rgb) {
     }
 }
 
-/// A displayable cell of a row (without placeholders for wide characters).
+/// A displayable cell of a logical line (without placeholders for wide characters).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RowCell {
+pub struct LineCell {
     pub c: char,
+    /// Grid line of the cell.
+    pub line: i32,
     /// First column of the cell.
     pub col: usize,
     /// Occupied columns (2 for wide characters).
     pub width: usize,
 }
 
-/// The cells of a grid row; empty cells become spaces.
-pub fn row_cells(grid: &Grid<Cell>, line: i32) -> Vec<RowCell> {
+impl LineCell {
+    /// Position of the first column of the cell.
+    pub fn first(&self) -> Pos {
+        Pos::new(self.line, self.col)
+    }
+
+    /// Position of the last column of the cell (the right half of a wide character).
+    pub fn last(&self) -> Pos {
+        Pos::new(self.line, self.col + self.width - 1)
+    }
+}
+
+/// Appends the cells of a grid row; empty cells become spaces. Spacers of wide
+/// characters are skipped, also the one at the end of a row whose wide character
+/// moved to the next row.
+fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
     let row = &grid[Line(line)];
-    let mut cells = Vec::with_capacity(grid.columns());
     for col in 0..grid.columns() {
         let cell = &row[Column(col)];
         if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
@@ -68,8 +105,74 @@ pub fn row_cells(grid: &Grid<Cell>, line: i32) -> Vec<RowCell> {
         }
         let c = if cell.c == '\0' { ' ' } else { cell.c };
         let width = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-        cells.push(RowCell { c, col, width });
+        out.push(LineCell { c, line, col, width });
     }
+}
+
+/// Does the row continue on the next one (soft wrap)? The terminal marks this
+/// on the last cell of the row.
+fn wraps(grid: &Grid<Cell>, line: i32) -> bool {
+    let columns = grid.columns();
+    columns > 0 && grid[Line(line)][Column(columns - 1)].flags.contains(Flags::WRAPLINE)
+}
+
+/// How many rows one piece of a logical line has at most.
+fn rows_per_piece(grid: &Grid<Cell>) -> i32 {
+    (MAX_JOINED_CELLS / grid.columns().max(1)).max(1) as i32
+}
+
+/// Last row of the piece that starts at row `first`.
+fn piece_end(grid: &Grid<Cell>, first: i32) -> i32 {
+    let (rows, bottom) = (rows_per_piece(grid), grid.bottommost_line().0);
+    let mut last = first;
+    while last < bottom && last - first + 1 < rows && wraps(grid, last) {
+        last += 1;
+    }
+    last
+}
+
+/// The rows (first, last) of the logical line piece that contains row `line`.
+/// Gives the same pieces as [`pieces`], which walks the grid from the top.
+pub fn piece_containing(grid: &Grid<Cell>, line: i32) -> (i32, i32) {
+    let top = grid.topmost_line().0;
+    // Back to the start of the logical line; one flag per row, so this stays cheap.
+    let mut start = line;
+    while start > top && wraps(grid, start - 1) {
+        start -= 1;
+    }
+    let rows = rows_per_piece(grid);
+    let first = start + (line - start) / rows * rows;
+    (first, piece_end(grid, first))
+}
+
+/// All logical line pieces (first, last row) of the grid, from top to bottom.
+fn pieces(grid: &Grid<Cell>) -> impl Iterator<Item = (i32, i32)> + '_ {
+    let bottom = grid.bottommost_line().0;
+    let mut next = grid.topmost_line().0;
+    std::iter::from_fn(move || {
+        (next <= bottom).then(|| {
+            let first = next;
+            let last = piece_end(grid, first);
+            next = last + 1;
+            (first, last)
+        })
+    })
+}
+
+/// Appends the cells of rows `first..=last` as one line, without trailing blanks.
+fn push_joined_cells(grid: &Grid<Cell>, first: i32, last: i32, out: &mut Vec<LineCell>) {
+    let start = out.len();
+    for line in first..=last {
+        push_row_cells(grid, line, out);
+    }
+    let used = out[start..].iter().rposition(|cell| cell.c != ' ').map_or(0, |i| i + 1);
+    out.truncate(start + used);
+}
+
+/// The cells of rows `first..=last` joined into one line, without trailing blanks.
+pub fn joined_cells(grid: &Grid<Cell>, first: i32, last: i32) -> Vec<LineCell> {
+    let mut cells = Vec::new();
+    push_joined_cells(grid, first, last, &mut cells);
     cells
 }
 
@@ -92,18 +195,20 @@ pub fn find_all<T>(term: &Term<T>, query: &str, case_sensitive: bool) -> (Vec<Ma
         return (found, false);
     }
     let grid = term.grid();
-    for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-        let cells = row_cells(grid, line);
-        let used = cells.iter().rposition(|cell| cell.c != ' ').map_or(0, |i| i + 1);
-        let hay: Vec<char> = cells[..used].iter().map(|cell| fold(cell.c, case_sensitive)).collect();
+    // Buffers reused for every logical line.
+    let (mut cells, mut hay) = (Vec::new(), Vec::new());
+    for (first, last) in pieces(grid) {
+        cells.clear();
+        push_joined_cells(grid, first, last, &mut cells);
+        hay.clear();
+        hay.extend(cells.iter().map(|cell| fold(cell.c, case_sensitive)));
         let mut i = 0;
         while i + needle.len() <= hay.len() {
             if hay[i..i + needle.len()] == needle[..] {
-                let (first, last) = (cells[i], cells[i + needle.len() - 1]);
                 if found.len() >= MAX_MATCHES {
                     return (found, true);
                 }
-                found.push(Match { line, start: first.col, end: last.col + last.width - 1 });
+                found.push(Match { start: cells[i].first(), end: cells[i + needle.len() - 1].last() });
                 i += needle.len();
             } else {
                 i += 1;
@@ -117,13 +222,78 @@ pub fn find_all<T>(term: &Term<T>, query: &str, case_sensitive: bool) -> (Vec<Ma
 pub fn reveal<T: EventListener>(term: &mut Term<T>, found: &Match) {
     let offset = term.grid().display_offset() as i32;
     let screen = term.screen_lines() as i32;
-    let row = found.line + offset;
+    let row = found.start.line + offset;
     if (0..screen).contains(&row) {
         return;
     }
     let history = term.history_size() as i32;
-    let target = (screen / 2 - found.line).clamp(0, history);
+    let target = (screen / 2 - found.start.line).clamp(0, history);
     term.scroll_display(Scroll::Delta(target - offset));
+}
+
+/// The characters of a grid row as stored.
+fn row_text(grid: &Grid<Cell>, line: i32) -> Vec<char> {
+    let row = &grid[Line(line)];
+    (0..grid.columns()).map(|col| row[Column(col)].c).collect()
+}
+
+/// Where the active match was, to find it again after new output.
+///
+/// When `k` new lines scroll in, every grid line number drops by `k`. While the
+/// history is not full, it grows by exactly `k`. Once it is full it keeps its
+/// size (the oldest lines are dropped), so only `k >= growth` is known; then the
+/// text of the match's rows and of a few rows above them decides which candidate
+/// is the same match. Content that repeats exactly (same rows over and over) can
+/// still be ambiguous; then the smallest fitting shift wins.
+struct Anchor {
+    found: Match,
+    /// `history_size()` when the anchor was taken.
+    history: usize,
+    /// Grid line of `rows[0]`.
+    first: i32,
+    /// Text of up to [`CONTEXT_ROWS`] rows above the match and of the match's own rows.
+    rows: Vec<Vec<char>>,
+}
+
+impl Anchor {
+    fn take<T>(term: &Term<T>, found: Match) -> Self {
+        let grid = term.grid();
+        let first = (found.start.line - CONTEXT_ROWS).max(grid.topmost_line().0);
+        let rows = (first..=found.end.line).map(|line| row_text(grid, line)).collect();
+        Self { found, history: term.history_size(), first, rows }
+    }
+
+    /// Does the grid show the remembered rows `shift` lines higher up? Rows that
+    /// have meanwhile left the top of the history are not compared.
+    fn fits(&self, grid: &Grid<Cell>, shift: i32) -> bool {
+        let (top, bottom) = (grid.topmost_line().0, grid.bottommost_line().0);
+        self.rows.iter().zip(self.first..).all(|(text, line)| {
+            let line = line - shift;
+            line < top || (line <= bottom && row_text(grid, line) == *text)
+        })
+    }
+
+    /// Index of the remembered match in `matches` (found again in `term`).
+    fn locate<T>(&self, matches: &[Match], term: &Term<T>) -> Option<usize> {
+        let grid = term.grid();
+        let old = self.found;
+        let min_shift = term.history_size().saturating_sub(self.history) as i32;
+        let rows = old.end.line - old.start.line;
+        // Candidates from the bottom up, that is with growing shift; the first one
+        // whose rows look the same wins.
+        let latest = Pos::new(old.start.line - min_shift, old.start.col);
+        let end = matches.partition_point(|m| m.start <= latest);
+        matches[..end]
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, m)| {
+                m.start.col == old.start.col && m.end.col == old.end.col && m.end.line - m.start.line == rows
+            })
+            .take(MAX_CANDIDATES)
+            .find(|(_, m)| self.fits(grid, old.start.line - m.start.line))
+            .map(|(i, _)| i)
+    }
 }
 
 /// State of a pane's search bar.
@@ -139,6 +309,8 @@ pub struct SearchState {
     truncated: bool,
     /// Scroll position when opened; restored on close.
     saved_offset: usize,
+    /// The current match as it was last seen, to follow it when the output scrolls.
+    anchor: Option<Anchor>,
 }
 
 impl SearchState {
@@ -151,6 +323,7 @@ impl SearchState {
             current: None,
             truncated: false,
             saved_offset,
+            anchor: None,
         }
     }
 
@@ -163,9 +336,10 @@ impl SearchState {
             None
         } else {
             // First match from the top edge, otherwise the last (most recent) one before it.
-            Some(self.matches.iter().position(|m| m.line >= top).unwrap_or(self.matches.len() - 1))
+            Some(self.matches.iter().position(|m| m.start.line >= top).unwrap_or(self.matches.len() - 1))
         };
         self.reveal_current(term);
+        self.remember(term);
     }
 
     /// Toggles case sensitivity and searches again.
@@ -188,19 +362,39 @@ impl SearchState {
             (Some(i), false) => (i + count - 1) % count,
         });
         self.reveal_current(term);
+        self.remember(term);
     }
 
-    /// Updates the matches after new output; the current match is kept if possible.
+    /// Updates the matches after new output. The current match follows its text
+    /// when lines scroll in (see [`Anchor`]); if it cannot be found again, the index is kept.
     pub fn refresh<T>(&mut self, term: &Term<T>) {
-        let previous = self.current.and_then(|i| self.matches.get(i).copied());
         let fallback = self.current.unwrap_or(0);
+        let anchor = self.anchor.take();
         self.recompute(term);
         let count = self.matches.len();
         self.current = (count > 0).then(|| {
-            previous
-                .and_then(|old| self.matches.iter().position(|m| *m == old))
+            anchor
+                .and_then(|anchor| anchor.locate(&self.matches, term))
                 .unwrap_or_else(|| fallback.min(count - 1))
         });
+        self.remember(term);
+    }
+
+    /// Updates the matches after a resize, which rewraps and renumbers all lines.
+    /// The matches keep their order and can only get lost at the top (when the
+    /// full history drops lines), so the current match keeps its distance from the last one.
+    pub fn reflowed<T>(&mut self, term: &Term<T>) {
+        let (old_count, old_truncated) = (self.matches.len(), self.truncated);
+        let old = self.current;
+        self.recompute(term);
+        let count = self.matches.len();
+        self.current = (count > 0).then(|| match old {
+            // Counting from the end is only meaningful if both lists are complete.
+            Some(i) if !old_truncated && !self.truncated => count.saturating_sub(old_count - i),
+            Some(i) => i.min(count - 1),
+            None => 0,
+        });
+        self.remember(term);
     }
 
     /// Restores the scroll position from before the search.
@@ -211,6 +405,11 @@ impl SearchState {
 
     fn recompute<T>(&mut self, term: &Term<T>) {
         (self.matches, self.truncated) = find_all(term, &self.query, self.case_sensitive);
+    }
+
+    /// Notes the current match and the rows around it for the next [`Self::refresh`].
+    fn remember<T>(&mut self, term: &Term<T>) {
+        self.anchor = self.current.and_then(|i| self.matches.get(i)).map(|&found| Anchor::take(term, found));
     }
 
     fn reveal_current<T: EventListener>(&self, term: &mut Term<T>) {
@@ -245,10 +444,11 @@ pub struct Highlight<'a> {
 impl<'a> Highlight<'a> {
     pub const NONE: Highlight<'static> = Highlight { matches: &[], current: None };
 
-    /// Cursor over the matches of the visible rows `top..=bottom` (grid coordinates).
+    /// Cursor over the matches that touch the visible rows `top..=bottom` (grid
+    /// coordinates), also those that start above or end below them.
     pub fn visible(&self, top: i32, bottom: i32) -> MatchCursor<'a> {
-        let first = self.matches.partition_point(|m| m.line < top);
-        let last = self.matches.partition_point(|m| m.line <= bottom);
+        let first = self.matches.partition_point(|m| m.end.line < top);
+        let last = self.matches.partition_point(|m| m.start.line <= bottom).max(first);
         MatchCursor { matches: &self.matches[first..last], base: first, current: self.current, next: 0 }
     }
 }
@@ -264,15 +464,16 @@ pub struct MatchCursor<'a> {
 impl MatchCursor<'_> {
     /// Must be called with ascending cells (row, then column).
     pub fn kind_at(&mut self, line: i32, col: usize) -> Option<MatchKind> {
+        let at = Pos::new(line, col);
         while let Some(m) = self.matches.get(self.next) {
-            if m.line < line || (m.line == line && m.end < col) {
+            if m.end < at {
                 self.next += 1;
             } else {
                 break;
             }
         }
         let m = self.matches.get(self.next)?;
-        if m.line == line && m.start <= col {
+        if m.start <= at {
             Some(if self.current == Some(self.base + self.next) { MatchKind::Active } else { MatchKind::Normal })
         } else {
             None
@@ -352,11 +553,32 @@ pub(crate) mod tests {
 
     /// Terminal with `lines` rows and history; `input` is processed like shell output.
     pub(crate) fn term_with(lines: usize, columns: usize, input: &str) -> Term<Quiet> {
-        let config = Config { scrolling_history: 100, ..Config::default() };
+        term_with_history(lines, columns, 100, input)
+    }
+
+    /// Like [`term_with`] with a history of `history` lines.
+    pub(crate) fn term_with_history(lines: usize, columns: usize, history: usize, input: &str) -> Term<Quiet> {
+        let config = Config { scrolling_history: history, ..Config::default() };
         let mut term = Term::new(config, &Size(lines, columns), Quiet);
-        let mut parser: Processor<StdSyncHandler> = Processor::new();
-        parser.advance(&mut term, input.as_bytes());
+        feed(&mut term, input);
         term
+    }
+
+    /// Processes `input` like shell output.
+    pub(crate) fn feed(term: &mut Term<Quiet>, input: &str) {
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(term, input.as_bytes());
+    }
+
+    /// A match within one row.
+    fn one_row(line: i32, start: usize, end: usize) -> Match {
+        Match { start: Pos::new(line, start), end: Pos::new(line, end) }
+    }
+
+    /// The text of the current match's first row.
+    fn current_row(state: &SearchState, term: &Term<Quiet>) -> String {
+        let found = state.matches[state.current.expect("a current match")];
+        row_text(term.grid(), found.start.line).into_iter().collect::<String>().trim_end().to_owned()
     }
 
     #[test]
@@ -367,13 +589,13 @@ pub(crate) mod tests {
         assert_eq!(
             found,
             vec![
-                Match { line: 0, start: 0, end: 4 },
-                Match { line: 1, start: 0, end: 4 },
-                Match { line: 1, start: 6, end: 10 },
+                one_row(0, 0, 4),
+                one_row(1, 0, 4),
+                one_row(1, 6, 10),
             ]
         );
         let (exact, _) = find_all(&term, "Hello", true);
-        assert_eq!(exact, vec![Match { line: 0, start: 0, end: 4 }]);
+        assert_eq!(exact, vec![one_row(0, 0, 4)]);
     }
 
     #[test]
@@ -397,7 +619,7 @@ pub(crate) mod tests {
     fn wide_characters_cover_both_columns() {
         let term = term_with(3, 30, "x日本y\r\n");
         let (found, _) = find_all(&term, "本y", false);
-        assert_eq!(found, vec![Match { line: 0, start: 3, end: 5 }]);
+        assert_eq!(found, vec![one_row(0, 3, 5)]);
     }
 
     #[test]
@@ -407,7 +629,7 @@ pub(crate) mod tests {
         let (found, _) = find_all(&term, "line 3", true);
         // "line 3" and "line 30": the latter is on screen, the former in the history.
         assert_eq!(found.len(), 2);
-        assert!(found[0].line < 0);
+        assert!(found[0].start.line < 0);
 
         let mut state = SearchState::new(0);
         state.set_query("line 3", &mut term);
@@ -418,7 +640,7 @@ pub(crate) mod tests {
         state.step(false, &mut term);
         assert_eq!(state.counter(), "1/2");
         let offset = term.grid().display_offset() as i32;
-        assert!((0..5).contains(&(found[0].line + offset)), "match visible");
+        assert!((0..5).contains(&(found[0].start.line + offset)), "match visible");
 
         // Next jumps to the second one, wrapping around returns to the first.
         state.step(true, &mut term);
@@ -476,5 +698,136 @@ pub(crate) mod tests {
         let mut state = SearchState::new(0);
         state.set_query(&"a".repeat(MAX_QUERY_CHARS * 3), &mut term);
         assert_eq!(state.query.chars().count(), MAX_QUERY_CHARS);
+    }
+
+    #[test]
+    fn finds_matches_across_a_soft_wrap() {
+        // 10 columns: "abcdefghER" wraps, "ROR" continues on the next row.
+        let term = term_with(3, 10, "abcdefghERROR\r\n");
+        let (found, _) = find_all(&term, "error", false);
+        assert_eq!(found, vec![Match { start: Pos::new(0, 8), end: Pos::new(1, 2) }]);
+        // A hard line break is not joined.
+        let term = term_with(3, 10, "abc\r\ndef\r\n");
+        assert!(find_all(&term, "cd", false).0.is_empty());
+    }
+
+    #[test]
+    fn wide_characters_moved_to_the_next_row_are_joined() {
+        // 5 columns: the wide character does not fit after "abcd", a spacer fills column 4.
+        let term = term_with(3, 5, "abcd\u{65e5}\u{672c}\r\n");
+        let (found, _) = find_all(&term, "d\u{65e5}", false);
+        assert_eq!(found, vec![Match { start: Pos::new(0, 3), end: Pos::new(1, 1) }]);
+        let (found, _) = find_all(&term, "\u{672c}", false);
+        assert_eq!(found, vec![one_row(1, 2, 3)]);
+    }
+
+    #[test]
+    fn long_logical_lines_are_split_consistently() {
+        // 100 columns: a piece has at most 40 rows, the line has 50.
+        let long = "x".repeat(4990) + "\r\nend\r\n";
+        let term = term_with(60, 100, &long);
+        let grid = term.grid();
+        let all: Vec<_> = pieces(grid).collect();
+        assert!(all.iter().all(|(first, last)| last - first < rows_per_piece(grid)));
+        assert_eq!(all[0], (0, 39));
+        assert_eq!(all[1], (40, 49));
+        for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+            let piece = all.iter().find(|(first, last)| (*first..=*last).contains(&line)).unwrap();
+            assert_eq!(piece_containing(grid, line), *piece, "line {line}");
+        }
+    }
+
+    #[test]
+    fn cursor_marks_matches_over_several_rows() {
+        let term = term_with(3, 10, "abcdefghERROR\r\n");
+        let (matches, _) = find_all(&term, "error", false);
+        let highlight = Highlight { matches: &matches, current: Some(0) };
+        let marked = |top: i32| {
+            let mut cursor = highlight.visible(top, 2);
+            let mut marked = Vec::new();
+            for line in top..3 {
+                for col in 0..10 {
+                    if cursor.kind_at(line, col).is_some() {
+                        marked.push((line, col));
+                    }
+                }
+            }
+            marked
+        };
+        assert_eq!(marked(0), [(0, 8), (0, 9), (1, 0), (1, 1), (1, 2)]);
+        // The match starts above the visible rows and is still drawn on them.
+        assert_eq!(marked(1), [(1, 0), (1, 1), (1, 2)]);
+    }
+
+    #[test]
+    fn active_match_follows_scrolling_output() {
+        let input: String = (1..=3).map(|n| format!("error {n}\r\n")).collect();
+        let mut term = term_with(5, 20, &input);
+        let mut state = SearchState::new(0);
+        state.set_query("error", &mut term);
+        state.step(true, &mut term);
+        assert_eq!(current_row(&state, &term), "error 2");
+        // Like `tail -f`: each new line scrolls the old ones up.
+        for n in 4..=12 {
+            feed(&mut term, &format!("error {n}\r\n"));
+            state.refresh(&term);
+            assert_eq!(current_row(&state, &term), "error 2", "after line {n}");
+            assert_eq!(state.current, Some(1));
+        }
+    }
+
+    #[test]
+    fn active_match_follows_output_with_a_full_history() {
+        // Identical matching rows; only the rows above tell them apart.
+        let block = |n: usize| format!("x {n}\r\nerror\r\n");
+        let input: String = (1..=10).map(block).collect();
+        let mut term = term_with_history(5, 20, 10, &input);
+        assert_eq!(term.history_size(), 10);
+        let mut state = SearchState::new(0);
+        state.set_query("error", &mut term);
+        // Select the "error" below "x 7".
+        while row_text(term.grid(), state.matches[state.current.unwrap()].start.line - 1)
+            .into_iter()
+            .collect::<String>()
+            .trim_end()
+            != "x 7"
+        {
+            state.step(true, &mut term);
+        }
+        let above = |state: &SearchState, term: &Term<Quiet>| {
+            let line = state.matches[state.current.unwrap()].start.line - 1;
+            row_text(term.grid(), line).into_iter().collect::<String>().trim_end().to_owned()
+        };
+        for n in 11..=12 {
+            feed(&mut term, &block(n));
+            state.refresh(&term);
+            assert_eq!(term.history_size(), 10);
+            assert_eq!(above(&state, &term), "x 7", "after block {n}");
+        }
+    }
+
+    #[test]
+    fn matches_are_recomputed_after_a_reflow() {
+        let input: String = (1..=8).map(|n| format!("error {n} abcdef\r\n")).collect();
+        let mut term = term_with(5, 20, &input);
+        let mut state = SearchState::new(0);
+        state.set_query("error 5", &mut term);
+        state.set_query("error", &mut term);
+        while current_row(&state, &term) != "error 5 abcdef" {
+            state.step(true, &mut term);
+        }
+        // Narrower: every line wraps, the line numbers change.
+        term.resize(Size(5, 10));
+        state.reflowed(&term);
+        assert_eq!(state.matches.len(), 8);
+        assert_eq!(current_row(&state, &term), "error 5 ab");
+        // A query across the new wrap is found.
+        let (found, _) = find_all(&term, "abcdef", false);
+        assert_eq!(found.len(), 8);
+        assert!(found.iter().all(|m| m.end.line == m.start.line + 1));
+        // Wider again.
+        term.resize(Size(5, 30));
+        state.reflowed(&term);
+        assert_eq!(current_row(&state, &term), "error 5 abcdef");
     }
 }

@@ -10,17 +10,35 @@ use std::process::{Command, Stdio};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::Term;
 
-use crate::search::{row_cells, RowCell};
+use crate::search::{joined_cells, piece_containing, LineCell, Pos};
 
 /// Longest detected or opened URL in characters.
 const MAX_URL_CHARS: usize = 2048;
 
-/// A URL in a row; columns inclusive.
+/// A URL from `start` to `end` (both inclusive). On a soft-wrapped line it may
+/// continue over several rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
-    pub start: usize,
-    pub end: usize,
+    pub start: Pos,
+    pub end: Pos,
     pub url: String,
+}
+
+impl Link {
+    /// Does the link cover this cell?
+    pub fn contains(&self, at: Pos) -> bool {
+        self.start <= at && at <= self.end
+    }
+
+    /// The rows the link covers, as (line, first column, last column), in a grid
+    /// `columns` wide.
+    pub fn rows(&self, columns: usize) -> impl Iterator<Item = (i32, usize, usize)> + '_ {
+        (self.start.line..=self.end.line).map(move |line| {
+            let first = if line == self.start.line { self.start.col } else { 0 };
+            let last = if line == self.end.line { self.end.col } else { columns.saturating_sub(1) };
+            (line, first, last)
+        })
+    }
 }
 
 /// Length of the scheme ("http://" or "https://") at position `at`, case-insensitive.
@@ -39,9 +57,52 @@ fn scheme_len(chars: &[char], at: usize) -> Option<usize> {
     }
 }
 
-/// Characters that end a URL.
+/// Characters that end a URL: besides the ASCII ones also typographic double
+/// quotes and guillemets, and the CJK comma and full stop (CJK text has no spaces).
 fn ends_url(c: char) -> bool {
-    c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`' | '\\')
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(
+            c,
+            '<' | '>'
+                | '"'
+                | '`'
+                | '\\'
+                | '\u{201c}'..='\u{201f}' // “ ” „ ‟
+                | '\u{ab}' | '\u{bb}' | '\u{2039}' | '\u{203a}' // « » ‹ ›
+                | '\u{3001}' | '\u{3002}' | '\u{ff0c}' // 、 。 ，
+        )
+}
+
+/// Punctuation that is cut off at the end of a URL (ASCII, typographic quotes,
+/// full-width CJK punctuation).
+fn is_trailing_punctuation(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '*'
+            | '\u{2018}'..='\u{201f}' // ‘ ’ ‚ ‛ “ ” „ ‟
+            | '\u{ab}' | '\u{bb}' | '\u{2039}' | '\u{203a}' // « » ‹ ›
+            | '\u{2026}' // …
+            | '\u{3001}' | '\u{3002}' // 、 。
+            | '\u{ff01}' | '\u{ff0c}' | '\u{ff0e}' | '\u{ff1a}' | '\u{ff1b}' | '\u{ff1f}' // ！ ， ． ： ； ？
+    )
+}
+
+/// The opening bracket that belongs to a closing one.
+fn opening_bracket(close: char) -> Option<char> {
+    Some(match close {
+        ')' => '(',
+        ']' => '[',
+        '}' => '{',
+        '\u{ff09}' => '\u{ff08}', // （ ）
+        '\u{3011}' => '\u{3010}', // 【 】
+        '\u{300d}' => '\u{300c}', // 「 」
+        '\u{300f}' => '\u{300e}', // 『 』
+        '\u{3009}' => '\u{3008}', // 〈 〉
+        '\u{300b}' => '\u{300a}', // 《 》
+        '\u{3015}' => '\u{3014}', // 〔 〕
+        _ => return None,
+    })
 }
 
 /// Invisible formatting characters (text direction etc.) that do not belong in URLs.
@@ -53,15 +114,12 @@ fn is_invisible_format(c: char) -> bool {
 fn trim_end(chars: &[char], start: usize, mut end: usize) -> usize {
     while end > start {
         let last = chars[end - 1];
-        let open = match last {
-            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '*' => {
-                end -= 1;
-                continue;
-            }
-            ')' => '(',
-            ']' => '[',
-            '}' => '{',
-            _ => break,
+        if is_trailing_punctuation(last) {
+            end -= 1;
+            continue;
+        }
+        let Some(open) = opening_bracket(last) else {
+            break;
         };
         let count = |x: char| chars[start..end].iter().filter(|&&c| c == x).count();
         if count(last) > count(open) {
@@ -100,29 +158,29 @@ pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
     found
 }
 
-/// All URLs of a row with their columns.
-pub fn find_links(cells: &[RowCell]) -> Vec<Link> {
+/// All URLs of a logical line with their grid positions.
+pub fn find_links(cells: &[LineCell]) -> Vec<Link> {
     let chars: Vec<char> = cells.iter().map(|cell| cell.c).collect();
     find_url_ranges(&chars)
         .into_iter()
-        .map(|range| {
-            let (first, last) = (cells[range.start], cells[range.end - 1]);
-            Link {
-                start: first.col,
-                end: last.col + last.width - 1,
-                url: chars[range].iter().collect(),
-            }
+        .map(|range| Link {
+            start: cells[range.start].first(),
+            end: cells[range.end - 1].last(),
+            url: chars[range].iter().collect(),
         })
         .collect()
 }
 
-/// The URL that covers column `col` in row `line` (grid coordinate).
+/// The URL that covers column `col` in row `line` (grid coordinate). Rows of a
+/// soft-wrapped line are joined, so a URL can be hit on any of its rows.
 pub fn link_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Link> {
     let grid = term.grid();
     if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
         return None;
     }
-    find_links(&row_cells(grid, line)).into_iter().find(|link| (link.start..=link.end).contains(&col))
+    let (first, last) = piece_containing(grid, line);
+    let at = Pos::new(line, col);
+    find_links(&joined_cells(grid, first, last)).into_iter().find(|link| link.contains(at))
 }
 
 /// May this URL be opened? Only http/https with a host name, without control
@@ -273,11 +331,75 @@ mod tests {
         // The wide character occupies two columns: x, space, 日 (2), space → start at column 5.
         let link = link_at(&term, 0, 5).expect("URL at column 5");
         assert_eq!(link.url, "https://example.org/a");
-        assert_eq!((link.start, link.end), (5, 25));
+        assert_eq!((link.start, link.end), (Pos::new(0, 5), Pos::new(0, 25)));
         assert!(link_at(&term, 0, 25).is_some());
         assert!(link_at(&term, 0, 26).is_none());
         assert!(link_at(&term, 0, 4).is_none());
         assert!(link_at(&term, 1, 5).is_none());
         assert!(link_at(&term, 99, 5).is_none());
+    }
+
+    #[test]
+    fn trims_non_ascii_quotes_and_punctuation() {
+        assert_eq!(urls("Siehe \u{201e}https://example.org\u{201c}."), ["https://example.org"]);
+        assert_eq!(urls("\u{201c}https://example.org/a\u{201d}"), ["https://example.org/a"]);
+        assert_eq!(urls("\u{bb}https://example.org\u{ab}"), ["https://example.org"]);
+        assert_eq!(urls("\u{2039}https://example.org\u{203a}"), ["https://example.org"]);
+        assert_eq!(urls("\u{2018}https://example.org/x\u{2019}"), ["https://example.org/x"]);
+        assert_eq!(urls("https://example.org/x\u{2026}"), ["https://example.org/x"]);
+        for end in ['\u{3002}', '\u{3001}', '\u{ff0c}', '\u{ff1a}', '\u{ff1b}', '\u{ff01}', '\u{ff1f}'] {
+            assert_eq!(urls(&format!("https://example.org/a{end}")), ["https://example.org/a"], "{end}");
+        }
+        // CJK text without spaces after the URL.
+        assert_eq!(urls("\u{8bbf}\u{95ee} https://example.org\u{ff0c}\u{7136}\u{540e}"), ["https://example.org"]);
+        assert_eq!(urls("https://example.org/a\u{3002}\u{7136}"), ["https://example.org/a"]);
+        // An apostrophe inside the path stays.
+        assert_eq!(urls("https://example.org/don\u{2019}t"), ["https://example.org/don\u{2019}t"]);
+    }
+
+    #[test]
+    fn cjk_brackets_are_balanced_like_ascii_ones() {
+        let pairs = [("\u{ff08}", "\u{ff09}"), ("\u{3010}", "\u{3011}"), ("\u{300c}", "\u{300d}"), ("\u{300e}", "\u{300f}")];
+        for (open, close) in pairs {
+            assert_eq!(urls(&format!("{open}https://example.org/a{close}")), ["https://example.org/a"], "{open}{close}");
+            let inner = format!("https://example.org/a{open}b{close}");
+            assert_eq!(urls(&format!("{open}{inner}{close}")), [inner.clone()], "{open}{close}");
+            assert_eq!(urls(&inner), [inner.clone()]);
+        }
+    }
+
+    #[test]
+    fn finds_links_over_soft_wrapped_rows() {
+        // 20 columns: the URL fills row 0 from column 4 and continues on rows 1 and 2.
+        let url = "https://example.org/abcdefghijklmnopqrst";
+        let term = term_with(5, 20, &format!("see {url} end\r\n"));
+        let expected = Link { start: Pos::new(0, 4), end: Pos::new(2, 3), url: url.to_owned() };
+        for (line, col) in [(0, 4), (0, 19), (1, 0), (1, 19), (2, 0), (2, 3)] {
+            assert_eq!(link_at(&term, line, col).as_ref(), Some(&expected), "({line}, {col})");
+        }
+        for (line, col) in [(0, 3), (2, 4), (2, 5), (3, 0)] {
+            assert!(link_at(&term, line, col).is_none(), "({line}, {col})");
+        }
+        assert!(is_openable(&expected.url));
+        assert_eq!(expected.rows(20).collect::<Vec<_>>(), [(0, 4, 19), (1, 0, 19), (2, 0, 3)]);
+    }
+
+    #[test]
+    fn wrapped_link_with_wide_characters() {
+        // 13 columns: "http://a.b/x" takes columns 0-11; the wide character does not fit
+        // in column 12 and moves to the next row, a spacer stays behind.
+        let term = term_with(5, 13, "http://a.b/x\u{65e5}z q\r\n");
+        let link = link_at(&term, 1, 1).expect("link on the second row");
+        assert_eq!(link.url, "http://a.b/x\u{65e5}z");
+        assert_eq!((link.start, link.end), (Pos::new(0, 0), Pos::new(1, 2)));
+        assert!(link_at(&term, 0, 12).is_some(), "the spacer lies inside the link");
+        assert!(link_at(&term, 1, 0).is_some());
+        assert!(link_at(&term, 1, 3).is_none());
+    }
+
+    #[test]
+    fn single_row_link_rows() {
+        let link = Link { start: Pos::new(-3, 2), end: Pos::new(-3, 9), url: String::new() };
+        assert_eq!(link.rows(80).collect::<Vec<_>>(), [(-3, 2, 9)]);
     }
 }
