@@ -19,6 +19,7 @@ mod panename;
 mod search;
 mod session;
 mod session_state;
+mod settings_hosts;
 mod settings_keys;
 mod terminal_settings;
 mod settings_pages;
@@ -1161,12 +1162,15 @@ impl App {
         };
         match dialog.update(message, &self.settings, &self.keymap) {
             settings_ui::Outcome::Nothing => Task::none(),
-            settings_ui::Outcome::Close => {
-                self.settings_dialog = None;
-                Task::none()
-            }
+            settings_ui::Outcome::Close => self.close_settings(),
             settings_ui::Outcome::Apply(settings) => self.update_message(Message::SettingsChanged(settings)),
         }
+    }
+
+    /// Closes the settings dialog; text edits that wait to be applied are applied first.
+    fn close_settings(&mut self) -> Task<Message> {
+        let pending = self.settings_dialog.take().and_then(|mut dialog| dialog.finish(&self.settings));
+        pending.map_or_else(Task::none, |settings| self.update_message(Message::SettingsChanged(settings)))
     }
 
     /// Keys while the settings dialog is open: nothing reaches the shell. Escape and the
@@ -1181,11 +1185,10 @@ impl App {
             return Task::none();
         }
         if matches!(key, Key::Named(Named::Escape)) {
-            self.settings_dialog = None;
-            return Task::none();
+            return self.close_settings();
         }
         match self.keymap.action_for(key, modifiers, text) {
-            Some(Action::OpenSettings) => self.settings_dialog = None,
+            Some(Action::OpenSettings) => return self.close_settings(),
             Some(action @ (Action::ZoomIn | Action::ZoomOut | Action::ZoomReset)) => return self.run_action(action),
             _ => {}
         }
@@ -1346,7 +1349,7 @@ impl App {
                 self.settings = report.settings;
                 self.apply_settings();
                 if let Some(dialog) = &mut self.settings_dialog {
-                    dialog.clear_edits();
+                    dialog.settings_reloaded(&self.settings);
                 }
             }
         }
@@ -1800,6 +1803,9 @@ impl App {
             }));
         }
         subscriptions.push(self.blink_subscription());
+        if let Some(dialog) = &self.settings_dialog {
+            subscriptions.push(dialog.subscription().map(Message::Settings));
+        }
         if self.config_path.is_some() {
             subscriptions.push(config::poll().map(|()| Message::ConfigPoll));
         }
@@ -3089,6 +3095,35 @@ mod tests {
         let dialog = app.settings_dialog.as_ref().expect("still open");
         assert_eq!(dialog.edits, settings_ui::Edits::default());
         assert_eq!(settings_pages::font_size_text(dialog.edits.font_size.as_deref(), 19.0), "19");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hosts_page_changes_are_saved_and_typed_text_on_close() {
+        let dir = temp_dir("dialog-hosts");
+        let mut app = app_with_config(&dir);
+        let path = dir.join("patina").join("config.toml");
+        ctrl_comma(&mut app);
+        let _ = app.update(Message::Settings(settings_ui::Message::Select(settings_ui::Category::Hosts)));
+        let _ = app.update(Message::Settings(settings_ui::Message::Set(settings_ui::Change::HostsTeleport(false))));
+        let _ = app.update(Message::Settings(settings_ui::Message::Set(settings_ui::Change::HostsLayout(
+            config::GroupLayout::SingleTab,
+        ))));
+        let mut want = config::Settings::default();
+        want.hosts.teleport = false;
+        want.hosts.layout = config::GroupLayout::SingleTab;
+        assert_eq!(app.settings, want);
+        assert_eq!(config::load_from(&path).settings, want);
+        // Typed text waits for a pause; Escape closes the dialog and applies it.
+        let _ = app.update(Message::Settings(settings_ui::Message::Hosts(settings_hosts::Msg::PatternInput(
+            "prod-*".into(),
+        ))));
+        assert_eq!(app.settings.broadcast.live_pattern, "-live-");
+        escape(&mut app);
+        assert!(app.settings_dialog.is_none());
+        want.broadcast.live_pattern = "prod-*".into();
+        assert_eq!(app.settings, want);
+        assert_eq!(config::load_from(&path).settings, want);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
