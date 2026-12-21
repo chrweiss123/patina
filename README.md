@@ -68,18 +68,26 @@ die Shell aus `$SHELL`.
 
 ## Tastenkürzel
 
-| Kürzel             | Aktion                                  |
-|--------------------|-----------------------------------------|
-| Strg+Umschalt+O    | Pane darunter teilen                    |
-| Strg+Umschalt+E    | Pane daneben teilen                     |
-| Strg+Umschalt+W    | Pane schließen (das letzte: Fenster)    |
-| Alt+Pfeiltasten    | Fokus zum Nachbar-Pane                  |
-| Strg+Umschalt+C    | Auswahl kopieren                        |
-| Strg+Umschalt+V    | Einfügen                                |
+| Kürzel                    | Aktion                                   |
+|---------------------------|------------------------------------------|
+| Strg+Umschalt+T           | Neuer Tab                                |
+| Strg+Bild↑ / Bild↓        | Vorheriger / nächster Tab                |
+| Strg+Umschalt+Bild↑/↓     | Tab nach links / rechts verschieben      |
+| Strg+Umschalt+O           | Pane darunter teilen                     |
+| Strg+Umschalt+E           | Pane daneben teilen                      |
+| Strg+Umschalt+W           | Pane schließen (das letzte: Tab, dann Fenster) |
+| Alt+Pfeiltasten           | Fokus zum Nachbar-Pane                   |
+| Strg+Umschalt+C / V       | Auswahl kopieren / einfügen              |
+| Strg+Umschalt+A           | Alles markieren                          |
+| Strg+Umschalt+F           | Suchleiste (Enter / Umschalt+Enter: nächster / voriger Treffer, Alt+C: Groß-/Kleinschreibung, Esc: schließen) |
+| Strg+Plus / Minus / 0     | Schrift größer / kleiner / Standard      |
 
 Maus: Ziehen markiert (Doppelklick Wort, Dreifachklick Zeile) und legt die
 Auswahl in die Primary-Selection, Mittelklick fügt sie ein. Ein Klick fokussiert
 ein Pane, die Trenner lassen sich ziehen, das Mausrad scrollt den Verlauf.
+Rechtsklick öffnet das Kontextmenü (bei Programmen mit Mausmodus: Umschalt+Rechtsklick).
+Strg+Klick auf eine `http`/`https`-Adresse öffnet sie im Browser.
+Tabs lassen sich in der Kopfleiste ziehen; Mittelklick schließt einen Tab.
 `exit` in der Shell schließt das Pane.
 
 ## Sicherheit
@@ -99,5 +107,5 @@ Mitgeliefert ist DejaVu Sans Mono (`assets/fonts`, Lizenz: `LIZENZ-DejaVu.txt`).
 
 ## Noch nicht enthalten
 
-Tabs, Konfigurationsdatei, Themes, Suche, Links, Schriftwahl,
+Konfigurationsdatei, wählbare Themes, Schriftwahl, gespeicherte Schriftgröße,
 Maus-Meldungen an Programme (außer Mausrad).
