@@ -2,7 +2,7 @@
 //! Pane names: sanitising, the inline rename state and the label strip above
 //! the terminal canvas of a pane.
 
-use iced::widget::{container, text, text_input};
+use iced::widget::{column, container, row, text, text_input};
 use iced::{Element, Length};
 
 use crate::colors::{self, to_iced};
@@ -48,8 +48,13 @@ pub enum RenameMsg {
     Cancel,
 }
 
-/// The strip above the terminal: the input field while renaming, otherwise the name.
-pub fn strip<'a>(name: Option<&'a str>, rename: Option<&'a RenameState>) -> Element<'a, RenameMsg> {
+/// Height of the live mark along the top of the strip.
+const LIVE_LINE: f32 = 2.0;
+
+/// The strip above the terminal: the input field while renaming, otherwise the
+/// name. A live pane's strip starts with a "LIVE" tag under a thin red line;
+/// the strip keeps its height either way.
+pub fn strip<'a>(name: Option<&'a str>, rename: Option<&'a RenameState>, live: bool) -> Element<'a, RenameMsg> {
     let content: Element<'a, RenameMsg> = match rename {
         Some(state) => text_input(tr("Pane name"), &state.value)
             .id(state.id.clone())
@@ -63,11 +68,16 @@ pub fn strip<'a>(name: Option<&'a str>, rename: Option<&'a RenameState>) -> Elem
             .color(to_iced(colors::palette().text_muted))
             .into(),
     };
-    container(content)
-        .padding([0, 4])
+    let content: Element<'a, RenameMsg> = if live {
+        row![crate::guard::live_tag(), content].spacing(6).align_y(iced::Alignment::Center).into()
+    } else {
+        content
+    };
+    let inner = container(content).padding([0, 4]).width(Length::Fill).height(Length::Fill).align_y(iced::alignment::Vertical::Center);
+    let body: Element<'a, RenameMsg> = if live { column![crate::guard::live_line(LIVE_LINE), inner].into() } else { inner.into() };
+    container(body)
         .width(Length::Fill)
         .height(Length::Fixed(STRIP_HEIGHT))
-        .align_y(iced::alignment::Vertical::Center)
         .style(|_theme| container::Style {
             background: Some(iced::Background::Color(to_iced(colors::palette().surface))),
             ..container::Style::default()

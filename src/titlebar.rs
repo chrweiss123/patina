@@ -116,6 +116,8 @@ pub enum Event {
 pub struct TabLabel {
     pub id: TabId,
     pub title: String,
+    /// The tab contains a live pane: a small red dot before the title.
+    pub live: bool,
 }
 
 /// Everything the header bar needs to draw.
@@ -402,7 +404,10 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<
     } else {
         Space::new().width(CLOSE_SIZE).height(CLOSE_SIZE).into()
     };
-    let content = row![label, close]
+    let content = row![]
+        .push(tab.live.then(crate::guard::live_dot))
+        .push(label)
+        .push(close)
         .spacing(4)
         .padding([0.0, TAB_PADDING])
         .align_y(iced::Alignment::Center)
