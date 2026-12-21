@@ -41,12 +41,6 @@ const MAX_RATIO: f32 = 0.9;
 const FILE_NAME: &str = "session.json";
 const DIR_NAME: &str = "patina";
 
-/// Seam: whether the session is saved and restored. Will read
-/// `settings.general.restore_session` from the config module once it exists.
-pub fn restore_enabled() -> bool {
-    true
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: u32,
