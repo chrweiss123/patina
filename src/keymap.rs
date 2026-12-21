@@ -73,13 +73,14 @@ pub enum Action {
     ZoomReset,
     RenamePane,
     OpenSettings,
+    OpenHostList,
     ToggleBroadcast,
     ToggleBroadcastInput,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 27] = [
+    pub const ALL: [Action; 28] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -105,6 +106,7 @@ impl Action {
         Action::ZoomReset,
         Action::RenamePane,
         Action::OpenSettings,
+        Action::OpenHostList,
         Action::ToggleBroadcast,
         Action::ToggleBroadcastInput,
     ];
@@ -137,6 +139,7 @@ impl Action {
             Action::ZoomReset => "zoom_reset",
             Action::RenamePane => "rename_pane",
             Action::OpenSettings => "open_settings",
+            Action::OpenHostList => "open_host_list",
             Action::ToggleBroadcast => "toggle_broadcast",
             Action::ToggleBroadcastInput => "broadcast_input",
         }
@@ -174,6 +177,7 @@ impl Action {
             Action::ZoomReset => "Reset zoom",
             Action::RenamePane => "Rename pane",
             Action::OpenSettings => "Settings",
+            Action::OpenHostList => "Open host list…",
             Action::ToggleBroadcast => "Toggle broadcast",
             Action::ToggleBroadcastInput => "Toggle broadcast input line",
         }
@@ -215,6 +219,7 @@ impl Action {
             Action::ZoomReset => ctrl(ChordKey::Char('0')),
             Action::RenamePane => ctrl_shift('r'),
             Action::OpenSettings => ctrl(ChordKey::Char(',')),
+            Action::OpenHostList => ctrl_shift('l'),
             Action::ToggleBroadcast => ctrl_shift('b'),
             Action::ToggleBroadcastInput => ctrl_shift('i'),
         }
@@ -942,6 +947,7 @@ mod tests {
             ("r", Action::RenamePane),
             ("b", Action::ToggleBroadcast),
             ("i", Action::ToggleBroadcastInput),
+            ("l", Action::OpenHostList),
         ] {
             // Upper and lower case both arrive depending on the layout.
             assert_eq!(pressed(&keymap, character(letter), CS), Some(action), "{letter}");

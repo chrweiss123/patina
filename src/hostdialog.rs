@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The "Open hosts" dialog: paste any list of host names, see what was
+//! recognised, optionally save it as a host list and open the hosts.
+//!
+//! The pure part is [`Form`] (counts, hints, the rules for "Open" and the
+//! request it builds); [`State`] adds the text editor and the view. Opening is
+//! done by the app through `open_hosts`, which validates every host again and
+//! starts ssh directly, never through a shell.
+
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use iced::widget::{button, center, checkbox, column, container, opaque, row, text, text_editor, text_input};
+use iced::{Background, Border, Color, Element, Length};
+
+use crate::colors::{self, to_iced};
+use crate::hosts::lists::{HostList, MAX_NAME_CHARS};
+use crate::hosts::{self, Connect, Host, ParsedList, SourceId};
+use crate::i18n::{fill, tr};
+
+/// Invalid entries listed by name; the rest are summed up with "…".
+pub const MAX_INVALID_SHOWN: usize = 6;
+/// Longest invalid entry shown, in characters.
+const MAX_TOKEN_CHARS: usize = 24;
+const PANEL_WIDTH: f32 = 540.0;
+const EDITOR_HEIGHT: f32 = 200.0;
+const LABEL_SIZE: f32 = 14.0;
+const HINT_SIZE: f32 = 12.0;
+
+/// Messages of the dialog.
+#[derive(Clone, Debug)]
+pub enum Msg {
+    Edit(text_editor::Action),
+    User(String),
+    Save(bool),
+    Name(String),
+    Open,
+    Cancel,
+}
+
+/// What the app has to do after a message.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Nothing,
+    Cancel,
+    Open(Request),
+}
+
+/// Everything needed to open the chosen hosts.
+#[derive(Debug, PartialEq)]
+pub struct Request {
+    /// Group name: the list name, or "Hosts (N)".
+    pub name: String,
+    pub hosts: Vec<Host>,
+    /// The user field (trimmed); `None` keeps each host's own user.
+    pub user: Option<String>,
+    /// The list to save first, if "Save as host list" is checked.
+    pub save: Option<HostList>,
+}
+
+/// The fields of the dialog and everything derived from them (no widgets).
+#[derive(Clone, Debug, Default)]
+pub struct Form {
+    text: String,
+    parsed: ParsedList,
+    pub user: String,
+    pub save: bool,
+    pub name: String,
+    /// Names of the host lists saved when the dialog was opened.
+    existing: Vec<String>,
+}
+
+impl Form {
+    pub fn new(existing: Vec<String>) -> Self {
+        Self { existing, ..Self::default() }
+    }
+
+    /// New list text: parsed right away.
+    pub fn set_text(&mut self, text: String) {
+        if text != self.text {
+            self.parsed = hosts::parse_list(&text);
+            self.text = text;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn parsed(&self) -> &ParsedList {
+        &self.parsed
+    }
+
+    /// "N hosts" (valid, without duplicates).
+    pub fn count_text(&self) -> String {
+        match self.parsed.valid.len() {
+            0 => tr("No hosts yet").to_owned(),
+            1 => tr("1 host").to_owned(),
+            count => fill(tr("{count} hosts"), &[("count", &count.to_string())]),
+        }
+    }
+
+    /// "M duplicates removed", if there were any.
+    pub fn duplicates_text(&self) -> Option<String> {
+        match self.parsed.duplicates {
+            0 => None,
+            1 => Some(tr("1 duplicate removed").to_owned()),
+            count => Some(fill(tr("{count} duplicates removed"), &[("count", &count.to_string())])),
+        }
+    }
+
+    /// "Not valid (3): a, -x, …" for the entries that are no host, if any.
+    pub fn invalid_text(&self) -> Option<String> {
+        let invalid = &self.parsed.invalid;
+        if invalid.is_empty() {
+            return None;
+        }
+        let mut shown: Vec<String> = invalid.iter().take(MAX_INVALID_SHOWN).map(|token| shown_token(token)).collect();
+        if invalid.len() > MAX_INVALID_SHOWN {
+            shown.push("…".to_owned());
+        }
+        Some(fill(tr("Not valid ({count}): {list}"), &[("count", &invalid.len().to_string()), ("list", &shown.join(", "))]))
+    }
+
+    /// The user field, trimmed; `None` when empty.
+    fn user_field(&self) -> Option<&str> {
+        Some(self.user.trim()).filter(|user| !user.is_empty())
+    }
+
+    /// An empty user field is fine (ssh default); anything else must be a valid user.
+    pub fn user_valid(&self) -> bool {
+        self.user_field().is_none_or(hosts::validate_user)
+    }
+
+    /// Whether the list name is acceptable (only matters with "Save as host list").
+    pub fn name_valid(&self) -> bool {
+        let name = self.name.trim();
+        !name.is_empty() && name.chars().count() <= MAX_NAME_CHARS && !name.chars().any(char::is_control)
+    }
+
+    /// A saved list with this name exists and would be replaced.
+    pub fn replaces_existing(&self) -> bool {
+        self.save && self.name_valid() && self.existing.iter().any(|known| known == self.name.trim())
+    }
+
+    /// The user stored with a saved list: the user field, or the user all
+    /// `user@host` entries share; `None` otherwise.
+    fn list_user(&self) -> Option<String> {
+        if let Some(user) = self.user_field() {
+            return Some(user.to_owned());
+        }
+        let mut users = self.parsed.valid.iter().map(|host| host.user.as_deref());
+        let first = users.next().flatten()?;
+        users.all(|user| user == Some(first)).then(|| first.to_owned())
+    }
+
+    /// Saving would drop users given as `user@host` (they differ, or some hosts have none).
+    pub fn users_lost(&self) -> bool {
+        self.save && self.parsed.valid.iter().any(|host| host.user.is_some()) && self.list_user().is_none()
+    }
+
+    /// "Open" is possible: at least one host, a valid user and, when saving, a valid name.
+    pub fn can_open(&self) -> bool {
+        !self.parsed.valid.is_empty() && self.user_valid() && (!self.save || self.name_valid())
+    }
+
+    /// The request for "Open", or `None` while it is not possible.
+    pub fn request(&self) -> Option<Request> {
+        if !self.can_open() {
+            return None;
+        }
+        let list_name = self.save.then(|| self.name.trim().to_owned());
+        let source = match &list_name {
+            Some(name) => SourceId::List(name.clone()),
+            None => SourceId::Other { id: "pasted".to_owned(), label: tr("Pasted").to_owned() },
+        };
+        let hosts: Vec<Host> = self
+            .parsed
+            .valid
+            .iter()
+            .map(|parsed| Host { name: parsed.host.clone(), user: parsed.user.clone(), source: source.clone(), connect: Connect::Ssh })
+            .collect();
+        let save = list_name.as_ref().map(|name| HostList {
+            name: name.clone(),
+            user: self.list_user(),
+            hosts: self.parsed.valid.iter().map(|parsed| parsed.host.clone()).collect(),
+        });
+        let name = list_name.unwrap_or_else(|| fill(tr("Hosts ({count})"), &[("count", &hosts.len().to_string())]));
+        Some(Request { name, hosts, user: self.user_field().map(str::to_owned), save })
+    }
+}
+
+/// An invalid entry made safe and short for the hint line.
+fn shown_token(token: &str) -> String {
+    let mut shown: String = token.chars().take(MAX_TOKEN_CHARS).map(|c| if c.is_control() { '?' } else { c }).collect();
+    if token.chars().count() > MAX_TOKEN_CHARS {
+        shown.push('…');
+    }
+    shown
+}
+
+/// Ctrl+Enter opens the hosts (plain Enter is a new line in the list).
+pub fn is_open_chord(key: &Key, modifiers: Modifiers) -> bool {
+    matches!(key, Key::Named(Named::Enter)) && modifiers.control() && !modifiers.alt()
+}
+
+/// The open dialog.
+pub struct State {
+    pub form: Form,
+    content: text_editor::Content,
+    /// The list editor, focused when the dialog opens.
+    pub editor_id: iced::widget::Id,
+}
+
+impl State {
+    /// `existing`: names of the saved host lists (for the "replaces" hint).
+    pub fn new(existing: Vec<String>) -> Self {
+        Self { form: Form::new(existing), content: text_editor::Content::new(), editor_id: iced::widget::Id::unique() }
+    }
+
+    pub fn update(&mut self, msg: Msg) -> Outcome {
+        match msg {
+            Msg::Edit(action) => {
+                let edit = action.is_edit();
+                self.content.perform(action);
+                if edit {
+                    self.form.set_text(self.content.text());
+                }
+            }
+            Msg::User(user) => self.form.user = user,
+            Msg::Save(save) => self.form.save = save,
+            Msg::Name(name) => self.form.name = name,
+            Msg::Cancel => return Outcome::Cancel,
+            Msg::Open => {
+                if let Some(request) = self.form.request() {
+                    return Outcome::Open(request);
+                }
+            }
+        }
+        Outcome::Nothing
+    }
+
+    /// The modal dialog over the whole window.
+    pub fn view(&self) -> Element<'_, Msg> {
+        let palette = colors::palette();
+        let form = &self.form;
+        let muted = to_iced(palette.text_muted);
+        let danger = to_iced(palette.danger);
+
+        let editor = text_editor(&self.content)
+            .id(self.editor_id.clone())
+            .placeholder("web01 web02 web03\nroot@db01, db02")
+            .on_action(Msg::Edit)
+            .height(Length::Fixed(EDITOR_HEIGHT))
+            .size(LABEL_SIZE)
+            .padding(6)
+            // Ctrl+Enter and Escape are the dialog's (handled by the app), not the editor's.
+            .key_binding(|press| {
+                if is_open_chord(&press.key, press.modifiers) || matches!(press.key, Key::Named(Named::Escape)) {
+                    return None;
+                }
+                text_editor::Binding::from_key_press(press)
+            });
+
+        let mut status = vec![text(form.count_text()).size(LABEL_SIZE).into()];
+        if let Some(duplicates) = form.duplicates_text() {
+            status.push(text("·").size(LABEL_SIZE).color(muted).into());
+            status.push(text(duplicates).size(LABEL_SIZE).color(muted).into());
+        }
+        let mut body: Vec<Element<'_, Msg>> = vec![
+            text(tr("Open hosts")).size(18).into(),
+            hint(
+                tr("Paste or type host names: one per line or separated by spaces, tabs, commas or semicolons. user@host keeps its own user.").to_owned(),
+                muted,
+            ),
+            editor.into(),
+            row(status).spacing(6).into(),
+        ];
+        if let Some(invalid) = form.invalid_text() {
+            body.push(hint(invalid, danger));
+        }
+
+        let user = text_input(tr("ssh default"), &form.user)
+            .on_input(Msg::User)
+            .on_submit(Msg::Open)
+            .size(LABEL_SIZE)
+            .padding([3, 6])
+            .width(Length::Fixed(200.0));
+        body.push(
+            row![
+                column![
+                    text(tr("User")).size(LABEL_SIZE),
+                    hint(tr("Overrides the user of every host. Empty: user@host or the ssh default.").to_owned(), muted),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                user,
+            ]
+            .spacing(12)
+            .align_y(iced::Alignment::Center)
+            .into(),
+        );
+        if !form.user_valid() {
+            body.push(hint(tr("Not a valid user name.").to_owned(), danger));
+        }
+
+        body.push(checkbox(form.save).label(tr("Save as host list")).on_toggle(Msg::Save).size(16).text_size(LABEL_SIZE).into());
+        if form.save {
+            body.push(
+                text_input(tr("List name"), &form.name)
+                    .on_input(Msg::Name)
+                    .on_submit(Msg::Open)
+                    .size(LABEL_SIZE)
+                    .padding([3, 6])
+                    .into(),
+            );
+            if !form.name_valid() {
+                body.push(hint(tr("Enter a name for the list (up to 100 characters).").to_owned(), danger));
+            } else if form.replaces_existing() {
+                body.push(hint(tr("Replaces the existing list with this name.").to_owned(), to_iced(palette.copper)));
+            }
+            if form.users_lost() {
+                body.push(hint(tr("The list keeps one user for all hosts; users from user@host entries are not saved.").to_owned(), muted));
+            }
+        }
+
+        let buttons = row![
+            container(hint(tr("Ctrl+Enter opens, Esc cancels.").to_owned(), muted)).width(Length::Fill),
+            action_button(tr("Cancel"), Some(Msg::Cancel), false),
+            action_button(tr("Open"), form.can_open().then_some(Msg::Open), true),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        body.push(buttons.into());
+
+        let panel = container(column(body).spacing(10))
+            .padding(16)
+            .width(Length::Fixed(PANEL_WIDTH))
+            .style(|_theme| {
+                let palette = colors::palette();
+                container::Style {
+                    background: Some(Background::Color(to_iced(palette.surface))),
+                    text_color: Some(to_iced(palette.foreground)),
+                    border: Border { color: to_iced(palette.border_inactive), width: 1.0, radius: 6.0.into() },
+                    ..container::Style::default()
+                }
+            });
+        let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
+            background: Some(Background::Color(Color { a: 0.55, ..Color::BLACK })),
+            ..container::Style::default()
+        });
+        // `opaque` keeps everything below inert. A click beside the panel does not
+        // cancel, so a pasted list is not lost by accident.
+        opaque(backdrop)
+    }
+}
+
+/// A small line of text below a field.
+fn hint<'a>(message: String, color: Color) -> Element<'a, Msg> {
+    text(message).size(HINT_SIZE).color(color).into()
+}
+
+/// "Open" (copper, the primary action) and "Cancel"; `None` = disabled.
+fn action_button<'a>(label: &'static str, message: Option<Msg>, primary: bool) -> Element<'a, Msg> {
+    button(text(label).size(LABEL_SIZE)).padding([4, 14]).on_press_maybe(message).style(move |_theme, status| {
+        let palette = colors::palette();
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let disabled = matches!(status, button::Status::Disabled);
+        let (background, foreground) = match (primary, disabled, hovered) {
+            (_, true, _) => (palette.surface, palette.text_disabled),
+            (true, false, _) => (palette.copper, palette.background),
+            (false, false, false) => (palette.surface, palette.foreground),
+            (false, false, true) => (palette.surface_hover, palette.foreground),
+        };
+        let border = if hovered && !disabled { palette.foreground } else { palette.border_inactive };
+        button::Style {
+            background: Some(Background::Color(to_iced(background))),
+            text_color: to_iced(foreground),
+            border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
+            ..button::Style::default()
+        }
+    })
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form(text: &str) -> Form {
+        let mut form = Form::new(vec!["DNS live".to_owned()]);
+        form.set_text(text.to_owned());
+        form
+    }
+
+    #[test]
+    fn counts_hosts_and_duplicates() {
+        let empty = form("");
+        assert_eq!(empty.count_text(), "No hosts yet");
+        assert_eq!(empty.duplicates_text(), None);
+        assert_eq!(empty.invalid_text(), None);
+        assert_eq!(form("web01").count_text(), "1 host");
+        let list = form("web01, web02\tweb03;web01\nWEB02 root@db1");
+        assert_eq!(list.count_text(), "4 hosts");
+        assert_eq!(list.duplicates_text().as_deref(), Some("2 duplicates removed"));
+        assert_eq!(form("a a").duplicates_text().as_deref(), Some("1 duplicate removed"));
+    }
+
+    #[test]
+    fn invalid_entries_are_listed_capped_and_printable() {
+        assert_eq!(form("ok -x host:22 ok2").invalid_text().as_deref(), Some("Not valid (2): -x, host:22"));
+        let many = form("-1 -2 -3 -4 -5 -6 -7 -8 fine");
+        assert_eq!(many.invalid_text().as_deref(), Some("Not valid (8): -1, -2, -3, -4, -5, -6, …"));
+        assert_eq!(many.count_text(), "1 host");
+        let long = format!("-{}", "y".repeat(40));
+        let text = form(&format!("{long} bad\u{1b}x")).invalid_text().unwrap();
+        assert!(text.contains(&format!("-{}…", "y".repeat(23))), "{text}");
+        assert!(text.contains("bad?x") && !text.contains('\u{1b}'), "{text}");
+    }
+
+    #[test]
+    fn open_needs_hosts_and_a_valid_user() {
+        let mut list = form("");
+        assert!(!list.can_open(), "no hosts");
+        list.set_text("web01 -bad".to_owned());
+        assert!(list.can_open(), "invalid entries alone do not block");
+        for bad in ["-oProxyCommand=x", "a b", "root;id", "x".repeat(65).as_str()] {
+            list.user = bad.to_owned();
+            assert!(!list.user_valid() && !list.can_open() && list.request().is_none(), "{bad}");
+        }
+        for good in ["", "  ", "root", " deploy "] {
+            list.user = good.to_owned();
+            assert!(list.user_valid() && list.can_open(), "{good:?}");
+        }
+    }
+
+    #[test]
+    fn saving_needs_a_name() {
+        let mut list = form("web01");
+        list.save = true;
+        for bad in ["", "   ", "x".repeat(MAX_NAME_CHARS + 1).as_str(), "a\tb"] {
+            list.name = bad.to_owned();
+            assert!(!list.name_valid() && !list.can_open(), "{bad:?}");
+        }
+        list.name = "x".repeat(MAX_NAME_CHARS);
+        assert!(list.can_open());
+        // Without saving the name does not matter.
+        list.save = false;
+        list.name.clear();
+        assert!(list.can_open());
+    }
+
+    #[test]
+    fn replacing_an_existing_list_is_noticed() {
+        let mut list = form("web01");
+        list.name = " DNS live ".to_owned();
+        assert!(!list.replaces_existing(), "only when saving");
+        list.save = true;
+        assert!(list.replaces_existing());
+        list.name = "DNS test".to_owned();
+        assert!(!list.replaces_existing());
+    }
+
+    #[test]
+    fn request_without_saving() {
+        let mut list = form("web01 root@db1 web01");
+        list.user = "  ".to_owned();
+        let request = list.request().unwrap();
+        assert_eq!(request.name, "Hosts (2)");
+        assert_eq!(request.user, None);
+        assert_eq!(request.save, None);
+        let pasted = SourceId::Other { id: "pasted".to_owned(), label: "Pasted".to_owned() };
+        assert_eq!(request.hosts, [
+            Host { name: "web01".into(), user: None, source: pasted.clone(), connect: Connect::Ssh },
+            Host { name: "db1".into(), user: Some("root".into()), source: pasted, connect: Connect::Ssh },
+        ]);
+        list.user = " admin ".to_owned();
+        assert_eq!(list.request().unwrap().user.as_deref(), Some("admin"));
+    }
+
+    #[test]
+    fn request_with_saving() {
+        let mut list = form("dns-live-01 dns-live-02");
+        list.save = true;
+        list.name = " DNS live ".to_owned();
+        list.user = "root".to_owned();
+        let request = list.request().unwrap();
+        assert_eq!(request.name, "DNS live");
+        assert!(request.hosts.iter().all(|host| host.source == SourceId::List("DNS live".into())));
+        assert_eq!(request.save, Some(HostList {
+            name: "DNS live".into(),
+            user: Some("root".into()),
+            hosts: vec!["dns-live-01".into(), "dns-live-02".into()],
+        }));
+        assert!(!list.users_lost());
+    }
+
+    #[test]
+    fn saved_lists_keep_one_user() {
+        let mut list = form("root@a root@b");
+        list.save = true;
+        list.name = "x".to_owned();
+        // All entries share a user: it becomes the list's user.
+        assert_eq!(list.request().unwrap().save.unwrap().user.as_deref(), Some("root"));
+        assert!(!list.users_lost());
+        // Mixed users (or some without): they cannot be kept.
+        list.set_text("root@a b".to_owned());
+        assert_eq!(list.request().unwrap().save.unwrap().user, None);
+        assert!(list.users_lost());
+        list.set_text("root@a admin@b".to_owned());
+        assert!(list.users_lost());
+        // The user field wins and is saved.
+        list.user = "deploy".to_owned();
+        assert_eq!(list.request().unwrap().save.unwrap().user.as_deref(), Some("deploy"));
+        assert!(!list.users_lost());
+    }
+
+    #[test]
+    fn dialog_messages() {
+        let mut state = State::new(Vec::new());
+        assert_eq!(state.update(Msg::Open), Outcome::Nothing, "nothing to open yet");
+        let paste = text_editor::Action::Edit(text_editor::Edit::Paste(std::sync::Arc::new("web01\nweb02".to_owned())));
+        assert_eq!(state.update(Msg::Edit(paste)), Outcome::Nothing);
+        assert_eq!(state.form.count_text(), "2 hosts");
+        assert_eq!(state.update(Msg::User("-x".into())), Outcome::Nothing);
+        assert_eq!(state.update(Msg::Open), Outcome::Nothing, "invalid user");
+        let _ = state.update(Msg::User(String::new()));
+        let _ = state.update(Msg::Save(true));
+        assert_eq!(state.update(Msg::Open), Outcome::Nothing, "a name is required");
+        let _ = state.update(Msg::Name("web".into()));
+        let Outcome::Open(request) = state.update(Msg::Open) else { panic!("should open") };
+        assert_eq!(request.name, "web");
+        assert_eq!(request.hosts.len(), 2);
+        assert_eq!(state.update(Msg::Cancel), Outcome::Cancel);
+    }
+
+    #[test]
+    fn open_chord() {
+        assert!(is_open_chord(&Key::Named(Named::Enter), Modifiers::CTRL));
+        assert!(is_open_chord(&Key::Named(Named::Enter), Modifiers::CTRL | Modifiers::SHIFT));
+        assert!(!is_open_chord(&Key::Named(Named::Enter), Modifiers::empty()));
+        assert!(!is_open_chord(&Key::Named(Named::Enter), Modifiers::CTRL | Modifiers::ALT));
+        assert!(!is_open_chord(&Key::Character("j".into()), Modifiers::CTRL));
+    }
+}
