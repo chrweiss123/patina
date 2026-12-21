@@ -11,7 +11,7 @@
 //! confirmation shown before a dangerous command reaches a live host.
 //! `main.rs` keeps the state and decides when to ask (`App::broadcast_send`).
 
-use iced::widget::{button, center, column, container, mouse_area, opaque, row, text, Space};
+use iced::widget::{button, center, column, container, mouse_area, opaque, row, text};
 use iced::{Background, Border, Color, Element, Length};
 
 use crate::broadcast::Origin;
@@ -787,27 +787,11 @@ fn live_color(alpha: f32) -> Color {
     Color { a: alpha, ..theme::tokens().live_text }
 }
 
-/// The thin line along the top of a live pane's label strip.
-pub fn live_line<'a, M: 'a>(height: f32) -> Element<'a, M> {
-    container(Space::new())
-        .width(Length::Fill)
-        .height(Length::Fixed(height))
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(live_color(0.7))),
-            ..container::Style::default()
-        })
-        .into()
-}
-
-/// The small "LIVE" tag in a live pane's label strip.
+/// The "LIVE" pill in a live pane's header row.
 pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
-    container(text(tr("LIVE")).size(10).color(live_color(1.0)))
-        .padding([0, 4])
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(live_color(0.12))),
-            border: Border { color: live_color(0.6), width: 1.0, radius: 3.0.into() },
-            ..container::Style::default()
-        })
+    container(text(tr("LIVE")).size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))
+        .padding(theme::pill_padding())
+        .style(theme::pill_style(theme::PillKind::Live))
         .into()
 }
 

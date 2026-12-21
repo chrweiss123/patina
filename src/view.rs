@@ -179,6 +179,8 @@ pub struct TerminalView<'a> {
     pub cursor_visible: bool,
     /// Search matches to highlight.
     pub highlight: Highlight<'a>,
+    /// The pane is left out of a broadcast: darker background, dimmed text.
+    pub excluded: bool,
 }
 
 #[derive(Default)]
@@ -364,7 +366,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
     ) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.term.lock();
-            paint(frame, &term, self.metrics, self.focused, self.cursor_visible, self.highlight);
+            paint(frame, &term, self.metrics, self.focused, self.cursor_visible, self.highlight, self.excluded);
         });
         let mut geometries = vec![geometry];
         // The underline lives in its own layer and does not need the cache.
@@ -480,6 +482,7 @@ fn paint(
     focused: bool,
     cursor_visible: bool,
     highlight: Highlight<'_>,
+    excluded: bool,
 ) {
     let content = term.renderable_content();
     let overrides = content.colors;
@@ -494,7 +497,8 @@ fn paint(
     let blink_hidden = focused && !cursor_visible;
     let block_cursor = focused && !blink_hidden && cursor.shape == CursorShape::Block;
 
-    frame.fill_rectangle(Point::ORIGIN, frame.size(), to_iced(default_bg));
+    let base = if excluded { theme::tokens().pane_excluded } else { to_iced(default_bg) };
+    frame.fill_rectangle(Point::ORIGIN, frame.size(), base);
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
     let mut painter = RowPainter::new(metrics, default_bg);
@@ -516,7 +520,7 @@ fn paint(
         if flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
         }
-        if flags.contains(Flags::DIM) {
+        if flags.contains(Flags::DIM) || excluded {
             fg = dimmed(fg);
         }
         if content.selection.is_some_and(|s| s.contains(indexed.point)) {

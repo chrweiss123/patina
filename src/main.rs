@@ -47,11 +47,12 @@ use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
 use iced::widget::{button, column, container, keyed, row, stack, text};
 use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
+use theme::PaneKind;
 use iced::{Border, Color, Element, Length, Padding, Size, Subscription, Task, Theme};
 
 use broadcast::Origin;
 use config::DEFAULT_FONT_SIZE;
-use divider::{MIN_PANE_SIZE, PANE_PADDING, PANE_SPACING, SPLIT_GRAB_MARGIN};
+use divider::{MIN_PANE_SIZE, PANE_PADDING_X, PANE_PADDING_Y, PANE_SPACING, SPLIT_GRAB_MARGIN};
 use i18n::tr;
 use keymap::{Action, Keymap};
 use session::{sanitize_title, GridSize, PaneId, Session};
@@ -1583,11 +1584,12 @@ impl App {
             let _ = self.update_search(id, SearchMsg::Close);
         }
         let metrics = self.metrics;
+        let broadcasting = self.tab().broadcast;
         let pane = self.focused_mut();
-        let had_strip = pane.has_strip();
+        let had_strip = pane.has_strip(broadcasting);
         let rename = pane.rename.get_or_insert_with(|| RenameState::new(pane.name.as_deref()));
         let focus = iced::widget::operation::focus(rename.id.clone());
-        pane.strip_changed(had_strip, metrics);
+        pane.strip_changed(had_strip, broadcasting, metrics);
         focus
     }
 
@@ -1625,17 +1627,18 @@ impl App {
     /// (empty text clears the name).
     fn finish_rename(&mut self, id: PaneId, apply: bool) {
         let metrics = self.metrics;
+        let broadcasting = self.locate(id).is_some_and(|(index, _)| self.tabs[index].broadcast);
         let Some(pane) = self.pane_mut(id) else {
             return;
         };
-        let had_strip = pane.has_strip();
+        let had_strip = pane.has_strip(broadcasting);
         let Some(rename) = pane.rename.take() else {
             return;
         };
         if apply {
             pane.name = panename::sanitize_name(&rename.value);
         }
-        pane.strip_changed(had_strip, metrics);
+        pane.strip_changed(had_strip, broadcasting, metrics);
     }
 
     /// The rename input only lives in the focused pane of the visible tab; it is applied
@@ -1756,15 +1759,28 @@ impl App {
                 focused,
                 cursor_visible: self.fx.blink.is_on(),
                 highlight: pane.search.as_ref().map_or(search::Highlight::NONE, SearchState::highlight),
+                excluded: tab.broadcast && pane.broadcast_excluded,
             };
             let id = pane.id;
             let canvas = Element::from(Canvas::new(terminal).width(Length::Fill).height(Length::Fill))
                 .map(move |event| Message::View(id, event));
-            // The label strip only exists with a name or while renaming; the canvas shrinks by it.
-            let canvas: Element<'_, Message> = if pane.has_strip() {
-                let strip = Element::from(panename::strip(pane.name.as_deref(), pane.rename.as_ref(), pane.live))
-                    .map(move |msg| Message::Rename(id, msg));
-                column![strip, canvas].into()
+            // The header row (pills, name) only exists with a name, a live mark, a
+            // broadcast or while renaming; the canvas shrinks by it.
+            let canvas: Element<'_, Message> = if pane.has_strip(tab.broadcast) {
+                let broadcast = tab
+                    .broadcast
+                    .then(|| Element::from(broadcast::badge(id, pane.broadcast_excluded)).map(Message::Broadcast));
+                let strip = panename::strip(
+                    panename::Strip {
+                        name: pane.name.as_deref(),
+                        rename: pane.rename.as_ref(),
+                        live: pane.live,
+                        focused,
+                        broadcast,
+                    },
+                    move |msg| Message::Rename(id, msg),
+                );
+                column![strip, canvas].spacing(theme::dim::pane_strip_gap()).into()
             } else {
                 canvas
             };
@@ -1774,33 +1790,29 @@ impl App {
                 Some(bar) => column![canvas, bar.map(Message::Connection)].into(),
                 None => canvas,
             };
-            // The padding keeps the border free and the canvas out of the
-            // dividers' grab zones (see divider.rs).
+            // The rounded pane: its padding keeps text away from the corners and the
+            // canvas out of the dividers' grab zones (see divider.rs). The border
+            // and glow show the state: focused (verdigris), broadcasting (copper),
+            // left out of a broadcast (dimmed). A lone pane has no focus frame.
+            let kind = if tab.broadcast {
+                if pane.broadcast_excluded {
+                    PaneKind::Excluded
+                } else if focused && !single {
+                    PaneKind::BroadcastFocused
+                } else {
+                    PaneKind::Broadcast
+                }
+            } else if focused && !single {
+                PaneKind::Active
+            } else {
+                PaneKind::Normal
+            };
             let body = container(canvas)
-                .padding(PANE_PADDING)
+                .padding(Padding { top: PANE_PADDING_Y, bottom: PANE_PADDING_Y, left: PANE_PADDING_X, right: PANE_PADDING_X })
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .style(move |_theme| container::Style {
-                    border: Border {
-                        // The focus border only appears once there are several panes.
-                        color: if single { Color::TRANSPARENT } else { pane_border(focused) },
-                        width: 1.0,
-                        radius: 0.0.into(),
-                    },
-                    ..container::Style::default()
-                });
-            // While the tab broadcasts: a copper frame around participating panes and a badge in every pane.
-            let body: Element<'_, Message> = if tab.broadcast {
-                let excluded = pane.broadcast_excluded;
-                let badge = Element::from(broadcast::badge(id, excluded)).map(Message::Broadcast);
-                if excluded {
-                    stack![body, badge].into()
-                } else {
-                    stack![body, broadcast::frame(focused && !single), badge].into()
-                }
-            } else {
-                body.into()
-            };
+                .style(theme::pane_style(kind));
+            let body: Element<'_, Message> = body.into();
             let content: Element<'_, Message> = match &pane.search {
                 Some(search) => {
                     let bar = Element::from(search::bar(search)).map(move |msg| Message::Search(id, msg));
@@ -1832,10 +1844,17 @@ impl App {
         // The key (tab ID) gives each tab its own widget state; this way the drawing
         // area reports its size again after a switch and the shell is adapted.
         let grid = keyed::Column::with_children([(tab.id, Element::from(grid))]).width(Length::Fill).height(Length::Fill);
+        // The panes float on the window colour with a gap to the window edge (design 1);
+        // banners and bars span the full width, so the gap belongs to the grid alone.
+        let gap = theme::dim::pane_gap();
+        let grid = container(grid).padding(Padding { top: 0.0, right: gap, bottom: gap, left: gap });
         let grid: Element<'_, Message> = match tab.input_line.as_ref().filter(|_| tab.broadcast) {
             Some(line) => {
                 let panes = self.input_targets(Origin::InputLine(tab.id)).len();
-                column![grid, Element::from(broadcast::input_bar(line, panes)).map(Message::Broadcast)].into()
+                let bar = Element::from(broadcast::input_bar(line, panes)).map(Message::Broadcast);
+                // The bar keeps the same gap to the window edge below it.
+                let bar = container(bar).padding(Padding { top: 0.0, right: gap, bottom: gap, left: gap });
+                column![grid, bar].into()
             }
             None => grid.into(),
         };
@@ -1874,10 +1893,6 @@ impl App {
         }, &self.logo)
         .map(Message::Title);
         let edges = titlebar::resize_edges(!self.maximized).map(Message::Title);
-        // The panes float on the window colour with a gap to the window edge (design 1);
-        // pane styling itself follows in the pane stage.
-        let gap = theme::dim::pane_gap();
-        let body = container(body).padding(Padding { top: 0.0, right: gap, bottom: gap, left: gap });
         let mut layers: Vec<Element<'_, Message>> = vec![column![bar, body].into(), edges];
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = self.menu {
@@ -2481,15 +2496,16 @@ impl App {
         let pattern = self.settings.broadcast.live_pattern.clone();
         let metrics = self.metrics;
         for tab in &mut self.tabs {
+            let broadcasting = tab.broadcast;
             for (_, pane) in tab.panes.iter_mut() {
                 let Some(host) = pane.host.as_deref() else {
                     continue;
                 };
                 let live = guard::is_live(host, &pattern);
                 if live != pane.live {
-                    let had_strip = pane.has_strip();
+                    let had_strip = pane.has_strip(broadcasting);
                     pane.live = live;
-                    pane.strip_changed(had_strip, metrics);
+                    pane.strip_changed(had_strip, broadcasting, metrics);
                 }
             }
         }
@@ -2536,8 +2552,14 @@ impl App {
     /// Turns broadcast on or off for tab `index` and all tabs of its group.
     /// Turning it off closes the input lines; exclusions are kept.
     fn set_broadcast(&mut self, index: usize, on: bool) {
+        let metrics = self.metrics;
         for i in self.scope_tabs(index) {
             let tab = &mut self.tabs[i];
+            // The broadcast pill adds or removes the header row of unnamed panes.
+            for (_, pane) in tab.panes.iter_mut() {
+                let had_strip = pane.has_strip(tab.broadcast);
+                pane.strip_changed(had_strip, on, metrics);
+            }
             tab.broadcast = on;
             if !on {
                 tab.input_line = None;
@@ -2569,6 +2591,7 @@ impl App {
     fn toggle_excluded(&mut self, id: PaneId) {
         if let Some(pane) = self.pane_mut(id) {
             pane.broadcast_excluded = !pane.broadcast_excluded;
+            pane.cache.clear();
         }
     }
 
@@ -2951,21 +2974,22 @@ impl Pane {
         }
     }
 
-    /// Whether the label strip above the canvas is shown (live panes always
-    /// have it, for their mark).
-    fn has_strip(&self) -> bool {
-        self.name.is_some() || self.rename.is_some() || self.live
+    /// Whether the header row above the canvas is shown: with a name or while
+    /// renaming, for a live pane (its mark) and while its tab `broadcasting`
+    /// (the broadcast pill).
+    fn has_strip(&self, broadcasting: bool) -> bool {
+        self.name.is_some() || self.rename.is_some() || self.live || broadcasting
     }
 
-    /// The strip appeared or disappeared: the drawing area changes by its height. The
-    /// canvas reports the exact size on the next draw; adapting right away keeps the
-    /// shell's size correct without waiting for that.
-    fn strip_changed(&mut self, had_strip: bool, metrics: CellMetrics) {
+    /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(broadcasting)`
+    /// says): the drawing area changes by its height. The canvas reports the exact size
+    /// on the next draw; adapting right away keeps the shell's size correct without waiting for that.
+    fn strip_changed(&mut self, had_strip: bool, broadcasting: bool, metrics: CellMetrics) {
         self.cache.clear();
-        if had_strip == self.has_strip() || self.area.width < 1.0 || self.area.height < 1.0 {
+        if had_strip == self.has_strip(broadcasting) || self.area.width < 1.0 || self.area.height < 1.0 {
             return;
         }
-        let delta = if had_strip { panename::STRIP_HEIGHT } else { -panename::STRIP_HEIGHT };
+        let delta = if had_strip { panename::strip_height() } else { -panename::strip_height() };
         self.area.height = (self.area.height + delta).max(1.0);
         let grid = grid_size(self.area, metrics);
         let current = self.session.window_size();
@@ -3017,11 +3041,6 @@ fn banner_style(_theme: &Theme) -> container::Style {
         border: Border { color: theme::tokens().verdigris, width: 1.0, radius: 0.0.into() },
         ..container::Style::default()
     }
-}
-
-/// Border colour of a pane: verdigris when focused, otherwise subdued.
-fn pane_border(focused: bool) -> Color {
-    if focused { theme::tokens().verdigris } else { theme::tokens().line }
 }
 
 /// Tab title until the shell has set one: the shell's name from `$SHELL`.
@@ -4678,7 +4697,7 @@ mod tests {
 
         // The strip appears with the input field.
         chord(&mut app, "R");
-        let shrunk = Size::new(area.width, area.height - panename::STRIP_HEIGHT);
+        let shrunk = Size::new(area.width, area.height - panename::strip_height());
         let opened = app.focused().session.window_size();
         assert_eq!(usize::from(opened.num_lines), grid_size(shrunk, app.metrics).lines);
         assert!(opened.num_lines < before.num_lines);
@@ -4703,6 +4722,31 @@ mod tests {
 
     fn sh() -> Option<Shell> {
         Some(Shell::new("/bin/sh".to_owned(), Vec::new()))
+    }
+
+    #[test]
+    fn broadcast_pill_takes_a_header_row_and_gives_it_back() {
+        let mut app = app();
+        let id = app.focused().id;
+        let area = Size::new(800.0, 400.0);
+        let _ = app.update(Message::View(id, ViewEvent::Resized(area)));
+        let before = usize::from(app.focused().session.window_size().num_lines);
+        assert!(!app.focused().has_strip(false));
+        assert!(app.focused().has_strip(true));
+
+        app.set_broadcast(0, true);
+        let shrunk = Size::new(area.width, area.height - panename::strip_height());
+        let on = usize::from(app.focused().session.window_size().num_lines);
+        assert_eq!(on, grid_size(shrunk, app.metrics).lines);
+        assert!(on < before);
+
+        app.set_broadcast(0, false);
+        assert_eq!(usize::from(app.focused().session.window_size().num_lines), before);
+    }
+
+    #[test]
+    fn header_row_height_adds_up() {
+        assert_eq!(panename::strip_height(), theme::dim::pane_strip_row() + theme::dim::pane_strip_gap());
     }
 
     fn state_dir(tag: &str) -> std::path::PathBuf {
@@ -5271,7 +5315,7 @@ mod tests {
         settings.broadcast.live_pattern = "prod-*".to_owned();
         let _ = app.update(Message::SettingsChanged(settings.clone()));
         assert_eq!(live(&app), [true, false, true]);
-        assert!(app.pane_by_id(ids[0]).unwrap().has_strip());
+        assert!(app.pane_by_id(ids[0]).unwrap().has_strip(false));
         settings.broadcast.live_pattern = "-live-, prod-*".to_owned();
         let _ = app.update(Message::SettingsChanged(settings.clone()));
         assert_eq!(live(&app), [true, true, true]);

@@ -6,17 +6,20 @@
 //! on a terminal canvas would start a text selection and a resize at once. The
 //! grab zone is `PANE_SPACING + SPLIT_GRAB_MARGIN` wide and centred on the
 //! gap; it reaches `SPLIT_GRAB_MARGIN / 2` into each neighbouring pane (plus up
-//! to half a pixel of rounding). The pane's padding (`PANE_PADDING`, its 1 px
+//! to half a pixel of rounding). The pane's padding (`PANE_PADDING_X/Y`, its 1 px
 //! border included) is wider than that, so the grab zone, the resize cursor
 //! (both use the same rectangle in iced) and the canvas never overlap.
 
-/// Gap between panes in pixels (the draggable divider sits here).
-pub const PANE_SPACING: f32 = 4.0;
+/// Gap between panes in pixels (the draggable divider sits here); the panes
+/// float on the window colour with this gap, as in the drafts.
+pub const PANE_SPACING: f32 = 8.0;
 /// Extra grab area around a divider in pixels, half of it on each side.
 pub const SPLIT_GRAB_MARGIN: f32 = 4.0;
-/// Space between a pane's edge and its content: the 1 px border plus room that
-/// keeps the canvas out of the divider's grab zone.
-pub const PANE_PADDING: f32 = 3.0;
+/// Space between a pane's left/right edge and its content: the 1 px border plus
+/// the inner margin that keeps text away from the rounded corners.
+pub const PANE_PADDING_X: f32 = 14.0;
+/// The same for the top and bottom edge.
+pub const PANE_PADDING_Y: f32 = 10.0;
 /// Smallest pane size in pixels when dragging a divider.
 pub const MIN_PANE_SIZE: f32 = 60.0;
 
@@ -38,10 +41,11 @@ mod tests {
             && inner.y + inner.height <= outer.y + outer.height
     }
 
-    fn shrink(r: Rectangle, by: f32) -> Rectangle {
+    /// The canvas of a pane: the pane without its padding.
+    fn canvas_of(r: Rectangle) -> Rectangle {
         Rectangle::new(
-            iced::Point::new(r.x + by, r.y + by),
-            Size::new((r.width - 2.0 * by).max(0.0), (r.height - 2.0 * by).max(0.0)),
+            iced::Point::new(r.x + PANE_PADDING_X, r.y + PANE_PADDING_Y),
+            Size::new((r.width - 2.0 * PANE_PADDING_X).max(0.0), (r.height - 2.0 * PANE_PADDING_Y).max(0.0)),
         )
     }
 
@@ -76,7 +80,7 @@ mod tests {
                             let gap = axis.split_line_bounds(*region, *ratio, PANE_SPACING);
                             assert!(covers(grab, gap), "the visible gap is grabbable: {grab:?} {gap:?}");
                             for pane in panes.values() {
-                                let canvas = shrink(*pane, PANE_PADDING);
+                                let canvas = canvas_of(*pane);
                                 assert!(!overlap(grab, canvas), "{size:?} {a} {b}: {grab:?} hits {canvas:?}");
                                 checked += 1;
                             }
@@ -91,7 +95,21 @@ mod tests {
     #[test]
     fn the_padding_keeps_the_border_and_a_margin() {
         // 1 px border; the grab zone reaches half the margin plus rounding into the pane.
-        assert!(PANE_PADDING >= 1.0);
-        assert!(SPLIT_GRAB_MARGIN / 2.0 + 0.5 < PANE_PADDING);
+        for padding in [PANE_PADDING_X, PANE_PADDING_Y] {
+            assert!(padding >= 1.0);
+            assert!(SPLIT_GRAB_MARGIN / 2.0 + 0.5 < padding);
+        }
+        // The gap itself is the grab area: it is at least as wide as the margin.
+        assert!(PANE_SPACING >= SPLIT_GRAB_MARGIN);
+        // The canvas corner lies outside the rounded corner's quarter circle:
+        // one of its offsets reaches the radius.
+        assert!(PANE_PADDING_X >= crate::theme::dim::radius_pane());
+    }
+
+    #[test]
+    fn gap_matches_the_theme_dimension() {
+        assert_eq!(PANE_SPACING, crate::theme::dim::pane_gap());
+        assert_eq!(PANE_PADDING_X, crate::theme::dim::pane_padding_x());
+        assert_eq!(PANE_PADDING_Y, crate::theme::dim::pane_padding_y());
     }
 }

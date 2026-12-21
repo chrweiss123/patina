@@ -124,7 +124,7 @@ cancels.
   tab title shows its state: green for an ordinary tab, copper for a host
   group or broadcasting tab, red for a tab with live hosts (red wins).
 - Panes can be named: context menu "Rename pane" or Ctrl+Shift+R. The name is
-  shown as a small label at the top of the pane and replaces the tab title
+  shown as a small pill at the top of the pane and replaces the tab title
   that the shell would set.
 - `exit` in the shell closes the pane.
 
@@ -140,9 +140,9 @@ every pane of all tabs of a group. Switch it with Ctrl+Shift+B or the
 broadcast button in the title bar (while on, it shows how many panes receive
 your input).
 
-- Participating panes have a copper frame and a "Broadcast" badge. Click the
-  badge (or use the context menu) to exclude a pane; it then shows
-  "Broadcast off" and only gets what you type into it directly.
+- Participating panes have a copper border with a soft glow and a "Broadcast"
+  pill. Click the pill (or use the context menu) to exclude a pane; it then
+  shows "Broadcast off", is dimmed and only gets what you type into it directly.
 - Keys are encoded for the pane you type in and sent unchanged to the others.
 - A paste goes to all participating panes. If it contains a line break, Patina
   asks first ("Paste 3 lines into 4 panes?"; Enter pastes, Esc cancels).
@@ -349,8 +349,8 @@ case is ignored. An entry with `*` or `?` must match the whole name
 included: `-live-` matches `dns-live-01`, but not `dns-live01` or
 `live-dns-01`.
 
-Live panes are marked permanently: a thin red line and a "LIVE" tag in the
-label strip above the terminal, and a red dot in front of the tab title. When
+Live panes are marked permanently: a red "LIVE" pill in the header row above
+the terminal, and a red dot in front of the tab title. When
 `live_pattern` changes, every open host pane is checked again.
 
 Before a command from `confirm_commands` runs on a live host, Patina asks:

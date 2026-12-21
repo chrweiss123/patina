@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Pane names: sanitising, the inline rename state and the label strip above
-//! the terminal canvas of a pane.
+//! Pane names: sanitising, the inline rename state and the header row (pills
+//! and name) above the terminal canvas of a pane.
 
-use iced::widget::{column, container, row, text, text_input};
+use iced::widget::{container, row, text, text_input};
 use iced::{Element, Length};
 
-use crate::theme;
 use crate::i18n::tr;
+use crate::theme;
 
 /// Longest pane name in characters.
 pub const MAX_NAME_CHARS: usize = 64;
-/// Height of the label strip in pixels (one line of small text).
-pub const STRIP_HEIGHT: f32 = 20.0;
-const TEXT_SIZE: f32 = 12.0;
 
 /// Makes a name entered by the user harmless: control characters (including
 /// newlines) are removed, surrounding whitespace is trimmed and the length is
@@ -48,41 +45,84 @@ pub enum RenameMsg {
     Cancel,
 }
 
-/// Height of the live mark along the top of the strip.
-const LIVE_LINE: f32 = 2.0;
+/// What the header row of a pane shows besides the name.
+pub struct Strip<'a, M> {
+    /// The pane's name, if it has one.
+    pub name: Option<&'a str>,
+    /// The inline rename input, if open.
+    pub rename: Option<&'a RenameState>,
+    /// Shows the "LIVE" pill.
+    pub live: bool,
+    /// The pane has keyboard focus (tints the name pill).
+    pub focused: bool,
+    /// The broadcast pill, while the tab broadcasts.
+    pub broadcast: Option<Element<'a, M>>,
+}
 
-/// The strip above the terminal: the input field while renaming, otherwise the
-/// name. A live pane's strip starts with a "LIVE" tag under a thin red line;
-/// the strip keeps its height either way.
-pub fn strip<'a>(name: Option<&'a str>, rename: Option<&'a RenameState>, live: bool) -> Element<'a, RenameMsg> {
-    let content: Element<'a, RenameMsg> = match rename {
-        Some(state) => text_input(tr("Pane name"), &state.value)
-            .id(state.id.clone())
-            .on_input(RenameMsg::Input)
-            .size(TEXT_SIZE)
-            .padding([1, 4])
-            .width(Length::Fill)
-            .into(),
-        None => text(name.unwrap_or_default())
-            .size(TEXT_SIZE)
-            .color(theme::tokens().text_tertiary)
-            .into(),
+/// The header row above the terminal: pills first (broadcast, live), then the
+/// name. Without pills the name itself is a pill (verdigris when focused);
+/// next to pills it is plain text, as in the drafts. While renaming, the input
+/// field takes the name's place. The row keeps its height either way.
+pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMsg) -> M + 'a) -> Element<'a, M> {
+    let Strip { name, rename, live, focused, broadcast } = strip;
+    let with_pills = live || broadcast.is_some();
+    let size = theme::dim::font_small();
+    let name_element: Option<Element<'a, M>> = match rename {
+        Some(state) => Some(
+            text_input(tr("Pane name"), &state.value)
+                .id(state.id.clone())
+                .on_input(move |value| on_rename(RenameMsg::Input(value)))
+                .size(size)
+                .padding([1.0, theme::dim::pill_padding_x()])
+                .width(Length::Fixed(theme::dim::pane_name_input_width()))
+                .style(rename_style)
+                .into(),
+        ),
+        None => name.map(|name| -> Element<'a, M> {
+            if with_pills {
+                container(text(name).size(size).color(theme::tokens().text_tertiary)).padding([0.0, 4.0]).into()
+            } else {
+                let kind = if focused { theme::PillKind::Verdigris } else { theme::PillKind::Neutral };
+                container(text(name).size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))
+                    .padding(theme::pill_padding())
+                    .style(theme::pill_style(kind))
+                    .into()
+            }
+        }),
     };
-    let content: Element<'a, RenameMsg> = if live {
-        row![crate::guard::live_tag(), content].spacing(6).align_y(iced::Alignment::Center).into()
-    } else {
-        content
-    };
-    let inner = container(content).padding([0, 4]).width(Length::Fill).height(Length::Fill).align_y(iced::alignment::Vertical::Center);
-    let body: Element<'a, RenameMsg> = if live { column![crate::guard::live_line(LIVE_LINE), inner].into() } else { inner.into() };
-    container(body)
+    let mut items: Vec<Element<'a, M>> = Vec::new();
+    items.extend(broadcast);
+    if live {
+        items.push(crate::guard::live_tag());
+    }
+    items.extend(name_element);
+    container(row(items).spacing(theme::dim::space_s()).align_y(iced::Alignment::Center))
         .width(Length::Fill)
-        .height(Length::Fixed(STRIP_HEIGHT))
-        .style(|_theme| container::Style {
-            background: Some(iced::Background::Color(theme::tokens().card)),
-            ..container::Style::default()
-        })
+        .height(Length::Fixed(theme::dim::pane_strip_row()))
+        .align_y(iced::alignment::Vertical::Center)
         .into()
+}
+
+fn rename_style(_theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
+    let t = theme::tokens();
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    text_input::Style {
+        background: iced::Background::Color(t.fill_faint),
+        border: iced::Border {
+            color: if focused { t.verdigris_border } else { t.line },
+            width: theme::dim::border_width(),
+            radius: theme::dim::radius_pill().into(),
+        },
+        icon: t.text_tertiary,
+        placeholder: t.text_weak,
+        value: t.text,
+        selection: t.verdigris_soft_strong,
+    }
+}
+
+/// Space the header row takes from the terminal: the row and the gap below it.
+pub fn strip_height() -> f32 {
+    theme::dim::pane_strip_row() + theme::dim::pane_strip_gap()
 }
 
 #[cfg(test)]

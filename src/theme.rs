@@ -326,9 +326,13 @@ pub mod dim {
         header_height = 48.0;
         /// Gap between the window edge / panes.
         pane_gap = 8.0;
-        pane_padding_x = 16.0;
-        pane_padding_top = 6.0;
-        pane_padding_bottom = 12.0;
+        pane_padding_x = 14.0;
+        pane_padding_y = 10.0;
+        /// Height of the header row (pills, name) inside a pane, and the gap below it.
+        pane_strip_row = 22.0;
+        pane_strip_gap = 6.0;
+        /// Width of the pane rename field.
+        pane_name_input_width = 200.0;
         tab_height = 32.0;
         tab_padding_x = 12.0;
         tab_gap = 4.0;
@@ -371,6 +375,11 @@ pub mod dim {
     }
 }
 
+/// Padding inside a pill (vertical, horizontal).
+pub fn pill_padding() -> iced::Padding {
+    iced::Padding::from([dim::pill_padding_y(), dim::pill_padding_x()])
+}
+
 // ---- Shadows ----
 
 fn shadow(color: Color, y: f32, blur: f32) -> Shadow {
@@ -403,9 +412,14 @@ pub fn shadow_bar_bottom() -> Shadow {
 }
 
 /// Glow around a highlighted pane (`0 0 0 3px` in the draft; iced shadows have
-/// no spread, so a soft blur of the same reach stands in).
+/// no spread, so a soft blur of the same reach stands in). The pane covers the
+/// inner half of the blur, so the colour is strengthened to keep the ring visible.
 pub fn glow(color: Color) -> Shadow {
-    Shadow { color, offset: Vector::ZERO, blur_radius: dim::scaled(dim::glow_width() * 2.0) }
+    Shadow {
+        color: with_alpha(color, (color.a * 2.5).min(1.0)),
+        offset: Vector::ZERO,
+        blur_radius: dim::scaled(dim::glow_width() * 2.0),
+    }
 }
 
 // ---- Container styles ----
@@ -476,6 +490,8 @@ pub enum PaneKind {
     Active,
     /// Takes part in a broadcast: copper border with glow.
     Broadcast,
+    /// Broadcasting and focused: the copper border at full strength.
+    BroadcastFocused,
     /// Left out of a broadcast: dimmer, stronger line.
     Excluded,
 }
@@ -487,6 +503,7 @@ pub fn pane_style(kind: PaneKind) -> impl Fn(&iced::Theme) -> container::Style {
             PaneKind::Normal => (t.pane, t.line_subtle, Shadow::default()),
             PaneKind::Active => (t.pane, t.verdigris_border, glow(t.verdigris_glow)),
             PaneKind::Broadcast => (t.pane, t.copper_border, glow(t.copper_glow)),
+            PaneKind::BroadcastFocused => (t.pane, t.copper, glow(t.copper_glow)),
             PaneKind::Excluded => (t.pane_excluded, t.line_strong, Shadow::default()),
         };
         container::Style {

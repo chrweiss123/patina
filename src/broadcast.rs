@@ -10,7 +10,8 @@
 use iced::widget::{button, center, column, container, mouse_area, opaque, row, text, text_input};
 use iced::{Background, Border, Color, Element, Length};
 
-use crate::theme;
+use crate::fonts;
+use crate::theme::{self, PillKind};
 use crate::i18n::tr;
 use crate::session::PaneId;
 use crate::titlebar::TabId;
@@ -109,63 +110,27 @@ fn copper() -> Color {
     theme::tokens().copper
 }
 
-/// Width of the copper frame around participating panes.
-pub const BORDER_WIDTH: f32 = 2.0;
-
-/// The copper frame drawn over a participating pane (it does not take up space,
-/// so switching broadcast never resizes the terminal). The focused pane keeps a
-/// thin accent line inside the frame, so the focus stays visible.
-pub fn frame<'a, M: 'a>(focused: bool) -> Element<'a, M> {
-    let inner = container(iced::widget::Space::new()).width(Length::Fill).height(Length::Fill).style(move |_theme| {
-        container::Style {
-            border: Border {
-                color: if focused { theme::tokens().verdigris } else { Color::TRANSPARENT },
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..container::Style::default()
-        }
-    });
-    container(inner)
-        .padding(BORDER_WIDTH)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(|_theme| container::Style {
-            border: Border { color: copper(), width: BORDER_WIDTH, radius: 0.0.into() },
-            ..container::Style::default()
-        })
-        .into()
-}
-
-/// The badge in the bottom right corner of a pane while its tab broadcasts:
+/// The pill at the start of a pane's header row while its tab broadcasts:
 /// "Broadcast" in copper, or a muted "Broadcast off" for an excluded pane.
 /// A click toggles the pane's exclusion.
 pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
     let label = if excluded { tr("Broadcast off") } else { tr("Broadcast") };
-    let badge = button(text(label).size(11))
-        .padding([1, 6])
+    let kind = if excluded { PillKind::Neutral } else { PillKind::Copper };
+    button(text(label).size(theme::dim::font_caption()).font(fonts::UI_SEMIBOLD))
+        .padding(theme::pill_padding())
         .on_press(Msg::TogglePane(pane))
         .style(move |_theme, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let t = theme::tokens();
-            let (background, text_color, border) = if excluded {
-                (if hovered { t.fill_subtle } else { t.card }, t.text_tertiary, t.line)
-            } else {
-                (t.copper, t.pane, if hovered { t.text } else { t.copper })
-            };
+            let (background, text_color) = theme::pill_colors(kind);
+            // Hovering strengthens the fill a little, so the pill reads as a button.
+            let background = if hovered { Color { a: (background.a * 1.7).min(1.0), ..background } } else { background };
             button::Style {
                 background: Some(Background::Color(background)),
-                text_color: text_color,
-                border: Border { color: border, width: 1.0, radius: 3.0.into() },
+                text_color,
+                border: Border { color: Color::TRANSPARENT, width: 0.0, radius: theme::dim::radius_pill().into() },
                 ..button::Style::default()
             }
-        });
-    container(badge)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(BORDER_WIDTH + 3.0)
-        .align_x(iced::alignment::Horizontal::Right)
-        .align_y(iced::alignment::Vertical::Bottom)
+        })
         .into()
 }
 
