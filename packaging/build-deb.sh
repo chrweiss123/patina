@@ -1,12 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Baut patina_<Version>_amd64.deb aus einem fertigen Binary.
+# Builds patina_<version>_amd64.deb from a finished binary.
 #
-# Aufruf: packaging/build-deb.sh <Version> <Binary> <Ausgabeordner>
+# Usage: packaging/build-deb.sh <version> <binary> <output-dir>
 set -eu
 umask 022
 
-version=${1:?Aufruf: build-deb.sh <Version> <Binary> <Ausgabeordner>}
+version=${1:?Usage: build-deb.sh <version> <binary> <output-dir>}
 bin=${2:?}
 out=${3:?}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,7 +16,7 @@ trap 'rm -rf "$work"' EXIT
 pkg="$work/pkg"
 "$root/packaging/stage.sh" "$bin" "$pkg"
 
-# Debian erwartet die Lizenz unter /usr/share/doc/<Paket>/copyright.
+# Debian expects the license at /usr/share/doc/<package>/copyright.
 mv "$pkg/usr/share/licenses/patina/LICENSE" "$pkg/usr/share/doc/patina/copyright"
 rm -r "$pkg/usr/share/licenses"
 
@@ -33,13 +33,12 @@ Installed-Size: $size
 Depends: libc6 (>= 2.34), libgcc-s1, libwayland-client0, libxkbcommon0
 Recommends: libvulkan1, mesa-vulkan-drivers, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0
 Homepage: https://github.com/chrweiss123/patina
-Description: Schlankes Terminal mit Split-Panes
- Patina ist ein modernes, schlankes Terminal für Linux mit Split-Panes im
- Terminator-Stil. Es läuft unter Wayland nativ und fällt bei Bedarf auf X11
- zurück.
+Description: Lean terminal with split panes
+ Patina is a modern, lean terminal for Linux with Terminator-style split
+ panes. It runs natively on Wayland and falls back to X11 when needed.
 CONTROL
 
-# Prüfsummen aller Dateien
+# Checksums of all files
 (cd "$pkg" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 
 mkdir -p "$out"
