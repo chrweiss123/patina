@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 mod de_config;
 mod de_core;
 mod de_fixes;
+mod de_hosts;
 mod de_keymap;
 mod de_palette;
 mod de_panes;
@@ -20,7 +21,7 @@ mod de_settings;
 mod de_keysui;
 mod de_terminal;
 
-const TABLES: [&[(&str, &str)]; 9] = [
+const TABLES: [&[(&str, &str)]; 10] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -30,6 +31,7 @@ const TABLES: [&[(&str, &str)]; 9] = [
     de_settings::ENTRIES,
     de_keysui::ENTRIES,
     de_terminal::ENTRIES,
+    de_hosts::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

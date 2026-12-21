@@ -171,6 +171,21 @@ impl Session {
         std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()
     }
 
+    /// Command line of the foreground process group of the PTY (for example an
+    /// `ssh` started in the shell), or of the shell itself when nothing else runs.
+    /// Reads `tpgid` from `/proc/<shell>/stat`, then `/proc/<tpgid>/cmdline`.
+    /// `None` if the processes are gone or the files cannot be read.
+    #[allow(dead_code)] // wired up by the host picker
+    pub fn foreground_command(&self) -> Option<Vec<String>> {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.child_pid)).ok()?;
+        let pgid = foreground_pgid(&stat)?;
+        let file = std::fs::File::open(format!("/proc/{pgid}/cmdline")).ok()?;
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CMDLINE_BYTES), &mut raw).ok()?;
+        let argv = split_cmdline(&raw);
+        (!argv.is_empty()).then_some(argv)
+    }
+
     /// Current size in cells and pixels.
     pub fn window_size(&self) -> WindowSize {
         self.window_size
@@ -277,6 +292,28 @@ pub fn clear_startup_env() {
     for name in STARTUP_ENV.iter().chain(&APPIMAGE_ENV) {
         std::env::remove_var(name);
     }
+}
+
+/// Upper bound for a foreground command line read from `/proc`.
+const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
+
+/// The `tpgid` field (foreground process group of the controlling terminal) of a
+/// `/proc/<pid>/stat` line. The command name in parentheses may contain spaces
+/// and parentheses itself, so the fields are counted after the last `)`.
+fn foreground_pgid(stat: &str) -> Option<u32> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    // After the name: state ppid pgrp session tty_nr tpgid ...
+    let tpgid: i64 = rest.split_whitespace().nth(5)?.parse().ok()?;
+    u32::try_from(tpgid).ok().filter(|&pgid| pgid > 0)
+}
+
+/// Splits a NUL-separated `/proc/<pid>/cmdline` into arguments (lossy UTF-8).
+fn split_cmdline(raw: &[u8]) -> Vec<String> {
+    let raw = raw.strip_suffix(&[0]).unwrap_or(raw);
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    raw.split(|&byte| byte == 0).map(|arg| String::from_utf8_lossy(arg).into_owned()).collect()
 }
 
 fn window_size(size: GridSize, cell: (u16, u16)) -> WindowSize {
@@ -475,5 +512,58 @@ mod tests {
         session.write(b"printf '\\033[0 qr-%s\\n' $((6*7))\n".as_slice());
         assert!(wait_for(&session, "r-42"));
         assert_eq!(session.term.lock().cursor_style().shape, CursorShape::Block);
+    }
+}
+
+#[cfg(test)]
+mod foreground_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn tpgid_is_read_after_the_command_name() {
+        let stat = "4242 (ssh (x) y) S 4000 4242 4000 34816 4242 4194304 0 0";
+        assert_eq!(foreground_pgid(stat), Some(4242));
+        assert_eq!(foreground_pgid("1 (sh) S 0 1 1 0 -1 4194560"), None);
+        assert_eq!(foreground_pgid("1 (sh) S 0 1 1 0 0 0"), None);
+        assert_eq!(foreground_pgid("1 (sh) S 0"), None);
+        assert_eq!(foreground_pgid("garbage"), None);
+        assert_eq!(foreground_pgid(""), None);
+    }
+
+    #[test]
+    fn cmdline_is_split_on_nul() {
+        assert_eq!(split_cmdline(b"ssh\0-l\0root\0host\0"), ["ssh", "-l", "root", "host"]);
+        assert_eq!(split_cmdline(b"ssh\0\0host\0"), ["ssh", "", "host"]);
+        assert_eq!(split_cmdline(b"sh"), ["sh"]);
+        assert!(split_cmdline(b"").is_empty());
+        assert!(split_cmdline(b"\0").is_empty());
+        assert_eq!(split_cmdline(b"a\xff\0"), ["a\u{fffd}"]);
+    }
+
+    #[test]
+    fn foreground_command_of_a_running_shell() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 80, lines: 24 };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let session = Session::new(1, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        session.write(b"sleep 30\n".as_slice());
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut seen = None;
+        while Instant::now() < end {
+            seen = session.foreground_command();
+            if seen.as_deref() == Some(&["sleep".to_owned(), "30".to_owned()][..]) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(seen, Some(vec!["sleep".to_owned(), "30".to_owned()]));
+        // Ctrl+C ends the sleep; the shell is in the foreground again.
+        session.write(b"\x03".as_slice());
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && session.foreground_command().is_some_and(|argv| argv[0] == "sleep") {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_ne!(session.foreground_command().map(|argv| argv[0].clone()).as_deref(), Some("sleep"));
     }
 }

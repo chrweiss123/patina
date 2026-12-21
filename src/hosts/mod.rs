@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Hosts for the host picker: where they come from, how they are searched and
+//! how a connection is started.
+//!
+//! Every origin of hosts is a [`HostSource`]. The built-in ones are the
+//! `~/.ssh/config` (`ssh_config`), the user's own host lists (`lists`), the
+//! connection history (`history`) and Teleport (`teleport`). Further sources (for
+//! example a plugin for a CMDB) implement the same trait and are added to the
+//! [`Registry`].
+//!
+//! Security rules that hold for the whole module:
+//! - Patina itself makes no network access; `ssh` and `tsh` run as separate
+//!   processes.
+//! - Nothing here stores credentials. The files hold host names, user names and
+//!   list names only.
+//! - Host and user names never pass through a shell: [`launch::command`] returns
+//!   a program and its argument vector after strict validation.
+
+// The UI is added in a later step; until then most of this is used by tests only.
+#![allow(dead_code)] // wired up by the host picker
+
+mod files;
+pub mod detect;
+pub mod fuzzy;
+pub mod history;
+pub mod launch;
+pub mod lists;
+pub mod paste;
+pub mod ssh_config;
+pub mod teleport;
+
+// Shortcuts for the UI.
+#[allow(unused_imports)] // wired up by the host picker
+pub use detect::ssh_destination;
+#[allow(unused_imports)] // wired up by the host picker
+pub use fuzzy::{fuzzy_score, search};
+#[allow(unused_imports)] // wired up by the host picker
+pub use launch::{command, validate_host, validate_user};
+#[allow(unused_imports)] // wired up by the host picker
+pub use paste::{parse_list, ParsedHost, ParsedList};
+
+use serde::{Deserialize, Serialize};
+
+use crate::i18n::{fill, tr};
+
+/// Id of the `~/.ssh/config` source (also the settings flag).
+pub const SOURCE_SSH: &str = "ssh";
+/// Id of the source for the user's own host lists.
+pub const SOURCE_LISTS: &str = "lists";
+/// Id of the connection history source.
+pub const SOURCE_HISTORY: &str = "history";
+/// Id of the Teleport source.
+pub const SOURCE_TELEPORT: &str = "teleport";
+
+/// How a connection to a host is started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Connect {
+    /// `ssh [-l user] -- host`
+    #[default]
+    Ssh,
+    /// `tsh ssh [-l user] -- host`
+    Tsh,
+}
+
+/// Where a host comes from: a small, stable identifier plus a display label.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SourceId {
+    /// `~/.ssh/config` and its includes.
+    SshConfig,
+    /// One of the user's own host lists, by name.
+    List(String),
+    /// The connection history.
+    History,
+    /// Teleport (`tsh ls`).
+    Teleport,
+    /// A source added later (for example by a plugin).
+    Other { id: String, label: String },
+}
+
+impl SourceId {
+    /// Stable identifier: `ssh`, `list:<name>`, `history`, `teleport` or the
+    /// id of another source.
+    pub fn id(&self) -> String {
+        match self {
+            Self::SshConfig => SOURCE_SSH.to_owned(),
+            Self::List(name) => format!("list:{name}"),
+            Self::History => SOURCE_HISTORY.to_owned(),
+            Self::Teleport => SOURCE_TELEPORT.to_owned(),
+            Self::Other { id, .. } => id.clone(),
+        }
+    }
+
+    /// Label for the UI, in the current language (list names as they are).
+    pub fn label(&self) -> String {
+        match self {
+            Self::SshConfig => tr("SSH config").to_owned(),
+            Self::List(name) => name.clone(),
+            Self::History => tr("History").to_owned(),
+            Self::Teleport => "Teleport".to_owned(),
+            Self::Other { label, .. } => label.clone(),
+        }
+    }
+}
+
+/// A host the user can connect to.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Host {
+    /// Host name, ssh alias or IP address (validated by the source).
+    pub name: String,
+    /// Default user; `None` leaves the choice to ssh/tsh.
+    pub user: Option<String>,
+    pub source: SourceId,
+    pub connect: Connect,
+}
+
+impl Host {
+    /// `user@name`, or just `name` without a user (for display).
+    pub fn target(&self) -> String {
+        match &self.user {
+            Some(user) => format!("{user}@{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// A provider of hosts.
+///
+/// `load` may block (files, `tsh` with a timeout), so it is only ever called
+/// from a background thread, never from the UI thread.
+pub trait HostSource: Send + Sync {
+    /// Stable identifier, also used as the settings flag (`ssh`, `lists`, …).
+    fn id(&self) -> &str;
+    /// Name for the UI (settings, error notices), in the current language.
+    fn label(&self) -> String;
+    /// All hosts of this source. Errors are short texts for the user.
+    fn load(&self) -> Result<Vec<Host>, String>;
+}
+
+/// A source that could not be loaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceError {
+    /// `HostSource::id` of the failed source.
+    pub source: String,
+    pub label: String,
+    pub message: String,
+}
+
+impl SourceError {
+    /// One line for a notice: "<label>: <message>".
+    pub fn notice(&self) -> String {
+        format!("{}: {}", self.label, self.message)
+    }
+}
+
+/// Result of [`Registry::load`]: the hosts of all sources that worked, in
+/// registry order (duplicates across sources are kept; each carries its source),
+/// and one entry per source that failed.
+#[derive(Debug, Default)]
+pub struct Loaded {
+    pub hosts: Vec<Host>,
+    pub errors: Vec<SourceError>,
+}
+
+/// The set of active host sources.
+#[derive(Default)]
+pub struct Registry {
+    sources: Vec<Box<dyn HostSource>>,
+}
+
+impl Registry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The built-in sources whose id passes `enabled`, in the order history,
+    /// own lists, `~/.ssh/config`, Teleport (most personal first).
+    pub fn with_builtin(enabled: impl Fn(&str) -> bool) -> Self {
+        let mut registry = Self::new();
+        let builtin: [(&str, fn() -> Box<dyn HostSource>); 4] = [
+            (SOURCE_HISTORY, || Box::new(history::HistorySource::new())),
+            (SOURCE_LISTS, || Box::new(lists::ListsSource::new())),
+            (SOURCE_SSH, || Box::new(ssh_config::SshConfigSource::new())),
+            (SOURCE_TELEPORT, || Box::new(teleport::TeleportSource::new())),
+        ];
+        for (id, make) in builtin {
+            if enabled(id) {
+                registry.register(make());
+            }
+        }
+        registry
+    }
+
+    /// Adds a source. A second source with an id already present is ignored
+    /// (returns `false`).
+    pub fn register(&mut self, source: Box<dyn HostSource>) -> bool {
+        if self.sources.iter().any(|known| known.id() == source.id()) {
+            return false;
+        }
+        self.sources.push(source);
+        true
+    }
+
+    /// Ids of the registered sources, in order.
+    pub fn ids(&self) -> Vec<&str> {
+        self.sources.iter().map(|source| source.id()).collect()
+    }
+
+    /// Loads all sources in parallel and waits for them. A source that fails,
+    /// or even panics, only adds an entry to `errors`; the others are unaffected.
+    ///
+    /// Blocks for as long as the slowest source (Teleport: a few seconds at
+    /// most), so it must run on a background thread, never on the UI thread.
+    pub fn load(&self) -> Loaded {
+        let results: Vec<Result<Vec<Host>, String>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = self.sources.iter().map(|source| scope.spawn(|| source.load())).collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap_or_else(|_| Err(tr("The source failed unexpectedly.").to_owned())))
+                .collect()
+        });
+        let mut loaded = Loaded::default();
+        for (source, result) in self.sources.iter().zip(results) {
+            match result {
+                Ok(hosts) => loaded.hosts.extend(hosts),
+                Err(message) => loaded.errors.push(SourceError {
+                    source: source.id().to_owned(),
+                    label: source.label(),
+                    message,
+                }),
+            }
+        }
+        loaded
+    }
+}
+
+/// Makes text from files or other programs safe for a one-line notice:
+/// control characters become `?`, and it is cut to 80 characters.
+pub(crate) fn printable(text: &str) -> String {
+    const MAX: usize = 80;
+    let mut out: String = text.chars().take(MAX).map(|c| if c.is_control() { '?' } else { c }).collect();
+    if text.chars().count() > MAX {
+        out.push('…');
+    }
+    out
+}
+
+/// "Could not read {file}: {error}" with a printable error.
+pub(crate) fn read_error(file: &std::path::Path, error: impl std::fmt::Display) -> String {
+    fill(tr("Could not read {file}: {error}"), &[
+        ("file", &printable(&file.display().to_string())),
+        ("error", &printable(&error.to_string())),
+    ])
+}
+
+/// "Could not save {file}: {error}" with a printable error.
+pub(crate) fn write_error(file: &std::path::Path, error: impl std::fmt::Display) -> String {
+    fill(tr("Could not save {file}: {error}"), &[
+        ("file", &printable(&file.display().to_string())),
+        ("error", &printable(&error.to_string())),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixed(&'static str, Result<Vec<Host>, String>);
+
+    impl HostSource for Fixed {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn label(&self) -> String {
+            format!("Label {}", self.0)
+        }
+        fn load(&self) -> Result<Vec<Host>, String> {
+            self.1.clone()
+        }
+    }
+
+    struct Panics;
+
+    impl HostSource for Panics {
+        fn id(&self) -> &str {
+            "panics"
+        }
+        fn label(&self) -> String {
+            "Panics".to_owned()
+        }
+        fn load(&self) -> Result<Vec<Host>, String> {
+            panic!("broken source")
+        }
+    }
+
+    fn host(name: &str, id: &str) -> Host {
+        Host { name: name.to_owned(), user: None, source: SourceId::Other { id: id.to_owned(), label: id.to_owned() }, connect: Connect::Ssh }
+    }
+
+    #[test]
+    fn source_ids_are_stable() {
+        assert_eq!(SourceId::SshConfig.id(), "ssh");
+        assert_eq!(SourceId::List("DNS live".into()).id(), "list:DNS live");
+        assert_eq!(SourceId::History.id(), "history");
+        assert_eq!(SourceId::Teleport.id(), "teleport");
+        assert_eq!(SourceId::Other { id: "cams".into(), label: "CAMS".into() }.id(), "cams");
+        assert_eq!(SourceId::List("DNS live".into()).label(), "DNS live");
+        assert_eq!(SourceId::Other { id: "cams".into(), label: "CAMS".into() }.label(), "CAMS");
+    }
+
+    #[test]
+    fn target_includes_the_user() {
+        let mut h = host("db1", "x");
+        assert_eq!(h.target(), "db1");
+        h.user = Some("root".into());
+        assert_eq!(h.target(), "root@db1");
+    }
+
+    #[test]
+    fn one_failing_source_does_not_break_the_others() {
+        let mut registry = Registry::new();
+        assert!(registry.register(Box::new(Fixed("a", Ok(vec![host("a1", "a"), host("a2", "a")])))));
+        assert!(registry.register(Box::new(Fixed("b", Err("offline".into())))));
+        assert!(registry.register(Box::new(Panics)));
+        assert!(registry.register(Box::new(Fixed("c", Ok(vec![host("c1", "c")])))));
+        // Same id again: ignored.
+        assert!(!registry.register(Box::new(Fixed("a", Ok(vec![host("zz", "a")])))));
+        assert_eq!(registry.ids(), ["a", "b", "panics", "c"]);
+
+        let loaded = registry.load();
+        let names: Vec<&str> = loaded.hosts.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["a1", "a2", "c1"]);
+        assert_eq!(loaded.errors.len(), 2);
+        assert_eq!(loaded.errors[0], SourceError { source: "b".into(), label: "Label b".into(), message: "offline".into() });
+        assert_eq!(loaded.errors[0].notice(), "Label b: offline");
+        assert_eq!(loaded.errors[1].source, "panics");
+    }
+
+    #[test]
+    fn builtin_sources_follow_the_flags() {
+        assert_eq!(Registry::with_builtin(|_| true).ids(), ["history", "lists", "ssh", "teleport"]);
+        assert_eq!(Registry::with_builtin(|id| id != "teleport" && id != "lists").ids(), ["history", "ssh"]);
+        assert!(Registry::with_builtin(|_| false).ids().is_empty());
+        // In tests the built-in sources never touch the user's real files or tsh.
+        let loaded = Registry::with_builtin(|_| true).load();
+        assert!(loaded.hosts.is_empty() && loaded.errors.is_empty(), "{loaded:?}");
+    }
+
+    #[test]
+    fn printable_removes_control_characters_and_cuts() {
+        assert_eq!(printable("a\x1b[31m\nb"), "a?[31m?b");
+        let long = "x".repeat(100);
+        assert_eq!(printable(&long), format!("{}…", "x".repeat(80)));
+    }
+}
