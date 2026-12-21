@@ -4,6 +4,7 @@
 //! This module only draws and reports events as [`Event`]; the application
 //! performs the state changes (tabs, window).
 
+use crate::colors;
 use iced::mouse::Interaction;
 use iced::widget::canvas::{self, Cache, Canvas, Geometry, LineCap, Path, Program, Stroke};
 use iced::widget::{button, column, container, mouse_area, row, text, Space};
@@ -13,13 +14,25 @@ use iced::{Background, Border, Color, Element, Font, Length, Point, Rectangle, R
 /// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
 
-// TODO: replace with the constants from `colors.rs`.
-const BAR_BACKGROUND: Color = Color::from_rgb(0x1b as f32 / 255.0, 0x18 as f32 / 255.0, 0x16 as f32 / 255.0);
-const TAB_ACTIVE: Color = Color::from_rgb(0x26 as f32 / 255.0, 0x20 as f32 / 255.0, 0x1c as f32 / 255.0);
-const HOVER: Color = Color::from_rgb(0x2a as f32 / 255.0, 0x1f as f32 / 255.0, 0x1a as f32 / 255.0);
-const ACCENT: Color = Color::from_rgb(0x4f as f32 / 255.0, 0xa2 as f32 / 255.0, 0x8e as f32 / 255.0);
-const TEXT: Color = Color::from_rgb(0xf4 as f32 / 255.0, 0xf0 as f32 / 255.0, 0xe8 as f32 / 255.0);
-const MUTED: Color = Color::from_rgb(0xa3 as f32 / 255.0, 0x9a as f32 / 255.0, 0x8e as f32 / 255.0);
+// Colors come from the active scheme (`colors::palette()`), read at draw time.
+fn bar_background() -> Color {
+    colors::to_iced(colors::palette().bar)
+}
+fn tab_active() -> Color {
+    colors::to_iced(colors::palette().tab_active)
+}
+fn hover() -> Color {
+    colors::to_iced(colors::palette().surface_hover)
+}
+fn accent() -> Color {
+    colors::to_iced(colors::palette().accent)
+}
+fn text_color() -> Color {
+    colors::to_iced(colors::palette().foreground)
+}
+fn muted() -> Color {
+    colors::to_iced(colors::palette().text_muted)
+}
 
 /// Height of the header bar in pixels.
 pub const BAR_HEIGHT: f32 = 38.0;
@@ -211,7 +224,7 @@ fn glyph_button(glyph: Glyph, size: f32, color: Color, event: Event) -> Element<
         .style(move |_theme, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
-                background: hovered.then_some(Background::Color(HOVER)),
+                background: hovered.then_some(Background::Color(hover())),
                 border: Border { radius: (size / 2.0).into(), ..Border::default() },
                 ..button::Style::default()
             }
@@ -227,10 +240,10 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<
         .size(TAB_FONT_SIZE)
         .font(FONT)
         .wrapping(text::Wrapping::None)
-        .color(if active { TEXT } else { MUTED })
+        .color(if active { text_color() } else { muted() })
         .width(Length::Fill);
     let close: Element<'static, Event> = if show_close {
-        glyph_button(Glyph::Close, CLOSE_SIZE, MUTED, Event::CloseTab(tab.id))
+        glyph_button(Glyph::Close, CLOSE_SIZE, muted(), Event::CloseTab(tab.id))
     } else {
         Space::new().width(CLOSE_SIZE).height(CLOSE_SIZE).into()
     };
@@ -244,7 +257,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<
         .width(Length::Fill)
         .height(2)
         .style(move |_| container::Style {
-            background: (active || dragged).then_some(Background::Color(ACCENT)),
+            background: (active || dragged).then_some(Background::Color(accent())),
             ..container::Style::default()
         });
     let hovered = bar.hovered == Some(tab.id);
@@ -253,9 +266,9 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<
         .height(TAB_HEIGHT)
         .style(move |_| container::Style {
             background: if active {
-                Some(Background::Color(TAB_ACTIVE))
+                Some(Background::Color(tab_active()))
             } else if hovered || dragged {
-                Some(Background::Color(HOVER))
+                Some(Background::Color(hover()))
             } else {
                 None
             },
@@ -281,13 +294,13 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         tabs = tabs.push(tab_view(bar, tab, width, chars));
     }
     tabs = tabs
-        .push(glyph_button(Glyph::Plus, BUTTON_SIZE, MUTED, Event::NewTab))
+        .push(glyph_button(Glyph::Plus, BUTTON_SIZE, muted(), Event::NewTab))
         .push(Space::new().width(Length::Fill));
     let maximize = if bar.maximized { Glyph::Restore } else { Glyph::Maximize };
     let controls = row![
-        glyph_button(Glyph::Minimize, BUTTON_SIZE, TEXT, Event::Minimize),
-        glyph_button(maximize, BUTTON_SIZE, TEXT, Event::ToggleMaximize),
-        glyph_button(Glyph::Close, BUTTON_SIZE, TEXT, Event::CloseWindow),
+        glyph_button(Glyph::Minimize, BUTTON_SIZE, text_color(), Event::Minimize),
+        glyph_button(maximize, BUTTON_SIZE, text_color(), Event::ToggleMaximize),
+        glyph_button(Glyph::Close, BUTTON_SIZE, text_color(), Event::CloseWindow),
     ]
     .spacing(4);
     let content = row![logo, tabs.width(Length::Fill), controls]
@@ -299,7 +312,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .width(Length::Fill)
         .height(BAR_HEIGHT)
         .style(|_| container::Style {
-            background: Some(Background::Color(BAR_BACKGROUND)),
+            background: Some(Background::Color(bar_background())),
             ..container::Style::default()
         });
     // Anything the elements do not handle themselves drags the window.
