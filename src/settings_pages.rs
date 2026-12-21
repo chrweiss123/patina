@@ -174,17 +174,28 @@ fn format_size(size: f32) -> String {
     if size.fract() == 0.0 { format!("{size:.0}") } else { size.to_string() }
 }
 
+/// Family name of the bundled font (the "Default" entry of the font list).
+const BUNDLED_FAMILY: &str = "DejaVu Sans Mono";
+
 /// The font list: the bundled default, the installed fonts, and the configured
 /// family even if it is not installed (so it stays visible and selectable).
 fn font_choices(fonts: &[String], configured: Option<&str>) -> Vec<Choice<Option<String>>> {
     let default = Choice { value: None, label: tr("Default (DejaVu Sans Mono)").to_owned() };
-    let mut names: Vec<&str> = fonts.iter().map(String::as_str).filter(|name| *name != "DejaVu Sans Mono").collect();
-    if let Some(configured) = configured.filter(|name| *name != "DejaVu Sans Mono" && !names.contains(name)) {
+    let mut names: Vec<&str> = fonts.iter().map(String::as_str).filter(|name| *name != BUNDLED_FAMILY).collect();
+    if let Some(configured) = configured.filter(|name| *name != BUNDLED_FAMILY && !names.contains(name)) {
         names.push(configured);
     }
     std::iter::once(default)
         .chain(names.into_iter().map(|name| Choice { value: Some(name.to_owned()), label: name.to_owned() }))
         .collect()
+}
+
+/// The entry that shows the configured family. The bundled family written out
+/// by name (`font_family = "DejaVu Sans Mono"`) is the "Default" entry; the
+/// setting itself stays as written, so the file round-trips unchanged.
+fn selected_font(choices: &[Choice<Option<String>>], configured: Option<&str>) -> Option<Choice<Option<String>>> {
+    let configured = configured.filter(|name| *name != BUNDLED_FAMILY);
+    choices.iter().find(|choice| choice.value.as_deref() == configured).cloned()
 }
 
 pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [String]) -> Element<'a, Message> {
@@ -194,7 +205,7 @@ pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [Stri
         (SchemeSetting::System, tr("Follow system").to_owned()),
     ];
     let choices = font_choices(fonts, settings.appearance.font_family.as_deref());
-    let selected = choices.iter().find(|choice| choice.value == settings.appearance.font_family).cloned();
+    let selected = selected_font(&choices, settings.appearance.font_family.as_deref());
     let font_list = pick_list(choices, selected, |choice: Choice<Option<String>>| {
         Message::Set(Change::FontFamily(choice.value))
     })
@@ -305,6 +316,20 @@ mod tests {
         assert_eq!(labels(font_choices(&fonts, Some("Gone Mono"))), ["Default (DejaVu Sans Mono)", "Hack", "Gone Mono"]);
         assert_eq!(font_choices(&fonts, None)[0].value, None);
         assert_eq!(font_choices(&fonts, None)[1].value.as_deref(), Some("Hack"));
+    }
+
+    #[test]
+    fn bundled_family_by_name_selects_the_default_entry() {
+        let fonts = ["DejaVu Sans Mono".to_owned(), "Hack".to_owned()];
+        let selected = |configured: Option<&str>| {
+            selected_font(&font_choices(&fonts, configured), configured).map(|choice| choice.value)
+        };
+        assert_eq!(selected(Some("DejaVu Sans Mono")), Some(None));
+        assert_eq!(selected(None), Some(None));
+        assert_eq!(selected(Some("Hack")), Some(Some("Hack".to_owned())));
+        assert_eq!(selected(Some("Gone Mono")), Some(Some("Gone Mono".to_owned())));
+        // Also when the bundled family is not among the installed fonts.
+        assert_eq!(selected_font(&font_choices(&[], Some(BUNDLED_FAMILY)), Some(BUNDLED_FAMILY)).map(|c| c.value), Some(None));
     }
 
     #[test]
