@@ -43,7 +43,7 @@ cp -a %{stage_dir}/usr %{buildroot}/usr
 %doc /usr/share/doc/patina/LIZENZ-DejaVu.txt
 /usr/bin/patina
 /usr/share/applications/io.github.chrweiss123.Patina.desktop
-/usr/share/icons/hicolor/scalable/apps/io.github.chrweiss123.Patina.svg
+/usr/share/icons/hicolor/*/apps/io.github.chrweiss123.Patina.*
 
 %changelog
 * %{build_date} chrweiss123 <119042134+chrweiss123@users.noreply.github.com> - %{pkg_version}-1

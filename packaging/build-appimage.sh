@@ -21,7 +21,8 @@ appdir="$work/Patina.AppDir"
 # Der AppImage-Standard erwartet Desktop-Datei und Icon im Wurzelverzeichnis.
 cp "$appdir/usr/share/applications/$app_id.desktop" "$appdir/$app_id.desktop"
 cp "$appdir/usr/share/icons/hicolor/scalable/apps/$app_id.svg" "$appdir/$app_id.svg"
-ln -s "$app_id.svg" "$appdir/.DirIcon"
+# Dateimanager lesen .DirIcon als PNG.
+cp "$appdir/usr/share/icons/hicolor/256x256/apps/$app_id.png" "$appdir/.DirIcon"
 ln -s usr/bin/patina "$appdir/AppRun"
 
 mkdir -p "$out"
