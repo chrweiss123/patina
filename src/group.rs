@@ -28,6 +28,9 @@ pub struct Member {
     /// Host name without the user (becomes `Pane::host`); `None` for members
     /// that are not a host, such as the debug group's shells.
     pub host: Option<String>,
+    /// What the member connects to (becomes `Pane::launch`; reconnecting builds
+    /// the command from it again); `None` for plain programs.
+    pub launch: Option<crate::connection::Launch>,
 }
 
 /// How the panes of a group are spread over tabs.
@@ -148,7 +151,7 @@ pub fn debug_members(spec: &str) -> Option<(String, Vec<Member>)> {
     let (name, count) = spec.rsplit_once(':')?;
     let count: usize = count.trim().parse().ok().filter(|n| (1..=64).contains(n))?;
     let members = (1..=count)
-        .map(|i| Member { title: format!("sh-{i}"), program: "/bin/sh".to_owned(), args: Vec::new(), live: false, host: None })
+        .map(|i| Member { title: format!("sh-{i}"), program: "/bin/sh".to_owned(), args: Vec::new(), live: false, host: None, launch: None })
         .collect();
     Some((name.to_owned(), members))
 }

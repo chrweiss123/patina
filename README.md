@@ -148,6 +148,15 @@ broadcast button in the title bar.
   broadcast off closes it.
 - Hosts whose names match the live pattern are marked, and dangerous commands
   ask before they reach them, see [Live hosts](#live-hosts).
+- When ssh/tsh ends in a pane opened for a host, the pane stays open with its
+  output and a bar "Connection ended (exit code N)". R (or "Reconnect")
+  starts the connection again in the same pane, Enter or Esc (or "Close")
+  closes it; other keys do nothing. R reconnects only the pane you press it
+  in, also while broadcast is on, and ended panes get no broadcast input. A
+  pane waiting to be connected shows "Disconnected – host": Enter (or
+  "Connect") connects it, Esc does nothing, "Connect all" connects every such
+  pane of its group. Shell panes still close on `exit`; to close host panes
+  the same way, switch off "Keep panes open when a connection ends".
 
 When a session is restored, group tabs keep their title and layout, but their
 panes come back as plain shells without host names, and broadcast is off.
@@ -207,6 +216,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
 | Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
 | Hosts & Broadcast  | Layout                 | Grid, spread over tabs; All in one tab              |
+| Hosts & Broadcast  | Keep panes open when a connection ends | on / off (off: a host pane closes when ssh/tsh ends) |
 | Hosts & Broadcast  | Broadcast on for opened groups | on / off                                    |
 | Hosts & Broadcast  | Live host pattern      | `-live-`, comma-separated (see [Live hosts](#live-hosts)); a test field shows whether a name counts as live |
 | Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
@@ -270,6 +280,7 @@ history = true
 teleport = true
 per_tab = 12               # 1 to 64
 layout = "distributed"     # "distributed", "single_tab"
+keep_ended_connections = true
 
 [broadcast]
 groups_default = true
@@ -289,6 +300,7 @@ confirm_commands = [
 | `hosts.teleport`             | `true`          | Offer Teleport hosts (`tsh ls`, only when logged in) |
 | `hosts.per_tab`              | `12`            | Hosts per tab when a group is opened (1 to 64)       |
 | `hosts.layout`               | `"distributed"` | `"distributed"`: even grid, spread over several tabs beyond `per_tab`; `"single_tab"`: all in one tab |
+| `hosts.keep_ended_connections` | `true`        | A host pane stays open when ssh/tsh ends, with Reconnect (R) and Close (Enter); `false`: it closes like a shell |
 | `broadcast.groups_default`   | `true`          | Broadcast is on for a freshly opened group           |
 | `broadcast.live_pattern`     | `"-live-"`      | Which hosts are live, see [Live hosts](#live-hosts); `""` = none |
 | `broadcast.confirm_commands` | built-in list   | Commands that ask before they run on a live host; `[]` = none |

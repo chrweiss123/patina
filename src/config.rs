@@ -106,6 +106,9 @@ pub struct Hosts {
     /// Hosts per tab when a group is opened; clamped to `MIN_HOSTS_PER_TAB..=MAX_HOSTS_PER_TAB`.
     pub per_tab: u32,
     pub layout: GroupLayout,
+    /// A pane started for a host stays open when its ssh/tsh ends, showing the
+    /// exit code with Reconnect and Close; off: it closes like a shell.
+    pub keep_ended_connections: bool,
 }
 
 /// Typing into several panes at once, and the guard for live hosts.
@@ -187,6 +190,7 @@ impl Default for Hosts {
             teleport: true,
             per_tab: DEFAULT_HOSTS_PER_TAB,
             layout: GroupLayout::Distributed,
+            keep_ended_connections: true,
         }
     }
 }
@@ -805,6 +809,10 @@ impl Reader<'_> {
                 self.out.hosts.layout = self.choice(&name, &value, GroupLayout::from_id, base.hosts.layout);
                 true
             }
+            ("hosts", "keep_ended_connections") => {
+                self.out.hosts.keep_ended_connections = self.boolean(&name, &value, base.hosts.keep_ended_connections);
+                true
+            }
             ("broadcast", "groups_default") => {
                 self.out.broadcast.groups_default = self.boolean(&name, &value, base.broadcast.groups_default);
                 true
@@ -933,7 +941,8 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("history = {}\n", hosts.history));
     out.push_str(&format!("teleport = {}\n", hosts.teleport));
     out.push_str(&format!("per_tab = {}\n", hosts.per_tab.clamp(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB)));
-    out.push_str(&format!("layout = {}\n\n", quote(hosts.layout.id())));
+    out.push_str(&format!("layout = {}\n", quote(hosts.layout.id())));
+    out.push_str(&format!("keep_ended_connections = {}\n\n", hosts.keep_ended_connections));
 
     let broadcast = &settings.broadcast;
     out.push_str("[broadcast]\n");
@@ -1240,6 +1249,7 @@ mod tests {
             teleport: false,
             per_tab: 7,
             layout: GroupLayout::SingleTab,
+            keep_ended_connections: false,
         };
         settings.broadcast = Broadcast {
             groups_default: false,
@@ -1262,6 +1272,7 @@ mod tests {
         assert!(hosts.ssh_config && hosts.lists && hosts.history && hosts.teleport);
         assert_eq!(hosts.per_tab, 12);
         assert_eq!(hosts.layout, GroupLayout::Distributed);
+        assert!(hosts.keep_ended_connections);
         assert!(settings.broadcast.groups_default);
         assert_eq!(settings.broadcast.live_pattern, "-live-");
         assert_eq!(settings.broadcast.confirm_commands, default_confirm_commands());
@@ -1300,6 +1311,7 @@ mod tests {
     #[test]
     fn hosts_and_broadcast_sections() {
         let text = "[hosts]\nssh_config = false\nteleport = false\nper_tab = 4\nlayout = \"SINGLE_TAB\"\n\
+                    keep_ended_connections = false\n\
                     [broadcast]\ngroups_default = false\nlive_pattern = \"  prod-*  \"\n\
                     confirm_commands = [\"rm -rf\", ' reboot ', \"\"]\n";
         let report = parse(text);
@@ -1308,6 +1320,7 @@ mod tests {
         assert!(!s.hosts.ssh_config && s.hosts.lists && s.hosts.history && !s.hosts.teleport);
         assert_eq!(s.hosts.per_tab, 4);
         assert_eq!(s.hosts.layout, GroupLayout::SingleTab);
+        assert!(!s.hosts.keep_ended_connections);
         assert!(!s.broadcast.groups_default);
         assert_eq!(s.broadcast.live_pattern, "prod-*");
         // Items are trimmed; empty ones are left out.
@@ -1328,11 +1341,11 @@ mod tests {
     #[test]
     fn invalid_hosts_and_broadcast_values() {
         let text = "[hosts]\nssh_config = 1\nlists = \"no\"\nhistory = []\nteleport = 0.0\nper_tab = \"many\"\n\
-                    layout = \"spiral\"\n[broadcast]\ngroups_default = \"on\"\nlive_pattern = 5\n\
+                    layout = \"spiral\"\nkeep_ended_connections = \"yes\"\n[broadcast]\ngroups_default = \"on\"\nlive_pattern = 5\n\
                     confirm_commands = \"rm -rf\"\n";
         let report = parse(text);
         assert_eq!(report.settings, Settings::default());
-        assert_eq!(report.notices.len(), 9, "{:?}", report.notices);
+        assert_eq!(report.notices.len(), 10, "{:?}", report.notices);
         assert!(report.notices[0].contains("hosts.ssh_config"));
         // A bad item makes the whole list invalid: it keeps its previous value.
         let mut current = Settings::default();
