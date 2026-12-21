@@ -10,6 +10,7 @@ mod menu;
 mod panename;
 mod search;
 mod session;
+mod session_state;
 mod titlebar;
 mod updater;
 mod view;
@@ -86,6 +87,8 @@ fn main() -> iced::Result {
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)
+        // The close request is handled by the app so the layout is saved first.
+        .exit_on_close_request(false)
         .window(iced::window::Settings {
             size: INITIAL_SIZE,
             icon: window_icon(),
@@ -155,6 +158,10 @@ struct App {
     modifiers: Modifiers,
     /// Horizontal scroll offset of the tab strip.
     tab_scroll: f32,
+    /// File the layout is remembered in (`None`: do not remember).
+    state_file: Option<std::path::PathBuf>,
+    /// What was last written to `state_file` (avoids pointless writes).
+    last_saved: Option<session_state::Snapshot>,
 }
 
 /// What the update banner is currently showing.
@@ -207,6 +214,10 @@ enum Message {
     SearchKey(keyboard::Event),
     /// Input in the rename field of a pane.
     Rename(PaneId, RenameMsg),
+    /// The window manager asked to close the window.
+    CloseRequested,
+    /// Periodic check whether the remembered layout needs to be written.
+    SessionTick,
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -316,17 +327,15 @@ impl App {
 
     /// Starts with a specific shell (`None`: `$SHELL`).
     fn with_shell(shell: Option<Shell>) -> (Self, Task<Message>) {
+        let state_file = session_state::default_file();
+        Self::with_state(shell, state_file, session_state::restore_enabled())
+    }
+
+    /// Like `with_shell`, with an explicit session file; `restore` decides whether
+    /// the remembered layout is rebuilt (otherwise one fresh tab opens).
+    fn with_state(shell: Option<Shell>, state_file: Option<std::path::PathBuf>, restore: bool) -> (Self, Task<Message>) {
         let metrics = measure_cell(DEFAULT_FONT_SIZE);
         let (tx, rx) = mpsc::unbounded();
-        let size = grid_size(INITIAL_SIZE, metrics);
-        let session = match Session::new(1, shell.clone(), None, size, cell_pixels(metrics), tx.clone()) {
-            Ok(session) => session,
-            Err(err) => {
-                eprintln!("Could not start shell: {err}");
-                std::process::exit(1);
-            }
-        };
-        let (panes, focus) = pane_grid::State::new(Pane::new(1, session));
         let events = rx.filter_map(|(id, event): (PaneId, Event)| async move {
             let event = match event {
                 Event::Wakeup => TermEvent::Wakeup,
@@ -340,11 +349,11 @@ impl App {
             };
             Some(Message::Term(id, event))
         });
-        let app = Self {
-            tabs: vec![Tab { id: 1, panes, focus }],
+        let mut app = Self {
+            tabs: Vec::new(),
             active: 0,
-            next_id: 2,
-            next_tab_id: 2,
+            next_id: 1,
+            next_tab_id: 1,
             tx,
             shell,
             metrics,
@@ -359,8 +368,107 @@ impl App {
             logo: titlebar::Logo::load(),
             modifiers: Modifiers::empty(),
             tab_scroll: 0.0,
+            state_file,
+            last_saved: None,
         };
+        let size = grid_size(INITIAL_SIZE, metrics);
+        let snapshot = restore.then(|| app.state_file.as_deref().and_then(session_state::load)).flatten();
+        if let Some(snapshot) = &snapshot {
+            app.restore_tabs(snapshot, size);
+            app.last_saved = Some(snapshot.clone());
+        }
+        if app.tabs.is_empty() {
+            let Some(pane) = app.spawn_pane(size, None) else {
+                eprintln!("Could not start shell");
+                std::process::exit(1);
+            };
+            let (panes, focus) = pane_grid::State::new(pane);
+            app.tabs.push(Tab { id: 1, panes, focus });
+            app.next_tab_id = 2;
+        }
         (app, Task::stream(events))
+    }
+
+    /// Rebuilds the remembered tabs, split layouts and shells. A saved directory that
+    /// is gone leads to the home directory. Tabs whose shells cannot start are skipped.
+    fn restore_tabs(&mut self, snapshot: &session_state::Snapshot, size: GridSize) {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        for (index, saved) in snapshot.tabs.iter().enumerate() {
+            let mut names = Vec::new();
+            let config = saved.layout.to_configuration(&mut |leaf| {
+                let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home.clone());
+                let pane = self.spawn_pane(size, cwd)?;
+                names.push(leaf.name);
+                Some(pane)
+            });
+            let Some(config) = config else {
+                continue;
+            };
+            let mut panes = pane_grid::State::with_configuration(config);
+            let handles = session_state::leaf_handles(panes.layout());
+            for (handle, name) in handles.iter().zip(names) {
+                if let Some(pane) = panes.get_mut(*handle) {
+                    set_pane_name(pane, name);
+                }
+            }
+            // Leaf counts differ if shells failed to start; then the focus falls back to the first.
+            let focus = handles.get(saved.focus).or(handles.first()).copied();
+            let Some(focus) = focus else {
+                continue;
+            };
+            if index == snapshot.active {
+                self.active = self.tabs.len();
+            }
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            self.tabs.push(Tab { id, panes, focus });
+        }
+    }
+
+    /// The current layout, ready to be written.
+    fn snapshot(&self) -> session_state::Snapshot {
+        use session_state::{Layout, PaneSnap, TabSnap};
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let layout = Layout::from_node(tab.panes.layout(), &|handle| {
+                    let pane = tab.panes.get(handle);
+                    PaneSnap {
+                        cwd: pane.and_then(|p| p.session.working_directory()).and_then(|p| p.to_str().map(str::to_owned)),
+                        name: pane.and_then(pane_name),
+                    }
+                });
+                let focus = session_state::leaf_handles(tab.panes.layout()).iter().position(|h| *h == tab.focus);
+                TabSnap { focus: focus.unwrap_or(0), layout }
+            })
+            .collect();
+        session_state::Snapshot { version: session_state::VERSION, active: self.active, tabs }
+    }
+
+    /// Writes the remembered layout if it changed since the last write.
+    fn save_session(&mut self) {
+        let Some(file) = self.state_file.clone() else {
+            return;
+        };
+        if !session_state::restore_enabled() || self.tabs.is_empty() {
+            return;
+        }
+        let snapshot = self.snapshot();
+        if self.last_saved.as_ref() == Some(&snapshot) {
+            return;
+        }
+        if let Err(err) = session_state::save(&file, &snapshot) {
+            eprintln!("Could not save session: {err}");
+        }
+        // Also after a failure: retry only when something changes, no log spam.
+        self.last_saved = Some(snapshot);
+    }
+
+    /// Saves the layout and ends the app.
+    fn quit(&mut self) -> Task<Message> {
+        self.save_session();
+        iced::exit()
     }
 
     /// The visible tab.
@@ -592,7 +700,7 @@ impl App {
             }
             Bar::Minimize => return Self::window_task(|id| iced::window::minimize(id, true)),
             Bar::ToggleMaximize => return Self::window_task(iced::window::toggle_maximize),
-            Bar::CloseWindow => return iced::exit(),
+            Bar::CloseWindow => return self.quit(),
             Bar::Resize(direction) => return Self::window_task(move |id| iced::window::drag_resize(id, direction)),
             Bar::Wheel(delta) => {
                 let layout = titlebar::strip_layout(self.window_width, self.tabs.len());
@@ -745,6 +853,8 @@ impl App {
                 }
             }
             Message::SearchKey(_) => {}
+            Message::CloseRequested => return self.quit(),
+            Message::SessionTick => self.save_session(),
             Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Rename(id, msg) => return self.update_rename(id, msg),
             Message::Paste(Some(text)) => {
@@ -1291,7 +1401,11 @@ impl App {
             }),
             updater::subscription().map(Message::UpdateFound),
             iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
+            iced::window::close_requests().map(|_| Message::CloseRequested),
         ];
+        if self.state_file.is_some() {
+            subscriptions.push(Subscription::run(session_ticks));
+        }
         // The release can happen anywhere in the window, not only over the tab.
         if self.dragging_tab.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _status, _window| {
@@ -1320,6 +1434,27 @@ impl App {
             },
         )
     }
+}
+
+/// The user-chosen name of a pane, as stored in the remembered session.
+fn pane_name(pane: &Pane) -> Option<String> {
+    pane.name.clone()
+}
+
+/// Sets the user-chosen name of a pane (used when restoring a session).
+fn set_pane_name(pane: &mut Pane, name: Option<String>) {
+    pane.name = name;
+}
+
+/// How often the remembered layout is compared with the live one.
+const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Ticks for `Message::SessionTick`; the first one comes after one interval.
+fn session_ticks() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(1, async |mut out| loop {
+        let _ = updater::blocking(|| std::thread::sleep(SESSION_SAVE_INTERVAL)).await;
+        let _ = iced::futures::SinkExt::send(&mut out, Message::SessionTick).await;
+    })
 }
 
 impl Pane {
@@ -2273,5 +2408,124 @@ mod tests {
         rename_with(&mut app, "");
         assert_eq!(app.focused().session.window_size().num_lines, before.num_lines);
         assert_eq!(app.focused().area, area);
+    }
+
+    fn sh() -> Option<Shell> {
+        Some(Shell::new("/bin/sh".to_owned(), Vec::new()))
+    }
+
+    fn state_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("patina-app-state-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn waits_for_cwd(app: &App, tab: usize, handle: pane_grid::Pane, expected: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let cwd = app.tabs[tab].panes.get(handle).and_then(|p| p.session.working_directory());
+            if cwd == Some(expected.into()) {
+                return true;
+            }
+            if Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn restore_rebuilds_tabs_layout_ratios_and_directories() {
+        use session_state::{Layout, Snapshot, SplitAxis, TabSnap};
+        let dir = state_dir("restore");
+        let file = dir.join("patina").join("session.json");
+        let pane = |cwd: &str| Layout::Pane { cwd: Some(cwd.to_owned()), name: None };
+        let nested = Layout::Split {
+            axis: SplitAxis::Vertical,
+            ratio: 0.3,
+            a: Box::new(pane("/usr")),
+            b: Box::new(Layout::Split {
+                axis: SplitAxis::Horizontal,
+                ratio: 0.7,
+                a: Box::new(pane("/tmp")),
+                b: Box::new(pane("/definitely/not/here")),
+            }),
+        };
+        let snapshot = Snapshot {
+            version: session_state::VERSION,
+            active: 1,
+            tabs: vec![TabSnap { focus: 1, layout: nested.clone() }, TabSnap { focus: 0, layout: pane("/usr") }],
+        };
+        session_state::save(&file, &snapshot).unwrap();
+
+        let (app, _task) = App::with_state(sh(), Some(file.clone()), true);
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.active, 1);
+        assert_eq!(app.tabs[0].panes.len(), 3);
+        assert_eq!(app.tabs[1].panes.len(), 1);
+        // Ratios and nesting survive.
+        let rebuilt = Layout::from_node(app.tabs[0].panes.layout(), &|_| session_state::PaneSnap::default());
+        let reference = pane_grid::State::with_configuration(nested.to_configuration(&mut |_| Some(())).unwrap());
+        let blank = Layout::from_node(reference.layout(), &|_| session_state::PaneSnap::default());
+        assert_eq!(rebuilt, blank);
+        // The focused pane is the second leaf; directories are restored, a vanished one becomes home.
+        let handles = session_state::leaf_handles(app.tabs[0].panes.layout());
+        assert_eq!(app.tabs[0].focus, handles[1]);
+        assert!(waits_for_cwd(&app, 0, handles[0], "/usr"));
+        assert!(waits_for_cwd(&app, 0, handles[1], "/tmp"));
+        let home = std::env::var("HOME").unwrap();
+        assert!(waits_for_cwd(&app, 0, handles[2], &home));
+        // IDs stay unique across the restored tabs.
+        let mut ids: Vec<PaneId> = app.tabs.iter().flat_map(|t| t.panes.iter().map(|(_, p)| p.id)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn damaged_or_disabled_restore_opens_one_fresh_tab() {
+        let dir = state_dir("fallback");
+        let file = dir.join("session.json");
+        std::fs::write(&file, "{ broken").unwrap();
+        let (app, _task) = App::with_state(sh(), Some(file.clone()), true);
+        assert_eq!((app.tabs.len(), app.tabs[0].panes.len()), (1, 1));
+
+        let (good, _task) = App::with_state(sh(), None, true);
+        let mut saved = good.snapshot();
+        saved.tabs.push(saved.tabs[0].clone());
+        session_state::save(&file, &saved).unwrap();
+        let (disabled, _task) = App::with_state(sh(), Some(file.clone()), false);
+        assert_eq!(disabled.tabs.len(), 1);
+        let (enabled, _task) = App::with_state(sh(), Some(file), true);
+        assert_eq!(enabled.tabs.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn layout_is_saved_on_ticks_and_on_close_request() {
+        let dir = state_dir("save");
+        let file = dir.join("state").join("patina").join("session.json");
+        let (mut app, _task) = App::with_state(sh(), Some(file.clone()), true);
+        assert!(!file.exists(), "nothing is written before the first save");
+        app.split_focused(Axis::Vertical);
+        let _ = app.update(Message::SessionTick);
+        let saved = session_state::load(&file).unwrap();
+        assert_eq!((saved.tabs.len(), saved.tabs[0].layout.leaf_count()), (1, 2));
+
+        // Structural change plus window close request: written before exiting.
+        app.new_tab();
+        let _ = app.update(Message::CloseRequested);
+        let saved = session_state::load(&file).unwrap();
+        assert_eq!((saved.tabs.len(), saved.active), (2, 1));
+
+        // Closing the last pane afterwards keeps the previous snapshot.
+        let (mut app, _task) = App::with_state(sh(), Some(file.clone()), true);
+        assert_eq!(app.tabs.len(), 2);
+        let _ = app.close_tab(1);
+        let _ = app.close_tab(0);
+        assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
