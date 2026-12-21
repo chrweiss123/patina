@@ -500,33 +500,55 @@ impl App {
         (app, Task::stream(events))
     }
 
-    /// Rebuilds the remembered tabs, split layouts and shells. A saved directory that
-    /// is gone leads to the home directory. Tabs whose shells cannot start are skipped.
+    /// Rebuilds the remembered tabs, split layouts and panes. A plain pane gets a
+    /// shell in its saved directory (a directory that is gone leads to the home
+    /// directory). A host pane comes back disconnected: an idle terminal without a
+    /// process that shows its host and waits for "Connect"; nothing connects by
+    /// itself. The tabs of a saved host group form one group again (with a fresh
+    /// id); broadcast starts off everywhere. Tabs whose panes cannot start are skipped.
     fn restore_tabs(&mut self, snapshot: &session_state::Snapshot, size: GridSize) {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let mut groups = std::collections::HashMap::new();
+        for indices in session_state::groups(snapshot) {
+            let Some(name) = indices.first().and_then(|first| snapshot.tabs[*first].group.as_ref()).map(|g| g.name.clone()) else {
+                continue;
+            };
+            let tag = group::GroupTag { id: self.next_group_id, name };
+            self.next_group_id += 1;
+            groups.extend(indices.into_iter().map(|index| (index, tag.clone())));
+        }
         for (index, saved) in snapshot.tabs.iter().enumerate() {
-            // Per created pane (in leaf order): its leaf index in the snapshot and its name.
-            let mut created = Vec::new();
+            // Per created pane (in leaf order): its leaf index in the snapshot.
+            let mut origins = Vec::new();
             let mut leaf_index = 0;
             let config = saved.layout.to_configuration(&mut |leaf| {
                 let origin = leaf_index;
                 leaf_index += 1;
-                let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home.clone());
-                let pane = self.spawn_pane(size, cwd)?;
-                created.push((origin, leaf.name));
+                let mut pane = match leaf.valid_launch() {
+                    Some(launch) => {
+                        let launch = connection::Launch {
+                            host: launch.host().to_owned(),
+                            user: launch.user().map(str::to_owned),
+                            connect: launch.connect(),
+                        };
+                        self.spawn_disconnected(size, launch, leaf.name)?
+                    }
+                    None => {
+                        let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home.clone());
+                        let mut pane = self.spawn_pane(size, cwd)?;
+                        pane.name = leaf.name;
+                        pane
+                    }
+                };
+                pane.broadcast_excluded = leaf.excluded;
+                origins.push(origin);
                 Some(pane)
             });
             let Some(config) = config else {
                 continue;
             };
-            let mut panes = pane_grid::State::with_configuration(config);
+            let panes = pane_grid::State::with_configuration(config);
             let handles = session_state::leaf_handles(panes.layout());
-            let origins: Vec<usize> = created.iter().map(|(origin, _)| *origin).collect();
-            for (handle, (_, name)) in handles.iter().zip(created) {
-                if let Some(pane) = panes.get_mut(*handle) {
-                    pane.name = name;
-                }
-            }
             // Shells that failed to start shift the leaves; map the saved focus through them.
             let focus = handles.get(session_state::restored_focus(&origins, saved.focus)).copied();
             let Some(focus) = focus else {
@@ -539,31 +561,46 @@ impl App {
             self.next_tab_id += 1;
             let mut tab = Tab::new(id, panes, focus);
             tab.title = saved.title.clone();
+            tab.group = groups.get(&index).cloned();
             self.tabs.push(tab);
         }
     }
 
-    /// The current layout, ready to be written.
+    /// The current layout, ready to be written. A host pane keeps its connection
+    /// (host, user, ssh/tsh only: never the command or credentials), its name and
+    /// its broadcast exclusion; a group tab keeps its title and group.
     fn snapshot(&self) -> session_state::Snapshot {
-        use session_state::{Layout, PaneSnap, TabSnap};
+        use session_state::{GroupSnap, LaunchSnap, Layout, PaneSnap, TabSnap};
         let tabs = self
             .tabs
             .iter()
             .map(|tab| {
                 let layout = Layout::from_node(tab.panes.layout(), &|handle| {
-                    let pane = tab.panes.get(handle);
+                    let Some(pane) = tab.panes.get(handle) else {
+                        return PaneSnap::default();
+                    };
+                    let launch =
+                        pane.launch.as_ref().and_then(|launch| LaunchSnap::new(&launch.host, launch.user.as_deref(), launch.connect));
                     PaneSnap {
-                        cwd: pane.and_then(|p| p.session.working_directory()).and_then(|p| p.to_str().map(str::to_owned)),
-                        // A launched pane (e.g. ssh) comes back as a plain shell: its host name would mislead.
-                        name: pane.filter(|p| !p.launched).and_then(|p| p.name.clone()),
-                        ..PaneSnap::default()
+                        // The directory of a host pane is that of ssh/tsh; it comes back without one.
+                        cwd: if launch.is_some() {
+                            None
+                        } else {
+                            pane.session.working_directory().and_then(|p| p.to_str().map(str::to_owned))
+                        },
+                        // A pane started with another program (no host launch) comes back as a
+                        // plain shell: the program's name would mislead.
+                        name: if pane.launched && launch.is_none() { None } else { pane.name.clone() },
+                        launch,
+                        excluded: pane.broadcast_excluded,
                     }
                 });
                 let focus = session_state::leaf_handles(tab.panes.layout()).iter().position(|h| *h == tab.focus);
-                TabSnap { title: tab.title.clone(), focus: focus.unwrap_or(0), layout, group: None }
+                let group = tab.group.as_ref().map(|tag| GroupSnap::new(tag.id, &tag.name));
+                TabSnap { title: tab.title.clone(), focus: focus.unwrap_or(0), layout, group }
             })
             .collect();
-        session_state::Snapshot { version: session_state::VERSION, active: self.active, tabs }
+        session_state::Snapshot::new(self.active, tabs)
     }
 
     /// Writes the remembered layout if it changed since the last write.
@@ -2676,7 +2713,6 @@ impl App {
     /// A pane for `launch` that is not connected yet: an idle terminal (no
     /// process) showing the "Disconnected" bar. `name` defaults to the launch's
     /// title; the live flag follows the live pattern as for opened hosts.
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by the session restore"))]
     fn spawn_disconnected(&mut self, size: GridSize, launch: connection::Launch, name: Option<String>) -> Option<Pane> {
         let id = self.next_id;
         self.next_id += 1;
@@ -5243,10 +5279,146 @@ mod tests {
         let labels: Vec<String> = restored.tabs.iter().map(App::tab_label).collect();
         assert_eq!(labels, ["mine", "DNS live (1/2)", "DNS live (2/2)"]);
         assert_eq!(restored.tabs[1].panes.len(), 7);
-        // The group panes come back as plain shells: no host names, no group, no broadcast.
-        assert!(restored.tabs[1].panes.iter().all(|(_, p)| p.name.is_none() && !p.launched));
-        assert!(restored.tabs.iter().all(|t| t.group.is_none() && !t.broadcast));
+        // Members started without a host launch come back as plain shells without
+        // their program's name; their tabs form one group again, broadcast off.
+        assert!(restored.tabs[1].panes.iter().all(|(_, p)| p.name.is_none() && !p.launched && p.session.has_process()));
+        assert!(restored.tabs[1].group.is_some() && restored.tabs[1].group == restored.tabs[2].group);
+        assert!(restored.tabs[0].group.is_none());
+        assert!(restored.tabs.iter().all(|t| !t.broadcast));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Number of host launches saved in `layout`.
+    fn saved_launches(layout: &session_state::Layout) -> usize {
+        match layout {
+            session_state::Layout::Pane { launch, .. } => usize::from(launch.is_some()),
+            session_state::Layout::Split { a, b, .. } => saved_launches(a) + saved_launches(b),
+        }
+    }
+
+    /// A pane of `app` by its name.
+    fn pane_named<'a>(app: &'a App, name: &str) -> &'a Pane {
+        app.tabs.iter().flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane)).find(|pane| pane.name.as_deref() == Some(name)).unwrap()
+    }
+
+    #[test]
+    fn host_panes_and_groups_come_back_disconnected() {
+        let dir = state_dir("hosts");
+        let file = dir.join("patina").join("session.json");
+        let mut app = app();
+        launch_script(&mut app, "read line");
+        // A single host beside the shell of the first tab, and a group of three over two tabs.
+        let _ = open_host(&mut app, "web01");
+        app.settings.hosts.per_tab = 2;
+        let names = ["db1", "db2-live-1", "db3"];
+        let _ = app.open_hosts("db".to_owned(), names.iter().map(|name| test_host(name)).collect(), None);
+        assert_eq!(app.tabs.len(), 3);
+        assert!(app.tabs[1].broadcast && app.tabs[1].group.is_some());
+        let db3 = pane_named(&app, "db3").id;
+        app.pane_mut(db3).unwrap().broadcast_excluded = true;
+        let snapshot = app.snapshot();
+        let launches: usize = snapshot.tabs.iter().map(|tab| saved_launches(&tab.layout)).sum();
+        assert_eq!(launches, 4, "the shell beside web01 is no host pane");
+        let group = snapshot.tabs[1].group.clone().unwrap();
+        assert_eq!((group.name.as_str(), group.index, group.count), ("db", 0, 2));
+        assert_eq!(snapshot.tabs[2].group.as_ref().map(|g| (g.key, g.index, g.count)), Some((group.key, 1, 2)));
+        // No command line, no program, no credentials in the file.
+        let json = serde_json::to_string(&snapshot).unwrap();
+        assert!(!json.contains("read line") && !json.contains("/bin/sh") && !json.contains("\"--\""), "{json}");
+        session_state::save(&file, &snapshot).unwrap();
+
+        let (mut restored, _task) = App::with_state(sh(), Some(file.clone()), true);
+        assert_eq!(restored.tabs.len(), 3);
+        assert_eq!(restored.active, 1);
+        // Nothing connects by itself: every host pane waits without a process.
+        let waiting: Vec<&Pane> = ["admin@web01", "db1", "db2-live-1", "db3"].iter().map(|name| pane_named(&restored, name)).collect();
+        for pane in &waiting {
+            assert_eq!(pane.status, connection::Status::Disconnected);
+            assert!(!pane.session.has_process() && pane.launched);
+        }
+        assert_eq!(
+            waiting[0].launch,
+            Some(connection::Launch { host: "web01".into(), user: Some("admin".into()), connect: hosts::Connect::Ssh })
+        );
+        assert_eq!(waiting[0].host.as_deref(), Some("web01"));
+        assert_eq!(waiting.iter().map(|pane| pane.live).collect::<Vec<_>>(), [false, false, true, false]);
+        assert_eq!(waiting.iter().map(|pane| pane.broadcast_excluded).collect::<Vec<_>>(), [false, false, false, true]);
+        // The shell beside the single host is a running shell.
+        let shell = restored.tabs[0].panes.iter().map(|(_, pane)| pane).find(|pane| pane.launch.is_none()).unwrap();
+        assert!(shell.session.has_process() && shell.status.is_running());
+        // The group spans both tabs again, under a fresh id; broadcast is off everywhere.
+        let labels: Vec<String> = restored.tabs.iter().map(App::tab_label).collect();
+        assert_eq!(labels[1..], ["db (1/2)", "db (2/2)"]);
+        assert!(restored.tabs[1].group.is_some() && restored.tabs[1].group == restored.tabs[2].group);
+        assert_eq!(restored.tabs[1].group.as_ref().unwrap().name, "db");
+        assert!(restored.tabs[0].group.is_none());
+        assert!(restored.tabs.iter().all(|tab| !tab.broadcast));
+        assert_eq!(restored.next_group_id, restored.tabs[1].group.as_ref().unwrap().id + 1);
+        // Saved again, the group tabs describe the same thing.
+        assert_eq!(restored.snapshot().tabs[1..], snapshot.tabs[1..]);
+        let _ = restored.view();
+        // "Connect all" from the second group tab connects the whole group, not the single host.
+        launch_script(&mut restored, "read line");
+        restored.select_tab(2);
+        let _ = restored.view();
+        let in_second = tab_panes(&restored, 2)[0];
+        let _ = restored.update(Message::Connection(connection::Msg::ConnectAll(in_second)));
+        let group_ids: Vec<PaneId> = tab_panes(&restored, 1).into_iter().chain(tab_panes(&restored, 2)).collect();
+        assert_eq!(group_ids.len(), 3);
+        for id in &group_ids {
+            assert_eq!(status_of(&restored, *id), connection::Status::Running);
+            assert!(restored.pane_by_id(*id).unwrap().session.has_process());
+        }
+        let web = pane_named(&restored, "admin@web01").id;
+        assert_eq!(status_of(&restored, web), connection::Status::Disconnected);
+        assert!(!restored.pane_by_id(web).unwrap().session.has_process());
+        // Enter connects the single pane.
+        restored.select_tab(0);
+        let handle = restored.locate(web).unwrap().1;
+        restored.set_focus(handle);
+        enter(&mut restored);
+        assert_eq!(status_of(&restored, web), connection::Status::Running);
+        assert!(restored.pane_by_id(web).unwrap().session.has_process());
+        assert_eq!(restored.pane_by_id(web).unwrap().name.as_deref(), Some("admin@web01"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_and_tampered_session_files_restore_plain_shells() {
+        let dir = state_dir("old-tampered");
+        let file = dir.join("session.json");
+        // A file written before groups and host panes were kept.
+        std::fs::write(
+            &file,
+            r#"{"version":1,"active":0,"tabs":[{"title":"db (1/2)","focus":0,"layout":{"type":"pane","cwd":"/tmp","name":"db1"}}]}"#,
+        )
+        .unwrap();
+        let (app, _task) = App::with_state(sh(), Some(file.clone()), true);
+        assert_eq!(app.tabs.len(), 1);
+        let pane = app.focused();
+        assert!(pane.launch.is_none() && !pane.launched && pane.status.is_running() && pane.session.has_process());
+        assert_eq!(pane.name.as_deref(), Some("db1"));
+        assert_eq!(app.tabs[0].title.as_deref(), Some("db (1/2)"));
+        assert!(app.tabs[0].group.is_none() && !app.tabs[0].broadcast);
+        // A host name altered in the file is dropped: the pane is a plain shell.
+        let app = app_with_host();
+        let json = serde_json::to_string(&app.snapshot()).unwrap();
+        assert!(json.contains("\"web01\""));
+        std::fs::write(&file, json.replace("\"web01\"", "\"-oProxyCommand=touch /tmp/x\"")).unwrap();
+        let (tampered, _task) = App::with_state(sh(), Some(file.clone()), true);
+        assert_eq!(tampered.tabs[0].panes.len(), 2);
+        for (_, pane) in tampered.tabs[0].panes.iter() {
+            assert!(pane.launch.is_none() && pane.host.is_none() && pane.status.is_running() && pane.session.has_process());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An app with one host pane (`admin@web01`, never started for real) beside its shell.
+    fn app_with_host() -> App {
+        let mut app = app();
+        launch_script(&mut app, "read line");
+        let _ = open_host(&mut app, "web01");
+        app
     }
 
     #[test]

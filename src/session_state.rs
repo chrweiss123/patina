@@ -154,7 +154,6 @@ pub struct PaneSnap {
 impl PaneSnap {
     /// The saved connection, only if it passes the host and user checks. Use this,
     /// not the field, to decide whether a restored pane is a host pane.
-    #[allow(dead_code)] // wired up by the session restore of groups
     pub fn valid_launch(&self) -> Option<&LaunchSnap> {
         self.launch.as_ref().filter(|launch| launch.is_valid())
     }
@@ -163,23 +162,19 @@ impl PaneSnap {
 impl LaunchSnap {
     /// The connection to save for a host pane; `None` if `host` or `user` would not
     /// pass `hosts::validate_host` / `validate_user` (nothing invalid is written).
-    #[allow(dead_code)] // wired up by the session restore of groups
     pub fn new(host: &str, user: Option<&str>, connect: Connect) -> Option<Self> {
         let launch = Self { host: host.to_owned(), user: user.map(str::to_owned), connect };
         launch.is_valid().then_some(launch)
     }
 
-    #[allow(dead_code)] // wired up by the session restore of groups
     pub fn host(&self) -> &str {
         &self.host
     }
 
-    #[allow(dead_code)] // wired up by the session restore of groups
     pub fn user(&self) -> Option<&str> {
         self.user.as_deref()
     }
 
-    #[allow(dead_code)] // wired up by the session restore of groups
     pub fn connect(&self) -> Connect {
         self.connect
     }
@@ -193,7 +188,6 @@ impl GroupSnap {
     /// Group membership for a tab while building a snapshot. `key` is the runtime
     /// group id (any value shared by the group's tabs will do); `index` and
     /// `count` are set by [`Snapshot::new`].
-    #[allow(dead_code)] // wired up by the session restore of groups
     pub fn new(key: u64, name: &str) -> Self {
         Self { key, name: name.to_owned(), index: 0, count: 0 }
     }
@@ -203,7 +197,6 @@ impl Snapshot {
     /// A snapshot ready to be written. Numbers the tabs of every group (`index`,
     /// `count` of [`GroupSnap`]) in tab order, so tabs closed or moved since the
     /// group was opened still form a consistent group.
-    #[allow(dead_code)] // wired up by the session restore of groups
     pub fn new(active: usize, mut tabs: Vec<TabSnap>) -> Self {
         let mut counts: HashMap<u64, usize> = HashMap::new();
         for group in tabs.iter().filter_map(|tab| tab.group.as_ref()) {
@@ -225,7 +218,6 @@ impl Snapshot {
 /// consistent groups are listed (see [`GroupSnap`]); tabs of any other group
 /// are plain tabs. All tabs of one inner list belong to one group, whose name is
 /// in their `group`.
-#[allow(dead_code)] // wired up by the session restore of groups
 pub fn groups(snapshot: &Snapshot) -> Vec<Vec<usize>> {
     valid_groups(&snapshot.tabs)
 }
