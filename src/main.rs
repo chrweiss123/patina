@@ -3,6 +3,7 @@
 
 mod boxdraw;
 mod colors;
+mod i18n;
 mod keys;
 mod links;
 mod menu;
