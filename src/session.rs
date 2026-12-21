@@ -11,7 +11,7 @@ use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSi
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::index::{Point, Side};
+use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
 use alacritty_terminal::tty::{self, Options, Shell};
@@ -174,6 +174,16 @@ impl Session {
         }
     }
 
+    /// Markiert den gesamten Inhalt: vom Anfang des Scrollbacks bis zum Ende des Bildschirms.
+    pub fn select_all(&self) {
+        let mut term = self.term.lock();
+        let start = Point::new(term.topmost_line(), Column(0));
+        let end = Point::new(term.bottommost_line(), term.last_column());
+        let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
+        selection.update(end, Side::Right);
+        term.selection = Some(selection);
+    }
+
     pub fn clear_selection(&self) {
         self.term.lock().selection = None;
     }
@@ -325,5 +335,27 @@ mod tests {
 
         session.scroll(-1000);
         assert!(session.visible_text().contains("fertig"));
+    }
+
+    #[test]
+    fn select_all_covers_scrollback_and_screen() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 40, lines: 5 };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let session = Session::new(5, Some(shell), None, size, (8, 16), tx).unwrap();
+
+        assert_eq!(session.selection_text(), None);
+        session.write(b"seq 1 30; echo fertig\n".as_slice());
+        assert!(wait_for(&session, "fertig\n$"));
+
+        session.select_all();
+        let text = session.selection_text().expect("Auswahl vorhanden");
+        // Zeilen aus dem Scrollback (nicht mehr sichtbar) und vom Bildschirm sind dabei.
+        assert!(!session.visible_text().contains("\n2\n"));
+        for needle in ["\n2\n", "\n15\n", "\n30\n", "fertig"] {
+            assert!(text.contains(needle), "{needle:?} fehlt in {text:?}");
+        }
+        session.clear_selection();
+        assert_eq!(session.selection_text(), None);
     }
 }

@@ -4,6 +4,7 @@
 mod boxdraw;
 mod colors;
 mod keys;
+mod menu;
 mod session;
 mod updater;
 mod view;
@@ -18,7 +19,7 @@ use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{button, column, container, row, stack, text};
 use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
 use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
@@ -102,6 +103,8 @@ struct App {
     update: UpdateState,
     /// Version, für die der Nutzer „Später“ gewählt hat (bis zum nächsten Start).
     update_dismissed: Option<String>,
+    /// Geöffnetes Kontextmenü (Rechtsklick), sonst `None`.
+    menu: Option<menu::State>,
 }
 
 /// Was der Update-Balken gerade zeigt.
@@ -138,6 +141,8 @@ enum Message {
     Paste(Option<String>),
     /// Ein Trenner wurde mit der Maus gezogen.
     GridResized(pane_grid::ResizeEvent),
+    /// Meldung des Kontextmenüs.
+    Menu(menu::Message),
 }
 
 /// Die für die GUI relevanten Ereignisse des Terminal-Kerns.
@@ -156,6 +161,8 @@ enum TermEvent {
 enum Shortcut {
     Copy,
     Paste,
+    /// Strg+Umschalt+A: alles markieren.
+    SelectAll,
     /// Strg+Umschalt+O: darunter teilen.
     SplitBelow,
     /// Strg+Umschalt+E: daneben teilen.
@@ -188,6 +195,7 @@ fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
     match character.to_lowercase().as_str() {
         "c" => Some(Shortcut::Copy),
         "v" => Some(Shortcut::Paste),
+        "a" => Some(Shortcut::SelectAll),
         "o" => Some(Shortcut::SplitBelow),
         "e" => Some(Shortcut::SplitBeside),
         "w" => Some(Shortcut::Close),
@@ -235,6 +243,7 @@ impl App {
             metrics,
             update: UpdateState::Idle,
             update_dismissed: None,
+            menu: None,
         };
         (app, Task::stream(events))
     }
@@ -396,19 +405,59 @@ impl App {
             }
             Message::Paste(None) => {}
             Message::GridResized(event) => self.panes.resize(event.split, event.ratio),
+            Message::Menu(message) => return self.menu_message(message),
+        }
+        Task::none()
+    }
+
+    /// Kopiert die Auswahl des fokussierten Panes ins Clipboard (ohne Auswahl: nichts).
+    fn copy_selection(&self) -> Task<Message> {
+        match self.focused().session.selection_text() {
+            Some(text) => iced::clipboard::write(text),
+            None => Task::none(),
+        }
+    }
+
+    /// Markiert den gesamten Inhalt des fokussierten Panes samt Scrollback.
+    fn select_all(&self) {
+        let pane = self.focused();
+        pane.session.select_all();
+        pane.cache.clear();
+    }
+
+    /// Führt die Wahl im Kontextmenü aus und schließt das Menü.
+    fn menu_message(&mut self, message: menu::Message) -> Task<Message> {
+        self.menu = None;
+        let menu::Message::Choose(action) = message else {
+            return Task::none();
+        };
+        match action {
+            menu::Action::Copy => return self.copy_selection(),
+            menu::Action::Paste => return iced::clipboard::read().map(Message::Paste),
+            menu::Action::SelectAll => self.select_all(),
+            menu::Action::SplitBelow => self.split_focused(Axis::Horizontal),
+            menu::Action::SplitBeside => self.split_focused(Axis::Vertical),
+            menu::Action::ClosePane => return self.close_pane(self.focus),
         }
         Task::none()
     }
 
     fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Task<Message> {
+        // Eine Taste schließt das offene Kontextmenü (Escape nur das Menü); reine Umschalttasten nicht.
+        let is_modifier = matches!(
+            key,
+            Key::Named(Named::Shift | Named::Control | Named::Alt | Named::AltGraph | Named::Super)
+        );
+        if !is_modifier && self.menu.take().is_some() && matches!(key, Key::Named(Named::Escape)) {
+            return Task::none();
+        }
         match shortcut(key, modifiers) {
-            Some(Shortcut::Copy) => {
-                return match self.focused().session.selection_text() {
-                    Some(text) => iced::clipboard::write(text),
-                    None => Task::none(),
-                };
-            }
+            Some(Shortcut::Copy) => return self.copy_selection(),
             Some(Shortcut::Paste) => return iced::clipboard::read().map(Message::Paste),
+            Some(Shortcut::SelectAll) => {
+                self.select_all();
+                return Task::none();
+            }
             Some(Shortcut::SplitBelow) => {
                 self.split_focused(Axis::Horizontal);
                 return Task::none();
@@ -440,10 +489,10 @@ impl App {
         let Some(handle) = self.pane_handle(id) else {
             return Task::none();
         };
-        // Ein Klick oder Mittelklick in ein Pane gibt ihm den Fokus.
+        // Ein Klick, Mittelklick oder Rechtsklick in ein Pane gibt ihm den Fokus.
         if matches!(
             event,
-            ViewEvent::Select(Selecting::Start { .. }) | ViewEvent::PastePrimary
+            ViewEvent::Select(Selecting::Start { .. }) | ViewEvent::PastePrimary | ViewEvent::ContextMenu { .. }
         ) {
             self.set_focus(handle);
         }
@@ -487,6 +536,10 @@ impl App {
                 },
             },
             ViewEvent::PastePrimary => return iced::clipboard::read_primary().map(Message::Paste),
+            ViewEvent::ContextMenu { position } => {
+                let can_copy = pane.session.selection_text().is_some();
+                self.menu = Some(menu::State { position, can_copy });
+            }
         }
         Task::none()
     }
@@ -533,9 +586,13 @@ impl App {
             hovered_split: pane_grid::Line { color: pane_border(true), width: PANE_SPACING },
             picked_split: pane_grid::Line { color: pane_border(true), width: PANE_SPACING },
         });
-        match self.update_banner() {
+        let main: Element<'_, Message> = match self.update_banner() {
             Some(banner) => column![banner, grid].into(),
             None => grid.into(),
+        };
+        match self.menu {
+            Some(state) => stack![main, menu::overlay(state).map(Message::Menu)].into(),
+            None => main,
         }
     }
 
@@ -881,5 +938,51 @@ mod tests {
             ViewEvent::Select(Selecting::Start { kind: SelectionType::Simple, point, side: Side::Left }),
         ));
         assert_eq!(app.focus, first);
+    }
+
+    #[test]
+    fn context_menu_opens_focuses_and_dispatches() {
+        let mut app = app();
+        let first = app.focus;
+        let first_id = app.focused().id;
+        chord(&mut app, "E");
+        assert_ne!(app.focus, first);
+
+        // Rechtsklick fokussiert das Pane darunter und öffnet das Menü; ohne Auswahl ist Kopieren aus.
+        let position = iced::Point::new(10.0, 20.0);
+        let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
+        assert_eq!(app.focus, first);
+        assert_eq!(app.menu, Some(menu::State { position, can_copy: false }));
+
+        // „Alles markieren“ schließt das Menü und markiert; danach ist Kopieren verfügbar.
+        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::SelectAll)));
+        assert!(app.menu.is_none());
+        assert!(app.focused().session.selection_text().is_some());
+        let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
+        assert_eq!(app.menu.map(|m| m.can_copy), Some(true));
+
+        // Escape schließt nur das Menü; Klick daneben ebenso.
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.menu.is_none());
+        let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
+        let _ = app.update(Message::Menu(menu::Message::Close));
+        assert!(app.menu.is_none());
+
+        // Teilen und Schließen laufen über dieselben Aktionen wie die Tastenkürzel.
+        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::SplitBelow)));
+        assert_eq!(app.panes.len(), 3);
+        let _ = app.update(Message::Menu(menu::Message::Choose(menu::Action::ClosePane)));
+        assert_eq!(app.panes.len(), 2);
+    }
+
+    #[test]
+    fn select_all_shortcut_marks_everything() {
+        let mut app = app();
+        type_text(&mut app, "echo alles-da");
+        enter(&mut app);
+        assert!(wait_for(&app, "alles-da"));
+        chord(&mut app, "A");
+        let text = app.focused().session.selection_text().expect("Auswahl");
+        assert!(text.contains("alles-da"), "{text:?}");
     }
 }

@@ -15,6 +15,7 @@ use iced::advanced::graphics::text::{font_system, Paragraph};
 use iced::advanced::text::{Paragraph as _, Text as CoreText};
 use iced::alignment::Vertical;
 use iced::font::{Style, Weight};
+use iced::keyboard;
 use iced::mouse::{self, ScrollDelta};
 use iced::widget::canvas::{self, Action, Cache, Event, Frame, Geometry, Program, Text};
 use iced::widget::text::{Alignment, LineHeight, Shaping, Wrapping};
@@ -23,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index, to_iced};
+use crate::menu;
 use crate::session::Listener;
 
 /// Schriftgröße in logischen Pixeln.
@@ -94,6 +96,8 @@ pub enum ViewEvent {
     Select(Selecting),
     /// Mittelklick: Primary-Selection einfügen.
     PastePrimary,
+    /// Rechtsklick: Kontextmenü an dieser Fensterposition öffnen.
+    ContextMenu { position: Point },
 }
 
 /// Schritte einer Mausauswahl.
@@ -122,6 +126,8 @@ pub struct ViewState {
     last_click: Option<(Instant, GridPoint, u8)>,
     /// Noch nicht ausgewertete Bruchteile von Zeilen beim Scrollen.
     wheel_remainder: f32,
+    /// Ob die Umschalttaste gehalten wird (Shift+Rechtsklick öffnet das Menü auch im Mausmodus).
+    shift: bool,
 }
 
 impl Program<ViewEvent> for TerminalView<'_> {
@@ -139,6 +145,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
             return Some(Action::publish(ViewEvent::Resized(state.size)));
         }
 
+        if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
+            state.shift = modifiers.shift();
+            return None;
+        }
         let Event::Mouse(mouse_event) = event else {
             return None;
         };
@@ -186,6 +196,16 @@ impl Program<ViewEvent> for TerminalView<'_> {
             }
             mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
+            }
+            mouse::Event::ButtonPressed(mouse::Button::Right) if cursor.is_over(bounds) => {
+                // Programme mit Mausmodus bekommen den Rechtsklick selbst; Patina meldet
+                // Mausklicks noch nicht an Programme, daher passiert dort ohne Umschalttaste nichts.
+                let mode = *self.term.lock().mode();
+                if menu::opens_on_right_click(mode, state.shift) {
+                    let position = cursor.position()?;
+                    return Some(Action::publish(ViewEvent::ContextMenu { position }).and_capture());
+                }
+                return None;
             }
             _ => {}
         }
