@@ -19,6 +19,7 @@ mod keymap;
 mod keys;
 mod links;
 mod menu;
+mod mouse_report;
 mod overlay;
 mod panename;
 mod picker;
@@ -744,7 +745,29 @@ impl App {
                 pane.cache.clear();
             }
         }
+        let old = tab.panes.get(tab.focus).map(|pane| pane.id);
         tab.focus = handle;
+        let new = tab.panes.get(handle).map(|pane| pane.id);
+        if let Some(id) = old {
+            self.report_focus(id, false);
+        }
+        if let Some(id) = new {
+            self.report_focus(id, true);
+        }
+    }
+
+    /// Tells a program that asked for focus reports (mode 1004) that its pane gained
+    /// or lost the focus. Only that pane gets it, never a broadcast; nothing while
+    /// the window itself is not focused.
+    pub(crate) fn report_focus(&self, id: PaneId, focused: bool) {
+        if !self.fx.window_focused {
+            return;
+        }
+        if let Some(pane) = self.pane_by_id(id).filter(|pane| pane.status.is_running()) {
+            if let Some(bytes) = mouse_report::focus_report(pane.session.mode(), focused) {
+                pane.session.write(bytes);
+            }
+        }
     }
 
     /// Starts a new session with a fresh pane ID.
@@ -833,6 +856,17 @@ impl App {
     fn select_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
+        }
+        if index != self.active {
+            let focus_id = |tab: &Tab| tab.panes.get(tab.focus).map(|pane| pane.id);
+            let old = self.tabs.get(self.active).and_then(focus_id);
+            let new = focus_id(&self.tabs[index]);
+            if let Some(id) = old {
+                self.report_focus(id, false);
+            }
+            if let Some(id) = new {
+                self.report_focus(id, true);
+            }
         }
         self.active = index;
         // The input line of the tab shown before loses the keyboard focus.
@@ -1151,7 +1185,8 @@ impl App {
                 if debug_keys() {
                     eprintln!("patina: key {key:?} -> {:?}", self.keymap.action_for(&key, modifiers, text.as_deref()));
                 }
-                return self.key_pressed(&key, modifiers, text.as_deref());
+                let keypad = keys::keypad_final(physical_key, location);
+                return self.key_pressed(&key, modifiers, text.as_deref(), keypad);
             }
             Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
             | Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => self.modifiers = modifiers,
@@ -1397,7 +1432,8 @@ impl App {
         Task::none()
     }
 
-    fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Task<Message> {
+    /// `keypad`: the application keypad final byte if the key is a keypad key (`keys::keypad_final`).
+    fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>, keypad: Option<u8>) -> Task<Message> {
         if self.settings_dialog.is_some() {
             return self.dialog_key(key, modifiers, text);
         }
@@ -1462,7 +1498,12 @@ impl App {
             return self.connection_key(status, key, modifiers);
         }
         let pane = self.focused();
-        if let Some(bytes) = keys::encode(key, modifiers, text, pane.session.mode()) {
+        let mode = pane.session.mode();
+        // Application keypad mode (DECKPAM): keypad keys send their own sequences.
+        if let Some(bytes) = keypad.and_then(|last| keys::encode_keypad(last, modifiers, mode)) {
+            return self.write_input(bytes);
+        }
+        if let Some(bytes) = keys::encode(key, modifiers, text, mode) {
             return self.write_input(bytes);
         }
         Task::none()
@@ -1738,6 +1779,7 @@ impl App {
                     | ViewEvent::PastePrimary
                     | ViewEvent::ContextMenu { .. }
                     | ViewEvent::OpenLink(_)
+                    | ViewEvent::Press(_)
             )
         {
             self.set_focus(handle);
@@ -1769,6 +1811,16 @@ impl App {
             // Mouse reports; an ended connection has no process to get them.
             ViewEvent::Write(bytes) if pane.status.is_running() => pane.session.write(bytes),
             ViewEvent::Write(_) => {}
+            // A click for a program: the pane got the focus above and the click goes to
+            // this pane only, never to a broadcast. Like any click it applies a new name.
+            ViewEvent::Press(bytes) => {
+                if pane.status.is_running() && !bytes.is_empty() {
+                    pane.session.write(bytes);
+                }
+                if pane.rename.is_some() {
+                    self.finish_rename(id, true);
+                }
+            }
             ViewEvent::Select(step) => match step {
                 Selecting::Start { kind, point, side } => {
                     pane.session.start_selection(kind, point, side);
@@ -1831,6 +1883,7 @@ impl App {
                 cursor_visible: self.fx.blink.is_on(),
                 highlight: pane.search.as_ref().map_or(search::Highlight::NONE, SearchState::highlight),
                 excluded: tab.broadcast && pane.broadcast_excluded,
+                running: pane.status.is_running(),
             };
             let id = pane.id;
             let canvas = Element::from(Canvas::new(terminal).width(Length::Fill).height(Length::Fill))
@@ -4554,6 +4607,58 @@ mod tests {
         }
     }
 
+    fn keypad_event(code: Code, digit: &str) -> Message {
+        // NumLock on: the key reports its digit; the physical key says it is on the keypad.
+        Message::Key(key_event(
+            Key::Unidentified,
+            Key::Character(digit.into()),
+            code,
+            Location::Numpad,
+            Modifiers::empty(),
+            Some(digit),
+        ))
+    }
+
+    #[test]
+    fn keypad_keys_follow_the_keypad_mode_of_the_program() {
+        use alacritty_terminal::term::TermMode;
+        let wait_mode = |app: &App, on: bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < end {
+                if app.focused().session.mode().contains(TermMode::APP_KEYPAD) == on {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            false
+        };
+        // `cat -v` shows what arrives, without the terminal's own echo.
+        let mut app = app();
+        type_text(&mut app, "stty -echo; printf '\\033>'; cat -v");
+        enter(&mut app);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!app.focused().session.mode().contains(TermMode::APP_KEYPAD));
+        let _ = app.update(keypad_event(Code::Numpad5, "5"));
+        enter(&mut app);
+        assert!(wait_for(&app, "5"), "numeric keypad: the digit\n{}", screen(&app));
+
+        // The program switches to the application keypad (DECKPAM).
+        let _ = app.update(press(Key::Character("c".into()), Modifiers::CTRL, Some("\u{3}")));
+        // The interrupt flushes what was typed before the shell is back.
+        std::thread::sleep(Duration::from_millis(500));
+        type_text(&mut app, "printf '\\033='; cat -v");
+        enter(&mut app);
+        assert!(wait_mode(&app, true), "{}", screen(&app));
+        let _ = app.update(keypad_event(Code::Numpad5, "5"));
+        let _ = app.update(keypad_event(Code::Numpad8, "8"));
+        enter(&mut app);
+        assert!(wait_for(&app, "^[Ou^[Ox"), "application keypad: ESC O u, ESC O x\n{}", screen(&app));
+        // Keys of the main block are not keypad keys.
+        type_text(&mut app, "5");
+        enter(&mut app);
+        assert!(wait_for(&app, "5"), "{}", screen(&app));
+    }
+
     #[test]
     fn numpad_and_non_latin_ctrl_keys_reach_the_shell() {
         let mut app = app();
@@ -5222,6 +5327,29 @@ mod tests {
         enter(&mut app);
         assert!(wait_for_all(&app, &[ids[1]], "one-6"));
         assert!(!pane_has_output(&app, ids[0], "one-6"));
+    }
+
+    #[test]
+    fn a_click_for_a_program_focuses_its_pane_and_is_never_broadcast() {
+        let mut app = app_with_group(3, true);
+        let ids = tab_panes(&app, 1);
+        let first = app.locate(ids[0]).unwrap().1;
+        app.set_focus(first);
+        assert_eq!(app.focused().id, ids[0]);
+        // Mouse reports are written to the pane under the pointer, as bytes the shell echoes.
+        let _ = app.update(Message::View(ids[2], ViewEvent::Press(b"clk-report".to_vec())));
+        assert_eq!(app.focused().id, ids[2], "the click focuses the pane it hit");
+        let end = Instant::now() + Duration::from_secs(5);
+        while !pane_screen(&app, ids[2]).contains("clk-report") && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(pane_screen(&app, ids[2]).contains("clk-report"), "{}", pane_screen(&app, ids[2]));
+        let _ = app.update(Message::View(ids[2], ViewEvent::Write(b"mov-report".to_vec())));
+        std::thread::sleep(Duration::from_millis(500));
+        for other in [ids[0], ids[1]] {
+            let screen = pane_screen(&app, other);
+            assert!(!screen.contains("clk-report") && !screen.contains("mov-report"), "{screen}");
+        }
     }
 
     #[test]

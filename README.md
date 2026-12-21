@@ -116,8 +116,15 @@ cancels.
   wheel scrolls the history.
 - Right click opens the context menu (copy, paste, select all, search, split,
   rename pane, close pane, open host list, settings; while broadcasting also
-  exclude / include the pane). In programs that use mouse mode, use
-  Shift+right click.
+  exclude / include the pane).
+- Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
+  get clicks, drags, motion and the wheel (xterm modes 1000/1002/1003 with the
+  1005/1006 encodings); a click into another pane also focuses it. **Hold
+  Shift to bypass this**: selecting, middle-click paste, scrolling the history
+  and the context menu (Shift+right click) then work as usual. The terminal
+  also keeps the mouse while the view is scrolled back and in a pane whose
+  process has ended. The application keypad (DECKPAM) and focus reports
+  (mode 1004) are supported as well.
 - Ctrl+click on an `http`/`https` address opens it in the browser.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
   over the tab bar to scroll when there are many tabs. A dot in front of each
@@ -459,5 +466,4 @@ selectable alternative. Licenses (SIL OFL 1.1 / Bitstream Vera): `LICENSE-Inter.
 
 ## Not yet included
 
-Mouse clicks and drags reported to programs (only the mouse wheel is),
-custom colour schemes, saving of screen contents (by design).
+Custom colour schemes, saving of screen contents (by design).

@@ -2,7 +2,6 @@
 //! Context menu (right click) in the terminal pane: entries, state, positioning
 //! at the window edge and rendering as an overlay above the main view.
 
-use alacritty_terminal::term::TermMode;
 use crate::i18n::tr;
 use crate::icons::{self, Glyph};
 use crate::keymap::{Action, Keymap};
@@ -109,14 +108,6 @@ pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
         entry(Action::OpenHostList, "Open host list…", true),
         entry(Action::OpenSettings, "Settings", true),
     ]
-}
-
-/// Whether a right click opens the menu: programs in mouse mode receive the
-/// right click themselves; with Shift held the menu opens anyway.
-/// (Patina does not report mouse clicks to programs yet, so nothing happens
-/// in mouse mode without Shift for now.)
-pub fn opens_on_right_click(mode: TermMode, shift: bool) -> bool {
-    shift || !mode.intersects(TermMode::MOUSE_MODE)
 }
 
 /// Size of the menu in pixels (fixed width, height from the entries).
@@ -338,18 +329,5 @@ mod tests {
         assert_eq!(place(Point::new(959.0, 599.0), menu, window), Point::new(680.0, 400.0));
         // Window too small: never negative coordinates.
         assert_eq!(place(Point::new(10.0, 10.0), menu, Size::new(100.0, 100.0)), Point::new(0.0, 0.0));
-    }
-
-    #[test]
-    fn mouse_mode_needs_shift_to_open_the_menu() {
-        let plain = TermMode::empty();
-        assert!(opens_on_right_click(plain, false));
-        assert!(opens_on_right_click(plain, true));
-        for mode in [TermMode::MOUSE_REPORT_CLICK, TermMode::MOUSE_DRAG, TermMode::MOUSE_MOTION] {
-            assert!(!opens_on_right_click(mode, false), "{mode:?}");
-            assert!(opens_on_right_click(mode, true), "{mode:?}");
-        }
-        // Other modes (e.g. alternate screen) change nothing.
-        assert!(opens_on_right_click(TermMode::ALT_SCREEN | TermMode::SGR_MOUSE, false));
     }
 }

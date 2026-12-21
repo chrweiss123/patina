@@ -26,7 +26,7 @@ use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index, to_iced};
 use crate::theme;
 use crate::links;
-use crate::menu;
+use crate::mouse_report::{self, Button};
 use crate::search::{self, Highlight};
 use crate::session::{Listener, PaneId};
 
@@ -146,8 +146,11 @@ pub enum ViewEvent {
     Resized(Size),
     /// Move the scrollback (positive = into the history).
     Scroll(i32),
-    /// Send bytes to the shell (mouse wheel for programs in mouse mode).
+    /// Send bytes to the shell (mouse reports, wheel for programs in mouse mode).
     Write(Vec<u8>),
+    /// A button went down on a program that owns the mouse: focuses the pane and
+    /// sends the report (empty if there is nothing to send).
+    Press(Vec<u8>),
     /// Selection with the mouse.
     Select(Selecting),
     /// Middle click: paste the primary selection.
@@ -181,6 +184,8 @@ pub struct TerminalView<'a> {
     pub highlight: Highlight<'a>,
     /// The pane is left out of a broadcast: darker background, dimmed text.
     pub excluded: bool,
+    /// The pane has a running process (an ended pane never reports the mouse).
+    pub running: bool,
 }
 
 #[derive(Default)]
@@ -197,8 +202,15 @@ pub struct ViewState {
     wheel_remainder: f32,
     /// Ctrl is held (URLs are then highlighted and clickable).
     ctrl: bool,
-    /// Whether Shift is held (Shift+right click opens the menu even in mouse mode).
+    /// Whether Shift is held (the mouse then belongs to the terminal, not the program).
     shift: bool,
+    /// Whether Alt is held (part of mouse reports).
+    alt: bool,
+    /// Buttons (left, middle, right) whose press was reported to the program;
+    /// their release is reported as well.
+    held: [bool; 3],
+    /// Cell (from 1) of the last pointer position that was looked at for motion reports.
+    report_cell: Option<(usize, usize)>,
 }
 
 impl ViewState {
@@ -208,7 +220,13 @@ impl ViewState {
     /// the keyboard's and not the pane's.
     fn track(&mut self, pane: PaneId, size: Size) -> Option<Size> {
         if self.pane != Some(pane) {
-            *self = ViewState { pane: Some(pane), ctrl: self.ctrl, shift: self.shift, ..ViewState::default() };
+            *self = ViewState {
+                pane: Some(pane),
+                ctrl: self.ctrl,
+                shift: self.shift,
+                alt: self.alt,
+                ..ViewState::default()
+            };
         }
         if size != self.size && size.width >= 1.0 && size.height >= 1.0 {
             self.size = size;
@@ -239,6 +257,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 | keyboard::Event::KeyReleased { modifiers, .. } => *modifiers,
             };
             state.shift = modifiers.shift();
+            state.alt = modifiers.alt();
             if state.ctrl != modifiers.control() {
                 state.ctrl = modifiers.control();
                 return Some(Action::request_redraw());
@@ -248,6 +267,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
         let Event::Mouse(mouse_event) = event else {
             return None;
         };
+        if let Some(handled) = self.report_mouse(state, mouse_event, bounds, cursor) {
+            return handled;
+        }
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let position = cursor.position_in(bounds)?;
@@ -304,14 +326,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
             }
             mouse::Event::ButtonPressed(mouse::Button::Right) if cursor.is_over(bounds) => {
-                // Programs in mouse mode receive the right click themselves; Patina does not
-                // report mouse clicks to programs yet, so nothing happens there without Shift.
-                let mode = *self.term.lock().mode();
-                if menu::opens_on_right_click(mode, state.shift) {
-                    let position = cursor.position()?;
-                    return Some(Action::publish(ViewEvent::ContextMenu { position }).and_capture());
-                }
-                return None;
+                // A program that owns the mouse got the click in `report_mouse`
+                // (Shift+right click comes here and opens the menu).
+                let position = cursor.position()?;
+                return Some(Action::publish(ViewEvent::ContextMenu { position }).and_capture());
             }
             _ => {}
         }
@@ -331,16 +349,16 @@ impl Program<ViewEvent> for TerminalView<'_> {
             return None;
         }
 
-        let (mode, columns, lines) = {
+        let (mode, columns, lines, offset) = {
             let term = self.term.lock();
-            (*term.mode(), term.columns(), term.screen_lines())
+            (*term.mode(), term.columns(), term.screen_lines(), term.grid().display_offset())
         };
         let up = steps > 0.0;
         let count = steps.abs() as usize;
-        let message = if mode.intersects(TermMode::MOUSE_MODE) {
+        let message = if mouse_report::program_owns_mouse(mode, state.shift, offset, self.running) {
             let (column, row) = report_cell(position, self.metrics, columns, lines);
-            let report = mouse_wheel_report(up, column, row, mode.contains(TermMode::SGR_MOUSE));
-            ViewEvent::Write(report.repeat(count))
+            let report = mouse_report::encode(mode, mouse_report::Event::Wheel { up }, self.modifiers(state), column, row);
+            ViewEvent::Write(report.unwrap_or_default().repeat(count))
         } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
             // Alternate screen (less, vim): the mouse wheel becomes arrow keys.
             let arrow: &[u8] = match (up, mode.contains(TermMode::APP_CURSOR)) {
@@ -370,7 +388,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         });
         let mut geometries = vec![geometry];
         // The underline lives in its own layer and does not need the cache.
-        if state.ctrl {
+        if state.ctrl && !self.owns_mouse(state) {
             if let Some(link) = cursor.position_in(bounds).and_then(|p| self.link_under(p)) {
                 let (offset, columns, lines) = {
                     let term = self.term.lock();
@@ -400,7 +418,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if state.ctrl && cursor.position_in(bounds).is_some_and(|p| self.link_under(p).is_some()) {
+        if state.ctrl
+            && !self.owns_mouse(state)
+            && cursor.position_in(bounds).is_some_and(|p| self.link_under(p).is_some())
+        {
             mouse::Interaction::Pointer
         } else if cursor.is_over(bounds) {
             mouse::Interaction::Text
@@ -411,6 +432,90 @@ impl Program<ViewEvent> for TerminalView<'_> {
 }
 
 impl TerminalView<'_> {
+    /// Whether the program in this pane owns the mouse right now.
+    fn owns_mouse(&self, state: &ViewState) -> bool {
+        let term = self.term.lock();
+        mouse_report::program_owns_mouse(*term.mode(), state.shift, term.grid().display_offset(), self.running)
+    }
+
+    /// The modifiers a mouse report carries (Shift is never among them while
+    /// a program owns the mouse, but a button may be released after it went down).
+    fn modifiers(&self, state: &ViewState) -> keyboard::Modifiers {
+        let mut modifiers = keyboard::Modifiers::empty();
+        modifiers.set(keyboard::Modifiers::SHIFT, state.shift);
+        modifiers.set(keyboard::Modifiers::ALT, state.alt);
+        modifiers.set(keyboard::Modifiers::CTRL, state.ctrl);
+        modifiers
+    }
+
+    /// Buttons, releases and motion for a program that owns the mouse. `None`:
+    /// not for the program, the usual handling applies. `Some(action)`: handled.
+    fn report_mouse(
+        &self,
+        state: &mut ViewState,
+        event: &mouse::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<Option<Action<ViewEvent>>> {
+        let (mode, columns, lines, offset) = {
+            let term = self.term.lock();
+            (*term.mode(), term.columns(), term.screen_lines(), term.grid().display_offset())
+        };
+        let owns = mouse_report::program_owns_mouse(mode, state.shift, offset, self.running);
+        let modifiers = self.modifiers(state);
+        match event {
+            mouse::Event::ButtonPressed(button) if owns => {
+                let (button, index) = report_button(*button)?;
+                let position = cursor.position_in(bounds)?;
+                let cell = report_cell(position, self.metrics, columns, lines);
+                state.held[index] = true;
+                state.report_cell = Some(cell);
+                let report = mouse_report::encode(mode, mouse_report::Event::Press(button), modifiers, cell.0, cell.1);
+                Some(Some(Action::publish(ViewEvent::Press(report.unwrap_or_default())).and_capture()))
+            }
+            // The release belongs to the program even if the pointer left the canvas or
+            // the mode changed meanwhile (the report is then dropped by the modes).
+            mouse::Event::ButtonReleased(button) => {
+                let (button, index) = report_button(*button)?;
+                if !std::mem::take(&mut state.held[index]) {
+                    return None;
+                }
+                let cell = match cursor.position() {
+                    Some(absolute) => {
+                        let position = Point::new(absolute.x - bounds.x, absolute.y - bounds.y);
+                        report_cell(position, self.metrics, columns, lines)
+                    }
+                    None => state.report_cell.unwrap_or((1, 1)),
+                };
+                state.report_cell = Some(cell);
+                let report = mouse_report::encode(mode, mouse_report::Event::Release(button), modifiers, cell.0, cell.1);
+                Some(report.map(|bytes| Action::publish(ViewEvent::Write(bytes)).and_capture()))
+            }
+            mouse::Event::CursorMoved { .. } if owns => {
+                // Motion is only reported inside the grid, once per cell.
+                let cell = cursor
+                    .position_in(bounds)
+                    .and_then(|position| grid_cell(position, self.metrics, columns, lines));
+                if cell == state.report_cell {
+                    return Some(None);
+                }
+                state.report_cell = cell;
+                let (column, row) = cell?;
+                let button = [Button::Left, Button::Middle, Button::Right]
+                    .into_iter()
+                    .zip(state.held)
+                    .find_map(|(button, held)| held.then_some(button));
+                let report = mouse_report::encode(mode, mouse_report::Event::Motion(button), modifiers, column, row);
+                Some(report.map(|bytes| Action::publish(ViewEvent::Write(bytes))))
+            }
+            mouse::Event::CursorMoved { .. } => {
+                state.report_cell = None;
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// URL under a position in the canvas.
     fn link_under(&self, position: Point) -> Option<links::Link> {
         let term = self.term.lock();
@@ -462,15 +567,24 @@ fn cursor_covers(cursor: (i32, usize), wide: bool, row: i32, col: usize) -> bool
     row == cursor.0 && (col == cursor.1 || (wide && col == cursor.1 + 1))
 }
 
-/// Mouse wheel report for programs in mouse mode (column and row start at 1).
-fn mouse_wheel_report(up: bool, column: usize, row: usize, sgr: bool) -> Vec<u8> {
-    let button = if up { 64 } else { 65 };
-    if sgr {
-        format!("\x1b[<{button};{column};{row}M").into_bytes()
-    } else {
-        // Classic format: values offset by 32, at most one byte.
-        let byte = |v: usize| (32 + v).min(255) as u8;
-        vec![0x1b, b'[', b'M', byte(button), byte(column), byte(row)]
+/// Cell (from 1) under a position in the canvas, `None` outside the grid (the
+/// canvas can be up to a cell larger than the grid).
+fn grid_cell(position: Point, metrics: CellMetrics, columns: usize, lines: usize) -> Option<(usize, usize)> {
+    if position.x < 0.0 || position.y < 0.0 {
+        return None;
+    }
+    let column = (position.x / metrics.width).floor() as usize;
+    let row = (position.y / metrics.height).floor() as usize;
+    (column < columns && row < lines).then_some((column + 1, row + 1))
+}
+
+/// The button of the protocol and its index in `ViewState::held`.
+fn report_button(button: mouse::Button) -> Option<(Button, usize)> {
+    match button {
+        mouse::Button::Left => Some((Button::Left, 0)),
+        mouse::Button::Middle => Some((Button::Middle, 1)),
+        mouse::Button::Right => Some((Button::Right, 2)),
+        _ => None,
     }
 }
 
@@ -731,12 +845,6 @@ impl RowPainter {
 mod tests {
     use super::*;
 
-    #[test]
-    fn wheel_report_formats() {
-        assert_eq!(mouse_wheel_report(true, 5, 7, true), b"\x1b[<64;5;7M".to_vec());
-        assert_eq!(mouse_wheel_report(false, 5, 7, false), vec![0x1b, b'[', b'M', 97, 37, 39]);
-    }
-
     fn metrics() -> CellMetrics {
         CellMetrics { width: 10.0, height: 20.0, font_size: 14.0, font: DEFAULT_FONT }
     }
@@ -750,6 +858,25 @@ mod tests {
         assert_eq!(report_cell(Point::new(805.0, 485.0), m, 80, 24), (80, 24));
         assert_eq!(report_cell(Point::new(5000.0, 5000.0), m, 80, 24), (80, 24));
         assert_eq!(report_cell(Point::new(-3.0, -3.0), m, 80, 24), (1, 1));
+    }
+
+    #[test]
+    fn motion_is_only_reported_inside_the_grid() {
+        let m = metrics();
+        assert_eq!(grid_cell(Point::new(0.0, 0.0), m, 80, 24), Some((1, 1)));
+        assert_eq!(grid_cell(Point::new(799.0, 479.0), m, 80, 24), Some((80, 24)));
+        assert_eq!(grid_cell(Point::new(800.0, 10.0), m, 80, 24), None, "strip right of the grid");
+        assert_eq!(grid_cell(Point::new(10.0, 480.0), m, 80, 24), None, "strip below the grid");
+        assert_eq!(grid_cell(Point::new(-1.0, 10.0), m, 80, 24), None);
+        assert_eq!(grid_cell(Point::new(10.0, -1.0), m, 80, 24), None);
+    }
+
+    #[test]
+    fn only_three_buttons_are_reported() {
+        assert_eq!(report_button(mouse::Button::Left), Some((Button::Left, 0)));
+        assert_eq!(report_button(mouse::Button::Middle), Some((Button::Middle, 1)));
+        assert_eq!(report_button(mouse::Button::Right), Some((Button::Right, 2)));
+        assert_eq!(report_button(mouse::Button::Back), None);
     }
 
     #[test]
@@ -817,5 +944,242 @@ mod tests {
         // DejaVu Sans Mono stays selectable by name and has its own cell width.
         let dejavu = measure_family(Some("DejaVu Sans Mono"), 14.0).unwrap();
         assert!(dejavu.width > default.width, "DejaVu {} vs JetBrains Mono {}", dejavu.width, default.width);
+    }
+
+    // --- Mouse reports to programs (the canvas end of `mouse_report`) ---
+
+    use crate::session::{GridSize, Session, TermOptions};
+    use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
+    /// A pane without a process whose terminal has processed `output`.
+    fn pane_with(output: &str) -> Session {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let session = Session::idle(1, GridSize { columns: 80, lines: 24 }, (10, 20), tx, TermOptions::default());
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut *session.term.lock(), output.as_bytes());
+        session
+    }
+
+    /// The canvas starts at (100, 50) in the window (the pane's padding and header).
+    const BOUNDS: Rectangle = Rectangle { x: 100.0, y: 50.0, width: 805.0, height: 485.0 };
+
+    fn at(x: f32, y: f32) -> mouse::Cursor {
+        mouse::Cursor::Available(Point::new(BOUNDS.x + x, BOUNDS.y + y))
+    }
+
+    /// What the canvas does with a mouse event: the published message and whether it captured.
+    fn mouse_event(
+        session: &Session,
+        state: &mut ViewState,
+        running: bool,
+        event: mouse::Event,
+        cursor: mouse::Cursor,
+    ) -> Option<(Option<ViewEvent>, bool)> {
+        let cache = Cache::new();
+        let view = TerminalView {
+            pane: 1,
+            term: &session.term,
+            cache: &cache,
+            metrics: metrics(),
+            focused: true,
+            cursor_visible: true,
+            highlight: Highlight::NONE,
+            excluded: false,
+            running,
+        };
+        let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
+        let (message, _, status) = action.into_inner();
+        Some((message, status == iced::event::Status::Captured))
+    }
+
+    fn written(result: Option<(Option<ViewEvent>, bool)>) -> Option<Vec<u8>> {
+        match result {
+            Some((Some(ViewEvent::Write(bytes) | ViewEvent::Press(bytes)), _)) => Some(bytes),
+            _ => None,
+        }
+    }
+
+    fn press(button: mouse::Button) -> mouse::Event {
+        mouse::Event::ButtonPressed(button)
+    }
+
+    fn release(button: mouse::Button) -> mouse::Event {
+        mouse::Event::ButtonReleased(button)
+    }
+
+    fn moved(cursor: mouse::Cursor) -> mouse::Event {
+        mouse::Event::CursorMoved { position: cursor.position().unwrap_or_default() }
+    }
+
+    fn state() -> ViewState {
+        let mut state = ViewState::default();
+        let _ = state.track(1, BOUNDS.size());
+        state
+    }
+
+    #[test]
+    fn clicks_go_to_a_program_in_mouse_mode() {
+        let pane = pane_with("\x1b[?1000h\x1b[?1006h");
+        let mut state = state();
+        // Cell (5, 4): 45 / 10 and 61 / 20, relative to the canvas and not the window.
+        let cursor = at(45.0, 61.0);
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), cursor);
+        assert_eq!(result.as_ref().map(|r| r.1), Some(true), "the click is captured");
+        assert_eq!(written(result), Some(b"\x1b[<0;5;4M".to_vec()));
+        assert!(matches!(
+            mouse_event(&pane, &mut state, true, press(mouse::Button::Middle), cursor),
+            Some((Some(ViewEvent::Press(_)), true))
+        ));
+        let release_middle = mouse_event(&pane, &mut state, true, release(mouse::Button::Middle), cursor);
+        assert_eq!(written(release_middle), Some(b"\x1b[<1;5;4m".to_vec()));
+        let release_left = mouse_event(&pane, &mut state, true, release(mouse::Button::Left), cursor);
+        assert_eq!(written(release_left), Some(b"\x1b[<0;5;4m".to_vec()));
+        // The right button too (it does not open the menu).
+        let right = mouse_event(&pane, &mut state, true, press(mouse::Button::Right), cursor);
+        assert_eq!(written(right), Some(b"\x1b[<2;5;4M".to_vec()));
+        // A release without a reported press is nothing for the program.
+        let mut fresh = self::state();
+        assert!(mouse_event(&pane, &mut fresh, true, release(mouse::Button::Left), cursor).is_none());
+        // No selection started: the click did not reach the terminal's own handling.
+        assert!(!state.dragging);
+    }
+
+    #[test]
+    fn classic_encoding_without_1006() {
+        let pane = pane_with("\x1b[?1000h");
+        let mut state = state();
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(0.0, 0.0));
+        assert_eq!(written(result), Some(vec![0x1b, b'[', b'M', 32, 33, 33]));
+        let result = mouse_event(&pane, &mut state, true, release(mouse::Button::Left), at(0.0, 0.0));
+        assert_eq!(written(result), Some(vec![0x1b, b'[', b'M', 35, 33, 33]));
+    }
+
+    #[test]
+    fn without_a_mouse_mode_nothing_changes() {
+        let pane = pane_with("\x1b[?1006h");
+        let mut state = state();
+        let cursor = at(45.0, 61.0);
+        // The usual handling starts a selection, pastes, opens the menu.
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))), "{result:?}");
+        assert!(state.dragging);
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Middle), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::PastePrimary), true))));
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Right), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::ContextMenu { .. }), true))));
+        assert!(written(mouse_event(&pane, &mut state, true, release(mouse::Button::Left), cursor)).is_none());
+    }
+
+    #[test]
+    fn shift_gives_the_mouse_back_to_the_terminal() {
+        let pane = pane_with("\x1b[?1002h\x1b[?1006h");
+        let mut state = state();
+        state.shift = true;
+        let cursor = at(45.0, 61.0);
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))), "{result:?}");
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Right), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::ContextMenu { .. }), true))), "Shift+right click: menu");
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Middle), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::PastePrimary), true))));
+        // Motion is not reported either.
+        assert!(written(mouse_event(&pane, &mut state, true, moved(at(95.0, 5.0)), at(95.0, 5.0))).is_none());
+    }
+
+    #[test]
+    fn a_pane_that_ended_or_is_scrolled_back_keeps_its_mouse() {
+        let pane = pane_with("\x1b[?1000h\x1b[?1006h");
+        let cursor = at(45.0, 61.0);
+        // The process is gone: the stale mode must not swallow the clicks.
+        let mut state = state();
+        let result = mouse_event(&pane, &mut state, false, press(mouse::Button::Left), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::Select(_)), _))), "{result:?}");
+        // Scrolled back into the history: what the pointer shows is not the program's screen.
+        let history = "line\r\n".repeat(60);
+        let pane = pane_with(&format!("{history}\x1b[?1000h\x1b[?1006h"));
+        pane.term.lock().scroll_display(alacritty_terminal::grid::Scroll::Delta(5));
+        let mut state = self::state();
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::Select(_)), _))), "{result:?}");
+    }
+
+    #[test]
+    fn drag_motion_is_reported_once_per_cell_inside_the_grid() {
+        let pane = pane_with("\x1b[?1002h\x1b[?1006h");
+        let mut state = state();
+        let start = at(5.0, 5.0);
+        let _ = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), start);
+        // Same cell: nothing.
+        let same = at(7.0, 15.0);
+        assert!(written(mouse_event(&pane, &mut state, true, moved(same), same)).is_none());
+        // Next cell: button 0 + 32.
+        let next = at(15.0, 5.0);
+        assert_eq!(written(mouse_event(&pane, &mut state, true, moved(next), next)), Some(b"\x1b[<32;2;1M".to_vec()));
+        assert!(written(mouse_event(&pane, &mut state, true, moved(next), next)).is_none());
+        // Outside the grid (the strip below it, left of the canvas): never reported.
+        for outside in [at(10.0, 482.0), at(-20.0, 10.0), at(900.0, 10.0)] {
+            assert!(written(mouse_event(&pane, &mut state, true, moved(outside), outside)).is_none());
+        }
+        // The release is reported wherever the pointer is, clamped to the grid.
+        let away = at(-20.0, 700.0);
+        let result = mouse_event(&pane, &mut state, true, release(mouse::Button::Left), away);
+        assert_eq!(written(result), Some(b"\x1b[<0;1;24m".to_vec()));
+        // Without a button, 1002 reports no motion.
+        assert!(written(mouse_event(&pane, &mut state, true, moved(next), next)).is_none());
+    }
+
+    #[test]
+    fn plain_motion_only_with_1003() {
+        let pane = pane_with("\x1b[?1003h\x1b[?1006h");
+        let mut state = state();
+        let cursor = at(25.0, 45.0);
+        assert_eq!(written(mouse_event(&pane, &mut state, true, moved(cursor), cursor)), Some(b"\x1b[<35;3;3M".to_vec()));
+        assert!(written(mouse_event(&pane, &mut state, true, moved(cursor), cursor)).is_none());
+        // A second button chord: the first held button names the drag.
+        let _ = mouse_event(&pane, &mut state, true, press(mouse::Button::Right), cursor);
+        let next = at(35.0, 45.0);
+        assert_eq!(written(mouse_event(&pane, &mut state, true, moved(next), next)), Some(b"\x1b[<34;4;3M".to_vec()));
+        let click_only = pane_with("\x1b[?1000h\x1b[?1006h");
+        let mut state = self::state();
+        assert!(written(mouse_event(&click_only, &mut state, true, moved(cursor), cursor)).is_none());
+    }
+
+    #[test]
+    fn modifiers_are_part_of_the_report() {
+        let pane = pane_with("\x1b[?1000h\x1b[?1006h");
+        let mut state = state();
+        state.ctrl = true;
+        state.alt = true;
+        let cursor = at(5.0, 5.0);
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), cursor);
+        assert_eq!(written(result), Some(b"\x1b[<24;1;1M".to_vec()));
+    }
+
+    #[test]
+    fn wheel_goes_to_the_program_with_modifiers_and_shift_scrolls() {
+        let wheel = |y: f32| mouse::Event::WheelScrolled { delta: ScrollDelta::Lines { x: 0.0, y } };
+        let cursor = at(45.0, 61.0);
+        let pane = pane_with("\x1b[?1000h\x1b[?1006h");
+        let mut state = state();
+        let result = mouse_event(&pane, &mut state, true, wheel(1.0), cursor);
+        assert_eq!(written(result), Some(b"\x1b[<64;5;4M".repeat(3)), "three lines per notch");
+        let result = mouse_event(&pane, &mut state, true, wheel(-1.0), cursor);
+        assert_eq!(written(result), Some(b"\x1b[<65;5;4M".repeat(3)));
+        // Shift: the history scrolls.
+        state.shift = true;
+        let result = mouse_event(&pane, &mut state, true, wheel(1.0), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::Scroll(3)), true))), "{result:?}");
+        // No mouse mode: history; on the alternate screen with alternate scroll: arrow keys.
+        let mut state = self::state();
+        let plain = pane_with("");
+        let result = mouse_event(&plain, &mut state, true, wheel(1.0), cursor);
+        assert!(matches!(result, Some((Some(ViewEvent::Scroll(3)), true))));
+        let alt = pane_with("\x1b[?1049h\x1b[?1007h");
+        let result = mouse_event(&alt, &mut state, true, wheel(-1.0), cursor);
+        assert_eq!(written(result), Some(b"\x1b[B".repeat(3)));
+        // Mouse mode wins over alternate scroll.
+        let both = pane_with("\x1b[?1049h\x1b[?1007h\x1b[?1000h");
+        let result = mouse_event(&both, &mut state, true, wheel(1.0), cursor);
+        assert_eq!(written(result), Some([0x1b, b'[', b'M', 96, 37, 36].repeat(3)));
     }
 }

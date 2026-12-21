@@ -188,7 +188,15 @@ impl App {
 
     /// The window gained or lost the keyboard focus; the cursor stays steady without it.
     pub(crate) fn set_window_focus(&mut self, focused: bool) {
+        let changed = self.fx.window_focused != focused;
+        // The focus report is made while the window counts as focused.
+        if changed && !focused {
+            self.report_focus(self.focused().id, false);
+        }
         self.fx.window_focused = focused;
+        if changed && focused {
+            self.report_focus(self.focused().id, true);
+        }
         self.restart_blink();
     }
 
