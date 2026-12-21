@@ -172,8 +172,10 @@ struct App {
     tab_scroll: f32,
     /// File the layout is remembered in (`None`: do not remember).
     state_file: Option<std::path::PathBuf>,
-    /// What was last written to `state_file` (avoids pointless writes).
+    /// What was last written to `state_file` successfully (avoids pointless writes).
     last_saved: Option<session_state::Snapshot>,
+    /// Last session save error that was logged (logs a repeated error only once).
+    session_error: Option<String>,
     /// Current assignment of the app shortcuts.
     keymap: Keymap,
     /// The user's settings (see `config.rs`); changes go through `Message::SettingsChanged`.
@@ -182,6 +184,8 @@ struct App {
     config_path: Option<PathBuf>,
     /// State of the config file after our last read or write (to spot outside changes).
     config_stamp: Option<config::Stamp>,
+    /// Backups of the config file written by this process (see `config::save`).
+    config_backups: config::Backups,
     /// Hints for the user (config problems, save errors) shown in the notice bar.
     notices: Vec<String>,
     /// Applied terminal settings: font family, cursor blink phase, session options.
@@ -348,8 +352,10 @@ impl App {
             tab_scroll: 0.0,
             state_file,
             last_saved: None,
+            session_error: None,
             keymap: Keymap::default(),
             config_stamp: config_path.as_deref().and_then(config::stamp_of),
+            config_backups: config::Backups::default(),
             settings,
             config_path,
             notices,
@@ -383,11 +389,15 @@ impl App {
     fn restore_tabs(&mut self, snapshot: &session_state::Snapshot, size: GridSize) {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         for (index, saved) in snapshot.tabs.iter().enumerate() {
-            let mut names = Vec::new();
+            // Per created pane (in leaf order): its leaf index in the snapshot and its name.
+            let mut created = Vec::new();
+            let mut leaf_index = 0;
             let config = saved.layout.to_configuration(&mut |leaf| {
+                let origin = leaf_index;
+                leaf_index += 1;
                 let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home.clone());
                 let pane = self.spawn_pane(size, cwd)?;
-                names.push(leaf.name);
+                created.push((origin, leaf.name));
                 Some(pane)
             });
             let Some(config) = config else {
@@ -395,13 +405,14 @@ impl App {
             };
             let mut panes = pane_grid::State::with_configuration(config);
             let handles = session_state::leaf_handles(panes.layout());
-            for (handle, name) in handles.iter().zip(names) {
+            let origins: Vec<usize> = created.iter().map(|(origin, _)| *origin).collect();
+            for (handle, (_, name)) in handles.iter().zip(created) {
                 if let Some(pane) = panes.get_mut(*handle) {
                     pane.name = name;
                 }
             }
-            // Leaf counts differ if shells failed to start; then the focus falls back to the first.
-            let focus = handles.get(saved.focus).or(handles.first()).copied();
+            // Shells that failed to start shift the leaves; map the saved focus through them.
+            let focus = handles.get(session_state::restored_focus(&origins, saved.focus)).copied();
             let Some(focus) = focus else {
                 continue;
             };
@@ -447,11 +458,20 @@ impl App {
         if self.last_saved.as_ref() == Some(&snapshot) {
             return;
         }
-        if let Err(err) = session_state::save(&file, &snapshot) {
-            eprintln!("Could not save session: {err}");
+        match session_state::save(&file, &snapshot) {
+            Ok(()) => {
+                self.last_saved = Some(snapshot);
+                self.session_error = None;
+            }
+            // Not marked as saved, so later ticks and `quit` try again; the same error is logged once.
+            Err(err) => {
+                let text = err.to_string();
+                if self.session_error.as_ref() != Some(&text) {
+                    eprintln!("Could not save session: {text}");
+                    self.session_error = Some(text);
+                }
+            }
         }
-        // Also after a failure: retry only when something changes, no log spam.
-        self.last_saved = Some(snapshot);
     }
 
     /// Saves the layout and ends the app.
@@ -1138,15 +1158,18 @@ impl App {
 
     /// Writes the settings to disk; a failure becomes a notice.
     fn save_settings(&mut self) {
-        let Some(path) = &self.config_path else {
+        let Some(path) = self.config_path.clone() else {
             return;
         };
-        match config::save_to(path, &self.settings) {
-            Ok(()) => self.config_stamp = config::stamp_of(path),
-            Err(err) => {
-                let notice = tr("Settings could not be saved: {error}").replace("{error}", &err.to_string());
-                self.add_notice(notice);
+        // A file Patina could not fully take in is backed up first (see `config::save`).
+        match config::save(&path, &self.settings, &mut self.config_backups) {
+            Ok(saved) => {
+                self.config_stamp = config::stamp_of(&path);
+                if let Some(notice) = saved.notice() {
+                    self.add_notice(notice);
+                }
             }
+            Err(err) => self.add_notice(err.notice()),
         }
     }
 
@@ -2317,6 +2340,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn zoom_backs_up_a_config_file_it_cannot_keep() {
+        let dir = temp_dir("zoom-backup");
+        let path = dir.join("patina").join("config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = "[terminal]\nscrollback_lines = 1_000\n[general]\ncheck_updates = false\n";
+        std::fs::write(&path, original).unwrap();
+        let mut app = app_with_config(&dir);
+        assert!(!app.settings.general.check_updates, "the understood part is used");
+        let _ = app.update(Message::NoticesDismiss);
+        ctrl(&mut app, "+", false);
+        let backup = dir.join("patina").join("config.toml.bak");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), original);
+        assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
+        assert!(app.notices[0].contains("config.toml.bak"), "{:?}", app.notices);
+        let saved = config::load_from(&path);
+        assert!(saved.notices.is_empty(), "{:?}", saved.notices);
+        assert_eq!(saved.settings.appearance.font_size, DEFAULT_FONT_SIZE + 1.0);
+        assert!(!saved.settings.general.check_updates);
+        // Later saves leave the backup alone.
+        ctrl(&mut app, "+", false);
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Restores the global color scheme when a test ends.
     struct ResetScheme;
     impl Drop for ResetScheme {
@@ -3013,6 +3061,28 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_session_write_is_retried_on_quit() {
+        let dir = state_dir("retry");
+        // A file where the state directory should be makes every write fail.
+        let blocker = dir.join("state");
+        std::fs::write(&blocker, "x").unwrap();
+        let file = blocker.join("patina").join("session.json");
+        let (mut app, _task) = App::with_state(sh(), Some(file.clone()), true);
+        let _ = app.update(Message::SessionTick);
+        assert!(app.last_saved.is_none(), "a failed write does not count as saved");
+        let error = app.session_error.clone();
+        assert!(error.is_some());
+        let _ = app.update(Message::SessionTick);
+        assert_eq!(app.session_error, error, "the same error is remembered, not logged again");
+        // The problem goes away: quitting writes the session.
+        std::fs::remove_file(&blocker).unwrap();
+        let _ = app.update(Message::CloseRequested);
+        assert_eq!(session_state::load(&file).unwrap().tabs.len(), 1);
+        assert!(app.last_saved.is_some() && app.session_error.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

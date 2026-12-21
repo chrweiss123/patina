@@ -3,6 +3,14 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("Settings could not be saved: {error}", "Die Einstellungen konnten nicht gespeichert werden: {error}"),
+    (
+        "The config file had content Patina could not keep; the previous version was saved as {path}.",
+        "Die Konfigurationsdatei enthielt Inhalte, die Patina nicht übernehmen konnte; die vorherige Fassung wurde als {path} gesichert.",
+    ),
+    (
+        "Settings were not saved: the config file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away.",
+        "Die Einstellungen wurden nicht gespeichert: Die Konfigurationsdatei enthält Inhalte, die Patina nicht übernehmen kann, und {path} enthält bereits eine frühere Sicherung. Korrigiere die Datei oder verschiebe die Sicherung.",
+    ),
     ("The config file could not be read: {error}", "Die Konfigurationsdatei konnte nicht gelesen werden: {error}"),
     ("The config file is too large and was ignored.", "Die Konfigurationsdatei ist zu groß und wurde ignoriert."),
     (

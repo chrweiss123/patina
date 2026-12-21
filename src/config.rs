@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
@@ -25,7 +25,7 @@ use iced::futures::channel::mpsc;
 use iced::futures::Stream;
 use iced::Subscription;
 
-use crate::i18n::tr;
+use crate::i18n::{fill, tr};
 
 /// Schema version written to and expected in the file.
 pub const SCHEMA_VERSION: i64 = 1;
@@ -230,15 +230,13 @@ pub fn load_from(path: &Path) -> LoadReport {
 /// Re-reads the file. Values that are present but invalid keep their value from
 /// `current`, so a typo while editing does not reset a setting.
 pub fn reload_from(path: &Path, current: &Settings) -> Reload {
-    let mut bytes = Vec::new();
-    let read = fs::File::open(path).and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes));
-    match read {
+    let bytes = match read_capped(path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Reload::Missing,
         Err(err) => {
             return Reload::Unusable(tr("The config file could not be read: {error}").replace("{error}", &err.to_string()))
         }
-        Ok(_) => {}
-    }
+        Ok(bytes) => bytes,
+    };
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Reload::Unusable(tr("The config file is too large and was ignored.").to_owned());
     }
@@ -399,6 +397,10 @@ struct Parsed {
     syntax_errors: usize,
     /// Known settings that were read from the file (valid or not).
     recognized: usize,
+    /// Content a rewrite would silently drop: syntax errors, unknown sections and
+    /// settings, duplicates, shortcuts over the limit, a newer schema version.
+    /// (Invalid values of known settings do not count: the effective value is kept.)
+    dropped: usize,
 }
 
 /// Where invalid values take their fallback from: `base`.
@@ -410,6 +412,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
         seen: HashSet::new(),
         syntax_errors: 0,
         recognized: 0,
+        dropped: 0,
     };
     let mut section = String::new();
     // Unknown sections are reported once; their content is skipped.
@@ -418,6 +421,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
         match parse_line(line) {
             None => {
                 reader.syntax_errors += 1;
+                reader.dropped += 1;
                 let number = (index + 1).to_string();
                 reader.notice(tr("Config file, line {line}: not understood and ignored.").replace("{line}", &number));
             }
@@ -425,6 +429,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
             Some(Line::Table(name)) => {
                 skipping = !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys");
                 if skipping {
+                    reader.dropped += 1;
                     reader.notice(tr("Unknown section [{name}] ignored.").replace("{name}", &name));
                 }
                 section = name;
@@ -436,7 +441,12 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
             }
         }
     }
-    Parsed { report: LoadReport { settings: reader.out, notices: reader.notices }, syntax_errors: reader.syntax_errors, recognized: reader.recognized }
+    Parsed {
+        report: LoadReport { settings: reader.out, notices: reader.notices },
+        syntax_errors: reader.syntax_errors,
+        recognized: reader.recognized,
+        dropped: reader.dropped,
+    }
 }
 
 struct Reader<'a> {
@@ -446,6 +456,7 @@ struct Reader<'a> {
     seen: HashSet<String>,
     syntax_errors: usize,
     recognized: usize,
+    dropped: usize,
 }
 
 impl Reader<'_> {
@@ -470,6 +481,7 @@ impl Reader<'_> {
     fn pair(&mut self, section: &str, key: &str, value: Value) {
         let name = if section.is_empty() { key.to_owned() } else { format!("{section}.{key}") };
         if !self.seen.insert(name.clone()) {
+            self.dropped += 1;
             self.notice(tr("Setting '{name}' appears more than once; the later one is ignored.").replace("{name}", &name));
             return;
         }
@@ -480,10 +492,13 @@ impl Reader<'_> {
         let known = match (section, key) {
             ("", "version") => {
                 match value {
-                    Value::Int(v) if v > SCHEMA_VERSION => self.notice(
-                        tr("The config file is from a newer Patina (schema {version}); unknown settings are ignored.")
-                            .replace("{version}", &v.to_string()),
-                    ),
+                    Value::Int(v) if v > SCHEMA_VERSION => {
+                        self.dropped += 1;
+                        self.notice(
+                            tr("The config file is from a newer Patina (schema {version}); unknown settings are ignored.")
+                                .replace("{version}", &v.to_string()),
+                        )
+                    }
                     Value::Int(v) if v >= 1 => {}
                     _ => self.invalid(&name),
                 }
@@ -572,6 +587,7 @@ impl Reader<'_> {
         if known {
             self.recognized += 1;
         } else {
+            self.dropped += 1;
             self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", &name));
         }
     }
@@ -608,6 +624,7 @@ impl Reader<'_> {
                 if self.out.keys.len() < MAX_KEY_ENTRIES {
                     self.out.keys.insert(action.to_owned(), chord);
                 } else {
+                    self.dropped += 1;
                     self.notice(tr("Too many shortcuts in the config file; the rest is ignored.").to_owned());
                 }
             }
@@ -685,17 +702,191 @@ fn quote(text: &str) -> String {
     out
 }
 
-/// Atomic write: temp file (mode 600) in the same directory, then rename. A
-/// symbolic link at `path` is replaced, never followed.
+// Protecting a file Patina did not fully understand
+//
+// Before a save replaces a config file whose content Patina could not fully
+// take in (not readable as UTF-8, over the size limit, lines it cannot parse,
+// unknown sections or settings, duplicates, a newer schema version), that file
+// is first copied to `config.toml.bak` (mode 600, written atomically); then the
+// save goes ahead and a notice names the backup. Saves are not refused instead:
+// zoom and the settings dialog save on their own, and changes that silently do
+// not persist would surprise the user too, while the backup keeps every byte.
+//
+// The check looks at the file on disk at the moment of the save, not at what
+// was read at startup or on the last reload: what must not get lost is exactly
+// what is about to be replaced. That also covers edits made since the last poll
+// and a second Patina window that already rewrote the file.
+//
+// Rule for the backup file: a backup that this process wrote is never
+// overwritten with different content. If the file needs a backup a second time
+// in the same run while that backup still exists, the save is refused with a
+// notice; nothing is lost, and fixing the file or moving the backup away lets
+// saves go through again. A backup left over from an earlier run is replaced.
+
+/// Backup files written by this process (see above).
+#[derive(Debug, Default)]
+pub struct Backups {
+    written: Vec<PathBuf>,
+}
+
+/// What a successful `save` did.
+#[derive(Debug, PartialEq)]
+pub enum Saved {
+    Written,
+    /// The replaced file had content Patina could not keep; it is preserved at this path.
+    BackedUp(PathBuf),
+}
+
+#[derive(Debug)]
+pub enum SaveError {
+    Io(io::Error),
+    /// The file needs a backup, but this path already holds a different backup from this run.
+    BackupInUse(PathBuf),
+}
+
+impl From<io::Error> for SaveError {
+    fn from(err: io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+impl Saved {
+    /// The notice to show, if any (already translated).
+    pub fn notice(&self) -> Option<String> {
+        match self {
+            Self::Written => None,
+            Self::BackedUp(backup) => Some(fill(
+                tr("The config file had content Patina could not keep; the previous version was saved as {path}."),
+                &[("path", &backup.display().to_string())],
+            )),
+        }
+    }
+}
+
+impl SaveError {
+    /// The notice to show (already translated).
+    pub fn notice(&self) -> String {
+        match self {
+            Self::Io(err) => fill(tr("Settings could not be saved: {error}"), &[("error", &err.to_string())]),
+            Self::BackupInUse(backup) => fill(
+                tr("Settings were not saved: the config file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
+                &[("path", &backup.display().to_string())],
+            ),
+        }
+    }
+}
+
+/// `config.toml` → `config.toml.bak` next to it.
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().map_or_else(|| "config.toml".into(), std::ffi::OsStr::to_os_string);
+    name.push(".bak");
+    path.with_file_name(name)
+}
+
+/// Saves the settings; first backs up a file that would lose content (see above).
+pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
+    let mut saved = Saved::Written;
+    if would_lose_content(path)? {
+        let backup = backup_path(path);
+        let identical = same_content(path, &backup)?;
+        if !identical {
+            if backups.written.contains(&backup) && fs::symlink_metadata(&backup).is_ok() {
+                return Err(SaveError::BackupInUse(backup));
+            }
+            write_atomic(&backup, |out| io::copy(&mut fs::File::open(path)?, out).map(drop))?;
+        }
+        if !backups.written.contains(&backup) {
+            backups.written.push(backup.clone());
+        }
+        saved = Saved::BackedUp(backup);
+    }
+    save_to(path, settings)?;
+    Ok(saved)
+}
+
+/// True if rewriting the file at `path` would drop content (a missing file has none).
+fn would_lose_content(path: &Path) -> io::Result<bool> {
+    let bytes = match read_capped(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        other => other?,
+    };
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Ok(true);
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(true);
+    };
+    Ok(parse_onto(&text, &Settings::default()).dropped > 0)
+}
+
+/// Reads at most `MAX_FILE_BYTES + 1` bytes (one more than allowed, to detect oversized files).
+fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// True if both files exist and have the same bytes.
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let open = |path: &Path| match fs::File::open(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        other => other.map(Some),
+    };
+    let (Some(a), Some(b)) = (open(a)?, open(b)?) else {
+        return Ok(false);
+    };
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut a, mut b) = (io::BufReader::new(a), io::BufReader::new(b));
+    let (mut left, mut right) = ([0u8; 8192], [0u8; 8192]);
+    loop {
+        let read = a.read(&mut left)?;
+        if read == 0 {
+            return Ok(b.read(&mut right[..1])? == 0);
+        }
+        b.read_exact(&mut right[..read]).map_err(|_| io::Error::other("file changed while comparing"))?;
+        if left[..read] != right[..read] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Atomic write of the settings: see `write_atomic`. Does not look at what it replaces.
 pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
-    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    write_atomic(path, |file| file.write_all(serialize(settings).as_bytes()))
+}
+
+/// Makes the temp file names of `write_atomic` unique within the process.
+static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// Atomic write: temp file (mode 600) in the same directory, then rename. A
+/// symbolic link at `path` is replaced, never followed. The directory gets mode
+/// 700, also when it already existed.
+fn write_atomic(path: &Path, write: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    if let Some(dir) = dir {
+        // `mode` only applies to directories this call creates.
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    let dir = dir.unwrap_or(Path::new("."));
     let name = path.file_name().map_or_else(|| "config".into(), |name| name.to_string_lossy().into_owned());
-    let temp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let temp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
     let result: io::Result<()> = (|| {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
-        file.write_all(serialize(settings).as_bytes())?;
+        // `create_new` never follows a symbolic link. A leftover with the same name
+        // (crash plus PID reuse) is removed once; removing a link does not follow it either.
+        let open = || fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp);
+        let mut file = match open() {
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                fs::remove_file(&temp)?;
+                open()?
+            }
+            other => other?,
+        };
+        // Independent of the umask.
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        write(&mut file)?;
         file.sync_all()?;
         fs::rename(&temp, path)
     })();
@@ -711,8 +902,6 @@ pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
     /// A fresh directory below the system temp dir, removed on drop.
@@ -950,9 +1139,10 @@ mod tests {
             }
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             let report = parse(&text);
-            // Whatever came out must be valid.
+            // Whatever came out must be valid, and writing it back loses nothing.
             assert_eq!(report.settings.clone().clamped(), report.settings, "{text:?}");
             assert_eq!(parse(&serialize(&report.settings)).settings, report.settings, "{text:?}");
+            assert_eq!(parse_onto(&serialize(&report.settings), &Settings::default()).dropped, 0, "{text:?}");
         }
     }
 
@@ -1006,6 +1196,128 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "precious");
         assert!(!fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
         assert!(fs::read_to_string(&path).unwrap().contains("[general]"));
+    }
+
+    #[test]
+    fn save_tightens_an_existing_directory() {
+        let temp = TempDir::new();
+        let dir = temp.0.join("patina");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        save_to(&dir.join("config.toml"), &Settings::default()).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+    }
+
+    #[test]
+    fn save_survives_stale_temp_files() {
+        let temp = TempDir::new();
+        let path = temp.0.join("config.toml");
+        let victim = temp.0.join("victim.txt");
+        fs::write(&victim, "precious").unwrap();
+        // Leftovers with the names the next saves will use (as after a crash plus PID reuse),
+        // one of them a symbolic link that must not be followed.
+        let next = TEMP_COUNTER.load(Ordering::Relaxed);
+        for n in next..next + 32 {
+            let stale = temp.0.join(format!(".config.toml.{}.{n}.tmp", std::process::id()));
+            if n == next {
+                std::os::unix::fs::symlink(&victim, &stale).unwrap();
+            } else {
+                fs::write(&stale, "stale").unwrap();
+            }
+        }
+        save_to(&path, &custom()).unwrap();
+        assert_eq!(load_from(&path).settings, custom());
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "precious");
+        assert_eq!(mode(&path), 0o600);
+    }
+
+    #[test]
+    fn save_backs_up_a_file_it_cannot_keep() {
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("latin-1 byte", b"[appearance]\nfont_family = \"Caf\xe9 Mono\"\n".to_vec()),
+            ("too large", [b"version = 1\n".as_slice(), vec![b'#'; MAX_FILE_BYTES as usize].as_slice()].concat()),
+            ("only syntax errors", b"this is not toml\n[[[\n".to_vec()),
+            ("underscore number", b"[terminal]\nscrollback_lines = 1_000\ncursor_blink = true\n".to_vec()),
+            ("array", b"[general]\ncheck_updates = false\nlanguages = [\"de\", \"en\"]\n".to_vec()),
+            ("newer schema", b"version = 2\n[general]\ncheck_updates = false\n".to_vec()),
+            ("unknown setting", b"[general]\ncolour = \"red\"\n".to_vec()),
+            ("unknown section", b"[profiles]\nname = \"work\"\n".to_vec()),
+            ("duplicate", b"[general]\ncheck_updates = false\ncheck_updates = true\n".to_vec()),
+        ];
+        for (case, original) in cases {
+            let temp = TempDir::new();
+            let path = temp.0.join("patina").join("config.toml");
+            fs::create_dir(path.parent().unwrap()).unwrap();
+            fs::write(&path, &original).unwrap();
+            let mut backups = Backups::default();
+            let saved = save(&path, &custom(), &mut backups).unwrap();
+            let backup = temp.0.join("patina").join("config.toml.bak");
+            assert_eq!(saved, Saved::BackedUp(backup.clone()), "{case}");
+            assert!(saved.notice().unwrap().contains("config.toml.bak"), "{case}");
+            assert_eq!(fs::read(&backup).unwrap(), original, "{case}");
+            assert_eq!(mode(&backup), 0o600, "{case}");
+            assert_eq!(load_from(&path).settings, custom(), "{case}");
+            // The rewritten file is Patina's own: the next save needs no backup.
+            assert_eq!(save(&path, &Settings::default(), &mut backups).unwrap(), Saved::Written, "{case}");
+            assert_eq!(fs::read(&backup).unwrap(), original, "{case}");
+        }
+    }
+
+    #[test]
+    fn save_needs_no_backup_for_missing_clean_or_merely_invalid_files() {
+        let temp = TempDir::new();
+        let path = temp.0.join("config.toml");
+        let mut backups = Backups::default();
+        assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::Written, "missing");
+        for text in ["", "# just a comment\n", "[appearance]\nfont_size = \"big\"\n[general]\nlanguage = \"klingon\"\n", "version = 0\n"] {
+            fs::write(&path, text).unwrap();
+            assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::Written, "{text:?}");
+        }
+        assert!(!backup_path(&path).exists());
+    }
+
+    #[test]
+    fn backup_from_this_run_is_never_overwritten() {
+        let temp = TempDir::new();
+        let path = temp.0.join("config.toml");
+        let backup = backup_path(&path);
+        assert_eq!(backup, temp.0.join("config.toml.bak"));
+        // A backup from an earlier run is replaced.
+        fs::write(&backup, "older run").unwrap();
+        fs::write(&path, "first = broken\n").unwrap();
+        let mut backups = Backups::default();
+        assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::BackedUp(backup.clone()));
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "first = broken\n");
+
+        // Broken again in the same run: refused, both files stay as they are.
+        fs::write(&path, "second = broken\n").unwrap();
+        let err = save(&path, &custom(), &mut backups).unwrap_err();
+        assert!(matches!(&err, SaveError::BackupInUse(p) if *p == backup), "{err:?}");
+        assert!(err.notice().contains("config.toml.bak"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second = broken\n");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "first = broken\n");
+
+        // Once the backup is moved away, the save goes through with a fresh backup.
+        fs::rename(&backup, temp.0.join("kept.bak")).unwrap();
+        assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::BackedUp(backup.clone()));
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "second = broken\n");
+
+        // A backup that already holds exactly the file is fine (e.g. after a failed write).
+        fs::write(&path, "second = broken\n").unwrap();
+        assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::BackedUp(backup.clone()));
+        assert_eq!(load_from(&path).settings, custom());
+    }
+
+    #[test]
+    fn unreadable_file_is_not_replaced() {
+        let temp = TempDir::new();
+        // A directory where the file should be cannot be read, so it is not replaced.
+        let path = temp.0.join("config.toml");
+        fs::create_dir(&path).unwrap();
+        let err = save(&path, &Settings::default(), &mut Backups::default()).unwrap_err();
+        assert!(matches!(err, SaveError::Io(_)));
+        assert!(path.is_dir());
+        assert!(!backup_path(&path).exists());
     }
 
     #[test]

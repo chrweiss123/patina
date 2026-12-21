@@ -31,9 +31,12 @@ use serde::{Deserialize, Serialize};
 /// Schema version of the file; other versions are ignored.
 pub const VERSION: u32 = 1;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
-const MAX_TABS: usize = 32;
-const MAX_PANES_PER_TAB: usize = 64;
-const MAX_DEPTH: usize = 32;
+// Bounds against hostile files, far above what the app produces in practice (it
+// enforces no limits itself). The JSON parser's recursion limit (128 levels)
+// caps the readable nesting anyway; `MAX_DEPTH` stays well below it.
+const MAX_TABS: usize = 256;
+const MAX_PANES_PER_TAB: usize = 256;
+const MAX_DEPTH: usize = 100;
 const MAX_PATH_BYTES: usize = 4096;
 const MIN_RATIO: f32 = 0.1;
 const MAX_RATIO: f32 = 0.9;
@@ -148,6 +151,14 @@ impl Layout {
     }
 }
 
+/// Index (among the created panes) of the pane to focus after a restore.
+/// `origins[i]` is the snapshot leaf index the i-th created pane came from;
+/// leaves whose shell failed to start are missing. Falls back to the first pane
+/// if the saved focus is among the missing ones.
+pub fn restored_focus(origins: &[usize], saved_focus: usize) -> usize {
+    origins.iter().position(|origin| *origin == saved_focus).unwrap_or(0)
+}
+
 /// The panes of a live grid in the order used by `TabSnap::focus`.
 pub fn leaf_handles(node: &pane_grid::Node) -> Vec<pane_grid::Pane> {
     match node {
@@ -165,7 +176,8 @@ pub fn leaf_handles(node: &pane_grid::Node) -> Vec<pane_grid::Pane> {
 // ---------------------------------------------------------------------------
 
 /// Clamps and validates a snapshot read from disk. `None`: unusable (wrong
-/// version or nothing left). Tabs that break the limits are dropped.
+/// version or nothing left). Tabs beyond `MAX_TABS` are cut off; a tab with too
+/// many panes or too deep nesting is dropped (both are logged).
 pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     if snapshot.version != VERSION {
         return None;
@@ -173,12 +185,18 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     let wanted = snapshot.active;
     let mut dropped_before = 0;
     let mut tabs = Vec::new();
+    let total = snapshot.tabs.len();
     for (index, tab) in snapshot.tabs.into_iter().enumerate() {
         if tabs.len() >= MAX_TABS {
+            eprintln!("Session: only the first {MAX_TABS} tabs are restored, {} more are left out", total - index);
             break;
         }
         let mut panes = 0;
         let Some(layout) = sanitize_layout(tab.layout, 0, &mut panes) else {
+            eprintln!(
+                "Session: tab {} is not restored (more than {MAX_PANES_PER_TAB} panes or nested deeper than {MAX_DEPTH})",
+                index + 1
+            );
             // A dropped tab shifts the ones behind it.
             if index < wanted {
                 dropped_before += 1;
@@ -282,8 +300,16 @@ pub fn save(file: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
     let json = serde_json::to_vec_pretty(snapshot).map_err(std::io::Error::other)?;
     let tmp = dir.join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
     let written = (|| {
-        let mut out = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        // `create_new` never follows a symbolic link; a leftover from a crash is removed once.
+        let open = || std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp);
+        let mut out = match open() {
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                std::fs::remove_file(&tmp)?;
+                open()?
+            }
+            other => other?,
+        };
+        out.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         out.write_all(&json)?;
         out.sync_all()?;
         std::fs::rename(&tmp, file)
@@ -366,6 +392,65 @@ mod tests {
             .unwrap();
         assert!(matches!(config, Configuration::Pane(PaneSnap { cwd: Some(ref c), .. }) if c == "/b"));
         assert!(layout.to_configuration::<()>(&mut |_| None).is_none());
+    }
+
+    #[test]
+    fn focus_follows_the_saved_leaf_when_shells_fail() {
+        // Leaves [A, B, C], focus on B. A failed: created panes are [B, C].
+        assert_eq!(restored_focus(&[1, 2], 1), 0);
+        assert_eq!(restored_focus(&[0, 1, 2], 1), 1);
+        assert_eq!(restored_focus(&[0, 2], 2), 1);
+        // The focused leaf itself failed: the first pane.
+        assert_eq!(restored_focus(&[0, 2], 1), 0);
+        assert_eq!(restored_focus(&[], 0), 0);
+    }
+
+    #[test]
+    fn limits_are_generous_and_survive_the_json_round_trip() {
+        let dir = temp_dir("limits");
+        let file = dir.join("session.json");
+        // Many tabs: the first MAX_TABS are kept, in order.
+        let tabs: Vec<TabSnap> = (0..MAX_TABS + 44).map(|i| TabSnap { focus: 0, layout: pane(&format!("/t{i}"), None) }).collect();
+        save(&file, &Snapshot { version: VERSION, active: 3, tabs }).unwrap();
+        let loaded = load(&file).unwrap();
+        assert_eq!(loaded.tabs.len(), MAX_TABS);
+        assert_eq!(loaded.tabs[MAX_TABS - 1].layout, pane(&format!("/t{}", MAX_TABS - 1), None));
+        assert_eq!(loaded.active, 3);
+        // A tab nested as deep as allowed, with as many panes as allowed, still loads.
+        let mut chain = pane("/", None);
+        for _ in 0..MAX_DEPTH {
+            chain = split(SplitAxis::Vertical, 0.5, chain, pane("/", None));
+        }
+        let mut wide = pane("/", None);
+        while wide.leaf_count() < MAX_PANES_PER_TAB {
+            wide = split(SplitAxis::Horizontal, 0.5, wide.clone(), wide);
+        }
+        assert_eq!(wide.leaf_count(), MAX_PANES_PER_TAB);
+        let snapshot = Snapshot {
+            version: VERSION,
+            active: 1,
+            tabs: vec![TabSnap { focus: MAX_DEPTH, layout: chain }, TabSnap { focus: 200, layout: wide }],
+        };
+        save(&file, &snapshot).unwrap();
+        assert_eq!(load(&file), Some(snapshot));
+        assert!(MAX_TABS >= 256 && MAX_PANES_PER_TAB >= 256 && MAX_DEPTH >= 64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_replaces_a_stale_temp_file_without_following_it() {
+        let dir = temp_dir("stale");
+        let file = dir.join("patina").join("session.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, "precious").unwrap();
+        let stale = file.parent().unwrap().join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &stale).unwrap();
+        save(&file, &sample()).unwrap();
+        assert_eq!(load(&file), Some(sample()));
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
+        assert!(!stale.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

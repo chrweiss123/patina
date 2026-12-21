@@ -188,6 +188,13 @@ open_settings = "ctrl+comma"
   keeps its current value), numbers out of range are limited, and a hint
   appears in the notice bar. The same applies to unknown settings, reserved
   or duplicate shortcuts. Files larger than 1 MiB are ignored.
+- When Patina saves (zoom, settings dialog) over a file it could not fully take
+  in (not UTF-8, larger than 1 MiB, lines it cannot parse, unknown settings or
+  sections, duplicates, a newer `version`), it first copies that file to
+  `config.toml.bak` (mode 600) and says so in the notice bar. A backup made
+  during the current run is never overwritten: if the file needs another one,
+  the save is refused with a notice until you fix the file or move the backup
+  away. Invalid values of known settings need no backup.
 
 ## Session
 
@@ -201,7 +208,9 @@ when you close the window and every few seconds while something changes. At
 the next start it is restored if "Restore session" is on. A directory that no
 longer exists falls back to your home directory; an unreadable or foreign
 file is ignored and a single fresh tab opens. Closing the last pane with
-`exit` does not overwrite the saved session with an empty one.
+`exit` does not overwrite the saved session with an empty one. Up to 256 tabs
+are restored; a tab with more than 256 panes or splits nested deeper than 100
+levels is left out.
 
 ## Languages
 
