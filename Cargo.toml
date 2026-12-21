@@ -18,6 +18,9 @@ iced = { version = "0.14", default-features = false, features = [
     "canvas",
     "thread-pool",
     "advanced",
+    # Blend colours with alpha like browsers do (without gamma correction); the
+    # translucent design colours are specified that way and look far too light otherwise.
+    "web-colors",
 ] }
 alacritty_terminal = { version = "0.26", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
