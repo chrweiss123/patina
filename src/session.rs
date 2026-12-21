@@ -1,0 +1,219 @@
+//! Eine Terminal-Sitzung: PTY mit Shell plus VT-Zustand (alacritty_terminal).
+
+use std::collections::HashMap;
+use std::io;
+use std::sync::Arc;
+
+use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{Config, Osc52, Term};
+use alacritty_terminal::tty::{self, Options, Shell};
+use iced::futures::channel::mpsc::UnboundedSender;
+
+/// Kennung eines Panes; ordnet Ereignisse der richtigen Sitzung zu.
+pub type PaneId = u64;
+
+/// Maximale Länge eines Fenstertitels in Zeichen.
+const MAX_TITLE_CHARS: usize = 128;
+
+/// Zeilen im Scrollback.
+const SCROLLBACK_LINES: usize = 10_000;
+
+/// Reicht Ereignisse des Terminal-Kerns an die GUI weiter.
+#[derive(Clone)]
+pub struct Listener {
+    id: PaneId,
+    tx: UnboundedSender<(PaneId, Event)>,
+}
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        match event {
+            // Sicherheit: Programme dürfen das Clipboard weder lesen noch schreiben.
+            Event::ClipboardStore(..) | Event::ClipboardLoad(..) => {}
+            other => {
+                // Schlägt nur fehl, wenn die GUI schon beendet ist.
+                let _ = self.tx.unbounded_send((self.id, other));
+            }
+        }
+    }
+}
+
+/// Größe des Rasters in Zellen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridSize {
+    pub columns: usize,
+    pub lines: usize,
+}
+
+impl Dimensions for GridSize {
+    fn total_lines(&self) -> usize {
+        self.lines
+    }
+    fn screen_lines(&self) -> usize {
+        self.lines
+    }
+    fn columns(&self) -> usize {
+        self.columns
+    }
+}
+
+/// Eine laufende Shell samt Terminal-Zustand.
+pub struct Session {
+    pub term: Arc<FairMutex<Term<Listener>>>,
+    notifier: Notifier,
+}
+
+impl Session {
+    /// Startet eine Shell im PTY. Ohne `shell` wird `$SHELL` verwendet
+    /// (Rückfall: Shell aus der Benutzerdatenbank).
+    pub fn new(
+        id: PaneId,
+        shell: Option<Shell>,
+        size: GridSize,
+        cell: (u16, u16),
+        tx: UnboundedSender<(PaneId, Event)>,
+    ) -> io::Result<Self> {
+        let config = Config {
+            scrolling_history: SCROLLBACK_LINES,
+            // Sicherheit: OSC 52 (Clipboard-Zugriff durch Programme) aus.
+            osc52: Osc52::Disabled,
+            ..Config::default()
+        };
+        let listener = Listener { id, tx };
+        let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
+
+        let env = HashMap::from([
+            ("TERM".to_owned(), "xterm-256color".to_owned()),
+            ("COLORTERM".to_owned(), "truecolor".to_owned()),
+        ]);
+        let options = Options { shell, env, ..Options::default() };
+        let pty = tty::new(&options, window_size(size, cell), id)?;
+
+        let event_loop = EventLoop::new(term.clone(), listener, pty, false, false)?;
+        let notifier = Notifier(event_loop.channel());
+        // Der Thread endet mit Msg::Shutdown (siehe Drop) bzw. beim Ende der Shell.
+        event_loop.spawn();
+
+        Ok(Self { term, notifier })
+    }
+
+    /// Schickt Bytes (Tastatureingabe, Einfügen) an die Shell.
+    pub fn write(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
+        self.notifier.notify(bytes);
+    }
+
+    /// Meldet eine neue Größe an Terminal-Zustand und PTY.
+    pub fn resize(&mut self, size: GridSize, cell: (u16, u16)) {
+        self.term.lock().resize(size);
+        self.notifier.on_resize(window_size(size, cell));
+    }
+
+    /// Sichtbarer Inhalt als Text (eine Zeile pro Rasterzeile, ohne Leerraum am Ende).
+    pub fn visible_text(&self) -> String {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let mut out = String::new();
+        for line in 0..grid.screen_lines() {
+            let row = &grid[Line(line as i32)];
+            let mut text = String::new();
+            for col in 0..grid.columns() {
+                let cell = &row[Column(col)];
+                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    text.push(cell.c);
+                }
+            }
+            out.push_str(text.trim_end());
+            out.push('\n');
+        }
+        out
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.notifier.0.send(Msg::Shutdown);
+    }
+}
+
+fn window_size(size: GridSize, cell: (u16, u16)) -> WindowSize {
+    WindowSize {
+        num_lines: size.lines as u16,
+        num_cols: size.columns as u16,
+        cell_width: cell.0,
+        cell_height: cell.1,
+    }
+}
+
+/// Macht einen von einem Programm gesetzten Titel unschädlich:
+/// Steuerzeichen werden entfernt, die Länge wird begrenzt.
+pub fn sanitize_title(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TITLE_CHARS)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn title_without_control_characters() {
+        assert_eq!(sanitize_title("a\x1b[31mb\nc\u{7}d"), "a[31mbcd");
+    }
+
+    #[test]
+    fn title_is_truncated() {
+        let long = "x".repeat(1000);
+        assert_eq!(sanitize_title(&long).chars().count(), MAX_TITLE_CHARS);
+    }
+
+    /// Wartet, bis der sichtbare Text `needle` enthält (höchstens 5 Sekunden).
+    fn wait_for(session: &Session, needle: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if session.visible_text().contains(needle) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn shell_runs_commands_and_gets_resized() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 80, lines: 24 };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let mut session = Session::new(1, Some(shell), size, (8, 16), tx).unwrap();
+
+        // Ergebnis einer Rechnung kommt nur von der laufenden Shell, nicht vom Echo.
+        session.write(b"echo hallo-$((6*7))\n".as_slice());
+        assert!(wait_for(&session, "hallo-42"), "{}", session.visible_text());
+
+        session.resize(GridSize { columns: 40, lines: 10 }, (8, 16));
+        session.write(b"stty size\n".as_slice());
+        assert!(wait_for(&session, "10 40"), "{}", session.visible_text());
+    }
+
+    #[test]
+    fn osc52_does_not_reach_the_gui() {
+        let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 80, lines: 24 };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let session = Session::new(2, Some(shell), size, (8, 16), tx).unwrap();
+
+        // OSC 52 setzt "aGFsbG8=" (hallo) ins Clipboard; danach eine Marke.
+        session.write(b"printf '\\033]52;c;aGFsbG8=\\007marke-ok\\n'\n".as_slice());
+        assert!(wait_for(&session, "marke-ok"));
+        while let Ok((_, event)) = rx.try_recv() {
+            assert!(!matches!(event, Event::ClipboardStore(..) | Event::ClipboardLoad(..)));
+        }
+    }
+}

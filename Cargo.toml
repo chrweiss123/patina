@@ -16,6 +16,8 @@ iced = { version = "0.14", default-features = false, features = [
     "canvas",
     "thread-pool",
 ] }
+# serde wird nicht gebraucht (keine Konfigurationsdatei)
+alacritty_terminal = { version = "0.26", default-features = false }
 
 [profile.dev]
 # Weniger Debug-Info spart Bauzeit und Speicher
