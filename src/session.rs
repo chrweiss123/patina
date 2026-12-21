@@ -225,6 +225,19 @@ impl Drop for Session {
     }
 }
 
+/// Umgebungsvariablen der Startbenachrichtigung (X11 bzw. Wayland, xdg-activation).
+const STARTUP_ENV: [&str; 2] = ["DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN"];
+
+/// Entfernt die Variablen der Startbenachrichtigung aus der eigenen Umgebung. Sie
+/// gelten nur für das Fenster von Patina; Shells und Hilfsprogramme (`xdg-open`,
+/// `pkexec`) dürfen sie nicht erben, sonst würden sie das Token missbrauchen.
+/// Muss vor dem Start weiterer Threads aufgerufen werden.
+pub fn clear_startup_env() {
+    for name in STARTUP_ENV {
+        std::env::remove_var(name);
+    }
+}
+
 fn window_size(size: GridSize, cell: (u16, u16)) -> WindowSize {
     WindowSize {
         num_lines: size.lines as u16,
@@ -285,6 +298,23 @@ mod tests {
         session.resize(GridSize { columns: 40, lines: 10 }, (8, 16));
         session.write(b"stty size\n".as_slice());
         assert!(wait_for(&session, "10 40"), "{}", session.visible_text());
+    }
+
+    #[test]
+    fn startup_env_is_not_passed_to_the_shell() {
+        for name in STARTUP_ENV {
+            std::env::set_var(name, "geheim");
+        }
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize { columns: 80, lines: 24 };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let session = Session::new(5, Some(shell), None, size, (8, 16), tx).unwrap();
+        session.write(b"echo a=${XDG_ACTIVATION_TOKEN:-leer} b=${DESKTOP_STARTUP_ID:-leer}\n".as_slice());
+        assert!(wait_for(&session, "a=leer b=leer"), "{}", session.visible_text());
+
+        // Auch die eigene Umgebung wird bereinigt.
+        clear_startup_env();
+        assert!(STARTUP_ENV.iter().all(|name| std::env::var_os(name).is_none()));
     }
 
     #[test]

@@ -3,15 +3,26 @@
 //! am Fensterrand und Darstellung als Overlay über der Hauptansicht.
 
 use alacritty_terminal::term::TermMode;
+use crate::colors::{self, to_iced};
 use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space, text};
 use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
 
-// Farben im Patina-Schema; später durch colors.rs ersetzen.
-const MENU_BACKGROUND: Color = Color::from_rgb8(0x1b, 0x18, 0x16);
-const MENU_BORDER: Color = Color::from_rgb8(0x3a, 0x30, 0x2a);
-const MENU_HOVER: Color = Color::from_rgb8(0x2a, 0x1f, 0x1a);
-const MENU_TEXT: Color = Color::from_rgb8(0xf4, 0xf0, 0xe8);
-const MENU_TEXT_MUTED: Color = Color::from_rgb8(0xa3, 0x9a, 0x8e);
+// Farben aus dem Patina-Schema (colors.rs).
+fn menu_background() -> Color {
+    to_iced(colors::SURFACE)
+}
+fn menu_border() -> Color {
+    to_iced(colors::BORDER_INACTIVE)
+}
+fn menu_hover() -> Color {
+    to_iced(colors::SURFACE_HOVER)
+}
+fn menu_text() -> Color {
+    to_iced(colors::FOREGROUND)
+}
+fn menu_text_muted() -> Color {
+    to_iced(colors::TEXT_MUTED)
+}
 /// Ausgegraute Einträge: gedämpfter als der normale gedämpfte Text.
 const MENU_TEXT_DISABLED: Color = Color::from_rgb8(0x6b, 0x64, 0x5b);
 
@@ -130,7 +141,7 @@ fn menu_widget<'a>(items: &[Item]) -> Element<'a, Message> {
                 .width(Length::Fill)
                 .height(Length::Fixed(1.0))
                 .style(|_theme| container::Style {
-                    background: Some(Background::Color(MENU_BORDER)),
+                    background: Some(Background::Color(menu_border())),
                     ..container::Style::default()
                 }),
         )
@@ -144,15 +155,15 @@ fn menu_widget<'a>(items: &[Item]) -> Element<'a, Message> {
         .width(Length::Fixed(size.width))
         .height(Length::Fixed(size.height))
         .style(|_theme| container::Style {
-            background: Some(Background::Color(MENU_BACKGROUND)),
-            border: Border { color: MENU_BORDER, width: 1.0, radius: 4.0.into() },
+            background: Some(Background::Color(menu_background())),
+            border: Border { color: menu_border(), width: 1.0, radius: 4.0.into() },
             ..container::Style::default()
         })
         .into()
 }
 
 fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
-    let shortcut_color = if entry.enabled { MENU_TEXT_MUTED } else { MENU_TEXT_DISABLED };
+    let shortcut_color = if entry.enabled { menu_text_muted() } else { MENU_TEXT_DISABLED };
     let content = row![
         text(entry.label).size(TEXT_SIZE),
         space::horizontal(),
@@ -175,8 +186,8 @@ fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
 
 fn entry_style(status: button::Status) -> button::Style {
     let (background, text_color) = match status {
-        button::Status::Active => (Color::TRANSPARENT, MENU_TEXT),
-        button::Status::Hovered | button::Status::Pressed => (MENU_HOVER, MENU_TEXT),
+        button::Status::Active => (Color::TRANSPARENT, menu_text()),
+        button::Status::Hovered | button::Status::Pressed => (menu_hover(), menu_text()),
         button::Status::Disabled => (Color::TRANSPARENT, MENU_TEXT_DISABLED),
     };
     button::Style {
