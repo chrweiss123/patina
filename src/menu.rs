@@ -107,6 +107,7 @@ pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
         entry(Action::Copy, "Copy", can_copy),
         entry(Action::Paste, "Paste", true),
         entry(Action::SelectAll, "Select all", true),
+        entry(Action::Search, "Search", true),
         Item::Separator,
         entry(Action::SplitBelow, "Split below", true),
         entry(Action::SplitBeside, "Split beside", true),
@@ -274,6 +275,7 @@ mod tests {
         for action in [
             Action::Paste,
             Action::SelectAll,
+            Action::Search,
             Action::SplitBelow,
             Action::SplitBeside,
             Action::RenamePane,
@@ -299,6 +301,7 @@ mod tests {
                 "Copy [Ctrl+Shift+C]",
                 "Paste [Ctrl+Shift+V]",
                 "Select all [Ctrl+Shift+A]",
+                "Search [Ctrl+Shift+F]",
                 "-",
                 "Split below [Ctrl+Shift+O]",
                 "Split beside [Ctrl+Shift+E]",
@@ -323,7 +326,7 @@ mod tests {
     fn menu_size_adds_items_separators_and_padding() {
         let size = menu_size(&items(true, &Keymap::default()));
         assert_eq!(size.width, MENU_WIDTH);
-        assert_eq!(size.height, 8.0 * ITEM_HEIGHT + 3.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
+        assert_eq!(size.height, 9.0 * ITEM_HEIGHT + 3.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
     }
 
     #[test]

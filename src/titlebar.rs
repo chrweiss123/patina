@@ -54,14 +54,20 @@ const TAB_PADDING: f32 = 8.0;
 const CLOSE_SIZE: f32 = 18.0;
 const BUTTON_SIZE: f32 = 26.0;
 const LOGO_SIZE: f32 = 24.0;
-/// Space in the header bar besides the tab strip: padding, logo, window
-/// buttons, the gaps between them and the fixed "+" button. The tab row
+/// Buttons on the right of the header bar: broadcast, search, settings,
+/// minimize, maximize and close.
+const CONTROL_COUNT: f32 = 6.0;
+/// Space in the header bar besides the tab strip: padding, logo, the buttons
+/// on the right, the gaps between them and the fixed "+" button. The tab row
 /// `[strip, +, filler]` has two gaps, and the flex layout reserves both.
-const CHROME_WIDTH: f32 =
-    2.0 * 8.0 + LOGO_SIZE + 8.0 + CONTROLS_WIDTH + 8.0 + 2.0 * TAB_SPACING + BUTTON_SIZE;
-/// Buttons on the right: broadcast, settings, minimize, maximize, close (4 px apart).
-const CONTROL_BUTTONS: f32 = 5.0;
-const CONTROLS_WIDTH: f32 = CONTROL_BUTTONS * BUTTON_SIZE + (CONTROL_BUTTONS - 1.0) * 4.0;
+const CHROME_WIDTH: f32 = 2.0 * 8.0
+    + LOGO_SIZE
+    + 8.0
+    + CONTROL_COUNT * BUTTON_SIZE
+    + (CONTROL_COUNT - 1.0) * 4.0
+    + 8.0
+    + 2.0 * TAB_SPACING
+    + BUTTON_SIZE;
 
 /// Width of the invisible zones for resizing the window.
 const EDGE: f32 = 4.0;
@@ -87,6 +93,8 @@ pub enum Event {
     /// Pointer enters a tab or leaves all of them.
     HoverTab(Option<TabId>),
     NewTab,
+    /// The magnifier button: open the search bar in the focused pane.
+    OpenSearch,
     /// The gear button: open the settings dialog.
     OpenSettings,
     /// The broadcast button: switch broadcast for the active tab (or its group).
@@ -251,6 +259,7 @@ impl<M> Program<M> for Logo {
 #[derive(Clone, Copy)]
 enum Glyph {
     Plus,
+    Search,
     Gear,
     Broadcast,
     Minimize,
@@ -283,6 +292,15 @@ impl<M> Program<M> for GlyphProgram {
                 let r = w * 0.28;
                 line(&mut frame, (cx - r, cy), (cx + r, cy));
                 line(&mut frame, (cx, cy - r), (cx, cy + r));
+            }
+            Glyph::Search => {
+                // A magnifying glass: a lens with a handle to the lower right.
+                let radius = w * 0.2;
+                let (lx, ly) = (cx - w * 0.06, cy - h * 0.06);
+                frame.stroke(&Path::circle(Point::new(lx, ly), radius), stroke);
+                let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+                let start = (lx + radius * diagonal, ly + radius * diagonal);
+                line(&mut frame, start, (cx + w * 0.26, cy + h * 0.26));
             }
             Glyph::Gear => {
                 // A ring with eight teeth.
@@ -443,6 +461,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let maximize = if bar.maximized { Glyph::Restore } else { Glyph::Maximize };
     let controls = row![
         broadcast_button(bar.broadcast),
+        glyph_button(Glyph::Search, BUTTON_SIZE, text_color(), Event::OpenSearch),
         glyph_button(Glyph::Gear, BUTTON_SIZE, text_color(), Event::OpenSettings),
         glyph_button(Glyph::Minimize, BUTTON_SIZE, text_color(), Event::Minimize),
         glyph_button(maximize, BUTTON_SIZE, text_color(), Event::ToggleMaximize),
@@ -562,12 +581,12 @@ mod tests {
         assert_eq!(at(799.0 - CORNER, 599.0 - CORNER), "None");
     }
 
-    /// Bounds of the logo and the four window buttons in a bar of `width`,
+    /// Bounds of the logo and the buttons on the right in a bar of `width`,
     /// as `view` lays them out (8 px padding, buttons 4 px apart, centred).
     fn bar_controls(width: f32) -> Vec<Rectangle> {
         let centred = |x: f32, side: f32| Rectangle { x, y: (BAR_HEIGHT - side) / 2.0, width: side, height: side };
         let mut controls = vec![centred(8.0, LOGO_SIZE)];
-        for i in 0..4 {
+        for i in 0..CONTROL_COUNT as usize {
             let right = width - 8.0 - i as f32 * (BUTTON_SIZE + 4.0);
             controls.push(centred(right - BUTTON_SIZE, BUTTON_SIZE));
         }

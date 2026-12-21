@@ -84,7 +84,10 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+C            | Copy selection                                 | `copy`          |
 | Ctrl+Shift+V            | Paste                                          | `paste`         |
 | Ctrl+Shift+A            | Select all (including scrollback)              | `select_all`    |
-| Ctrl+Shift+F            | Search bar                                     | `search`        |
+| Ctrl+Shift+F            | Search bar (also: context menu, magnifier button) | `search`     |
+| Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
+| Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
+| Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |
 | Ctrl+Plus               | Zoom in                                        | `zoom_in`       |
 | Ctrl+Minus              | Zoom out                                       | `zoom_out`      |
 | Ctrl+0                  | Reset zoom                                     | `zoom_reset`    |
@@ -92,6 +95,10 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Comma              | Open settings                                  | `open_settings` |
 | Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
+
+The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
+ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
+their normal terminal encoding.
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Zoom changes the font size and is
