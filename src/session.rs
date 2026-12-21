@@ -9,7 +9,9 @@ use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSi
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::{Config, Osc52, Term};
+use alacritty_terminal::index::{Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
 use alacritty_terminal::tty::{self, Options, Shell};
 use iced::futures::channel::mpsc::UnboundedSender;
 
@@ -138,6 +140,37 @@ impl Session {
     /// Scrollt die Ansicht (positiv = in den Verlauf, negativ = Richtung Ende).
     pub fn scroll(&self, lines: i32) {
         self.term.lock().scroll_display(Scroll::Delta(lines));
+    }
+
+    /// Springt ans Ende (aktuelle Ausgabe).
+    pub fn scroll_to_bottom(&self) {
+        self.term.lock().scroll_display(Scroll::Bottom);
+    }
+
+    /// Aktuelle Terminal-Modi (Maus, Cursor-Tasten, Einfügemodus …).
+    pub fn mode(&self) -> TermMode {
+        *self.term.lock().mode()
+    }
+
+    /// Beginnt eine Auswahl.
+    pub fn start_selection(&self, kind: SelectionType, point: Point, side: Side) {
+        self.term.lock().selection = Some(Selection::new(kind, point, side));
+    }
+
+    /// Zieht das Ende der laufenden Auswahl.
+    pub fn update_selection(&self, point: Point, side: Side) {
+        if let Some(selection) = &mut self.term.lock().selection {
+            selection.update(point, side);
+        }
+    }
+
+    pub fn clear_selection(&self) {
+        self.term.lock().selection = None;
+    }
+
+    /// Ausgewählter Text, `None` bei leerer Auswahl.
+    pub fn selection_text(&self) -> Option<String> {
+        self.term.lock().selection_to_string().filter(|text| !text.is_empty())
     }
 
     /// Sichtbarer Inhalt als Text (eine Zeile pro Rasterzeile, ohne Leerraum am Ende).

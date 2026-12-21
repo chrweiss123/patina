@@ -3,6 +3,9 @@
 
 use std::sync::Arc;
 
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
+use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Term, TermMode};
@@ -15,6 +18,7 @@ use iced::mouse::{self, ScrollDelta};
 use iced::widget::canvas::{self, Action, Cache, Event, Frame, Geometry, Program, Text};
 use iced::widget::text::{Alignment, LineHeight, Shaping, Wrapping};
 use iced::{Font, Pixels, Point, Rectangle, Renderer, Size, Theme};
+use std::time::{Duration, Instant};
 
 use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index, to_iced};
@@ -26,6 +30,8 @@ pub const FONT_SIZE: f32 = 14.0;
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
 /// Zeilen pro Mausrad-Raste.
 const WHEEL_LINES: f32 = 3.0;
+/// Größter Abstand zwischen Klicks für Doppel- und Dreifachklick.
+const MULTI_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 /// Dicke von Unterstreichung und Strich-/Beam-Cursor in Pixeln.
 const LINE_THICKNESS: f32 = 1.5;
 
@@ -68,6 +74,18 @@ pub enum ViewEvent {
     Scroll(i32),
     /// Bytes an die Shell senden (Mausrad für Programme mit Mausmodus).
     Write(Vec<u8>),
+    /// Auswahl mit der Maus.
+    Select(Selecting),
+    /// Mittelklick: Primary-Selection einfügen.
+    PastePrimary,
+}
+
+/// Schritte einer Mausauswahl.
+#[derive(Debug, Clone)]
+pub enum Selecting {
+    Start { kind: SelectionType, point: GridPoint, side: Side },
+    Update { point: GridPoint, side: Side },
+    End,
 }
 
 /// Zeichenfläche für ein Terminal.
@@ -81,6 +99,11 @@ pub struct TerminalView<'a> {
 #[derive(Default)]
 pub struct ViewState {
     size: Size,
+    dragging: bool,
+    /// Zelle und Hälfte der letzten gemeldeten Auswahlposition (spart Neuzeichnen).
+    drag_cell: Option<(GridPoint, Side)>,
+    /// Zeitpunkt, Rasterzelle und Anzahl des letzten Klicks (für Doppel-/Dreifachklick).
+    last_click: Option<(Instant, GridPoint, u8)>,
     /// Noch nicht ausgewertete Bruchteile von Zeilen beim Scrollen.
     wheel_remainder: f32,
 }
@@ -100,7 +123,58 @@ impl Program<ViewEvent> for TerminalView<'_> {
             return Some(Action::publish(ViewEvent::Resized(state.size)));
         }
 
-        let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event else {
+        let Event::Mouse(mouse_event) = event else {
+            return None;
+        };
+        match mouse_event {
+            mouse::Event::ButtonPressed(mouse::Button::Left) => {
+                let position = cursor.position_in(bounds)?;
+                let (point, side) = self.grid_position(position);
+                let count = match state.last_click {
+                    Some((at, last, count))
+                        if at.elapsed() < MULTI_CLICK_INTERVAL && last == point =>
+                    {
+                        count % 3 + 1
+                    }
+                    _ => 1,
+                };
+                state.last_click = Some((Instant::now(), point, count));
+                state.dragging = true;
+                state.drag_cell = Some((point, side));
+                let kind = match count {
+                    1 => SelectionType::Simple,
+                    2 => SelectionType::Semantic,
+                    _ => SelectionType::Lines,
+                };
+                // Auswahl wird erst durch Ziehen (oder Mehrfachklick) sichtbar.
+                return Some(
+                    Action::publish(ViewEvent::Select(Selecting::Start { kind, point, side }))
+                        .and_capture(),
+                );
+            }
+            mouse::Event::CursorMoved { .. } if state.dragging => {
+                // Auch außerhalb der Fläche weiterziehen; die Position wird eingeklemmt.
+                let absolute = cursor.position()?;
+                let position = Point::new(absolute.x - bounds.x, absolute.y - bounds.y);
+                let cell = self.grid_position(position);
+                if state.drag_cell == Some(cell) {
+                    return None;
+                }
+                state.drag_cell = Some(cell);
+                let (point, side) = cell;
+                return Some(Action::publish(ViewEvent::Select(Selecting::Update { point, side })));
+            }
+            mouse::Event::ButtonReleased(mouse::Button::Left) if state.dragging => {
+                state.dragging = false;
+                return Some(Action::publish(ViewEvent::Select(Selecting::End)));
+            }
+            mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
+                return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
+            }
+            _ => {}
+        }
+
+        let mouse::Event::WheelScrolled { delta } = mouse_event else {
             return None;
         };
         let position = cursor.position_in(bounds)?;
@@ -164,6 +238,29 @@ impl Program<ViewEvent> for TerminalView<'_> {
         } else {
             mouse::Interaction::default()
         }
+    }
+}
+
+impl TerminalView<'_> {
+    /// Rasterzelle und Zellhälfte zu einer Position in der Zeichenfläche.
+    /// Positionen außerhalb werden auf den Rand geklemmt.
+    fn grid_position(&self, position: Point) -> (GridPoint, Side) {
+        let term = self.term.lock();
+        let columns = term.columns();
+        let lines = term.screen_lines();
+        let offset = term.grid().display_offset() as i32;
+        let (width, height) = (self.metrics.width, self.metrics.height);
+
+        let column = ((position.x / width).floor().max(0.0) as usize).min(columns - 1);
+        let row = ((position.y / height).floor().max(0.0) as usize).min(lines - 1);
+        let side = if position.x >= columns as f32 * width {
+            Side::Right
+        } else if position.x < 0.0 || position.x.rem_euclid(width) < width / 2.0 {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        (GridPoint::new(Line(row as i32 - offset), Column(column)), side)
     }
 }
 
