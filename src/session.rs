@@ -175,7 +175,6 @@ impl Session {
     /// `ssh` started in the shell), or of the shell itself when nothing else runs.
     /// Reads `tpgid` from `/proc/<shell>/stat`, then `/proc/<tpgid>/cmdline`.
     /// `None` if the processes are gone or the files cannot be read.
-    #[allow(dead_code)] // wired up by the host picker
     pub fn foreground_command(&self) -> Option<Vec<String>> {
         let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.child_pid)).ok()?;
         let pgid = foreground_pgid(&stat)?;

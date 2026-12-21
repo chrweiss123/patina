@@ -76,11 +76,12 @@ pub enum Action {
     OpenHostList,
     ToggleBroadcast,
     ToggleBroadcastInput,
+    ConnectToHost,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 28] = [
+    pub const ALL: [Action; 29] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -109,6 +110,7 @@ impl Action {
         Action::OpenHostList,
         Action::ToggleBroadcast,
         Action::ToggleBroadcastInput,
+        Action::ConnectToHost,
     ];
 
     /// Stable id used as key in the config map.
@@ -142,6 +144,7 @@ impl Action {
             Action::OpenHostList => "open_host_list",
             Action::ToggleBroadcast => "toggle_broadcast",
             Action::ToggleBroadcastInput => "broadcast_input",
+            Action::ConnectToHost => "connect_to_host",
         }
     }
 
@@ -180,6 +183,7 @@ impl Action {
             Action::OpenHostList => "Open host list…",
             Action::ToggleBroadcast => "Toggle broadcast",
             Action::ToggleBroadcastInput => "Toggle broadcast input line",
+            Action::ConnectToHost => "Connect to host",
         }
     }
 
@@ -222,6 +226,7 @@ impl Action {
             Action::OpenHostList => ctrl_shift('l'),
             Action::ToggleBroadcast => ctrl_shift('b'),
             Action::ToggleBroadcastInput => ctrl_shift('i'),
+            Action::ConnectToHost => ctrl_shift('h'),
         }
     }
 
@@ -948,6 +953,7 @@ mod tests {
             ("b", Action::ToggleBroadcast),
             ("i", Action::ToggleBroadcastInput),
             ("l", Action::OpenHostList),
+            ("h", Action::ConnectToHost),
         ] {
             // Upper and lower case both arrive depending on the layout.
             assert_eq!(pressed(&keymap, character(letter), CS), Some(action), "{letter}");
@@ -1191,6 +1197,20 @@ mod tests {
                 assert_ne!(keymap.chord(*a), keymap.chord(*b), "{a:?} vs {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn host_picker_has_a_free_editable_default() {
+        let keymap = Keymap::default();
+        let default = Action::ConnectToHost.default_chord();
+        assert_eq!(default, chord("ctrl+shift+h"));
+        assert_eq!(default.check_assignable(), Ok(()));
+        assert_eq!(pressed(&keymap, character("h"), CS), Some(Action::ConnectToHost));
+        assert_eq!(Action::from_id("connect_to_host"), Some(Action::ConnectToHost));
+        let mut changed = keymap.clone();
+        changed.set(Action::ConnectToHost, chord("ctrl+alt+h")).unwrap();
+        assert_eq!(pressed(&changed, character("h"), CS), None);
+        assert_eq!(changed.overrides().get("connect_to_host").map(String::as_str), Some("ctrl+alt+h"));
     }
 
     #[test]
