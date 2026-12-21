@@ -28,6 +28,7 @@ mod terminal_settings;
 mod settings_pages;
 mod settings_ui;
 mod startup;
+mod theme;
 mod titlebar;
 mod updater;
 mod view;
@@ -49,7 +50,6 @@ use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
 use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
 use broadcast::Origin;
-use colors::to_iced;
 use config::DEFAULT_FONT_SIZE;
 use divider::{MIN_PANE_SIZE, PANE_PADDING, PANE_SPACING, SPLIT_GRAB_MARGIN};
 use i18n::tr;
@@ -1822,8 +1822,8 @@ impl App {
                 background: iced::Background::Color(Color::TRANSPARENT),
                 border: Border::default(),
             },
-            hovered_split: pane_grid::Line { color: to_iced(colors::palette().accent), width: PANE_SPACING },
-            picked_split: pane_grid::Line { color: to_iced(colors::palette().accent_light), width: PANE_SPACING },
+            hovered_split: pane_grid::Line { color: theme::tokens().verdigris, width: PANE_SPACING },
+            picked_split: pane_grid::Line { color: theme::tokens().verdigris_hover, width: PANE_SPACING },
         });
         // The key (tab ID) gives each tab its own widget state; this way the drawing
         // area reports its size again after a switch and the shell is adapted.
@@ -1990,7 +1990,7 @@ impl App {
     }
 
     fn theme(&self) -> Theme {
-        let p = colors::palette();
+        let t = theme::tokens();
         let name = match colors::scheme() {
             colors::Scheme::PatinaDark => "Patina Dark",
             colors::Scheme::PatinaLight => "Patina Light",
@@ -1998,12 +1998,12 @@ impl App {
         Theme::custom(
             name,
             iced::theme::Palette {
-                background: to_iced(p.background),
-                text: to_iced(p.foreground),
-                primary: to_iced(p.accent),
-                success: to_iced(p.accent_light),
-                warning: to_iced(p.copper),
-                danger: to_iced(p.danger),
+                background: t.window,
+                text: t.text,
+                primary: t.verdigris,
+                success: t.verdigris_hover,
+                warning: t.copper,
+                danger: t.live_text,
             },
         )
     }
@@ -2993,16 +2993,16 @@ fn apply_language(setting: config::LanguageSetting) {
 /// Look of the bars at the top of the window (notices, update banner).
 fn banner_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(iced::Background::Color(to_iced(colors::palette().banner))),
-        text_color: Some(to_iced(colors::palette().foreground)),
-        border: Border { color: to_iced(colors::palette().accent), width: 1.0, radius: 0.0.into() },
+        background: Some(iced::Background::Color(theme::tokens().banner)),
+        text_color: Some(theme::tokens().text),
+        border: Border { color: theme::tokens().verdigris, width: 1.0, radius: 0.0.into() },
         ..container::Style::default()
     }
 }
 
 /// Border colour of a pane: verdigris when focused, otherwise subdued.
 fn pane_border(focused: bool) -> Color {
-    to_iced(if focused { colors::palette().accent } else { colors::palette().border_inactive })
+    if focused { theme::tokens().verdigris } else { theme::tokens().line }
 }
 
 /// Tab title until the shell has set one: the shell's name from `$SHELL`.

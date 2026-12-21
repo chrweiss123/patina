@@ -5,7 +5,7 @@
 use iced::widget::{column, container, row, text, text_input};
 use iced::{Element, Length};
 
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::i18n::tr;
 
 /// Longest pane name in characters.
@@ -65,7 +65,7 @@ pub fn strip<'a>(name: Option<&'a str>, rename: Option<&'a RenameState>, live: b
             .into(),
         None => text(name.unwrap_or_default())
             .size(TEXT_SIZE)
-            .color(to_iced(colors::palette().text_muted))
+            .color(theme::tokens().text_tertiary)
             .into(),
     };
     let content: Element<'a, RenameMsg> = if live {
@@ -79,7 +79,7 @@ pub fn strip<'a>(name: Option<&'a str>, rename: Option<&'a RenameState>, live: b
         .width(Length::Fill)
         .height(Length::Fixed(STRIP_HEIGHT))
         .style(|_theme| container::Style {
-            background: Some(iced::Background::Color(to_iced(colors::palette().surface))),
+            background: Some(iced::Background::Color(theme::tokens().card)),
             ..container::Style::default()
         })
         .into()

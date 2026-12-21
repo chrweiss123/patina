@@ -9,7 +9,7 @@
 use iced::widget::{button, container, row, space, text};
 use iced::{Background, Border, Element, Length};
 
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr};
 use crate::session::PaneId;
@@ -122,7 +122,7 @@ pub const BAR_HEIGHT: f32 = 30.0;
 /// `target` is the launch title; `connect_all` offers "Connect all" (the pane
 /// belongs to a group, or its tab has several such panes).
 pub fn bar<'a>(id: PaneId, status: Status, target: &str, connect_all: bool) -> Option<Element<'a, Msg>> {
-    let palette = colors::palette();
+    let t = theme::tokens();
     let (message, buttons): (String, Vec<Element<'a, Msg>>) = match status {
         Status::Running => return None,
         Status::Ended { code } => (
@@ -138,7 +138,7 @@ pub fn bar<'a>(id: PaneId, status: Status, target: &str, connect_all: bool) -> O
         }
     };
     let ended = matches!(status, Status::Ended { .. });
-    let label = text(message).size(13).color(to_iced(if ended { palette.foreground } else { palette.text_muted }));
+    let label = text(message).size(13).color(if ended { t.text } else { t.text_tertiary });
     let content = row![label, space::horizontal()].extend(buttons).spacing(8).align_y(iced::Alignment::Center);
     Some(
         container(content)
@@ -147,11 +147,11 @@ pub fn bar<'a>(id: PaneId, status: Status, target: &str, connect_all: bool) -> O
             .height(Length::Fixed(BAR_HEIGHT))
             .align_y(iced::alignment::Vertical::Center)
             .style(move |_theme| {
-                let palette = colors::palette();
+                let t = theme::tokens();
                 container::Style {
-                    background: Some(Background::Color(to_iced(palette.surface))),
+                    background: Some(Background::Color(t.card)),
                     border: Border {
-                        color: to_iced(if ended { palette.accent } else { palette.border_inactive }),
+                        color: if ended { t.verdigris } else { t.line },
                         width: 1.0,
                         radius: 0.0.into(),
                     },
@@ -168,19 +168,19 @@ fn action<'a>(label: &'static str, message: Msg, primary: bool) -> Element<'a, M
         .padding([2, 10])
         .on_press(message)
         .style(move |_theme, status| {
-            let palette = colors::palette();
+            let t = theme::tokens();
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
             let background = match (primary, hovered) {
-                (true, false) => palette.accent,
-                (true, true) => palette.accent_light,
-                (false, false) => palette.surface,
-                (false, true) => palette.surface_hover,
+                (true, false) => t.verdigris,
+                (true, true) => t.verdigris_hover,
+                (false, false) => t.card,
+                (false, true) => t.fill_subtle,
             };
-            let border = if hovered { palette.foreground } else { palette.border_inactive };
+            let border = if hovered { t.text } else { t.line };
             button::Style {
-                background: Some(Background::Color(to_iced(background))),
-                text_color: to_iced(if primary { palette.background } else { palette.foreground }),
-                border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
+                background: Some(Background::Color(background)),
+                text_color: if primary { t.on_verdigris } else { t.text },
+                border: Border { color: border, width: 1.0, radius: 3.0.into() },
                 ..button::Style::default()
             }
         })

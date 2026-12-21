@@ -10,7 +10,7 @@
 use iced::widget::{button, center, column, container, mouse_area, opaque, row, text, text_input};
 use iced::{Background, Border, Color, Element, Length};
 
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::i18n::tr;
 use crate::session::PaneId;
 use crate::titlebar::TabId;
@@ -106,7 +106,7 @@ pub fn input_line_bytes(line: &str) -> Vec<u8> {
 }
 
 fn copper() -> Color {
-    to_iced(colors::palette().copper)
+    theme::tokens().copper
 }
 
 /// Width of the copper frame around participating panes.
@@ -119,7 +119,7 @@ pub fn frame<'a, M: 'a>(focused: bool) -> Element<'a, M> {
     let inner = container(iced::widget::Space::new()).width(Length::Fill).height(Length::Fill).style(move |_theme| {
         container::Style {
             border: Border {
-                color: if focused { to_iced(colors::palette().accent) } else { Color::TRANSPARENT },
+                color: if focused { theme::tokens().verdigris } else { Color::TRANSPARENT },
                 width: 1.0,
                 radius: 0.0.into(),
             },
@@ -147,16 +147,16 @@ pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
         .on_press(Msg::TogglePane(pane))
         .style(move |_theme, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let palette = colors::palette();
+            let t = theme::tokens();
             let (background, text_color, border) = if excluded {
-                (if hovered { palette.surface_hover } else { palette.surface }, palette.text_muted, palette.border_inactive)
+                (if hovered { t.fill_subtle } else { t.card }, t.text_tertiary, t.line)
             } else {
-                (palette.copper, palette.background, if hovered { palette.foreground } else { palette.copper })
+                (t.copper, t.pane, if hovered { t.text } else { t.copper })
             };
             button::Style {
-                background: Some(Background::Color(to_iced(background))),
-                text_color: to_iced(text_color),
-                border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
+                background: Some(Background::Color(background)),
+                text_color: text_color,
+                border: Border { color: border, width: 1.0, radius: 3.0.into() },
                 ..button::Style::default()
             }
         });
@@ -184,7 +184,7 @@ pub fn input_bar(line: &InputLine, panes: usize) -> Element<'_, Msg> {
         .padding([4, 8])
         .width(Length::Fill)
         .style(|_theme| container::Style {
-            background: Some(Background::Color(to_iced(colors::palette().surface))),
+            background: Some(Background::Color(theme::tokens().card)),
             border: Border { color: copper(), width: 1.0, radius: 0.0.into() },
             ..container::Style::default()
         })
@@ -196,17 +196,17 @@ pub fn confirm_dialog(pending: &PendingPaste) -> Element<'_, Msg> {
     let action = |label: &'static str, message: Msg, primary: bool| {
         button(text(tr(label)).size(14)).padding([4, 14]).on_press(message).style(move |_theme, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let palette = colors::palette();
+            let t = theme::tokens();
             let background = match (primary, hovered) {
-                (true, _) => palette.copper,
-                (false, false) => palette.surface,
-                (false, true) => palette.surface_hover,
+                (true, _) => t.copper,
+                (false, false) => t.card,
+                (false, true) => t.fill_subtle,
             };
-            let border = if hovered { palette.foreground } else { palette.border_inactive };
+            let border = if hovered { t.text } else { t.line };
             button::Style {
-                background: Some(Background::Color(to_iced(background))),
-                text_color: to_iced(if primary { palette.background } else { palette.foreground }),
-                border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
+                background: Some(Background::Color(background)),
+                text_color: if primary { t.on_copper } else { t.text },
+                border: Border { color: border, width: 1.0, radius: 3.0.into() },
                 ..button::Style::default()
             }
         })
@@ -221,13 +221,13 @@ pub fn confirm_dialog(pending: &PendingPaste) -> Element<'_, Msg> {
         .padding(16)
         .width(Length::Fixed(380.0))
         .style(|_theme| container::Style {
-            background: Some(Background::Color(to_iced(colors::palette().surface))),
-            text_color: Some(to_iced(colors::palette().foreground)),
+            background: Some(Background::Color(theme::tokens().card)),
+            text_color: Some(theme::tokens().text),
             border: Border { color: copper(), width: 1.0, radius: 6.0.into() },
             ..container::Style::default()
         });
     let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-        background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
+        background: Some(Background::Color(theme::tokens().scrim)),
         ..container::Style::default()
     });
     // A click beside the panel cancels; `opaque` keeps everything below inert.

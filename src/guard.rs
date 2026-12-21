@@ -15,7 +15,7 @@ use iced::widget::{button, center, column, container, mouse_area, opaque, row, t
 use iced::{Background, Border, Color, Element, Length};
 
 use crate::broadcast::Origin;
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::i18n::{fill, tr};
 use crate::session::PaneId;
 
@@ -784,7 +784,7 @@ pub fn host_lines(hosts: &[String]) -> Vec<String> {
 
 /// The muted red of the live mark (distinct from the copper of broadcast).
 fn live_color(alpha: f32) -> Color {
-    Color { a: alpha, ..to_iced(colors::palette().danger) }
+    Color { a: alpha, ..theme::tokens().live_text }
 }
 
 /// The thin line along the top of a live pane's label strip.
@@ -831,22 +831,22 @@ pub fn confirm_dialog(pending: &PendingRun) -> Element<'_, Msg> {
     let action = |label: &'static str, message: Msg, danger: bool| {
         button(text(tr(label)).size(14)).padding([4, 14]).on_press(message).style(move |_theme, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let palette = colors::palette();
+            let t = theme::tokens();
             let background = match (danger, hovered) {
-                (true, _) => palette.danger,
-                (false, false) => palette.surface,
-                (false, true) => palette.surface_hover,
+                (true, _) => t.live_text,
+                (false, false) => t.card,
+                (false, true) => t.fill_subtle,
             };
-            let border = if hovered { palette.foreground } else if danger { palette.danger } else { palette.accent };
+            let border = if hovered { t.text } else if danger { t.live_text } else { t.verdigris };
             button::Style {
-                background: Some(Background::Color(to_iced(background))),
-                text_color: to_iced(if danger { palette.background } else { palette.foreground }),
-                border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
+                background: Some(Background::Color(background)),
+                text_color: if danger { t.pane } else { t.text },
+                border: Border { color: border, width: 1.0, radius: 3.0.into() },
                 ..button::Style::default()
             }
         })
     };
-    let muted = || to_iced(colors::palette().text_muted);
+    let muted = || theme::tokens().text_tertiary;
     let run = if matches!(pending.origin, Origin::Paste(_)) { "Paste" } else { "Run" };
     let mut content = column![].spacing(10);
     if let Some(note) = paste_note(pending) {
@@ -867,13 +867,13 @@ pub fn confirm_dialog(pending: &PendingRun) -> Element<'_, Msg> {
         .padding(16)
         .width(Length::Fixed(440.0))
         .style(|_theme| container::Style {
-            background: Some(Background::Color(to_iced(colors::palette().surface))),
-            text_color: Some(to_iced(colors::palette().foreground)),
+            background: Some(Background::Color(theme::tokens().card)),
+            text_color: Some(theme::tokens().text),
             border: Border { color: live_color(1.0), width: 1.0, radius: 6.0.into() },
             ..container::Style::default()
         });
     let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-        background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
+        background: Some(Background::Color(theme::tokens().scrim)),
         ..container::Style::default()
     });
     // A click beside the panel cancels; `opaque` keeps everything below inert.

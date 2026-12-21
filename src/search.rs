@@ -14,7 +14,8 @@ use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::Term;
 use alacritty_terminal::vte::ansi::Rgb;
 
-use crate::colors::{self, to_iced};
+use crate::colors;
+use crate::theme;
 use crate::i18n::tr;
 use iced::widget::{button, container, row, text, text_input};
 use iced::{Border, Element, Length};
@@ -64,7 +65,7 @@ pub enum MatchKind {
 pub fn match_colors(kind: MatchKind, fg: Rgb) -> (Rgb, Rgb) {
     match kind {
         MatchKind::Normal => (fg, colors::palette().search_match),
-        // Dark text on copper (contrast checked in colors.rs).
+        // Dark text on copper (contrast checked in colors.rs: `selection_and_search_keep_text_readable`).
         MatchKind::Active => (colors::palette().background, colors::palette().search_match_active),
     }
 }
@@ -517,8 +518,8 @@ pub fn bar(state: &SearchState) -> Element<'_, SearchMsg> {
     container(content)
         .padding(4)
         .style(|_theme| container::Style {
-            background: Some(iced::Background::Color(to_iced(colors::palette().surface))),
-            border: Border { color: to_iced(colors::palette().accent), width: 1.0, radius: 4.0.into() },
+            background: Some(iced::Background::Color(theme::tokens().card)),
+            border: Border { color: theme::tokens().verdigris, width: 1.0, radius: 4.0.into() },
             ..container::Style::default()
         })
         .into()

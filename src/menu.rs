@@ -3,32 +3,32 @@
 //! at the window edge and rendering as an overlay above the main view.
 
 use alacritty_terminal::term::TermMode;
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::i18n::tr;
 use crate::keymap::{Action, Keymap};
 use crate::session::PaneId;
 use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space, text};
 use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
 
-// Colors from the Patina scheme (colors.rs).
+// Colors from the active scheme (theme.rs).
 fn menu_background() -> Color {
-    to_iced(colors::palette().surface)
+    theme::tokens().card
 }
 fn menu_border() -> Color {
-    to_iced(colors::palette().border_inactive)
+    theme::tokens().line
 }
 fn menu_hover() -> Color {
-    to_iced(colors::palette().surface_hover)
+    theme::tokens().fill_subtle
 }
 fn menu_text() -> Color {
-    to_iced(colors::palette().foreground)
+    theme::tokens().text
 }
 fn menu_text_muted() -> Color {
-    to_iced(colors::palette().text_muted)
+    theme::tokens().text_tertiary
 }
 /// Disabled entries: more muted than the normal muted text.
 fn menu_text_disabled() -> Color {
-    to_iced(colors::palette().text_disabled)
+    theme::tokens().text_weak
 }
 
 const MENU_WIDTH: f32 = 280.0;

@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::i18n::tr;
 use crate::keymap::{Action, Chord, Keymap};
 use iced::keyboard::key::Named;
@@ -107,16 +107,16 @@ pub fn handle_key(
 }
 
 fn text_color() -> Color {
-    to_iced(colors::palette().foreground)
+    theme::tokens().text
 }
 fn muted_color() -> Color {
-    to_iced(colors::palette().text_muted)
+    theme::tokens().text_tertiary
 }
 fn disabled_color() -> Color {
-    to_iced(colors::palette().text_disabled)
+    theme::tokens().text_weak
 }
 fn accent_color() -> Color {
-    to_iced(colors::palette().accent)
+    theme::tokens().verdigris
 }
 fn with_alpha(color: Color, a: f32) -> Color {
     Color { a, ..color }
@@ -178,7 +178,7 @@ fn action_row<'a>(state: &'a State, keymap: &'a Keymap, action: Action) -> Eleme
 
     let mut content = column![main].spacing(2);
     if let Some((_, message)) = state.error.as_ref().filter(|(failed, _)| *failed == action) {
-        content = content.push(text(message.as_str()).size(TEXT_SIZE - 1.0).color(to_iced(colors::palette().danger)));
+        content = content.push(text(message.as_str()).size(TEXT_SIZE - 1.0).color(theme::tokens().live_text));
     }
 
     container(content)
@@ -193,16 +193,16 @@ fn action_row<'a>(state: &'a State, keymap: &'a Keymap, action: Action) -> Eleme
 }
 
 fn chord_field_style(status: button::Status, waiting: bool, modified: bool) -> button::Style {
-    let palette = colors::palette();
+    let t = theme::tokens();
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let background = if waiting {
-        to_iced(palette.background)
+        t.pane
     } else if hovered {
-        to_iced(palette.surface_hover)
+        t.fill_subtle
     } else {
-        to_iced(palette.surface)
+        t.card
     };
-    let border_color = if waiting || modified { accent_color() } else { to_iced(palette.border_inactive) };
+    let border_color = if waiting || modified { accent_color() } else { t.line };
     button::Style {
         background: Some(Background::Color(background)),
         text_color: if waiting { muted_color() } else { text_color() },
@@ -212,16 +212,16 @@ fn chord_field_style(status: button::Status, waiting: bool, modified: bool) -> b
 }
 
 fn flat_button_style(status: button::Status, small: bool) -> button::Style {
-    let palette = colors::palette();
+    let t = theme::tokens();
     let (background, text_color) = match status {
         button::Status::Active => (Color::TRANSPARENT, if small { muted_color() } else { self::text_color() }),
-        button::Status::Hovered | button::Status::Pressed => (to_iced(palette.surface_hover), self::text_color()),
+        button::Status::Hovered | button::Status::Pressed => (t.fill_subtle, self::text_color()),
         button::Status::Disabled => (Color::TRANSPARENT, disabled_color()),
     };
     button::Style {
         background: Some(Background::Color(background)),
         text_color,
-        border: Border { color: to_iced(palette.border_inactive), width: if small { 0.0 } else { 1.0 }, radius: 4.0.into() },
+        border: Border { color: t.line, width: if small { 0.0 } else { 1.0 }, radius: 4.0.into() },
         ..button::Style::default()
     }
 }
@@ -362,6 +362,7 @@ mod tests {
 
     #[test]
     fn view_builds_for_both_palettes_and_states() {
+        use crate::colors;
         let keymap = customized();
         let mut waiting = capturing_state(Action::Copy);
         handle_key(&mut waiting, &keymap, &key("x"), Modifiers::empty());

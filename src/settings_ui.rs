@@ -17,7 +17,7 @@
 use iced::widget::{button, center, column, container, mouse_area, opaque, responsive, row, scrollable, text};
 use iced::{Background, Border, Color, Element, Length, Size, Subscription};
 
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::config::{
     CursorShapeSetting, GroupLayout, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES,
     MIN_FONT_SIZE,
@@ -251,7 +251,7 @@ impl State {
             let size = panel_size(window);
             let panel = opaque(self.panel(settings, keymap, size));
             let backdrop = container(center(panel)).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-                background: Some(Background::Color(Color { a: 0.55, ..Color::BLACK })),
+                background: Some(Background::Color(theme::tokens().scrim)),
                 ..container::Style::default()
             });
             // A click beside the panel closes the dialog; `opaque` keeps everything below inert.
@@ -261,7 +261,7 @@ impl State {
     }
 
     fn panel<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, size: Size) -> Element<'a, Message> {
-        let palette = colors::palette();
+        let t = theme::tokens();
         let categories = Category::ALL.map(|category| {
             let selected = category == self.category;
             button(text(category.label()).size(14))
@@ -274,14 +274,14 @@ impl State {
             .width(Length::Fixed(SIDEBAR_WIDTH))
             .height(Length::Fill)
             .style(|_theme| container::Style {
-                background: Some(Background::Color(to_iced(colors::palette().bar))),
+                background: Some(Background::Color(theme::tokens().window)),
                 ..container::Style::default()
             });
         let close = button(text("×").size(18)).padding([0, 8]).on_press(Message::Close).style(|_theme, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
-                background: hovered.then_some(Background::Color(to_iced(colors::palette().surface_hover))),
-                text_color: to_iced(colors::palette().foreground),
+                background: hovered.then_some(Background::Color(theme::tokens().fill_subtle)),
+                text_color: theme::tokens().text,
                 border: Border { radius: 3.0.into(), ..Border::default() },
                 ..button::Style::default()
             }
@@ -303,9 +303,9 @@ impl State {
             .width(Length::Fixed(size.width))
             .height(Length::Fixed(size.height))
             .style(move |_theme| container::Style {
-                background: Some(Background::Color(to_iced(palette.surface))),
-                border: Border { color: to_iced(palette.border_inactive), width: 1.0, radius: 6.0.into() },
-                text_color: Some(to_iced(palette.foreground)),
+                background: Some(Background::Color(t.card)),
+                border: Border { color: t.line, width: 1.0, radius: 6.0.into() },
+                text_color: Some(t.text),
                 ..container::Style::default()
             })
             .into()
@@ -321,18 +321,18 @@ pub fn panel_size(window: Size) -> Size {
 }
 
 fn category_style(selected: bool, status: button::Status) -> button::Style {
-    let palette = colors::palette();
+    let t = theme::tokens();
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let background = if selected {
-        Some(Background::Color(to_iced(palette.tab_active)))
+        Some(Background::Color(t.card))
     } else {
-        hovered.then_some(Background::Color(to_iced(palette.surface_hover)))
+        hovered.then_some(Background::Color(t.fill_subtle))
     };
     button::Style {
         background,
-        text_color: to_iced(palette.foreground),
+        text_color: t.text,
         border: Border {
-            color: if selected { to_iced(palette.accent) } else { Color::TRANSPARENT },
+            color: if selected { t.verdigris } else { Color::TRANSPARENT },
             width: if selected { 1.0 } else { 0.0 },
             radius: 4.0.into(),
         },

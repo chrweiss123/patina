@@ -4,7 +4,7 @@
 //! This module only draws and reports events as [`Event`]; the application
 //! performs the state changes (tabs, window).
 
-use crate::colors;
+use crate::theme;
 use iced::mouse::Interaction;
 use iced::widget::canvas::{self, Cache, Canvas, Geometry, LineCap, Path, Program, Stroke};
 use iced::mouse::ScrollDelta;
@@ -16,24 +16,24 @@ use iced::{Background, Border, Color, Element, Font, Length, Padding, Point, Rec
 /// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
 
-// Colors come from the active scheme (`colors::palette()`), read at draw time.
+// Colors come from the active scheme (`theme::tokens()`), read at draw time.
 fn bar_background() -> Color {
-    colors::to_iced(colors::palette().bar)
+    theme::tokens().window
 }
 fn tab_active() -> Color {
-    colors::to_iced(colors::palette().tab_active)
+    theme::tokens().card
 }
 fn hover() -> Color {
-    colors::to_iced(colors::palette().surface_hover)
+    theme::tokens().fill_subtle
 }
 fn accent() -> Color {
-    colors::to_iced(colors::palette().accent)
+    theme::tokens().verdigris
 }
 fn text_color() -> Color {
-    colors::to_iced(colors::palette().foreground)
+    theme::tokens().text
 }
 fn muted() -> Color {
-    colors::to_iced(colors::palette().text_muted)
+    theme::tokens().text_tertiary
 }
 
 /// Height of the header bar in pixels.
@@ -367,7 +367,7 @@ fn glyph_button(glyph: Glyph, size: f32, color: Color, event: Event) -> Element<
 
 /// The broadcast switch: copper and framed while broadcast is on.
 fn broadcast_button(on: bool) -> Element<'static, Event> {
-    let color = if on { colors::to_iced(colors::palette().copper) } else { muted() };
+    let color = if on { theme::tokens().copper } else { muted() };
     let icon = Canvas::new(GlyphProgram { glyph: Glyph::Broadcast, color }).width(BUTTON_SIZE).height(BUTTON_SIZE);
     button(icon)
         .padding(0)
@@ -379,7 +379,7 @@ fn broadcast_button(on: bool) -> Element<'static, Event> {
             button::Style {
                 background: hovered.then_some(Background::Color(hover())),
                 border: Border {
-                    color: if on { colors::to_iced(colors::palette().copper) } else { Color::TRANSPARENT },
+                    color: if on { theme::tokens().copper } else { Color::TRANSPARENT },
                     width: if on { 1.0 } else { 0.0 },
                     radius: (BUTTON_SIZE / 2.0).into(),
                 },

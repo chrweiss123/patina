@@ -6,7 +6,7 @@
 use iced::widget::{button, column, container, pick_list, row, text, text_input, toggler};
 use iced::{Background, Border, Element, Length};
 
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::config::{
     CursorShapeSetting, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
 };
@@ -27,7 +27,7 @@ const FONT_LIST_WIDTH: f32 = 260.0;
 pub(crate) fn setting<'a>(label: String, hint: Option<String>, control: Element<'a, Message>) -> Element<'a, Message> {
     let mut texts = column![text(label).size(LABEL_SIZE)].spacing(2);
     if let Some(hint) = hint {
-        texts = texts.push(text(hint).size(HINT_SIZE).color(to_iced(colors::palette().text_muted)));
+        texts = texts.push(text(hint).size(HINT_SIZE).color(theme::tokens().text_tertiary));
     }
     row![container(texts).width(Length::Fill), control].spacing(12).align_y(iced::Alignment::Center).into()
 }
@@ -37,7 +37,7 @@ pub(crate) fn page<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> 
 }
 
 pub(crate) fn error_hint<'a>(message: String) -> Element<'a, Message> {
-    text(message).size(HINT_SIZE).color(to_iced(colors::palette().danger)).into()
+    text(message).size(HINT_SIZE).color(theme::tokens().live_text).into()
 }
 
 pub(crate) fn switch<'a>(on: bool, change: impl Fn(bool) -> Change + 'a) -> Element<'a, Message> {
@@ -62,20 +62,20 @@ pub(crate) fn segmented<'a, T: Copy + PartialEq + 'a>(
 }
 
 pub(crate) fn choice_style(selected: bool, status: button::Status) -> button::Style {
-    let palette = colors::palette();
+    let t = theme::tokens();
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let background = if selected {
-        palette.tab_active
+        t.card
     } else if hovered {
-        palette.surface_hover
+        t.fill_subtle
     } else {
-        palette.surface
+        t.card
     };
     button::Style {
-        background: Some(Background::Color(to_iced(background))),
-        text_color: to_iced(palette.foreground),
+        background: Some(Background::Color(background)),
+        text_color: t.text,
         border: Border {
-            color: to_iced(if selected { palette.accent } else { palette.border_inactive }),
+            color: if selected { t.verdigris } else { t.line },
             width: 1.0,
             radius: 4.0.into(),
         },
@@ -91,7 +91,7 @@ pub(crate) fn step_button<'a>(label: &'static str, message: Option<Message>) -> 
         .style(|_theme, status| match status {
             button::Status::Disabled => {
                 let mut style = choice_style(false, status);
-                style.text_color = to_iced(colors::palette().text_disabled);
+                style.text_color = theme::tokens().text_weak;
                 style
             }
             _ => choice_style(false, status),

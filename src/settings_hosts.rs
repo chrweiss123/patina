@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use iced::widget::{button, column, container, row, space, text, text_editor, text_input};
 use iced::{Background, Border, Color, Element, Length, Subscription};
 
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::config::{self, GroupLayout, Settings, MAX_CONFIRM_COMMANDS, MAX_HOSTS_PER_TAB, MIN_HOSTS_PER_TAB};
 use crate::hosts::{self, history, lists, lists::HostList};
 use crate::i18n::{fill, tr};
@@ -445,11 +445,11 @@ fn ticks() -> impl iced::futures::Stream<Item = Msg> {
 // ---------------------------------------------------------------------------
 
 fn muted<'a>(content: String) -> Element<'a, Message> {
-    text(content).size(HINT_SIZE).color(to_iced(colors::palette().text_muted)).into()
+    text(content).size(HINT_SIZE).color(theme::tokens().text_tertiary).into()
 }
 
 fn heading<'a>(label: &'static str) -> Element<'a, Message> {
-    container(text(tr(label)).size(HEADING_SIZE).color(to_iced(colors::palette().accent)))
+    container(text(tr(label)).size(HEADING_SIZE).color(theme::tokens().verdigris))
         .padding(iced::Padding { top: 6.0, ..iced::Padding::ZERO })
         .into()
 }
@@ -464,13 +464,13 @@ fn action_button<'a>(label: &'static str, on_press: Option<Msg>, danger: bool) -
         .padding([3, 10])
         .on_press_maybe(on_press.map(msg))
         .style(move |_theme, status| {
-            let palette = colors::palette();
+            let t = theme::tokens();
             let mut style = choice_style(false, status);
             if status == button::Status::Disabled {
-                style.text_color = to_iced(palette.text_disabled);
+                style.text_color = t.text_weak;
             } else if danger {
-                style.text_color = to_iced(palette.danger);
-                style.border.color = to_iced(palette.danger);
+                style.text_color = t.live_text;
+                style.border.color = t.live_text;
             }
             style
         })
@@ -548,7 +548,7 @@ fn groups<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State, settings: 
 }
 
 fn live_hosts<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State) {
-    let palette = colors::palette();
+    let t = theme::tokens();
     rows.push(heading("Live hosts"));
     let pattern = text_input("-live-", &state.pattern)
         .on_input(|text| msg(Msg::PatternInput(text)))
@@ -565,13 +565,13 @@ fn live_hosts<'a>(rows: &mut Vec<Element<'a, Message>>, state: &'a State) {
     }
     let live = crate::guard::is_live(&state.sample, state.pattern.trim());
     let verdict = if live { tr("live") } else { tr("not live") };
-    let verdict_color = if live { palette.copper } else { palette.text_muted };
+    let verdict_color = if live { t.copper } else { t.text_tertiary };
     let sample = text_input(SAMPLE_HOST, &state.sample)
         .on_input(|text| msg(Msg::SampleInput(text)))
         .size(LABEL_SIZE)
         .padding([3, 6])
         .width(Length::Fixed(TEXT_FIELD_WIDTH - 70.0));
-    let verdict = text(format!("→ {verdict}")).size(LABEL_SIZE).color(to_iced(verdict_color));
+    let verdict = text(format!("→ {verdict}")).size(LABEL_SIZE).color(verdict_color);
     let tester = row![sample, container(verdict).width(Length::Fixed(VERDICT_WIDTH))]
         .spacing(6)
         .align_y(iced::Alignment::Center);
@@ -708,7 +708,7 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
 }
 
 fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
-    let palette = colors::palette();
+    let t = theme::tokens();
     let field = |placeholder: &'static str, value: &str, on_input: fn(String) -> Msg| {
         text_input(tr(placeholder), value)
             .on_input(move |text| msg(on_input(text)))
@@ -754,8 +754,8 @@ fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
         .padding(10)
         .width(Length::Fill)
         .style(move |_theme| container::Style {
-            background: Some(Background::Color(Color { a: 0.12, ..to_iced(palette.accent) })),
-            border: Border { color: to_iced(palette.border_inactive), width: 1.0, radius: 4.0.into() },
+            background: Some(Background::Color(Color { a: 0.12, ..t.verdigris })),
+            border: Border { color: t.line, width: 1.0, radius: 4.0.into() },
             ..container::Style::default()
         })
         .into()

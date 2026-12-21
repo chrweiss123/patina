@@ -12,7 +12,7 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, center, checkbox, column, container, opaque, row, text, text_editor, text_input};
 use iced::{Background, Border, Color, Element, Length};
 
-use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::hosts::lists::{HostList, MAX_NAME_CHARS};
 use crate::hosts::{self, Connect, Host, ParsedList, SourceId};
 use crate::i18n::{fill, tr};
@@ -238,10 +238,10 @@ impl State {
 
     /// The modal dialog over the whole window.
     pub fn view(&self) -> Element<'_, Msg> {
-        let palette = colors::palette();
+        let t = theme::tokens();
         let form = &self.form;
-        let muted = to_iced(palette.text_muted);
-        let danger = to_iced(palette.danger);
+        let muted = t.text_tertiary;
+        let danger = t.live_text;
 
         let editor = text_editor(&self.content)
             .id(self.editor_id.clone())
@@ -313,7 +313,7 @@ impl State {
             if !form.name_valid() {
                 body.push(hint(tr("Enter a name for the list (up to 100 characters).").to_owned(), danger));
             } else if form.replaces_existing() {
-                body.push(hint(tr("Replaces the existing list with this name.").to_owned(), to_iced(palette.copper)));
+                body.push(hint(tr("Replaces the existing list with this name.").to_owned(), t.copper));
             }
             if form.users_lost() {
                 body.push(hint(tr("The list keeps one user for all hosts; users from user@host entries are not saved.").to_owned(), muted));
@@ -333,16 +333,16 @@ impl State {
             .padding(16)
             .width(Length::Fixed(PANEL_WIDTH))
             .style(|_theme| {
-                let palette = colors::palette();
+                let t = theme::tokens();
                 container::Style {
-                    background: Some(Background::Color(to_iced(palette.surface))),
-                    text_color: Some(to_iced(palette.foreground)),
-                    border: Border { color: to_iced(palette.border_inactive), width: 1.0, radius: 6.0.into() },
+                    background: Some(Background::Color(t.card)),
+                    text_color: Some(t.text),
+                    border: Border { color: t.line, width: 1.0, radius: 6.0.into() },
                     ..container::Style::default()
                 }
             });
         let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-            background: Some(Background::Color(Color { a: 0.55, ..Color::BLACK })),
+            background: Some(Background::Color(theme::tokens().scrim)),
             ..container::Style::default()
         });
         // `opaque` keeps everything below inert. A click beside the panel does not
@@ -359,20 +359,20 @@ fn hint<'a>(message: String, color: Color) -> Element<'a, Msg> {
 /// "Open" (copper, the primary action) and "Cancel"; `None` = disabled.
 fn action_button<'a>(label: &'static str, message: Option<Msg>, primary: bool) -> Element<'a, Msg> {
     button(text(label).size(LABEL_SIZE)).padding([4, 14]).on_press_maybe(message).style(move |_theme, status| {
-        let palette = colors::palette();
+        let t = theme::tokens();
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let disabled = matches!(status, button::Status::Disabled);
         let (background, foreground) = match (primary, disabled, hovered) {
-            (_, true, _) => (palette.surface, palette.text_disabled),
-            (true, false, _) => (palette.copper, palette.background),
-            (false, false, false) => (palette.surface, palette.foreground),
-            (false, false, true) => (palette.surface_hover, palette.foreground),
+            (_, true, _) => (t.card, t.text_weak),
+            (true, false, _) => (t.copper, t.pane),
+            (false, false, false) => (t.card, t.text),
+            (false, false, true) => (t.fill_subtle, t.text),
         };
-        let border = if hovered && !disabled { palette.foreground } else { palette.border_inactive };
+        let border = if hovered && !disabled { t.text } else { t.line };
         button::Style {
-            background: Some(Background::Color(to_iced(background))),
-            text_color: to_iced(foreground),
-            border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
+            background: Some(Background::Color(background)),
+            text_color: foreground,
+            border: Border { color: border, width: 1.0, radius: 3.0.into() },
             ..button::Style::default()
         }
     })

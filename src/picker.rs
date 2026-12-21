@@ -20,6 +20,7 @@ use iced::widget::{button, center, column, container, mouse_area, opaque, respon
 use iced::{Background, Border, Color, Element, Length, Size};
 
 use crate::colors::{self, to_iced};
+use crate::theme;
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr};
 
@@ -390,18 +391,19 @@ fn panel_size(window: Size) -> Size {
 }
 
 fn field_style(_theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
-    let palette = colors::palette();
+    let t = theme::tokens();
+        let palette = colors::palette();
     let focused = matches!(status, text_input::Status::Focused { .. });
     text_input::Style {
-        background: Background::Color(to_iced(palette.background)),
+        background: Background::Color(t.pane),
         border: Border {
-            color: to_iced(if focused { palette.accent } else { palette.border_inactive }),
+            color: if focused { t.verdigris } else { t.line },
             width: 1.0,
             radius: 3.0.into(),
         },
-        icon: to_iced(palette.text_muted),
-        placeholder: to_iced(palette.text_muted),
-        value: to_iced(palette.foreground),
+        icon: t.text_tertiary,
+        placeholder: t.text_tertiary,
+        value: t.text,
         selection: to_iced(palette.selection),
     }
 }
@@ -413,23 +415,23 @@ fn action_button<'a>(label: &'static str, message: Option<Msg>, primary: bool) -
         .style(move |_theme, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
             let disabled = matches!(status, button::Status::Disabled);
-            let palette = colors::palette();
+            let t = theme::tokens();
             let background = match (primary, hovered) {
-                (true, _) if disabled => palette.surface_hover,
-                (true, _) => palette.accent,
-                (false, false) => palette.surface,
-                (false, true) => palette.surface_hover,
+                (true, _) if disabled => t.fill_subtle,
+                (true, _) => t.verdigris,
+                (false, false) => t.card,
+                (false, true) => t.fill_subtle,
             };
             let text_color = match (primary, disabled) {
-                (_, true) => palette.text_disabled,
-                (true, false) => palette.background,
-                (false, false) => palette.foreground,
+                (_, true) => t.text_weak,
+                (true, false) => t.pane,
+                (false, false) => t.text,
             };
-            let border = if hovered { palette.foreground } else { palette.border_inactive };
+            let border = if hovered { t.text } else { t.line };
             button::Style {
-                background: Some(Background::Color(to_iced(background))),
-                text_color: to_iced(text_color),
-                border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
+                background: Some(Background::Color(background)),
+                text_color: text_color,
+                border: Border { color: border, width: 1.0, radius: 3.0.into() },
                 ..button::Style::default()
             }
         })
@@ -438,10 +440,10 @@ fn action_button<'a>(label: &'static str, message: Option<Msg>, primary: bool) -
 
 /// The small source tag at the end of a row.
 fn tag<'a>(label: String) -> Element<'a, Msg> {
-    container(text(label).size(11).color(to_iced(colors::palette().text_muted)))
+    container(text(label).size(11).color(theme::tokens().text_tertiary))
         .padding([1, 6])
         .style(|_theme| container::Style {
-            border: Border { color: to_iced(colors::palette().border_inactive), width: 1.0, radius: 3.0.into() },
+            border: Border { color: theme::tokens().line, width: 1.0, radius: 3.0.into() },
             ..container::Style::default()
         })
         .into()
@@ -453,11 +455,11 @@ fn mark<'a>(selected: bool) -> Element<'a, Msg> {
         .width(Length::Fixed(12.0))
         .height(Length::Fixed(12.0))
         .style(move |_theme| {
-            let palette = colors::palette();
+            let t = theme::tokens();
             container::Style {
-                background: selected.then_some(Background::Color(to_iced(palette.accent))),
+                background: selected.then_some(Background::Color(t.verdigris)),
                 border: Border {
-                    color: to_iced(if selected { palette.accent } else { palette.border_inactive }),
+                    color: if selected { t.verdigris } else { t.line },
                     width: 1.0,
                     radius: 2.0.into(),
                 },
@@ -472,11 +474,11 @@ impl Picker {
         let highlighted = index == self.highlight;
         let selected = self.is_selected(host);
         let typed = self.has_typed_row() && index == 0;
-        let palette = colors::palette();
+        let t = theme::tokens();
         let name = if typed { fill(tr("Connect to {host}"), &[("host", &host.target())]) } else { host.name.clone() };
         let mut line = row![mark(selected), text(name).size(14)].spacing(10).align_y(iced::Alignment::Center);
         if let (Some(user), false) = (&host.user, typed) {
-            line = line.push(text(user.clone()).size(13).color(to_iced(palette.text_muted)));
+            line = line.push(text(user.clone()).size(13).color(t.text_tertiary));
         }
         let source = match &host.source {
             SourceId::SshConfig => "ssh".to_owned(),
@@ -490,17 +492,17 @@ impl Picker {
             .on_press(Msg::Click(index))
             .style(move |_theme, status| {
                 let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-                let palette = colors::palette();
+                let t = theme::tokens();
                 let background = if highlighted {
-                    Some(Background::Color(to_iced(palette.tab_active)))
+                    Some(Background::Color(t.card))
                 } else {
-                    hovered.then_some(Background::Color(to_iced(palette.surface_hover)))
+                    hovered.then_some(Background::Color(t.fill_subtle))
                 };
                 button::Style {
                     background,
-                    text_color: to_iced(palette.foreground),
+                    text_color: t.text,
                     border: Border {
-                        color: if highlighted { to_iced(palette.accent) } else { Color::TRANSPARENT },
+                        color: if highlighted { t.verdigris } else { Color::TRANSPARENT },
                         width: if highlighted { 1.0 } else { 0.0 },
                         radius: 3.0.into(),
                     },
@@ -511,8 +513,8 @@ impl Picker {
     }
 
     fn panel(&self, size: Size) -> Element<'_, Msg> {
-        let palette = colors::palette();
-        let muted = to_iced(palette.text_muted);
+        let t = theme::tokens();
+        let muted = t.text_tertiary;
         let search = text_input(tr("Search hosts"), &self.query)
             .id(self.search_id.clone())
             .on_input(Msg::Query)
@@ -538,7 +540,7 @@ impl Picker {
             status.push(text(error.clone()).size(12).color(muted).into());
         }
         if !self.user_ok() {
-            status.push(text(tr("Invalid user name")).size(12).color(to_iced(palette.danger)).into());
+            status.push(text(tr("Invalid user name")).size(12).color(t.live_text).into());
         }
         if !status.is_empty() {
             content = content.push(column(status).spacing(2));
@@ -578,9 +580,9 @@ impl Picker {
             .width(Length::Fixed(size.width))
             .height(Length::Fixed(size.height))
             .style(move |_theme| container::Style {
-                background: Some(Background::Color(to_iced(palette.surface))),
-                text_color: Some(to_iced(palette.foreground)),
-                border: Border { color: to_iced(palette.accent), width: 1.0, radius: 6.0.into() },
+                background: Some(Background::Color(t.card)),
+                text_color: Some(t.text),
+                border: Border { color: t.verdigris, width: 1.0, radius: 6.0.into() },
                 ..container::Style::default()
             })
             .into()
@@ -591,7 +593,7 @@ impl Picker {
         responsive(move |window| {
             let panel = opaque(self.panel(panel_size(window)));
             let backdrop = container(center(panel)).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-                background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
+                background: Some(Background::Color(theme::tokens().scrim)),
                 ..container::Style::default()
             });
             // A click beside the panel closes it; `opaque` keeps everything below inert.

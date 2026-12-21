@@ -6,6 +6,7 @@
 //! draws asks `palette()` at draw time, so a change takes effect on the next
 //! redraw (terminal canvases additionally need their caches cleared).
 
+use crate::theme;
 use alacritty_terminal::term::color::{Colors, COUNT};
 use alacritty_terminal::vte::ansi::{Color, Rgb};
 use iced::Color as Rgba;
@@ -21,8 +22,9 @@ pub enum Scheme {
     PatinaLight,
 }
 
-/// All colors of one scheme (terminal base colors, ANSI 16 and UI colors).
-/// Brand colors come from `assets/logo/README.txt`.
+/// The terminal colors of one scheme (base colors, ANSI 16, selection, search).
+/// UI colors (surfaces, text, accents) live in `theme`; the terminal background is
+/// the theme's pane color.
 pub struct Palette {
     /// Default text color.
     pub foreground: Rgb,
@@ -34,32 +36,6 @@ pub struct Palette {
     pub selection: Rgb,
     /// ANSI colors 0–15.
     pub ansi: [Rgb; 16],
-    /// Verdigris accent (logo): active border, active tab, focus.
-    pub accent: Rgb,
-    /// Lighter/hover accent: hovered or dragged split line.
-    pub accent_light: Rgb,
-    /// Emphasis accent for links (pale on dark, deep on light: readable on `background`).
-    pub accent_pale: Rgb,
-    /// Copper (logo): cursor, secondary accent.
-    pub copper: Rgb,
-    /// Background of context menu and search bar (offset from `background`).
-    pub surface: Rgb,
-    /// Hover state on `surface`.
-    pub surface_hover: Rgb,
-    /// Background of the title bar.
-    pub bar: Rgb,
-    /// Background of the active tab.
-    pub tab_active: Rgb,
-    /// Muted text on the surfaces, e.g. inactive tabs and shortcuts in the menu.
-    pub text_muted: Rgb,
-    /// Disabled menu entries (more muted than `text_muted`).
-    pub text_disabled: Rgb,
-    /// Subtle border and divider of inactive panes.
-    pub border_inactive: Rgb,
-    /// Error color (matches ANSI red).
-    pub danger: Rgb,
-    /// Background of the update banner.
-    pub banner: Rgb,
     /// Search match in the scrollback (background; the text color is kept).
     pub search_match: Rgb,
     /// Current search match (background; text is drawn in `background`).
@@ -70,13 +46,18 @@ const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
     Rgb { r, g, b }
 }
 
-const COPPER_DARK: Rgb = rgb(0xb8, 0x73, 0x33);
+/// `0xRRGGBB` → color; shares the raw values of `theme`.
+const fn rgb_hex(v: u32) -> Rgb {
+    rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+const COPPER_DARK: Rgb = rgb_hex(theme::COPPER_DARK);
 const DANGER_DARK: Rgb = rgb(0xe8, 0x80, 0x6f);
 
 /// Patina Dark: the logo's dark background with light text.
 pub static PATINA_DARK: Palette = Palette {
     foreground: rgb(0xf4, 0xf0, 0xe8), // the logo's "light"
-    background: rgb(0x14, 0x11, 0x10), // the logo's "dark"
+    background: rgb_hex(theme::PANE_DARK), // the pane color
     cursor: COPPER_DARK,
     selection: rgb(0x24, 0x35, 0x30), // dark, muted verdigris
     ansi: [
@@ -97,24 +78,11 @@ pub static PATINA_DARK: Palette = Palette {
         rgb(0xa8, 0xd8, 0xc8), // bright cyan (light verdigris)
         rgb(0xf4, 0xf0, 0xe8), // bright white
     ],
-    accent: rgb(0x4f, 0xa2, 0x8e),
-    accent_light: rgb(0x6f, 0xbf, 0xaa),
-    accent_pale: rgb(0xa8, 0xd8, 0xc8),
-    copper: COPPER_DARK,
-    surface: rgb(0x1d, 0x18, 0x16),
-    surface_hover: rgb(0x2a, 0x1f, 0x1a),
-    bar: rgb(0x1b, 0x18, 0x16),
-    tab_active: rgb(0x26, 0x20, 0x1c),
-    text_muted: rgb(0x9a, 0x8f, 0x86),
-    text_disabled: rgb(0x6b, 0x64, 0x5b),
-    border_inactive: rgb(0x33, 0x2a, 0x26),
-    danger: DANGER_DARK,
-    banner: rgb(0x1a, 0x26, 0x23),
     search_match: rgb(0x5a, 0x44, 0x24),
     search_match_active: COPPER_DARK,
 };
 
-const COPPER_LIGHT: Rgb = rgb(0x9a, 0x5a, 0x22);
+const COPPER_LIGHT: Rgb = rgb_hex(theme::COPPER_LIGHT);
 const DANGER_LIGHT: Rgb = rgb(0x9c, 0x25, 0x17);
 
 /// Patina Light: the logo's light color as page, the tile color as text,
@@ -123,7 +91,7 @@ const DANGER_LIGHT: Rgb = rgb(0x9c, 0x25, 0x17);
 /// stay ≥ 4.5:1 even on the (tinted, darker) selection.
 pub static PATINA_LIGHT: Palette = Palette {
     foreground: rgb(0x2a, 0x1f, 0x1a), // the logo's tile color
-    background: rgb(0xf4, 0xf0, 0xe8), // the logo's "light"
+    background: rgb_hex(theme::PANE_LIGHT), // the pane color (the logo's "light")
     cursor: COPPER_LIGHT,
     selection: rgb(0xcf, 0xe2, 0xd9), // pale verdigris tint
     ansi: [
@@ -144,19 +112,6 @@ pub static PATINA_LIGHT: Palette = Palette {
         rgb(0x20, 0x69, 0x5b), // bright cyan
         rgb(0x14, 0x11, 0x10), // bright white (darkest text)
     ],
-    accent: rgb(0x2a, 0x7a, 0x66),
-    accent_light: rgb(0x3d, 0x94, 0x80),
-    accent_pale: rgb(0x17, 0x60, 0x4f),
-    copper: COPPER_LIGHT,
-    surface: rgb(0xe8, 0xe2, 0xd6),
-    surface_hover: rgb(0xd8, 0xd1, 0xc2),
-    bar: rgb(0xe2, 0xdc, 0xcf),
-    tab_active: rgb(0xf4, 0xf0, 0xe8),
-    text_muted: rgb(0x5c, 0x53, 0x4c),
-    text_disabled: rgb(0x8f, 0x86, 0x7c),
-    border_inactive: rgb(0xc9, 0xc1, 0xb1),
-    danger: DANGER_LIGHT,
-    banner: rgb(0xd9, 0xe8, 0xe1),
     search_match: rgb(0xf0, 0xdc, 0x92),
     search_match_active: COPPER_LIGHT,
 };
@@ -382,23 +337,9 @@ mod tests {
     }
 
     #[test]
-    fn ui_text_is_readable_on_surfaces() {
+    fn terminal_base_colors_are_readable() {
         for (name, p) in SCHEMES {
-            for (what, surface) in [("surface", p.surface), ("surface_hover", p.surface_hover), ("bar", p.bar), ("tab_active", p.tab_active)] {
-                let ratio = contrast(p.text_muted, surface);
-                assert!(ratio >= 4.5, "{name}: muted text on {what}: {ratio:.2} < 4.5");
-                let ratio = contrast(p.foreground, surface);
-                assert!(ratio >= 7.0, "{name}: text on {what}: {ratio:.2} < 7");
-            }
-            assert!(contrast(p.foreground, p.banner) >= 7.0, "{name}: banner text");
-            assert!(contrast(p.accent_pale, p.background) >= 4.5, "{name}: link color");
-            assert!(contrast(p.accent, p.background) >= 3.0, "{name}: accent");
-            assert!(contrast(p.accent_light, p.background) >= 3.0, "{name}: accent_light");
-            assert!(contrast(p.border_inactive, p.background) >= 1.3, "{name}: inactive border visible");
-            assert!(contrast(p.text_disabled, p.surface) >= 2.5, "{name}: disabled text");
-            assert!(contrast(p.danger, p.background) >= 4.5, "{name}: danger");
-            assert!(contrast(p.danger, p.surface) >= 4.5, "{name}: danger on surface");
-            assert!(contrast(p.surface, p.background) > 1.03, "{name}: surface must differ from the page");
+            assert!(contrast(p.foreground, p.background) >= 7.0, "{name}: foreground");
         }
     }
 

@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index, to_iced};
+use crate::theme;
 use crate::links;
 use crate::menu;
 use crate::search::{self, Highlight};
@@ -390,7 +391,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     let x = first as f32 * self.metrics.width;
                     let width = (last - first + 1) as f32 * self.metrics.width;
                     let y = (row as f32 + 1.0) * self.metrics.height - LINE_THICKNESS - 1.0;
-                    frame.fill_rectangle(Point::new(x, y), Size::new(width, LINE_THICKNESS), to_iced(colors::palette().accent_pale));
+                    frame.fill_rectangle(Point::new(x, y), Size::new(width, LINE_THICKNESS), theme::tokens().link);
                 }
                 geometries.push(frame.into_geometry());
             }
