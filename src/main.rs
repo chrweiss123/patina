@@ -85,6 +85,21 @@ fn window_icon() -> Option<iced::window::Icon> {
     iced::window::icon::from_rgba(pixels, info.width, info.height).ok()
 }
 
+/// `PATINA_DEBUG_KEYS=1` prints every keyboard event (and the shortcut it maps
+/// to) to stderr, to diagnose keys that a desktop or input method changes.
+/// Off by default: typed text would otherwise end up in logs.
+fn debug_keys() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PATINA_DEBUG_KEYS").is_some_and(|value| value == "1"))
+}
+
+/// Prints one keyboard event for `PATINA_DEBUG_KEYS`; always returns false so
+/// the event is handled as usual.
+fn debug_key_event(event: &keyboard::Event, status: iced::event::Status) -> bool {
+    eprintln!("patina: {status:?} {event:?}");
+    false
+}
+
 fn main() -> iced::Result {
     // `--version` for package smoke tests and bug reports; does not open a window.
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
@@ -965,6 +980,9 @@ impl App {
                 self.modifiers = modifiers;
                 self.restart_blink();
                 let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
+                if debug_keys() {
+                    eprintln!("patina: key {key:?} -> {:?}", self.keymap.action_for(&key, modifiers, text.as_deref()));
+                }
                 return self.key_pressed(&key, modifiers, text.as_deref());
             }
             Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
@@ -1772,6 +1790,7 @@ impl App {
             // The search bar's input field handles Escape and Alt+C first; they
             // still apply to the search. Everything else only arrives if it was left unhandled.
             iced::event::listen_with(|event, status, _window| match event {
+                iced::Event::Keyboard(event) if debug_keys() && debug_key_event(&event, status) => None,
                 iced::Event::Keyboard(event) if status == iced::event::Status::Captured => {
                     Some(Message::SearchKey(event))
                 }
