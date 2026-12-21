@@ -158,8 +158,11 @@ broadcast button in the title bar.
   pane of its group. Shell panes still close on `exit`; to close host panes
   the same way, switch off "Keep panes open when a connection ends".
 
-When a session is restored, group tabs keep their title and layout, but their
-panes come back as plain shells without host names, and broadcast is off.
+When a session is restored, group tabs keep their title, layout and group,
+and every host pane keeps its name and broadcast exclusion. The panes come
+back disconnected ("Disconnected – host"): nothing connects by itself.
+"Connect" (Enter) connects one pane, "Connect all" every pane of the group
+across all its tabs. Broadcast starts off.
 
 ### Host quick picker
 
@@ -386,8 +389,8 @@ Screen contents are never saved.
 Host panes and groups are saved too: per pane the host, the user and ssh or
 tsh, per group its name, how it is spread over tabs and which panes are
 excluded from broadcast. Never passwords or commands. They come back
-disconnected: each host pane shows its host and a button to connect, nothing
-connects by itself, and broadcast starts off. A saved host or user name that
+disconnected: each host pane shows its host with "Connect" (Enter) and, in a
+group, "Connect all"; nothing connects by itself, and broadcast starts off. A saved host or user name that
 fails the usual checks turns that pane into a plain shell; a group whose
 saved tabs do not fit together comes back as plain tabs.
 
