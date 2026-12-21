@@ -4,6 +4,7 @@
 mod boxdraw;
 mod colors;
 mod config;
+mod divider;
 mod fonts;
 mod guard;
 mod i18n;
@@ -19,6 +20,7 @@ mod settings_keys;
 mod terminal_settings;
 mod settings_pages;
 mod settings_ui;
+mod startup;
 mod titlebar;
 mod updater;
 mod view;
@@ -41,6 +43,7 @@ use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
 
 use colors::to_iced;
 use config::DEFAULT_FONT_SIZE;
+use divider::{MIN_PANE_SIZE, PANE_PADDING, PANE_SPACING, SPLIT_GRAB_MARGIN};
 use i18n::tr;
 use keymap::{Action, Keymap};
 use session::{sanitize_title, GridSize, PaneId, Session};
@@ -58,12 +61,6 @@ const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
 /// Smallest grid size that is reported to the shell.
 const MIN_COLUMNS: usize = 2;
 const MIN_LINES: usize = 1;
-/// Gap between panes in pixels (the draggable divider sits here).
-const PANE_SPACING: f32 = 4.0;
-/// Extra grab area around a divider in pixels.
-const SPLIT_GRAB_MARGIN: f32 = 4.0;
-/// Smallest pane size in pixels when dragging a divider.
-const MIN_PANE_SIZE: f32 = 60.0;
 /// Longest interval between two clicks on the title bar that counts as a double click.
 const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 /// Notices kept and shown at the same time.
@@ -90,7 +87,9 @@ fn main() -> iced::Result {
         println!("patina {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    // Do not pass the startup-notification token on to child processes.
+    // Keep the startup-notification token for our own window, but do not pass
+    // it on to child processes.
+    startup::remember_token();
     session::clear_startup_env();
     let mut app = iced::application(App::new, App::update, App::view);
     for font in view::FONT_FILES {
@@ -295,7 +294,8 @@ impl App {
         let config_path = config::config_path();
         let report = config_path.as_deref().map_or_else(config::LoadReport::default, config::load_from);
         let restore = report.settings.general.restore_session;
-        Self::build(None, config_path, report, session_state::default_file(), restore)
+        let (app, task) = Self::build(None, config_path, report, session_state::default_file(), restore);
+        (app, Task::batch([task, startup::finish()]))
     }
 
     /// Starts with a specific shell (`None`: `$SHELL`), default settings and no config file.
@@ -1492,9 +1492,10 @@ impl App {
             } else {
                 canvas
             };
-            // One pixel of padding so the border is not covered by the canvas.
+            // The padding keeps the border free and the canvas out of the
+            // dividers' grab zones (see divider.rs).
             let body = container(canvas)
-                .padding(1)
+                .padding(PANE_PADDING)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(move |_theme| container::Style {
