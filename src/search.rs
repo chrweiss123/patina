@@ -105,9 +105,10 @@ impl LineCell {
     }
 }
 
-/// Appends the cells of a grid row; empty cells become spaces. Spacers of wide
-/// characters are skipped, also the one at the end of a row whose wide character
-/// moved to the next row.
+/// Appends the cells of a grid row; empty cells become spaces, and so do hidden ones
+/// (SGR 8): what is not shown is not found by the search, not part of a URL and not
+/// part of a link's text. Spacers of wide characters are skipped, also the one at the
+/// end of a row whose wide character moved to the next row.
 fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
     let row = &grid[Line(line)];
     for col in 0..grid.columns() {
@@ -118,7 +119,11 @@ fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
         {
             continue;
         }
-        let c = if cell.c == '\0' { ' ' } else { cell.c };
+        let c = if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) {
+            ' '
+        } else {
+            cell.c
+        };
         let width = if cell.flags.contains(Flags::WIDE_CHAR) {
             2
         } else {

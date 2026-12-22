@@ -102,16 +102,20 @@ fn percent_decoded(host: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Full stops that browsers read like `.` in a host name.
+/// Full stops that browsers read like `.` in a host name (IDNA maps them): the ideographic,
+/// fullwidth and halfwidth ones (U+3002, U+FF0E, U+FF61), the one dot leader (U+2024) and
+/// the small full stop (U+FE52).
+pub fn is_browser_dot(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3002}' | '\u{ff0e}' | '\u{ff61}' | '\u{2024}' | '\u{fe52}'
+    )
+}
+
+/// The host with the [`is_browser_dot`] full stops as `.`.
 fn dots_to_ascii(host: &str) -> String {
     host.chars()
-        .map(|c| {
-            if matches!(c, '\u{3002}' | '\u{ff0e}' | '\u{ff61}') {
-                '.'
-            } else {
-                c
-            }
-        })
+        .map(|c| if is_browser_dot(c) { '.' } else { c })
         .collect()
 }
 

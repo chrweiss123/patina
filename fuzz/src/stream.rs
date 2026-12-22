@@ -263,6 +263,16 @@ pub fn terminal(data: &[u8]) {
                 if hyperlinks::has_link(&*term, line, col) {
                     if let Some(span) = hyperlinks::span_at(&*term, line, col) {
                         crate::input::check_link(&span.text, &span.link.url);
+                        crate::input::check_link(&span.word, &span.link.url);
+                        let verdict =
+                            hyperlinks::decide_in_word(&span.text, &span.word, &span.link.url);
+                        if verdict == hyperlinks::Verdict::Open {
+                            assert_eq!(
+                                hyperlinks::decide(&span.word, &span.link.url),
+                                hyperlinks::Verdict::Open,
+                                "the word claims another host: {span:?}"
+                            );
+                        }
                         let _ = hyperlinks::pill_text(&span.link.url, 60);
                     }
                 }

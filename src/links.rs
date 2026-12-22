@@ -468,6 +468,22 @@ mod tests {
         assert!(link_at(&term, 99, 5).is_none());
     }
 
+    /// What opens is what is seen: hidden cells (SGR 8) end a URL like a space.
+    #[test]
+    fn hidden_cells_are_not_part_of_a_url() {
+        let term = term_with(
+            3,
+            80,
+            "\x1b[8mhttps://evil.example/#\x1b[28mhttps://paypal.com/\r\n",
+        );
+        let at = "https://evil.example/#".len();
+        let link = link_at(&term, 0, at).expect("the visible URL");
+        assert_eq!(link.url, "https://paypal.com/");
+        assert!(link_at(&term, 0, 0).is_none(), "the hidden one is no link");
+        let term = term_with(3, 80, "https://paypal.com\x1b[8m@evil.example/\x1b[0m\r\n");
+        assert_eq!(link_at(&term, 0, 0).unwrap().url, "https://paypal.com");
+    }
+
     #[test]
     fn trims_non_ascii_quotes_and_punctuation() {
         assert_eq!(

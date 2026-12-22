@@ -3348,8 +3348,9 @@ impl App {
                 },
             },
             ViewEvent::PastePrimary => return iced::clipboard::read_primary().map(Message::Paste),
-            ViewEvent::OpenLink(url) => self.open_link(&url),
-            ViewEvent::OpenHyperlink { uri, text } => self.open_hyperlink(&text, &uri),
+            // A plain URL is its own text: user information and internationalised hosts ask.
+            ViewEvent::OpenLink(url) => self.open_hyperlink(&url, &url, &url),
+            ViewEvent::OpenHyperlink { uri, text, word } => self.open_hyperlink(&text, &word, &uri),
             ViewEvent::ContextMenu { position, block } => {
                 let can_copy = pane.session.has_selection();
                 let broadcast = broadcasting.then_some((id, pane.broadcast_excluded));
@@ -4707,15 +4708,16 @@ impl App {
         }
     }
 
-    /// Ctrl+click on a link a program sent (OSC 8): opens it, asks first or does nothing,
-    /// as `hyperlinks::decide` says. `text` is what the cells show.
-    fn open_hyperlink(&mut self, text: &str, uri: &str) {
-        match hyperlinks::decide(text, uri) {
+    /// Ctrl+click on a link: opens it, asks first or does nothing, as
+    /// `hyperlinks::decide_in_word` says. `text` is what the link's cells show, `word` the
+    /// visible word it is part of (for a plain URL all three are the URL).
+    fn open_hyperlink(&mut self, text: &str, word: &str, uri: &str) {
+        match hyperlinks::decide_in_word(text, word, uri) {
             hyperlinks::Verdict::Open => self.open_link(uri),
             hyperlinks::Verdict::Ask(why) => {
                 self.menu = None;
                 self.profile_menu = None;
-                self.link_confirm = Some(linkcard::Pending::new(text, uri, why));
+                self.link_confirm = Some(linkcard::Pending::new(word, uri, why));
                 // Cancel (the first button) has the focus; Enter keeps cancelling.
                 self.confirm_focus = focus::Ring::starting_at(0);
                 focus::clear(focus::Scope::LinkConfirm);
@@ -11955,6 +11957,7 @@ mod tests {
             ViewEvent::OpenHyperlink {
                 uri: uri.to_owned(),
                 text: text.to_owned(),
+                word: text.to_owned(),
             },
         ));
     }
@@ -11998,6 +12001,53 @@ mod tests {
             ViewEvent::OpenLink("https://plain.example/x".to_owned()),
         ));
         assert_eq!(opened(), ["https://plain.example/x"]);
+    }
+
+    #[test]
+    fn plain_urls_with_a_user_name_or_an_international_host_ask_first() {
+        let mut app = app_with_fake_opener();
+        let id = app.focused().id;
+        for (url, why) in [
+            (
+                "https://paypal.com@evil.example/",
+                hyperlinks::Why::UserInfo,
+            ),
+            ("https://user@host.example/", hyperlinks::Why::UserInfo),
+            ("https://аррӏе.com/", hyperlinks::Why::IdnHost),
+        ] {
+            let _ = app.update(Message::View(id, ViewEvent::OpenLink(url.to_owned())));
+            let pending = app.link_confirm.take().expect(url);
+            assert_eq!((pending.uri.as_str(), pending.why), (url, why));
+        }
+        assert!(opened().is_empty());
+    }
+
+    #[test]
+    fn a_link_is_judged_with_the_text_glued_to_it() {
+        let mut app = app_with_fake_opener();
+        let id = app.focused().id;
+        // The link shows `paypal`, plain text `.com` follows it.
+        let _ = app.update(Message::View(
+            id,
+            ViewEvent::OpenHyperlink {
+                uri: "https://evil.example/".to_owned(),
+                text: "paypal".to_owned(),
+                word: "paypal.com".to_owned(),
+            },
+        ));
+        let pending = app.link_confirm.take().expect("asks first");
+        assert_eq!(pending.why, hyperlinks::Why::TextDiffers);
+        // Glued text cannot hide what the link itself shows.
+        let _ = app.update(Message::View(
+            id,
+            ViewEvent::OpenHyperlink {
+                uri: "https://evil.example/".to_owned(),
+                text: "paypal.com".to_owned(),
+                word: "x@paypal.com".to_owned(),
+            },
+        ));
+        assert!(app.link_confirm.take().is_some());
+        assert!(opened().is_empty());
     }
 
     #[test]

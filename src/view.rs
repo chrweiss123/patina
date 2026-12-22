@@ -169,9 +169,14 @@ pub enum ViewEvent {
     PastePrimary,
     /// Ctrl+click on a URL.
     OpenLink(String),
-    /// Ctrl+click on a link a program sent (OSC 8): its target and the text the cells show.
-    /// The application decides whether to open it, ask or ignore it (`hyperlinks::decide`).
-    OpenHyperlink { uri: String, text: String },
+    /// Ctrl+click on a link a program sent (OSC 8): its target, the text its cells show and
+    /// the visible word it is part of. The application decides whether to open it, ask or
+    /// ignore it (`hyperlinks::decide_in_word`).
+    OpenHyperlink {
+        uri: String,
+        text: String,
+        word: String,
+    },
     /// Right click: open the context menu at this window position; `block` is the
     /// finished command block under the pointer, if any.
     ContextMenu {
@@ -333,6 +338,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                             Action::publish(ViewEvent::OpenHyperlink {
                                 uri: span.link.url,
                                 text: span.text,
+                                word: span.word,
                             })
                             .and_capture(),
                         );
@@ -531,6 +537,13 @@ impl Program<ViewEvent> for TerminalView<'_> {
                         theme::tokens().link,
                     );
                 }
+                // The same pill as for a program's link: where it leads, and whether it asks.
+                let span = hyperlinks::Span {
+                    text: link.url.clone(),
+                    word: link.url.clone(),
+                    link,
+                };
+                self.paint_pill(&mut frame, &span, cursor.position_in(bounds), true);
                 geometries.push(frame.into_geometry());
             }
         }
@@ -830,12 +843,24 @@ impl TerminalView<'_> {
             let y = (row as f32 + 1.0) * self.metrics.height - thickness - 1.0;
             frame.fill_rectangle(Point::new(x, y), Size::new(width, thickness), t.link_hover);
         }
+        self.paint_pill(frame, span, pointer, ctrl);
+    }
 
-        // The pill: arrow, real target, and what to do or what looks wrong.
+    /// The pill at the bottom edge of the pane: arrow, real target, and what to do or what
+    /// looks wrong. Drawn for program links and for plain URLs under Ctrl.
+    fn paint_pill(
+        &self,
+        frame: &mut Frame,
+        span: &hyperlinks::Span,
+        pointer: Option<Point>,
+        ctrl: bool,
+    ) {
+        let t = theme::tokens();
         let size = theme::dim::font_small();
         let margin = theme::dim::scaled(6.0);
         let pad = Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0));
-        let (hint, tone) = match hyperlinks::decide(&span.text, &span.link.url) {
+        let (hint, tone) = match hyperlinks::decide_in_word(&span.text, &span.word, &span.link.url)
+        {
             hyperlinks::Verdict::Ask(hyperlinks::Why::TextDiffers) => {
                 (Some(tr("Link text differs")), t.live_text)
             }
@@ -2008,7 +2033,7 @@ mod tests {
             press(mouse::Button::Left),
             at(45.0, 10.0),
         );
-        let Some((Some(ViewEvent::OpenHyperlink { uri, text }), true)) = result else {
+        let Some((Some(ViewEvent::OpenHyperlink { uri, text, .. }), true)) = result else {
             panic!("{result:?}");
         };
         assert_eq!(
@@ -2053,7 +2078,7 @@ mod tests {
             press(mouse::Button::Left),
             at(5.0, 50.0),
         );
-        let Some((Some(ViewEvent::OpenHyperlink { uri, text }), _)) = result else {
+        let Some((Some(ViewEvent::OpenHyperlink { uri, text, .. }), _)) = result else {
             panic!("{result:?}");
         };
         assert_eq!(

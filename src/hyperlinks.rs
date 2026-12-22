@@ -18,9 +18,12 @@
 //!
 //! Three rules, all on the *target* and the *visible text* of the cells:
 //!
-//! 1. The text claims a host that is not the host of the target. Every piece of the
-//!    text counts (cut at white space, quotes and brackets, punctuation around it
-//!    removed, the ideographic and fullwidth full stops read as dots): one that starts
+//! 1. The text claims a host that is not the host of the target. The text is what the
+//!    link's cells show, and also the whole word it is part of (see [`Span::word`]);
+//!    touching cells with the same target count as one link, hidden cells as spaces.
+//!    Every piece of the text counts (cut at white space, quotes and brackets,
+//!    punctuation around it removed, characters that look like a full stop read as
+//!    dots, see [`looks_like_dot`]): one that starts
 //!    like a web address (`http://`, `https://`, `www.`, any `scheme://`), looks like a
 //!    domain name (`name.tld`, the last label letters only), is a dotted-quad IPv4
 //!    address or an `[IPv6]` literal. Hosts are compared in their ASCII (punycode) form,
@@ -36,8 +39,8 @@
 //!    `@` is not the host, and it is easily taken for it.
 //!
 //! IP literals, ports and other targets open directly unless a rule applies. Plain
-//! URLs found in the text (not sent by a program) are not asked about: what you see
-//! is what opens.
+//! URLs found in the text (not sent by a program) go through the same rules with the
+//! URL as its own text, so rules 2 and 3 apply to them; hidden cells end them.
 
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
@@ -95,16 +98,17 @@ fn is_edge_punctuation(c: char) -> bool {
     matches!(c, '.' | ':' | '!' | '?' | '*' | '=' | '~' | '^' | '_' | '-')
 }
 
-/// The ideographic and fullwidth full stops that browsers read like `.`.
+/// Characters a reader takes for a full stop in a name: those browsers read like `.`
+/// ([`urlhost::is_browser_dot`]) and letters or marks that look just like one: the Lisu
+/// tone mark U+A4F8 and the Syriac supralinear and sublinear full stops U+0701, U+0702.
+fn looks_like_dot(c: char) -> bool {
+    urlhost::is_browser_dot(c) || matches!(c, '\u{a4f8}' | '\u{0701}' | '\u{0702}')
+}
+
+/// The text with every [`looks_like_dot`] character as `.`.
 fn dots_to_ascii(text: &str) -> String {
     text.chars()
-        .map(|c| {
-            if matches!(c, '\u{3002}' | '\u{ff0e}' | '\u{ff61}') {
-                '.'
-            } else {
-                c
-            }
-        })
+        .map(|c| if looks_like_dot(c) { '.' } else { c })
         .collect()
 }
 
@@ -232,6 +236,17 @@ fn comparable(host: &str) -> Option<String> {
     urlhost::comparable_host(host)
 }
 
+/// [`decide`] for a link whose own cells show `text` inside the visible word `word` (see
+/// [`Span::word`]): a host claimed by either counts. Both are judged on their own, so text
+/// glued to the link can add a claim but never hide one (`x@` before `paypal.com` makes
+/// the word an e-mail address, which claims nothing).
+pub fn decide_in_word(text: &str, word: &str, uri: &str) -> Verdict {
+    match decide(word, uri) {
+        Verdict::Ask(Why::TextDiffers) => Verdict::Ask(Why::TextDiffers),
+        _ => decide(text, uri),
+    }
+}
+
 /// The decision for a link whose cells show `text` and whose target is `uri`.
 pub fn decide(text: &str, uri: &str) -> Verdict {
     if !accept(uri) {
@@ -265,7 +280,15 @@ pub struct Span {
     pub link: Link,
     /// The visible text (trimmed, at most [`MAX_TEXT_CHARS`] characters).
     pub text: String,
+    /// The visible word the link is part of: its text with what is glued to it on either
+    /// side up to the next separator (white space, quotes, brackets, ...), at most
+    /// [`MAX_WORD_EXTRA`] cells each way. `paypal` as a link followed by plain `.com` reads
+    /// as `paypal.com`, and so it is judged.
+    pub word: String,
 }
+
+/// Most cells on each side of a link that are taken into its [`Span::word`].
+const MAX_WORD_EXTRA: usize = 256;
 
 /// The cell range of a [`LineCell`]'s hyperlink in `row`.
 fn cell_link(grid: &alacritty_terminal::grid::Grid<Cell>, cell: &LineCell) -> Option<Hyperlink> {
@@ -273,8 +296,10 @@ fn cell_link(grid: &alacritty_terminal::grid::Grid<Cell>, cell: &LineCell) -> Op
 }
 
 /// The usable hyperlink under the cell (`line`, `col`), found over the whole logical
-/// line, so a link that wraps over several rows is one span. Cells belong to the same
-/// link only if target and id are the same and they touch.
+/// line, so a link that wraps over several rows is one span. Touching cells with the same
+/// target are one link whatever their `id` says: a program could otherwise cut one text into
+/// many links (one per character) so that no piece claims a host. Hidden cells (SGR 8) read
+/// as spaces, as they look.
 pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
     let grid = term.grid();
     if line < grid.topmost_line().0 || line > grid.bottommost_line().0 || col >= grid.columns() {
@@ -292,7 +317,8 @@ pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
         .iter()
         .position(|cell| cell.first() <= at && at <= cell.last())?;
     let link = cell_link(grid, &cells[index])?;
-    let same = |cell: &LineCell| cell_link(grid, cell).is_some_and(|other| other == link);
+    let same =
+        |cell: &LineCell| cell_link(grid, cell).is_some_and(|other| other.uri() == link.uri());
     let mut start = index;
     while start > 0 && same(&cells[start - 1]) {
         start -= 1;
@@ -301,18 +327,31 @@ pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
     while end + 1 < cells.len() && same(&cells[end + 1]) {
         end += 1;
     }
-    let text: String = cells[start..=end]
-        .iter()
-        .map(|cell| cell.c)
-        .take(MAX_TEXT_CHARS)
-        .collect();
+    let glued = |cell: &LineCell| !is_separator(cell.c);
+    let mut from = start;
+    while from > 0 && start - from < MAX_WORD_EXTRA && glued(&cells[from - 1]) {
+        from -= 1;
+    }
+    let mut to = end;
+    while to + 1 < cells.len() && to - end < MAX_WORD_EXTRA && glued(&cells[to + 1]) {
+        to += 1;
+    }
+    let text_of = |range: &[LineCell]| -> String {
+        let text: String = range
+            .iter()
+            .map(|cell| cell.c)
+            .take(MAX_TEXT_CHARS)
+            .collect();
+        text.trim().to_owned()
+    };
     Some(Span {
         link: Link {
             start: cells[start].first(),
             end: cells[end].last(),
             url: link.uri().to_owned(),
         },
-        text: text.trim().to_owned(),
+        text: text_of(&cells[start..=end]),
+        word: text_of(&cells[from..=to]),
     })
 }
 
@@ -580,6 +619,27 @@ mod tests {
                 Ask(TextDiffers),
             ),
             ("paypal\u{3002}com", "https://paypal.com/", Open),
+            // Other characters that look like a full stop.
+            (
+                "paypal\u{2024}com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal\u{fe52}com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal\u{a4f8}com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal\u{0702}com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
             // A bare IP address is a claim too.
             ("8.8.8.8", "https://evil.example/", Ask(TextDiffers)),
             (
@@ -839,48 +899,95 @@ mod tests {
     }
 
     #[test]
-    fn neighbouring_links_with_the_same_target_stay_apart_unless_they_share_an_id() {
-        // Without an id every OSC 8 is its own link, even for the same target.
-        let two = format!(
-            "{}{}\r\n",
-            osc8("https://example.com/", None, "ab"),
-            osc8("https://example.com/", None, "cd")
-        );
-        let term = term_with(2, 20, &two);
-        assert_eq!(span_at(&term, 0, 0).unwrap().text, "ab");
-        assert_eq!(span_at(&term, 0, 2).unwrap().text, "cd");
-        // The same id and target: one link.
-        let same = format!(
-            "{}{}\r\n",
-            osc8("https://example.com/", Some("x"), "ab"),
-            osc8("https://example.com/", Some("x"), "cd")
-        );
-        let term = term_with(2, 20, &same);
-        assert_eq!(span_at(&term, 0, 0).unwrap().text, "abcd");
-        assert_eq!(span_at(&term, 0, 3), span_at(&term, 0, 0));
-        // Different ids with the same target: two links.
-        let apart = format!(
-            "{}{}\r\n",
-            osc8("https://example.com/", Some("x"), "ab"),
-            osc8("https://example.com/", Some("y"), "cd")
-        );
-        let term = term_with(2, 20, &apart);
-        assert_eq!(span_at(&term, 0, 0).unwrap().text, "ab");
-        assert_eq!(span_at(&term, 0, 2).unwrap().text, "cd");
-        // Different targets: two links.
+    fn neighbouring_links_with_the_same_target_are_one_link_whatever_their_id() {
+        for (first, second) in [(None, None), (Some("x"), Some("x")), (Some("x"), Some("y"))] {
+            let two = format!(
+                "{}{}\r\n",
+                osc8("https://example.com/", first, "ab"),
+                osc8("https://example.com/", second, "cd")
+            );
+            let term = term_with(2, 20, &two);
+            let span = span_at(&term, 0, 0).unwrap();
+            assert_eq!((span.text.as_str(), span.word.as_str()), ("abcd", "abcd"));
+            assert_eq!(span_at(&term, 0, 3), Some(span), "{first:?} {second:?}");
+        }
+        // Different targets: two links, but they share the word they are part of.
         let other = format!(
             "{}{}\r\n",
             osc8("https://example.com/", Some("x"), "ab"),
             osc8("https://example.org/", Some("x"), "cd")
         );
         let term = term_with(2, 20, &other);
-        assert_eq!(
-            span_at(&term, 0, 1).unwrap().link.url,
-            "https://example.com/"
-        );
+        let span = span_at(&term, 0, 1).unwrap();
+        assert_eq!(span.link.url, "https://example.com/");
+        assert_eq!((span.text.as_str(), span.word.as_str()), ("ab", "abcd"));
         assert_eq!(
             span_at(&term, 0, 2).unwrap().link.url,
             "https://example.org/"
+        );
+    }
+
+    /// A program cannot get past the question by cutting the text into pieces.
+    #[test]
+    fn a_text_cut_into_links_is_judged_as_it_is_seen() {
+        let evil = "https://evil.example/";
+        fn asks<T>(term: &Term<T>, col: usize) -> Verdict {
+            let span = span_at(term, 0, col).unwrap();
+            decide_in_word(&span.text, &span.word, &span.link.url)
+        }
+        // One link per character, each with its own (automatic) id.
+        let per_char: String = "paypal.com"
+            .chars()
+            .map(|c| osc8(evil, None, &c.to_string()))
+            .collect();
+        let term = term_with(2, 40, &format!("{per_char}\r\n"));
+        for col in 0..10 {
+            assert_eq!(
+                asks(&term, col),
+                Verdict::Ask(Why::TextDiffers),
+                "col {col}"
+            );
+        }
+        // `paypal` and `.com` as two links to the same or to different evil targets.
+        for second in [evil, "https://other.example/"] {
+            let split = format!(
+                "Log in at {}{} now\r\n",
+                osc8(evil, None, "paypal"),
+                osc8(second, None, ".com")
+            );
+            let term = term_with(2, 40, &split);
+            for col in 10..20 {
+                assert_eq!(
+                    asks(&term, col),
+                    Verdict::Ask(Why::TextDiffers),
+                    "col {col}"
+                );
+            }
+        }
+        // `paypal` as a link, `.com` as plain text.
+        let glued = format!("{}.com\r\n", osc8(evil, None, "paypal"));
+        let term = term_with(2, 40, &glued);
+        assert_eq!(span_at(&term, 0, 0).unwrap().word, "paypal.com");
+        assert_eq!(asks(&term, 0), Verdict::Ask(Why::TextDiffers));
+        // Text glued to an honest link that is no address keeps it honest.
+        let honest = format!("({})\r\n", osc8("https://example.com/", None, "docs"));
+        let term = term_with(2, 40, &honest);
+        assert_eq!(asks(&term, 1), Verdict::Open);
+    }
+
+    #[test]
+    fn hidden_cells_are_not_part_of_the_text() {
+        // `paypal.com` with a hidden `1` behind it looks like `paypal.com `.
+        let hidden = format!(
+            "{}\r\n",
+            osc8("https://evil.example/", None, "paypal.com\x1b[8m1\x1b[28m")
+        );
+        let term = term_with(2, 40, &hidden);
+        let span = span_at(&term, 0, 0).unwrap();
+        assert_eq!(span.text, "paypal.com");
+        assert_eq!(
+            decide_in_word(&span.text, &span.word, &span.link.url),
+            Verdict::Ask(Why::TextDiffers)
         );
     }
 
