@@ -29,6 +29,8 @@ polling = "3"
 # Log records of our own code and of the GUI libraries go to the rotating log file (logging.rs);
 # already in the tree through those libraries.
 log = "0.4"
+# O_NOFOLLOW for the files in the state folder (logging.rs); already in the tree through the GUI libraries.
+libc = "0.2"
 memchr = "2"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

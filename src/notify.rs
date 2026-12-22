@@ -202,7 +202,10 @@ pub fn program_name(command: &str) -> Option<String> {
     loop {
         let (end, word) = first_word(rest)?;
         if !is_assignment(&rest[..end]) {
+            // A quoted word may hold white space (`"Your account is locked"`): only the first word of the file
+            // name is kept, so that no sentence can be put into a notification through a command line.
             let file_name = word.rsplit('/').next().unwrap_or_default();
+            let file_name = file_name.split_whitespace().next().unwrap_or_default();
             let name = clean(file_name, MAX_PART_CHARS);
             return (!name.is_empty()).then_some(name);
         }
@@ -441,6 +444,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_quoted_word_gives_only_its_first_part() {
+        assert_eq!(program_name("\"Your account is locked, call 555\" now").as_deref(), Some("Your"));
+        assert_eq!(program_name("'my prog' x").as_deref(), Some("my"));
+        assert_eq!(program_name("\"  \" x"), None);
+        assert_eq!(program_name("FOO=1 'a b'").as_deref(), Some("a"));
+        assert_eq!(program_name("'ls' -l").as_deref(), Some("ls"));
+        assert_eq!(program_name("\"/usr/bin/some tool\"").as_deref(), Some("some"));
+    }
+
+    #[test]
     fn program_names() {
         assert_eq!(program_name("ls -la").as_deref(), Some("ls"));
         assert_eq!(program_name("  ls").as_deref(), Some("ls"));
@@ -449,7 +462,7 @@ pub(crate) mod tests {
         assert_eq!(program_name("./run.sh").as_deref(), Some("run.sh"));
         assert_eq!(program_name("../bin/tool x").as_deref(), Some("tool"));
         // Paths with spaces, quoted or escaped.
-        assert_eq!(program_name("'/opt/my tools/run it' --x").as_deref(), Some("run it"));
+        assert_eq!(program_name("'/opt/my tools/run it' --x").as_deref(), Some("run"), "a file name is cut at its first space");
         assert_eq!(program_name("\"/opt/my tools/run\" --x").as_deref(), Some("run"));
         assert_eq!(program_name("/opt/my\\ tools/run --x").as_deref(), Some("run"));
         // Unicode.

@@ -19,7 +19,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::logging::{file_stamp, iso_time, make_dir, now_secs, strip_home};
+use crate::logging::{file_stamp, iso_time, make_state_dir, no_follow, now_secs, strip_home};
 
 /// Reports kept; older ones are deleted at startup.
 pub const KEEP_FILES: usize = 10;
@@ -99,12 +99,15 @@ pub fn pretty_name(os_release: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// The text of the panic payload (`&str` or `String`; anything else is named).
+/// The text of the panic payload. A `&'static str` is a message written in the program (`panic!("...")`)
+/// and is kept. A `String` was formatted at run time (`unwrap` on an error, `expect`, an index out of
+/// range, `panic!("{x}")`) and may hold data that came from outside, such as text from the terminal or a
+/// file: it is left out, the location says where it happened. Anything else is named.
 pub fn payload_text(payload: &(dyn Any + Send)) -> String {
     if let Some(text) = payload.downcast_ref::<&str>() {
         (*text).to_owned()
-    } else if let Some(text) = payload.downcast_ref::<String>() {
-        text.clone()
+    } else if payload.is::<String>() {
+        "(formatted message omitted)".to_owned()
     } else {
         "(panic without a text message)".to_owned()
     }
@@ -155,7 +158,7 @@ pub fn build_report(platform: &Platform, data: &PanicData, unix_secs: u64, backt
 /// Writes a report into `dir` as `crash-<time>.txt` (mode 600; the directory gets 700 if it
 /// is new). Never replaces a file: a second report in the same second gets `-1`, `-2` …
 pub fn write_report(dir: &Path, unix_secs: u64, content: &str) -> io::Result<PathBuf> {
-    make_dir(dir)?;
+    make_state_dir(dir)?;
     let stamp = file_stamp(unix_secs);
     for attempt in 0..10 {
         let name = if attempt == 0 { format!("{PREFIX}{stamp}{SUFFIX}") } else { format!("{PREFIX}{stamp}-{attempt}{SUFFIX}") };
@@ -280,8 +283,8 @@ pub fn acknowledge(dir: &Path, report: &Path) -> io::Result<()> {
     if acknowledged(dir).is_some_and(|seen| order_key(&seen) >= order_key(name)) {
         return Ok(());
     }
-    make_dir(dir)?;
-    let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(dir.join(ACK_FILE))?;
+    make_state_dir(dir)?;
+    let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(no_follow()).open(dir.join(ACK_FILE))?;
     file.write_all(name.as_bytes())
 }
 
@@ -390,7 +393,8 @@ mod tests {
     #[test]
     fn payloads_of_all_kinds_have_a_text() {
         assert_eq!(payload_text(&"static text"), "static text");
-        assert_eq!(payload_text(&String::from("owned text")), "owned text");
+        // A formatted message may hold data from outside: it is not written.
+        assert_eq!(payload_text(&String::from("owned text with data")), "(formatted message omitted)");
         assert!(payload_text(&42_u32).contains("without a text"));
         // A real panic payload, caught here without involving the global hook.
         let caught = std::panic::catch_unwind(|| {
@@ -399,7 +403,43 @@ mod tests {
             numbers[index]
         });
         let payload = caught.unwrap_err();
-        assert!(payload_text(payload.as_ref()).contains("index out of bounds"));
+        assert_eq!(payload_text(payload.as_ref()), "(formatted message omitted)");
+        // A literal message stays.
+        let caught = std::panic::catch_unwind(|| {
+            if std::hint::black_box(true) {
+                panic!("a literal message");
+            }
+        });
+        assert_eq!(payload_text(caught.unwrap_err().as_ref()), "a literal message");
+        // The unwrap of an error shows its data in the panic message; the report has none of it.
+        let caught = std::panic::catch_unwind(|| String::from_utf8(vec![0xff, b'p', b'w']).unwrap());
+        let text = payload_text(caught.unwrap_err().as_ref());
+        assert!(!text.contains("255") && !text.contains("pw"), "{text}");
+    }
+
+    #[test]
+    fn the_marker_and_the_reports_are_not_written_through_links_and_the_folder_gets_tightened() {
+        let dir = temp("links");
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let victim = dir.join("victim.txt");
+        fs::write(&victim, "keep").unwrap();
+        // A link in the place of the marker: acknowledging fails and the target is untouched.
+        std::os::unix::fs::symlink(&victim, dir.join(ACK_FILE)).unwrap();
+        let report = write_report(&dir, 1_700_000_000, "x").unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700, "an open folder is made private");
+        assert!(acknowledge(&dir, &report).is_err());
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+        fs::remove_file(dir.join(ACK_FILE)).unwrap();
+        acknowledge(&dir, &report).unwrap();
+        assert_eq!(fs::metadata(dir.join(ACK_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        // A link in the place of the folder: nothing is written.
+        let linked = std::env::temp_dir().join(format!("patina-crash-linked-{}", std::process::id()));
+        let _ = fs::remove_file(&linked);
+        std::os::unix::fs::symlink(&dir, &linked).unwrap();
+        assert!(write_report(&linked, 1_700_000_001, "y").is_err());
+        let _ = fs::remove_file(&linked);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

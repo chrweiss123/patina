@@ -2145,6 +2145,7 @@ version = "0.6.0"
 dependencies = [
  "alacritty_terminal",
  "iced",
+ "libc",
  "log",
  "memchr",
  "minisign-verify",

@@ -13,9 +13,9 @@
 //! the variables and the directory are passed to the process directly; nothing
 //! is interpolated or expanded (only a leading `~` of the start directory).
 //! Environment variables that would change how the shell integration works or
-//! load code into every program (`LD_*`, `BASH_ENV`, `PROMPT_COMMAND`, ...) are
-//! refused. The config file belongs to the user, so this is a guard against
-//! mistakes, not a security boundary. Profiles are stored in plain text: no
+//! load code into programs at start-up (`LD_*`, `BASH_ENV`, `PROMPT_COMMAND`, `HOME`,
+//! `NODE_OPTIONS`, ...) are refused; `PATH` is not. The config file belongs to the
+//! user, so this is a guard against mistakes, not a security boundary. Profiles are stored in plain text: no
 //! secrets in `env`.
 
 use std::path::{Path, PathBuf};
@@ -351,10 +351,15 @@ impl EnvProblem {
     }
 }
 
-/// Variables a profile may not set: they would change how the shell integration starts
-/// the shell, run code in the shell at start-up or load libraries into every program.
+/// Variables a profile may not set. This is a guard against mistakes, not a security boundary (the config
+/// file is the user's own, and a shell started by the profile can set anything): the refused names are the
+/// ones Patina's own start depends on (the shell integration, `HOME`, `SHELL`, the XDG folders) and the ones
+/// that load code or libraries into a program when it starts, before the user's shell has a say (`LD_*`,
+/// `GCONV_PATH`, `PYTHONSTARTUP`, `NODE_OPTIONS`, ...). `PATH` and `CDPATH` stay allowed: setting them per
+/// profile is a normal use.
 pub fn is_denied_key(key: &str) -> bool {
-    const EXACT: [&str; 12] = [
+    const EXACT: [&str; 26] = [
+        // Patina's shell integration and state.
         "TERM_PROGRAM",
         "TERM_PROGRAM_VERSION",
         "ZDOTDIR",
@@ -367,6 +372,22 @@ pub fn is_denied_key(key: &str) -> bool {
         "PATINA_USER_ZDOTDIR",
         "PATINA_LOG",
         "XDG_RUNTIME_DIR",
+        // Where programs look for their files: a profile has the "start directory", not a new home.
+        "HOME",
+        "SHELL",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_DIRS",
+        "INPUTRC",
+        // Load code or data into any program at start-up.
+        "GCONV_PATH",
+        "LOCPATH",
+        "NLSPATH",
+        "GLIBC_TUNABLES",
+        "PYTHONSTARTUP",
+        "PERL5OPT",
+        "NODE_OPTIONS",
+        "RUBYOPT",
+        "JAVA_TOOL_OPTIONS",
     ];
     EXACT.contains(&key) || key.starts_with("LD_") || key.starts_with("BASH_FUNC_") || key.starts_with("PATINA_")
 }
@@ -773,7 +794,14 @@ mod tests {
         for denied in ["LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "BASH_ENV", "ENV", "PROMPT_COMMAND", "ZDOTDIR", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "SHELLOPTS", "PATINA_X", "BASH_FUNC_x"] {
             assert_eq!(parse_env_entry(&format!("{denied}=x")), Err(EnvProblem::Denied), "{denied}");
         }
-        for fine in ["PATH", "EDITOR", "TERM", "LANG", "HTTP_PROXY", "SHELL"] {
+        for denied in [
+            "HOME", "SHELL", "XDG_CONFIG_HOME", "XDG_DATA_DIRS", "INPUTRC", "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES", "PYTHONSTARTUP",
+            "PERL5OPT", "NODE_OPTIONS", "RUBYOPT", "JAVA_TOOL_OPTIONS",
+        ] {
+            assert_eq!(parse_env_entry(&format!("{denied}=x")), Err(EnvProblem::Denied), "{denied}");
+        }
+        // PATH and the usual per-profile settings stay possible.
+        for fine in ["PATH", "CDPATH", "EDITOR", "TERM", "LANG", "HTTP_PROXY", "XDG_CACHE_HOME", "PYTHONPATH", "GOPATH"] {
             assert!(parse_env_entry(&format!("{fine}=x")).is_ok(), "{fine}");
         }
     }

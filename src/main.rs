@@ -153,6 +153,37 @@ fn debug_key_event(event: &keyboard::Event, status: iced::event::Status) -> bool
     false
 }
 
+/// Debug builds only (the module does not exist in release builds): an end-to-end check of the crash
+/// report, not documented for users. `PATINA_DEBUG_PANIC=1` panics in a spawned thread about a second
+/// after the start (with a message that is put together at run time, so the report must leave it out);
+/// `PATINA_DEBUG_PANIC=main` panics on the UI thread at the first update (a fixed message).
+#[cfg(debug_assertions)]
+mod debug_panic {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static MAIN_PENDING: AtomicBool = AtomicBool::new(false);
+
+    pub fn arm() {
+        match std::env::var("PATINA_DEBUG_PANIC").as_deref() {
+            Ok("1") => {
+                let _ = std::thread::Builder::new().name("debug-panic".to_owned()).spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    let number = 42;
+                    panic!("debug panic in a thread, formatted with {number}");
+                });
+            }
+            Ok("main") => MAIN_PENDING.store(true, Ordering::SeqCst),
+            _ => {}
+        }
+    }
+
+    pub fn on_update() {
+        if MAIN_PENDING.swap(false, Ordering::SeqCst) {
+            panic!("debug panic on the UI thread");
+        }
+    }
+}
+
 fn main() -> iced::Result {
     // `--version` for package smoke tests and bug reports; does not open a window.
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
@@ -163,6 +194,8 @@ fn main() -> iced::Result {
     let state_dir = logging::state_dir();
     logging::init(state_dir.as_deref());
     crashlog::install(state_dir.clone());
+    #[cfg(debug_assertions)]
+    debug_panic::arm();
     if let Some(dir) = &state_dir {
         crashlog::prune(dir, crashlog::KEEP_FILES);
     }
@@ -1316,6 +1349,12 @@ impl App {
             return;
         };
         let tab = &self.tabs[index];
+        // A pane that shows a remote host (ssh/tsh) gets neither notification nor tab marker: the remote
+        // program can send any OSC 133 sequence and so make up a "finished command" with a text of its
+        // own, which would reach the desktop. (Every pane that was started through the host picker counts.)
+        if tab.panes.get(handle).is_some_and(|pane| pane.launch.is_some()) {
+            return;
+        }
         let settings = &self.settings.notifications;
         let active = index == self.active;
         let visible = active && tab.panes.maximized().is_none_or(|shown| shown == handle);
@@ -1443,6 +1482,8 @@ impl App {
     /// Handles a message; afterwards keeps the tab strip and the search field
     /// in step with whatever tab became active.
     fn update(&mut self, message: Message) -> Task<Message> {
+        #[cfg(debug_assertions)]
+        debug_panic::on_update();
         let before = self.tab_view_state();
         let animations_before = self.settings.general.animations;
         let scale_before = theme::dim::ui_scale();
@@ -4724,7 +4765,8 @@ impl App {
         match started {
             Some(Ok(())) => {
                 self.add_notice(started_notice);
-                log::info!("recording started: {}", path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()));
+                // No file name: it contains the pane's label, which can be `user@host`.
+                log::info!("recording started");
             }
             Some(Err(err)) => {
                 // The empty file is of no use.
@@ -4759,14 +4801,14 @@ impl App {
         };
         self.notices.retain(|notice| *notice != info.started_notice);
         let shown = printable(&recorder::display_path(&info.path, self.recording_env.home.as_deref()));
-        let name = info.path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        // The log never gets the file name: it contains the pane's label, which can be `user@host`.
         match reason {
             None => {
-                log::info!("recording saved: {name}");
+                log::info!("recording saved");
                 self.add_notice(i18n::fill(tr("Recording saved: {path}"), &[("path", &shown)]));
             }
             Some(reason) => {
-                log::warn!("recording stopped early: {name}: {reason}");
+                log::warn!("recording stopped early: {reason}");
                 self.add_notice(i18n::fill(
                     tr("Recording stopped: {reason}. Saved so far: {path}"),
                     &[("reason", &reason_text(&reason)), ("path", &shown)],
@@ -8502,6 +8544,31 @@ mod tests {
         let count = recorder.sent().len();
         let _ = app.update(Message::CommandFinished { pane: first, info: ended("x", 1, 99) });
         assert_eq!(recorder.sent().len(), count);
+    }
+
+    /// What a remote program sends as OSC 133 must not become a desktop notification or a tab marker.
+    #[test]
+    fn panes_with_a_remote_host_never_notify_or_mark_the_tab() {
+        let mut app = quiet_app();
+        let recorder = notify::tests::Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
+        let remote = app.focused().id;
+        app.new_tab();
+        let ended = || notify::tests::finished("make", Some(1), Some(99));
+        // Plain pane in a background tab: both.
+        let _ = app.update(Message::CommandFinished { pane: remote, info: ended() });
+        assert_eq!(recorder.sent().len(), 1);
+        assert_eq!(app.tabs[0].finished, Some(notify::TabMark::Failure));
+        app.tabs[0].finished = None;
+        app.notify_rate = notify::RateState::default();
+        // The same pane, now a host pane: nothing.
+        let handle = app.locate(remote).unwrap().1;
+        let index = app.locate(remote).unwrap().0;
+        app.tabs[index].panes.get_mut(handle).unwrap().launch =
+            Some(connection::Launch { host: "web01".into(), user: Some("admin".into()), connect: hosts::Connect::Ssh });
+        let _ = app.update(Message::CommandFinished { pane: remote, info: ended() });
+        assert_eq!(recorder.sent().len(), 1, "no notification for a remote pane");
+        assert_eq!(app.tabs[0].finished, None, "no tab marker either");
     }
 
     #[test]

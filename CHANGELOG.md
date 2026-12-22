@@ -59,6 +59,11 @@ nothing is fetched from the network.
 
 - Terminal programs cannot trigger any action through the new shell integration marks: they only mark positions in the output. Clipboard access by programs (OSC 52) stays off.
 - Relative `HOME`, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` values are ignored (as the XDG specification says) instead of making Patina read, write or clean up files below the current directory.
+- Crash reports keep a panic message only when it is a fixed text of the program; messages put together at run time (which can hold data from a file or the terminal) are replaced by a note.
+- Panes that show a remote host (`ssh`, `tsh`) no longer send finished-command notifications or mark their tab: the remote program can send any shell integration mark. The notification names only the first word of the program.
+- The log never contains the name of a recording file (it holds the pane label, possibly `user@host`).
+- The log, the crash report folder and the marker file are opened without following symbolic links, and an existing state folder with open rights is made private (mode 700) again.
+- Profiles also refuse `HOME`, `SHELL`, `XDG_CONFIG_HOME`, `XDG_DATA_DIRS`, `INPUTRC` and variables that load code into programs at start-up (`GCONV_PATH`, `LOCPATH`, `NLSPATH`, `GLIBC_TUNABLES`, `PYTHONSTARTUP`, `PERL5OPT`, `NODE_OPTIONS`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`); `PATH` stays allowed.
 - Notifications are sent without a shell, with fixed options and sanitised text.
 - Crash reports contain no screen contents and no environment variables.
 - Profiles start programs directly, never through a shell, and refuse environment variables that load code into programs or disturb the shell integration (such as `LD_PRELOAD`, `BASH_ENV`, `PROMPT_COMMAND`). Log lines and notices name a profile and the kind of problem, never a value.

@@ -178,9 +178,9 @@ pub struct Rotator {
 }
 
 impl Rotator {
-    /// Opens (creates) `patina.log` in `dir`; the directory gets mode 700 if it is new.
+    /// Opens (creates) `patina.log` in `dir`; the directory gets mode 700 if it is new (or too open).
     pub fn open(dir: &Path, max_files: usize, max_bytes: u64) -> io::Result<Self> {
-        make_dir(dir)?;
+        make_state_dir(dir)?;
         let mut rotator = Rotator { dir: dir.to_owned(), max_files: max_files.max(1), max_bytes: max_bytes.max(1), file: None, size: 0 };
         rotator.reopen()?;
         Ok(rotator)
@@ -191,7 +191,8 @@ impl Rotator {
     }
 
     fn reopen(&mut self) -> io::Result<()> {
-        let file = OpenOptions::new().create(true).append(true).mode(0o600).open(self.path(0))?;
+        // Never through a symbolic link: the log (or a link someone left in its place) is not followed.
+        let file = OpenOptions::new().create(true).append(true).mode(0o600).custom_flags(no_follow()).open(self.path(0))?;
         let meta = file.metadata()?;
         // A file somebody made with other rights is fixed once.
         if meta.permissions().mode() & 0o777 != 0o600 {
@@ -240,12 +241,40 @@ impl Rotator {
     }
 }
 
-/// Creates `dir` (and parents) with mode 700 where it is missing.
+/// Creates `dir` (and parents) with mode 700 where it is missing. An existing folder is left as it is
+/// (for a folder the user chose, such as the one for recordings).
 pub fn make_dir(dir: &Path) -> io::Result<()> {
     if dir.is_dir() {
         return Ok(());
     }
     fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+}
+
+/// Creates the state folder `dir` with mode 700, or makes sure it is private: an existing folder with wider
+/// rights gets mode 700 again (if it is ours; a failure to change it is not an error). A symbolic link in
+/// its place is refused: the files in it hold logs and crash reports that must not be written elsewhere.
+pub fn make_state_dir(dir: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(io::Error::other("the state folder is a symbolic link")),
+        Ok(meta) if meta.is_dir() => {
+            if meta.permissions().mode() & 0o077 != 0 {
+                let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+            }
+            Ok(())
+        }
+        Ok(_) => Err(io::Error::new(io::ErrorKind::NotADirectory, "the state folder is not a folder")),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+            // A parent that was created on the way is not ours to change; the folder itself is.
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// `O_NOFOLLOW`: opening a symbolic link fails instead of writing to its target.
+pub fn no_follow() -> i32 {
+    libc::O_NOFOLLOW
 }
 
 // ---------------------------------------------------------------------------
@@ -591,6 +620,57 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "old\nnew\n");
         assert_eq!(mode(&file), 0o600);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_log_never_follows_a_symbolic_link() {
+        let dir = temp("link");
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("elsewhere.txt");
+        fs::write(&target, "keep\n").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&target, dir.join(FILE_NAME)).unwrap();
+        assert!(Rotator::open(&dir, MAX_FILES, MAX_FILE_BYTES).is_err(), "the link is refused");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
+        assert_eq!(mode(&target), 0o644, "the target keeps its rights");
+        // A link to a file that is not there is not created through either.
+        fs::remove_file(dir.join(FILE_NAME)).unwrap();
+        let missing = dir.join("not-there.txt");
+        std::os::unix::fs::symlink(&missing, dir.join(FILE_NAME)).unwrap();
+        assert!(Rotator::open(&dir, MAX_FILES, MAX_FILE_BYTES).is_err());
+        assert!(!missing.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_state_folder_is_made_private_and_a_link_is_refused() {
+        let base = temp("statedir");
+        fs::create_dir_all(&base).unwrap();
+        // New: mode 700.
+        let new = base.join("a").join("patina");
+        make_state_dir(&new).unwrap();
+        assert_eq!(mode(&new), 0o700);
+        // Existing with wider rights: tightened.
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+        make_state_dir(&new).unwrap();
+        assert_eq!(mode(&new), 0o700);
+        // Already private: left alone.
+        make_state_dir(&new).unwrap();
+        // A link (even to a good folder) and a file are refused.
+        let real = base.join("real");
+        fs::create_dir(&real).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(make_state_dir(&link).is_err());
+        let file = base.join("file");
+        fs::write(&file, "x").unwrap();
+        assert!(make_state_dir(&file).is_err());
+        // Opening the log goes through it too.
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+        let _rotator = Rotator::open(&new, MAX_FILES, MAX_FILE_BYTES).unwrap();
+        assert_eq!(mode(&new), 0o700);
+        assert!(Rotator::open(&link, MAX_FILES, MAX_FILE_BYTES).is_err());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -293,10 +293,13 @@ pane is out of sight (another tab is shown, or another pane is maximised) or
 the window is not focused, Patina shows a desktop notification, "Command
 finished" or "Command failed (exit N)", and marks its tab if that is in the
 background: a small check in verdigris (or a red warning sign after a failure)
-in place of the close button, until you show the tab.
+in place of the close button, until you show the tab. Panes that show a remote
+host (opened through the host picker or a host group: `ssh`, `tsh`) never notify and
+never mark their tab: a program on the other side can send any shell integration
+mark and so make up a "finished command".
 
 What is sent, and nothing else: the **program name** (the first word of the
-command, without its path, never its arguments, and not leading `VAR=value`
+command, without its path and quotes, never its arguments, and not leading `VAR=value`
 assignments, which may hold secrets), the exit code, the duration and the pane
 name if you gave it one. Never the output. All texts are stripped of control,
 direction and markup characters and cut at 60 characters. The notification is
@@ -376,10 +379,13 @@ cannot be changed) starts your usual shell, exactly as Patina always did.
 * **Environment variables** are `NAME=value` (letters, digits and `_`; at
   most 32 variables, 1024 characters per value). **Do not put secrets here: they
   are stored in plain text in the config file.** Variables that would change
-  how Patina starts the shell or load code into every program are refused
+  how Patina starts the shell or load code into programs at start-up are refused
   (`LD_*`, `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `SHELLOPTS`, `BASHOPTS`, `PS4`,
-  `BASH_FUNC_*`, `ZDOTDIR`, `TERM_PROGRAM*`, `PATINA_*`, ...) with a notice. This
-  guards against mistakes; the file belongs to you.
+  `BASH_FUNC_*`, `ZDOTDIR`, `TERM_PROGRAM*`, `PATINA_*`, `HOME`, `SHELL`,
+  `XDG_CONFIG_HOME`, `XDG_DATA_DIRS`, `INPUTRC`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`,
+  `GLIBC_TUNABLES`, `PYTHONSTARTUP`, `PERL5OPT`, `NODE_OPTIONS`, `RUBYOPT`,
+  `JAVA_TOOL_OPTIONS`) with a notice; `PATH` is fine. This guards against mistakes;
+  the file belongs to you.
 * If the shell does not exist or is not executable, or the start directory is
   not a directory, the pane starts with your usual shell or directory and a
   notice says so; a broken profile never leaves a dead pane. Only the profile's
@@ -956,8 +962,10 @@ anywhere and nothing is uploaded; Patina has no crash-reporting service.
 
 - **Crash report.** If Patina panics (in any thread) it writes
   `crash-<UTC time>.txt` there: Patina version and build, platform, kernel and
-  distribution name, time, thread name, the panic message and location, and a
-  backtrace. It does **not** contain screen or terminal contents, environment
+  distribution name, time, thread name, the panic location and a backtrace, plus
+  the panic message if it is a fixed text written in the program (messages that
+  were put together at run time may hold data and are replaced by "formatted
+  message omitted"). It does **not** contain screen or terminal contents, environment
   variables, host names, settings, command lines or your home directory (shown as
   `~`), and it is cut at 64 KB. The 10 newest reports are kept. At the next start
   a quiet bar says "Patina closed unexpectedly last time" with the file's path
