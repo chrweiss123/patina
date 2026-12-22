@@ -442,11 +442,7 @@ impl Session {
 
     /// Reports a new size to the terminal state and the PTY.
     pub fn resize(&mut self, size: GridSize, cell: (u16, u16)) {
-        self.window_size = window_size(size, cell);
-        self.term.lock().resize(size);
-        if let Some(io) = &mut self.io {
-            io.notifier.on_resize(self.window_size);
-        }
+        self.resize_watched(size, cell, |_, _| {});
     }
 
     /// Like [`Session::resize`]; `look` sees the terminal right before (`false`) and right

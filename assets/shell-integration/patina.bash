@@ -3,8 +3,8 @@
 # sequences; it changes neither $? nor the look of your prompt.
 # Active only inside Patina (TERM_PROGRAM=patina). Safe to source more than once:
 # a second run puts its hooks in place again without doubling them.
-# With bash 5.1 or newer the marks also survive a `source ~/.bashrc` that sets PS1
-# and PROMPT_COMMAND anew (as long as it sets PROMPT_COMMAND as a string, not as a
+# With bash 5.1 or newer the marks also survive a `source ~/.bashrc` that sets PS1,
+# PS0 and PROMPT_COMMAND anew (as long as it sets PROMPT_COMMAND as a string, not as a
 # new array). With older versions they stop then until you open a new tab or source
 # this file again.
 
@@ -16,7 +16,6 @@ if ! { [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [
     return 0
 fi
 shopt -q promptvars || return 0
-__patina_integrated=1
 
 # Kept when this file is sourced again (a command may be running it right now).
 __patina_status=${__patina_status-0}
@@ -38,9 +37,18 @@ __patina_pre() {
     return "$__patina_status"
 }
 
-# Last entry: report the end of the command, and make sure the prompt carries the
+# PS0 is printed after a command line was accepted, before it runs. The expansion
+# records that a command ran (a subshell could not) without printing anything.
+__patina_ps0() {
+    case $PS0 in
+        *'133;C'*) ;;
+        *) PS0='\e]133;C;ran=${__patina_ran:=1}\a'"$PS0" ;;
+    esac
+}
+
+# Last entry: report the end of the command, and make sure the prompts carry the
 # marks (prompt frameworks rebuild PS1 on every prompt, and a `source ~/.bashrc`
-# sets it anew).
+# sets PS1 and PS0 anew).
 __patina_post() {
     local status=$?
     if [ -n "$__patina_array" ]; then
@@ -54,15 +62,11 @@ __patina_post() {
         *'133;A'*) ;;
         *) PS1='\[\e]133;A\a\]'"$PS1"'\[\e]133;B\a\]' ;;
     esac
+    __patina_ps0
     return "$__patina_status"
 }
 
-# Printed after a command line was accepted, before it runs. The expansion
-# records that a command ran (a subshell could not) without printing anything.
-case $PS0 in
-    *'133;C'*) ;;
-    *) PS0='\e]133;C;ran=${__patina_ran:=1}\a'"$PS0" ;;
-esac
+__patina_ps0
 
 if [ -n "$__patina_array" ]; then
     # The entry goes last, after an earlier run's entries are taken out, and never at

@@ -307,25 +307,26 @@ pub fn from_iced(color: Rgba) -> Rgb {
 /// `color`, mixed step by step toward white (on a dark `background`) or black (on a light
 /// one) until it holds the WCAG contrast `min` on `background`. Up to 4.5:1 the end of
 /// the way always gets there: white or black holds at least that much on any colour.
-pub fn readable_on(color: Rgb, background: Rgb, min: f32) -> Rgb {
+pub fn readable_on(color: Rgba, background: Rgb, min: f32) -> Rgb {
     use crate::schemes::contrast_ratio;
     const STEPS: u8 = 20;
     let bg = to_iced(background);
     let toward = if contrast_ratio(Rgba::WHITE, bg) >= contrast_ratio(Rgba::BLACK, bg) {
-        255.0
+        Rgba::WHITE
     } else {
-        0.0
+        Rgba::BLACK
     };
-    let mix = |v: u8, t: f32| (f32::from(v) + (toward - f32::from(v)) * t).round() as u8;
-    for step in 0..=STEPS {
-        let t = f32::from(step) / f32::from(STEPS);
-        let mixed = rgb(mix(color.r, t), mix(color.g, t), mix(color.b, t));
-        if contrast_ratio(to_iced(mixed), bg) >= min {
-            return mixed;
-        }
-    }
-    let end = toward as u8;
-    rgb(end, end, end)
+    // Measured as drawn: after rounding to a terminal colour.
+    (0..=STEPS)
+        .map(|step| {
+            from_iced(crate::anim::mix(
+                color,
+                toward,
+                f32::from(step) / f32::from(STEPS),
+            ))
+        })
+        .find(|mixed| contrast_ratio(to_iced(*mixed), bg) >= min)
+        .unwrap_or_else(|| from_iced(toward))
 }
 
 /// Dimmed variant (2/3 brightness), e.g. for the "dim" attribute.

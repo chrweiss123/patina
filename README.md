@@ -315,8 +315,8 @@ place is tried, and without one the shell starts without integration. The script
 when `TERM_PROGRAM=patina` (Patina sets it, together with
 `TERM_PROGRAM_VERSION`, in every pane). They do not use bash-preexec; the bash
 script needs bash 4.4 or newer, and with bash 5.1 or newer its marks survive a
-`source ~/.bashrc` that sets `PS1` and `PROMPT_COMMAND` anew. Over ssh nothing is installed on the remote
-side; a remote shell that prints the same sequences is recognised as well.
+`source ~/.bashrc` that sets `PS1`, `PS0` and `PROMPT_COMMAND` anew. Over ssh
+nothing is installed on the remote side; a remote shell that prints the same sequences is recognised as well.
 
 ### Notifications
 
@@ -361,18 +361,21 @@ and `exit`: the newest prompt decides.
   `[user@host dir]$ `, `user@host:dir$ `, `user@host dir # ` (also `%`, `>`;
   a `(venv) ` in front is fine). Text in the middle of the output never matches,
   nor does a prompt after text that output left on the row (`chris@laptop:~`
-  before a bare `$ `), as far as Patina saw that text before the prompt came.
-- Resizing the window keeps the highlight, also for prompts of several rows.
+  before a bare `$ `). This is best effort: when such output and the prompt
+  arrive at once (often over ssh), Patina cannot tell them apart.
+- Resizing the window keeps the highlight, also for prompts of several rows
+  and long typed commands.
 - While a command runs, or once the prompt is not recognised, the label may be
   out of date: verdigris turns grey until the next recognised prompt (copper
   and red stay).
 
 Output can only colour: nothing is clickable, nothing runs, nothing connects.
 User and host must pass the same checks as hosts Patina connects to, and are
-length-limited. A program can print something that looks like a prompt, so
-the label is a hint, not a proof. Red after a typed `ssh` is a colour only:
-the confirmation before dangerous commands applies only to panes opened as
-live hosts (from the host list).
+length-limited. A program can print something that looks like a prompt, or
+set a mid-grey terminal background on which the colours fade, so the label
+is a hint, not a proof; the header row keeps its colours. Red after a typed
+`ssh` is a colour only: the confirmation before dangerous commands applies
+only to panes opened as live hosts (from the host list).
 
 ## Recording output
 
