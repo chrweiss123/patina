@@ -26,6 +26,9 @@ alacritty_terminal = { version = "0.26", default-features = false }
 # The PTY reader of the terminal core is wrapped to spot OSC 133 marks (tap.rs); the same
 # versions as the core uses.
 polling = "3"
+# Log records of our own code and of the GUI libraries go to the rotating log file (logging.rs);
+# already in the tree through those libraries.
+log = "0.4"
 memchr = "2"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

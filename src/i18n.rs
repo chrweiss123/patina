@@ -15,6 +15,7 @@ mod de_broadcast;
 mod de_config;
 mod de_connection;
 mod de_core;
+mod de_crash;
 mod de_fixes;
 mod de_guard;
 mod de_hosts;
@@ -27,7 +28,7 @@ mod de_settings;
 mod de_keysui;
 mod de_terminal;
 
-const TABLES: [&[(&str, &str)]; 16] = [
+const TABLES: [&[(&str, &str)]; 17] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -44,6 +45,7 @@ const TABLES: [&[(&str, &str)]; 16] = [
     de_guard::ENTRIES,
     de_connection::ENTRIES,
     de_blocks::ENTRIES,
+    de_crash::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -165,6 +165,7 @@ pub fn prepare(shell: Option<&str>) -> Option<Plan> {
     let files = Files::in_dir(&dir)?;
     if let Err(err) = files.install() {
         eprintln!("Shell integration not available: {err}");
+        log::warn!("shell integration files could not be written: {:?}", err.kind());
         return None;
     }
     Some(plan(kind, program, &files, env("ZDOTDIR").as_deref()))

@@ -90,6 +90,7 @@ impl Category {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Language(LanguageSetting),
+    LogLevel(crate::config::LogLevelSetting),
     CheckUpdates(bool),
     RestoreSession(bool),
     Animations(bool),
@@ -126,6 +127,7 @@ impl Change {
         let mut settings = current.clone();
         match self {
             Change::Language(value) => settings.general.language = value,
+            Change::LogLevel(value) => settings.general.log_level = value,
             Change::CheckUpdates(value) => settings.general.check_updates = value,
             Change::RestoreSession(value) => settings.general.restore_session = value,
             Change::Animations(value) => settings.general.animations = value,
@@ -441,6 +443,7 @@ mod tests {
             (Change::CheckUpdates(false), Box::new(|s| s.general.check_updates = false)),
             (Change::RestoreSession(false), Box::new(|s| s.general.restore_session = false)),
             (Change::Animations(false), Box::new(|s| s.general.animations = false)),
+            (Change::LogLevel(crate::config::LogLevelSetting::Trace), Box::new(|s| s.general.log_level = crate::config::LogLevelSetting::Trace)),
             (Change::Scheme(SchemeSetting::PatinaLight), Box::new(|s| s.appearance.scheme = SchemeSetting::PatinaLight)),
             (Change::Scheme(SchemeSetting::System), Box::new(|s| s.appearance.scheme = SchemeSetting::System)),
             (

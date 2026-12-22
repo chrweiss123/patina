@@ -8,7 +8,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::colors::Scheme;
 use crate::config::{
-    CursorShapeSetting, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
+    CursorShapeSetting, LanguageSetting, LogLevelSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
 };
 use crate::fonts;
 use crate::i18n::{fill, tr};
@@ -242,6 +242,30 @@ fn animations_hint(overridden: bool) -> Option<String> {
     })
 }
 
+/// The entries of the log level control, in the order of the levels.
+fn log_levels() -> Vec<(LogLevelSetting, String)> {
+    vec![
+        (LogLevelSetting::Error, tr("Error").to_owned()),
+        (LogLevelSetting::Warn, tr("Warn").to_owned()),
+        (LogLevelSetting::Info, tr("Info").to_owned()),
+        (LogLevelSetting::Debug, tr("Debug").to_owned()),
+        (LogLevelSetting::Trace, tr("Trace").to_owned()),
+    ]
+}
+
+/// The hint below the log level: where the file is, that the change applies at once, and
+/// what `PATINA_LOG` does. `overriding` is the level the environment forces, if any.
+fn log_level_hint(overriding: Option<LogLevelSetting>) -> String {
+    match overriding {
+        Some(level) => fill(
+            tr("PATINA_LOG is set ({level}): the log uses that level, whatever is chosen here."),
+            &[("level", level.id())],
+        ),
+        None => tr("What patina.log in Patina's state folder records. Applies at once, no restart needed. Never contains terminal contents or typed text.")
+            .to_owned(),
+    }
+}
+
 pub fn general(settings: &Settings) -> Element<'_, Message> {
     // Language names are shown in their own language.
     let languages = vec![
@@ -269,6 +293,11 @@ pub fn general(settings: &Settings) -> Element<'_, Message> {
                 tr("Animations").to_owned(),
                 animations_hint(crate::anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref())),
                 switch(settings.general.animations, Change::Animations),
+            ),
+            setting(
+                tr("Log level").to_owned(),
+                Some(log_level_hint(crate::logging::env_overrides())),
+                segmented(log_levels(), settings.general.log_level, Change::LogLevel),
             ),
         ],
     )])

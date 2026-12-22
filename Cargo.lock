@@ -2145,6 +2145,7 @@ version = "0.5.1"
 dependencies = [
  "alacritty_terminal",
  "iced",
+ "log",
  "memchr",
  "minisign-verify",
  "png",

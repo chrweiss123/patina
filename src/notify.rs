@@ -273,8 +273,13 @@ impl Runner for SystemRunner {
         }
         // No thread, no notification: nothing else to do about it.
         let _ = std::thread::Builder::new().name("notify".to_owned()).spawn(move || {
-            // Missing program, failure or time-out: silently nothing.
-            let _ = run_limited(OsStr::new(PROGRAM), &argv, RUN_LIMIT);
+            // Missing program, failure or time-out: nothing for the user, a line in the log.
+            match run_limited(OsStr::new(PROGRAM), &argv, RUN_LIMIT) {
+                Ok(Some(status)) if status.success() => log::debug!("notification handed to {PROGRAM}"),
+                Ok(Some(status)) => log::debug!("{PROGRAM} ended with {status}"),
+                Ok(None) => log::debug!("{PROGRAM} took too long and was stopped"),
+                Err(err) => log::debug!("notification skipped: {PROGRAM} could not be started ({:?})", err.kind()),
+            }
         });
     }
 }

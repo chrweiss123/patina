@@ -8,6 +8,7 @@ mod broadcast;
 mod colors;
 mod config;
 mod connection;
+mod crashlog;
 mod divider;
 mod fonts;
 mod group;
@@ -19,6 +20,7 @@ mod i18n;
 mod keymap;
 mod keys;
 mod links;
+mod logging;
 mod menu;
 mod notify;
 mod mouse_report;
@@ -133,13 +135,22 @@ fn main() -> iced::Result {
         println!("patina {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    // The crash report and the log come first, so that problems of everything below are caught.
+    let state_dir = logging::state_dir();
+    logging::init(state_dir.as_deref());
+    crashlog::install(state_dir.clone());
+    if let Some(dir) = &state_dir {
+        crashlog::prune(dir, crashlog::KEEP_FILES);
+    }
     // Keep the startup-notification token for our own window, but do not pass
     // it on to child processes.
     startup::remember_token();
     session::clear_startup_env();
     // The interface scale decides the window sizes below, so it is read first.
     if let Some(path) = config::config_path() {
-        theme::dim::set_ui_scale(config::load_from(&path).settings.appearance.ui_scale);
+        let settings = config::load_from(&path).settings;
+        theme::dim::set_ui_scale(settings.appearance.ui_scale);
+        logging::set_setting(settings.general.log_level);
     }
     let mut app = iced::application(App::new, App::update, App::view);
     for font in fonts::FONT_FILES {
@@ -290,6 +301,8 @@ struct App {
     config_backups: config::Backups,
     /// Hints for the user (config problems, save errors) shown in the notice bar.
     notices: Vec<String>,
+    /// The crash report of the last run that has not been dismissed yet (see `crashlog.rs`).
+    crash_hint: Option<PathBuf>,
     /// Applied terminal settings: font family, cursor blink phase, session options.
     fx: terminal_settings::Effects,
     /// The open settings dialog, otherwise `None`.
@@ -415,6 +428,10 @@ enum Message {
     ConfigPoll,
     /// "Close" in the notice bar.
     NoticesDismiss,
+    /// "Copy path" in the hint about the last crash.
+    CrashHintCopy,
+    /// "Close" in the hint about the last crash: remembers that the report was seen.
+    CrashHintDismiss,
     /// The cursor blink timer fired.
     BlinkTick,
     /// The window gained (`true`) or lost the keyboard focus.
@@ -475,6 +492,17 @@ impl App {
         let config_path = config::config_path();
         let report = config_path.as_deref().map_or_else(config::LoadReport::default, config::load_from);
         let restore = report.settings.general.restore_session;
+        log::info!(
+            "Patina {} started ({}, scheme {}, language {}, session restore {})",
+            env!("CARGO_PKG_VERSION"),
+            if std::env::var_os("WAYLAND_DISPLAY").is_some() { "Wayland" } else { "X11" },
+            report.settings.appearance.scheme.id(),
+            report.settings.general.language.id(),
+            if restore { "on" } else { "off" }
+        );
+        if !report.notices.is_empty() {
+            log::warn!("{} problem(s) in the config file; the affected values use their defaults", report.notices.len());
+        }
         let (app, task) = Self::build(None, config_path, report, session_state::default_file(), restore);
         #[cfg(debug_assertions)]
         let (app, task) = app.debug_group(task);
@@ -565,6 +593,7 @@ impl App {
             settings,
             config_path,
             notices,
+            crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
             fx: terminal_settings::Effects::default(),
             settings_dialog: None,
             applied_scheme: None,
@@ -600,6 +629,9 @@ impl App {
         if let Some(snapshot) = &snapshot {
             app.restore_tabs(snapshot, size);
             app.last_saved = Some(snapshot.clone());
+            log::info!("session restored: {} of {} tab(s) opened", app.tabs.len(), snapshot.tabs.len());
+        } else if restore && app.state_file.is_some() {
+            log::info!("session: nothing to restore (no usable session file)");
         }
         if app.tabs.is_empty() {
             let Some(pane) = app.spawn_pane(size, None) else {
@@ -741,6 +773,7 @@ impl App {
                 let text = err.to_string();
                 if self.session_error.as_ref() != Some(&text) {
                     eprintln!("Could not save session: {text}");
+                    log::warn!("could not save the session: {}", err.kind());
                     self.session_error = Some(text);
                 }
             }
@@ -870,7 +903,15 @@ impl App {
         if cfg!(test) || !shellint::wanted(self.settings.shell.integration, plain) {
             return None;
         }
-        shellint::prepare(shellint::login_shell().as_deref())
+        let shell = shellint::login_shell();
+        let plan = shellint::prepare(shell.as_deref());
+        // Only the program name of the shell, never its path or arguments.
+        let name = shell.as_deref().and_then(|s| std::path::Path::new(s).file_name()).and_then(|n| n.to_str()).unwrap_or("unknown");
+        match &plan {
+            Some(_) => log::debug!("shell integration enabled for a new pane (shell: {name})"),
+            None => log::info!("shell integration skipped (shell: {name}): unsupported shell or the files could not be set up"),
+        }
+        plan
     }
 
     /// Splits the focused pane; the new shell starts in the same directory.
@@ -1307,6 +1348,22 @@ impl App {
             }
             Message::NoticesDismiss => {
                 self.notices.clear();
+                return Task::none();
+            }
+            Message::CrashHintCopy => {
+                return match &self.crash_hint {
+                    Some(path) => iced::clipboard::write(path.to_string_lossy().into_owned()),
+                    None => Task::none(),
+                };
+            }
+            Message::CrashHintDismiss => {
+                if let Some(path) = self.crash_hint.take() {
+                    if let Some(dir) = path.parent() {
+                        if let Err(err) = crashlog::acknowledge(dir, &path) {
+                            log::warn!("could not remember the dismissed crash report: {err}");
+                        }
+                    }
+                }
                 return Task::none();
             }
             Message::UpdateFound(available) => {
@@ -1879,6 +1936,7 @@ impl App {
     /// `settings.general.check_updates` in `subscription()`.
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
+        logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
         let size = self.settings.appearance.font_size;
         if size != self.metrics.font_size {
@@ -1920,7 +1978,13 @@ impl App {
                     self.add_notice(notice);
                 }
             }
-            Err(err) => self.add_notice(err.notice()),
+            Err(err) => {
+                log::warn!("settings could not be saved: {}", match &err {
+                    config::SaveError::Io(io) => format!("{:?}", io.kind()),
+                    config::SaveError::BackupInUse(_) => "an earlier backup is in the way".to_owned(),
+                });
+                self.add_notice(err.notice())
+            }
         }
     }
 
@@ -1937,8 +2001,14 @@ impl App {
         match config::reload_from(&path, &self.settings) {
             // Deleted: the running settings stay until the next save recreates the file.
             config::Reload::Missing => {}
-            config::Reload::Unusable(notice) => self.notices = vec![notice],
+            config::Reload::Unusable(notice) => {
+                log::warn!("the config file changed but cannot be used; keeping the current settings");
+                self.notices = vec![notice];
+            }
             config::Reload::Loaded(report) => {
+                if !report.notices.is_empty() {
+                    log::warn!("{} problem(s) in the changed config file; the affected values use their defaults", report.notices.len());
+                }
                 self.notices = report.notices;
                 self.settings = report.settings;
                 self.apply_settings();
@@ -2341,6 +2411,10 @@ impl App {
             Some(banner) => column![banner, grid].into(),
             None => grid.into(),
         };
+        let body: Element<'_, Message> = match self.crash_banner() {
+            Some(banner) => column![banner, body].into(),
+            None => body,
+        };
         let body: Element<'_, Message> = match self.notice_bar() {
             Some(notices) => column![notices, body].into(),
             None => body,
@@ -2422,6 +2496,21 @@ impl App {
         container(overlay::bar(content, overlay::BarKind::Accent))
             .padding(Padding { top: 0.0, right: gap, bottom: gap, left: gap })
             .into()
+    }
+
+    /// Quiet hint after a crash: where the report is; it does not block anything.
+    fn crash_banner(&self) -> Option<Element<'_, Message>> {
+        let path = self.crash_hint.as_ref()?;
+        let home = std::env::var("HOME").ok();
+        let shown = crashlog::hint_path(path, home.as_deref());
+        let message = text(i18n::fill(tr("Patina closed unexpectedly last time. Crash report: {path}"), &[("path", shown.as_str())]))
+            .size(theme::dim::font_ui())
+            .width(Length::Fill);
+        let buttons = vec![
+            overlay::compact_action(tr("Copy path"), theme::ButtonKind::Secondary, Some(Message::CrashHintCopy)),
+            overlay::compact_action(tr("Close"), theme::ButtonKind::Secondary, Some(Message::CrashHintDismiss)),
+        ];
+        Some(Self::banner(overlay::bar_row(message.into(), buttons)))
     }
 
     /// Subtle notice at the top of the window while there is something to say about updates.
@@ -3926,6 +4015,29 @@ mod tests {
                 signature_url: "https://example.invalid/p.minisig".into(),
             }),
         }
+    }
+
+    #[test]
+    fn crash_hint_shows_the_report_and_closing_it_is_remembered() {
+        let dir = std::env::temp_dir().join(format!("patina-crash-hint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let report = crashlog::write_report(&dir, 1_797_909_300, "report").unwrap();
+        let mut app = app();
+        // Tests never look into the real state directory.
+        assert!(app.crash_hint.is_none() && app.crash_banner().is_none());
+        app.crash_hint = crashlog::pending(&dir);
+        assert_eq!(app.crash_hint.as_deref(), Some(report.as_path()));
+        assert!(app.crash_banner().is_some());
+        // Copying keeps the hint; closing hides it and remembers the report as seen.
+        let _ = app.update(Message::CrashHintCopy);
+        assert!(app.crash_hint.is_some());
+        let _ = app.update(Message::CrashHintDismiss);
+        assert!(app.crash_hint.is_none() && app.crash_banner().is_none());
+        assert_eq!(crashlog::pending(&dir), None);
+        // Closing twice, or without a hint, does nothing.
+        let _ = app.update(Message::CrashHintDismiss);
+        let _ = app.update(Message::CrashHintCopy);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
