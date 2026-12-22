@@ -298,7 +298,7 @@ fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             title: action.label().to_owned(),
             alt_title: Some(tr_in(other, action.english_label()).to_owned()),
             hint: None,
-            shortcut: Some(snapshot.keymap.shortcut_label(action)),
+            shortcut: Some(snapshot.keymap.shortcut_label(action)).filter(|key| !key.is_empty()),
             command: Command::Action(action),
         });
     }
