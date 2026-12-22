@@ -2,87 +2,87 @@
 //! Header bar with tabs and window controls (client-side decorations).
 //!
 //! This module only draws and reports events as [`Event`]; the application
-//! performs the state changes (tabs, window).
+//! performs the state changes (tabs, window). Colours, radii and sizes come
+//! from `theme` (design draft 1: floating tabs, soft icon buttons, round
+//! window buttons).
 
-use crate::colors;
+use crate::anim;
+use crate::fonts;
+use crate::icons::{glyph_canvas, Glyph};
+use crate::i18n::{fill, tr};
+use crate::notify::TabMark;
+use crate::theme::{self, dim, ButtonKind};
 use iced::mouse::Interaction;
-use iced::widget::canvas::{self, Cache, Canvas, Geometry, LineCap, Path, Program, Stroke};
 use iced::mouse::ScrollDelta;
+use iced::widget::canvas::{Cache, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
 use iced::widget::scrollable::{self, AbsoluteOffset, Scrollbar};
-use iced::widget::{button, column, container, mouse_area, responsive, row, stack, text, Space};
+use iced::widget::{button, container, mouse_area, responsive, row, stack, text, Space};
 use iced::window::Direction;
-use iced::{Background, Border, Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
+use iced::{Background, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
 
 /// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
 
-// Colors come from the active scheme (`colors::palette()`), read at draw time.
-fn bar_background() -> Color {
-    colors::to_iced(colors::palette().bar)
-}
-fn tab_active() -> Color {
-    colors::to_iced(colors::palette().tab_active)
-}
-fn hover() -> Color {
-    colors::to_iced(colors::palette().surface_hover)
-}
-fn accent() -> Color {
-    colors::to_iced(colors::palette().accent)
-}
-fn text_color() -> Color {
-    colors::to_iced(colors::palette().foreground)
-}
-fn muted() -> Color {
-    colors::to_iced(colors::palette().text_muted)
+/// Buttons on the right: search, broadcast, settings and the three window buttons.
+const HEADER_BUTTONS: f32 = 3.0;
+const WINDOW_BUTTONS: f32 = 3.0;
+
+/// Width of the controls on the right with the broadcast button in its
+/// narrow form: three header buttons, the divider with its margins and the
+/// three window buttons, with the gaps between all seven elements.
+fn controls_width() -> f32 {
+    HEADER_BUTTONS * dim::header_button()
+        + (dim::border_width() + 2.0 * dim::bar_divider_margin())
+        + WINDOW_BUTTONS * dim::window_button()
+        + 6.0 * dim::bar_gap()
 }
 
-/// Height of the header bar in pixels.
-pub const BAR_HEIGHT: f32 = 38.0;
-const TAB_HEIGHT: f32 = 30.0;
-/// Maximum width of a tab.
-const TAB_MAX_WIDTH: f32 = 220.0;
-/// Minimum width of a tab; with more tabs than fit, the strip scrolls.
-const TAB_MIN_WIDTH: f32 = 120.0;
-/// Gap between tabs (and between the last tab and the "+" button).
-const TAB_SPACING: f32 = 2.0;
-/// Pixels scrolled per wheel notch.
-const WHEEL_STEP: f32 = 60.0;
-const TAB_FONT_SIZE: f32 = 13.0;
-/// Character width of the (monospace) tab font.
-const TAB_CHAR_WIDTH: f32 = TAB_FONT_SIZE * 0.602;
-const TAB_PADDING: f32 = 8.0;
-const CLOSE_SIZE: f32 = 18.0;
-const BUTTON_SIZE: f32 = 26.0;
-const LOGO_SIZE: f32 = 24.0;
-/// Buttons on the right of the header bar: broadcast, search, settings,
-/// minimize, maximize and close.
-const CONTROL_COUNT: f32 = 6.0;
-/// Space in the header bar besides the tab strip: padding, logo, the buttons
-/// on the right, the gaps between them and the fixed "+" button. The tab row
-/// `[strip, +, filler]` has two gaps, and the flex layout reserves both.
-const CHROME_WIDTH: f32 = 2.0 * 8.0
-    + LOGO_SIZE
-    + 8.0
-    + CONTROL_COUNT * BUTTON_SIZE
-    + (CONTROL_COUNT - 1.0) * 4.0
-    + 8.0
-    + 2.0 * TAB_SPACING
-    + BUTTON_SIZE;
+/// What the wide broadcast button needs beyond the narrow one. The tab strip
+/// always leaves this room, so the button can grow without pushing the tabs
+/// into the window buttons.
+fn broadcast_extra() -> f32 {
+    dim::broadcast_wide() - dim::header_button()
+}
 
-/// Width of the invisible zones for resizing the window.
-const EDGE: f32 = 4.0;
-/// Side of the square bottom corner zones.
-const CORNER: f32 = 12.0;
+/// Space in the header bar besides the tab strip: padding, logo, the controls
+/// on the right (with room for the wide broadcast button), the gaps between
+/// them and the fixed "+" button. The tab row `[strip, +, filler]` has two
+/// gaps, and the flex layout reserves both.
+fn chrome_width() -> f32 {
+    dim::bar_pad_left()
+        + dim::bar_pad_right()
+        + dim::logo()
+        + 2.0 * dim::bar_gap()
+        + dim::tabs_inset()
+        + dim::new_tab_button()
+        + dim::new_tab_menu_button()
+        + 2.0 * dim::tab_gap()
+        + controls_width()
+        + broadcast_extra()
+}
+
 /// Side of the square top corner zones. They lie above the header bar's
-/// buttons (which are centred vertically), so a click on a button never
-/// starts a resize.
-const TOP_CORNER: f32 = (BAR_HEIGHT - BUTTON_SIZE) / 2.0;
+/// window buttons (which are centred vertically), so a click on a button
+/// never starts a resize.
+fn top_corner() -> f32 {
+    (dim::header_height() - dim::window_button()) / 2.0
+}
+
+/// Where the menu of profiles opens: below the "+" button (window coordinates).
+pub fn profile_menu_origin(window_width: f32, tab_count: usize) -> iced::Point {
+    let strip = strip_layout(window_width, tab_count);
+    let x = dim::bar_pad_left() + dim::logo() + dim::bar_gap() + dim::tabs_inset() + strip.viewport + dim::tab_gap();
+    iced::Point::new(x, dim::header_height() - dim::space_xs())
+}
 
 /// Identifier of the scrollable tab strip.
 const STRIP_ID: &str = "tab-strip";
 
-const LOGO_PNG: &[u8] = include_bytes!("../assets/logo/png/patina-icon-24.png");
-const FONT: Font = Font::with_name("DejaVu Sans Mono");
+/// Brand colours of the logo mark (they do not change with the colour scheme).
+const LOGO_TILE: Color = Color::from_rgb(0x2a as f32 / 255.0, 0x1f as f32 / 255.0, 0x1a as f32 / 255.0);
+const LOGO_PROMPT: Color = Color::from_rgb(0x6f as f32 / 255.0, 0xbf as f32 / 255.0, 0xaa as f32 / 255.0);
+const LOGO_DOT: Color = Color::from_rgb(0x4f as f32 / 255.0, 0xa2 as f32 / 255.0, 0x8e as f32 / 255.0);
+const LOGO_CURSOR: Color = Color::from_rgb(0xb8 as f32 / 255.0, 0x73 as f32 / 255.0, 0x33 as f32 / 255.0);
 
 /// What the header bar reports.
 #[derive(Clone, Debug)]
@@ -93,6 +93,8 @@ pub enum Event {
     /// Pointer enters a tab or leaves all of them.
     HoverTab(Option<TabId>),
     NewTab,
+    /// The arrow beside "+" (or a right click on it): choose the profile of the new tab.
+    NewTabMenu,
     /// The magnifier button: open the search bar in the focused pane.
     OpenSearch,
     /// The gear button: open the settings dialog.
@@ -116,8 +118,53 @@ pub enum Event {
 pub struct TabLabel {
     pub id: TabId,
     pub title: String,
-    /// The tab contains a live pane: a small red dot before the title.
+    /// The tab contains a live pane.
     pub live: bool,
+    /// The tab belongs to a host group (broadcast spans the group's tabs).
+    pub grouped: bool,
+    /// Broadcast is switched on for the tab.
+    pub broadcasting: bool,
+    /// How much the tab counts as hovered (0..1): 1 or 0 at rest, between while it fades.
+    pub hover: f32,
+    /// How much the tab counts as the active one (0..1), likewise.
+    pub select: f32,
+    /// A long command finished here while the tab was in the background.
+    pub finished: Option<TabMark>,
+}
+
+/// The colour of a tab's status dot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabStatus {
+    /// Verdigris: an ordinary tab.
+    Normal,
+    /// Copper: the tab belongs to a broadcast group or broadcasts.
+    Broadcast,
+    /// Red: the tab contains a live pane.
+    Live,
+}
+
+impl TabLabel {
+    /// Live wins over broadcast, broadcast over normal: the warning that a tab
+    /// holds production hosts must never be hidden by the broadcast colour
+    /// (the active tab's copper border still shows broadcast).
+    pub fn status(&self) -> TabStatus {
+        if self.live {
+            TabStatus::Live
+        } else if self.grouped || self.broadcasting {
+            TabStatus::Broadcast
+        } else {
+            TabStatus::Normal
+        }
+    }
+}
+
+/// Broadcast state of the active tab for the header button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BroadcastInfo {
+    /// Panes that receive the input.
+    pub targets: usize,
+    /// Panes in the broadcast scope (including excluded ones).
+    pub total: usize,
 }
 
 /// Everything the header bar needs to draw.
@@ -129,17 +176,55 @@ pub struct Bar<'a> {
     pub dragging: Option<TabId>,
     pub window_width: f32,
     pub maximized: bool,
-    /// Broadcast is on for the active tab.
-    pub broadcast: bool,
+    /// Broadcast is on for the active tab: how many panes receive input.
+    pub broadcast: Option<BroadcastInfo>,
+    /// The focused pane's search bar is open.
+    pub search_open: bool,
 }
 
-/// Shortens a title to at most `max_chars` characters and appends "…" if needed.
-pub fn truncate_title(title: &str, max_chars: usize) -> String {
-    if title.chars().count() <= max_chars {
+/// Rough advance of a character in Inter, in em. Slightly generous, so a
+/// title that "fits" by this estimate really does.
+fn advance_em(c: char) -> f32 {
+    match c {
+        ' ' => 0.28,
+        'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' | '·' => 0.30,
+        'I' => 0.34,
+        'f' | 't' | 'r' | '(' | ')' | '[' | ']' | '/' | '-' | '"' | '*' => 0.42,
+        'm' => 0.94,
+        'w' => 0.82,
+        'M' => 0.92,
+        'W' => 1.0,
+        '0'..='9' => 0.65,
+        c if c.is_ascii_uppercase() => 0.72,
+        c if c.is_ascii() => 0.61,
+        // Anything else (accents, symbols, CJK): a full em is safe.
+        _ => 1.0,
+    }
+}
+
+/// Estimated width of `s` in the UI font at `size` px.
+pub fn text_width(s: &str, size: f32) -> f32 {
+    s.chars().map(advance_em).sum::<f32>() * size
+}
+
+/// Shortens a title to at most `max_width` px (by `text_width`) and appends
+/// "…" if needed.
+pub fn fit_title(title: &str, max_width: f32, size: f32) -> String {
+    if text_width(title, size) <= max_width {
         return title.to_owned();
     }
-    let keep = max_chars.saturating_sub(1);
-    let mut short: String = title.chars().take(keep).collect();
+    let room = max_width - text_width("…", size);
+    let mut short = String::new();
+    let mut used = 0.0;
+    for c in title.chars() {
+        used += advance_em(c) * size;
+        if used > room {
+            break;
+        }
+        short.push(c);
+    }
+    let kept = short.trim_end().len();
+    short.truncate(kept);
     short.push('…');
     short
 }
@@ -159,9 +244,9 @@ pub struct StripLayout {
 /// `TAB_MAX_WIDTH`; what does not fit scrolls.
 pub fn strip_layout(window_width: f32, tab_count: usize) -> StripLayout {
     let count = tab_count.max(1) as f32;
-    let gaps = (count - 1.0) * TAB_SPACING;
-    let available = (window_width - CHROME_WIDTH).max(0.0);
-    let tab_width = ((available - gaps) / count).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
+    let gaps = (count - 1.0) * dim::tab_gap();
+    let available = (window_width - chrome_width()).max(0.0);
+    let tab_width = ((available - gaps) / count).clamp(dim::tab_min_width(), dim::tab_max_width());
     let content = count * tab_width + gaps;
     StripLayout { tab_width, viewport: content.min(available), content }
 }
@@ -179,7 +264,7 @@ impl StripLayout {
 
     /// The smallest scroll from `offset` that shows the tab at `index` completely.
     pub fn ensure_visible(&self, offset: f32, index: usize) -> f32 {
-        let left = index as f32 * (self.tab_width + TAB_SPACING);
+        let left = index as f32 * (self.tab_width + dim::tab_gap());
         let right = left + self.tab_width;
         let offset = self.clamp(offset);
         let target = if left < offset {
@@ -196,7 +281,7 @@ impl StripLayout {
 /// Offset change for a wheel event: wheel down (negative `y`) scrolls right.
 pub fn wheel_delta(delta: ScrollDelta) -> f32 {
     match delta {
-        ScrollDelta::Lines { x, y } => -(x + y) * WHEEL_STEP,
+        ScrollDelta::Lines { x, y } => -(x + y) * dim::wheel_step(),
         ScrollDelta::Pixels { x, y } => -(x + y),
     }
 }
@@ -206,41 +291,21 @@ pub fn scroll_strip<M: Send + 'static>(offset: f32) -> iced::Task<M> {
     iced::widget::operation::scroll_to(STRIP_ID, AbsoluteOffset { x: Some(offset), y: Some(0.0) })
 }
 
-/// Characters that fit in a tab at this window width.
-fn title_chars(window_width: f32, tab_count: usize) -> usize {
-    let inner = strip_layout(window_width, tab_count).tab_width - 2.0 * TAB_PADDING - CLOSE_SIZE - 4.0;
-    (inner / TAB_CHAR_WIDTH).floor().max(2.0) as usize
+/// Width available for a tab's title: the tab minus its padding, the status
+/// dot, the close slot and the gaps between them.
+fn title_width(tab_width: f32) -> f32 {
+    tab_width - dim::tab_padding_x() - dim::space_m() - dim::status_dot() - 2.0 * dim::space_m() - dim::tab_close_button()
 }
 
-/// The logo as a pixel grid, read once from the embedded PNG.
+/// The logo mark, drawn as vectors in the design's 256-unit grid.
 pub struct Logo {
-    pixels: Vec<(f32, f32, Color)>,
     cache: Cache,
 }
 
 impl Logo {
-    /// Reads the PNG; if that fails, the space stays empty.
-    pub fn load() -> Self {
-        Self { pixels: decode_logo().unwrap_or_default(), cache: Cache::new() }
+    pub fn new() -> Self {
+        Self { cache: Cache::new() }
     }
-}
-
-fn decode_logo() -> Option<Vec<(f32, f32, Color)>> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(LOGO_PNG)).read_info().ok()?;
-    let (color, depth) = reader.output_color_type();
-    if color != png::ColorType::Rgba || depth != png::BitDepth::Eight {
-        return None;
-    }
-    let mut data = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut data).ok()?;
-    let width = info.width as usize;
-    let pixels = data[..info.buffer_size()]
-        .chunks_exact(4)
-        .enumerate()
-        .filter(|(_, p)| p[3] > 0)
-        .map(|(i, p)| ((i % width) as f32, (i / width) as f32, Color::from_rgba8(p[0], p[1], p[2], f32::from(p[3]) / 255.0)))
-        .collect();
-    Some(pixels)
 }
 
 impl<M> Program<M> for Logo {
@@ -248,192 +313,183 @@ impl<M> Program<M> for Logo {
 
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: iced::mouse::Cursor) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
-            // Slightly overlapping squares so no seams appear at fractional scales.
-            for (x, y, color) in &self.pixels {
-                frame.fill_rectangle(Point::new(*x, *y), Size::new(1.15, 1.15), *color);
-            }
+            let k = bounds.width / 256.0;
+            let p = |x: f32, y: f32| Point::new(x * k, y * k);
+            let tile = Path::rounded_rectangle(p(8.0, 8.0), Size::new(240.0 * k, 240.0 * k), (56.0 * k).into());
+            frame.fill(&tile, LOGO_TILE);
+            frame.fill(&Path::circle(p(196.0, 54.0), 11.0 * k), LOGO_DOT);
+            let chevron = Path::new(|b| {
+                b.move_to(p(72.0, 92.0));
+                b.line_to(p(116.0, 128.0));
+                b.line_to(p(72.0, 164.0));
+            });
+            let stroke = Stroke::default()
+                .with_width(22.0 * k)
+                .with_color(LOGO_PROMPT)
+                .with_line_cap(LineCap::Round)
+                .with_line_join(LineJoin::Round);
+            frame.stroke(&chevron, stroke);
+            let cursor = Path::rounded_rectangle(p(132.0, 152.0), Size::new(60.0 * k, 20.0 * k), (4.0 * k).into());
+            frame.fill(&cursor, LOGO_CURSOR);
         });
         vec![geometry]
     }
 }
 
-/// Button icons, drawn by hand (independent of system fonts).
-#[derive(Clone, Copy)]
-enum Glyph {
-    Plus,
-    Search,
-    Gear,
-    Broadcast,
-    Minimize,
-    Maximize,
-    Restore,
-    Close,
-}
-
-struct GlyphProgram {
-    glyph: Glyph,
-    color: Color,
-}
-
-impl<M> Program<M> for GlyphProgram {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: iced::mouse::Cursor) -> Vec<Geometry> {
-        let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let stroke = Stroke::default().with_width(1.4).with_color(self.color).with_line_cap(LineCap::Round);
-        let (w, h) = (bounds.width, bounds.height);
-        let (cx, cy) = (w / 2.0, h / 2.0);
-        let line = |frame: &mut canvas::Frame, a: (f32, f32), b: (f32, f32)| {
-            frame.stroke(&Path::line(Point::new(a.0, a.1), Point::new(b.0, b.1)), stroke);
-        };
-        let square = |frame: &mut canvas::Frame, x: f32, y: f32, side: f32| {
-            frame.stroke(&Path::rectangle(Point::new(x, y), Size::new(side, side)), stroke);
-        };
-        match self.glyph {
-            Glyph::Plus => {
-                let r = w * 0.28;
-                line(&mut frame, (cx - r, cy), (cx + r, cy));
-                line(&mut frame, (cx, cy - r), (cx, cy + r));
-            }
-            Glyph::Search => {
-                // A magnifying glass: a lens with a handle to the lower right.
-                let radius = w * 0.2;
-                let (lx, ly) = (cx - w * 0.06, cy - h * 0.06);
-                frame.stroke(&Path::circle(Point::new(lx, ly), radius), stroke);
-                let diagonal = std::f32::consts::FRAC_1_SQRT_2;
-                let start = (lx + radius * diagonal, ly + radius * diagonal);
-                line(&mut frame, start, (cx + w * 0.26, cy + h * 0.26));
-            }
-            Glyph::Gear => {
-                // A ring with eight teeth.
-                frame.stroke(&Path::circle(Point::new(cx, cy), w * 0.17), stroke);
-                for step in 0..8 {
-                    let angle = step as f32 * std::f32::consts::FRAC_PI_4;
-                    let (sin, cos) = angle.sin_cos();
-                    let (inner, outer) = (w * 0.27, w * 0.38);
-                    line(&mut frame, (cx + cos * inner, cy + sin * inner), (cx + cos * outer, cy + sin * outer));
-                }
-            }
-            Glyph::Broadcast => {
-                // A dot between two pairs of waves: "((·))".
-                frame.fill(&Path::circle(Point::new(cx, cy), w * 0.07), self.color);
-                for (radius, sweep) in [(w * 0.2, 0.8_f32), (w * 0.34, 0.7)] {
-                    for side in [0.0, std::f32::consts::PI] {
-                        let arc = canvas::path::Arc {
-                            center: Point::new(cx, cy),
-                            radius,
-                            start_angle: iced::Radians(side - sweep),
-                            end_angle: iced::Radians(side + sweep),
-                        };
-                        frame.stroke(&Path::new(|builder| builder.arc(arc)), stroke);
-                    }
-                }
-            }
-            Glyph::Minimize => line(&mut frame, (cx - 4.0, cy + 2.0), (cx + 4.0, cy + 2.0)),
-            Glyph::Maximize => square(&mut frame, cx - 4.0, cy - 4.0, 8.0),
-            Glyph::Restore => {
-                square(&mut frame, cx - 4.0, cy - 2.0, 6.5);
-                line(&mut frame, (cx - 2.0, cy - 4.0), (cx + 4.0, cy - 4.0));
-                line(&mut frame, (cx + 4.0, cy - 4.0), (cx + 4.0, cy + 2.0));
-            }
-            Glyph::Close => {
-                let r = w * 0.3;
-                line(&mut frame, (cx - r, cy - r), (cx + r, cy + r));
-                line(&mut frame, (cx - r, cy + r), (cx + r, cy - r));
-            }
-        }
-        vec![frame.into_geometry()]
-    }
-}
-
-/// Round button with a drawn icon.
-fn glyph_button(glyph: Glyph, size: f32, color: Color, event: Event) -> Element<'static, Event> {
-    let icon = Canvas::new(GlyphProgram { glyph, color }).width(size).height(size);
-    button(icon)
+/// Square button with a drawn icon; `radius` is half the size for round ones.
+fn icon_button(glyph: Glyph, size: f32, kind: ButtonKind, radius: f32, color: Color, event: Event) -> Element<'static, Event> {
+    button(glyph_canvas(glyph, color, None, size, size))
         .padding(0)
         .width(size)
         .height(size)
         .on_press(event)
-        .style(move |_theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: hovered.then_some(Background::Color(hover())),
-                border: Border { radius: (size / 2.0).into(), ..Border::default() },
-                ..button::Style::default()
-            }
-        })
+        .style(theme::button_style_with_radius(kind, radius))
         .into()
 }
 
-/// The broadcast switch: copper and framed while broadcast is on.
-fn broadcast_button(on: bool) -> Element<'static, Event> {
-    let color = if on { colors::to_iced(colors::palette().copper) } else { muted() };
-    let icon = Canvas::new(GlyphProgram { glyph: Glyph::Broadcast, color }).width(BUTTON_SIZE).height(BUTTON_SIZE);
-    button(icon)
-        .padding(0)
-        .width(BUTTON_SIZE)
-        .height(BUTTON_SIZE)
+/// The broadcast switch. Off: a plain icon button. On: a wide copper pill
+/// "Broadcast · 3 of 4" (receiving panes of those in scope).
+fn broadcast_button(info: Option<BroadcastInfo>) -> Element<'static, Event> {
+    let t = theme::tokens();
+    let radius = dim::radius_button_large();
+    let Some(info) = info else {
+        return icon_button(Glyph::Broadcast, dim::header_button(), ButtonKind::Ghost, radius, t.text_tertiary, Event::ToggleBroadcast);
+    };
+    let label = fill(tr("Broadcast · {n} of {total}"), &[("n", &info.targets.to_string()), ("total", &info.total.to_string())]);
+    let room = dim::broadcast_wide() - 2.0 * dim::broadcast_padding() - dim::broadcast_icon() - dim::space_m();
+    // Semibold is a little wider than the estimate's regular weight.
+    let label = fit_title(&label, room / 1.05, dim::font_ui());
+    let content = row![
+        glyph_canvas(Glyph::Broadcast, t.copper_text_strong, Some(dim::broadcast_icon()), dim::broadcast_icon(), dim::broadcast_icon()),
+        text(label).size(dim::font_ui()).font(fonts::UI_SEMIBOLD).wrapping(text::Wrapping::None),
+    ]
+    .spacing(dim::space_m())
+    .height(Length::Fill)
+    .align_y(iced::Alignment::Center);
+    button(content)
+        .padding([0.0, dim::broadcast_padding()])
+        .width(dim::broadcast_wide())
+        .height(dim::header_button())
         .on_press(Event::ToggleBroadcast)
-        .style(move |_theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: hovered.then_some(Background::Color(hover())),
-                border: Border {
-                    color: if on { colors::to_iced(colors::palette().copper) } else { Color::TRANSPARENT },
-                    width: if on { 1.0 } else { 0.0 },
-                    radius: (BUTTON_SIZE / 2.0).into(),
-                },
-                ..button::Style::default()
-            }
+        .style(theme::button_style_with_radius(ButtonKind::SoftCopper, radius))
+        .into()
+}
+
+fn status_dot(status: TabStatus) -> Element<'static, Event> {
+    let t = theme::tokens();
+    let color = match status {
+        TabStatus::Normal => t.verdigris_text,
+        TabStatus::Broadcast => t.copper_text,
+        TabStatus::Live => t.live_text,
+    };
+    let size = dim::status_dot();
+    container(Space::new())
+        .width(size)
+        .height(size)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border { radius: (size / 2.0).into(), ..Border::default() },
+            ..container::Style::default()
         })
         .into()
 }
 
-fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<'static, Event> {
+/// The small mark in the close slot of a background tab where a long command ended:
+/// a check in verdigris, or a warning sign in red when it failed. A hover shows the
+/// close button instead; selecting the tab clears the mark.
+fn finished_mark(mark: TabMark, size: f32) -> Element<'static, Event> {
+    let t = theme::tokens();
+    let (glyph, color, icon) = match mark {
+        TabMark::Success => (Glyph::Check, t.verdigris_text, dim::scaled(12.0)),
+        TabMark::Failure => (Glyph::Warning, t.live_text, dim::scaled(14.0)),
+    };
+    glyph_canvas(glyph, color, Some(icon), size, size).into()
+}
+
+/// What decides the look of a tab's frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TabState {
+    /// 0..1: 1 while hovered (between 0 and 1 while fading).
+    hover: f32,
+    /// 0..1: 1 for the active tab.
+    select: f32,
+    /// The tab is being moved with the mouse.
+    dragged: bool,
+    broadcasting: bool,
+}
+
+/// Fill, border and shadow strength of a tab. The active tab has the card fill,
+/// a line (copper with broadcast) and a shadow; a dragged or hovered one a
+/// subtle fill. At rest (0 or 1) these are exactly the unanimated looks; in
+/// between, the colours are blended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TabLook {
+    background: Option<Color>,
+    border: Color,
+    /// Strength of the shadow (0 = none).
+    shadow: f32,
+}
+
+fn tab_look(t: &theme::Tokens, state: TabState) -> TabLook {
+    let (rest_fill, rest_border) = if state.dragged {
+        (t.fill_subtle, t.verdigris_border_soft)
+    } else {
+        (anim::mix(Color { a: 0.0, ..t.fill_subtle }, t.fill_subtle, state.hover), Color::TRANSPARENT)
+    };
+    let active_border = if state.broadcasting { t.copper_border_soft } else { t.line };
+    let background = anim::mix(rest_fill, t.card, state.select);
+    TabLook {
+        background: (background.a > 0.0).then_some(background),
+        border: anim::mix(rest_border, active_border, state.select),
+        shadow: state.select.clamp(0.0, 1.0),
+    }
+}
+
+fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event> {
+    let t = theme::tokens();
     let active = tab.id == bar.active;
     let dragged = bar.dragging == Some(tab.id);
-    let show_close = active || bar.hovered == Some(tab.id);
-    let label = text(truncate_title(&tab.title, chars))
-        .size(TAB_FONT_SIZE)
-        .font(FONT)
+    let hovered = bar.hovered == Some(tab.id);
+    let show_close = active || hovered;
+    let label = text(fit_title(&tab.title, title_width(width), dim::font_ui()))
+        .size(dim::font_ui())
+        .font(if active { fonts::UI_MEDIUM } else { fonts::UI_FONT })
         .wrapping(text::Wrapping::None)
-        .color(if active { text_color() } else { muted() })
-        .width(Length::Fill);
+        .color(if active {
+            t.text
+        } else if hovered {
+            t.text_secondary
+        } else {
+            t.text_tertiary
+        });
+    let label = container(label).width(Length::Fill).clip(true);
+    let close_size = dim::tab_close_button();
     let close: Element<'static, Event> = if show_close {
-        glyph_button(Glyph::Close, CLOSE_SIZE, muted(), Event::CloseTab(tab.id))
+        icon_button(Glyph::TabClose, close_size, ButtonKind::Ghost, dim::radius_small(), t.text_tertiary, Event::CloseTab(tab.id))
+    } else if let Some(mark) = tab.finished.filter(|_| !active) {
+        finished_mark(mark, close_size)
     } else {
-        Space::new().width(CLOSE_SIZE).height(CLOSE_SIZE).into()
+        Space::new().width(close_size).height(close_size).into()
     };
-    let content = row![]
-        .push(tab.live.then(crate::guard::live_dot))
-        .push(label)
-        .push(close)
-        .spacing(4)
-        .padding([0.0, TAB_PADDING])
+    let content = row![status_dot(tab.status()), label, close]
+        .spacing(dim::space_m())
+        .padding(Padding { top: 0.0, right: dim::space_m(), bottom: 0.0, left: dim::tab_padding_x() })
         .align_y(iced::Alignment::Center)
         .height(Length::Fill);
-    // Underline: accent on the active (and the dragged) tab.
-    let underline = container(Space::new())
-        .width(Length::Fill)
-        .height(2)
-        .style(move |_| container::Style {
-            background: (active || dragged).then_some(Background::Color(accent())),
-            ..container::Style::default()
-        });
-    let hovered = bar.hovered == Some(tab.id);
-    let body = container(column![content, underline])
+    let state = TabState { hover: tab.hover, select: tab.select, dragged, broadcasting: tab.broadcasting };
+    let body = container(content)
         .width(width)
-        .height(TAB_HEIGHT)
-        .style(move |_| container::Style {
-            background: if active {
-                Some(Background::Color(tab_active()))
-            } else if hovered || dragged {
-                Some(Background::Color(hover()))
-            } else {
-                None
-            },
-            border: Border { radius: 6.0.into(), ..Border::default() },
-            ..container::Style::default()
+        .height(dim::tab_height())
+        .style(move |_| {
+            let look = tab_look(&theme::tokens(), state);
+            let mut shadow = theme::shadow_tab();
+            shadow.color = anim::scale_alpha(shadow.color, look.shadow);
+            container::Style {
+                background: look.background.map(Background::Color),
+                border: Border { color: look.border, width: dim::border_width(), radius: dim::radius_button_large().into() },
+                shadow: if look.shadow > 0.0 { shadow } else { iced::Shadow::default() },
+                ..container::Style::default()
+            }
         });
     mouse_area(body)
         .on_press(Event::SelectTab(tab.id))
@@ -444,47 +500,77 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32, chars: usize) -> Element<
         .into()
 }
 
-/// The header bar: logo, tabs, "+", the settings gear and window buttons.
+/// The header bar: logo, floating tabs, "+", the icon buttons for search,
+/// broadcast and settings, and the round window buttons.
 pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
+    let t = theme::tokens();
     let layout = strip_layout(bar.window_width, bar.tabs.len());
-    let chars = title_chars(bar.window_width, bar.tabs.len());
-    let logo = Canvas::new(logo).width(LOGO_SIZE).height(LOGO_SIZE);
-    let mut tabs = row![].spacing(TAB_SPACING).align_y(iced::Alignment::Center);
+    let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
+    let mut tabs = row![]
+        .spacing(dim::tab_gap())
+        .padding(Padding { top: dim::strip_margin(), right: 0.0, bottom: dim::strip_margin(), left: 0.0 })
+        .align_y(iced::Alignment::Center);
     for tab in bar.tabs {
-        tabs = tabs.push(tab_view(bar, tab, layout.tab_width, chars));
+        tabs = tabs.push(tab_view(bar, tab, layout.tab_width));
     }
     // The strip scrolls (wheel handling is in `Bar` below); "+" stays next to it.
     let strip = iced::widget::scrollable(tabs)
         .id(STRIP_ID)
         .direction(scrollable::Direction::Horizontal(Scrollbar::new().width(0).scroller_width(0).margin(0)))
         .width(layout.viewport)
-        .height(TAB_HEIGHT)
+        .height(dim::tab_height() + 2.0 * dim::strip_margin())
         .on_scroll(|viewport| Event::Scrolled(viewport.absolute_offset().x));
-    let tabs = row![strip, glyph_button(Glyph::Plus, BUTTON_SIZE, muted(), Event::NewTab), Space::new().width(Length::Fill)]
-        .spacing(TAB_SPACING)
+    let plus = icon_button(Glyph::Plus, dim::new_tab_button(), ButtonKind::Ghost, dim::radius_button(), t.text_tertiary, Event::NewTab);
+    // A right click on "+" opens the menu of profiles as well.
+    let plus = mouse_area(plus).on_right_press(Event::NewTabMenu);
+    let menu_size = dim::new_tab_menu_button();
+    let profiles = button(glyph_canvas(Glyph::ChevronDown, t.text_tertiary, Some(dim::scaled(12.0)), menu_size, dim::new_tab_button()))
+        .padding(0)
+        .width(menu_size)
+        .height(dim::new_tab_button())
+        .on_press(Event::NewTabMenu)
+        .style(theme::button_style_with_radius(ButtonKind::Ghost, dim::radius_button()));
+    // "+" and its arrow touch: one button in two parts.
+    let plus = row![plus, profiles];
+    let tabs = row![strip, plus, Space::new().width(Length::Fill)]
+        .spacing(dim::tab_gap())
+        .padding(Padding { left: dim::tabs_inset(), ..Padding::ZERO })
         .align_y(iced::Alignment::Center);
+    let header_button = dim::header_button();
+    let radius = dim::radius_button_large();
+    let search = if bar.search_open {
+        icon_button(Glyph::Search, header_button, ButtonKind::Soft, radius, t.verdigris_text, Event::OpenSearch)
+    } else {
+        icon_button(Glyph::Search, header_button, ButtonKind::Ghost, radius, t.text_tertiary, Event::OpenSearch)
+    };
+    let settings = icon_button(Glyph::Gear, header_button, ButtonKind::Ghost, radius, t.text_tertiary, Event::OpenSettings);
+    let divider = container(
+        container(Space::new())
+            .width(dim::border_width())
+            .height(dim::bar_divider_height())
+            .style(|_| container::Style { background: Some(Background::Color(theme::tokens().line_divider)), ..container::Style::default() }),
+    )
+    .padding([0.0, dim::bar_divider_margin()]);
+    let round = dim::radius_pill();
+    let window_button = |glyph: Glyph, event: Event| icon_button(glyph, dim::window_button(), ButtonKind::Secondary, round, t.text_icon, event);
     let maximize = if bar.maximized { Glyph::Restore } else { Glyph::Maximize };
     let controls = row![
+        search,
         broadcast_button(bar.broadcast),
-        glyph_button(Glyph::Search, BUTTON_SIZE, text_color(), Event::OpenSearch),
-        glyph_button(Glyph::Gear, BUTTON_SIZE, text_color(), Event::OpenSettings),
-        glyph_button(Glyph::Minimize, BUTTON_SIZE, text_color(), Event::Minimize),
-        glyph_button(maximize, BUTTON_SIZE, text_color(), Event::ToggleMaximize),
-        glyph_button(Glyph::Close, BUTTON_SIZE, text_color(), Event::CloseWindow),
+        settings,
+        divider,
+        window_button(Glyph::Minimize, Event::Minimize),
+        window_button(maximize, Event::ToggleMaximize),
+        window_button(Glyph::Close, Event::CloseWindow),
     ]
-    .spacing(4);
+    .spacing(dim::bar_gap())
+    .align_y(iced::Alignment::Center);
     let content = row![logo, tabs.width(Length::Fill), controls]
-        .spacing(8)
-        .padding([0.0, 8.0])
+        .spacing(dim::bar_gap())
+        .padding(Padding { top: 0.0, right: dim::bar_pad_right(), bottom: 0.0, left: dim::bar_pad_left() })
         .align_y(iced::Alignment::Center)
-        .height(BAR_HEIGHT);
-    let styled = container(content)
-        .width(Length::Fill)
-        .height(BAR_HEIGHT)
-        .style(|_| container::Style {
-            background: Some(Background::Color(bar_background())),
-            ..container::Style::default()
-        });
+        .height(dim::header_height());
+    let styled = container(content).width(Length::Fill).height(dim::header_height()).style(theme::container_style(theme::Surface::Window, 0.0));
     // Anything the elements do not handle themselves drags the window.
     mouse_area(styled).on_press(Event::BarPress).on_scroll(Event::Wheel).into()
 }
@@ -494,17 +580,18 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
 fn resize_zones(size: Size) -> [(Direction, Rectangle, Interaction); 8] {
     let rect = |x: f32, y: f32, width: f32, height: f32| Rectangle { x, y, width: width.max(0.0), height: height.max(0.0) };
     let (w, h) = (size.width, size.height);
-    let top_w = w - 2.0 * TOP_CORNER;
-    let side_h = h - TOP_CORNER - CORNER;
+    let top = top_corner();
+    let top_w = w - 2.0 * top;
+    let side_h = h - top - dim::resize_corner();
     [
-        (Direction::NorthWest, rect(0.0, 0.0, TOP_CORNER, TOP_CORNER), Interaction::ResizingDiagonallyDown),
-        (Direction::NorthEast, rect(w - TOP_CORNER, 0.0, TOP_CORNER, TOP_CORNER), Interaction::ResizingDiagonallyUp),
-        (Direction::SouthWest, rect(0.0, h - CORNER, CORNER, CORNER), Interaction::ResizingDiagonallyUp),
-        (Direction::SouthEast, rect(w - CORNER, h - CORNER, CORNER, CORNER), Interaction::ResizingDiagonallyDown),
-        (Direction::North, rect(TOP_CORNER, 0.0, top_w, EDGE), Interaction::ResizingVertically),
-        (Direction::South, rect(CORNER, h - EDGE, w - 2.0 * CORNER, EDGE), Interaction::ResizingVertically),
-        (Direction::West, rect(0.0, TOP_CORNER, EDGE, side_h), Interaction::ResizingHorizontally),
-        (Direction::East, rect(w - EDGE, TOP_CORNER, EDGE, side_h), Interaction::ResizingHorizontally),
+        (Direction::NorthWest, rect(0.0, 0.0, top, top), Interaction::ResizingDiagonallyDown),
+        (Direction::NorthEast, rect(w - top, 0.0, top, top), Interaction::ResizingDiagonallyUp),
+        (Direction::SouthWest, rect(0.0, h - dim::resize_corner(), dim::resize_corner(), dim::resize_corner()), Interaction::ResizingDiagonallyUp),
+        (Direction::SouthEast, rect(w - dim::resize_corner(), h - dim::resize_corner(), dim::resize_corner(), dim::resize_corner()), Interaction::ResizingDiagonallyDown),
+        (Direction::North, rect(top, 0.0, top_w, dim::resize_edge()), Interaction::ResizingVertically),
+        (Direction::South, rect(dim::resize_corner(), h - dim::resize_edge(), w - 2.0 * dim::resize_corner(), dim::resize_edge()), Interaction::ResizingVertically),
+        (Direction::West, rect(0.0, top, dim::resize_edge(), side_h), Interaction::ResizingHorizontally),
+        (Direction::East, rect(w - dim::resize_edge(), top, dim::resize_edge(), side_h), Interaction::ResizingHorizontally),
     ]
 }
 
@@ -536,25 +623,102 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tab_gap_matches_the_design() {
+        assert_eq!(dim::tab_gap(), 4.0);
+    }
+
+    #[test]
     fn short_titles_stay_unchanged() {
-        assert_eq!(truncate_title("bash", 10), "bash");
-        assert_eq!(truncate_title("1234567890", 10), "1234567890");
+        assert_eq!(fit_title("bash", 200.0, 13.0), "bash");
+        let exact = text_width("bash", 13.0);
+        assert_eq!(fit_title("bash", exact, 13.0), "bash");
     }
 
     #[test]
-    fn long_titles_get_an_ellipsis() {
-        assert_eq!(truncate_title("abcdefghijkl", 6), "abcde…");
-        assert_eq!(truncate_title("äöüäöüäöü", 4), "äöü…");
+    fn long_titles_get_an_ellipsis_and_fit() {
+        let title = "a very long title that does not fit into the tab";
+        let short = fit_title(title, 100.0, 13.0);
+        assert!(short.ends_with('…'));
+        assert!(short.chars().count() < title.chars().count());
+        assert!(text_width(&short, 13.0) <= 100.0, "{short:?} is wider than 100 px");
+        // Never cuts inside a multi-byte character.
+        let umlauts = fit_title("äöüäöüäöüäöüäöü", 60.0, 13.0);
+        assert!(umlauts.ends_with('…'));
+        assert!(text_width(&umlauts, 13.0) <= 60.0);
     }
 
     #[test]
-    fn more_tabs_mean_shorter_titles() {
-        let one = title_chars(1200.0, 1);
-        let many = title_chars(1200.0, 12);
+    fn truncation_drops_spaces_before_the_ellipsis() {
+        let short = fit_title("abc def ghi jkl", text_width("abc d", 13.0), 13.0);
+        assert!(short.ends_with('…'));
+        assert!(!short.ends_with(" …"));
+    }
+
+    #[test]
+    fn proportional_widths_differ_per_character() {
+        // Narrow letters take less room than wide ones: the point of width-based truncation.
+        assert!(text_width("iiiiii", 13.0) < text_width("mmmmmm", 13.0) / 2.0);
+        assert!(text_width("wwwwww", 13.0) > text_width("nnnnnn", 13.0));
+        let narrow = fit_title(&"i".repeat(40), 100.0, 13.0);
+        let wide = fit_title(&"W".repeat(40), 100.0, 13.0);
+        assert!(narrow.chars().count() > 2 * wide.chars().count());
+    }
+
+    #[test]
+    fn more_tabs_mean_less_room_for_titles() {
+        let one = title_width(strip_layout(1200.0, 1).tab_width);
+        let many = title_width(strip_layout(1200.0, 12).tab_width);
         assert!(many < one);
-        assert!(many >= 2);
+        assert!(many > 0.0);
         // With one tab the maximum width limits, not the window.
-        assert_eq!(one, title_chars(3000.0, 1));
+        assert_eq!(one, title_width(strip_layout(3000.0, 1).tab_width));
+    }
+
+    fn state(hover: f32, select: f32, dragged: bool) -> TabState {
+        TabState { hover, select, dragged, broadcasting: false }
+    }
+
+    #[test]
+    fn tab_looks_at_rest_are_the_plain_ones() {
+        let t = theme::tokens();
+        // Idle, hovered, dragged, active (also hovered): the looks of the unanimated tabs.
+        let idle = tab_look(t, state(0.0, 0.0, false));
+        assert_eq!((idle.background, idle.border, idle.shadow), (None, Color::TRANSPARENT, 0.0));
+        let hovered = tab_look(t, state(1.0, 0.0, false));
+        assert_eq!((hovered.background, hovered.border, hovered.shadow), (Some(t.fill_subtle), Color::TRANSPARENT, 0.0));
+        let dragged = tab_look(t, state(0.0, 0.0, true));
+        assert_eq!((dragged.background, dragged.border), (Some(t.fill_subtle), t.verdigris_border_soft));
+        for hover in [0.0, 1.0] {
+            let active = tab_look(t, state(hover, 1.0, false));
+            assert_eq!((active.background, active.border, active.shadow), (Some(t.card), t.line, 1.0));
+        }
+        let broadcasting = tab_look(t, TabState { broadcasting: true, ..state(0.0, 1.0, false) });
+        assert_eq!(broadcasting.border, t.copper_border_soft);
+    }
+
+    #[test]
+    fn tab_looks_blend_while_fading() {
+        let t = theme::tokens();
+        let half = tab_look(t, state(0.0, 0.5, false));
+        let background = half.background.expect("a fill appears");
+        assert!(background.a > 0.0 && background.a < t.card.a.max(1.0));
+        assert!(half.shadow > 0.0 && half.shadow < 1.0);
+        let hover = tab_look(t, state(0.5, 0.0, false)).background.expect("hover fill");
+        assert!(hover.a > 0.0 && hover.a < t.fill_subtle.a);
+    }
+
+    fn label(live: bool, grouped: bool, broadcasting: bool) -> TabLabel {
+        TabLabel { id: 1, title: String::new(), live, grouped, broadcasting, hover: 0.0, select: 0.0, finished: None }
+    }
+
+    #[test]
+    fn status_dot_precedence_is_live_then_broadcast_then_normal() {
+        assert_eq!(label(false, false, false).status(), TabStatus::Normal);
+        assert_eq!(label(false, true, false).status(), TabStatus::Broadcast);
+        assert_eq!(label(false, false, true).status(), TabStatus::Broadcast);
+        assert_eq!(label(false, true, true).status(), TabStatus::Broadcast);
+        assert_eq!(label(true, false, false).status(), TabStatus::Live);
+        assert_eq!(label(true, true, true).status(), TabStatus::Live);
     }
 
     /// Direction of the resize zone under `point`, if any.
@@ -566,10 +730,11 @@ mod tests {
     fn resize_zones_cover_edges_and_corners() {
         let size = Size::new(800.0, 600.0);
         let at = |x: f32, y: f32| format!("{:?}", hit_test(Point::new(x, y), size));
+        let top = top_corner();
         // Corners: the whole square, not only the strip along the edges.
         assert_eq!(at(0.0, 0.0), "Some(NorthWest)");
-        assert_eq!(at(TOP_CORNER - 1.0, TOP_CORNER - 1.0), "Some(NorthWest)");
-        assert_eq!(at(800.0 - TOP_CORNER, TOP_CORNER - 1.0), "Some(NorthEast)");
+        assert_eq!(at(top - 1.0, top - 1.0), "Some(NorthWest)");
+        assert_eq!(at(800.0 - top, top - 1.0), "Some(NorthEast)");
         assert_eq!(at(10.0, 590.0), "Some(SouthWest)");
         assert_eq!(at(799.0, 599.0), "Some(SouthEast)");
         // Edges between the corners.
@@ -579,28 +744,35 @@ mod tests {
         assert_eq!(at(798.0, 300.0), "Some(East)");
         // Inside the window and just past the zones: nothing.
         assert_eq!(at(400.0, 300.0), "None");
-        assert_eq!(at(400.0, EDGE + 1.0), "None");
-        assert_eq!(at(EDGE + 1.0, 300.0), "None");
-        assert_eq!(at(CORNER + 1.0, CORNER + 1.0), "None");
-        assert_eq!(at(TOP_CORNER + 1.0, TOP_CORNER + 1.0), "None");
-        assert_eq!(at(799.0 - CORNER, 599.0 - CORNER), "None");
+        assert_eq!(at(400.0, dim::resize_edge() + 1.0), "None");
+        assert_eq!(at(dim::resize_edge() + 1.0, 300.0), "None");
+        assert_eq!(at(dim::resize_corner() + 1.0, dim::resize_corner() + 1.0), "None");
+        assert_eq!(at(top + 1.0, top + 1.0), "None");
+        assert_eq!(at(799.0 - dim::resize_corner(), 599.0 - dim::resize_corner()), "None");
     }
 
-    /// Bounds of the logo and the buttons on the right in a bar of `width`,
-    /// as `view` lays them out (8 px padding, buttons 4 px apart, centred).
+    /// Bounds of the logo and all buttons in a bar of `width` with the wide
+    /// broadcast button, as `view` lays them out (padding, gaps, centred).
     fn bar_controls(width: f32) -> Vec<Rectangle> {
-        let centred = |x: f32, side: f32| Rectangle { x, y: (BAR_HEIGHT - side) / 2.0, width: side, height: side };
-        let mut controls = vec![centred(8.0, LOGO_SIZE)];
-        for i in 0..CONTROL_COUNT as usize {
-            let right = width - 8.0 - i as f32 * (BUTTON_SIZE + 4.0);
-            controls.push(centred(right - BUTTON_SIZE, BUTTON_SIZE));
+        let centred = |x: f32, w: f32, h: f32| Rectangle { x, y: (dim::header_height() - h) / 2.0, width: w, height: h };
+        let mut controls = vec![centred(dim::bar_pad_left(), dim::logo(), dim::logo())];
+        let mut right = width - dim::bar_pad_right();
+        for _ in 0..WINDOW_BUTTONS as usize {
+            controls.push(centred(right - dim::window_button(), dim::window_button(), dim::window_button()));
+            right -= dim::window_button() + dim::bar_gap();
+        }
+        right -= dim::border_width() + 2.0 * dim::bar_divider_margin() + dim::bar_gap();
+        for wide in [false, true, false] {
+            let w = if wide { dim::broadcast_wide() } else { dim::header_button() };
+            controls.push(centred(right - w, w, dim::header_button()));
+            right -= w + dim::bar_gap();
         }
         controls
     }
 
     #[test]
     fn resize_zones_leave_the_bar_controls_free() {
-        for width in [400.0, 800.0, 1920.0] {
+        for width in [800.0, 1280.0, 1920.0] {
             let zones = resize_zones(Size::new(width, 600.0));
             for control in bar_controls(width) {
                 for (direction, zone, _) in &zones {
@@ -612,20 +784,57 @@ mod tests {
         let close = bar_controls(800.0)[1];
         let corner = Point::new(close.x + close.width - 0.5, close.y + 0.5);
         assert!(hit_test(corner, Size::new(800.0, 600.0)).is_none());
+        // The window buttons are the tallest thing at the right edge: the corner zone ends above them.
+        assert!(top_corner() <= close.y);
     }
 
     #[test]
     fn chrome_width_matches_the_bar_layout() {
         // Outer row: padding, logo, tab row, controls and the two gaps between them.
-        let outer = 2.0 * 8.0 + LOGO_SIZE + (6.0 * BUTTON_SIZE + 5.0 * 4.0) + 2.0 * 8.0;
-        // Tab row `[strip, +, filler]`: the "+" button and two gaps.
-        let tab_row = BUTTON_SIZE + 2.0 * TAB_SPACING;
-        assert_eq!(CHROME_WIDTH, outer + tab_row);
-        // With overflowing tabs, the strip leaves the "+" button its full size.
+        let outer = dim::bar_pad_left() + dim::bar_pad_right() + dim::logo() + controls_width() + 2.0 * dim::bar_gap();
+        assert_eq!(controls_width(), 3.0 * 34.0 + 13.0 + 3.0 * 26.0 + 6.0 * 6.0);
+        // Tab row `[strip, + with its arrow, filler]`: the inset, the "+" button, its arrow and two gaps.
+        let tab_row = dim::tabs_inset() + dim::new_tab_button() + dim::new_tab_menu_button() + 2.0 * dim::tab_gap();
+        assert_eq!(chrome_width(), outer + tab_row + broadcast_extra());
+        // The strip leaves room for the broadcast button in its wide form.
+        assert!(bar_controls(1000.0).iter().all(|c| c.x >= 0.0));
         let width = 1000.0;
         let layout = strip_layout(width, 30);
         assert!(layout.content > layout.viewport);
-        assert_eq!(width - outer - layout.viewport - 2.0 * TAB_SPACING, BUTTON_SIZE);
+        let wide_controls = controls_width() + broadcast_extra();
+        // Everything in the row with the strip at full size and the wide broadcast button.
+        let total = dim::bar_pad_left()
+            + dim::logo()
+            + dim::bar_gap()
+            + (dim::tabs_inset() + layout.viewport + 2.0 * dim::tab_gap() + dim::new_tab_button() + dim::new_tab_menu_button())
+            + dim::bar_gap()
+            + wide_controls
+            + dim::bar_pad_right();
+        assert!((total - width).abs() < 0.01, "total {total} vs window {width}");
+    }
+
+    #[test]
+    fn header_fits_the_smallest_window() {
+        // Logo, "+", all controls with the wide broadcast button and room for one tab.
+        let needed = chrome_width() + dim::tab_min_width();
+        assert!(needed <= 640.0, "{needed}");
+    }
+
+    #[test]
+    fn broadcast_label_fits_the_wide_button() {
+        let room = dim::broadcast_wide() - 2.0 * dim::broadcast_padding() - dim::broadcast_icon() - dim::space_m();
+        for label in ["Broadcast · 3 of 4", "Broadcast · 12 von 12"] {
+            assert!(text_width(label, 13.0) * 1.05 <= room, "{label} needs {} of {room}", text_width(label, 13.0));
+        }
+    }
+
+    #[test]
+    fn header_dimensions_follow_the_design() {
+        assert_eq!(dim::header_height(), 48.0);
+        assert_eq!(dim::tab_height(), 32.0);
+        // Tabs and header buttons fit into the bar with room for the active tab's shadow.
+        assert!(dim::tab_height() + 2.0 * dim::strip_margin() <= dim::header_height());
+        assert!(dim::header_button() <= dim::header_height());
     }
 
     #[test]
@@ -640,8 +849,8 @@ mod tests {
 
     #[test]
     fn few_tabs_fit_without_scrolling() {
-        let layout = strip_layout(1200.0, 3);
-        assert_eq!(layout.tab_width, TAB_MAX_WIDTH);
+        let layout = strip_layout(1400.0, 3);
+        assert_eq!(layout.tab_width, dim::tab_max_width());
         assert_eq!(layout.viewport, layout.content);
         assert_eq!(layout.clamp(500.0), 0.0);
     }
@@ -649,9 +858,9 @@ mod tests {
     #[test]
     fn many_tabs_keep_their_minimum_width_and_scroll() {
         let layout = strip_layout(1000.0, 20);
-        assert_eq!(layout.tab_width, TAB_MIN_WIDTH);
+        assert_eq!(layout.tab_width, dim::tab_min_width());
         assert!(layout.content > layout.viewport);
-        assert!(layout.viewport <= 1000.0 - CHROME_WIDTH + 0.01);
+        assert!(layout.viewport <= 1000.0 - chrome_width() + 0.01);
         let max = layout.content - layout.viewport;
         assert_eq!(layout.clamp(-5.0), 0.0);
         assert_eq!(layout.clamp(1.0e6), max);
@@ -660,7 +869,7 @@ mod tests {
     #[test]
     fn active_tab_is_scrolled_into_view() {
         let layout = strip_layout(1000.0, 20);
-        let step = layout.tab_width + TAB_SPACING;
+        let step = layout.tab_width + dim::tab_gap();
         // Already visible: no change.
         assert_eq!(layout.ensure_visible(0.0, 0), 0.0);
         // Beyond the right edge: its right edge lines up with the viewport's.
@@ -676,14 +885,37 @@ mod tests {
     }
 
     #[test]
+    fn header_geometry_follows_the_interface_scale() {
+        let base_chrome = chrome_width();
+        let base_edge = dim::resize_edge();
+        for percent in [70, 100, 120, 150, 200] {
+            dim::with_ui_scale(percent, || {
+                let factor = percent as f32 / 100.0;
+                // The chrome is the sum of scaled parts, so it stays within rounding (half a pixel each) of the proportional value.
+                assert!((chrome_width() - base_chrome * factor).abs() <= 12.0, "{percent}: {}", chrome_width());
+                // The header still fits the smallest window at that scale, with at least one tab.
+                assert!(chrome_width() + dim::tab_min_width() <= dim::scaled(640.0), "{percent}");
+                // The tab strip keeps its limits in step with the scale.
+                let layout = strip_layout(dim::scaled(1400.0), 3);
+                assert_eq!(layout.tab_width, dim::tab_max_width());
+                assert_eq!(strip_layout(dim::scaled(1000.0), 20).tab_width, dim::tab_min_width());
+                // Grab zones scale and stay disjoint.
+                assert!(dim::resize_edge() >= (base_edge * factor).floor());
+                let zones = resize_zones(Size::new(dim::scaled(800.0), dim::scaled(600.0)));
+                for (i, (_, a, _)) in zones.iter().enumerate() {
+                    for (_, b, _) in &zones[i + 1..] {
+                        assert!(a.intersection(b).is_none(), "{percent}: {a:?} overlaps {b:?}");
+                    }
+                }
+            });
+        }
+        assert_eq!(chrome_width(), base_chrome, "the scale is restored afterwards");
+    }
+
+    #[test]
     fn wheel_down_scrolls_right() {
         assert!(wheel_delta(ScrollDelta::Lines { x: 0.0, y: -1.0 }) > 0.0);
         assert!(wheel_delta(ScrollDelta::Lines { x: 0.0, y: 1.0 }) < 0.0);
         assert_eq!(wheel_delta(ScrollDelta::Pixels { x: 0.0, y: -12.0 }), 12.0);
-    }
-
-    #[test]
-    fn logo_pixels_are_decoded() {
-        assert!(!Logo::load().pixels.is_empty());
     }
 }

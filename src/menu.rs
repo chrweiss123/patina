@@ -2,41 +2,32 @@
 //! Context menu (right click) in the terminal pane: entries, state, positioning
 //! at the window edge and rendering as an overlay above the main view.
 
-use alacritty_terminal::term::TermMode;
-use crate::colors::{self, to_iced};
+use crate::blocks::BlockId;
 use crate::i18n::tr;
+use crate::icons::{self, Glyph};
 use crate::keymap::{Action, Keymap};
+use crate::overlay::{self, CardKind};
 use crate::session::PaneId;
-use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space, text};
-use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
+use crate::theme::{self, dim};
+use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, text};
+use iced::{Element, Length, Padding, Point, Size};
 
-// Colors from the Patina scheme (colors.rs).
-fn menu_background() -> Color {
-    to_iced(colors::palette().surface)
+/// Width of the menu.
+fn menu_width() -> f32 {
+    dim::menu_width()
 }
-fn menu_border() -> Color {
-    to_iced(colors::palette().border_inactive)
+/// Height of an entry row.
+fn item_height() -> f32 {
+    dim::menu_row_height()
 }
-fn menu_hover() -> Color {
-    to_iced(colors::palette().surface_hover)
+/// A separator: 1 px line with 4 px above and below.
+fn separator_height() -> f32 {
+    2.0 * dim::space_xs() + dim::border_width()
 }
-fn menu_text() -> Color {
-    to_iced(colors::palette().foreground)
+/// Inner padding of the menu card.
+fn menu_padding() -> f32 {
+    dim::space_s()
 }
-fn menu_text_muted() -> Color {
-    to_iced(colors::palette().text_muted)
-}
-/// Disabled entries: more muted than the normal muted text.
-fn menu_text_disabled() -> Color {
-    to_iced(colors::palette().text_disabled)
-}
-
-const MENU_WIDTH: f32 = 280.0;
-const ITEM_HEIGHT: f32 = 28.0;
-const SEPARATOR_HEIGHT: f32 = 9.0;
-/// Inner padding of the menu frame.
-const MENU_PADDING: f32 = 4.0;
-const TEXT_SIZE: f32 = 14.0;
 
 /// Messages from the menu to the application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +37,25 @@ pub enum Message {
     Choose(Action),
     /// Exclude the pane from broadcast or include it again.
     ToggleBroadcastPane(PaneId),
+    /// Start or stop recording the output of the pane.
+    ToggleRecording(PaneId),
+    /// Something to do with a command block.
+    Block(BlockOp, BlockRef),
+}
+
+/// What the menu can do with a command block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockOp {
+    CopyCommand,
+    CopyOutput,
+    SelectOutput,
+}
+
+/// A finished command block in a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockRef {
+    pub pane: PaneId,
+    pub block: BlockId,
 }
 
 /// A menu entry with a label and the displayed shortcut.
@@ -72,30 +82,64 @@ pub struct State {
     pub can_copy: bool,
     /// The clicked pane and whether it is excluded, while its tab broadcasts.
     pub broadcast: Option<(PaneId, bool)>,
+    /// The clicked pane, if it can be recorded, and whether it is being recorded.
+    pub recording: Option<(PaneId, bool)>,
+    /// The finished command block under the pointer.
+    pub block: Option<BlockRef>,
+    /// Only the block's entries (the menu of its exit marker), not the usual ones.
+    pub block_only: bool,
 }
 
 /// An entry that is not an app action (no shortcut), shown after the regular items.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extra {
     pub label: &'static str,
+    pub glyph: Glyph,
     pub message: Message,
 }
 
-/// The extra entries for the menu's state: "Exclude from broadcast" or
-/// "Include in broadcast" while the pane's tab broadcasts.
+/// The extra entries for the menu's state: the command block's ones, and "Exclude
+/// from broadcast" or "Include in broadcast" while the pane's tab broadcasts.
 pub fn extras(state: &State) -> Vec<Extra> {
-    match state.broadcast {
-        Some((pane, excluded)) => vec![Extra {
-            label: if excluded { "Include in broadcast" } else { "Exclude from broadcast" },
-            message: Message::ToggleBroadcastPane(pane),
-        }],
-        None => Vec::new(),
+    let mut extras = Vec::new();
+    if let Some(block) = state.block {
+        for (label, glyph, op) in [
+            ("Copy command", Glyph::Copy, BlockOp::CopyCommand),
+            ("Copy output", Glyph::Copy, BlockOp::CopyOutput),
+            ("Select output", Glyph::SelectAll, BlockOp::SelectOutput),
+        ] {
+            extras.push(Extra { label, glyph, message: Message::Block(op, block) });
+        }
     }
+    if let (Some((pane, excluded)), false) = (state.broadcast, state.block_only) {
+        extras.push(Extra {
+            label: if excluded { "Include in broadcast" } else { "Exclude from broadcast" },
+            glyph: Glyph::Broadcast,
+            message: Message::ToggleBroadcastPane(pane),
+        });
+    }
+    if let (Some((pane, active)), false) = (state.recording, state.block_only) {
+        extras.push(Extra {
+            label: if active { "Stop recording" } else { "Record output" },
+            glyph: Glyph::List,
+            message: Message::ToggleRecording(pane),
+        });
+    }
+    extras
 }
 
-/// Height of the extra entries including the separator before them.
-fn extras_height(extras: &[Extra]) -> f32 {
-    if extras.is_empty() { 0.0 } else { SEPARATOR_HEIGHT + extras.len() as f32 * ITEM_HEIGHT }
+/// The regular entries of the menu (none in the menu of a block's exit marker).
+fn state_items(state: &State, keymap: &Keymap) -> Vec<Item> {
+    if state.block_only { Vec::new() } else { items(state.can_copy, keymap) }
+}
+
+/// Height of the extra entries including the separator before them (if entries come before).
+fn extras_height(extras: &[Extra], after_items: bool) -> f32 {
+    if extras.is_empty() {
+        return 0.0;
+    }
+    let separator = if after_items { separator_height() } else { 0.0 };
+    separator + extras.len() as f32 * item_height()
 }
 
 /// The menu entries in display order; the shortcut texts come from the keymap.
@@ -116,16 +160,9 @@ pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
         entry(Action::ClosePane, "Close pane", true),
         Item::Separator,
         entry(Action::OpenHostList, "Open host list…", true),
+        entry(Action::OpenSnippets, "Snippets…", true),
         entry(Action::OpenSettings, "Settings", true),
     ]
-}
-
-/// Whether a right click opens the menu: programs in mouse mode receive the
-/// right click themselves; with Shift held the menu opens anyway.
-/// (Patina does not report mouse clicks to programs yet, so nothing happens
-/// in mouse mode without Shift for now.)
-pub fn opens_on_right_click(mode: TermMode, shift: bool) -> bool {
-    shift || !mode.intersects(TermMode::MOUSE_MODE)
 }
 
 /// Size of the menu in pixels (fixed width, height from the entries).
@@ -133,11 +170,11 @@ pub fn menu_size(items: &[Item]) -> Size {
     let content: f32 = items
         .iter()
         .map(|item| match item {
-            Item::Entry(_) => ITEM_HEIGHT,
-            Item::Separator => SEPARATOR_HEIGHT,
+            Item::Entry(_) => item_height(),
+            Item::Separator => separator_height(),
         })
         .sum();
-    Size::new(MENU_WIDTH, content + 2.0 * MENU_PADDING)
+    Size::new(menu_width(), content + 2.0 * menu_padding())
 }
 
 /// Top-left corner of the menu: at the mouse position, but shifted so it lies
@@ -148,15 +185,50 @@ pub fn place(position: Point, menu: Size, window: Size) -> Point {
     Point::new(x, y)
 }
 
+/// What each selectable row sends, in display order (separators do not count); `None` for a
+/// disabled entry. The keyboard highlight is an index into this list.
+pub fn choices(state: &State, keymap: &Keymap) -> Vec<Option<Message>> {
+    let entries = state_items(state, keymap).into_iter().filter_map(|item| match item {
+        Item::Entry(entry) => Some(entry.enabled.then_some(Message::Choose(entry.action))),
+        Item::Separator => None,
+    });
+    entries.chain(extras(state).into_iter().map(|extra| Some(extra.message))).collect()
+}
+
+/// Where the highlight goes after a key: `delta` rows down (negative: up), wrapping and
+/// skipping disabled rows; from no highlight a step down starts at the first row and a step
+/// up at the last. `None` if no row can be chosen.
+pub fn step_highlight(choices: &[Option<Message>], current: Option<usize>, delta: isize) -> Option<usize> {
+    let count = choices.len() as isize;
+    if count == 0 {
+        return None;
+    }
+    let start = match (current, delta > 0) {
+        (Some(current), _) => current as isize,
+        (None, true) => -1,
+        (None, false) => count,
+    };
+    (1..=count)
+        .map(|step| (start + delta.signum() * step).rem_euclid(count) as usize)
+        .find(|&index| choices[index].is_some())
+}
+
+/// The first or last row that can be chosen (Home and End).
+pub fn edge_highlight(choices: &[Option<Message>], last: bool) -> Option<usize> {
+    let mut indices = (0..choices.len()).filter(|&index| choices[index].is_some());
+    if last { indices.next_back() } else { indices.next() }
+}
+
 /// The menu as an overlay over the whole window; a click outside closes it.
-pub fn overlay<'a>(state: State, keymap: &Keymap) -> Element<'a, Message> {
-    let items = items(state.can_copy, keymap);
+/// `anim` is the appearance progress of the card (0..1); `highlight` the row the keyboard is on.
+pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32, highlight: Option<usize>) -> Element<'a, Message> {
+    let items = state_items(&state, keymap);
     let extras = extras(&state);
     responsive(move |window| {
         let mut size = menu_size(&items);
-        size.height += extras_height(&extras);
+        size.height += extras_height(&extras, !items.is_empty());
         let origin = place(state.position, size, window);
-        let positioned = container(opaque(menu_widget(&items, &extras)))
+        let positioned = container(opaque(menu_widget(&items, &extras, anim, highlight)))
             .padding(Padding { top: origin.y, left: origin.x, right: 0.0, bottom: 0.0 })
             .width(Length::Fill)
             .height(Length::Fill);
@@ -165,93 +237,93 @@ pub fn overlay<'a>(state: State, keymap: &Keymap) -> Element<'a, Message> {
     .into()
 }
 
-fn menu_widget<'a>(items: &[Item], extras: &[Extra]) -> Element<'a, Message> {
+fn menu_widget<'a>(items: &[Item], extras: &[Extra], anim: f32, highlight: Option<usize>) -> Element<'a, Message> {
     let separator = || -> Element<'a, Message> {
-        container(
-            container(space::horizontal())
-                .width(Length::Fill)
-                .height(Length::Fixed(1.0))
-                .style(|_theme| container::Style {
-                    background: Some(Background::Color(menu_border())),
-                    ..container::Style::default()
-                }),
-        )
-        .padding([4, 6])
-        .height(Length::Fixed(SEPARATOR_HEIGHT))
-        .into()
+        container(overlay::divider()).padding([dim::space_xs(), dim::space_s()]).height(Length::Fixed(separator_height())).into()
     };
+    let mut row_index = 0;
     let mut rows: Vec<Element<'a, Message>> = items
         .iter()
         .map(|item| match item {
-            Item::Entry(entry) => entry_widget(entry.clone()),
+            Item::Entry(entry) => {
+                row_index += 1;
+                entry_widget(entry.clone(), highlight == Some(row_index - 1))
+            }
             Item::Separator => separator(),
         })
         .collect();
     if !extras.is_empty() {
-        rows.push(separator());
-        rows.extend(extras.iter().map(extra_widget));
+        if !items.is_empty() {
+            rows.push(separator());
+        }
+        for extra in extras {
+            row_index += 1;
+            rows.push(extra_widget(extra, highlight == Some(row_index - 1)));
+        }
     }
     let mut size = menu_size(items);
-    size.height += extras_height(extras);
-    container(column(rows).spacing(0))
-        .padding(MENU_PADDING)
+    size.height += extras_height(extras, !items.is_empty());
+    overlay::card(column(rows).spacing(0), CardKind::Menu, anim)
+        .padding(menu_padding())
         .width(Length::Fixed(size.width))
         .height(Length::Fixed(size.height))
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(menu_background())),
-            border: Border { color: menu_border(), width: 1.0, radius: 4.0.into() },
-            ..container::Style::default()
-        })
         .into()
 }
 
-fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
-    let shortcut_color = if entry.enabled { menu_text_muted() } else { menu_text_disabled() };
-    let content = row![
-        text(tr(entry.label)).size(TEXT_SIZE),
-        space::horizontal(),
-        text(entry.shortcut.clone()).size(TEXT_SIZE - 1.0).color(shortcut_color),
-    ]
-    .align_y(iced::Alignment::Center);
-    // Without `on_press` the button is disabled and does not react to the mouse.
-    let on_press = entry.enabled.then_some(Message::Choose(entry.action));
-    let slot = container(
-        button(content)
-            .on_press_maybe(on_press)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding([0, 10])
-            .style(|_theme, status| entry_style(status)),
-    )
-    .height(Length::Fixed(ITEM_HEIGHT));
-    slot.into()
-}
-
-fn extra_widget<'a>(extra: &Extra) -> Element<'a, Message> {
-    container(
-        button(text(tr(extra.label)).size(TEXT_SIZE))
-            .on_press(extra.message)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding([0, 10])
-            .style(|_theme, status| entry_style(status)),
-    )
-    .height(Length::Fixed(ITEM_HEIGHT))
-    .into()
-}
-
-fn entry_style(status: button::Status) -> button::Style {
-    let (background, text_color) = match status {
-        button::Status::Active => (Color::TRANSPARENT, menu_text()),
-        button::Status::Hovered | button::Status::Pressed => (menu_hover(), menu_text()),
-        button::Status::Disabled => (Color::TRANSPARENT, menu_text_disabled()),
-    };
-    button::Style {
-        background: Some(Background::Color(background)),
-        text_color,
-        border: Border { radius: 3.0.into(), ..Border::default() },
-        ..button::Style::default()
+/// The icon of an entry.
+fn glyph(action: Action) -> Glyph {
+    match action {
+        Action::Copy => Glyph::Copy,
+        Action::Paste => Glyph::Paste,
+        Action::SelectAll => Glyph::SelectAll,
+        Action::Search => Glyph::Search,
+        Action::SplitBeside => Glyph::SplitBeside,
+        Action::SplitBelow => Glyph::SplitBelow,
+        Action::RenamePane => Glyph::Pencil,
+        Action::ClosePane => Glyph::Close,
+        Action::OpenHostList => Glyph::List,
+        Action::OpenSnippets => Glyph::Snippet,
+        Action::OpenSettings => Glyph::Gear,
+        _ => Glyph::Broadcast,
     }
+}
+
+/// One row: icon, label, the shortcut at the right in the weak colour. "Close pane"
+/// is drawn in the warning colour; a disabled entry is muted and inert.
+fn row_widget<'a>(glyph: Glyph, label: &'static str, shortcut: &str, enabled: bool, danger: bool, highlighted: bool, on_press: Option<Message>) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let (text_color, icon_color, shortcut_color) = match (enabled, danger) {
+        (false, _) => (t.text_weak, t.text_weak, t.text_weak),
+        (true, true) => (t.live_text, t.live_text, t.text_weak),
+        (true, false) => (t.text, t.text_tertiary, t.text_weak),
+    };
+    let mut content = row![
+        icons::icon(glyph, icon_color, dim::scaled(15.0)),
+        text(tr(label)).size(dim::font_ui()).color(text_color).width(Length::Fill),
+    ]
+    .spacing(dim::scaled(10.0))
+    .align_y(iced::Alignment::Center);
+    if !shortcut.is_empty() {
+        content = content.push(text(shortcut.to_owned()).size(dim::font_caption()).color(shortcut_color));
+    }
+    // Without `on_press` the button is disabled and does not react to the mouse.
+    button(container(content).center_y(Length::Fill))
+        .on_press_maybe(on_press)
+        .width(Length::Fill)
+        .height(Length::Fixed(item_height()))
+        .padding([0.0, dim::scaled(10.0)])
+        .style(overlay::row_style(highlighted, dim::radius_button()))
+        .into()
+}
+
+fn entry_widget<'a>(entry: Entry, highlighted: bool) -> Element<'a, Message> {
+    let danger = entry.action == Action::ClosePane;
+    let on_press = entry.enabled.then_some(Message::Choose(entry.action));
+    row_widget(glyph(entry.action), entry.label, &entry.shortcut, entry.enabled, danger, highlighted, on_press)
+}
+
+fn extra_widget<'a>(extra: &Extra, highlighted: bool) -> Element<'a, Message> {
+    row_widget(extra.glyph, extra.label, "", true, false, highlighted, Some(extra.message))
 }
 
 #[cfg(test)]
@@ -268,6 +340,53 @@ mod tests {
             .expect("entry exists")
     }
 
+    fn state(can_copy: bool) -> State {
+        State { position: Point::new(0.0, 0.0), can_copy, broadcast: None, recording: None, block: None, block_only: false }
+    }
+
+    #[test]
+    fn the_highlight_walks_the_enabled_rows_and_wraps() {
+        let keymap = Keymap::default();
+        let choices = choices(&state(false), &keymap);
+        assert_eq!(choices.len(), 11, "all entries, separators do not count");
+        assert!(choices[0].is_none(), "Copy is disabled without a selection");
+        // Down from nothing: the first row that can be chosen; up from nothing: the last.
+        assert_eq!(step_highlight(&choices, None, 1), Some(1));
+        assert_eq!(step_highlight(&choices, None, -1), Some(10));
+        assert_eq!(step_highlight(&choices, Some(10), 1), Some(1), "wraps past the disabled first row");
+        assert_eq!(step_highlight(&choices, Some(1), -1), Some(10));
+        assert_eq!(step_highlight(&choices, Some(3), 1), Some(4));
+        assert_eq!(edge_highlight(&choices, false), Some(1));
+        assert_eq!(edge_highlight(&choices, true), Some(10));
+        // With a selection Copy is the first row.
+        let with_copy = super::choices(&state(true), &keymap);
+        assert_eq!(step_highlight(&with_copy, None, 1), Some(0));
+        assert_eq!(with_copy[0], Some(Message::Choose(Action::Copy)));
+        assert_eq!(step_highlight(&[], None, 1), None);
+        assert_eq!(step_highlight(&[None, None], Some(0), 1), None);
+    }
+
+    #[test]
+    fn choices_include_the_extra_entries_after_the_regular_ones() {
+        let keymap = Keymap::default();
+        let mut state = state(true);
+        state.broadcast = Some((7, false));
+        let choices = choices(&state, &keymap);
+        assert_eq!(choices.len(), 12);
+        assert_eq!(choices[11], Some(Message::ToggleBroadcastPane(7)));
+        state.block_only = true;
+        assert_eq!(super::choices(&state, &keymap).len(), 0, "the marker menu has only its block entries");
+    }
+
+    #[test]
+    fn the_menu_builds_with_a_highlight() {
+        let keymap = Keymap::default();
+        for highlight in [None, Some(0), Some(3), Some(9)] {
+            let _ = overlay(state(false), &keymap, 1.0, highlight);
+            let _ = menu_widget(&items(true, &keymap), &[], 1.0, highlight);
+        }
+    }
+
     #[test]
     fn copy_is_enabled_only_with_a_selection() {
         assert!(!entry(&items(false, &Keymap::default()), Action::Copy).enabled);
@@ -282,6 +401,7 @@ mod tests {
             Action::RenamePane,
             Action::ClosePane,
             Action::OpenHostList,
+            Action::OpenSnippets,
             Action::OpenSettings,
         ] {
             assert!(entry(&items(false, &Keymap::default()), action).enabled);
@@ -312,6 +432,7 @@ mod tests {
                 "Close pane [Ctrl+Shift+W]",
                 "-",
                 "Open host list… [Ctrl+Shift+L]",
+                "Snippets… [Ctrl+Shift+S]",
                 "Settings [Ctrl+Comma]",
             ]
         );
@@ -328,20 +449,67 @@ mod tests {
     #[test]
     fn menu_size_adds_items_separators_and_padding() {
         let size = menu_size(&items(true, &Keymap::default()));
-        assert_eq!(size.width, MENU_WIDTH);
-        assert_eq!(size.height, 10.0 * ITEM_HEIGHT + 3.0 * SEPARATOR_HEIGHT + 2.0 * MENU_PADDING);
+        assert_eq!(size.width, menu_width());
+        assert_eq!(size.height, 11.0 * item_height() + 3.0 * separator_height() + 2.0 * menu_padding());
     }
 
     #[test]
     fn broadcast_entry_follows_the_pane_state() {
-        let state = |broadcast| State { position: Point::ORIGIN, can_copy: false, broadcast };
+        let state = |broadcast| State { position: Point::ORIGIN, can_copy: false, broadcast, recording: None, block: None, block_only: false };
         assert!(extras(&state(None)).is_empty());
         let exclude = extras(&state(Some((7, false))));
-        assert_eq!(exclude, [Extra { label: "Exclude from broadcast", message: Message::ToggleBroadcastPane(7) }]);
+        assert_eq!(
+            exclude,
+            [Extra { label: "Exclude from broadcast", glyph: Glyph::Broadcast, message: Message::ToggleBroadcastPane(7) }]
+        );
         let include = extras(&state(Some((7, true))));
         assert_eq!(include[0].label, "Include in broadcast");
-        assert_eq!(extras_height(&include), SEPARATOR_HEIGHT + ITEM_HEIGHT);
-        assert_eq!(extras_height(&[]), 0.0);
+        assert_eq!(extras_height(&include, true), separator_height() + item_height());
+        assert_eq!(extras_height(&[], true), 0.0);
+    }
+
+    #[test]
+    fn recording_entry_starts_or_stops_and_comes_last() {
+        let state = |recording, broadcast| State { position: Point::ORIGIN, can_copy: false, broadcast, recording, block: None, block_only: false };
+        assert!(extras(&state(None, None)).is_empty(), "a pane without a process cannot be recorded");
+        let start = extras(&state(Some((4, false)), None));
+        assert_eq!(start, [Extra { label: "Record output", glyph: Glyph::List, message: Message::ToggleRecording(4) }]);
+        let stop = extras(&state(Some((4, true)), Some((4, false))));
+        let labels: Vec<_> = stop.iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["Exclude from broadcast", "Stop recording"]);
+        assert_eq!(stop[1].message, Message::ToggleRecording(4));
+        // The marker menu of a command block has no recording entry.
+        let target = BlockRef { pane: 4, block: 1 };
+        let block_menu = State { block: Some(target), block_only: true, ..state(Some((4, false)), None) };
+        assert!(extras(&block_menu).iter().all(|extra| !extra.label.contains("ecord")));
+        // Both labels are translated.
+        for label in ["Record output", "Stop recording"] {
+            assert_ne!(crate::i18n::tr_in(crate::i18n::Lang::De, label), label);
+        }
+    }
+
+    #[test]
+    fn block_entries_come_before_the_broadcast_entry() {
+        let target = BlockRef { pane: 3, block: 11 };
+        let state = State { position: Point::ORIGIN, can_copy: false, broadcast: Some((3, false)), recording: None, block: Some(target), block_only: false };
+        let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["Copy command", "Copy output", "Select output", "Exclude from broadcast"]);
+        assert_eq!(extras(&state)[1].message, Message::Block(BlockOp::CopyOutput, target));
+        assert_eq!(extras(&state)[2].message, Message::Block(BlockOp::SelectOutput, target));
+        assert_eq!(extras(&state)[0].message, Message::Block(BlockOp::CopyCommand, target));
+    }
+
+    #[test]
+    fn the_exit_marker_menu_has_only_the_block_entries() {
+        let target = BlockRef { pane: 3, block: 11 };
+        let state = State { position: Point::ORIGIN, can_copy: true, broadcast: Some((3, false)), recording: None, block: Some(target), block_only: true };
+        assert!(state_items(&state, &Keymap::default()).is_empty());
+        let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["Copy command", "Copy output", "Select output"]);
+        // No separator without entries before it.
+        assert_eq!(extras_height(&extras(&state), false), 3.0 * item_height());
+        let full = State { block_only: false, ..state };
+        assert_eq!(state_items(&full, &Keymap::default()).len(), items(true, &Keymap::default()).len());
     }
 
     #[test]
@@ -356,18 +524,5 @@ mod tests {
         assert_eq!(place(Point::new(959.0, 599.0), menu, window), Point::new(680.0, 400.0));
         // Window too small: never negative coordinates.
         assert_eq!(place(Point::new(10.0, 10.0), menu, Size::new(100.0, 100.0)), Point::new(0.0, 0.0));
-    }
-
-    #[test]
-    fn mouse_mode_needs_shift_to_open_the_menu() {
-        let plain = TermMode::empty();
-        assert!(opens_on_right_click(plain, false));
-        assert!(opens_on_right_click(plain, true));
-        for mode in [TermMode::MOUSE_REPORT_CLICK, TermMode::MOUSE_DRAG, TermMode::MOUSE_MOTION] {
-            assert!(!opens_on_right_click(mode, false), "{mode:?}");
-            assert!(opens_on_right_click(mode, true), "{mode:?}");
-        }
-        // Other modes (e.g. alternate screen) change nothing.
-        assert!(opens_on_right_click(TermMode::ALT_SCREEN | TermMode::SGR_MOUSE, false));
     }
 }

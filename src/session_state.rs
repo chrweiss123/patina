@@ -137,6 +137,10 @@ pub enum Layout {
         launch: Option<LaunchSnap>,
         #[serde(default, skip_serializing_if = "is_false", deserialize_with = "lenient")]
         excluded: bool,
+        /// Name of the profile the shell was started with (`None`: files of older versions,
+        /// host panes). Only the name: never the shell, arguments or variables.
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+        profile: Option<String>,
     },
 }
 
@@ -149,6 +153,8 @@ pub struct PaneSnap {
     pub launch: Option<LaunchSnap>,
     /// Excluded from broadcast.
     pub excluded: bool,
+    /// The profile the shell was started with, by name.
+    pub profile: Option<String>,
 }
 
 impl PaneSnap {
@@ -267,8 +273,8 @@ impl Layout {
                 b: Box::new(Self::from_node(b, leaf)),
             },
             pane_grid::Node::Pane(pane) => {
-                let PaneSnap { cwd, name, launch, excluded } = leaf(*pane);
-                Self::Pane { cwd, name, launch, excluded }
+                let PaneSnap { cwd, name, launch, excluded, profile } = leaf(*pane);
+                Self::Pane { cwd, name, launch, excluded, profile }
             }
         }
     }
@@ -278,8 +284,8 @@ impl Layout {
     /// `None` only if no leaf could be created at all.
     pub fn to_configuration<T>(&self, make: &mut dyn FnMut(PaneSnap) -> Option<T>) -> Option<Configuration<T>> {
         match self {
-            Self::Pane { cwd, name, launch, excluded } => {
-                make(PaneSnap { cwd: cwd.clone(), name: name.clone(), launch: launch.clone(), excluded: *excluded })
+            Self::Pane { cwd, name, launch, excluded, profile } => {
+                make(PaneSnap { cwd: cwd.clone(), name: name.clone(), launch: launch.clone(), excluded: *excluded, profile: profile.clone() })
                     .map(Configuration::Pane)
             }
             Self::Split { axis, ratio, a, b } => {
@@ -394,7 +400,7 @@ fn sanitize_layout(layout: Layout, depth: usize, panes: &mut usize, dropped_laun
         return None;
     }
     match layout {
-        Layout::Pane { cwd, name, launch, excluded } => {
+        Layout::Pane { cwd, name, launch, excluded, profile } => {
             *panes += 1;
             if *panes > MAX_PANES_PER_TAB {
                 return None;
@@ -409,6 +415,7 @@ fn sanitize_layout(layout: Layout, depth: usize, panes: &mut usize, dropped_laun
                 name: name.as_deref().and_then(crate::panename::sanitize_name),
                 launch,
                 excluded,
+                profile: profile.as_deref().and_then(crate::profiles::sanitize_name),
             })
         }
         Layout::Split { axis, ratio, a, b } => {
@@ -484,13 +491,7 @@ pub fn resolve_cwd(saved: Option<&str>, home: Option<PathBuf>) -> Option<PathBuf
 /// Directory for the session file from the given environment values:
 /// `$XDG_STATE_HOME/patina` (must be absolute), otherwise `~/.local/state/patina`.
 pub fn state_dir_from(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let base = match xdg_state_home.map(PathBuf::from).filter(|p| p.is_absolute()) {
-        Some(base) => base,
-        None => {
-            let home = PathBuf::from(home.filter(|h| !h.is_empty())?);
-            home.is_absolute().then(|| home.join(".local/state"))?
-        }
-    };
+    let base = crate::envpath::absolute(xdg_state_home).or_else(|| crate::envpath::absolute(home).map(|home| home.join(".local/state")))?;
     Some(base.join(DIR_NAME))
 }
 
@@ -538,7 +539,8 @@ pub fn save(file: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
         };
         out.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         out.write_all(&json)?;
-        out.sync_all()?;
+        // No fsync: this runs on the UI thread every few seconds while the layout changes, and a
+        // layout lost to a power failure only means a fresh tab (a damaged file is not used).
         std::fs::rename(&tmp, file)
     })();
     if written.is_err() {
@@ -552,7 +554,7 @@ mod tests {
     use super::*;
 
     fn pane(cwd: &str, name: Option<&str>) -> Layout {
-        Layout::Pane { cwd: Some(cwd.to_owned()), name: name.map(str::to_owned), launch: None, excluded: false }
+        Layout::Pane { cwd: Some(cwd.to_owned()), name: name.map(str::to_owned), launch: None, excluded: false, profile: None }
     }
 
     fn split(axis: SplitAxis, ratio: f32, a: Layout, b: Layout) -> Layout {
@@ -707,8 +709,8 @@ mod tests {
         assert_eq!(*ratio, 0.5);
         let Layout::Split { ratio, a: x, b: y, .. } = &**a else { panic!() };
         assert_eq!(*ratio, MAX_RATIO);
-        assert_eq!(**x, Layout::Pane { cwd: None, name: Some("[31mred".to_owned()), launch: None, excluded: false });
-        assert_eq!(**y, Layout::Pane { cwd: None, name: None, launch: None, excluded: false });
+        assert_eq!(**x, Layout::Pane { cwd: None, name: Some("[31mred".to_owned()), launch: None, excluded: false, profile: None });
+        assert_eq!(**y, Layout::Pane { cwd: None, name: None, launch: None, excluded: false, profile: None });
         let Layout::Pane { cwd, name, .. } = &**b else { panic!() };
         assert_eq!(*cwd, None);
         assert_eq!(name.as_ref().unwrap().chars().count(), crate::panename::MAX_NAME_CHARS);
@@ -793,12 +795,12 @@ mod tests {
         // Unknown extra fields and missing optional ones are fine.
         write(b"{\"version\":1,\"active\":0,\"extra\":true,\"tabs\":[{\"layout\":{\"type\":\"pane\",\"cwd\":\"/tmp\"}}]}");
         let loaded = load(&file).unwrap();
-        assert_eq!(loaded.tabs[0].layout, Layout::Pane { cwd: Some("/tmp".to_owned()), name: None, launch: None, excluded: false });
+        assert_eq!(loaded.tabs[0].layout, Layout::Pane { cwd: Some("/tmp".to_owned()), name: None, launch: None, excluded: false, profile: None });
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn host_pane(host: &str, user: Option<&str>, connect: Connect, excluded: bool) -> Layout {
-        Layout::Pane { cwd: None, name: Some(host.to_owned()), launch: LaunchSnap::new(host, user, connect), excluded }
+        Layout::Pane { cwd: None, name: Some(host.to_owned()), launch: LaunchSnap::new(host, user, connect), excluded, profile: None }
     }
 
     fn group_tab(key: u64, name: &str, layout: Layout) -> TabSnap {
@@ -847,12 +849,12 @@ mod tests {
         assert!(groups(&loaded).is_empty());
         assert_eq!(
             loaded.tabs[1].layout,
-            split(SplitAxis::Vertical, 0.5, Layout::Pane { cwd: None, name: None, launch: None, excluded: false }, pane("/tmp", Some("build")))
+            split(SplitAxis::Vertical, 0.5, Layout::Pane { cwd: None, name: None, launch: None, excluded: false, profile: None }, pane("/tmp", Some("build")))
         );
         // A session without the new data is written in the old shape, so older
         // versions of the app read it as before.
         let json = serde_json::to_string(&sample()).unwrap();
-        for key in ["launch", "excluded", "group"] {
+        for key in ["launch", "excluded", "group", "profile"] {
             assert!(!json.contains(key), "{json}");
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -907,7 +909,7 @@ mod tests {
 
     #[test]
     fn excluded_survives_a_pane_grid_and_json() {
-        let layout = split(SplitAxis::Horizontal, 0.4, Layout::Pane { cwd: None, name: None, launch: None, excluded: true }, pane("/", None));
+        let layout = split(SplitAxis::Horizontal, 0.4, Layout::Pane { cwd: None, name: None, launch: None, excluded: true, profile: None }, pane("/", None));
         let state = pane_grid::State::with_configuration(layout.to_configuration(&mut |leaf| Some(leaf)).unwrap());
         let back = Layout::from_node(state.layout(), &|handle| state.get(handle).unwrap().clone());
         assert_eq!(back, layout);
@@ -930,7 +932,7 @@ mod tests {
         let loaded = sanitize(serde_json::from_str(json).unwrap()).unwrap();
         let Layout::Split { a, b, .. } = &loaded.tabs[0].layout else { panic!() };
         // The pane stays (a plain shell in its directory), only its launch is gone.
-        assert_eq!(**a, Layout::Pane { cwd: Some("/tmp".into()), name: Some("web01".into()), launch: None, excluded: true });
+        assert_eq!(**a, Layout::Pane { cwd: Some("/tmp".into()), name: Some("web01".into()), launch: None, excluded: true, profile: None });
         assert_eq!(launch_of(b), LaunchSnap::new("db1", None, Connect::Tsh).as_ref());
         // The accessor checks again, even on a snapshot that never went through `sanitize`.
         let unchecked = PaneSnap { launch: Some(LaunchSnap { host: "-x".into(), user: None, connect: Connect::Ssh }), ..PaneSnap::default() };
@@ -1082,5 +1084,40 @@ mod tests {
         assert_eq!(mode(file.parent().unwrap()), 0o700);
         assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_profile_name_round_trips_and_old_or_odd_files_still_load() {
+        let dir = temp_dir("profile");
+        let file = dir.join("session.json");
+        let with = Layout::Pane { cwd: Some("/tmp".into()), name: None, launch: None, excluded: false, profile: Some("Work".into()) };
+        let snapshot = Snapshot::new(0, vec![TabSnap { title: None, group: None, focus: 0, layout: with.clone() }]);
+        save(&file, &snapshot).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"profile\": \"Work\""));
+        assert_eq!(load(&file).unwrap(), snapshot);
+        // The profile is per pane, through a pane grid.
+        let mut seen = Vec::new();
+        with.to_configuration(&mut |leaf| {
+            seen.push(leaf.profile);
+            Some(())
+        });
+        assert_eq!(seen, [Some("Work".to_owned())]);
+
+        // Files without the field, with a wrong type, or with a hostile name.
+        for (text, expected) in [
+            (r#"{"type":"pane","cwd":null,"name":null}"#, None),
+            (r#"{"type":"pane","profile":null}"#, None),
+            (r#"{"type":"pane","profile":42}"#, None),
+            (r#"{"type":"pane","profile":["a"]}"#, None),
+            (r#"{"type":"pane","profile":"  Wo\u001b[31mrk\u202e  "}"#, Some("Wo[31mrk")),
+            (r#"{"type":"pane","profile":"\u001b"}"#, None),
+        ] {
+            let json = format!(r#"{{"version":1,"active":0,"tabs":[{{"focus":0,"layout":{text}}}]}}"#);
+            std::fs::write(&file, json).unwrap();
+            let loaded = load(&file).unwrap_or_else(|| panic!("{text} should load"));
+            let Layout::Pane { profile, .. } = &loaded.tabs[0].layout else { panic!() };
+            assert_eq!(profile.as_deref(), expected, "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

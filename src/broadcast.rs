@@ -7,11 +7,16 @@
 //! confirmation, what the input line sends) and the small widgets (badge,
 //! border, input line, paste confirmation). `main.rs` keeps the state.
 
-use iced::widget::{button, center, column, container, mouse_area, opaque, row, text, text_input};
-use iced::{Background, Border, Color, Element, Length};
+use iced::widget::{button, column, container, row, text, text_input};
+use iced::{Background, Border, Color, Element, Length, Padding};
 
-use crate::colors::{self, to_iced};
-use crate::i18n::tr;
+use crate::focus::{self, Scope, Spec};
+use crate::fonts;
+use crate::icons::{self, Glyph};
+use crate::overlay;
+use crate::overlay::{CardKind, Place};
+use crate::theme::{self, ButtonKind, PillKind, Surface};
+use crate::i18n::{fill, tr};
 use crate::session::PaneId;
 use crate::titlebar::TabId;
 
@@ -23,6 +28,9 @@ pub enum Origin {
     /// Text pasted into this pane (clipboard, primary selection). The bytes are
     /// the UTF-8 text; each target prepares it for its own terminal mode.
     Paste(PaneId),
+    /// A snippet inserted into this pane (see `snippets.rs`): its text is sent like a paste, and
+    /// with the flag set Enter follows, outside of the bracketed paste.
+    Snippet(PaneId, bool),
     /// The broadcast input line of this tab.
     InputLine(TabId),
 }
@@ -63,6 +71,16 @@ pub struct PendingPaste {
     pub text: String,
     /// Number of panes that would receive it.
     pub panes: usize,
+    /// `Some(send_enter)` for a snippet: the text is sent as the snippet's, with Enter after it if set.
+    pub snippet: Option<bool>,
+}
+
+impl PendingPaste {
+    /// The text as the panes will see it: for a snippet with "send Enter" a line break follows
+    /// (so the question counts the line that runs).
+    pub fn effective_text(&self) -> std::borrow::Cow<'_, str> {
+        if self.snippet == Some(true) { format!("{}\n", self.text).into() } else { self.text.as_str().into() }
+    }
 }
 
 /// The panes that receive input. `scope` lists every pane of the tab (or of all
@@ -93,7 +111,7 @@ pub fn needs_confirmation(text: &str, targets: usize) -> bool {
 
 /// The question of the paste confirmation.
 pub fn question(pending: &PendingPaste) -> String {
-    let lines = pasted_lines(&pending.text);
+    let lines = pasted_lines(&pending.effective_text());
     let template = if lines == 1 { tr("Paste 1 line into {panes} panes?") } else { tr("Paste {lines} lines into {panes} panes?") };
     crate::i18n::fill(template, &[("lines", &lines.to_string()), ("panes", &pending.panes.to_string())])
 }
@@ -105,133 +123,85 @@ pub fn input_line_bytes(line: &str) -> Vec<u8> {
     bytes
 }
 
-fn copper() -> Color {
-    to_iced(colors::palette().copper)
-}
-
-/// Width of the copper frame around participating panes.
-pub const BORDER_WIDTH: f32 = 2.0;
-
-/// The copper frame drawn over a participating pane (it does not take up space,
-/// so switching broadcast never resizes the terminal). The focused pane keeps a
-/// thin accent line inside the frame, so the focus stays visible.
-pub fn frame<'a, M: 'a>(focused: bool) -> Element<'a, M> {
-    let inner = container(iced::widget::Space::new()).width(Length::Fill).height(Length::Fill).style(move |_theme| {
-        container::Style {
-            border: Border {
-                color: if focused { to_iced(colors::palette().accent) } else { Color::TRANSPARENT },
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..container::Style::default()
-        }
-    });
-    container(inner)
-        .padding(BORDER_WIDTH)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(|_theme| container::Style {
-            border: Border { color: copper(), width: BORDER_WIDTH, radius: 0.0.into() },
-            ..container::Style::default()
-        })
-        .into()
-}
-
-/// The badge in the bottom right corner of a pane while its tab broadcasts:
+/// The pill at the start of a pane's header row while its tab broadcasts:
 /// "Broadcast" in copper, or a muted "Broadcast off" for an excluded pane.
 /// A click toggles the pane's exclusion.
 pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
     let label = if excluded { tr("Broadcast off") } else { tr("Broadcast") };
-    let badge = button(text(label).size(11))
-        .padding([1, 6])
+    let kind = if excluded { PillKind::Neutral } else { PillKind::Copper };
+    button(text(label).size(theme::dim::font_caption()).font(fonts::UI_SEMIBOLD))
+        .padding(theme::pill_padding())
         .on_press(Msg::TogglePane(pane))
         .style(move |_theme, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let palette = colors::palette();
-            let (background, text_color, border) = if excluded {
-                (if hovered { palette.surface_hover } else { palette.surface }, palette.text_muted, palette.border_inactive)
-            } else {
-                (palette.copper, palette.background, if hovered { palette.foreground } else { palette.copper })
-            };
+            let (background, text_color) = theme::pill_colors(kind);
+            // Hovering strengthens the fill a little, so the pill reads as a button.
+            let background = if hovered { Color { a: (background.a * 1.7).min(1.0), ..background } } else { background };
             button::Style {
-                background: Some(Background::Color(to_iced(background))),
-                text_color: to_iced(text_color),
-                border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
+                background: Some(Background::Color(background)),
+                text_color,
+                border: Border { color: Color::TRANSPARENT, width: 0.0, radius: theme::dim::radius_pill().into() },
                 ..button::Style::default()
             }
-        });
-    container(badge)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(BORDER_WIDTH + 3.0)
-        .align_x(iced::alignment::Horizontal::Right)
-        .align_y(iced::alignment::Vertical::Bottom)
+        })
         .into()
 }
 
-/// The input line row at the bottom of a broadcasting tab.
+/// The input line row at the bottom of a broadcasting tab: a copper-bordered
+/// card with the broadcast icon, the field, the number of target panes and "Send".
 pub fn input_bar(line: &InputLine, panes: usize) -> Element<'_, Msg> {
-    let hint = crate::i18n::fill(tr("Send to {panes} panes"), &[("panes", &panes.to_string())]);
-    let label = text(tr("Broadcast")).size(13).color(copper());
-    let field = text_input(&hint, &line.value)
+    let t = theme::tokens();
+    let count = panes.to_string();
+    let placeholder = fill(tr("Send to {panes} panes"), &[("panes", &count)]);
+    let field = text_input(&placeholder, &line.value)
         .id(line.id.clone())
         .on_input(Msg::Input)
         .on_submit(Msg::Submit)
-        .size(13)
-        .padding([3, 6])
-        .width(Length::Fill);
-    container(row![label, field].spacing(8).align_y(iced::Alignment::Center))
-        .padding([4, 8])
+        .size(theme::dim::font_mono())
+        .font(fonts::TERMINAL_FONT)
+        .padding(0)
         .width(Length::Fill)
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(to_iced(colors::palette().surface))),
-            border: Border { color: copper(), width: 1.0, radius: 0.0.into() },
-            ..container::Style::default()
-        })
+        .style(overlay::bare_input_style);
+    let content = row![
+        icons::icon(Glyph::Broadcast, t.copper_text, theme::dim::scaled(16.0)),
+        field,
+        text(fill(tr("to {panes} panes"), &[("panes", &count)])).size(theme::dim::font_small()).color(t.text_tertiary),
+        overlay::action(tr("Send"), ButtonKind::Copper, Some(Msg::Submit)),
+    ]
+    .spacing(theme::dim::scaled(10.0))
+    .align_y(iced::Alignment::Center);
+    container(content)
+        .padding(Padding { top: 0.0, right: theme::dim::space_m(), bottom: 0.0, left: theme::dim::scaled(14.0) })
+        .width(Length::Fill)
+        .height(Length::Fixed(theme::dim::scaled(48.0)))
+        .align_y(iced::alignment::Vertical::Center)
+        .style(theme::container_style(Surface::BroadcastBar, theme::dim::radius_card()))
         .into()
 }
 
 /// The modal paste confirmation: Paste / Cancel (Enter / Escape).
-pub fn confirm_dialog(pending: &PendingPaste) -> Element<'_, Msg> {
-    let action = |label: &'static str, message: Msg, primary: bool| {
-        button(text(tr(label)).size(14)).padding([4, 14]).on_press(message).style(move |_theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let palette = colors::palette();
-            let background = match (primary, hovered) {
-                (true, _) => palette.copper,
-                (false, false) => palette.surface,
-                (false, true) => palette.surface_hover,
-            };
-            let border = if hovered { palette.foreground } else { palette.border_inactive };
-            button::Style {
-                background: Some(Background::Color(to_iced(background))),
-                text_color: to_iced(if primary { palette.background } else { palette.foreground }),
-                border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
-                ..button::Style::default()
-            }
-        })
-    };
-    let buttons = row![
-        iced::widget::space::horizontal(),
-        action("Cancel", Msg::CancelPaste, false),
-        action("Paste", Msg::ConfirmPaste, true)
+/// `shown`: the control the keyboard focus ring is drawn on (Cancel, Paste).
+pub fn confirm_dialog(pending: &PendingPaste, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
+    let header = row![
+        overlay::icon_tile(Glyph::Broadcast, PillKind::Copper),
+        text(question(pending)).size(theme::dim::font_heading()).font(fonts::UI_SEMIBOLD).width(Length::Fill),
     ]
-    .spacing(8);
-    let panel = container(column![text(question(pending)).size(15), buttons].spacing(16))
-        .padding(16)
-        .width(Length::Fixed(380.0))
-        .style(|_theme| container::Style {
-            background: Some(Background::Color(to_iced(colors::palette().surface))),
-            text_color: Some(to_iced(colors::palette().foreground)),
-            border: Border { color: copper(), width: 1.0, radius: 6.0.into() },
-            ..container::Style::default()
-        });
-    let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-        background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
-        ..container::Style::default()
+    .spacing(theme::dim::space_l())
+    .align_y(iced::Alignment::Center);
+    let radius = theme::dim::radius_button_large();
+    let buttons = focus::scoped(Scope::PasteConfirm, shown, || {
+        row![
+            iced::widget::space::horizontal(),
+            focus::control(overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::CancelPaste)), Spec::press(Some(Msg::CancelPaste)), radius),
+            focus::control(overlay::action(tr("Paste"), ButtonKind::Copper, Some(Msg::ConfirmPaste)), Spec::press(Some(Msg::ConfirmPaste)), radius),
+        ]
+        .spacing(theme::dim::space_m())
     });
-    // A click beside the panel cancels; `opaque` keeps everything below inert.
-    opaque(mouse_area(backdrop).on_press(Msg::CancelPaste))
+    let card = overlay::card(column![header, buttons].spacing(theme::dim::space_xxl()), CardKind::Panel, anim)
+        .padding(theme::dim::scaled(22.0))
+        .width(Length::Fixed(theme::dim::confirm_width()));
+    // A click beside the card cancels.
+    overlay::modal(card, Place::Center, Some(Msg::CancelPaste), anim)
 }
 
 #[cfg(test)]
@@ -270,7 +240,7 @@ mod tests {
 
     #[test]
     fn question_names_lines_and_panes() {
-        let pending = |text: &str| PendingPaste { source: 1, text: text.to_owned(), panes: 4 };
+        let pending = |text: &str| PendingPaste { source: 1, text: text.to_owned(), panes: 4, snippet: None };
         assert_eq!(question(&pending("a\nb\nc")), "Paste 3 lines into 4 panes?");
         assert_eq!(question(&pending("reboot\n")), "Paste 1 line into 4 panes?");
     }

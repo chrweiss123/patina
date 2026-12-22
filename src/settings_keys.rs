@@ -13,17 +13,16 @@
 
 use std::collections::BTreeMap;
 
-use crate::colors::{self, to_iced};
+use crate::focus::{self, Spec};
+use crate::fonts;
 use crate::i18n::tr;
+use crate::overlay;
+use crate::theme::{self, dim, ButtonKind};
 use crate::keymap::{Action, Chord, Keymap};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, row, scrollable, space, text};
-use iced::{Alignment, Background, Border, Color, Element, Length};
-
-const TEXT_SIZE: f32 = 14.0;
-const CHORD_WIDTH: f32 = 190.0;
-const RESET_WIDTH: f32 = 92.0;
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 /// Page state: which action waits for a key press and the last error.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -106,122 +105,121 @@ pub fn handle_key(
     }
 }
 
-fn text_color() -> Color {
-    to_iced(colors::palette().foreground)
+/// The parts of a shortcut label, one per key cap ("Ctrl+Shift+T" → Ctrl, Shift, T).
+pub fn key_parts(label: &str) -> Vec<&str> {
+    label.split('+').filter(|part| !part.is_empty()).collect()
 }
-fn muted_color() -> Color {
-    to_iced(colors::palette().text_muted)
+
+/// One key cap: a small rounded plate with the key name.
+pub fn key_cap<'a, M: 'a>(label: &str, modified: bool) -> Element<'a, M> {
+    container(text(label.to_owned()).size(dim::font_small()).font(fonts::UI_MEDIUM))
+        .padding([dim::scaled(2.0), dim::scaled(7.0)])
+        .style(move |_| {
+            let t = theme::tokens();
+            container::Style {
+                background: Some(Background::Color(if modified { t.verdigris_soft } else { t.fill_button })),
+                text_color: Some(if modified { t.verdigris_text } else { t.text_icon }),
+                border: Border { color: t.line, width: dim::border_width(), radius: dim::radius_small().into() },
+                ..container::Style::default()
+            }
+        })
+        .into()
 }
-fn disabled_color() -> Color {
-    to_iced(colors::palette().text_disabled)
-}
-fn accent_color() -> Color {
-    to_iced(colors::palette().accent)
-}
-fn with_alpha(color: Color, a: f32) -> Color {
-    Color { a, ..color }
-}
+
+/// The id of the scrolled list (the keyboard focus scrolls it).
+pub const LIST_ID: &str = "keys-list";
 
 /// The page: a scrollable list of all actions and a "Reset all" button.
 pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
-    let rows = column(Action::ALL.iter().map(|action| action_row(state, keymap, *action)))
-        .spacing(2)
-        .width(Length::Fill);
+    let mut list = column![].width(Length::Fill);
+    // Up and Down move between the chord fields.
+    let group = focus::new_group();
+    for (i, action) in Action::ALL.iter().enumerate() {
+        if i > 0 {
+            list = list.push(overlay::divider());
+        }
+        list = list.push(action_row(group, state, keymap, *action));
+    }
     let any_override = !keymap.overrides().is_empty();
-    let reset_all = button(text(tr("Reset all shortcuts")).size(TEXT_SIZE))
-        .on_press_maybe(any_override.then_some(Msg::ResetAll))
-        .padding([6, 12])
-        .style(|_theme, status| flat_button_style(status, false));
+    let reset_all = focus::control(
+        overlay::compact_action(tr("Reset all shortcuts"), ButtonKind::Secondary, any_override.then_some(Msg::ResetAll)),
+        Spec::press(any_override.then_some(Msg::ResetAll)),
+        dim::radius_button(),
+    );
     column![
-        scrollable(container(rows).padding([0, 12]).width(Length::Fill)).height(Length::Fill),
-        row![space::horizontal(), reset_all].padding([8, 12]),
+        scrollable(container(list).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
+            .id(LIST_ID)
+            .direction(theme::scroll_vertical())
+            .height(Length::Fill)
+            .style(theme::scrollbar_style),
+        row![space::horizontal(), reset_all],
     ]
+    .spacing(dim::space_l())
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
 }
 
-fn action_row<'a>(state: &'a State, keymap: &'a Keymap, action: Action) -> Element<'a, Msg> {
+fn action_row<'a>(group: u32, state: &'a State, keymap: &'a Keymap, action: Action) -> Element<'a, Msg> {
+    let t = theme::tokens();
     let waiting = state.capturing == Some(action);
     let modified = !keymap.is_default(action);
 
-    let field_label = if waiting {
-        tr("Press the new shortcut…").to_owned()
+    let caps: Element<'a, Msg> = if waiting {
+        text(tr("Press the new shortcut…")).size(dim::font_ui()).color(t.verdigris_text).into()
     } else {
-        keymap.shortcut_label(action)
+        // The label outlives the row's build, so the caps copy their parts.
+        let label = keymap.shortcut_label(action);
+        row(key_parts(&label).into_iter().map(|part| key_cap(part, modified))).spacing(dim::space_xs()).into()
     };
-    let chord_field = button(text(field_label).size(TEXT_SIZE).align_x(Alignment::Center).width(Length::Fill))
-        .on_press(if waiting { Msg::CancelCapture } else { Msg::StartCapture(action) })
-        .width(Length::Fixed(CHORD_WIDTH))
-        .padding([5, 10])
-        .style(move |_theme, status| chord_field_style(status, waiting, modified));
+    let press = if waiting { Msg::CancelCapture } else { Msg::StartCapture(action) };
+    let chord_field = button(caps)
+        .on_press(press)
+        .padding([dim::space_s(), dim::space_m()])
+        .style(move |_theme, status| chord_field_style(status, waiting));
+    let chord_field = focus::control(chord_field, Spec::list_row(group, Some(press)), dim::radius_button());
 
     let reset: Element<'a, Msg> = if modified {
-        button(text(tr("Reset shortcut")).size(TEXT_SIZE - 1.0).align_x(Alignment::Center).width(Length::Fill))
-            .on_press(Msg::Reset(action))
-            .width(Length::Fixed(RESET_WIDTH))
-            .padding([5, 6])
-            .style(|_theme, status| flat_button_style(status, true))
-            .into()
+        focus::control(
+            overlay::compact_action(tr("Reset shortcut"), ButtonKind::Ghost, Some(Msg::Reset(action))),
+            Spec::press(Some(Msg::Reset(action))),
+            dim::radius_button(),
+        )
     } else {
-        space::horizontal().width(Length::Fixed(RESET_WIDTH)).into()
+        space::horizontal().width(Length::Fixed(0.0)).into()
     };
 
-    let label_color = if modified { accent_color() } else { text_color() };
     let main = row![
-        text(action.label()).size(TEXT_SIZE).color(label_color).width(Length::Fill),
+        text(action.label()).size(dim::font_ui()).color(if modified { t.verdigris_text } else { t.text }).width(Length::Fill),
         chord_field,
         reset,
     ]
-    .spacing(8)
+    .spacing(dim::space_m())
     .align_y(Alignment::Center);
 
-    let mut content = column![main].spacing(2);
+    let mut content = column![main].spacing(dim::space_xxs());
     if let Some((_, message)) = state.error.as_ref().filter(|(failed, _)| *failed == action) {
-        content = content.push(text(message.as_str()).size(TEXT_SIZE - 1.0).color(to_iced(colors::palette().danger)));
+        content = content.push(overlay::hint_colored(message.clone(), t.live_text));
     }
-
-    container(content)
-        .padding([4, 8])
-        .width(Length::Fill)
-        .style(move |_theme| container::Style {
-            background: modified.then(|| Background::Color(with_alpha(accent_color(), 0.12))),
-            border: Border { radius: 4.0.into(), ..Border::default() },
-            ..container::Style::default()
-        })
-        .into()
+    container(content).padding([dim::space_s(), 0.0]).width(Length::Fill).into()
 }
 
-fn chord_field_style(status: button::Status, waiting: bool, modified: bool) -> button::Style {
-    let palette = colors::palette();
+/// The button around the key caps: invisible at rest, a frame while waiting for the new keys.
+fn chord_field_style(status: button::Status, waiting: bool) -> button::Style {
+    let t = theme::tokens();
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let background = if waiting {
-        to_iced(palette.background)
-    } else if hovered {
-        to_iced(palette.surface_hover)
-    } else {
-        to_iced(palette.surface)
-    };
-    let border_color = if waiting || modified { accent_color() } else { to_iced(palette.border_inactive) };
     button::Style {
-        background: Some(Background::Color(background)),
-        text_color: if waiting { muted_color() } else { text_color() },
-        border: Border { color: border_color, width: if waiting { 2.0 } else { 1.0 }, radius: 4.0.into() },
-        ..button::Style::default()
-    }
-}
-
-fn flat_button_style(status: button::Status, small: bool) -> button::Style {
-    let palette = colors::palette();
-    let (background, text_color) = match status {
-        button::Status::Active => (Color::TRANSPARENT, if small { muted_color() } else { self::text_color() }),
-        button::Status::Hovered | button::Status::Pressed => (to_iced(palette.surface_hover), self::text_color()),
-        button::Status::Disabled => (Color::TRANSPARENT, disabled_color()),
-    };
-    button::Style {
-        background: Some(Background::Color(background)),
-        text_color,
-        border: Border { color: to_iced(palette.border_inactive), width: if small { 0.0 } else { 1.0 }, radius: 4.0.into() },
+        background: if waiting {
+            Some(Background::Color(t.verdigris_soft))
+        } else {
+            hovered.then_some(Background::Color(t.fill_subtle))
+        },
+        text_color: t.text,
+        border: Border {
+            color: if waiting { t.verdigris_border_soft } else { Color::TRANSPARENT },
+            width: if waiting { dim::border_width() } else { 0.0 },
+            radius: dim::radius_button().into(),
+        },
         ..button::Style::default()
     }
 }
@@ -361,11 +359,28 @@ mod tests {
     }
 
     #[test]
+    fn labels_split_into_key_caps() {
+        assert_eq!(key_parts("Ctrl+Shift+T"), ["Ctrl", "Shift", "T"]);
+        assert_eq!(key_parts("Ctrl+Plus"), ["Ctrl", "Plus"]);
+        assert_eq!(key_parts("F11"), ["F11"]);
+        assert!(key_parts("").is_empty());
+        // Every default shortcut has at least one cap, in both languages.
+        for lang in [Lang::En, Lang::De] {
+            set_language(lang);
+            for action in Action::ALL {
+                assert!(!key_parts(&Keymap::default().shortcut_label(action)).is_empty(), "{action:?}");
+            }
+        }
+        set_language(Lang::En);
+    }
+
+    #[test]
     fn view_builds_for_both_palettes_and_states() {
+        use crate::colors;
         let keymap = customized();
         let mut waiting = capturing_state(Action::Copy);
         handle_key(&mut waiting, &keymap, &key("x"), Modifiers::empty());
-        for scheme in [colors::Scheme::PatinaDark, colors::Scheme::PatinaLight] {
+        for scheme in crate::schemes::BUILT_IN {
             colors::set_scheme(scheme);
             for lang in [Lang::En, Lang::De] {
                 set_language(lang);

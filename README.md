@@ -10,6 +10,18 @@ Patina is a lean terminal for Linux with Terminator-style split panes.
 Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
 (wgpu) and [alacritty_terminal](https://crates.io/crates/alacritty_terminal).
 
+- Tabs and split panes, broadcast to several panes, saved host lists, a host
+  quick picker and a safety net for dangerous commands on live hosts
+- [Colour schemes](#colour-schemes) (seven built in, your own as small TOML files),
+  bundled fonts (Inter, JetBrains Mono, DejaVu Sans Mono), adjustable interface size
+- [Command blocks](#command-blocks) with shell integration, a
+  [command palette](#command-palette), [profiles](#profiles) and
+  [snippets](#snippets)
+- Mouse support for programs, safe [links](#mouse), maximise and move panes,
+  [notifications](#notifications) for long commands, [recording](#recording-output)
+- Usable [with the keyboard](#keyboard-operation), in English and German,
+  no telemetry (see [Security](#security))
+
 ## Installation
 
 Packages are available under [Releases](https://github.com/chrweiss123/patina/releases)
@@ -52,6 +64,17 @@ after a restart.
 Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. This is Patina's only network connection;
 there is no telemetry.
 
+### What's new
+
+After an update Patina shows a card once with the changes since the version you
+used before (Esc or Enter closes it, the arrow keys, Page Up/Down, Home and End
+scroll). Open it again any time from the command palette ("What's new"); it then
+shows the current and the previous release. The notes are the built-in
+[`CHANGELOG.md`](CHANGELOG.md) (English only; nothing is fetched from the
+network). The version it was last shown for is kept in `last-seen-version` in the
+state folder (`$XDG_STATE_HOME/patina`, mode 600). A first start shows nothing,
+since nothing is new.
+
 ## Building
 
 Requires Rust (≥ 1.90) and a C compiler (for `ring`). Graphics and window
@@ -72,7 +95,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 
 | Shortcut                | Action                                         | Id              |
 |-------------------------|------------------------------------------------|-----------------|
-| Ctrl+Shift+T            | New tab                                        | `new_tab`       |
+| Ctrl+Shift+T            | New tab (default [profile](#profiles))         | `new_tab`       |
 | Ctrl+PageDown           | Next tab                                       | `next_tab`      |
 | Ctrl+PageUp             | Previous tab                                   | `prev_tab`      |
 | Ctrl+Shift+PageUp       | Move tab left                                  | `move_tab_left` |
@@ -80,11 +103,14 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+O            | Split pane below                               | `split_below`   |
 | Ctrl+Shift+E            | Split pane to the right                        | `split_beside`  |
 | Ctrl+Shift+W            | Close pane (the last one: tab, then window)    | `close_pane`    |
+| Ctrl+Shift+Z            | Maximise the pane / bring the others back      | `maximize_pane` |
 | Alt+Left / Right / Up / Down | Focus neighboring pane                    | `focus_left`, `focus_right`, `focus_up`, `focus_down` |
+| Ctrl+Shift+Alt+Left / Right / Up / Down | Move the pane one place that way (swaps with its neighbour) | `move_pane_left`, `move_pane_right`, `move_pane_up`, `move_pane_down` |
 | Ctrl+Shift+C            | Copy selection                                 | `copy`          |
 | Ctrl+Shift+V            | Paste                                          | `paste`         |
 | Ctrl+Shift+A            | Select all (including scrollback)              | `select_all`    |
 | Ctrl+Shift+F            | Search bar (also: context menu, magnifier button) | `search`     |
+| Ctrl+Shift+Up / Down    | Jump to the previous / next prompt (needs [command blocks](#command-blocks)) | `prev_prompt`, `next_prompt` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |
@@ -95,8 +121,11 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Comma              | Open settings                                  | `open_settings` |
 | Ctrl+Shift+L            | Open a host list (paste host names)            | `open_host_list` |
 | Ctrl+Shift+H            | Connect to host (quick picker)                 | `connect_to_host` |
+| Ctrl+Shift+P            | Command palette                                | `command_palette` |
 | Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
+| Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
+| Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
@@ -112,19 +141,351 @@ cancels.
 
 - Drag selects (double click: word, triple click: line). The selection goes
   into the primary selection; middle click pastes it.
-- A click focuses a pane. Dividers between panes can be dragged. The mouse
+- A click focuses a pane. Dividers between panes can be dragged.
+  Drag a pane by its name pill to move it: drop it on the left, right, top or
+  bottom quarter of another pane to place it beside that pane, or on the middle
+  to swap the two. Esc cancels. Only named panes show the pill (Ctrl+Shift+R),
+  and it only moves panes within their tab. Ctrl+Shift+Z (or the command
+  palette) shows one pane alone in its tab: the others keep running (and stay in
+  a broadcast) but are hidden, with a "maximised" pill (click it to restore).
+  Moving the focus, closing the pane or splitting brings the layout back; it is
+  not saved. The mouse
   wheel scrolls the history.
 - Right click opens the context menu (copy, paste, select all, search, split,
-  rename pane, close pane, open host list, settings; while broadcasting also
-  exclude / include the pane). In programs that use mouse mode, use
-  Shift+right click.
+  rename pane, close pane, open host list, snippets, settings; while broadcasting also
+  exclude / include the pane, and with a recording option, see
+  [Recording output](#recording-output)).
+- Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
+  get clicks, drags, motion and the wheel (xterm modes 1000/1002/1003 with the
+  1005/1006 encodings); a click into another pane also focuses it. **Hold
+  Shift to bypass this**: selecting, middle-click paste, scrolling the history
+  and the context menu (Shift+right click) then work as usual. The terminal
+  also keeps the mouse while the view is scrolled back and in a pane whose
+  process has ended. The application keypad (DECKPAM) and focus reports
+  (mode 1004) are supported as well.
 - Ctrl+click on an `http`/`https` address opens it in the browser.
+- Links that programs send (OSC 8, e.g. `ls --hyperlink`, `gcc`, `ripgrep`) are underlined
+  subtly. Hover one to see its real target at the bottom edge of the pane (long
+  addresses shortened in the path, never in the host; non-ASCII host names in punycode) and the whole link
+  underlined; Ctrl+click opens it. Only `http` and `https` targets that pass the same check
+  as plain addresses count; everything else (`file:`, `javascript:`, `ssh:`, …) is plain
+  text. Patina asks first ("Open anyway?", Cancel is the default) if anything in the link
+  text (any word, such as "Log in at paypal.com", also with punctuation around it, an IP
+  address or an `[IPv6]` literal) looks like an address of another host than the target,
+  if the target host has non-ASCII characters (or `%` escapes), or if the target has a user
+  name in front of the host (`https://name@host/`). As with plain addresses, nothing is clickable while a program uses the mouse
+  (hold Shift to get it back).
+- A click on the thin exit marker at the left edge of a finished command block
+  opens a small menu (see [Command blocks](#command-blocks)); the context menu
+  inside a block has the same entries.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
-  over the tab bar to scroll when there are many tabs.
+  over the tab bar to scroll when there are many tabs. A dot in front of each
+  tab title shows its state: green for an ordinary tab, copper for a host
+  group or broadcasting tab, red for a tab with live hosts (red wins).
 - Panes can be named: context menu "Rename pane" or Ctrl+Shift+R. The name is
-  shown as a small label at the top of the pane and replaces the tab title
+  shown as a small pill at the top of the pane and replaces the tab title
   that the shell would set.
 - `exit` in the shell closes the pane.
+
+## Keyboard operation
+
+Every dialog and overlay can be used without the mouse. While one is open the
+keys stay in it and never reach the shell; closing it puts the focus back on the
+terminal.
+
+- **Tab / Shift+Tab** move through all controls of the dialog (and wrap around);
+  a verdigris ring shows where the focus is. It appears with the first key press
+  and scales with the interface size.
+- **Enter or Space** presses a button or flips a switch.
+- **Arrow keys** change the choice in a segmented control or the colour scheme
+  cards, step a number field (Left/Down: less, Right/Up: more; also the font
+  list), move between the categories of the settings sidebar and between the
+  rows of the shortcut list. Typing in a text field works as usual.
+- **Esc** closes the dialog. With a text field being edited or a shortcut being
+  captured, the first Esc only ends that. In the shortcut list, Enter or Space on
+  a row starts capturing; while capturing, Tab and the arrow keys are captured
+  as the new shortcut and Esc cancels. The host dialog is the exception: Esc
+  cancels it directly.
+- **Confirmations** (paste with several lines, running on live hosts): Enter
+  presses the safe default (Cancel when running on live hosts, Paste for a
+  paste), Tab moves to the other button, Space presses the focused one,
+  Ctrl+Enter still runs a live command at once.
+- **Context menu**: Up / Down / Home / End choose an entry, Enter or Space
+  applies it, any other key closes the menu. The menu itself opens with the
+  mouse only; every one of its actions is also in the command palette
+  (Ctrl+Shift+P).
+- **Notice, crash and update bars**: Ctrl+Shift+N puts the focus on their
+  buttons (Tab moves, Enter or Space presses, Esc leaves).
+- **Panes**: Alt+Arrows focus a neighbouring pane, Ctrl+Shift+Alt+Arrows move
+  the pane (see the table above). Tabs: Ctrl+PageUp / PageDown and
+  Ctrl+Shift+PageUp / PageDown; there is no Ctrl+Tab, because programs in the
+  terminal need it.
+
+Clicking into a text field does not move the focus ring; Tab continues from
+where the ring was. Drop-down lists (the font, the colour scheme of a profile)
+open with the mouse only; with the keyboard, Left / Right change the choice
+without opening the list.
+
+### Accessibility
+
+Patina is built on iced 0.14, which has no accessibility tree yet. Screen
+readers therefore cannot read its windows, and the icon-only buttons (tab
+close, settings, search, ...) carry no spoken labels. What is there instead:
+everything can be reached with the keyboard (see above), every action is in the
+command palette with its full name, colours meet a contrast of at least 4.5:1
+for text and 3:1 for the focus ring, and the interface scales (Settings,
+Appearance). Terminal contents are not exposed to assistive technology.
+
+## Command blocks
+
+With shell integration the shell tells Patina where each prompt, command and
+output starts and ends, and how the command ended (OSC 133 `A`, `B`, `C`,
+`D;<exit>`). Patina then draws, quietly and only in panes that received such
+marks:
+
+- a hairline above every prompt,
+- a thin marker at the left edge of each finished command: verdigris for
+  exit status 0, red otherwise,
+- the duration at the right end of the prompt line for commands that took two
+  seconds or more ("3.4 s", "2 m 05 s"), in weak text and only where the line
+  is empty.
+
+Ctrl+Shift+Up / Down jump to the previous / next prompt. Without marks, or in
+a full-screen program (alternate screen), these keys go to the program as
+before. A click on the marker (not while a program owns the mouse; hold Shift
+to bypass) or a right click inside a block offers **Copy command**, **Copy
+output** and **Select output**. The output is the plain screen text between
+the start of the output and the end of the command, without trailing blanks;
+more than 10 MB is cut with a note.
+
+The marks are read from the byte stream and only ever *record* positions,
+times and an exit status clamped to 0 to 255; text in the sequence is never
+used and nothing is ever executed because of it. Everything else, split
+reads, either terminator (BEL or ESC \), malformed or oversized sequences, is
+ignored or tolerated, and the terminal receives exactly the bytes the program
+wrote. Marks follow the text when the screen scrolls; they are dropped when
+the position can no longer be determined (clear screen, `clear`, Ctrl+L,
+window width change/reflow, reset, more output than the scrollback holds,
+scrollback 0). At most 1000 blocks per pane are kept, nothing is stored in
+saved sessions, and no marks are made or drawn on the alternate screen.
+
+### Shell integration
+
+Setting **Terminal, Shell, Shell integration** (`[shell] integration`, on by
+default). When it is on and a pane runs a plain local `bash`, `zsh` or `fish`
+(decided by the file name of `$SHELL`; never `ssh`, `tsh`, host groups or other
+programs), Patina starts the shell with a small generated start-up file that
+first loads your own configuration and then the integration:
+
+| Shell | How                                                                                       |
+|-------|-------------------------------------------------------------------------------------------|
+| bash  | `bash --rcfile <generated>`; the file sources `/etc/bash.bashrc` and `~/.bashrc` first    |
+| zsh   | `ZDOTDIR=<generated dir>`; its `.zshenv` / `.zshrc` run yours, then hand `ZDOTDIR` back   |
+| fish  | `fish --init-command 'source <script>'`                                                   |
+
+Patina starts the shell as an ordinary (non-login) shell, so `--rcfile` loses
+nothing: login files are not read in a terminal tab anyway. Nothing is passed
+through `sh -c`, no untrusted value is put into a command line (the
+generated paths must be absolute and free of quotes, `$`, backslashes,
+backticks and control characters, otherwise the shell simply starts without
+integration). The files come from `assets/shell-integration/` (compiled in) and are
+written on demand to `$XDG_RUNTIME_DIR/patina/shell-integration/`
+(else `$XDG_STATE_HOME/patina/…`, by default `~/.local/state/patina/…`) with
+mode 600 in directories with mode 700; an identical file is not rewritten, so
+no packaging step is needed. The scripts keep `$?`, your `PROMPT_COMMAND` /
+`PS1` / prompt functions, do nothing twice (also in nested shells) and only act
+when `TERM_PROGRAM=patina` (Patina sets it, together with
+`TERM_PROGRAM_VERSION`, in every pane). They do not use bash-preexec; the bash
+script needs bash 4.4 or newer. Over ssh nothing is installed on the remote
+side; a remote shell that prints the same sequences is recognised as well.
+
+### Notifications
+
+Setting **Terminal, Notifications** (`[notifications]`, on by default; needs
+the shell integration, because only then Patina knows when a command ends). When
+a command that ran at least *N* seconds (default 10, 1 to 3600) ends while its
+pane is out of sight (another tab is shown, or another pane is maximised) or
+the window is not focused, Patina shows a desktop notification, "Command
+finished" or "Command failed (exit N)", and marks its tab if that is in the
+background: a small check in verdigris (or a red warning sign after a failure)
+in place of the close button, until you show the tab. Panes that show a remote
+host (opened through the host picker or a host group: `ssh`, `tsh`) never notify and
+never mark their tab: a program on the other side can send any shell integration
+mark and so make up a "finished command".
+
+What is sent, and nothing else: the **program name** (the first word of the
+command, without its path and quotes, never its arguments, and not leading `VAR=value`
+assignments, which may hold secrets), the exit code, the duration and the pane
+name if you gave it one. Never the output. All texts are stripped of control,
+direction and markup characters and cut at 60 characters. The notification is
+shown by running `notify-send` (libnotify) directly, never through a shell, with
+fixed options and `--` before the texts, on its own thread and stopped after 3
+seconds; if it is not installed or fails, nothing happens. At most one
+notification per pane every 5 seconds and five per minute are sent.
+
+## Recording output
+
+Right-click a pane and choose **Record output** (or run "Record output" from
+the [command palette](#command-palette)) to write what the pane shows to a text
+file. A red **REC** pill appears on the pane; click it, or choose **Stop
+recording**, to end the recording. Recording is per pane, never starts by
+itself, is not part of broadcast and is not restored with the session.
+
+* The file is plain text: colours, cursor movement, window titles, links and
+  other escape sequences are removed. A lone carriage return restarts the line
+  (a progress bar leaves its last state), backspace deletes, tabs stay, other
+  control characters and text-direction controls are dropped.
+* It is a transcript of the **output**. What you type appears where the shell
+  echoes it; a password typed at a prompt that does not echo is not recorded.
+  The log can still contain sensitive data (typed commands, secrets shown on
+  screen). Patina says so when a recording starts. Keep the files private, as
+  they are by default.
+* While a full-screen program (vim, htop, ...) has the screen, nothing is
+  recorded; one line, `[full-screen program: output not recorded]`, marks each
+  switch.
+* The file starts with `# Patina output log`, the pane name or host as shown,
+  the start time (UTC) and the Patina version, and ends with
+  `# Recording ended <time>`. Names look like `<pane or host>-<YYYYmmdd-HHMMSS>.log`
+  (UTC; the name is reduced to letters, digits, `.`, `_` and `-`). A file is
+  never overwritten and a symbolic link in its place is never followed: a
+  taken name gets a number.
+* Folder: `$XDG_DOCUMENTS_DIR/patina-protokolle` (from the environment, else
+  `user-dirs.dirs`, else `~/Documents`); change it under **Settings, Terminal,
+  Recording** or with `[recording] folder = "/path"` (an absolute path or one
+  starting with `~/`; a relative one is refused and the default is used). The
+  folder is created with mode 700, files have mode 600.
+* The output is written by a separate thread, so a slow disk never stalls the
+  terminal. If the disk fills up or cannot keep up, the recording stops with a
+  notice; the pane is not affected. Files are finished when you stop, when the
+  pane or tab closes, when the process ends and when Patina quits.
+* Nothing recorded is written to `patina.log` or sent anywhere.
+
+## Profiles
+
+A profile is a named way to start a local shell: the shell and its
+arguments, the start directory, a colour scheme for the terminal text area and
+a few environment variables. The built-in profile **Default** (not stored,
+cannot be changed) starts your usual shell, exactly as Patina always did.
+
+* **+** (and Ctrl+Shift+T) opens a tab with the **default profile**. The small
+  arrow next to **+**, or a right click on it, opens a menu of all profiles;
+  Up/Down, Home/End, Enter or Space, Esc work like in the context menu. The
+  [command palette](#command-palette) has "New tab: <profile>" for each one.
+* Manage them under **Settings, Profiles**: add, duplicate, delete (asks
+  first), edit, and **Use for new tabs**. Changes are saved in the
+  [configuration file](#configuration-file) after a short pause in typing;
+  hand-edits take effect within about two seconds.
+* A split pane starts with the profile of the pane it is split from, in the
+  same directory. The start directory of a profile only counts for new tabs.
+* The session remembers the profile **name** per pane. A profile that no
+  longer exists gives the default profile, quietly (one line in the log).
+* **Colour scheme** (Global, System or any of the [colour schemes](#colour-schemes)) paints the terminal text area
+  of that profile's panes (and the pane's own surface) in that scheme; the
+  window, its bars and dialogs always follow the global scheme.
+  "System" follows the window when it follows the system, otherwise it is the
+  desktop's scheme at the time the setting was applied.
+* **Arguments** are split on white space; `'...'` keeps everything, `"..."`
+  understands `\"` and `\\`, a backslash makes the next character literal.
+  Nothing is expanded (no `$VAR`, `~`, globs or commands) and nothing goes
+  through a shell: program, arguments, variables and directory are handed to
+  the new process directly. The shell integration (command blocks) is used for
+  bash, zsh and fish **without arguments**; with arguments the shell starts
+  exactly as given.
+* **Environment variables** are `NAME=value` (letters, digits and `_`; at
+  most 32 variables, 1024 characters per value). **Do not put secrets here: they
+  are stored in plain text in the config file.** Variables that would change
+  how Patina starts the shell or load code into programs at start-up are refused
+  (`LD_*`, `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `SHELLOPTS`, `BASHOPTS`, `PS4`,
+  `BASH_FUNC_*`, `ZDOTDIR`, `TERM_PROGRAM*`, `PATINA_*`, `HOME`, `SHELL`,
+  `XDG_CONFIG_HOME`, `XDG_DATA_DIRS`, `INPUTRC`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`,
+  `GLIBC_TUNABLES`, `PYTHONSTARTUP`, `PERL5OPT`, `NODE_OPTIONS`, `RUBYOPT`,
+  `JAVA_TOOL_OPTIONS`) with a notice; `PATH` is fine. This guards against mistakes;
+  the file belongs to you.
+* If the shell does not exist or is not executable, or the start directory is
+  not a directory, the pane starts with your usual shell or directory and a
+  notice says so; a broken profile never leaves a dead pane. Only the profile's
+  name and the kind of problem are logged, never a value.
+* Host groups, `ssh` and `tsh` panes keep their own start; profiles are for
+  local shells.
+
+Example:
+
+```toml
+[general]
+default_profile = "Work"         # unknown or empty: the built-in profile
+
+[[profile]]
+name = "Work"                    # unique, at most 40 characters
+shell = "/usr/bin/zsh"           # program name or absolute path; "" = your usual shell
+args = ["-l"]
+cwd = "~/work"                   # absolute or ~/...; "" = the directory of the current pane
+scheme = "patina-light"          # "global" (or ""), "system", or any scheme id (see Colour schemes)
+env = ["EDITOR=vim", "AWS_PROFILE=staging"]   # NAME=value; no secrets, plain text!
+```
+
+A broken `[[profile]]` entry (no name, duplicate name, wrong type, bad
+variable) is reported in the notice bar and costs only that entry or value.
+
+## Snippets
+
+A snippet is a piece of text for the shell with a name: a command you type
+often. Insert one with Ctrl+Shift+S or the context menu entry "Snippets…" (the
+[command palette](#command-palette) with only the snippets in it), or find it
+in the normal palette by its name or description. The text goes to the focused
+pane.
+
+* **Placeholders**: `{{name}}` (a letter or `_`, then up to 30 letters, digits,
+  `_`, `-` or spaces) asks for a value before the text is inserted. One small
+  field for each different placeholder, in the order they appear; the same
+  name twice is asked once. A live preview line shows the result (`↵` marks a
+  line break). Tab moves between the fields, Enter inserts, Esc cancels. The
+  values are remembered for the next use while Patina runs (never saved).
+  `{{` that does not form a placeholder stays as it is.
+* **Values are inserted as typed**, no quoting for the shell is added. But a
+  value can never carry a line break or another control character (they are
+  removed as you type, with a hint), so a value cannot add a second command.
+  The line breaks you wrote into the snippet itself are kept.
+* **Send Enter** presses Enter after the text. Without it the text is only
+  inserted, and you press Enter yourself.
+* **It goes the way pasted text goes**, nothing shorter: with broadcast on it
+  reaches every participating pane; a text with a line break (or with Enter) into
+  several panes asks first, like a multi-line paste; in a live pane a dangerous
+  command asks as it does when typed or pasted (the question shows the text
+  including the Enter). The text uses bracketed paste if the program asked for
+  it, Enter follows outside of it.
+* Manage them under **Settings, Snippets**: add, duplicate, move up or down,
+  delete (asks first), name, optional description, text (several lines),
+  "Send Enter". The page lists the placeholders it found. A name must be
+  unique, a text must not be empty (at most 8 KB, at most 12 different
+  placeholders, 200 snippets); what cannot be applied is explained below the
+  field and not applied. **Do not put secrets into snippets: they are stored
+  in plain text.**
+* They live in `$XDG_CONFIG_HOME/patina/snippets.toml` (mode 600, written
+  atomically), separate from `config.toml`. Hand-edits are picked up within
+  about two seconds. Entries that cannot be used (no or too long name, empty or
+  too long text, control characters, duplicate names, too many placeholders)
+  are left out with one notice (counts only; nothing of a snippet is ever
+  logged). Before Patina rewrites a file that had such entries it keeps a copy
+  as `snippets.toml.bak`.
+* Snippets are not part of the session and need no network.
+
+Example (`\n` is a line break; write the text on one line, in quotes):
+
+```toml
+[[snippet]]
+name = "Disk usage"
+description = "Largest folders here"       # optional
+text = "du -h --max-depth=1 | sort -h | tail"
+enter = true                               # press Enter after the text (default false)
+
+[[snippet]]
+name = "Copy to host"
+text = "scp {{file}} {{user}}@{{host}}:~/"
+
+[[snippet]]
+name = "Two steps"
+text = "cd {{folder}}\nls -la\n"
+```
 
 ## Groups and broadcast
 
@@ -135,11 +496,12 @@ are spread over several tabs (12 panes per tab by default), titled like
 
 Broadcast sends what you type in one pane to every pane of the tab, or to
 every pane of all tabs of a group. Switch it with Ctrl+Shift+B or the
-broadcast button in the title bar.
+broadcast button in the title bar (while on, it shows how many panes receive
+your input).
 
-- Participating panes have a copper frame and a "Broadcast" badge. Click the
-  badge (or use the context menu) to exclude a pane; it then shows
-  "Broadcast off" and only gets what you type into it directly.
+- Participating panes have a copper border with a soft glow and a "Broadcast"
+  pill. Click the pill (or use the context menu) to exclude a pane; it then
+  shows "Broadcast off", is dimmed and only gets what you type into it directly.
 - Keys are encoded for the pane you type in and sent unchanged to the others.
 - A paste goes to all participating panes. If it contains a line break, Patina
   asks first ("Paste 3 lines into 4 panes?"; Enter pastes, Esc cancels).
@@ -183,6 +545,24 @@ settings). Type to filter (fuzzy); each row shows its source.
 - History: hosts opened this way, and hosts reached with `ssh` or `tsh ssh`
   in a pane (Patina checks the pane's foreground process every 3 seconds).
 
+### Command palette
+
+Ctrl+Shift+P opens one search over everything Patina can do: all actions
+(with their current shortcuts, also rebound ones), the settings pages, your
+open tabs, your saved host lists, your [snippets](#snippets) and the profiles. Type to filter: a fuzzy match on the
+title in English and German alike, matched letters are highlighted. Without a
+query the entries you ran last come first.
+
+- Up / Down (wrapping), PageUp / PageDown, Home / End move, Enter or a click
+  runs the entry, Esc closes. The palette closes first, then the entry runs.
+- Actions that cannot do anything right now are not listed (prompt jumps
+  without command marks, Copy without a selection, tab and pane moves with only
+  one tab or pane). The word editing keys are not listed: they are key presses
+  for the shell, not commands.
+- A host list opens the "Open hosts" dialog filled with that list; nothing
+  connects until you press "Open" (see below).
+- "What's new" shows the release notes (see Updates).
+
 ### Open a host list
 
 Ctrl+Shift+L (or "Open host list…" in the context menu) opens a dialog for
@@ -198,6 +578,128 @@ any list of host names: paste it from a spreadsheet, a ticket or a file.
 - Ctrl+Enter or "Open" opens one host in a new pane, several as a group (see
   above). Esc cancels.
 
+## Colour schemes
+
+Besides **Patina Dark** and **Patina Light** (and "Follow system", which always
+picks one of these two) there are five more built-in schemes, each with all 16
+ANSI colours, the terminal colours and every colour of the interface:
+
+| Scheme          | Kind  | Id              | Notes                                                       |
+|-----------------|-------|-----------------|-------------------------------------------------------------|
+| Blue White      | light | `blue-white`    | white and blue-grey surfaces, blue accent                   |
+| Deep Blue       | dark  | `deep-blue`     | dark navy surfaces, blue accent                             |
+| Graphite        | dark  | `graphite`      | neutral grey without a colour cast, cyan accent             |
+| Paper           | light | `paper`         | neutral off-white (not the warm Patina Light), violet accent |
+| High Contrast   | dark  | `high-contrast` | pure black, white text, yellow accent, strong borders; main text pairs at 7:1 or more |
+
+Only the Patina schemes use the verdigris brand accent. Every text pair of the
+new schemes reaches a contrast of at least 4.5:1 (WCAG); the ANSI colour that
+stands for the background (black on dark, white on light schemes) needs 3:1.
+Patina Dark and Light keep exactly the colours of the original designs.
+
+Choose a scheme under **Settings, Appearance** (cards with a preview; the arrow
+keys move through them), in the **command palette** ("Color scheme: ...") or in
+the config file (`scheme = "graphite"`). A profile can use any scheme for its
+terminal area (see [Profiles](#profiles)).
+
+### Your own schemes
+
+Put a TOML file into `$XDG_CONFIG_HOME/patina/themes/` (by default
+`~/.config/patina/themes/`; Patina never creates the folder or any file in it).
+The file name without `.toml` (letters, digits, `-`, `_`) becomes the id
+`custom:<name>` in lower case, e.g. `plum.toml` is `custom:plum`; use it as
+`scheme = "custom:plum"` in the config file or pick it in the settings, where
+it appears after the built-in schemes. New, changed and removed files are
+picked up within about two seconds, no restart needed. If the scheme in use is
+removed, Patina Dark is used (a profile falls back to the global scheme) and a
+notice says so.
+
+Only `name` is required. Everything you do not set comes from the scheme you
+`extends` (a built-in id) or, without `extends`, from Patina Dark (or Patina
+Light when `light = true`). Setting `accent` also derives the translucent
+accent colours (soft fill, border, glow) unless you set them too. Colours are
+`"#RRGGBB"`; in `[colors]` also `"#RRGGBBAA"` (alpha) is allowed.
+
+```toml
+name = "Plum"               # required, at most 40 characters
+light = false               # light schemes get dark-on-light treatment; default: like `extends`, else false
+extends = "deep-blue"       # optional: patina-dark, patina-light, blue-white, deep-blue, graphite, paper, high-contrast
+
+[colors]                    # the interface; all keys are optional
+window = "#0a101e"          # behind the panes and the title bar
+pane = "#0e1628"            # pane background (also the terminal background)
+pane_excluded = "#0c1322"   # a pane that is left out of a broadcast
+card = "#17223a"            # menus, dialogs, cards
+scrim = "#04070f99"         # dimming behind dialogs
+banner = "#13253f"          # update banner
+line_subtle = "#dbe6ff12"   # pane border
+line = "#dbe6ff1a"          # card border
+line_divider = "#dbe6ff14"
+line_strong = "#dbe6ff29"
+fill_subtle = "#dbe6ff0f"   # hover fills and neutral buttons
+fill_faint = "#dbe6ff12"
+fill_button = "#dbe6ff14"
+fill_button_hover = "#dbe6ff21"
+inset = "#0000002e"         # dark area inside a card
+text = "#e8eefa"
+text_secondary = "#bfcbe0"
+text_tertiary = "#9aa8c2"
+text_weak = "#8493b0"
+text_icon = "#cdd7ea"
+link = "#8fb4ff"
+link_hover = "#b8d0ff"
+accent = "#c06ad8"          # fill of the accent (selection, switches, primary buttons)
+accent_hover = "#d58be8"
+accent_text = "#e0a6f0"     # accent as text or icon
+accent_soft = "#c06ad829"
+accent_soft_strong = "#c06ad82e"
+accent_border = "#c06ad899"
+accent_border_soft = "#c06ad880"
+accent_glow = "#c06ad81f"
+on_accent = "#0a101e"       # text on an accent fill
+focus_ring = "#e0a6f0"
+copper = "#b87333"          # broadcast
+copper_hover = "#c98a4b"
+copper_text = "#c98a4b"
+copper_text_strong = "#e3b07a"
+copper_soft = "#c98a4b2e"
+copper_border = "#c98a4bb3"
+copper_border_soft = "#c98a4b80"
+copper_glow = "#c98a4b1f"
+on_copper = "#0a101e"
+danger = "#ff9a8f"          # warning and live text
+danger_soft = "#ff7b6e29"
+danger_soft_strong = "#ff7b6e3d"
+info = "#7fd0e8"
+info_soft = "#5fb8d624"
+shadow = "#0000008c"
+
+[terminal]                  # the terminal area; "#RRGGBB" only
+foreground = "#e3eaf8"      # default: `text` when set, else from the base
+background = "#0e1628"      # default: `pane`
+cursor = "#b87333"          # default: `copper` when set, else from the base
+selection = "#1f3358"
+search_match = "#5a4a24"
+search_match_active = "#b87333"
+# the 16 ANSI colours, either as a list (in order black, red, green, yellow,
+# blue, magenta, cyan, white, then the bright ones) ...
+ansi = ["#5a6a90", "#ff7b72", "#7ee08f", "#f0c674", "#7aa7ff", "#d49bf0", "#6fd6e6", "#cfd8ea",
+        "#6b7aa0", "#ff9a92", "#a0f0ac", "#ffd98f", "#9cc0ff", "#e2b4ff", "#9aebf5", "#ffffff"]
+# ... or single colours by name (they win over the list):
+# red = "#ff6060"            # black red green yellow blue magenta cyan white and bright_<name>
+```
+
+Problems never stop Patina. A value that is not usable (bad hex, wrong type,
+unknown key) is skipped and the base value stays; a file without a usable name,
+a name that another scheme already has, a file over 32 KB, a link or other
+non-regular file, or a file name with other characters is skipped as a whole.
+Each file with problems gives one notice with its name and the reasons (never
+the values), and the log gets the file name and the kind of problem only. At
+most 32 files are used; files that do not end in `.toml` and folders are
+ignored. A scheme whose text, accent text, warning text or terminal colours fall
+below 4.5:1 is still used, with a warning in the notice. Symbolic links are not
+followed (a link is reported).
+
 ## Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or
@@ -209,13 +711,21 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | General            | Language               | Automatic, English, Deutsch                         |
 | General            | Check for updates      | on / off                                            |
 | General            | Restore session        | on / off                                            |
-| Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system            |
-| Appearance         | Font                   | bundled DejaVu Sans Mono, or an installed monospace font |
+| General            | Animations             | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
+| Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](#colour-schemes)) |
+| General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
+| Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
+| Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop) |
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
+| Terminal           | Shell integration      | on / off (command blocks; takes effect for new panes) |
+| Terminal           | Notify when long commands finish | on / off, and the minimum duration in seconds (10; 1 to 3600) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
+| Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](#recording-output)) |
+| Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](#profiles)) |
+| Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter (see [Snippets](#snippets)) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
 | Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
 | Hosts & Broadcast  | Layout                 | Grid, spread over tabs; All in one tab              |
@@ -237,7 +747,10 @@ Save, Delete and Clear write them at once.
 `prefer-light`), then looks at `$GTK_THEME`. If `color-scheme` is `default`
 (what GNOME Settings writes for "Light"), the `gtk-theme` setting decides: a
 name containing "dark" means dark, any other name light. Without any of these
-hints it falls back to dark.
+hints it falls back to dark. While "Follow system" is selected, Patina asks
+again every 30 seconds in the background and switches the colours when the
+desktop changed (no restart needed); a failed or slow `gsettings` call changes
+nothing. With a fixed scheme nothing is checked.
 
 A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
 Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
@@ -250,7 +763,8 @@ is Ctrl+_, undo in readline) always goes to the terminal.
 `$XDG_CONFIG_HOME/patina/config.toml`, by default
 `~/.config/patina/config.toml` (directory mode 700, file mode 600). The file
 is created when a setting is first changed; you can also write it by hand. It
-uses a small subset of TOML: `[tables]`, strings, booleans, numbers, arrays
+uses a small subset of TOML: `[tables]`, `[[arrays of tables]]` (for
+[profiles](#profiles)), strings, booleans, numbers, arrays
 of strings (also over several lines, trailing comma allowed) and `#` comments.
 
 ```toml
@@ -260,17 +774,33 @@ version = 1
 language = "auto"          # "auto", "en", "de"
 check_updates = true
 restore_session = true
+animations = true          # subtle fades; see Troubleshooting
+default_profile = ""       # name of the profile for new tabs; empty = built-in Default
+log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
 
 [appearance]
-scheme = "patina-dark"     # "patina-dark", "patina-light", "system"
-# font_family = "DejaVu Sans Mono"   # unset = bundled font
+scheme = "patina-dark"     # "system", a scheme id (see Colour schemes) or "custom:<file name>"
+# font_family = "DejaVu Sans Mono"   # unset = bundled JetBrains Mono
 font_size = 14.0           # 8 to 32; also the zoom level
+ui_scale = 100             # interface size in percent, 70 to 200
 
 [terminal]
 cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
+
+[shell]
+integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
+
+[notifications]
+enabled = true             # desktop notification when a long command ends out of sight
+finished_after_secs = 10   # 1 to 3600
+
+[recording]
+folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
+
+# [[profile]] entries and general.default_profile: see the Profiles section
 
 [keys]                     # only overrides; chord = ctrl/shift/alt + key
 new_tab = "ctrl+shift+t"
@@ -346,8 +876,8 @@ case is ignored. An entry with `*` or `?` must match the whole name
 included: `-live-` matches `dns-live-01`, but not `dns-live01` or
 `live-dns-01`.
 
-Live panes are marked permanently: a thin red line and a "LIVE" tag in the
-label strip above the terminal, and a red dot in front of the tab title. When
+Live panes are marked permanently: a red "LIVE" pill in the header row above
+the terminal, and a red dot in front of the tab title. When
 `live_pattern` changes, every open host pane is checked again.
 
 Before a command from `confirm_commands` runs on a live host, Patina asks:
@@ -382,7 +912,7 @@ protection.
 ## Session
 
 Patina remembers the tabs (order and active tab), the split layout including
-the divider ratios, the working directory and name of each pane, and the
+the divider ratios, the working directory, name and profile name of each pane, and the
 title of group tabs (see [Groups and broadcast](#groups-and-broadcast)).
 Screen contents are never saved.
 
@@ -415,22 +945,73 @@ overridden under Settings, General, Language.
 - OSC 52 (clipboard access by programs) is disabled.
 - Window titles from escape sequences are taken as plain text and truncated.
 - Pasted text is stripped of escape characters in bracketed paste mode.
-- Links open only if they are `http` or `https`, and without a shell.
+- Links open only if they are `http` or `https`, and without a shell. Links sent by programs show their
+  real target on hover and need a confirmation if the text pretends another address.
 - Network only for the update check (HTTPS, GitHub only), signed packages, no
   telemetry. The terminal never sends screen contents anywhere.
 - The configuration, session, host list and history files have mode 600 in
   directories with mode 700 and are written atomically. They are read
   defensively (size limits, no code is ever executed from them).
+- Recording output is started only by you, per pane, and writes private files
+  (mode 600) that never overwrite or follow links; the log can contain
+  sensitive data (see [Recording output](#recording-output)).
+- Notifications send the program name, exit code and duration of a finished
+  command (never arguments or output) to `notify-send`, started without a shell
+  (see [Notifications](#notifications)).
+- Profiles never go through a shell, expand nothing and refuse environment
+  variables that load code or disturb the shell integration; they are stored
+  in plain text, so keep secrets out of them (see [Profiles](#profiles)).
+- Snippets are text you wrote; they take the path of a paste (broadcast
+  question, live host guard, bracketed paste), a typed value can never add a
+  line break or control character, they are stored in plain text (keep
+  secrets out) and never logged (see [Snippets](#snippets)).
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No
   passwords, keys or tokens are stored. Teleport is only asked when `tsh` is
   installed and logged in, with a time limit.
 
+## Crash reports and log
+
+Both live in Patina's state folder: `$XDG_STATE_HOME/patina/` (default
+`~/.local/state/patina/`), folder mode 700, files mode 600. Nothing is sent
+anywhere and nothing is uploaded; Patina has no crash-reporting service.
+
+- **Crash report.** If Patina panics (in any thread) it writes
+  `crash-<UTC time>.txt` there: Patina version and build, platform, kernel and
+  distribution name, time, thread name, the panic location and a backtrace, plus
+  the panic message if it is a fixed text written in the program (messages that
+  were put together at run time may hold data and are replaced by "formatted
+  message omitted"). It does **not** contain screen or terminal contents, environment
+  variables, host names, settings, command lines or your home directory (shown as
+  `~`), and it is cut at 64 KB. The 10 newest reports are kept. At the next start
+  a quiet bar says "Patina closed unexpectedly last time" with the file's path
+  ("Copy path" puts it on the clipboard); closing the bar remembers that you saw
+  it (`crash-acknowledged` in the same folder). Attach the file to a bug report if
+  you like, after reading it.
+- **Log.** `patina.log` (rotated: at most 5 files of 1 MB, `patina.log.1` to `.4`)
+  holds a few lines about start-up, config files that could not be read, the
+  session restore, the shell integration and failed notifications, plus errors of
+  the GUI libraries. It never holds terminal output, typed text, commands,
+  clipboard contents, environment variables or the host names of connections;
+  paths show the home directory as `~`. The level is set in Settings → General
+  (`[general] log_level`, applied at once) and by the environment variable
+  `PATINA_LOG` (`error`, `warn`, `info`, `debug` or `trace`), which wins over the
+  setting. The default is `info`.
+
 ## Troubleshooting
+
+The log is `patina.log` in the state folder (see *Crash reports and log*);
+`PATINA_LOG=debug patina` writes more detail into it.
 
 `PATINA_DEBUG_KEYS=1 patina` prints every keyboard event and the shortcut it
 maps to on stderr. Only use it for diagnosis: typed text appears in the output.
+
+`PATINA_NO_ANIMATIONS=1 patina` switches the subtle fades (overlays, tabs) off,
+whatever the setting says. They are also off when the system turns animations
+off (`gsettings get org.gnome.desktop.interface enable-animations` is `false`;
+asked at startup and at most once a minute when an animation would start).
+Nothing ticks while no animation runs.
 
 ## License
 
@@ -438,9 +1019,12 @@ GPL-3.0-or-later, see `LICENSE`. Licenses of the crates used: `THIRDPARTY.md`.
 
 ## Font
 
-DejaVu Sans Mono is bundled (`assets/fonts`, license: `LICENSE-DejaVu.txt`).
+All fonts are bundled (`assets/fonts`, static files; no network access):
+Inter for the interface, JetBrains Mono as the default terminal font (ligatures
+are off: terminal text is drawn with basic shaping), and DejaVu Sans Mono as a
+selectable alternative. Licenses (SIL OFL 1.1 / Bitstream Vera): `LICENSE-Inter.txt`,
+`LICENSE-JetBrainsMono.txt`, `LICENSE-DejaVu.txt`; see `THIRDPARTY.md`.
 
 ## Not yet included
 
-Mouse clicks and drags reported to programs (only the mouse wheel is),
-custom colour schemes, saving of screen contents (by design).
+Saving of screen contents (by design).

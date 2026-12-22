@@ -32,5 +32,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Ctrl+Enter opens, Esc cancels.", "Strg+Eingabe öffnet, Esc bricht ab."),
     ("Open", "Öffnen"),
     ("Pasted", "Eingefügt"),
+    ("Pasted list", "Eingefügte Liste"),
+    ("Recognized", "Erkannt"),
+    ("{count} invalid", "{count} ungültig"),
     ("Hosts ({count})", "Hosts ({count})"),
 ];

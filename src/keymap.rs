@@ -77,11 +77,29 @@ pub enum Action {
     ToggleBroadcast,
     ToggleBroadcastInput,
     ConnectToHost,
+    /// Scroll to the previous prompt (needs the shell integration).
+    PrevPrompt,
+    /// Scroll to the next prompt (needs the shell integration).
+    NextPrompt,
+    /// Open the command palette.
+    CommandPalette,
+    /// Show only the focused pane in its tab, or bring the others back.
+    MaximizePane,
+    /// Swap the focused pane with its neighbour in that direction (the keyboard
+    /// way to drag a pane by its name).
+    MovePaneLeft,
+    MovePaneRight,
+    MovePaneUp,
+    MovePaneDown,
+    /// Put the keyboard focus on the buttons of the notice, crash and update bars.
+    FocusBars,
+    /// Choose a snippet to insert (the command palette, showing only snippets).
+    OpenSnippets,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 29] = [
+    pub const ALL: [Action; 39] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -111,6 +129,16 @@ impl Action {
         Action::ToggleBroadcast,
         Action::ToggleBroadcastInput,
         Action::ConnectToHost,
+        Action::PrevPrompt,
+        Action::NextPrompt,
+        Action::CommandPalette,
+        Action::MaximizePane,
+        Action::MovePaneLeft,
+        Action::MovePaneRight,
+        Action::MovePaneUp,
+        Action::MovePaneDown,
+        Action::FocusBars,
+        Action::OpenSnippets,
     ];
 
     /// Stable id used as key in the config map.
@@ -145,6 +173,16 @@ impl Action {
             Action::ToggleBroadcast => "toggle_broadcast",
             Action::ToggleBroadcastInput => "broadcast_input",
             Action::ConnectToHost => "connect_to_host",
+            Action::PrevPrompt => "prev_prompt",
+            Action::NextPrompt => "next_prompt",
+            Action::CommandPalette => "command_palette",
+            Action::MaximizePane => "maximize_pane",
+            Action::MovePaneLeft => "move_pane_left",
+            Action::MovePaneRight => "move_pane_right",
+            Action::MovePaneUp => "move_pane_up",
+            Action::MovePaneDown => "move_pane_down",
+            Action::FocusBars => "focus_bars",
+            Action::OpenSnippets => "open_snippets",
         }
     }
 
@@ -184,6 +222,16 @@ impl Action {
             Action::ToggleBroadcast => "Toggle broadcast",
             Action::ToggleBroadcastInput => "Toggle broadcast input line",
             Action::ConnectToHost => "Connect to host",
+            Action::PrevPrompt => "Previous prompt",
+            Action::NextPrompt => "Next prompt",
+            Action::CommandPalette => "Command palette",
+            Action::MaximizePane => "Maximise pane",
+            Action::MovePaneLeft => "Move pane left",
+            Action::MovePaneRight => "Move pane right",
+            Action::MovePaneUp => "Move pane up",
+            Action::MovePaneDown => "Move pane down",
+            Action::FocusBars => "Focus the notice bar",
+            Action::OpenSnippets => "Snippets…",
         }
     }
 
@@ -197,6 +245,7 @@ impl Action {
         let ctrl_shift = |c: char| Chord::new(true, true, false, ChordKey::Char(c));
         let alt = |key: NamedKey| Chord::new(false, false, true, ChordKey::Named(key));
         let ctrl = |key: ChordKey| Chord::new(true, false, false, key);
+        let ctrl_shift_alt = |key: NamedKey| Chord::new(true, true, true, ChordKey::Named(key));
         match self {
             Action::NewTab => ctrl_shift('t'),
             Action::NextTab => ctrl(ChordKey::Named(NamedKey::PageDown)),
@@ -227,6 +276,16 @@ impl Action {
             Action::ToggleBroadcast => ctrl_shift('b'),
             Action::ToggleBroadcastInput => ctrl_shift('i'),
             Action::ConnectToHost => ctrl_shift('h'),
+            Action::PrevPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Up)),
+            Action::NextPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Down)),
+            Action::CommandPalette => ctrl_shift('p'),
+            Action::MaximizePane => ctrl_shift('z'),
+            Action::MovePaneLeft => ctrl_shift_alt(NamedKey::Left),
+            Action::MovePaneRight => ctrl_shift_alt(NamedKey::Right),
+            Action::MovePaneUp => ctrl_shift_alt(NamedKey::Up),
+            Action::MovePaneDown => ctrl_shift_alt(NamedKey::Down),
+            Action::FocusBars => ctrl_shift('n'),
+            Action::OpenSnippets => ctrl_shift('s'),
         }
     }
 
@@ -1211,6 +1270,21 @@ mod tests {
         changed.set(Action::ConnectToHost, chord("ctrl+alt+h")).unwrap();
         assert_eq!(pressed(&changed, character("h"), CS), None);
         assert_eq!(changed.overrides().get("connect_to_host").map(String::as_str), Some("ctrl+alt+h"));
+    }
+
+    #[test]
+    fn command_palette_has_a_free_editable_default() {
+        let keymap = Keymap::default();
+        let default = Action::CommandPalette.default_chord();
+        assert_eq!(default, chord("ctrl+shift+p"));
+        assert_eq!(default.check_assignable(), Ok(()));
+        assert_eq!(pressed(&keymap, character("p"), CS), Some(Action::CommandPalette));
+        assert_eq!(pressed(&keymap, character("P"), CS), Some(Action::CommandPalette));
+        assert_eq!(Action::from_id("command_palette"), Some(Action::CommandPalette));
+        let mut changed = keymap.clone();
+        changed.set(Action::CommandPalette, chord("ctrl+alt+k")).unwrap();
+        assert_eq!(pressed(&changed, character("p"), CS), None);
+        assert_eq!(changed.overrides().get("command_palette").map(String::as_str), Some("ctrl+alt+k"));
     }
 
     #[test]

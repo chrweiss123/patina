@@ -9,10 +9,14 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, center, checkbox, column, container, opaque, row, text, text_editor, text_input};
-use iced::{Background, Border, Color, Element, Length};
+use iced::widget::{button, column, container, responsive, row, scrollable, space, text, text_editor, text_input};
+use iced::{Element, Length, Task};
 
-use crate::colors::{self, to_iced};
+use crate::focus::{self, Effect, Scope, Spec};
+use crate::fonts;
+use crate::icons::{self, Glyph};
+use crate::overlay::{self, CardKind, Place};
+use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::hosts::lists::{HostList, MAX_NAME_CHARS};
 use crate::hosts::{self, Connect, Host, ParsedList, SourceId};
 use crate::i18n::{fill, tr};
@@ -21,10 +25,15 @@ use crate::i18n::{fill, tr};
 pub const MAX_INVALID_SHOWN: usize = 6;
 /// Longest invalid entry shown, in characters.
 const MAX_TOKEN_CHARS: usize = 24;
-const PANEL_WIDTH: f32 = 540.0;
-const EDITOR_HEIGHT: f32 = 200.0;
-const LABEL_SIZE: f32 = 14.0;
-const HINT_SIZE: f32 = 12.0;
+/// Height of the dialog and the room kept at the window edges (design pixels).
+fn panel_height() -> f32 {
+    dim::scaled(640.0)
+}
+fn margin() -> f32 {
+    dim::scaled(24.0)
+}
+/// Recognised hosts listed in the preview; the rest is summed up.
+const MAX_PREVIEW_HOSTS: usize = 200;
 
 /// Messages of the dialog.
 #[derive(Clone, Debug)]
@@ -67,6 +76,8 @@ pub struct Form {
     pub name: String,
     /// Names of the host lists saved when the dialog was opened.
     existing: Vec<String>,
+    /// Name of the saved list the dialog was filled from: the group name when the hosts are not saved again.
+    group: Option<String>,
 }
 
 impl Form {
@@ -181,7 +192,7 @@ impl Form {
             user: self.list_user(),
             hosts: self.parsed.valid.iter().map(|parsed| parsed.host.clone()).collect(),
         });
-        let name = list_name.unwrap_or_else(|| fill(tr("Hosts ({count})"), &[("count", &hosts.len().to_string())]));
+        let name = list_name.or_else(|| self.group.clone()).unwrap_or_else(|| fill(tr("Hosts ({count})"), &[("count", &hosts.len().to_string())]));
         Some(Request { name, hosts, user: self.user_field().map(str::to_owned), save })
     }
 }
@@ -206,12 +217,34 @@ pub struct State {
     content: text_editor::Content,
     /// The list editor, focused when the dialog opens.
     pub editor_id: iced::widget::Id,
+    /// The keyboard focus (which control the ring is on); the list editor first.
+    pub focus: focus::Ring,
 }
+
+/// Widget ids of the two text fields.
+const USER_ID: &str = "hostdialog-user";
+const NAME_ID: &str = "hostdialog-name";
 
 impl State {
     /// `existing`: names of the saved host lists (for the "replaces" hint).
     pub fn new(existing: Vec<String>) -> Self {
-        Self { form: Form::new(existing), content: text_editor::Content::new(), editor_id: iced::widget::Id::unique() }
+        Self {
+            form: Form::new(existing),
+            content: text_editor::Content::new(),
+            editor_id: iced::widget::Id::unique(),
+            focus: focus::Ring::starting_at(0),
+        }
+    }
+
+    /// The dialog filled with a saved host list (opening it still needs "Open").
+    pub fn with_list(existing: Vec<String>, list: &HostList) -> Self {
+        let text = list.hosts.join("\n");
+        let mut state = Self::new(existing);
+        state.content = text_editor::Content::with_text(&text);
+        state.form.set_text(text);
+        state.form.user = list.user.clone().unwrap_or_default();
+        state.form.group = Some(crate::palette_entries::plain(&list.name)).filter(|name| !name.is_empty());
+        state
     }
 
     pub fn update(&mut self, msg: Msg) -> Outcome {
@@ -236,20 +269,83 @@ impl State {
         Outcome::Nothing
     }
 
-    /// The modal dialog over the whole window.
-    pub fn view(&self) -> Element<'_, Msg> {
-        let palette = colors::palette();
-        let form = &self.form;
-        let muted = to_iced(palette.text_muted);
-        let danger = to_iced(palette.danger);
+    /// Feeds a key to the keyboard focus (Tab, Shift+Tab, Enter and Space on the buttons and the
+    /// switch). Returns the message of the activated control and what to do with the iced focus.
+    pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> (Option<Msg>, Task<Msg>) {
+        let slots = focus::slots(Scope::HostDialog);
+        match self.focus.key(key, modifiers, &slots) {
+            Effect::Moved => (None, self.focus.current().map_or_else(Task::none, |index| focus::move_task(&slots, index))),
+            Effect::Press(index) | Effect::Choose(index) => (focus::press::<Msg>(Scope::HostDialog, index), Task::none()),
+            Effect::Adjust(..) | Effect::Ignored => (None, Task::none()),
+        }
+    }
 
+    /// Builds the panel once, so the controls register for the keyboard focus (tests).
+    #[cfg(test)]
+    pub fn rebuild(&self) {
+        let _ = self.panel();
+    }
+
+    /// The modal dialog over the whole window.
+    pub fn view(&self, anim: f32) -> Element<'_, Msg> {
+        responsive(move |window| {
+            let width = dim::host_list_width().min((window.width - 2.0 * margin()).max(0.0));
+            let height = panel_height().min((window.height - 2.0 * margin()).max(0.0));
+            let card = overlay::card(self.panel(), CardKind::Dialog, anim).width(Length::Fixed(width)).height(Length::Fixed(height));
+            // A click beside the card does not cancel, so a pasted list is not lost by accident.
+            overlay::modal(card, Place::Center, None, anim)
+        })
+        .into()
+    }
+
+    /// Title, the two columns (pasted list; what was recognised and the fields) and the footer.
+    fn panel(&self) -> Element<'_, Msg> {
+        // The controls register for the keyboard focus in the order they are built:
+        // the list, the user and name fields, the switch and buttons, the close button.
+        focus::scoped(Scope::HostDialog, self.focus.shown(), || {
+            let columns = row![self.list_column(), self.recognised_column()].spacing(dim::scaled(18.0)).height(Length::Fill);
+            let footer = self.footer();
+            let header = self.header();
+            column![
+                header,
+                overlay::divider(),
+                container(columns).padding([dim::scaled(18.0), dim::scaled(22.0)]).height(Length::Fill),
+                overlay::divider(),
+                footer,
+            ]
+            .into()
+        })
+    }
+
+    fn header(&self) -> Element<'_, Msg> {
+        let t = theme::tokens();
+        let heading = column![
+            overlay::title_sized(tr("Open hosts"), dim::scaled(17.0)),
+            overlay::hint(tr("Paste or type host names: one per line or separated by spaces, tabs, commas or semicolons. user@host keeps its own user.")),
+        ]
+        .spacing(dim::space_xxs())
+        .width(Length::Fill);
+        let close = button(container(icons::icon(Glyph::TabClose, t.text_tertiary, dim::scaled(13.0))).center(Length::Fill))
+            .padding(0)
+            .width(Length::Fixed(dim::scaled(30.0)))
+            .height(Length::Fixed(dim::scaled(30.0)))
+            .on_press(Msg::Cancel)
+            .style(theme::button_style(ButtonKind::Secondary));
+        let close = focus::control(close, Spec::press(Some(Msg::Cancel)), dim::radius_button());
+        container(row![heading, close].spacing(dim::space_l()).align_y(iced::Alignment::Center)).padding([dim::scaled(18.0), dim::scaled(22.0)]).into()
+    }
+
+    /// Left: the editor with the pasted text.
+    fn list_column(&self) -> Element<'_, Msg> {
         let editor = text_editor(&self.content)
             .id(self.editor_id.clone())
             .placeholder("web01 web02 web03\nroot@db01, db02")
             .on_action(Msg::Edit)
-            .height(Length::Fixed(EDITOR_HEIGHT))
-            .size(LABEL_SIZE)
-            .padding(6)
+            .height(Length::Fill)
+            .size(dim::font_small())
+            .font(fonts::TERMINAL_FONT)
+            .padding(dim::space_l())
+            .style(overlay::editor_style(dim::scaled(10.0)))
             // Ctrl+Enter and Escape are the dialog's (handled by the app), not the editor's.
             .key_binding(|press| {
                 if is_open_chord(&press.key, press.modifiers) || matches!(press.key, Key::Named(Named::Escape)) {
@@ -257,126 +353,126 @@ impl State {
                 }
                 text_editor::Binding::from_key_press(press)
             });
+        let editor = focus::control(editor, Spec::text(self.editor_id.clone()), dim::scaled(10.0));
+        column![overlay::section_label(tr("Pasted list")), editor].spacing(dim::space_m()).width(Length::FillPortion(1)).into()
+    }
 
-        let mut status = vec![text(form.count_text()).size(LABEL_SIZE).into()];
+    /// Right: chips with the counts, the recognised hosts, the user and list name fields.
+    fn recognised_column(&self) -> Element<'_, Msg> {
+        let t = theme::tokens();
+        let form = &self.form;
+        let valid = form.parsed.valid.len();
+        let mut chips: Vec<Element<'_, Msg>> = vec![overlay::chip(form.count_text(), if valid > 0 { PillKind::Verdigris } else { PillKind::Neutral })];
         if let Some(duplicates) = form.duplicates_text() {
-            status.push(text("·").size(LABEL_SIZE).color(muted).into());
-            status.push(text(duplicates).size(LABEL_SIZE).color(muted).into());
+            chips.push(overlay::chip(duplicates, PillKind::Neutral));
         }
-        let mut body: Vec<Element<'_, Msg>> = vec![
-            text(tr("Open hosts")).size(18).into(),
-            hint(
-                tr("Paste or type host names: one per line or separated by spaces, tabs, commas or semicolons. user@host keeps its own user.").to_owned(),
-                muted,
-            ),
-            editor.into(),
-            row(status).spacing(6).into(),
-        ];
+        let invalid = form.parsed.invalid.len();
+        if invalid > 0 {
+            chips.push(overlay::chip(fill(tr("{count} invalid"), &[("count", &invalid.to_string())]), PillKind::Live));
+        }
+
+        let mut lines: Vec<Element<'_, Msg>> = form
+            .parsed
+            .valid
+            .iter()
+            .take(MAX_PREVIEW_HOSTS)
+            .map(|host| {
+                let shown = match &host.user {
+                    Some(user) => format!("{user}@{}", host.host),
+                    None => host.host.clone(),
+                };
+                text(shown).size(dim::font_small()).font(fonts::TERMINAL_FONT).color(t.text_icon).into()
+            })
+            .collect();
+        if valid > MAX_PREVIEW_HOSTS {
+            lines.push(overlay::hint(fill(tr("and {count} more"), &[("count", &(valid - MAX_PREVIEW_HOSTS).to_string())])));
+        }
         if let Some(invalid) = form.invalid_text() {
-            body.push(hint(invalid, danger));
+            lines.push(overlay::hint_colored(invalid, t.live_text));
         }
+        let preview = overlay::inset(scrollable(column(lines).spacing(dim::space_s()).width(Length::Fill)).direction(theme::scroll_vertical()).width(Length::Fill).height(Length::Fill))
+            .padding([dim::space_m(), dim::space_l()])
+            .width(Length::Fill)
+            .height(Length::Fill);
 
         let user = text_input(tr("ssh default"), &form.user)
+            .id(USER_ID)
             .on_input(Msg::User)
             .on_submit(Msg::Open)
-            .size(LABEL_SIZE)
-            .padding([3, 6])
-            .width(Length::Fixed(200.0));
-        body.push(
-            row![
-                column![
-                    text(tr("User")).size(LABEL_SIZE),
-                    hint(tr("Overrides the user of every host. Empty: user@host or the ssh default.").to_owned(), muted),
-                ]
-                .spacing(2)
-                .width(Length::Fill),
-                user,
-            ]
-            .spacing(12)
-            .align_y(iced::Alignment::Center)
-            .into(),
-        );
-        if !form.user_valid() {
-            body.push(hint(tr("Not a valid user name.").to_owned(), danger));
-        }
+            .size(dim::font_ui())
+            .padding(dim::scaled(10.0))
+            .width(Length::Fill)
+            .style(overlay::input_style(dim::radius_button()));
+        let user = focus::control(user, Spec::text(USER_ID.into()), dim::radius_button());
+        // The name only applies with "Save as host list": inert (greyed) without it.
+        let name = text_input(tr("List name"), &form.name)
+            .id(NAME_ID)
+            .on_input_maybe(form.save.then_some(Msg::Name))
+            .on_submit(Msg::Open)
+            .size(dim::font_ui())
+            .padding(dim::scaled(10.0))
+            .width(Length::Fill)
+            .style(overlay::input_style(dim::radius_button()));
+        let mut name_slot = Spec::text(NAME_ID.into());
+        name_slot.slot.enabled = form.save;
+        let name = focus::control(name, name_slot, dim::radius_button());
+        let fields = row![overlay::labeled(tr("User"), user), overlay::labeled(tr("List name"), name)].spacing(dim::scaled(10.0));
 
-        body.push(checkbox(form.save).label(tr("Save as host list")).on_toggle(Msg::Save).size(16).text_size(LABEL_SIZE).into());
+        let mut notes: Vec<Element<'_, Msg>> =
+            vec![overlay::hint(tr("Overrides the user of every host. Empty: user@host or the ssh default."))];
+        if !form.user_valid() {
+            notes.push(overlay::hint_colored(tr("Not a valid user name."), t.live_text));
+        }
         if form.save {
-            body.push(
-                text_input(tr("List name"), &form.name)
-                    .on_input(Msg::Name)
-                    .on_submit(Msg::Open)
-                    .size(LABEL_SIZE)
-                    .padding([3, 6])
-                    .into(),
-            );
             if !form.name_valid() {
-                body.push(hint(tr("Enter a name for the list (up to 100 characters).").to_owned(), danger));
+                notes.push(overlay::hint_colored(tr("Enter a name for the list (up to 100 characters)."), t.live_text));
             } else if form.replaces_existing() {
-                body.push(hint(tr("Replaces the existing list with this name.").to_owned(), to_iced(palette.copper)));
+                notes.push(overlay::hint_colored(tr("Replaces the existing list with this name."), t.copper_text_strong));
             }
             if form.users_lost() {
-                body.push(hint(tr("The list keeps one user for all hosts; users from user@host entries are not saved.").to_owned(), muted));
+                notes.push(overlay::hint(tr("The list keeps one user for all hosts; users from user@host entries are not saved.")));
             }
         }
 
-        let buttons = row![
-            container(hint(tr("Ctrl+Enter opens, Esc cancels.").to_owned(), muted)).width(Length::Fill),
-            action_button(tr("Cancel"), Some(Msg::Cancel), false),
-            action_button(tr("Open"), form.can_open().then_some(Msg::Open), true),
+        column![
+            overlay::section_label(tr("Recognized")),
+            row(chips).spacing(dim::space_s()).wrap(),
+            preview,
+            fields,
+            column(notes).spacing(dim::space_xxs()),
         ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center);
-        body.push(buttons.into());
-
-        let panel = container(column(body).spacing(10))
-            .padding(16)
-            .width(Length::Fixed(PANEL_WIDTH))
-            .style(|_theme| {
-                let palette = colors::palette();
-                container::Style {
-                    background: Some(Background::Color(to_iced(palette.surface))),
-                    text_color: Some(to_iced(palette.foreground)),
-                    border: Border { color: to_iced(palette.border_inactive), width: 1.0, radius: 6.0.into() },
-                    ..container::Style::default()
-                }
-            });
-        let backdrop = container(center(opaque(panel))).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-            background: Some(Background::Color(Color { a: 0.55, ..Color::BLACK })),
-            ..container::Style::default()
-        });
-        // `opaque` keeps everything below inert. A click beside the panel does not
-        // cancel, so a pasted list is not lost by accident.
-        opaque(backdrop)
+        .spacing(dim::space_l())
+        .width(Length::FillPortion(1))
+        .into()
     }
-}
 
-/// A small line of text below a field.
-fn hint<'a>(message: String, color: Color) -> Element<'a, Msg> {
-    text(message).size(HINT_SIZE).color(color).into()
-}
-
-/// "Open" (copper, the primary action) and "Cancel"; `None` = disabled.
-fn action_button<'a>(label: &'static str, message: Option<Msg>, primary: bool) -> Element<'a, Msg> {
-    button(text(label).size(LABEL_SIZE)).padding([4, 14]).on_press_maybe(message).style(move |_theme, status| {
-        let palette = colors::palette();
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let disabled = matches!(status, button::Status::Disabled);
-        let (background, foreground) = match (primary, disabled, hovered) {
-            (_, true, _) => (palette.surface, palette.text_disabled),
-            (true, false, _) => (palette.copper, palette.background),
-            (false, false, false) => (palette.surface, palette.foreground),
-            (false, false, true) => (palette.surface_hover, palette.foreground),
-        };
-        let border = if hovered && !disabled { palette.foreground } else { palette.border_inactive };
-        button::Style {
-            background: Some(Background::Color(to_iced(background))),
-            text_color: to_iced(foreground),
-            border: Border { color: to_iced(border), width: 1.0, radius: 3.0.into() },
-            ..button::Style::default()
-        }
-    })
-    .into()
+    fn footer(&self) -> Element<'_, Msg> {
+        let form = &self.form;
+        let save = focus::control(
+            overlay::switch(form.save, tr("Save as host list"), Msg::Save),
+            Spec::press(Some(Msg::Save(!form.save))),
+            dim::scaled(10.0),
+        );
+        let cancel = focus::control(
+            overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
+            Spec::press(Some(Msg::Cancel)),
+            dim::radius_button_large(),
+        );
+        let open_message = form.can_open().then_some(Msg::Open);
+        let open = focus::control(
+            overlay::action(tr("Open"), ButtonKind::Primary, open_message.clone()),
+            Spec::press(open_message),
+            dim::radius_button_large(),
+        );
+        let line = row![save, overlay::hint(tr("Ctrl+Enter opens, Esc cancels.")), space::horizontal(), cancel, open]
+        .spacing(dim::space_xl())
+        .align_y(iced::Alignment::Center);
+        container(line)
+            .padding([dim::scaled(14.0), dim::scaled(22.0)])
+            .width(Length::Fill)
+            .style(overlay::footer_style(CardKind::Dialog.radius()))
+            .into()
+    }
 }
 
 #[cfg(test)]
@@ -387,6 +483,25 @@ mod tests {
         let mut form = Form::new(vec!["DNS live".to_owned()]);
         form.set_text(text.to_owned());
         form
+    }
+
+    #[test]
+    fn a_saved_list_fills_the_dialog_but_does_not_open_by_itself() {
+        let list = HostList { name: "DNS live".into(), user: Some("root".into()), hosts: vec!["dns1".into(), "dns2".into(), "-bad".into()] };
+        let mut state = State::with_list(vec!["DNS live".to_owned()], &list);
+        assert_eq!(state.form.count_text(), "2 hosts");
+        assert_eq!(state.form.user, "root");
+        assert!(state.form.invalid_text().is_some(), "entries that are no host name are shown as invalid");
+        // Opening it is the user's step; the group carries the list's name, nothing is saved again.
+        let request = state.form.request().expect("can open");
+        assert_eq!(request.name, "DNS live");
+        assert_eq!(request.user.as_deref(), Some("root"));
+        assert_eq!(request.save, None);
+        assert_eq!(request.hosts.iter().map(|host| host.name.as_str()).collect::<Vec<_>>(), ["dns1", "dns2"]);
+        assert!(matches!(state.update(Msg::Open), Outcome::Open(_)));
+        // A list without a usable name falls back to the count.
+        let nameless = HostList { name: "\u{1b}".into(), user: None, hosts: vec!["a".into(), "b".into()] };
+        assert_eq!(State::with_list(Vec::new(), &nameless).form.request().unwrap().name, "Hosts (2)");
     }
 
     #[test]
@@ -537,5 +652,92 @@ mod tests {
         assert!(!is_open_chord(&Key::Named(Named::Enter), Modifiers::empty()));
         assert!(!is_open_chord(&Key::Named(Named::Enter), Modifiers::CTRL | Modifiers::ALT));
         assert!(!is_open_chord(&Key::Character("j".into()), Modifiers::CTRL));
+    }
+
+    fn tab(state: &mut State, modifiers: Modifiers) -> (Option<Msg>, Option<usize>) {
+        state.rebuild();
+        let (message, _) = state.key(&Key::Named(Named::Tab), modifiers);
+        (message, state.focus.current())
+    }
+
+    #[test]
+    fn tab_goes_through_the_fields_the_switch_and_the_buttons_and_wraps() {
+        let mut state = State::new(Vec::new());
+        state.rebuild();
+        let slots = focus::slots(Scope::HostDialog);
+        // Editor, user, list name, switch, Cancel, Open, close.
+        assert_eq!(slots.len(), 7);
+        assert_eq!(slots[0].kind, focus::Kind::Text);
+        assert_eq!(slots[0].text, Some(state.editor_id.clone()));
+        assert!(!slots[2].enabled, "the list name is inert without 'Save as host list'");
+        assert!(!slots[5].enabled, "Open needs hosts");
+        assert_eq!(state.focus.current(), Some(0), "the list editor has the focus when the dialog opens");
+
+        let order: Vec<_> = (0..4).map(|_| tab(&mut state, Modifiers::empty()).1.unwrap()).collect();
+        assert_eq!(order, [1, 3, 4, 6], "disabled controls are skipped");
+        assert_eq!(tab(&mut state, Modifiers::empty()).1, Some(0), "wraps");
+        assert_eq!(tab(&mut state, Modifiers::SHIFT).1, Some(6), "Shift+Tab goes backwards");
+
+        // With hosts and 'Save' on, everything can be reached.
+        let _ = state.update(Msg::Save(true));
+        let _ = state.update(Msg::Name("My list".to_owned()));
+        state.form.set_text("web01 web02".to_owned());
+        state.rebuild();
+        let slots = focus::slots(Scope::HostDialog);
+        assert!(slots.iter().all(|slot| slot.enabled));
+        state.focus.reset();
+        let order: Vec<_> = (0..7).map(|_| tab(&mut state, Modifiers::empty()).1.unwrap()).collect();
+        assert_eq!(order, [0, 1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn enter_and_space_press_the_focused_button_or_flip_the_switch() {
+        let mut state = State::new(Vec::new());
+        state.form.set_text("web01".to_owned());
+        state.rebuild();
+        // The switch.
+        state.focus.set(3, &focus::slots(Scope::HostDialog));
+        let (message, _) = state.key(&Key::Named(Named::Space), Modifiers::empty());
+        assert!(matches!(message, Some(Msg::Save(true))));
+        let _ = state.update(Msg::Save(true));
+        state.rebuild();
+        let (message, _) = state.key(&Key::Named(Named::Enter), Modifiers::empty());
+        assert!(matches!(message, Some(Msg::Save(false))), "the switch now turns off");
+        let _ = state.update(Msg::Save(false));
+        state.rebuild();
+        // Cancel and Open.
+        state.focus.set(4, &focus::slots(Scope::HostDialog));
+        let (message, _) = state.key(&Key::Named(Named::Enter), Modifiers::empty());
+        assert!(matches!(message, Some(Msg::Cancel)));
+        state.focus.set(5, &focus::slots(Scope::HostDialog));
+        let (message, _) = state.key(&Key::Named(Named::Space), Modifiers::empty());
+        assert!(matches!(message, Some(Msg::Open)));
+        // The text fields keep Enter and Space to themselves.
+        state.focus.set(0, &focus::slots(Scope::HostDialog));
+        assert!(state.key(&Key::Named(Named::Enter), Modifiers::empty()).0.is_none());
+        assert!(state.key(&Key::Named(Named::Space), Modifiers::empty()).0.is_none());
+    }
+
+    #[test]
+    fn the_dialog_builds_with_the_ring_in_every_scheme_and_scales() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        for scheme in crate::schemes::BUILT_IN {
+            colors::set_scheme(scheme);
+            for scale in [70, 200] {
+                theme::dim::with_ui_scale(scale, || {
+                    let mut state = State::new(Vec::new());
+                    state.form.set_text("web01, -bad".to_owned());
+                    state.rebuild();
+                    let slots = focus::slots(Scope::HostDialog);
+                    for index in 0..slots.len() {
+                        state.focus.set(index, &slots);
+                        state.rebuild();
+                        let _ = state.view(1.0);
+                    }
+                });
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
     }
 }

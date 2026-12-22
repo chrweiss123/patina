@@ -10,10 +10,12 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+mod de_blocks;
 mod de_broadcast;
 mod de_config;
 mod de_connection;
 mod de_core;
+mod de_crash;
 mod de_fixes;
 mod de_guard;
 mod de_hosts;
@@ -22,11 +24,17 @@ mod de_keymap;
 mod de_palette;
 mod de_panes;
 mod de_picker;
+mod de_profiles;
+mod de_recording;
 mod de_settings;
+mod de_links;
+mod de_schemes;
+mod de_snippets;
 mod de_keysui;
 mod de_terminal;
+mod de_whatsnew;
 
-const TABLES: [&[(&str, &str)]; 15] = [
+const TABLES: [&[(&str, &str)]; 23] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -42,6 +50,14 @@ const TABLES: [&[(&str, &str)]; 15] = [
     de_picker::ENTRIES,
     de_guard::ENTRIES,
     de_connection::ENTRIES,
+    de_blocks::ENTRIES,
+    de_crash::ENTRIES,
+    de_whatsnew::ENTRIES,
+    de_recording::ENTRIES,
+    de_profiles::ENTRIES,
+    de_links::ENTRIES,
+    de_snippets::ENTRIES,
+    de_schemes::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +99,19 @@ pub fn lang_from_locale(locale: &str) -> Lang {
 /// Translates an English UI text; unknown texts and English mode return it unchanged.
 pub fn tr(text: &'static str) -> &'static str {
     if language() == Lang::En {
+        return text;
+    }
+    german().get(text).copied().unwrap_or(text)
+}
+
+/// The other language than the current one.
+pub fn other_language() -> Lang {
+    if language() == Lang::En { Lang::De } else { Lang::En }
+}
+
+/// Like `tr()`, for a given language (the palette also searches the other one).
+pub fn tr_in(lang: Lang, text: &'static str) -> &'static str {
+    if lang == Lang::En {
         return text;
     }
     german().get(text).copied().unwrap_or(text)
@@ -174,6 +203,18 @@ mod tests {
     }
 
     #[test]
+    fn texts_can_be_looked_up_in_either_language() {
+        let _reset = ResetLanguage;
+        assert_eq!(tr_in(Lang::De, "Copy"), "Kopieren");
+        assert_eq!(tr_in(Lang::En, "Copy"), "Copy");
+        assert_eq!(tr_in(Lang::De, "No such text"), "No such text");
+        assert_eq!(other_language(), Lang::De);
+        set_language(Lang::De);
+        assert_eq!(other_language(), Lang::En);
+        assert_eq!(tr_in(Lang::En, "Copy"), "Copy");
+    }
+
+    #[test]
     fn chord_labels_are_translated() {
         let _reset = ResetLanguage;
         assert_eq!(tr_chord("Ctrl+Shift+PageUp"), "Ctrl+Shift+PageUp");
@@ -207,6 +248,8 @@ mod tests {
             include_str!("hostdialog.rs"),
             include_str!("picker.rs"),
             include_str!("guard.rs"),
+            include_str!("palette.rs"),
+            include_str!("palette_entries.rs"),
         ] {
             for part in source.split("tr(\"").skip(1) {
                 let key = &part[..part.find('"').expect("closing quote")];

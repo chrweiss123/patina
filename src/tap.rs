@@ -1,0 +1,698 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A look at the byte stream of a PTY on its way into the terminal core, to find
+//! the shell-integration marks (OSC 133, see `osc133.rs`) at the right place.
+//!
+//! The terminal core does not report these sequences, and a mark is only useful
+//! with the cursor position at the moment it was processed. So the PTY handed to
+//! the core's event loop is wrapped ([`TapPty`]): its reader returns the bytes
+//! unchanged, but never past the end of a mark. The event loop parses what it got
+//! and then asks again; at that point the reader ends the loop's pass (the loop
+//! gives up its lock on the terminal), and in the next pass, before anything else
+//! is read, the mark is recorded with the terminal exactly in the state right
+//! after the mark's sequence. Bytes behind the mark are held back until then.
+//!
+//! The bytes the terminal gets are the bytes the PTY delivered, in order, nothing
+//! added, removed or changed; only the way they are cut into reads differs.
+//! Without marks in the stream the reader just scans each read for them.
+//!
+//! While a pane's output is recorded (see `recorder.rs`), every chunk handed out is also
+//! copied to the recorder's slot; without a recording that costs one atomic load.
+
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::time::Instant;
+
+use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::Term;
+use alacritty_terminal::tty::{ChildEvent, EventedPty, EventedReadWrite, Pty};
+use polling::{Event as PollEvent, PollMode, Poller};
+
+use crate::blocks;
+use crate::osc133::{Mark, Scanner};
+use crate::recorder;
+use crate::session::Listener;
+
+/// The poll key the event loop uses for reading the PTY (`PTY_READ_WRITE_TOKEN` in the core).
+const READ_KEY: usize = 0;
+
+/// What the reader does with the marks it finds.
+pub trait Sink {
+    /// A mark is to be recorded now: the terminal is in the state right after its sequence
+    /// and is not locked by the event loop.
+    fn resolve(&mut self, mark: Mark, at: Instant);
+    /// Make the event loop run another pass over the PTY (data is being held back).
+    fn request_pass(&mut self);
+    /// The loop has started that pass.
+    fn pass_started(&mut self);
+    /// Like `resolve`, for when the loop cannot be asked to end its pass: records the mark
+    /// if the terminal is free right now. `false`: it was not, the mark is dropped.
+    fn try_resolve(&mut self, mark: Mark, at: Instant) -> bool;
+    /// The reader is about to report "would block" while the loop still has bytes it could not
+    /// parse (the terminal was busy): wait until the terminal is free, so the loop does not
+    /// spin on read attempts meanwhile. Only called when the loop does not hold the terminal.
+    fn wait_for_terminal(&mut self);
+}
+
+/// Where the reader is in handing out a mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gate {
+    /// Nothing outstanding.
+    Open,
+    /// Bytes up to the end of a mark were handed out; the loop may not have parsed them yet.
+    Delivered,
+    /// The loop has parsed them and its pass was ended; the mark is recorded at the next read.
+    Parsed,
+}
+
+/// Reads from the PTY, cutting each read at the end of a mark (see the module description).
+pub struct TapReader<R, S> {
+    inner: R,
+    sink: S,
+    scanner: Scanner,
+    /// Bytes read from the PTY that follow a mark and have not been handed out yet.
+    pending: Vec<u8>,
+    pending_from: usize,
+    /// The largest buffer size seen: what the loop offers when it has nothing unparsed.
+    full: usize,
+    gate: Gate,
+    mark: Option<(Mark, Instant)>,
+    /// The child has ended: the loop reads what is left in one last pass.
+    exited: bool,
+    /// Where the bytes handed out are copied to while the pane is recorded (see `recorder.rs`).
+    recorder: Option<Arc<recorder::Slot>>,
+}
+
+impl<R: Read, S: Sink> TapReader<R, S> {
+    pub fn new(inner: R, sink: S) -> Self {
+        Self {
+            inner,
+            sink,
+            scanner: Scanner::new(),
+            pending: Vec::new(),
+            pending_from: 0,
+            full: 0,
+            gate: Gate::Open,
+            mark: None,
+            exited: false,
+            recorder: None,
+        }
+    }
+
+    /// Copies everything this reader hands out into `slot` while a recording runs.
+    pub fn with_recorder(mut self, slot: Arc<recorder::Slot>) -> Self {
+        self.recorder = Some(slot);
+        self
+    }
+
+    /// The child process has ended. The event loop now reads what is left in a single
+    /// last pass (so everything must come out of it): the reader stops ending passes,
+    /// and marks are only recorded where the terminal happens to be free.
+    /// In that last pass the loop holds the terminal while it reads, so the marks of the
+    /// final output are usually not recorded (their position cannot be told afterwards,
+    /// and a wrong one is worse than none): a command that was still running when the
+    /// shell ended stays unfinished and gives no notification.
+    pub fn finish(&mut self) {
+        self.exited = true;
+    }
+
+    /// Notes that a mark ends the bytes just handed out.
+    fn deliver(&mut self, mark: Option<Mark>) {
+        if let Some(mark) = mark {
+            self.mark = Some((mark, Instant::now()));
+            self.gate = Gate::Delivered;
+            // The loop may end its pass right after parsing this read (it does so after a
+            // large amount of data) without asking again: make sure there is another pass
+            // that records the mark and brings what is held back. (After the exit there
+            // is no other pass.)
+            if !self.exited {
+                self.sink.request_pass();
+            }
+        }
+    }
+}
+
+impl<R: Read, S: Sink> Read for TapReader<R, S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let result = self.read_tapped(buf);
+        if let (Ok(len), Some(slot)) = (&result, &self.recorder) {
+            // Exactly the bytes the terminal gets, in order.
+            slot.feed(&buf[..*len]);
+        }
+        result
+    }
+}
+
+impl<R: Read, S: Sink> TapReader<R, S> {
+    fn read_tapped(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        // The loop reads into the rest of its buffer, so a buffer of the full size
+        // means that everything it read before has been parsed.
+        self.full = self.full.max(buf.len());
+        match self.gate {
+            Gate::Open => {}
+            Gate::Delivered | Gate::Parsed if self.exited => {
+                if buf.len() < self.full {
+                    // Not parsed yet: wait for the terminal like before.
+                    self.sink.wait_for_terminal();
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                self.gate = Gate::Open;
+                if let Some((mark, at)) = self.mark.take() {
+                    self.sink.try_resolve(mark, at);
+                }
+            }
+            Gate::Delivered => {
+                if buf.len() == self.full {
+                    // Parsed. Reporting "nothing more" ends the pass, and with it the loop's
+                    // hold on the terminal; the mark is recorded in the next one.
+                    self.gate = Gate::Parsed;
+                    self.sink.request_pass();
+                }
+                // Not parsed yet (the terminal was busy): the loop wants its lock. It would retry
+                // at once, so the wait for the lock happens here instead of in a busy loop.
+                if buf.len() < self.full {
+                    self.sink.wait_for_terminal();
+                }
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            Gate::Parsed => {
+                self.gate = Gate::Open;
+                if let Some((mark, at)) = self.mark.take() {
+                    self.sink.resolve(mark, at);
+                }
+                self.sink.pass_started();
+            }
+        }
+
+        if self.pending_from < self.pending.len() {
+            let rest = &self.pending[self.pending_from..];
+            let take = rest.len().min(buf.len());
+            let (len, mark) = match self.scanner.scan(&rest[..take]) {
+                Some((end, mark)) => (end, Some(mark)),
+                None => (take, None),
+            };
+            buf[..len].copy_from_slice(&rest[..len]);
+            self.pending_from += len;
+            if self.pending_from == self.pending.len() {
+                self.pending.clear();
+                self.pending_from = 0;
+            }
+            self.deliver(mark);
+            return Ok(len);
+        }
+
+        let got = self.inner.read(buf)?;
+        if got == 0 {
+            return Ok(0);
+        }
+        let (len, mark) = match self.scanner.scan(&buf[..got]) {
+            Some((end, mark)) => (end, Some(mark)),
+            None => (got, None),
+        };
+        if len < got {
+            self.pending.clear();
+            self.pending.extend_from_slice(&buf[len..got]);
+            self.pending_from = 0;
+        }
+        self.deliver(mark);
+        Ok(len)
+    }
+}
+
+/// The real sink: records the mark in the pane's blocks and wakes the event loop through a socket.
+pub struct PtySink {
+    term: Arc<FairMutex<Term<Listener>>>,
+    blocks: blocks::Shared,
+    listener: Listener,
+    /// Written to ask for another pass; the read end is registered with the event loop's poller.
+    wake_tx: UnixStream,
+    wake_rx: UnixStream,
+}
+
+impl Sink for PtySink {
+    fn resolve(&mut self, mark: Mark, at: Instant) {
+        {
+            // Lock order: terminal, then blocks.
+            let term = self.term.lock_unfair();
+            blocks::record_guarded(&self.blocks, &term, mark, at);
+        }
+        // The GUI redraws and looks for finished commands.
+        self.listener.send_event(Event::Wakeup);
+    }
+
+    fn request_pass(&mut self) {
+        // A full socket buffer means a pass is requested already.
+        let _ = (&self.wake_tx).write(&[1]);
+    }
+
+    fn try_resolve(&mut self, mark: Mark, at: Instant) -> bool {
+        let Some(term) = self.term.try_lock_unfair() else {
+            return false;
+        };
+        blocks::record_guarded(&self.blocks, &term, mark, at);
+        drop(term);
+        self.listener.send_event(Event::Wakeup);
+        true
+    }
+
+    fn wait_for_terminal(&mut self) {
+        // The loop holds no guard here (it has unparsed bytes, which means its lock attempt
+        // failed), only its lease; the GUI holds the lock for a short time and never waits for us.
+        drop(self.term.lock_unfair());
+    }
+
+    fn pass_started(&mut self) {
+        let mut sink = [0u8; 16];
+        while matches!((&self.wake_rx).read(&mut sink), Ok(n) if n > 0) {}
+    }
+}
+
+/// The PTY of a session with the tap in its reader; used by the terminal core's event loop.
+pub struct TapPty {
+    pty: Pty,
+    reader: TapReader<File, PtySink>,
+    /// The read end of the wake-up socket, for the poller (a copy of the sink's).
+    wake: UnixStream,
+}
+
+impl TapPty {
+    pub fn new(
+        pty: Pty,
+        term: Arc<FairMutex<Term<Listener>>>,
+        blocks: blocks::Shared,
+        listener: Listener,
+        recorder: Arc<recorder::Slot>,
+    ) -> io::Result<Self> {
+        let (wake_tx, wake_rx) = UnixStream::pair()?;
+        wake_tx.set_nonblocking(true)?;
+        wake_rx.set_nonblocking(true)?;
+        let wake = wake_rx.try_clone()?;
+        let file = pty.file().try_clone()?;
+        let sink = PtySink { term, blocks, listener, wake_tx, wake_rx };
+        Ok(Self { pty, reader: TapReader::new(file, sink).with_recorder(recorder), wake })
+    }
+}
+
+impl EventedReadWrite for TapPty {
+    type Reader = TapReader<File, PtySink>;
+    type Writer = File;
+
+    unsafe fn register(&mut self, poll: &Arc<Poller>, interest: PollEvent, mode: PollMode) -> io::Result<()> {
+        // SAFETY: the sources outlive their registration (they are removed in `deregister`
+        // before the event loop drops them), as the trait demands.
+        unsafe {
+            self.pty.register(poll, interest, mode)?;
+            // Readable as long as a wake-up byte is in the socket: another read pass.
+            poll.add_with_mode(&self.wake, PollEvent::readable(READ_KEY), PollMode::Level)
+        }
+    }
+
+    fn reregister(&mut self, poll: &Arc<Poller>, interest: PollEvent, mode: PollMode) -> io::Result<()> {
+        self.pty.reregister(poll, interest, mode)
+    }
+
+    fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
+        let _ = poll.delete(&self.wake);
+        self.pty.deregister(poll)
+    }
+
+    fn reader(&mut self) -> &mut Self::Reader {
+        &mut self.reader
+    }
+
+    fn writer(&mut self) -> &mut File {
+        self.pty.writer()
+    }
+}
+
+impl EventedPty for TapPty {
+    fn next_child_event(&mut self) -> Option<ChildEvent> {
+        let event = self.pty.next_child_event();
+        if matches!(event, Some(ChildEvent::Exited(_))) {
+            self.reader.finish();
+        }
+        event
+    }
+}
+
+impl OnResize for TapPty {
+    fn on_resize(&mut self, window_size: WindowSize) {
+        self.pty.on_resize(window_size);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+
+    /// The size of the buffer the loop offers; any size works as long as it is constant.
+    const FULL: usize = 64;
+
+    /// What the "terminal" has parsed and what happened, shared by the test pieces.
+    #[derive(Default)]
+    struct World {
+        /// Everything the event loop has parsed, in order.
+        parsed: Vec<u8>,
+        /// Each recorded mark with the number of bytes parsed at that moment.
+        marks: Vec<(Mark, usize)>,
+        wake_requested: bool,
+        locked: bool,
+    }
+
+    struct TestSink(Rc<RefCell<World>>);
+
+    impl Sink for TestSink {
+        fn resolve(&mut self, mark: Mark, _at: Instant) {
+            let mut world = self.0.borrow_mut();
+            assert!(!world.locked, "the mark is resolved while the loop holds the terminal");
+            let parsed = world.parsed.len();
+            world.marks.push((mark, parsed));
+        }
+        fn request_pass(&mut self) {
+            self.0.borrow_mut().wake_requested = true;
+        }
+        fn pass_started(&mut self) {
+            self.0.borrow_mut().wake_requested = false;
+        }
+        fn wait_for_terminal(&mut self) {}
+        fn try_resolve(&mut self, mark: Mark, _at: Instant) -> bool {
+            let mut world = self.0.borrow_mut();
+            if world.locked {
+                return false;
+            }
+            let parsed = world.parsed.len();
+            world.marks.push((mark, parsed));
+            true
+        }
+    }
+
+    /// A PTY that delivers the queued pieces one per read and then would block.
+    struct Pipe(VecDeque<Vec<u8>>);
+
+    impl Read for Pipe {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let Some(piece) = self.0.front_mut() else {
+                return Err(io::ErrorKind::WouldBlock.into());
+            };
+            let n = piece.len().min(buf.len());
+            buf[..n].copy_from_slice(&piece[..n]);
+            piece.drain(..n);
+            if piece.is_empty() {
+                self.0.pop_front();
+            }
+            Ok(n)
+        }
+    }
+
+    /// One pass of the core's event loop over the reader, as `EventLoop::pty_read` does it.
+    /// `busy`: how many attempts to get the terminal lock fail first, per parse.
+    fn pass(reader: &mut TapReader<Pipe, TestSink>, world: &Rc<RefCell<World>>, busy: usize) {
+        let mut buf = [0u8; FULL];
+        let mut unprocessed = 0;
+        let mut held = false;
+        let mut failures = 0;
+        loop {
+            match reader.read(&mut buf[unprocessed..]) {
+                Ok(0) if unprocessed == 0 => break,
+                Ok(got) => unprocessed += got,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    if unprocessed == 0 {
+                        break;
+                    }
+                }
+                Err(err) => panic!("{err}"),
+            }
+            if !held {
+                if failures < busy {
+                    failures += 1;
+                    continue;
+                }
+                held = true;
+                world.borrow_mut().locked = true;
+            }
+            world.borrow_mut().parsed.extend_from_slice(&buf[..unprocessed]);
+            unprocessed = 0;
+        }
+        world.borrow_mut().locked = false;
+    }
+
+    /// Delivers `pieces` through the tap, running passes until nothing is left, and
+    /// returns what happened.
+    fn run(pieces: &[&[u8]], busy: usize) -> World {
+        run_with(pieces, busy, false)
+    }
+
+    /// `exited`: the child has ended, the loop gets one last pass.
+    fn run_with(pieces: &[&[u8]], busy: usize, exited: bool) -> World {
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = Pipe(pieces.iter().map(|piece| piece.to_vec()).collect());
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()));
+        if exited {
+            reader.finish();
+        }
+        // The event loop passes when the PTY is readable or a wake-up was requested.
+        for round in 0..10_000 {
+            if reader.inner.0.is_empty() && !world.borrow().wake_requested {
+                break;
+            }
+            // After the exit there is a single pass; it must bring everything.
+            assert!(!exited || round == 0, "the pass of an ended child left data behind");
+            pass(&mut reader, &world, busy);
+        }
+        assert!(reader.inner.0.is_empty() && reader.pending.is_empty(), "everything was delivered");
+        let result = std::mem::take(&mut *world.borrow_mut());
+        result
+    }
+
+    #[test]
+    fn the_terminal_gets_the_stream_unchanged() {
+        let stream = b"plain\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07\x1b]133;A\x1b\\more";
+        for busy in [0, 1, 3] {
+            let world = run(&[stream], busy);
+            assert_eq!(world.parsed, stream, "busy {busy}");
+        }
+    }
+
+    #[test]
+    fn marks_are_recorded_exactly_after_their_sequence() {
+        let stream: &[u8] = b"abc\x1b]133;A\x07de\x1b]133;B\x07fghij\x1b]133;D;3\x07tail";
+        let marks = |world: &World| world.marks.clone();
+        for busy in [0, 1, 2, 7] {
+            let world = run(&[stream], busy);
+            assert_eq!(
+                marks(&world),
+                [(Mark::PromptStart, 3 + 8), (Mark::PromptEnd, 3 + 8 + 2 + 8), (Mark::Finished(Some(3)), 3 + 8 + 2 + 8 + 5 + 10)],
+                "busy {busy}"
+            );
+        }
+    }
+
+    #[test]
+    fn splits_in_the_stream_and_in_the_marks_make_no_difference() {
+        let stream: &[u8] = b"x\x1b]133;D;42\x1b\\yy\x1b]133;A\x07zz\x1b]133;C\x07";
+        let expected = run(&[stream], 0).marks;
+        assert_eq!(expected.len(), 3);
+        for split in 1..stream.len() {
+            let world = run(&[&stream[..split], &stream[split..]], 0);
+            assert_eq!(world.marks, expected, "split at {split}");
+            assert_eq!(world.parsed, stream);
+        }
+        let singles: Vec<&[u8]> = stream.chunks(1).collect();
+        let world = run(&singles, 1);
+        assert_eq!(world.marks, expected);
+        assert_eq!(world.parsed, stream);
+    }
+
+    #[test]
+    fn data_behind_a_mark_is_held_back_until_it_is_recorded() {
+        // Many marks in one read, and more data than the buffer holds.
+        let mut stream = Vec::new();
+        for n in 0..50 {
+            stream.extend_from_slice(format!("line {n}\r\n\x1b]133;A\x07$ \x1b]133;B\x07").as_bytes());
+        }
+        stream.extend(std::iter::repeat_n(b'z', 5000));
+        let world = run(&[&stream], 2);
+        assert_eq!(world.parsed, stream);
+        assert_eq!(world.marks.len(), 100);
+        let mut offset = 0;
+        for (n, pair) in world.marks.chunks(2).enumerate() {
+            offset += format!("line {n}\r\n").len() + 8;
+            assert_eq!(pair[0], (Mark::PromptStart, offset));
+            offset += 2 + 8;
+            assert_eq!(pair[1], (Mark::PromptEnd, offset));
+        }
+    }
+
+    #[test]
+    fn after_the_child_ended_one_pass_brings_everything() {
+        let mut stream = Vec::new();
+        for n in 0..20 {
+            stream.extend_from_slice(format!("out {n}\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07").as_bytes());
+        }
+        stream.extend_from_slice(b"Connection closed.\r\n");
+        for busy in [0, 2] {
+            let world = run_with(&[&stream], busy, true);
+            assert_eq!(world.parsed, stream, "busy {busy}");
+        }
+        // Split into many reads too.
+        let pieces: Vec<&[u8]> = stream.chunks(7).collect();
+        let world = run_with(&pieces, 1, true);
+        assert_eq!(world.parsed, stream);
+    }
+
+    #[test]
+    fn a_stream_without_marks_is_passed_through_untouched() {
+        let stream: Vec<u8> = (0..=255u8).cycle().take(10_000).collect();
+        let world = run(&[&stream], 1);
+        assert_eq!(world.parsed, stream);
+        assert!(world.marks.is_empty());
+    }
+
+    #[test]
+    fn a_pass_that_ends_right_after_a_mark_still_gets_another_one() {
+        // The core's loop stops after a large read without asking for more: the bytes
+        // behind the mark are held back and nothing else would wake it.
+        let mut stream = vec![b'z'; 40];
+        stream.extend_from_slice(b"\x1b]133;A\x07$ \x1b]133;B\x07after the mark");
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = Pipe(VecDeque::from([stream.clone()]));
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()));
+        let mut buf = [0u8; FULL];
+        let got = reader.read(&mut buf).unwrap();
+        world.borrow_mut().parsed.extend_from_slice(&buf[..got]);
+        assert!(got < stream.len(), "the read was cut at the mark");
+        assert!(world.borrow().wake_requested, "a wake-up was requested together with the mark");
+        // The next passes bring the mark and the rest.
+        for _ in 0..10 {
+            pass(&mut reader, &world, 0);
+        }
+        assert_eq!(world.borrow().parsed, stream);
+        assert_eq!(world.borrow().marks.len(), 2);
+        assert!(!world.borrow().wake_requested);
+    }
+
+    #[test]
+    fn a_pass_without_marks_does_not_ask_for_another_one() {
+        let world = run(&[b"hello \x1b[1mworld\x1b[0m"], 0);
+        assert!(!world.wake_requested);
+    }
+
+    /// A sink that waits on a real fair mutex, like the real one waits on the terminal.
+    struct LockSink(Arc<FairMutex<()>>);
+
+    impl Sink for LockSink {
+        fn resolve(&mut self, _mark: Mark, _at: Instant) {}
+        fn request_pass(&mut self) {}
+        fn pass_started(&mut self) {}
+        fn try_resolve(&mut self, _mark: Mark, _at: Instant) -> bool {
+            true
+        }
+        fn wait_for_terminal(&mut self) {
+            drop(self.0.lock_unfair());
+        }
+    }
+
+    #[test]
+    fn a_busy_terminal_after_a_mark_does_not_make_the_loop_spin() {
+        let mutex = Arc::new(FairMutex::new(()));
+        let held = mutex.lock();
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let thread = {
+            let (mutex, reads) = (mutex.clone(), reads.clone());
+            std::thread::spawn(move || {
+                // `EventLoop::pty_read` in the core, reduced to what matters here.
+                let pipe = Pipe(VecDeque::from([b"abc\x1b]133;A\x07held back".to_vec()]));
+                let mut reader = TapReader::new(pipe, LockSink(mutex.clone()));
+                let _lease = mutex.lease();
+                let mut buf = [0u8; FULL];
+                let mut unprocessed = 0;
+                let mut terminal = None;
+                loop {
+                    reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    match reader.read(&mut buf[unprocessed..]) {
+                        Ok(0) if unprocessed == 0 => break,
+                        Ok(got) => unprocessed += got,
+                        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                            if unprocessed == 0 {
+                                break;
+                            }
+                        }
+                        Err(err) => panic!("{err}"),
+                    }
+                    if terminal.is_none() {
+                        match mutex.try_lock_unfair() {
+                            Some(guard) => terminal = Some(guard),
+                            None => continue,
+                        }
+                    }
+                    unprocessed = 0;
+                }
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let during = reads.load(std::sync::atomic::Ordering::Relaxed);
+        drop(held);
+        thread.join().unwrap();
+        assert!(during < 20, "the loop tried to read {during} times while the terminal was busy");
+    }
+
+    /// A writer into memory that the test can look into.
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_recorder_gets_exactly_what_the_terminal_gets_and_nothing_changes() {
+        let stream: &[u8] = b"plain \x1b[1mbold\x1b[0m\x1b]133;A\x07$ \x1b]133;B\x07ls\r\nout\r\n\x1b]133;D;0\x07tail\r\n";
+        for chunk in [1, 5, stream.len()] {
+            let world = Rc::new(RefCell::new(World::default()));
+            let slot = recorder::Slot::new(|| {});
+            let buffer = Buffer::default();
+            let recording = recorder::start(&slot, Box::new(buffer.clone()), String::new(), false).unwrap();
+            let pipe = Pipe(stream.chunks(chunk).map(<[u8]>::to_vec).collect());
+            let mut reader = TapReader::new(pipe, TestSink(world.clone())).with_recorder(slot.clone());
+            for _ in 0..10_000 {
+                if reader.inner.0.is_empty() && !world.borrow().wake_requested {
+                    break;
+                }
+                pass(&mut reader, &world, 1);
+            }
+            // The terminal got the stream unchanged, the marks were found as before ...
+            assert_eq!(world.borrow().parsed, stream, "chunk {chunk}");
+            assert_eq!(world.borrow().marks.len(), 3);
+            // ... and the recording is its plain text.
+            assert_eq!(recording.stop(), None);
+            let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+            assert!(text.starts_with("plain bold$ ls\nout\ntail\n# Recording ended "), "chunk {chunk}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn without_a_recording_the_reader_is_unchanged() {
+        let world = Rc::new(RefCell::new(World::default()));
+        let slot = recorder::Slot::new(|| {});
+        let pipe = Pipe(VecDeque::from([b"abc\x1b]133;A\x07def".to_vec()]));
+        let mut reader = TapReader::new(pipe, TestSink(world.clone())).with_recorder(slot);
+        for _ in 0..10 {
+            pass(&mut reader, &world, 0);
+        }
+        assert_eq!(world.borrow().parsed, b"abc\x1b]133;A\x07def");
+    }
+}

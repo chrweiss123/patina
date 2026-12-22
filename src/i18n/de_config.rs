@@ -2,6 +2,10 @@
 //! German translations (config). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    (
+        "The config file was changed on disk and has been reloaded. Please repeat your change.",
+        "Die Konfigurationsdatei wurde auf der Platte geändert und neu geladen. Bitte wiederhole deine Änderung.",
+    ),
     ("Settings could not be saved: {error}", "Die Einstellungen konnten nicht gespeichert werden: {error}"),
     (
         "The config file had content Patina could not keep; the previous version was saved as {path}.",

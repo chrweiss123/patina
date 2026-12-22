@@ -5,8 +5,15 @@ Rust crates under free licenses compatible with GPL-3.0. For crates with
 several licenses ("OR"), the freely selectable alternative applies; for
 `Apache-2.0 OR GPL-2.0-only`, Apache-2.0 is chosen.
 
-The DejaVu Sans Mono font (Bitstream Vera license, see
-`assets/fonts/LICENSE-DejaVu.txt`) is also bundled.
+Three font families are bundled in `assets/fonts` (static TrueType files):
+
+- Inter (UI font; Regular, Medium, SemiBold), version 4.1, Copyright (c) 2016 The Inter
+  Project Authors, SIL Open Font License 1.1, see `assets/fonts/LICENSE-Inter.txt`.
+- JetBrains Mono (default terminal font; Regular, Bold, Italic, Bold Italic), version 2.304,
+  Copyright 2020 The JetBrains Mono Project Authors, SIL Open Font License 1.1, see
+  `assets/fonts/LICENSE-JetBrainsMono.txt`.
+- DejaVu Sans Mono (selectable terminal font), Bitstream Vera license, see
+  `assets/fonts/LICENSE-DejaVu.txt`.
 
 The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBold
 (SIL Open Font License 1.1) as outlines; the font itself is not bundled.

@@ -14,25 +14,42 @@
 //! text fields are applied after a pause in typing, when the page is left and
 //! when the dialog closes (`State::finish`).
 
-use iced::widget::{button, center, column, container, mouse_area, opaque, responsive, row, scrollable, text};
-use iced::{Background, Border, Color, Element, Length, Size, Subscription};
+use std::path::Path;
 
-use crate::colors::{self, to_iced};
+use iced::keyboard::{Key, Modifiers};
+use iced::widget::{button, column, container, responsive, row, scrollable, space, text};
+use iced::{Alignment, Background, Border, Element, Length, Size, Subscription, Task};
+
+use crate::theme::{self, dim, ButtonKind};
 use crate::config::{
     CursorShapeSetting, GroupLayout, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES,
     MIN_FONT_SIZE,
 };
-use crate::i18n::tr;
+use crate::focus::{self, Effect, Scope, Spec};
+use crate::fonts;
+use crate::i18n::{fill, tr};
+use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
+use crate::overlay::{self, CardKind, Place};
 use crate::settings_hosts;
 use crate::settings_keys;
 use crate::settings_pages;
+use crate::settings_profiles;
+use crate::settings_snippets;
 
-/// Preferred size of the panel; it shrinks with the window.
-const PANEL_SIZE: Size = Size::new(720.0, 480.0);
+/// Id of the scrollable around a page.
+const PAGE_SCROLL: &str = "settings-page";
+
+/// Preferred height of the panel (design 5); the width is `dim::settings_width`.
+/// The panel shrinks with the window.
+const PANEL_HEIGHT: f32 = 620.0;
 /// Space kept free around the panel.
 const PANEL_MARGIN: f32 = 16.0;
-const SIDEBAR_WIDTH: f32 = 190.0;
+
+/// Preferred size of the panel.
+fn preferred_size() -> Size {
+    Size::new(dim::settings_width(), dim::scaled(PANEL_HEIGHT))
+}
 
 /// The pages, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,22 +57,51 @@ pub enum Category {
     General,
     Appearance,
     Terminal,
+    Profiles,
+    Snippets,
     Hosts,
     Keys,
 }
 
 impl Category {
-    pub const ALL: [Category; 5] =
-        [Category::General, Category::Appearance, Category::Terminal, Category::Hosts, Category::Keys];
+    pub const ALL: [Category; 7] = [
+        Category::General,
+        Category::Appearance,
+        Category::Terminal,
+        Category::Profiles,
+        Category::Snippets,
+        Category::Hosts,
+        Category::Keys,
+    ];
+
+    /// English name of the page (the translation key).
+    pub fn english_label(self) -> &'static str {
+        match self {
+            Category::General => "General",
+            Category::Appearance => "Appearance",
+            Category::Terminal => "Terminal",
+            Category::Profiles => "Profiles",
+            Category::Snippets => "Snippets",
+            Category::Hosts => "Hosts & Broadcast",
+            Category::Keys => "Keyboard shortcuts",
+        }
+    }
 
     /// Name in the category list and title of the page.
     pub fn label(self) -> &'static str {
+        tr(self.english_label())
+    }
+
+    /// The icon in the category list.
+    pub fn glyph(self) -> Glyph {
         match self {
-            Category::General => tr("General"),
-            Category::Appearance => tr("Appearance"),
-            Category::Terminal => tr("Terminal"),
-            Category::Hosts => tr("Hosts & Broadcast"),
-            Category::Keys => tr("Keyboard shortcuts"),
+            Category::General => Glyph::Clock,
+            Category::Appearance => Glyph::Palette,
+            Category::Terminal => Glyph::Prompt,
+            Category::Profiles => Glyph::List,
+            Category::Snippets => Glyph::Snippet,
+            Category::Hosts => Glyph::Server,
+            Category::Keys => Glyph::Keyboard,
         }
     }
 }
@@ -64,15 +110,25 @@ impl Category {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Language(LanguageSetting),
+    LogLevel(crate::config::LogLevelSetting),
     CheckUpdates(bool),
     RestoreSession(bool),
+    Animations(bool),
     Scheme(SchemeSetting),
     FontFamily(Option<String>),
     FontSize(f32),
+    /// Interface size in percent.
+    UiScale(u32),
     CursorShape(CursorShapeSetting),
     CursorBlink(bool),
     ScrollbackLines(u32),
     CopyOnSelect(bool),
+    ShellIntegration(bool),
+    NotifyEnabled(bool),
+    /// Seconds a command must run to notify.
+    NotifyAfterSecs(u32),
+    /// Folder for recordings (empty: the default).
+    RecordingFolder(String),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -85,6 +141,10 @@ pub enum Change {
     ConfirmCommands(Vec<String>),
     /// Replaces all shortcut overrides (action ID → chord).
     Keys(std::collections::BTreeMap<String, String>),
+    /// The colour scheme of the profile at this index of the list (`None`: the global one).
+    ProfileScheme(usize, Option<SchemeSetting>),
+    /// "Send Enter" of the snippet at this index of the list.
+    SnippetEnter(usize, bool),
 }
 
 impl Change {
@@ -93,15 +153,22 @@ impl Change {
         let mut settings = current.clone();
         match self {
             Change::Language(value) => settings.general.language = value,
+            Change::LogLevel(value) => settings.general.log_level = value,
             Change::CheckUpdates(value) => settings.general.check_updates = value,
             Change::RestoreSession(value) => settings.general.restore_session = value,
+            Change::Animations(value) => settings.general.animations = value,
             Change::Scheme(value) => settings.appearance.scheme = value,
             Change::FontFamily(value) => settings.appearance.font_family = value,
             Change::FontSize(value) => settings.appearance.font_size = value,
+            Change::UiScale(value) => settings.appearance.ui_scale = value,
             Change::CursorShape(value) => settings.terminal.cursor_shape = value,
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
+            Change::ShellIntegration(value) => settings.shell.integration = value,
+            Change::NotifyEnabled(value) => settings.notifications.enabled = value,
+            Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
+            Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,
@@ -113,6 +180,16 @@ impl Change {
             Change::LivePattern(value) => settings.broadcast.live_pattern = value,
             Change::ConfirmCommands(value) => settings.broadcast.confirm_commands = value,
             Change::Keys(value) => settings.keys = value,
+            Change::ProfileScheme(index, value) => {
+                if let Some(profile) = settings.profiles.list.get_mut(index) {
+                    profile.scheme = value;
+                }
+            }
+            Change::SnippetEnter(index, value) => {
+                if let Some(snippet) = settings.snippets.list.get_mut(index) {
+                    snippet.enter = value;
+                }
+            }
         }
         settings.clamped()
     }
@@ -123,6 +200,12 @@ pub enum Message {
     /// "×", a click on the backdrop.
     Close,
     Select(Category),
+    /// Enter was pressed in a text field: nothing to do, but the field keeps the key
+    /// (it must not reach the keyboard focus of the dialog).
+    FieldSubmitted,
+    /// The text field with this id has the keyboard focus (after a click into it): the ring
+    /// moves there, so the keys belong to the field.
+    FieldFocused(iced::widget::Id),
     /// A control changed a setting.
     Set(Change),
     /// Text typed into the font size field.
@@ -133,6 +216,10 @@ pub enum Message {
     Keys(settings_keys::Msg),
     /// A message of the "Hosts & Broadcast" page.
     Hosts(settings_hosts::Msg),
+    /// A message of the "Profiles" page.
+    Profiles(settings_profiles::Msg),
+    /// A message of the "Snippets" page.
+    Snippets(settings_snippets::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -153,6 +240,8 @@ pub struct Edits {
 
 pub struct State {
     pub category: Category,
+    /// The keyboard focus (which control the ring is on).
+    pub focus: focus::Ring,
     pub edits: Edits,
     /// Installed monospace fonts (read when the dialog opens).
     pub fonts: Vec<String>,
@@ -160,6 +249,10 @@ pub struct State {
     pub keys: settings_keys::State,
     /// State of the "Hosts & Broadcast" page (text being edited, host lists, history).
     pub hosts: settings_hosts::State,
+    /// State of the "Profiles" page (the selected profile, text being edited).
+    pub profiles: settings_profiles::State,
+    /// State of the "Snippets" page (the selected snippet, text being edited).
+    pub snippets: settings_snippets::State,
 }
 
 impl State {
@@ -171,24 +264,60 @@ impl State {
     pub fn with_hosts(hosts: settings_hosts::State) -> Self {
         Self {
             category: Category::General,
+            // The category list has the focus first; the ring shows after the first key.
+            focus: focus::Ring::starting_at(0),
             edits: Edits::default(),
             fonts: crate::fonts::installed_monospace(),
             keys: settings_keys::State::default(),
             hosts,
+            profiles: settings_profiles::State::new(),
+            snippets: settings_snippets::State::new(),
         }
+    }
+
+    /// The settings with the text edits of the pages that are still pending (the hosts page's,
+    /// then the profiles page's, then the snippets page's), if any.
+    fn flush_pending(&mut self, current: &Settings) -> Option<Settings> {
+        let hosts = self.hosts.flush(current);
+        let profiles = self.profiles.flush(hosts.as_ref().unwrap_or(current));
+        let base = profiles.as_ref().or(hosts.as_ref()).unwrap_or(current);
+        let snippets = self.snippets.flush(base);
+        snippets.or(profiles).or(hosts)
     }
 
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
         match message {
             Message::Close => Outcome::Close,
+            Message::FieldSubmitted => Outcome::Nothing,
+            Message::FieldFocused(id) => {
+                let slots = focus::slots(Scope::Settings);
+                if let Some(index) = slots.iter().position(|slot| slot.text.as_ref() == Some(&id)) {
+                    self.focus.set(index, &slots);
+                }
+                Outcome::Nothing
+            }
             Message::Select(category) => {
                 // Leaving a page applies its pending text edits.
-                let flushed = self.hosts.flush(current);
+                let flushed = self.flush_pending(current);
+                // The page that is shown already stays as it is (an unsaved editor, the selected entry).
+                let changed = category != self.category;
+                // The controls of the new page are others; only a move within the category list keeps the ring.
+                if changed && self.focus.current().is_none_or(|index| index >= Category::ALL.len()) {
+                    self.focus.reset();
+                }
                 self.category = category;
-                // Leaving the shortcut page ends a running key capture.
-                self.keys = settings_keys::State::default();
-                if category == Category::Hosts {
-                    self.hosts.open(flushed.as_ref().unwrap_or(current));
+                if changed {
+                    // Leaving the shortcut page ends a running key capture.
+                    self.keys = settings_keys::State::default();
+                    if category == Category::Hosts {
+                        self.hosts.open(flushed.as_ref().unwrap_or(current));
+                    }
+                    if category == Category::Profiles {
+                        self.profiles.open(flushed.as_ref().unwrap_or(current));
+                    }
+                    if category == Category::Snippets {
+                        self.snippets.open(flushed.as_ref().unwrap_or(current));
+                    }
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -201,10 +330,12 @@ impl State {
                     _ => {}
                 }
                 // Pending text edits go along, so this change does not undo them.
-                let base = self.hosts.flush(current);
+                let base = self.flush_pending(current);
                 Outcome::Apply(change.applied_to(base.as_ref().unwrap_or(current)))
             }
             Message::Hosts(msg) => self.hosts.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Profiles(msg) => self.profiles.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Snippets(msg) => self.snippets.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -233,109 +364,217 @@ impl State {
     pub fn settings_reloaded(&mut self, settings: &Settings) {
         self.clear_edits();
         self.hosts.settings_reloaded(settings);
+        self.profiles.settings_reloaded(settings);
+        self.snippets.settings_reloaded(settings);
     }
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
     pub fn finish(&mut self, current: &Settings) -> Option<Settings> {
-        self.hosts.flush(current)
+        self.flush_pending(current)
     }
 
     /// Timers the dialog needs (only while a text edit waits to be applied).
     pub fn subscription(&self) -> Subscription<Message> {
-        self.hosts.subscription().map(Message::Hosts)
+        Subscription::batch([
+            self.hosts.subscription().map(Message::Hosts),
+            self.profiles.subscription().map(Message::Profiles),
+            self.snippets.subscription().map(Message::Snippets),
+        ])
     }
 
     /// The modal dialog over the whole window.
-    pub fn view<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap) -> Element<'a, Message> {
+    pub fn view<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, anim: f32) -> Element<'a, Message> {
         responsive(move |window| {
             let size = panel_size(window);
-            let panel = opaque(self.panel(settings, keymap, size));
-            let backdrop = container(center(panel)).width(Length::Fill).height(Length::Fill).style(|_theme| container::Style {
-                background: Some(Background::Color(Color { a: 0.55, ..Color::BLACK })),
-                ..container::Style::default()
-            });
-            // A click beside the panel closes the dialog; `opaque` keeps everything below inert.
-            opaque(mouse_area(backdrop).on_press(Message::Close))
+            // A click beside the panel closes the dialog; the layer keeps everything below inert.
+            overlay::modal(self.panel(settings, keymap, size, anim), Place::Center, Some(Message::Close), anim)
         })
         .into()
     }
 
-    fn panel<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, size: Size) -> Element<'a, Message> {
-        let palette = colors::palette();
-        let categories = Category::ALL.map(|category| {
+    fn sidebar(&self) -> Element<'_, Message> {
+        let t = theme::tokens();
+        // Up and Down move between the categories and show their pages; Tab stops at the shown one.
+        let group = focus::new_group();
+        let items = Category::ALL.map(|category| {
             let selected = category == self.category;
-            button(text(category.label()).size(14))
+            let icon_color = if selected { t.verdigris_text } else { t.text_secondary };
+            let label = text(category.label()).size(dim::font_ui()).font(if selected { fonts::UI_MEDIUM } else { fonts::UI_FONT });
+            let content = row![icons::icon(category.glyph(), icon_color, dim::scaled(16.0)), label]
+                .spacing(dim::space_m() + dim::space_xxs())
+                .align_y(Alignment::Center);
+            let item = button(container(content).center_y(Length::Fill))
                 .width(Length::Fill)
-                .padding([6, 10])
+                .height(Length::Fixed(dim::scaled(36.0)))
+                .padding([0.0, dim::scaled(10.0)])
                 .on_press(Message::Select(category))
-                .style(move |_theme, status| category_style(selected, status))
+                .style(move |_theme, status| category_style(selected, status));
+            focus::control(item, Spec::radio(group, selected, Message::Select(category)), dim::radius_button_large())
         });
-        let sidebar = container(column(categories.into_iter().map(Element::from)).spacing(2).padding(8))
-            .width(Length::Fixed(SIDEBAR_WIDTH))
-            .height(Length::Fill)
-            .style(|_theme| container::Style {
-                background: Some(Background::Color(to_iced(colors::palette().bar))),
-                ..container::Style::default()
-            });
-        let close = button(text("×").size(18)).padding([0, 8]).on_press(Message::Close).style(|_theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: hovered.then_some(Background::Color(to_iced(colors::palette().surface_hover))),
-                text_color: to_iced(colors::palette().foreground),
-                border: Border { radius: 3.0.into(), ..Border::default() },
-                ..button::Style::default()
-            }
-        });
-        let title = row![text(self.category.label()).size(20), iced::widget::space::horizontal(), close]
-            .align_y(iced::Alignment::Center);
-        let page: Element<'a, Message> = match self.category {
-            Category::General => settings_pages::general(settings),
-            Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
-            Category::Terminal => settings_pages::terminal(settings, &self.edits),
-            Category::Hosts => settings_hosts::view(&self.hosts, settings),
-            Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
+        let radius = dim::radius_card_large() - dim::border_width();
+        container(
+            column![
+                container(overlay::title(tr("Settings"))).padding(iced::Padding { bottom: dim::scaled(14.0), left: dim::scaled(10.0), right: dim::scaled(10.0), top: 0.0 }),
+                column(items).spacing(dim::space_xxs()),
+            ],
+        )
+        .padding([dim::scaled(18.0), dim::scaled(10.0)])
+        .width(Length::Fixed(dim::settings_sidebar_width()))
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(theme::tokens().inset)),
+            border: Border {
+                radius: iced::border::Radius { top_left: radius, bottom_left: radius, top_right: 0.0, bottom_right: 0.0 },
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+    }
+
+    fn panel<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, size: Size, anim: f32) -> Element<'a, Message> {
+        // The controls register for the keyboard focus in the order they are built:
+        // the category list, the page, then the close button.
+        focus::scoped(Scope::Settings, self.focus.shown(), || {
+            let sidebar = self.sidebar();
+            let page: Element<'a, Message> = match self.category {
+                Category::General => settings_pages::general(settings),
+                Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
+                Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
+                Category::Profiles => settings_profiles::view(&self.profiles, settings),
+                Category::Snippets => settings_snippets::view(&self.snippets, settings),
+                Category::Hosts => settings_hosts::view(&self.hosts, settings),
+                Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
+            };
+            // The shortcut page scrolls its own list and keeps its buttons in view.
+            let body: Element<'a, Message> = if self.category == Category::Keys {
+                page
+            } else {
+                scrollable(container(page).padding(iced::Padding { right: dim::space_l(), ..iced::Padding::ZERO }).width(Length::Fill))
+                    .id(PAGE_SCROLL)
+                    .direction(theme::scroll_vertical())
+                    .height(Length::Fill)
+                    .style(theme::scrollbar_style)
+                    .into()
+            };
+            let close = button(container(icons::icon(Glyph::Close, theme::tokens().text_tertiary, dim::scaled(30.0))).center(Length::Fill))
+                .padding(0)
+                .width(Length::Fixed(dim::scaled(30.0)))
+                .height(Length::Fixed(dim::scaled(30.0)))
+                .on_press(Message::Close)
+                .style(theme::button_style_with_radius(ButtonKind::Secondary, dim::radius_button()));
+            let close = focus::control(close, Spec::press(Some(Message::Close)), dim::radius_button());
+            let title = row![overlay::title_sized(self.category.label(), dim::font_title()), space::horizontal(), close]
+                .align_y(Alignment::Center);
+            let footer = overlay::hint(fill(
+                tr("Changes apply immediately and are saved to {path}"),
+                &[("path", &config_location(crate::config::config_path().as_deref(), std::env::var_os("HOME").as_deref().map(Path::new)))],
+            ));
+            let content = column![title, body, footer]
+                .spacing(dim::space_xxl())
+                .padding([dim::scaled(22.0), dim::scaled(28.0)])
+                .width(Length::Fill)
+                .height(Length::Fill);
+            overlay::card(row![sidebar, content], CardKind::Dialog, anim)
+                .padding(dim::border_width())
+                .width(Length::Fixed(size.width))
+                .height(Length::Fixed(size.height))
+                .into()
+        })
+    }
+
+    /// Builds the panel once, so the controls register for the keyboard focus (tests: the
+    /// view builds lazily inside `responsive`, which the tests do not lay out).
+    #[cfg(test)]
+    pub fn rebuild(&self, settings: &Settings, keymap: &Keymap) {
+        let _ = self.panel(settings, keymap, preferred_size(), 1.0);
+    }
+
+    /// The id of the scrollable that holds the current page.
+    fn scroll_id(&self) -> iced::widget::Id {
+        if self.category == Category::Keys {
+            settings_keys::LIST_ID.into()
+        } else {
+            PAGE_SCROLL.into()
+        }
+    }
+
+    /// Feeds a key to the keyboard focus (Tab, Shift+Tab, arrows, Enter, Space). Returns the
+    /// message of the activated control, if any, and what to do with the iced focus and scrolling.
+    pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> (Option<Message>, Task<Message>) {
+        let slots = focus::slots(Scope::Settings);
+        let effect = self.focus.key(key, modifiers, &slots);
+        let moved = |this: &Self, index: usize| {
+            Task::batch([
+                focus::move_task(&slots, index),
+                focus::scroll_into_view(this.scroll_id(), focus::slot_id(Scope::Settings, index)),
+            ])
         };
-        let content = column![title, scrollable(container(page).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO }).width(Length::Fill)).height(Length::Fill)]
-            .spacing(12)
-            .padding(16)
-            .width(Length::Fill);
-        container(row![sidebar, content])
-            .width(Length::Fixed(size.width))
-            .height(Length::Fixed(size.height))
-            .style(move |_theme| container::Style {
-                background: Some(Background::Color(to_iced(palette.surface))),
-                border: Border { color: to_iced(palette.border_inactive), width: 1.0, radius: 6.0.into() },
-                text_color: Some(to_iced(palette.foreground)),
-                ..container::Style::default()
-            })
-            .into()
+        match effect {
+            Effect::Ignored => (None, Task::none()),
+            Effect::Moved => (None, self.focus.current().map_or_else(Task::none, |index| moved(self, index))),
+            Effect::Press(index) => (self.activation(index), Task::none()),
+            Effect::Choose(index) => (self.activation(index), moved(self, index)),
+            Effect::Adjust(index, delta) => (self.adjustment(index, delta), Task::none()),
+        }
+    }
+
+    /// The message slot `index` sends when pressed. The shortcut page's controls speak
+    /// their own message type.
+    fn activation(&self, index: usize) -> Option<Message> {
+        focus::press::<Message>(Scope::Settings, index).or_else(|| focus::press::<settings_keys::Msg>(Scope::Settings, index).map(Message::Keys))
+    }
+
+    fn adjustment(&self, index: usize, delta: i32) -> Option<Message> {
+        focus::adjust::<Message>(Scope::Settings, index, delta)
+    }
+
+    /// Escape is pressed. True if it only ended an inline edit (text field, key capture) and
+    /// the dialog stays open.
+    pub fn escape_consumed(&mut self) -> bool {
+        if settings_keys::capturing(&self.keys) {
+            return false;
+        }
+        if self.focus.in_text() {
+            self.focus.leave_text();
+            return true;
+        }
+        false
     }
 }
 
 /// The panel size for a window: the preferred size, but never larger than the window minus a margin.
 pub fn panel_size(window: Size) -> Size {
+    let preferred = preferred_size();
     Size::new(
-        PANEL_SIZE.width.min((window.width - 2.0 * PANEL_MARGIN).max(0.0)),
-        PANEL_SIZE.height.min((window.height - 2.0 * PANEL_MARGIN).max(0.0)),
+        preferred.width.min((window.width - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
+        preferred.height.min((window.height - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
     )
 }
 
+/// The config file as shown in the footer: `~` for the home folder, a note when there is none.
+pub fn config_location(path: Option<&Path>, home: Option<&Path>) -> String {
+    let Some(path) = path else { return tr("the config file").to_owned() };
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 fn category_style(selected: bool, status: button::Status) -> button::Style {
-    let palette = colors::palette();
+    let t = theme::tokens();
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let background = if selected {
-        Some(Background::Color(to_iced(palette.tab_active)))
+    let (background, text_color) = if selected {
+        (Some(Background::Color(t.verdigris_soft)), t.text)
+    } else if hovered {
+        (Some(Background::Color(t.fill_subtle)), t.text)
     } else {
-        hovered.then_some(Background::Color(to_iced(palette.surface_hover)))
+        (None, t.text_secondary)
     };
     button::Style {
         background,
-        text_color: to_iced(palette.foreground),
-        border: Border {
-            color: if selected { to_iced(palette.accent) } else { Color::TRANSPARENT },
-            width: if selected { 1.0 } else { 0.0 },
-            radius: 4.0.into(),
-        },
+        text_color,
+        border: Border { radius: dim::radius_button_large().into(), ..Border::default() },
         ..button::Style::default()
     }
 }
@@ -371,6 +610,8 @@ mod tests {
             (Change::Language(LanguageSetting::German), Box::new(|s| s.general.language = LanguageSetting::German)),
             (Change::CheckUpdates(false), Box::new(|s| s.general.check_updates = false)),
             (Change::RestoreSession(false), Box::new(|s| s.general.restore_session = false)),
+            (Change::Animations(false), Box::new(|s| s.general.animations = false)),
+            (Change::LogLevel(crate::config::LogLevelSetting::Trace), Box::new(|s| s.general.log_level = crate::config::LogLevelSetting::Trace)),
             (Change::Scheme(SchemeSetting::PatinaLight), Box::new(|s| s.appearance.scheme = SchemeSetting::PatinaLight)),
             (Change::Scheme(SchemeSetting::System), Box::new(|s| s.appearance.scheme = SchemeSetting::System)),
             (
@@ -378,10 +619,15 @@ mod tests {
                 Box::new(|s| s.appearance.font_family = Some("Hack".into())),
             ),
             (Change::FontSize(18.0), Box::new(|s| s.appearance.font_size = 18.0)),
+            (Change::UiScale(130), Box::new(|s| s.appearance.ui_scale = 130)),
             (Change::CursorShape(CursorShapeSetting::Beam), Box::new(|s| s.terminal.cursor_shape = CursorShapeSetting::Beam)),
             (Change::CursorBlink(true), Box::new(|s| s.terminal.cursor_blink = true)),
             (Change::ScrollbackLines(500), Box::new(|s| s.terminal.scrollback_lines = 500)),
             (Change::CopyOnSelect(true), Box::new(|s| s.terminal.copy_on_select = true)),
+            (Change::ShellIntegration(false), Box::new(|s| s.shell.integration = false)),
+            (Change::NotifyEnabled(false), Box::new(|s| s.notifications.enabled = false)),
+            (Change::NotifyAfterSecs(90), Box::new(|s| s.notifications.finished_after_secs = 90)),
+            (Change::RecordingFolder("/tmp/x".into()), Box::new(|s| s.recording.folder = "/tmp/x".into())),
             (Change::HostsSshConfig(false), Box::new(|s| s.hosts.ssh_config = false)),
             (Change::HostsLists(false), Box::new(|s| s.hosts.lists = false)),
             (Change::HostsHistory(false), Box::new(|s| s.hosts.history = false)),
@@ -410,6 +656,8 @@ mod tests {
         assert_eq!(Change::FontSize(500.0).applied_to(&base).appearance.font_size, MAX_FONT_SIZE);
         assert_eq!(Change::FontSize(1.0).applied_to(&base).appearance.font_size, MIN_FONT_SIZE);
         assert_eq!(Change::ScrollbackLines(u32::MAX).applied_to(&base).terminal.scrollback_lines, MAX_SCROLLBACK_LINES);
+        assert_eq!(Change::NotifyAfterSecs(0).applied_to(&base).notifications.finished_after_secs, 1);
+        assert_eq!(Change::NotifyAfterSecs(u32::MAX).applied_to(&base).notifications.finished_after_secs, 3600);
     }
 
     #[test]
@@ -492,10 +740,205 @@ mod tests {
         assert_eq!(state.update(Message::Close, &Settings::default(), &Keymap::default()), Outcome::Close);
     }
 
+    /// The registered slots after building the page of `category`.
+    fn slots_of(state: &mut State, category: Category, settings: &Settings) -> Vec<focus::Slot> {
+        state.category = category;
+        state.rebuild(settings, &Keymap::default());
+        focus::slots(Scope::Settings)
+    }
+
+    fn state() -> State {
+        State::with_hosts(settings_hosts::State::with_paths(None, None))
+    }
+
+    #[test]
+    fn the_sidebar_comes_first_then_the_page_then_the_close_button() {
+        let settings = Settings::default();
+        for category in Category::ALL {
+            let mut state = state();
+            let slots = slots_of(&mut state, category, &settings);
+            let n = Category::ALL.len();
+            assert!(slots[..n].iter().all(|slot| slot.kind == focus::Kind::Radio && slot.group == slots[0].group), "{category:?}");
+            let chosen: Vec<_> = slots[..n].iter().enumerate().filter(|(_, slot)| slot.tab_stop).map(|(i, _)| i).collect();
+            assert_eq!(chosen, [Category::ALL.iter().position(|c| *c == category).unwrap()], "one tab stop: the shown category");
+            let last = slots.last().unwrap();
+            assert_eq!(last.kind, focus::Kind::Press, "{category:?}: the close button is last");
+            assert_eq!(focus::press::<Message>(Scope::Settings, slots.len() - 1), Some(Message::Close));
+            assert!(slots.len() > n + 1, "{category:?} has controls");
+        }
+    }
+
+    #[test]
+    fn tab_visits_every_tab_stop_of_every_page_in_order_and_wraps() {
+        let settings = Settings::default();
+        for category in Category::ALL {
+            let mut state = state();
+            let slots = slots_of(&mut state, category, &settings);
+            let stops: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].tab_stop && slots[i].enabled).collect();
+            state.focus.reset();
+            let mut seen = Vec::new();
+            for _ in 0..stops.len() {
+                let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::empty());
+                seen.push(state.focus.current().unwrap());
+                state.rebuild(&settings, &Keymap::default());
+            }
+            assert_eq!(seen, stops, "{category:?}");
+            assert_eq!(state.focus.shown(), stops.last().copied(), "the ring is shown on the focused control");
+            // One more Tab wraps to the first; Shift+Tab goes back to the last.
+            let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::empty());
+            assert_eq!(state.focus.current(), Some(stops[0]), "{category:?}");
+            let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::SHIFT);
+            assert_eq!(state.focus.current(), stops.last().copied(), "{category:?}");
+            let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::SHIFT);
+            assert_eq!(state.focus.current(), Some(stops[stops.len() - 2]), "{category:?}");
+        }
+    }
+
+    #[test]
+    fn every_page_has_the_kinds_of_controls_the_design_shows() {
+        let settings = Settings::default();
+        let mut state = state();
+        let count = |slots: &[focus::Slot], kind: focus::Kind| slots.iter().filter(|slot| slot.kind == kind).count();
+        let general = slots_of(&mut state, Category::General, &settings);
+        // Language (3) and log level (5) segments, three switches.
+        assert_eq!(count(&general, focus::Kind::Radio) - Category::ALL.len(), 3 + 5);
+        assert_eq!(count(&general, focus::Kind::Press), 3 + 1, "three switches and the close button");
+        let appearance = slots_of(&mut state, Category::Appearance, &settings);
+        assert_eq!(
+            count(&appearance, focus::Kind::Radio) - Category::ALL.len(),
+            crate::settings_pages::scheme_choices().len(),
+            "a card for every scheme and for following the system"
+        );
+        assert_eq!(count(&appearance, focus::Kind::Text), 1, "the font size");
+        assert_eq!(count(&appearance, focus::Kind::Adjust), 3, "font choice, font size, interface size");
+        let terminal = slots_of(&mut state, Category::Terminal, &settings);
+        assert_eq!(count(&terminal, focus::Kind::Adjust), 2, "scrollback and notification delay");
+        let keys = slots_of(&mut state, Category::Keys, &settings);
+        assert_eq!(count(&keys, focus::Kind::List), crate::keymap::Action::ALL.len(), "one chord field per action");
+    }
+
+    #[test]
+    fn arrows_choose_segments_and_step_values_and_the_sidebar_shows_pages() {
+        let settings = Settings::default();
+        let mut state = state();
+        let slots = slots_of(&mut state, Category::General, &settings);
+        // Language: the chosen segment is the tab stop; Right chooses the next one.
+        let language: Vec<usize> = (0..slots.len())
+            .filter(|&i| matches!(focus::press::<Message>(Scope::Settings, i), Some(Message::Set(Change::Language(_)))))
+            .collect();
+        assert_eq!(language.len(), 3);
+        state.focus.set(language[0], &slots);
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowRight), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Language(LanguageSetting::English))));
+        assert_eq!(state.focus.current(), Some(language[1]));
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Language(LanguageSetting::Auto))));
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowLeft), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Language(LanguageSetting::German))), "wraps");
+
+        // The sidebar: Down shows the next page and keeps the ring in the sidebar.
+        state.focus.set(0, &slots);
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowDown), Modifiers::empty());
+        assert_eq!(message, Some(Message::Select(Category::Appearance)));
+        assert_eq!(state.update(Message::Select(Category::Appearance), &settings, &Keymap::default()), Outcome::Nothing);
+        assert_eq!(state.focus.current(), Some(1), "the ring stays on the category list");
+        // A page change by the mouse forgets a ring that was inside the old page.
+        state.focus.set(8, &slots);
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &Keymap::default());
+        assert_eq!(state.focus.current(), None);
+
+        // Steppers: Left and Down make less, Right and Up more.
+        let terminal = slots_of(&mut state, Category::Terminal, &settings);
+        let scrollback = terminal.iter().position(|slot| slot.kind == focus::Kind::Adjust).unwrap();
+        state.focus.set(scrollback, &terminal);
+        let (more, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowRight), Modifiers::empty());
+        assert_eq!(more, Some(Message::Set(Change::ScrollbackLines(settings.terminal.scrollback_lines + 1000))));
+        let (less, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowDown), Modifiers::empty());
+        assert_eq!(less, Some(Message::Set(Change::ScrollbackLines(settings.terminal.scrollback_lines - 1000))));
+        let (up, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
+        assert_eq!(up, more);
+        // Enter on a stepper does nothing.
+        let (none, _) = state.key(&Key::Named(iced::keyboard::key::Named::Enter), Modifiers::empty());
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn the_arrow_keys_walk_through_the_scheme_cards_in_reading_order() {
+        use crate::schemes::{self, CustomDef};
+        let settings = Settings::default();
+        // Two custom schemes make the grid longer than the built-ins (and the last row short).
+        let make = |stem: &str| {
+            schemes::intern(CustomDef {
+                id: format!("custom:{stem}"),
+                name: format!("Grid {stem}"),
+                light: false,
+                tokens: *schemes::Scheme::Graphite.tokens(),
+                palette: schemes::Scheme::Graphite.palette().clone(),
+            })
+            .unwrap()
+        };
+        schemes::set_custom(vec![make("grid-a"), make("grid-b")]);
+        let mut state = state();
+        let slots = slots_of(&mut state, Category::Appearance, &settings);
+        let cards: Vec<usize> = (0..slots.len())
+            .filter(|&i| matches!(focus::press::<Message>(Scope::Settings, i), Some(Message::Set(Change::Scheme(_)))))
+            .collect();
+        let choices = crate::settings_pages::scheme_choices();
+        assert_eq!(cards.len(), choices.len());
+        assert_eq!(choices.len(), schemes::BUILT_IN.len() + 1 + 2, "the built-ins, following the system, two custom schemes");
+        assert_eq!(choices[2].0, crate::config::SchemeSetting::System, "Patina Dark, Patina Light, then system");
+        assert_eq!(choices.last().unwrap().1, "Grid grid-b", "custom schemes come last");
+        assert!(slots[cards[0]].tab_stop && cards[1..].iter().all(|&i| !slots[i].tab_stop), "Tab stops at the chosen card only");
+        // Right and Down move forward through the cards, Left and Up back; the ends wrap.
+        state.focus.set(cards[0], &slots);
+        for (n, (setting, _)) in choices.iter().enumerate().skip(1) {
+            let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowRight), Modifiers::empty());
+            assert_eq!(message, Some(Message::Set(Change::Scheme(*setting))), "card {n}");
+        }
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowDown), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Scheme(choices[0].0))), "wraps to the first card");
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowLeft), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Scheme(choices.last().unwrap().0))), "and back to the last");
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Scheme(choices[choices.len() - 2].0))));
+        // The page builds with the longer grid in every scheme (it scrolls).
+        for scheme in schemes::BUILT_IN {
+            crate::colors::set_scheme(scheme);
+            state.rebuild(&settings, &Keymap::default());
+            let _ = state.view(&settings, &Keymap::default(), 1.0);
+        }
+        crate::colors::set_scheme(crate::colors::Scheme::PatinaDark);
+        schemes::set_custom(Vec::new());
+    }
+
+    #[test]
+    fn every_page_builds_with_the_ring_on_any_control_in_every_scheme_and_scales() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        let settings = Settings::default();
+        for scheme in crate::schemes::BUILT_IN {
+            colors::set_scheme(scheme);
+            for scale in [70, 200] {
+                theme::dim::with_ui_scale(scale, || {
+                    for category in Category::ALL {
+                        let mut state = state();
+                        let slots = slots_of(&mut state, category, &settings);
+                        for index in [0, slots.len() / 2, slots.len() - 1] {
+                            state.focus.set(index, &slots);
+                            state.rebuild(&settings, &Keymap::default());
+                            let _ = state.view(&settings, &Keymap::default(), 1.0);
+                        }
+                    }
+                });
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
+    }
+
     #[test]
     fn categories_come_in_the_specified_order() {
         let labels: Vec<_> = Category::ALL.iter().map(|c| c.label()).collect();
-        assert_eq!(labels, ["General", "Appearance", "Terminal", "Hosts & Broadcast", "Keyboard shortcuts"]);
+        assert_eq!(labels, ["General", "Appearance", "Terminal", "Profiles", "Snippets", "Hosts & Broadcast", "Keyboard shortcuts"]);
     }
 
     #[test]
@@ -509,18 +952,54 @@ mod tests {
             let mut state = State::new();
             for category in Category::ALL {
                 state.category = category;
-                let _ = state.view(&settings, &keymap);
-                let _ = state.panel(&settings, &keymap, PANEL_SIZE);
+                let _ = state.view(&settings, &keymap, 1.0);
+                let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
             }
             state.edits = Edits { font_size: Some("x".into()), scrollback: Some("-1".into()) };
-            let _ = state.panel(&settings, &keymap, PANEL_SIZE);
+            let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
     }
 
     #[test]
+    fn categories_have_their_own_icons() {
+        for (i, a) in Category::ALL.iter().enumerate() {
+            for b in &Category::ALL[i + 1..] {
+                assert_ne!(a.glyph(), b.glyph(), "{a:?} and {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_page_builds_in_every_scheme() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        for scheme in crate::schemes::BUILT_IN {
+            colors::set_scheme(scheme);
+            let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
+            for category in Category::ALL {
+                state.category = category;
+                let _ = state.view(&settings, &keymap, 1.0);
+                let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn config_location_uses_the_home_shorthand() {
+        let home = Path::new("/home/a");
+        assert_eq!(config_location(Some(Path::new("/home/a/.config/patina/config.toml")), Some(home)), "~/.config/patina/config.toml");
+        assert_eq!(config_location(Some(Path::new("/etc/patina/config.toml")), Some(home)), "/etc/patina/config.toml");
+        assert_eq!(config_location(Some(Path::new("/home/a/.config/patina/config.toml")), None), "/home/a/.config/patina/config.toml");
+        assert_eq!(config_location(None, Some(home)), "the config file");
+    }
+
+    #[test]
     fn panel_fits_into_small_windows() {
-        assert_eq!(panel_size(Size::new(1920.0, 1080.0)), PANEL_SIZE);
+        assert_eq!(panel_size(Size::new(1920.0, 1080.0)), preferred_size());
         assert_eq!(panel_size(Size::new(500.0, 300.0)), Size::new(468.0, 268.0));
         assert_eq!(panel_size(Size::new(10.0, 10.0)), Size::new(0.0, 0.0));
     }

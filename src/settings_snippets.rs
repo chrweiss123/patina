@@ -1,0 +1,702 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The "Snippets" page of the settings dialog: the list of snippets and the editor of
+//! the selected one.
+//!
+//! Adding, duplicating, moving, deleting and the "Send Enter" switch apply at once, like
+//! the toggles on the other pages. The free text fields (name, description, text) are
+//! applied after a pause in typing, when another snippet or page is chosen and when the
+//! dialog closes, so `snippets.toml` is not rewritten on every keystroke. Only what was
+//! edited is applied. A value that cannot be used (an empty or taken name, an empty or
+//! too long text) is not applied; the page says why, below the field.
+
+use std::time::{Duration, Instant};
+
+use iced::widget::{column, container, row, space, text, text_editor};
+use iced::{Element, Length, Subscription};
+
+use crate::config::Settings;
+use crate::focus::{self, Spec};
+use crate::i18n::{fill, tr};
+use crate::overlay;
+use crate::settings_pages::{button_of, error_hint, field, page, section, setting, switch};
+use crate::settings_ui::{Change, Message};
+use crate::snippets::{self, Snippets};
+use crate::theme::{self, dim, ButtonKind};
+
+/// Pause in typing after which the text fields are applied.
+pub const SAVE_DELAY: Duration = Duration::from_millis(700);
+/// How often a pending text edit is checked while one exists.
+const TICK_INTERVAL: Duration = Duration::from_millis(250);
+const FIELD_WIDTH: f32 = 260.0;
+const TEXT_HEIGHT: f32 = 130.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Msg {
+    /// A row of the list.
+    Select(usize),
+    Add,
+    Duplicate,
+    MoveUp,
+    MoveDown,
+    Delete,
+    DeleteConfirm,
+    DeleteCancel,
+    Name(String),
+    Description(String),
+    Text(text_editor::Action),
+    /// Timer while a text edit waits to be applied.
+    Tick(Instant),
+}
+
+/// Which text fields hold edits that are not applied yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Edited {
+    name: bool,
+    description: bool,
+    text: bool,
+}
+
+impl Edited {
+    #[cfg(test)]
+    fn any(self) -> bool {
+        self.name || self.description || self.text
+    }
+}
+
+pub struct State {
+    /// The snippet being edited: an index into the list.
+    pub selected: Option<usize>,
+    pub name: String,
+    pub description: String,
+    pub text: text_editor::Content,
+    edited: Edited,
+    /// Time of the last text edit that is not applied yet.
+    pub pending_since: Option<Instant>,
+    pub confirm_delete: bool,
+}
+
+impl State {
+    pub fn new() -> Self {
+        Self {
+            selected: None,
+            name: String::new(),
+            description: String::new(),
+            text: text_editor::Content::new(),
+            edited: Edited::default(),
+            pending_since: None,
+            confirm_delete: false,
+        }
+    }
+
+    /// The page is shown: select the first snippet and fill the fields.
+    pub fn open(&mut self, settings: &Settings) {
+        self.selected = if settings.snippets.list.is_empty() { None } else { Some(0) };
+        self.load(settings);
+    }
+
+    /// Fills the fields from the selected snippet.
+    fn load(&mut self, settings: &Settings) {
+        let snippet = self.selected.and_then(|index| settings.snippets.list.get(index)).cloned().unwrap_or_default();
+        self.name = snippet.name;
+        self.description = snippet.description;
+        self.text = text_editor::Content::with_text(&snippet.text);
+        self.edited = Edited::default();
+        self.pending_since = None;
+        self.confirm_delete = false;
+    }
+
+    /// The snippets file changed from outside: show it unless the user is typing.
+    pub fn settings_reloaded(&mut self, settings: &Settings) {
+        if self.pending_since.is_some() {
+            return;
+        }
+        if self.selected.is_some_and(|index| index >= settings.snippets.list.len()) {
+            self.selected = settings.snippets.list.len().checked_sub(1);
+        }
+        self.load(settings);
+    }
+
+    /// The settings with the pending text edits, if there are any (and they change something).
+    /// Only what was edited is applied; everything else stays as `current` has it.
+    pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
+        self.pending_since.take()?;
+        let edited = std::mem::take(&mut self.edited);
+        let index = self.selected.filter(|index| *index < current.snippets.list.len())?;
+        let mut settings = current.clone();
+        let list = &mut settings.snippets;
+        if edited.name {
+            // A name that cannot be used is not applied (the page shows why).
+            let _ = list.rename(index, &self.name);
+        }
+        let snippet = &mut list.list[index];
+        if edited.description {
+            snippet.description = snippets::sanitize_description(&self.description);
+        }
+        if edited.text {
+            let cleaned = snippets::clean_text(&self.text.text());
+            if snippets::check_text(&cleaned).is_ok() {
+                snippet.text = cleaned;
+            }
+        }
+        (settings != *current).then_some(settings)
+    }
+
+    /// A timer exists only while an edit waits to be applied.
+    pub fn subscription(&self) -> Subscription<Msg> {
+        if self.pending_since.is_some() { Subscription::run(ticks) } else { Subscription::none() }
+    }
+
+    fn edit(&mut self, field: impl FnOnce(&mut Edited)) {
+        field(&mut self.edited);
+        self.pending_since = Some(Instant::now());
+    }
+
+    /// The settings with the pending edits already in them (or a plain copy).
+    fn base(&mut self, current: &Settings) -> Settings {
+        self.flush(current).unwrap_or_else(|| current.clone())
+    }
+
+    /// Handles a page message; returns new settings to apply, if any.
+    pub fn update(&mut self, msg: Msg, current: &Settings) -> Option<Settings> {
+        match msg {
+            Msg::Select(index) => {
+                let flushed = self.flush(current);
+                self.selected = Some(index);
+                self.load(flushed.as_ref().unwrap_or(current));
+                flushed
+            }
+            Msg::Add => {
+                let mut settings = self.base(current);
+                if let Some(added) = settings.snippets.add_new() {
+                    self.selected = Some(added);
+                }
+                self.load(&settings);
+                (settings != *current).then_some(settings)
+            }
+            Msg::Duplicate => {
+                let mut settings = self.base(current);
+                if let Some(copy) = self.selected.and_then(|index| settings.snippets.duplicate(index)) {
+                    self.selected = Some(copy);
+                }
+                self.load(&settings);
+                (settings != *current).then_some(settings)
+            }
+            Msg::MoveUp | Msg::MoveDown => {
+                let mut settings = self.base(current);
+                let delta = if msg == Msg::MoveUp { -1 } else { 1 };
+                if let Some(moved) = self.selected.and_then(|index| settings.snippets.shift(index, delta)) {
+                    self.selected = Some(moved);
+                }
+                self.load(&settings);
+                (settings != *current).then_some(settings)
+            }
+            Msg::Delete => {
+                self.confirm_delete = self.selected.is_some();
+                None
+            }
+            Msg::DeleteCancel => {
+                self.confirm_delete = false;
+                None
+            }
+            Msg::DeleteConfirm => {
+                let mut settings = self.base(current);
+                if let Some(index) = self.selected.filter(|_| self.confirm_delete) {
+                    settings.snippets.remove(index);
+                    // The snippet that moved up takes its place, else the one before.
+                    let left = settings.snippets.list.len();
+                    self.selected = if left == 0 { None } else { Some(index.min(left - 1)) };
+                }
+                self.load(&settings);
+                (settings != *current).then_some(settings)
+            }
+            Msg::Name(text) => {
+                self.name = text;
+                self.edit(|edited| edited.name = true);
+                None
+            }
+            Msg::Description(text) => {
+                self.description = text;
+                self.edit(|edited| edited.description = true);
+                None
+            }
+            Msg::Text(action) => {
+                let edit = action.is_edit();
+                self.text.perform(action);
+                if edit {
+                    self.edit(|edited| edited.text = true);
+                }
+                None
+            }
+            Msg::Tick(now) => {
+                let due = self.pending_since.is_some_and(|since| now.duration_since(since) >= SAVE_DELAY);
+                if due { self.flush(current) } else { None }
+            }
+        }
+    }
+
+    /// Whether any text edit is waiting.
+    #[cfg(test)]
+    pub fn has_pending(&self) -> bool {
+        self.edited.any()
+    }
+}
+
+fn ticks() -> impl iced::futures::Stream<Item = Msg> {
+    crate::ticker::every(TICK_INTERVAL, || Msg::Tick(Instant::now()))
+}
+
+// ---------------------------------------------------------------------------
+// View
+// ---------------------------------------------------------------------------
+
+fn msg(msg: Msg) -> Message {
+    Message::Snippets(msg)
+}
+
+fn muted<'a>(content: String) -> Element<'a, Message> {
+    overlay::hint(content)
+}
+
+fn action_button<'a>(label: &'static str, on_press: Option<Msg>, kind: ButtonKind) -> Element<'a, Message> {
+    button_of(tr(label), kind, on_press.map(msg))
+}
+
+pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let mut sections = vec![list_section(state, &settings.snippets)];
+    if let Some((index, snippet)) = state.selected.and_then(|index| settings.snippets.list.get(index).map(|snippet| (index, snippet))) {
+        sections.push(editor_section(state, &settings.snippets, index, snippet));
+    }
+    page(sections)
+}
+
+fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Message> {
+    let mut rows: Vec<Element<'a, Message>> = Vec::new();
+    if snippets.list.is_empty() {
+        rows.push(muted(tr("No snippets yet. “New snippet” adds one.").to_owned()));
+    }
+    let group = focus::new_group();
+    for (index, snippet) in snippets.list.iter().enumerate() {
+        rows.push(list_row(group, index, snippet.name.clone(), snippets::hint_of(snippet), state.selected == Some(index)));
+    }
+    let selected = state.selected.filter(|index| *index < snippets.list.len());
+    let can_add = snippets.list.len() < snippets::MAX_SNIPPETS;
+    let delete: Element<'a, Message> = if state.confirm_delete {
+        row![
+            text(tr("Delete this snippet?")).size(dim::font_ui()),
+            action_button("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
+            action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
+        ]
+        .spacing(dim::space_m())
+        .align_y(iced::Alignment::Center)
+        .into()
+    } else {
+        action_button("Delete", selected.map(|_| Msg::Delete), ButtonKind::Danger)
+    };
+    let buttons = row![
+        action_button("New snippet", can_add.then_some(Msg::Add), ButtonKind::Secondary),
+        action_button("Duplicate", (selected.is_some() && can_add).then_some(Msg::Duplicate), ButtonKind::Secondary),
+        action_button("Move up", selected.filter(|index| *index > 0).map(|_| Msg::MoveUp), ButtonKind::Secondary),
+        action_button("Move down", selected.filter(|index| index + 1 < snippets.list.len()).map(|_| Msg::MoveDown), ButtonKind::Secondary),
+        space::horizontal(),
+        delete,
+    ]
+    .spacing(dim::space_m())
+    .align_y(iced::Alignment::Center)
+    .wrap();
+    let hint = muted(
+        tr("Snippets are inserted from the command palette (Ctrl+Shift+P) or the context menu; they go through the same checks as pasted text.").to_owned(),
+    );
+    let secrets = overlay::hint_colored(
+        tr("Do not put secrets (passwords, tokens) into snippets — they are stored in plain text in snippets.toml.").to_owned(),
+        theme::tokens().copper_text,
+    );
+    section(Some(tr("Snippets")), vec![column![hint, secrets, column(rows).spacing(dim::space_xs()), buttons].spacing(dim::space_m()).into()])
+}
+
+fn list_row<'a>(group: u32, index: usize, name: String, hint: String, selected: bool) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let content = row![
+        container(text(name).size(dim::font_ui()).wrapping(text::Wrapping::None)).width(Length::FillPortion(1)),
+        container(text(hint).size(dim::font_caption()).color(t.text_weak).wrapping(text::Wrapping::None)).width(Length::FillPortion(1)),
+    ]
+    .spacing(dim::space_l())
+    .align_y(iced::Alignment::Center);
+    let message = msg(Msg::Select(index));
+    let radius = dim::radius_button();
+    let item = iced::widget::button(container(content).center_y(Length::Fill))
+        .on_press(message.clone())
+        .width(Length::Fill)
+        .height(Length::Fixed(dim::menu_row_height()))
+        .padding([0.0, dim::scaled(10.0)])
+        .style(overlay::row_style(selected, radius));
+    focus::control(item, Spec::list_row(group, Some(message)), radius)
+}
+
+fn editor_section<'a>(state: &'a State, snippets: &'a Snippets, index: usize, snippet: &'a snippets::Snippet) -> Element<'a, Message> {
+    let width = Length::Fixed(dim::scaled(FIELD_WIDTH));
+    let mut rows: Vec<Element<'a, Message>> = vec![setting(
+        tr("Name").to_owned(),
+        Some(tr("Shown in the palette. Must be different from the other names.").to_owned()),
+        field("snippet-name", tr("e.g. Disk usage"), &state.name, |text| msg(Msg::Name(text)), width),
+    )];
+    if let Some(problem) = name_problem(state, snippets, index) {
+        rows.push(error_hint(problem.message().to_owned()));
+    }
+    rows.push(setting(
+        tr("Description").to_owned(),
+        Some(tr("Optional. Shown under the name in the palette.").to_owned()),
+        field("snippet-description", tr("optional"), &state.description, |text| msg(Msg::Description(text)), width),
+    ));
+
+    // The text, with the placeholders it holds.
+    let cleaned = snippets::clean_text(&state.text.text());
+    let found = snippets::placeholders(&cleaned);
+    let mut text_column = column![
+        text(tr("Text")).size(dim::font_ui()),
+        muted(tr("Use {{name}} for a value that is asked for before inserting. The text may have several lines.").to_owned()),
+        focus::control(
+            text_editor(&state.text)
+                .id("snippet-text")
+                .placeholder("ls -la {{folder}}")
+                .on_action(|action| msg(Msg::Text(action)))
+                .size(dim::font_ui())
+                .padding(dim::space_m() + dim::space_xxs())
+                .height(Length::Fixed(dim::scaled(TEXT_HEIGHT)))
+                .style(overlay::editor_style(dim::radius_button_large())),
+            Spec::text("snippet-text".into()),
+            dim::radius_button_large(),
+        ),
+    ]
+    .spacing(dim::space_s());
+    if let Err(problem) = snippets::check_text(&cleaned) {
+        text_column = text_column.push(error_hint(problem.message().to_owned()));
+        if state.pending_since.is_some() || state.text.text() != snippet.text {
+            text_column = text_column.push(muted(tr("The text is applied once it is valid.").to_owned()));
+        }
+    }
+    text_column = text_column.push(if found.is_empty() {
+        muted(tr("No placeholders.").to_owned())
+    } else {
+        muted(fill(tr("Placeholders: {names}"), &[("names", &found.join(", "))]))
+    });
+    rows.push(container(text_column).padding([dim::space_l(), 0.0]).into());
+
+    // Send Enter.
+    rows.push(setting(
+        tr("Send Enter").to_owned(),
+        Some(tr("Press Enter after the text, so the command runs at once. Live hosts still ask first for dangerous commands.").to_owned()),
+        switch(snippet.enter, move |on| Change::SnippetEnter(index, on)),
+    ));
+    let title = fill(tr("Snippet “{name}”"), &[("name", &snippet.name)]);
+    section(Some(&title), rows)
+}
+
+/// Why the name in the field cannot be applied, if it cannot.
+fn name_problem(state: &State, snippets: &Snippets, index: usize) -> Option<snippets::NameProblem> {
+    let name = match snippets::sanitize_name(&state.name) {
+        Some(name) => name,
+        None => return Some(snippets::NameProblem::Empty),
+    };
+    snippets.name_taken(&name, Some(index)).then_some(snippets::NameProblem::Taken)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keymap::Keymap;
+    use crate::settings_ui::{Message as UiMessage, Outcome, State as UiState};
+    use crate::snippets::Snippet;
+
+    fn settings_with(names: &[&str]) -> Settings {
+        let mut settings = Settings::default();
+        for name in names {
+            settings.snippets.list.push(Snippet { name: (*name).to_owned(), description: String::new(), text: format!("echo {name}"), enter: false });
+        }
+        settings
+    }
+
+    fn type_text(state: &mut State, text: &str, settings: &Settings) {
+        use iced::widget::text_editor::{Action, Edit};
+        for action in [Action::SelectAll, Action::Edit(Edit::Delete), Action::Edit(Edit::Paste(std::sync::Arc::new(text.into())))] {
+            assert_eq!(state.update(Msg::Text(action), settings), None);
+        }
+    }
+
+    #[test]
+    fn adding_duplicating_moving_and_deleting_keep_the_selection_sensible() {
+        let mut state = State::new();
+        let mut settings = Settings::default();
+        state.open(&settings);
+        assert_eq!(state.selected, None);
+        // Delete, duplicate and move need a snippet.
+        for msg in [Msg::Delete, Msg::Duplicate, Msg::MoveUp, Msg::MoveDown] {
+            assert_eq!(state.update(msg, &settings), None);
+        }
+        assert!(!state.confirm_delete);
+
+        settings = state.update(Msg::Add, &settings).unwrap();
+        assert_eq!((state.selected, state.name.as_str()), (Some(0), "New snippet"));
+        assert_eq!(state.text.text(), "echo \"Hello, {{name}}\"");
+        settings = state.update(Msg::Add, &settings).unwrap();
+        assert_eq!(state.selected, Some(1));
+        assert_eq!(settings.snippets.list[1].name, "New snippet 2");
+        settings = state.update(Msg::Duplicate, &settings).unwrap();
+        assert_eq!((state.selected, settings.snippets.list[2].name.as_str()), (Some(2), "New snippet 2 copy"));
+
+        // Moving follows the snippet; the ends do nothing.
+        assert_eq!(state.update(Msg::MoveDown, &settings), None);
+        settings = state.update(Msg::MoveUp, &settings).unwrap();
+        assert_eq!((state.selected, settings.snippets.list[1].name.as_str()), (Some(1), "New snippet 2 copy"));
+        settings = state.update(Msg::MoveUp, &settings).unwrap();
+        assert_eq!(state.selected, Some(0));
+        assert_eq!(state.update(Msg::MoveUp, &settings), None);
+
+        // Deleting asks first.
+        assert_eq!(state.update(Msg::Delete, &settings), None);
+        assert!(state.confirm_delete);
+        assert_eq!(state.update(Msg::DeleteCancel, &settings), None);
+        assert!(!state.confirm_delete);
+        assert_eq!(state.update(Msg::DeleteConfirm, &settings), None, "without asking nothing is deleted");
+        let _ = state.update(Msg::Delete, &settings);
+        settings = state.update(Msg::DeleteConfirm, &settings).unwrap();
+        assert_eq!(settings.snippets.list.len(), 2);
+        assert_eq!(state.selected, Some(0), "the one that moved up takes its place");
+        for _ in 0..2 {
+            let _ = state.update(Msg::Delete, &settings);
+            settings = state.update(Msg::DeleteConfirm, &settings).unwrap();
+        }
+        assert!(settings.snippets.list.is_empty());
+        assert_eq!(state.selected, None);
+    }
+
+    #[test]
+    fn text_fields_apply_on_flush_and_follow_the_rules() {
+        let mut state = State::new();
+        let mut settings = settings_with(&["Work", "Play"]);
+        state.open(&settings);
+        assert_eq!(state.update(Msg::Name("Office".into()), &settings), None);
+        assert!(state.pending_since.is_some());
+        settings = state.flush(&settings).unwrap();
+        assert_eq!(settings.snippets.list[0].name, "Office");
+        assert_eq!(state.flush(&settings), None, "nothing is pending any more");
+
+        // A name that is taken or empty is not applied.
+        for bad in ["play", "PLAY ", "", "   "] {
+            let _ = state.update(Msg::Name(bad.into()), &settings);
+            assert_eq!(state.flush(&settings), None, "{bad:?}");
+        }
+        assert!(name_problem(&state, &settings.snippets, 0).is_some());
+
+        // Description and text.
+        state.open(&settings);
+        let _ = state.update(Msg::Description("a\nb".into()), &settings);
+        type_text(&mut state, "ls {{dir}}\r\nwc -l\u{1b}", &settings);
+        settings = state.flush(&settings).unwrap();
+        assert_eq!(settings.snippets.list[0].description, "a b");
+        assert_eq!(settings.snippets.list[0].text, "ls {{dir}}\nwc -l");
+
+        // An empty text and a text that is too long are not applied; the other field still is.
+        let _ = state.update(Msg::Description("kept".into()), &settings);
+        type_text(&mut state, "   ", &settings);
+        settings = state.flush(&settings).unwrap();
+        assert_eq!(settings.snippets.list[0].description, "kept");
+        assert_eq!(settings.snippets.list[0].text, "ls {{dir}}\nwc -l");
+        type_text(&mut state, &"x".repeat(snippets::MAX_TEXT_BYTES + 1), &settings);
+        assert_eq!(state.flush(&settings), None);
+        assert_eq!(settings.snippets.list[0].text, "ls {{dir}}\nwc -l");
+    }
+
+    #[test]
+    fn only_what_was_edited_is_flushed() {
+        // The stage-17 slip: flushing wrote the page's stale copy of the other fields over newer values.
+        let mut state = State::new();
+        let settings = settings_with(&["Work"]);
+        state.open(&settings);
+        let _ = state.update(Msg::Description("typed".into()), &settings);
+        // Meanwhile the snippet's text was changed elsewhere (the file was edited by hand).
+        let mut changed = settings.clone();
+        changed.snippets.list[0].text = "echo from the file".into();
+        changed.snippets.list[0].name = "Renamed outside".into();
+        let flushed = state.flush(&changed).unwrap();
+        assert_eq!(flushed.snippets.list[0].description, "typed");
+        assert_eq!(flushed.snippets.list[0].text, "echo from the file", "the text was not edited: not touched");
+        assert_eq!(flushed.snippets.list[0].name, "Renamed outside", "the name was not edited: not touched");
+    }
+
+    #[test]
+    fn choosing_another_snippet_applies_what_was_typed_first() {
+        let mut state = State::new();
+        let mut settings = settings_with(&["Work", "Play"]);
+        state.open(&settings);
+        let _ = state.update(Msg::Description("first".into()), &settings);
+        let flushed = state.update(Msg::Select(1), &settings).expect("the edit is handed over");
+        assert_eq!(flushed.snippets.list[0].description, "first");
+        settings = flushed;
+        assert_eq!((state.selected, state.description.as_str()), (Some(1), ""));
+        assert!(!state.has_pending());
+        assert_eq!(state.update(Msg::Select(0), &settings), None, "nothing to hand over");
+        assert_eq!(state.description, "first");
+        // A change from outside is shown unless the user is typing.
+        let mut changed = settings.clone();
+        changed.snippets.list[0].description = "outside".into();
+        state.settings_reloaded(&changed);
+        assert_eq!(state.description, "outside");
+        let _ = state.update(Msg::Description("typing".into()), &changed);
+        state.settings_reloaded(&settings);
+        assert_eq!(state.description, "typing");
+        // A list that got shorter does not leave a dangling selection.
+        let _ = state.flush(&changed);
+        state.selected = Some(1);
+        let mut shorter = changed.clone();
+        shorter.snippets.list.truncate(1);
+        state.settings_reloaded(&shorter);
+        assert_eq!(state.selected, Some(0));
+        shorter.snippets.list.clear();
+        state.settings_reloaded(&shorter);
+        assert_eq!(state.selected, None);
+    }
+
+    fn state() -> UiState {
+        UiState::with_hosts(crate::settings_hosts::State::with_paths(None, None))
+    }
+
+    fn apply(state: &mut UiState, message: UiMessage, settings: &Settings) -> Settings {
+        match state.update(message, settings, &Keymap::default()) {
+            Outcome::Apply(new) => new,
+            other => panic!("expected Apply, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_dialog_wires_the_page_in() {
+        use crate::settings_ui::Category;
+        let mut ui = state();
+        let mut settings = Settings::default();
+        assert_eq!(ui.update(UiMessage::Select(Category::Snippets), &settings, &Keymap::default()), Outcome::Nothing);
+        settings = apply(&mut ui, UiMessage::Snippets(Msg::Add), &settings);
+        assert_eq!(settings.snippets.list.len(), 1);
+        // The switch applies at once; pending text goes along and is not undone.
+        assert_eq!(ui.update(UiMessage::Snippets(Msg::Description("d".into())), &settings, &Keymap::default()), Outcome::Nothing);
+        settings = apply(&mut ui, UiMessage::Set(Change::SnippetEnter(0, true)), &settings);
+        assert!(settings.snippets.list[0].enter);
+        assert_eq!(settings.snippets.list[0].description, "d");
+        assert_eq!(Change::SnippetEnter(5, true).applied_to(&settings), settings, "an index that is gone changes nothing");
+        // A timer runs while an edit is pending; leaving the page applies it.
+        let _ = ui.update(UiMessage::Snippets(Msg::Name("Renamed".into())), &settings, &Keymap::default());
+        assert_eq!(ui.subscription().units(), 1);
+        settings = apply(&mut ui, UiMessage::Select(Category::General), &settings);
+        assert_eq!(settings.snippets.list[0].name, "Renamed");
+        assert_eq!(ui.subscription().units(), 0);
+        // Closing hands over what is still pending.
+        let _ = ui.update(UiMessage::Select(Category::Snippets), &settings, &Keymap::default());
+        let _ = ui.update(UiMessage::Snippets(Msg::Description("closing".into())), &settings, &Keymap::default());
+        assert_eq!(ui.finish(&settings).map(|s| s.snippets.list[0].description.clone()), Some("closing".to_owned()));
+        // Reloads reach the page.
+        let mut outside = settings.clone();
+        outside.snippets.list[0].description = "from the file".into();
+        ui.settings_reloaded(&outside);
+        assert_eq!(ui.snippets.description, "from the file");
+    }
+
+    #[test]
+    fn the_page_builds_in_every_scheme_scales_and_languages() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        let mut settings = settings_with(&["Work", "Play"]);
+        settings.snippets.list[0].text = "scp {{file}} {{host}}:~\nsecond".into();
+        settings.snippets.list[0].description = "long ".repeat(30);
+        for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+            crate::i18n::set_language(language);
+            for scheme in crate::schemes::BUILT_IN {
+                colors::set_scheme(scheme);
+                for scale in [70, 200] {
+                    theme::dim::with_ui_scale(scale, || {
+                        let mut state = State::new();
+                        for selected in [None, Some(0), Some(1)] {
+                            state.open(&settings);
+                            state.selected = selected;
+                            state.load(&settings);
+                            let _ = view(&state, &settings);
+                        }
+                        // With problems showing and the confirmation open; with an empty list.
+                        state.selected = Some(0);
+                        let _ = state.update(Msg::Name("play".into()), &settings);
+                        type_text(&mut state, "", &settings);
+                        state.confirm_delete = true;
+                        let _ = view(&state, &settings);
+                        let _ = view(&State::new(), &Settings::default());
+                    });
+                }
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+
+    #[test]
+    fn tab_visits_every_control_of_the_page_in_order_and_wraps() {
+        use crate::focus::Scope;
+        use crate::settings_ui::Category;
+        use iced::keyboard::key::Named;
+        use iced::keyboard::{Key, Modifiers};
+        let settings = settings_with(&["Work", "Play"]);
+        for selected in [None, Some(0), Some(1)] {
+            let mut ui = state();
+            ui.category = Category::Snippets;
+            ui.snippets.open(&settings);
+            ui.snippets.selected = selected;
+            ui.snippets.load(&settings);
+            ui.rebuild(&settings, &Keymap::default());
+            let slots = focus::slots(Scope::Settings);
+            let stops: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].tab_stop && slots[i].enabled).collect();
+            let kinds: Vec<_> = stops.iter().map(|&i| slots[i].kind).collect();
+            if selected.is_some() {
+                assert_eq!(kinds.iter().filter(|kind| **kind == focus::Kind::Text).count(), 3, "name, description, text");
+            }
+            ui.focus.reset();
+            let mut seen = Vec::new();
+            for _ in 0..stops.len() {
+                let _ = ui.key(&Key::Named(Named::Tab), Modifiers::empty());
+                seen.push(ui.focus.current().unwrap());
+                ui.rebuild(&settings, &Keymap::default());
+            }
+            assert_eq!(seen, stops, "{selected:?}");
+            let _ = ui.key(&Key::Named(Named::Tab), Modifiers::empty());
+            assert_eq!(ui.focus.current(), Some(stops[0]), "wraps");
+            let _ = ui.key(&Key::Named(Named::Tab), Modifiers::SHIFT);
+            assert_eq!(ui.focus.current(), stops.last().copied());
+        }
+    }
+
+    #[test]
+    fn the_list_rows_choose_a_snippet_and_the_switch_works_from_the_keyboard() {
+        use crate::focus::Scope;
+        use crate::settings_ui::Category;
+        use iced::keyboard::key::Named;
+        use iced::keyboard::{Key, Modifiers};
+        let settings = settings_with(&["Work", "Play"]);
+        let mut ui = state();
+        ui.category = Category::Snippets;
+        ui.snippets.open(&settings);
+        ui.rebuild(&settings, &Keymap::default());
+        let slots = focus::slots(Scope::Settings);
+        let rows: Vec<usize> = (0..slots.len())
+            .filter(|&i| matches!(focus::press::<UiMessage>(Scope::Settings, i), Some(UiMessage::Snippets(Msg::Select(_)))))
+            .collect();
+        assert_eq!(rows.len(), 2);
+        ui.focus.set(rows[1], &slots);
+        let (message, _) = ui.key(&Key::Named(Named::Enter), Modifiers::empty());
+        assert_eq!(message, Some(UiMessage::Snippets(Msg::Select(1))));
+        // Down moves to the next row, like in the other lists.
+        ui.focus.set(rows[0], &slots);
+        let _ = ui.key(&Key::Named(Named::ArrowDown), Modifiers::empty());
+        assert_eq!(ui.focus.current(), Some(rows[1]));
+        // The switch.
+        let switch = (0..slots.len())
+            .find(|&i| matches!(focus::press::<UiMessage>(Scope::Settings, i), Some(UiMessage::Set(Change::SnippetEnter(0, true)))))
+            .expect("the Send Enter switch");
+        ui.focus.set(switch, &slots);
+        let (message, _) = ui.key(&Key::Named(Named::Space), Modifiers::empty());
+        assert_eq!(message, Some(UiMessage::Set(Change::SnippetEnter(0, true))));
+    }
+}
