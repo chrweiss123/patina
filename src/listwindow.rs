@@ -19,7 +19,7 @@ use crate::focus;
 use crate::theme::{self, dim};
 
 /// A list with at most this many rows is shown as it is, without a box of its own.
-pub const MAX_PLAIN_ROWS: usize = 12;
+pub const MAX_PLAIN_ROWS: usize = 8;
 
 /// Height (design pixels) assumed for a list's box before it has reported its own.
 const ASSUMED_HEIGHT: f32 = 900.0;
@@ -259,7 +259,7 @@ mod tests {
             height: 12.0 * 34.0,
         };
         let (built, slots) = build_list(5000, view, None);
-        // The box shows 12 rows; with a screenful after them: 24.
+        // A view of 12 rows; with a screenful after them: 24.
         assert_eq!(built, 24);
         assert_eq!(slots.len(), 5001, "every row has its stop, then the button");
         assert!(slots[..5000]
