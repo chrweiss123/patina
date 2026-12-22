@@ -14,7 +14,9 @@
 use crate::config::SchemeSetting;
 use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
+use crate::session_state::TabColor;
 use crate::settings_ui::Category;
+use crate::tabmenu::Choice;
 use crate::titlebar::TabId;
 
 /// Longest title, hint or list name shown, in characters.
@@ -95,6 +97,9 @@ pub enum Command {
     InsertSnippet(String),
     /// Switch to the colour scheme with this id (`system` follows the desktop); the same as choosing it in the settings.
     SetScheme(String),
+    /// Something from the menu of the visible tab (pin, protect, colour, duplicate, close
+    /// others or those to the right); the same as choosing it there.
+    TabChoice(Choice),
 }
 
 /// One line of the palette.
@@ -176,6 +181,18 @@ pub struct Snapshot<'a> {
     pub snippets: Vec<SnippetInfo>,
     /// The colour scheme setting in use (marked in the list of schemes).
     pub scheme: SchemeSetting,
+    /// The visible tab's options, for its entries (pin or unpin, ...).
+    pub tab: TabState,
+}
+
+/// The visible tab as its palette entries need it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TabState {
+    pub pinned: bool,
+    pub protected: bool,
+    pub color: Option<TabColor>,
+    /// There are tabs to the right of it.
+    pub right: bool,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -232,6 +249,7 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
 pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
     actions(snapshot, &mut entries);
+    tab_choices(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
@@ -258,6 +276,86 @@ fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             shortcut: Some(snapshot.keymap.shortcut_label(action)),
             command: Command::Action(action),
         });
+    }
+}
+
+/// What the menu of the visible tab offers besides renaming and closing (those are actions
+/// with shortcuts): pin or unpin, protect or not, duplicate, a colour, close the others or
+/// those to the right.
+fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let other = i18n::other_language();
+    let state = snapshot.tab;
+    let mut push = |id: String, english: &'static str, name: Option<&'static str>, choice| {
+        let (title, alt_title) = match name {
+            Some(name) => (
+                fill(tr(english), &[("name", tr(name))]),
+                fill(tr_in(other, english), &[("name", tr_in(other, name))]),
+            ),
+            None => (tr(english).to_owned(), tr_in(other, english).to_owned()),
+        };
+        out.push(PaletteEntry {
+            id,
+            kind: Kind::Action,
+            title,
+            alt_title: Some(alt_title),
+            hint: None,
+            shortcut: None,
+            command: Command::TabChoice(choice),
+        });
+    };
+    let pin = if state.pinned { "Unpin tab" } else { "Pin tab" };
+    push("tab-option:pin".into(), pin, None, Choice::TogglePin);
+    let protect = if state.protected {
+        "Unprotect tab"
+    } else {
+        "Protect tab"
+    };
+    push(
+        "tab-option:protect".into(),
+        protect,
+        None,
+        Choice::ToggleProtect,
+    );
+    push(
+        "tab-option:duplicate".into(),
+        "Duplicate tab",
+        None,
+        Choice::Duplicate,
+    );
+    for color in TabColor::ALL
+        .into_iter()
+        .filter(|color| state.color != Some(*color))
+    {
+        push(
+            format!("tab-option:color:{}", color.english_label().to_lowercase()),
+            "Tab colour: {name}",
+            Some(color.english_label()),
+            Choice::Color(Some(color)),
+        );
+    }
+    if state.color.is_some() {
+        push(
+            "tab-option:color:none".into(),
+            "Tab colour: none",
+            None,
+            Choice::Color(None),
+        );
+    }
+    if snapshot.tabs.len() > 1 {
+        push(
+            "tab-option:close-others".into(),
+            "Close other tabs",
+            None,
+            Choice::CloseOthers,
+        );
+    }
+    if state.right {
+        push(
+            "tab-option:close-right".into(),
+            "Close tabs to the right",
+            None,
+            Choice::CloseRight,
+        );
     }
 }
 
@@ -513,7 +611,61 @@ mod tests {
                 },
             ],
             scheme: SchemeSetting::PatinaDark,
+            tab: TabState::default(),
         }
+    }
+
+    #[test]
+    fn the_visible_tab_offers_its_menu_entries() {
+        let keymap = Keymap::default();
+        let mut state = snapshot(&keymap);
+        let has = |entries: &[PaletteEntry], id: &str| entries.iter().any(|entry| entry.id == id);
+        let entries = build(&state);
+        for id in [
+            "tab-option:pin",
+            "tab-option:protect",
+            "tab-option:duplicate",
+            "tab-option:color:copper",
+            "tab-option:close-others",
+            "action:rename_tab",
+            "action:close_tab",
+        ] {
+            assert!(has(&entries, id), "{id}");
+        }
+        assert!(!has(&entries, "tab-option:close-right"));
+        assert!(!has(&entries, "tab-option:color:none"));
+        let pin = entries
+            .iter()
+            .find(|entry| entry.id == "tab-option:pin")
+            .unwrap();
+        assert_eq!(pin.title, "Pin tab");
+        assert_eq!(pin.command, Command::TabChoice(Choice::TogglePin));
+        state.tab = TabState {
+            pinned: true,
+            protected: true,
+            color: Some(TabColor::Copper),
+            right: true,
+        };
+        state.tabs.truncate(1);
+        let entries = build(&state);
+        let title = |id: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .unwrap()
+                .title
+                .clone()
+        };
+        assert_eq!(title("tab-option:pin"), "Unpin tab");
+        assert_eq!(title("tab-option:protect"), "Unprotect tab");
+        assert_eq!(title("tab-option:color:none"), "Tab colour: none");
+        assert_eq!(title("tab-option:color:blue"), "Tab colour: Blue");
+        assert!(
+            !has(&entries, "tab-option:color:copper"),
+            "the colour in use"
+        );
+        assert!(!has(&entries, "tab-option:close-others"), "a single tab");
+        assert!(has(&entries, "tab-option:close-right"));
     }
 
     fn ids(entries: &[PaletteEntry]) -> Vec<&str> {
@@ -542,7 +694,7 @@ mod tests {
         // New actions appear without touching the palette: the list is driven by `Action::ALL`.
         let actions = entries
             .iter()
-            .filter(|entry| entry.kind == Kind::Action)
+            .filter(|entry| matches!(entry.command, Command::Action(_)))
             .count();
         assert_eq!(actions, Action::ALL.len() - 6);
     }

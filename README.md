@@ -100,6 +100,8 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+PageUp             | Previous tab                                   | `prev_tab`      |
 | Ctrl+Shift+PageUp       | Move tab left                                  | `move_tab_left` |
 | Ctrl+Shift+PageDown     | Move tab right                                 | `move_tab_right`|
+| Ctrl+F2                 | Rename tab                                     | `rename_tab`    |
+| Ctrl+F4                 | Close tab                                      | `close_tab`     |
 | Ctrl+Shift+O            | Split pane below                               | `split_below`   |
 | Ctrl+Shift+E            | Split pane to the right                        | `split_beside`  |
 | Ctrl+Shift+W            | Close pane (the last one: tab, then window)    | `close_pane`    |
@@ -186,6 +188,14 @@ cancels.
   over the tab bar to scroll when there are many tabs. A dot in front of each
   tab title shows its state: green for an ordinary tab, copper for a host
   group or broadcasting tab, red for a tab with live hosts (red wins).
+- Drag a tab to move it (Esc cancels). Double click (or Ctrl+F2) renames it;
+  an empty name brings the automatic title back. Right click opens the tab menu:
+  rename, colour, pin, protect, duplicate, close others / to the right, close.
+  Pinned tabs stay narrow at the left and only move among each other. A
+  protected tab (lock icon) asks before it closes, also when its shell exits
+  or the window closes. Duplicating copies the layout, directories and
+  profiles; host panes start disconnected. Name, colour, pinned and protected
+  are saved with the session.
 - Panes can be named: context menu "Rename pane" or Ctrl+Shift+R. The name is
   shown as a small pill at the top of the pane and replaces the tab title
   that the shell would set.

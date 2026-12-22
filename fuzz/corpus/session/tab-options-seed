@@ -1,0 +1,4 @@
+{"version":1,"active":2,"tabs":[
+{"focus":0,"tab_name":"logs","tab_color":"copper","pinned":true,"protected":true,"layout":{"type":"pane","cwd":"/tmp"}},
+{"focus":0,"tab_name":" \u001b[31mbuild\t ","tab_color":"teal","pinned":"yes","layout":{"type":"pane","name":"make"}},
+{"focus":0,"tab_color":"red","pinned":true,"protected":1,"layout":{"type":"pane","launch":{"host":"web01","connect":"ssh"}}}]}

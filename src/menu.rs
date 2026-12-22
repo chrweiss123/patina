@@ -223,8 +223,8 @@ pub fn choices(state: &State, keymap: &Keymap) -> Vec<Option<Message>> {
 /// Where the highlight goes after a key: `delta` rows down (negative: up), wrapping and
 /// skipping disabled rows; from no highlight a step down starts at the first row and a step
 /// up at the last. `None` if no row can be chosen.
-pub fn step_highlight(
-    choices: &[Option<Message>],
+pub fn step_highlight<T>(
+    choices: &[Option<T>],
     current: Option<usize>,
     delta: isize,
 ) -> Option<usize> {
@@ -243,7 +243,7 @@ pub fn step_highlight(
 }
 
 /// The first or last row that can be chosen (Home and End).
-pub fn edge_highlight(choices: &[Option<Message>], last: bool) -> Option<usize> {
+pub fn edge_highlight<T>(choices: &[Option<T>], last: bool) -> Option<usize> {
     let mut indices = (0..choices.len()).filter(|&index| choices[index].is_some());
     if last {
         indices.next_back()
@@ -458,8 +458,8 @@ mod tests {
         let with_copy = super::choices(&state(true), &keymap);
         assert_eq!(step_highlight(&with_copy, None, 1), Some(0));
         assert_eq!(with_copy[0], Some(Message::Choose(Action::Copy)));
-        assert_eq!(step_highlight(&[], None, 1), None);
-        assert_eq!(step_highlight(&[None, None], Some(0), 1), None);
+        assert_eq!(step_highlight::<Message>(&[], None, 1), None);
+        assert_eq!(step_highlight::<Message>(&[None, None], Some(0), 1), None);
     }
 
     #[test]

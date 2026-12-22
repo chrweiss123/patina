@@ -1,0 +1,620 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The menu of a tab (right click on it), the colours a tab can be marked with, and the
+//! question before a protected tab is closed.
+//!
+//! The menu looks and works like the context menu of a pane: Up and Down move the
+//! highlight (wrapping, the colour swatches are stops of their own, Left and Right step
+//! through them too), Home and End jump, Enter and Space choose, Escape closes. The logic
+//! is pure (`State`, `choices`, `key`); `overlay` and `confirm_dialog` only draw.
+
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, text, Space};
+use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
+
+use crate::focus::{self, Scope, Spec};
+use crate::fonts;
+use crate::i18n::{fill, tr};
+use crate::icons::{self, Glyph};
+use crate::keymap::{Action, Keymap};
+use crate::overlay::{self, CardKind, Place};
+use crate::session_state::TabColor;
+use crate::theme::{self, dim, ButtonKind, PillKind};
+use crate::titlebar::TabId;
+
+/// The colour a tab mark is drawn in.
+pub fn color_of(color: TabColor) -> Color {
+    let t = theme::tokens();
+    match color {
+        TabColor::Verdigris => t.verdigris,
+        TabColor::Copper => t.copper,
+        TabColor::Blue => t.info_text,
+        TabColor::Red => t.live_text,
+    }
+}
+
+/// What a row of the menu does with the tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Rename,
+    /// Mark the tab with a colour (`None`: no colour).
+    Color(Option<TabColor>),
+    /// Pin or unpin.
+    TogglePin,
+    /// Protect or stop protecting.
+    ToggleProtect,
+    Duplicate,
+    CloseOthers,
+    CloseRight,
+    Close,
+}
+
+/// What the menu sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Message {
+    /// A click outside the menu.
+    Dismiss,
+    Choose(TabId, Choice),
+}
+
+/// The open menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct State {
+    pub tab: TabId,
+    /// Top-left corner, in window coordinates (moved into the window when drawn).
+    pub position: Point,
+    pub pinned: bool,
+    pub protected: bool,
+    pub color: Option<TabColor>,
+    /// There are other tabs to close.
+    pub others: bool,
+    /// There are tabs to the right to close.
+    pub right: bool,
+    /// The stop the keyboard is on (an index into [`choices`]).
+    pub highlight: Option<usize>,
+}
+
+/// The colour choices in display order: none first.
+fn colors() -> impl Iterator<Item = Option<TabColor>> {
+    std::iter::once(None).chain(TabColor::ALL.into_iter().map(Some))
+}
+
+/// What each keyboard stop chooses, in display order; `None` for a disabled row.
+pub fn choices(state: &State) -> Vec<Option<Choice>> {
+    let mut list = vec![Some(Choice::Rename)];
+    list.extend(colors().map(|color| Some(Choice::Color(color))));
+    list.extend([
+        Some(Choice::TogglePin),
+        Some(Choice::ToggleProtect),
+        Some(Choice::Duplicate),
+        state.others.then_some(Choice::CloseOthers),
+        state.right.then_some(Choice::CloseRight),
+        Some(Choice::Close),
+    ]);
+    list
+}
+
+/// What a key does to the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Not a key of the menu: it closes.
+    Other,
+    /// Moved the highlight; the menu stays.
+    Moved,
+    /// Enter or Space on a row.
+    Choose(Choice),
+    /// Escape.
+    Close,
+}
+
+/// Feeds a key to the menu.
+pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
+    if modifiers.control() || modifiers.alt() || modifiers.logo() {
+        return Step::Other;
+    }
+    let list = choices(state);
+    let step = |delta| crate::menu::step_highlight(&list, state.highlight, delta);
+    let highlight = match key {
+        Key::Named(Named::Escape) => return Step::Close,
+        Key::Named(Named::ArrowDown) => step(1),
+        Key::Named(Named::ArrowUp) => step(-1),
+        // Left and Right step through the colours (and on like Up and Down elsewhere).
+        Key::Named(Named::ArrowRight) => step(1),
+        Key::Named(Named::ArrowLeft) => step(-1),
+        Key::Named(Named::Home) => crate::menu::edge_highlight(&list, false),
+        Key::Named(Named::End) => crate::menu::edge_highlight(&list, true),
+        Key::Named(Named::Enter | Named::Space) => {
+            return match state
+                .highlight
+                .and_then(|index| list.get(index).copied().flatten())
+            {
+                Some(choice) => Step::Choose(choice),
+                None => Step::Other,
+            };
+        }
+        _ => return Step::Other,
+    };
+    state.highlight = highlight;
+    Step::Moved
+}
+
+fn width() -> f32 {
+    dim::menu_width().max(dim::scaled(240.0))
+}
+
+fn padding() -> f32 {
+    dim::space_s()
+}
+
+fn separator_height() -> f32 {
+    2.0 * dim::space_xs() + dim::border_width()
+}
+
+/// Height of the card: eight rows (the colour row counts as one), two separators.
+fn height() -> f32 {
+    8.0 * dim::menu_row_height() + 2.0 * separator_height() + 2.0 * padding()
+}
+
+/// The menu as a layer over the whole window; a click outside closes it.
+pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Message> {
+    let rename_key = keymap.shortcut_label(Action::RenameTab);
+    let close_key = keymap.shortcut_label(Action::CloseTab);
+    responsive(move |window: Size| {
+        let size = Size::new(width(), height());
+        let x = state.position.x.min(window.width - size.width).max(0.0);
+        let y = state.position.y.min(window.height - size.height).max(0.0);
+        let card = overlay::card(
+            menu_rows(&state, &rename_key, &close_key),
+            CardKind::Menu,
+            anim,
+        )
+        .padding(padding())
+        .width(Length::Fixed(size.width))
+        .height(Length::Fixed(size.height));
+        let positioned = container(opaque(card))
+            .padding(Padding {
+                top: y,
+                left: x,
+                right: 0.0,
+                bottom: 0.0,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill);
+        mouse_area(positioned)
+            .on_press(Message::Dismiss)
+            .on_right_press(Message::Dismiss)
+            .into()
+    })
+    .into()
+}
+
+fn menu_rows<'a>(state: &State, rename_key: &str, close_key: &str) -> Element<'a, Message> {
+    let tab = state.tab;
+    let lit = |choice: Choice| {
+        state
+            .highlight
+            .and_then(|index| choices(state).get(index).copied().flatten())
+            == Some(choice)
+    };
+    let entry = |glyph, label: &'static str, shortcut: &str, choice: Choice, enabled: bool| {
+        menu_row(
+            glyph,
+            label,
+            shortcut,
+            enabled.then_some(Message::Choose(tab, choice)),
+            choice == Choice::Close,
+            lit(choice),
+        )
+    };
+    let separator = || -> Element<'a, Message> {
+        container(overlay::divider())
+            .padding([dim::space_xs(), dim::space_s()])
+            .height(Length::Fixed(separator_height()))
+            .into()
+    };
+    column![
+        entry(
+            Glyph::Pencil,
+            "Rename tab",
+            rename_key,
+            Choice::Rename,
+            true
+        ),
+        color_row(state, &lit),
+        separator(),
+        entry(
+            Glyph::Pin,
+            if state.pinned { "Unpin tab" } else { "Pin tab" },
+            "",
+            Choice::TogglePin,
+            true
+        ),
+        entry(
+            Glyph::Lock,
+            if state.protected {
+                "Unprotect tab"
+            } else {
+                "Protect tab"
+            },
+            "",
+            Choice::ToggleProtect,
+            true
+        ),
+        entry(Glyph::Copy, "Duplicate tab", "", Choice::Duplicate, true),
+        separator(),
+        entry(
+            Glyph::Close,
+            "Close other tabs",
+            "",
+            Choice::CloseOthers,
+            state.others
+        ),
+        entry(
+            Glyph::Close,
+            "Close tabs to the right",
+            "",
+            Choice::CloseRight,
+            state.right
+        ),
+        entry(Glyph::Close, "Close tab", close_key, Choice::Close, true),
+    ]
+    .spacing(0)
+    .into()
+}
+
+/// One row: icon, label, the shortcut at the right in the weak colour. "Close tab" is drawn
+/// in the warning colour; a disabled row is muted and inert.
+fn menu_row<'a>(
+    glyph: Glyph,
+    label: &'static str,
+    shortcut: &str,
+    on_press: Option<Message>,
+    danger: bool,
+    highlighted: bool,
+) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let (text_color, icon_color) = match (on_press.is_some(), danger) {
+        (false, _) => (t.text_weak, t.text_weak),
+        (true, true) => (t.live_text, t.live_text),
+        (true, false) => (t.text, t.text_tertiary),
+    };
+    let mut content = row![
+        icons::icon(glyph, icon_color, dim::scaled(15.0)),
+        text(tr(label))
+            .size(dim::font_ui())
+            .color(text_color)
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::None),
+    ]
+    .spacing(dim::scaled(10.0))
+    .align_y(iced::Alignment::Center);
+    if !shortcut.is_empty() {
+        content = content.push(
+            text(shortcut.to_owned())
+                .size(dim::font_caption())
+                .color(t.text_weak)
+                .wrapping(text::Wrapping::None),
+        );
+    }
+    button(container(content).center_y(Length::Fill))
+        .on_press_maybe(on_press)
+        .width(Length::Fill)
+        .height(Length::Fixed(dim::menu_row_height()))
+        .padding([0.0, dim::scaled(10.0)])
+        .style(overlay::row_style(highlighted, dim::radius_button()))
+        .into()
+}
+
+/// "Colour" with a swatch per colour; the current one has a ring, "none" is a crossed circle.
+fn color_row<'a>(state: &State, lit: &dyn Fn(Choice) -> bool) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let mut swatches = row![]
+        .spacing(dim::space_xs())
+        .align_y(iced::Alignment::Center);
+    for color in colors() {
+        let choice = Choice::Color(color);
+        swatches = swatches.push(swatch(
+            color,
+            state.color == color,
+            lit(choice),
+            Message::Choose(state.tab, choice),
+        ));
+    }
+    let content = row![
+        icons::icon(Glyph::Palette, t.text_tertiary, dim::scaled(15.0)),
+        text(tr("Colour"))
+            .size(dim::font_ui())
+            .color(t.text)
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::None),
+        swatches,
+    ]
+    .spacing(dim::scaled(10.0))
+    .align_y(iced::Alignment::Center);
+    container(content)
+        .center_y(Length::Fixed(dim::menu_row_height()))
+        .width(Length::Fill)
+        .padding([0.0, dim::scaled(10.0)])
+        .into()
+}
+
+fn swatch<'a>(
+    color: Option<TabColor>,
+    current: bool,
+    highlighted: bool,
+    message: Message,
+) -> Element<'a, Message> {
+    let size = dim::scaled(22.0);
+    let dot = dim::scaled(14.0);
+    let fill_color = color.map(color_of);
+    let inner: Element<'a, Message> = match fill_color {
+        Some(fill) => container(Space::new())
+            .width(dot)
+            .height(dot)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(fill)),
+                border: Border {
+                    radius: (dot / 2.0).into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            })
+            .into(),
+        None => icons::icon(
+            Glyph::Close,
+            theme::tokens().text_tertiary,
+            dim::scaled(10.0),
+        ),
+    };
+    button(container(inner).center(Length::Fill))
+        .on_press(message)
+        .padding(0)
+        .width(size)
+        .height(size)
+        .style(move |_, status| {
+            let t = theme::tokens();
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: (highlighted || hovered).then_some(Background::Color(t.verdigris_soft)),
+                border: Border {
+                    color: if current {
+                        t.verdigris_border
+                    } else if color.is_none() {
+                        t.line
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                    width: dim::border_width(),
+                    radius: (size / 2.0).into(),
+                },
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
+/// Closing that has to be confirmed because protected tabs would be closed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingClose {
+    /// The tabs that close on "Close" (protected or not).
+    pub tabs: Vec<TabId>,
+    pub why: CloseWhy,
+}
+
+/// What asked to close.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloseWhy {
+    /// The protected tab of this name (its menu, a shortcut, its last pane closed).
+    Tab(String),
+    /// Several tabs, `protected` of them protected ("Close others", "Close to the right").
+    Tabs { protected: usize },
+    /// The window, with `protected` protected tabs.
+    Window { protected: usize },
+    /// The shell in the last pane of the protected tab of this name ended; "Keep" starts a
+    /// new one.
+    Ended(String),
+}
+
+/// The answer to the question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseMsg {
+    /// Keep everything (the default).
+    Cancel,
+    Confirm,
+}
+
+/// The question in the header of the card.
+pub fn question(why: &CloseWhy) -> String {
+    match why {
+        CloseWhy::Tab(name) => fill(
+            tr("The tab “{name}” is protected. Close it anyway?"),
+            &[("name", name)],
+        ),
+        CloseWhy::Tabs { protected: 1 } => {
+            tr("One of these tabs is protected. Close them anyway?").to_owned()
+        }
+        CloseWhy::Tabs { protected } => fill(
+            tr("{n} of these tabs are protected. Close them anyway?"),
+            &[("n", &protected.to_string())],
+        ),
+        CloseWhy::Window { protected: 1 } => {
+            tr("A protected tab is open. Close the window anyway?").to_owned()
+        }
+        CloseWhy::Window { protected } => fill(
+            tr("{n} protected tabs are open. Close the window anyway?"),
+            &[("n", &protected.to_string())],
+        ),
+        CloseWhy::Ended(name) => fill(
+            tr("The shell in the protected tab “{name}” ended. Close the tab?"),
+            &[("name", name)],
+        ),
+    }
+}
+
+/// The labels of the two buttons: keep (the default), close.
+pub fn buttons(why: &CloseWhy) -> (&'static str, &'static str) {
+    match why {
+        CloseWhy::Ended(_) => (tr("Keep tab"), tr("Close tab")),
+        CloseWhy::Window { .. } => (tr("Cancel"), tr("Close window")),
+        CloseWhy::Tab(_) => (tr("Cancel"), tr("Close tab")),
+        CloseWhy::Tabs { .. } => (tr("Cancel"), tr("Close tabs")),
+    }
+}
+
+/// The card. `shown`: the control the keyboard focus ring is drawn on (keep, close).
+pub fn confirm_dialog(
+    pending: &PendingClose,
+    anim: f32,
+    shown: Option<usize>,
+) -> Element<'_, CloseMsg> {
+    let header = row![
+        overlay::icon_tile(Glyph::Lock, PillKind::Copper),
+        text(question(&pending.why))
+            .size(dim::font_heading())
+            .font(fonts::UI_SEMIBOLD)
+            .width(Length::Fill),
+    ]
+    .spacing(dim::space_l())
+    .align_y(iced::Alignment::Center);
+    let mut content = column![header].spacing(dim::space_xxl());
+    if let CloseWhy::Ended(_) = pending.why {
+        content = content.push(overlay::hint(tr(
+            "Keeping the tab starts a new shell in it.",
+        )));
+    }
+    let (keep, close) = buttons(&pending.why);
+    let radius = dim::radius_button_large();
+    let buttons = focus::scoped(Scope::CloseConfirm, shown, || {
+        row![
+            iced::widget::space::horizontal(),
+            focus::control(
+                overlay::action(keep, ButtonKind::Secondary, Some(CloseMsg::Cancel)),
+                Spec::press(Some(CloseMsg::Cancel)),
+                radius
+            ),
+            focus::control(
+                overlay::action(close, ButtonKind::Danger, Some(CloseMsg::Confirm)),
+                Spec::press(Some(CloseMsg::Confirm)),
+                radius
+            ),
+        ]
+        .spacing(dim::space_m())
+    });
+    let card = overlay::card(content.push(buttons), CardKind::Panel, anim)
+        .padding(dim::scaled(22.0))
+        .width(Length::Fixed(dim::confirm_width()));
+    // A click beside the card cancels.
+    overlay::modal(card, Place::Center, Some(CloseMsg::Cancel), anim)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> State {
+        State {
+            tab: 3,
+            position: Point::new(10.0, 40.0),
+            pinned: false,
+            protected: false,
+            color: None,
+            others: true,
+            right: false,
+            highlight: None,
+        }
+    }
+
+    fn press(state: &mut State, named: Named) -> Step {
+        key(state, &Key::Named(named), Modifiers::empty())
+    }
+
+    #[test]
+    fn the_keyboard_walks_the_rows_and_the_swatches() {
+        let mut state = state();
+        let list = choices(&state);
+        assert_eq!(list.len(), 1 + 5 + 6);
+        assert_eq!(list[1], Some(Choice::Color(None)));
+        assert_eq!(list[5], Some(Choice::Color(Some(TabColor::Red))));
+        assert_eq!(list[10], None, "nothing to the right: disabled");
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::Other,
+            "nothing highlighted"
+        );
+        assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::Choose(Choice::Rename)
+        );
+        assert_eq!(press(&mut state, Named::ArrowRight), Step::Moved);
+        assert_eq!(press(&mut state, Named::ArrowRight), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Space),
+            Step::Choose(Choice::Color(Some(TabColor::Verdigris)))
+        );
+        assert_eq!(press(&mut state, Named::End), Step::Moved);
+        assert_eq!(press(&mut state, Named::Enter), Step::Choose(Choice::Close));
+        assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::Choose(Choice::CloseOthers),
+            "the disabled row is skipped"
+        );
+        assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
+        assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::Choose(Choice::Rename),
+            "wraps"
+        );
+        assert_eq!(press(&mut state, Named::Escape), Step::Close);
+        assert_eq!(press(&mut state, Named::Tab), Step::Other);
+        assert_eq!(
+            key(&mut state, &Key::Named(Named::ArrowDown), Modifiers::CTRL),
+            Step::Other
+        );
+    }
+
+    #[test]
+    fn questions_name_what_closes() {
+        assert!(question(&CloseWhy::Tab("Logs".into())).contains("Logs"));
+        assert!(question(&CloseWhy::Tabs { protected: 3 }).contains('3'));
+        assert!(question(&CloseWhy::Window { protected: 2 }).contains('2'));
+        assert!(question(&CloseWhy::Ended("db".into())).contains("db"));
+        assert_eq!(buttons(&CloseWhy::Ended(String::new())).0, "Keep tab");
+        assert_eq!(buttons(&CloseWhy::Tab(String::new())).0, "Cancel");
+    }
+
+    #[test]
+    fn the_menu_and_the_card_build_in_every_scheme() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        let keymap = Keymap::default();
+        for scheme in crate::schemes::BUILT_IN {
+            colors::set_scheme(scheme);
+            for scale in [70, 200] {
+                dim::with_ui_scale(scale, || {
+                    for highlight in [None, Some(0), Some(3), Some(11)] {
+                        let mut state = state();
+                        state.highlight = highlight;
+                        state.color = Some(TabColor::Blue);
+                        let _ = overlay(state, &keymap, 1.0);
+                    }
+                    for why in [
+                        CloseWhy::Tab("a".into()),
+                        CloseWhy::Tabs { protected: 2 },
+                        CloseWhy::Window { protected: 1 },
+                        CloseWhy::Ended("b".into()),
+                    ] {
+                        let pending = PendingClose { tabs: vec![1], why };
+                        let _ = confirm_dialog(&pending, 1.0, Some(0));
+                    }
+                    for color in TabColor::ALL {
+                        let _ = color_of(color);
+                    }
+                });
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
+    }
+}

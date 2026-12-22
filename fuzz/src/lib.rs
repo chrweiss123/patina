@@ -75,6 +75,8 @@ mod patina {
     pub mod snippets;
     pub mod startup;
     pub mod subprocess;
+    pub mod tabdrag;
+    pub mod tabmenu;
     pub mod tap;
     pub mod theme;
     pub mod themefile;

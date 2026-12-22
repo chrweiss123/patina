@@ -16,6 +16,7 @@ use iced::mouse::Interaction;
 use iced::mouse::ScrollDelta;
 use iced::widget::canvas::{Cache, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
 use iced::widget::scrollable::{self, AbsoluteOffset, Scrollbar};
+use iced::widget::text_input;
 use iced::widget::{button, container, float, mouse_area, responsive, row, stack, text, Space};
 use iced::window::Direction;
 use iced::{
@@ -109,6 +110,14 @@ pub enum Event {
     CloseTab(TabId),
     /// Pointer enters a tab or leaves all of them.
     HoverTab(Option<TabId>),
+    /// Double click on a tab: rename it.
+    RenameTab(TabId),
+    /// Right click on a tab: its menu.
+    TabMenu(TabId),
+    /// The text of the tab's rename field changed.
+    RenameInput(String),
+    /// Enter in the tab's rename field.
+    RenameCommit,
     NewTab,
     /// The arrow beside "+" (or a right click on it): choose the profile of the new tab.
     NewTabMenu,
@@ -154,6 +163,17 @@ pub struct TabLabel {
     pub shift: f32,
     /// The tab is lifted out of the strip (dragged): its slot shows the insert mark.
     pub lifted: bool,
+    /// The colour the user marked the tab with.
+    pub color: Option<crate::session_state::TabColor>,
+    /// Closing the tab asks first: a lock beside the name.
+    pub protected: bool,
+}
+
+/// The inline field while a tab is renamed.
+pub struct TabRename<'a> {
+    pub tab: TabId,
+    pub id: &'a iced::widget::Id,
+    pub value: &'a str,
 }
 
 /// The colour of a tab's status dot.
@@ -204,6 +224,8 @@ pub struct Bar<'a> {
     pub broadcast: Option<BroadcastInfo>,
     /// The focused pane's search bar is open.
     pub search_open: bool,
+    /// A tab is being renamed.
+    pub rename: Option<TabRename<'a>>,
 }
 
 /// Rough advance of a character in Inter, in em. Slightly generous, so a
@@ -613,6 +635,10 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         pinned_title_width(width)
     } else {
         title_width(width)
+    } - if tab.protected {
+        dim::scaled(12.0) + dim::space_m()
+    } else {
+        0.0
     };
     let label = text(fit_title(&tab.title, room, dim::font_ui()))
         .size(dim::font_ui())
@@ -629,7 +655,27 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         } else {
             t.text_tertiary
         });
-    let label = container(label).width(Length::Fill).clip(true);
+    let label: Element<'static, Event> = match bar.rename.as_ref().filter(|r| r.tab == tab.id) {
+        Some(rename) => text_input(tr("Tab name"), rename.value)
+            .id(rename.id.clone())
+            .on_input(Event::RenameInput)
+            .on_submit(Event::RenameCommit)
+            .size(dim::font_ui())
+            .padding([dim::scaled(1.0), dim::space_xs()])
+            .width(Length::Fill)
+            .style(rename_style)
+            .into(),
+        None => container(label).width(Length::Fill).clip(true).into(),
+    };
+    let lock = tab.protected.then(|| {
+        Element::from(glyph_canvas(
+            Glyph::Lock,
+            t.text_tertiary,
+            Some(dim::scaled(12.0)),
+            dim::scaled(12.0),
+            dim::scaled(12.0),
+        ))
+    });
     let close_size = dim::tab_close_button();
     let close: Element<'static, Event> = if show_close {
         icon_button(
@@ -645,11 +691,11 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     } else {
         Space::new().width(close_size).height(close_size).into()
     };
-    let content = if tab.pinned {
-        row![status_dot(tab.status()), label]
-    } else {
-        row![status_dot(tab.status()), label, close]
-    };
+    let mut content = row![status_dot(tab.status()), label];
+    content = content.extend(lock);
+    if !tab.pinned {
+        content = content.push(close);
+    }
     let content = content
         .spacing(dim::space_m())
         .padding(Padding {
@@ -688,8 +734,14 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
                 ..container::Style::default()
             }
         });
+    let body: Element<'static, Event> = match tab.color {
+        Some(color) => stack![body, color_mark(color, width)].into(),
+        None => body.into(),
+    };
     let area = mouse_area(body)
         .on_press(Event::SelectTab(tab.id))
+        .on_double_click(Event::RenameTab(tab.id))
+        .on_right_press(Event::TabMenu(tab.id))
         .on_enter(Event::HoverTab(Some(tab.id)))
         .on_exit(Event::HoverTab(None))
         .interaction(Interaction::Pointer);
@@ -700,6 +752,50 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         area.on_middle_press(Event::CloseTab(tab.id))
     };
     lifted(area.into(), tab, width)
+}
+
+/// The colour the user marked a tab with: a short bar at its bottom edge.
+fn color_mark(color: crate::session_state::TabColor, width: f32) -> Element<'static, Event> {
+    let inset = dim::radius_button_large();
+    let thickness = dim::scaled_hairline(3.0);
+    let bar = container(Space::new())
+        .width((width - 2.0 * inset).max(0.0))
+        .height(thickness)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(crate::tabmenu::color_of(color))),
+            border: Border {
+                radius: (thickness / 2.0).into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    container(bar)
+        .width(width)
+        .height(dim::tab_height())
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Bottom)
+        .padding(Padding {
+            bottom: dim::scaled(2.0),
+            ..Padding::ZERO
+        })
+        .into()
+}
+
+fn rename_style(_: &Theme, status: text_input::Status) -> text_input::Style {
+    let t = theme::tokens();
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    text_input::Style {
+        background: Background::Color(t.fill_faint),
+        border: Border {
+            color: if focused { t.verdigris_border } else { t.line },
+            width: dim::border_width(),
+            radius: dim::radius_small().into(),
+        },
+        icon: t.text_tertiary,
+        placeholder: t.text_weak,
+        value: t.text,
+        selection: t.verdigris_soft_strong,
+    }
 }
 
 /// How far (design pixels) a dragged tab is lifted above the strip.
@@ -1133,6 +1229,8 @@ mod tests {
             pinned: false,
             shift: 0.0,
             lifted: false,
+            color: None,
+            protected: false,
         }
     }
 

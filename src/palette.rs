@@ -570,6 +570,7 @@ mod tests {
             profiles: Vec::new(),
             snippets: Vec::new(),
             scheme: Default::default(),
+            tab: Default::default(),
         })
     }
 
@@ -956,6 +957,7 @@ mod tests {
                 },
             ],
             scheme: Default::default(),
+            tab: Default::default(),
         })
     }
 
@@ -1031,6 +1033,7 @@ mod tests {
             profiles: Vec::new(),
             snippets: Vec::new(),
             scheme: Default::default(),
+            tab: Default::default(),
         });
         let page = built
             .iter()

@@ -112,6 +112,8 @@ pub enum Key {
     PasteConfirm,
     RunConfirm,
     LinkConfirm,
+    /// The question before protected tabs are closed.
+    CloseConfirm,
     WhatsNew,
     SnippetCard,
     Menu,

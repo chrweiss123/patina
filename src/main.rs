@@ -59,6 +59,7 @@ mod snippets;
 mod startup;
 mod subprocess;
 mod tabdrag;
+mod tabmenu;
 mod tap;
 mod terminal_settings;
 #[cfg(test)]
@@ -331,6 +332,12 @@ struct Tab {
     finished: Option<notify::TabMark>,
     /// Pinned: narrow, among the pinned tabs at the left of the strip.
     pinned: bool,
+    /// Name given by the user; replaces the automatic title in the strip.
+    name: Option<String>,
+    /// Colour the user marked the tab with.
+    color: Option<session_state::TabColor>,
+    /// Closing the tab (and the window) asks first.
+    protected: bool,
 }
 
 impl Tab {
@@ -351,7 +358,27 @@ impl Tab {
             input_line: None,
             finished: None,
             pinned: false,
+            name: None,
+            color: None,
+            protected: false,
         }
+    }
+
+    /// What the user set for the tab, as the session keeps it.
+    fn options(&self) -> session_state::TabOptions {
+        session_state::TabOptions {
+            name: self.name.clone(),
+            color: self.color,
+            pinned: self.pinned,
+            protected: self.protected,
+        }
+    }
+
+    fn set_options(&mut self, options: session_state::TabOptions) {
+        self.name = options.name;
+        self.color = options.color;
+        self.pinned = options.pinned;
+        self.protected = options.protected;
     }
 }
 
@@ -385,6 +412,12 @@ struct App {
     hovered_tab: Option<TabId>,
     /// A tab pressed or dragged with the mouse.
     tab_drag: Option<tabdrag::Drag>,
+    /// The menu of a tab (right click) while it is open.
+    tab_menu: Option<tabmenu::State>,
+    /// The inline name field of a tab while it is renamed.
+    tab_rename: Option<(TabId, RenameState)>,
+    /// The question before protected tabs are closed.
+    pending_close: Option<tabmenu::PendingClose>,
     /// A pane being moved by its name (pressed, or dragged past the threshold).
     pane_drag: Option<panedrag::Drag>,
     /// What recording folders are resolved from (the process environment; tests: temporary folders).
@@ -565,6 +598,14 @@ enum Message {
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
     TabDragMove(iced::Point),
+    /// The menu of a tab.
+    TabMenu(tabmenu::Message),
+    /// The answer to the question before protected tabs are closed.
+    CloseConfirm(tabmenu::CloseMsg),
+    /// A mouse button went down while a tab is renamed: did the field keep the focus?
+    TabRenameClick,
+    /// The text field that has the keyboard focus after that click.
+    TabRenameFocus(Option<iced::widget::Id>),
     /// The button went down on a pane's name: a click or the start of a drag.
     PaneDragPress(PaneId),
     /// The pointer moved (window coordinates) while a pane name is pressed.
@@ -838,6 +879,9 @@ impl App {
             system_scheme: None,
             hovered_tab: None,
             tab_drag: None,
+            tab_menu: None,
+            tab_rename: None,
+            pending_close: None,
             pane_drag: None,
             // Tests must never write into the real documents folder: they set their own.
             recording_env: if cfg!(test) {
@@ -1024,6 +1068,7 @@ impl App {
             let mut tab = Tab::new(id, panes, focus);
             tab.title = saved.title.clone();
             tab.group = groups.get(&index).cloned();
+            tab.set_options(saved.options.clone());
             self.tabs.push(tab);
         }
     }
@@ -1077,6 +1122,7 @@ impl App {
                     focus: focus.unwrap_or(0),
                     layout,
                     group,
+                    options: tab.options(),
                 }
             })
             .collect();
@@ -1410,7 +1456,8 @@ impl App {
         }
         let tab = &mut self.tabs[index];
         if tab.panes.len() <= 1 {
-            return self.close_tab(index);
+            let id = tab.id;
+            return self.close_tabs_checked(vec![id]);
         }
         if let Some((_closed, sibling)) = tab.panes.close(handle) {
             if handle == tab.focus {
@@ -1678,7 +1725,9 @@ impl App {
         use titlebar::Event as Bar;
         match event {
             Bar::SelectTab(id) => {
-                if let Some(index) = self.tab_index(id) {
+                // A press in the name field of a tab places the cursor; it does not drag.
+                let renaming = self.tab_rename.as_ref().is_some_and(|(tab, _)| *tab == id);
+                if let Some(index) = self.tab_index(id).filter(|_| !renaming) {
                     self.select_tab(index);
                     self.tab_drag = Some(tabdrag::Drag::press(
                         id,
@@ -1688,12 +1737,21 @@ impl App {
                     ));
                 }
             }
-            Bar::CloseTab(id) => {
-                if let Some(index) = self.tab_index(id) {
-                    return self.close_tab(index);
+            Bar::CloseTab(id) => return self.close_tabs_checked(vec![id]),
+            Bar::HoverTab(hovered) => self.hovered_tab = hovered,
+            Bar::RenameTab(id) => return self.open_tab_rename(id),
+            Bar::TabMenu(id) => self.open_tab_menu(id),
+            Bar::RenameInput(value) => {
+                if let Some((_, rename)) = &mut self.tab_rename {
+                    // Control characters never enter the field; the length is bounded.
+                    rename.value = value
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(panename::MAX_NAME_CHARS)
+                        .collect();
                 }
             }
-            Bar::HoverTab(hovered) => self.hovered_tab = hovered,
+            Bar::RenameCommit => self.finish_tab_rename(true),
             Bar::NewTab => self.new_tab(),
             Bar::NewTabMenu => self.open_profile_menu(),
             Bar::OpenSettings => self.open_settings(),
@@ -1715,7 +1773,7 @@ impl App {
             }
             Bar::Minimize => return Self::window_task(|id| iced::window::minimize(id, true)),
             Bar::ToggleMaximize => return Self::window_task(iced::window::toggle_maximize),
-            Bar::CloseWindow => return self.quit(),
+            Bar::CloseWindow => return self.request_quit(),
             Bar::Resize(direction) => {
                 return Self::window_task(move |id| iced::window::drag_resize(id, direction))
             }
@@ -2217,9 +2275,19 @@ impl App {
                 if self.pending_paste.is_some() {
                     return self.paste_confirmation_key(&key, modifiers);
                 }
+                if self.pending_close.is_some() {
+                    return self.close_confirm_key(&key, modifiers);
+                }
                 // An open context menu closes first (Escape only closes the menu).
-                if self.menu.take().is_some() || self.profile_menu.take().is_some() {
+                if self.menu.take().is_some()
+                    || self.profile_menu.take().is_some()
+                    || self.tab_menu.take().is_some()
+                {
                     return Task::none();
+                }
+                // Enter and Escape in the name field of a tab.
+                if let Some(task) = self.tab_rename_key(&key) {
+                    return task;
                 }
                 // Keys of the broadcast input line belong to it, not to the pane's fields.
                 if self.input_line_focused {
@@ -2252,7 +2320,7 @@ impl App {
             }
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => self.command_finished(pane, &info),
-            Message::CloseRequested => return self.quit(),
+            Message::CloseRequested => return self.request_quit(),
             Message::Housekeeping => {
                 self.save_session();
                 return self.watch_connections();
@@ -2267,6 +2335,8 @@ impl App {
                     || self.whats_new.is_some()
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
+                    || self.tab_rename.is_some()
+                    || self.pending_close.is_some()
                     || self.host_dialog.is_some()
                     || self.snippet_card.is_some()
                     || self.link_confirm.is_some()
@@ -2279,6 +2349,22 @@ impl App {
             Message::Paste(None) => {}
             Message::GridResized(event) => self.tab_mut().panes.resize(event.split, event.ratio),
             Message::Title(event) => return self.update_title(event),
+            Message::TabMenu(message) => return self.tab_menu_message(message),
+            Message::CloseConfirm(answer) => return self.close_confirm_message(answer),
+            Message::TabRenameClick => {
+                return iced::advanced::widget::operate(focus::focused_text_field())
+                    .map(Message::TabRenameFocus);
+            }
+            Message::TabRenameFocus(focused) => {
+                // The click went elsewhere: the name is kept as typed.
+                let kept = self
+                    .tab_rename
+                    .as_ref()
+                    .is_some_and(|(_, rename)| focused.as_ref() == Some(&rename.id));
+                if !kept {
+                    self.finish_tab_rename(true);
+                }
+            }
             Message::TabDragMove(position) => {
                 let layout = self.strip();
                 let x = titlebar::strip_x(position.x, self.tab_scroll);
@@ -2413,6 +2499,8 @@ impl App {
         match action {
             Action::Search => return self.open_search(),
             Action::RenamePane => return self.open_rename(),
+            Action::RenameTab => return self.open_tab_rename(self.tab().id),
+            Action::CloseTab => return self.close_tabs_checked(vec![self.tab().id]),
             Action::ZoomIn => self.zoom(Zoom::In),
             Action::ZoomOut => self.zoom(Zoom::Out),
             Action::ZoomReset => self.zoom(Zoom::Reset),
@@ -2463,6 +2551,9 @@ impl App {
         let Some(bytes) = action.shell_bytes() else {
             return Task::none();
         };
+        if let Some((_, rename)) = self.tab_rename.as_ref() {
+            return iced::widget::operation::focus(rename.id.clone());
+        }
         if let Some(rename) = self.focused().rename.as_ref() {
             return iced::widget::operation::focus(rename.id.clone());
         }
@@ -2586,6 +2677,7 @@ impl App {
     /// Is a dialog or card with buttons open (one that Enter and Space operate)?
     fn dialog_open(&self) -> bool {
         self.settings_dialog.is_some()
+            || self.pending_close.is_some()
             || self.host_dialog.is_some()
             || self.snippet_card.is_some()
             || self.whats_new.is_some()
@@ -2751,6 +2843,10 @@ impl App {
         if self.pending_run.is_some() {
             return self.run_confirmation_key(key, modifiers);
         }
+        // So is the question before protected tabs close: Enter and Escape keep them.
+        if self.pending_close.is_some() {
+            return self.close_confirm_key(key, modifiers);
+        }
         // So is the question before a program's link is opened: Enter and Escape cancel.
         if self.link_confirm.is_some() {
             return self.link_confirmation_key(key, modifiers);
@@ -2784,8 +2880,11 @@ impl App {
                 return task;
             }
         }
-        // The menu of profiles works like the context menu.
+        // The menu of profiles and the menu of a tab work like the context menu.
         if let Some(task) = self.profile_menu_key(key, modifiers) {
+            return task;
+        }
+        if let Some(task) = self.tab_menu_key(key, modifiers) {
             return task;
         }
         // The context menu: Up, Down, Home and End move the highlight, Enter and Space choose it.
@@ -2800,8 +2899,12 @@ impl App {
         if !is_modifier && self.menu.take().is_some() && matches!(key, Key::Named(Named::Escape)) {
             return Task::none();
         }
-        if !is_modifier && self.profile_menu.take().is_some() {
+        if !is_modifier && (self.profile_menu.take().is_some() || self.tab_menu.take().is_some()) {
             return Task::none();
+        }
+        // The name field of a tab: Enter keeps the name, Escape the old one.
+        if let Some(task) = self.tab_rename_key(key) {
+            return task;
         }
         let searching = self.focused().search.is_some();
         let renaming = self.focused().rename.is_some();
@@ -3712,6 +3815,8 @@ impl App {
                 lifted: self
                     .tab_drag
                     .is_some_and(|drag| drag.is_active() && drag.tab == tab.id),
+                color: tab.color,
+                protected: tab.protected,
             })
             .collect();
         let broadcast = tab.broadcast.then(|| {
@@ -3731,6 +3836,14 @@ impl App {
                 maximized: self.maximized,
                 broadcast,
                 search_open: self.focused().search.is_some(),
+                rename: self
+                    .tab_rename
+                    .as_ref()
+                    .map(|(tab, rename)| titlebar::TabRename {
+                        tab: *tab,
+                        id: &rename.id,
+                        value: &rename.value,
+                    }),
             },
             &self.logo,
         )
@@ -3752,6 +3865,22 @@ impl App {
         if let Some(state) = &self.profile_menu {
             layers.push(
                 profile_menu::overlay(state, appear(anim::Key::Menu)).map(Message::ProfileMenu),
+            );
+        }
+        if let Some(state) = self.tab_menu {
+            layers.push(
+                tabmenu::overlay(state, &self.keymap, appear(anim::Key::Menu))
+                    .map(Message::TabMenu),
+            );
+        }
+        if let Some(pending) = &self.pending_close {
+            layers.push(
+                tabmenu::confirm_dialog(
+                    pending,
+                    appear(anim::Key::CloseConfirm),
+                    self.confirm_focus.shown(),
+                )
+                .map(Message::CloseConfirm),
             );
         }
         if let Some(pending) = &self.pending_paste {
@@ -3989,6 +4118,16 @@ impl App {
                     _ => None,
                 },
             ));
+        }
+        // While a tab is renamed, a click elsewhere keeps the name (the field lost the focus).
+        if self.tab_rename.is_some() {
+            subscriptions.push(iced::event::listen_with(|event, _status, _window| {
+                matches!(
+                    event,
+                    iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
+                )
+                .then_some(Message::TabRenameClick)
+            }));
         }
         // A pane name is pressed: follow the pointer and the release anywhere in the window.
         if self.pane_drag.is_some() {
@@ -4317,13 +4456,320 @@ impl App {
     }
 }
 
+/// The tab menu, renaming, pinning, protecting, duplicating and closing tabs.
+impl App {
+    /// Opens the menu of tab `id` below it.
+    fn open_tab_menu(&mut self, id: TabId) {
+        let Some(index) = self.tab_index(id) else {
+            return;
+        };
+        self.menu = None;
+        self.profile_menu = None;
+        self.input_line_focused = false;
+        self.finish_tab_rename(true);
+        let layout = self.strip();
+        let x = layout.slot_left(index) - self.tab_scroll - titlebar::strip_x(0.0, 0.0);
+        let tab = &self.tabs[index];
+        self.tab_menu = Some(tabmenu::State {
+            tab: id,
+            position: iced::Point::new(
+                x.max(0.0),
+                theme::dim::header_height() - theme::dim::space_xs(),
+            ),
+            pinned: tab.pinned,
+            protected: tab.protected,
+            color: tab.color,
+            others: self.tabs.len() > 1,
+            right: index + 1 < self.tabs.len(),
+            highlight: None,
+        });
+    }
+
+    fn tab_menu_message(&mut self, message: tabmenu::Message) -> Task<Message> {
+        self.tab_menu = None;
+        match message {
+            tabmenu::Message::Dismiss => Task::none(),
+            tabmenu::Message::Choose(id, choice) => self.tab_choice(id, choice),
+        }
+    }
+
+    /// Carries out a choice of the tab menu (or the palette) for tab `id`.
+    fn tab_choice(&mut self, id: TabId, choice: tabmenu::Choice) -> Task<Message> {
+        use tabmenu::Choice;
+        let Some(index) = self.tab_index(id) else {
+            return Task::none();
+        };
+        match choice {
+            Choice::Rename => return self.open_tab_rename(id),
+            Choice::Color(color) => self.tabs[index].color = color,
+            Choice::TogglePin => self.set_pinned(index, !self.tabs[index].pinned),
+            Choice::ToggleProtect => self.tabs[index].protected = !self.tabs[index].protected,
+            Choice::Duplicate => self.duplicate_tab(index),
+            Choice::CloseOthers => {
+                let others = self
+                    .tabs
+                    .iter()
+                    .map(|tab| tab.id)
+                    .filter(|other| *other != id);
+                return self.close_tabs_checked(others.collect());
+            }
+            Choice::CloseRight => {
+                let right = self.tabs[index + 1..].iter().map(|tab| tab.id).collect();
+                return self.close_tabs_checked(right);
+            }
+            Choice::Close => return self.close_tabs_checked(vec![id]),
+        }
+        Task::none()
+    }
+
+    /// Keys of the open tab menu (see `tabmenu::key`); `None` for any other key, which
+    /// closes the menu.
+    fn tab_menu_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let state = self.tab_menu.as_mut()?;
+        match tabmenu::key(state, key, modifiers) {
+            tabmenu::Step::Moved => Some(Task::none()),
+            tabmenu::Step::Choose(choice) => {
+                let id = state.tab;
+                Some(self.tab_menu_message(tabmenu::Message::Choose(id, choice)))
+            }
+            tabmenu::Step::Close => {
+                self.tab_menu = None;
+                Some(Task::none())
+            }
+            tabmenu::Step::Other => None,
+        }
+    }
+
+    /// Pins the tab at `index` (it moves behind the last pinned tab) or unpins it (it moves
+    /// in front of the first unpinned tab). The shown tab stays the same.
+    fn set_pinned(&mut self, index: usize, pinned: bool) {
+        if self.tabs[index].pinned == pinned {
+            return;
+        }
+        let shown = self.tab().id;
+        let mut tab = self.tabs.remove(index);
+        tab.pinned = pinned;
+        let at = self.pinned_count();
+        self.tabs.insert(at, tab);
+        self.active = self.tab_index(shown).unwrap_or(0);
+    }
+
+    /// Opens a copy of the tab at `index` beside it: the same split layout, directories,
+    /// profiles, pane and tab names and options. Host panes come back disconnected (as after
+    /// a restart): nothing connects by itself.
+    fn duplicate_tab(&mut self, index: usize) {
+        let mut saved = self.snapshot();
+        if index >= saved.tabs.len() {
+            return;
+        }
+        let mut tab = saved.tabs.swap_remove(index);
+        // A copy does not join the host group.
+        tab.group = None;
+        let copy = session_state::Snapshot::new(0, vec![tab]);
+        let current = self.focused().session.window_size();
+        let size = GridSize {
+            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
+            lines: usize::from(current.num_lines).max(MIN_LINES),
+        };
+        let before = self.tabs.len();
+        let shown = self.active;
+        self.restore_tabs(&copy, size);
+        if self.tabs.len() == before {
+            self.active = shown;
+            return;
+        }
+        // Right beside the original, so also in its area (pinned or not).
+        self.active = before;
+        self.move_tab(before, index + 1);
+        self.select_tab(self.active);
+    }
+
+    /// Opens the inline name field of tab `id` (and puts the keyboard focus into it).
+    fn open_tab_rename(&mut self, id: TabId) -> Task<Message> {
+        let Some(index) = self.tab_index(id) else {
+            return Task::none();
+        };
+        match &self.tab_rename {
+            // Already open: the focus goes back into it (a double click in it selects a word).
+            Some((tab, rename)) if *tab == id => {
+                return iced::widget::operation::focus(rename.id.clone())
+            }
+            Some(_) => self.finish_tab_rename(true),
+            None => {}
+        }
+        self.tab_menu = None;
+        self.input_line_focused = false;
+        self.tab_drag = None;
+        let current = Self::tab_label(&self.tabs[index]);
+        let rename = self
+            .tab_rename
+            .get_or_insert_with(|| (id, RenameState::new(Some(&current))));
+        let focus = iced::widget::operation::focus(rename.1.id.clone());
+        focus.chain(iced::widget::operation::select_all(rename.1.id.clone()))
+    }
+
+    /// Closes the name field; with `apply` its text becomes the tab's name (empty text: the
+    /// automatic title again).
+    fn finish_tab_rename(&mut self, apply: bool) {
+        let Some((id, rename)) = self.tab_rename.take() else {
+            return;
+        };
+        let Some(index) = self.tab_index(id) else {
+            return;
+        };
+        if !apply {
+            return;
+        }
+        let tab = &mut self.tabs[index];
+        let name = panename::sanitize_name(&rename.value);
+        // The automatic title typed back unchanged does not become a fixed name.
+        let automatic = {
+            let saved = tab.name.take();
+            let label = Self::tab_label(tab);
+            tab.name = saved;
+            label
+        };
+        tab.name = name.filter(|name| tab.name.is_some() || *name != automatic);
+    }
+
+    /// Keys of the tab's name field: Enter keeps the text, Escape the old name. `None` for
+    /// other keys.
+    fn tab_rename_key(&mut self, key: &Key) -> Option<Task<Message>> {
+        self.tab_rename.as_ref()?;
+        match key {
+            Key::Named(Named::Enter) => self.finish_tab_rename(true),
+            Key::Named(Named::Escape) => self.finish_tab_rename(false),
+            _ => return None,
+        }
+        Some(Task::none())
+    }
+
+    /// Closes the tabs `ids`; if one of them is protected, asks first.
+    fn close_tabs_checked(&mut self, ids: Vec<TabId>) -> Task<Message> {
+        let protected: Vec<usize> = ids
+            .iter()
+            .filter_map(|id| self.tab_index(*id))
+            .filter(|index| self.tabs[*index].protected)
+            .collect();
+        let why = match protected.as_slice() {
+            [] => return self.close_tabs_now(&ids),
+            [index] if ids.len() == 1 => {
+                tabmenu::CloseWhy::Tab(Self::tab_label(&self.tabs[*index]))
+            }
+            _ => tabmenu::CloseWhy::Tabs {
+                protected: protected.len(),
+            },
+        };
+        self.ask_close(tabmenu::PendingClose { tabs: ids, why });
+        Task::none()
+    }
+
+    /// Closes the tabs `ids` without asking.
+    fn close_tabs_now(&mut self, ids: &[TabId]) -> Task<Message> {
+        let mut tasks = Vec::new();
+        for id in ids {
+            if let Some(index) = self.tab_index(*id) {
+                tasks.push(self.close_tab(index));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    /// Opens the question before closing (Cancel has the focus).
+    fn ask_close(&mut self, pending: tabmenu::PendingClose) {
+        self.menu = None;
+        self.profile_menu = None;
+        self.tab_menu = None;
+        self.tab_drag = None;
+        self.pending_close = Some(pending);
+        // Cancel (the first button) has the focus; Enter keeps everything.
+        self.confirm_focus = focus::Ring::starting_at(0);
+        focus::clear(focus::Scope::CloseConfirm);
+    }
+
+    /// The window is to close: with protected tabs open, ask first.
+    fn request_quit(&mut self) -> Task<Message> {
+        let protected = self.tabs.iter().filter(|tab| tab.protected).count();
+        if protected == 0 {
+            return self.quit();
+        }
+        self.ask_close(tabmenu::PendingClose {
+            tabs: Vec::new(),
+            why: tabmenu::CloseWhy::Window { protected },
+        });
+        Task::none()
+    }
+
+    fn close_confirm_message(&mut self, answer: tabmenu::CloseMsg) -> Task<Message> {
+        let Some(pending) = self.pending_close.take() else {
+            return Task::none();
+        };
+        match (answer, pending.why) {
+            (tabmenu::CloseMsg::Confirm, tabmenu::CloseWhy::Window { .. }) => self.quit(),
+            (tabmenu::CloseMsg::Confirm, _) => self.close_tabs_now(&pending.tabs),
+            (tabmenu::CloseMsg::Cancel, tabmenu::CloseWhy::Ended(_)) => {
+                for id in &pending.tabs {
+                    self.restart_shell(*id);
+                }
+                Task::none()
+            }
+            (tabmenu::CloseMsg::Cancel, _) => Task::none(),
+        }
+    }
+
+    /// Keys while the question is open: Enter and Escape keep everything; Tab moves between
+    /// the buttons, Enter and Space press the one with the focus.
+    fn close_confirm_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        if matches!(key, Key::Named(Named::Escape)) {
+            return self.close_confirm_message(tabmenu::CloseMsg::Cancel);
+        }
+        match focus::card_key(
+            &mut self.confirm_focus,
+            focus::Scope::CloseConfirm,
+            key,
+            modifiers,
+            (Named::Enter, tabmenu::CloseMsg::Cancel),
+        ) {
+            Some(message) => self.close_confirm_message(message),
+            None => Task::none(),
+        }
+    }
+
+    /// The shell of the last pane of a protected tab ended and the tab is kept: a new shell
+    /// starts in its place (same directory, profile and name).
+    fn restart_shell(&mut self, id: TabId) {
+        let Some(index) = self.tab_index(id) else {
+            return;
+        };
+        let handle = self.tabs[index].focus;
+        let Some(old) = self.tabs[index].panes.get(handle) else {
+            return;
+        };
+        let current = old.session.window_size();
+        let size = GridSize {
+            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
+            lines: usize::from(current.num_lines).max(MIN_LINES),
+        };
+        let cwd = old.session.working_directory();
+        let (name, profile) = (old.name.clone(), old.profile.clone());
+        let Some(mut pane) = self.spawn_profile(size, cwd, profile.as_deref(), false, true) else {
+            return;
+        };
+        pane.name = name;
+        if let Some(slot) = self.tabs[index].panes.get_mut(handle) {
+            *slot = pane;
+        }
+    }
+}
+
 /// Host groups and broadcast.
 impl App {
     /// Text of a tab in the tab strip: its fixed title (group tabs), otherwise the
     /// title of its focused pane, otherwise the shell's name.
     fn tab_label(tab: &Tab) -> String {
-        tab.title
+        tab.name
             .clone()
+            .or_else(|| tab.title.clone())
             .or_else(|| Self::tab_title(tab).map(str::to_owned))
             .unwrap_or_else(fallback_title)
     }
@@ -5089,6 +5535,10 @@ impl App {
         code: Option<i32>,
     ) -> Task<Message> {
         let keep = self.settings.hosts.keep_ended_connections;
+        // The last pane of a protected tab: the tab does not just close.
+        let last_protected = self.tabs[index].protected && self.tabs[index].panes.len() == 1;
+        let tab_id = self.tabs[index].id;
+        let tab_name = Self::tab_label(&self.tabs[index]);
         let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -5107,7 +5557,8 @@ impl App {
                     Task::none()
                 };
             }
-            if keep {
+            // A protected tab keeps its last host pane like this too (it can connect again).
+            if keep || last_protected {
                 pane.status = connection::Status::Ended {
                     code: code.or(recorded),
                 };
@@ -5117,6 +5568,21 @@ impl App {
                 // what the process printed last after it has reported the exit code.
                 return Task::none();
             }
+        }
+        if last_protected {
+            // Asked once: the plain `Exit` after `ChildExit` changes nothing.
+            if self
+                .pending_close
+                .as_ref()
+                .is_some_and(|pending| pending.tabs == [tab_id])
+            {
+                return Task::none();
+            }
+            self.ask_close(tabmenu::PendingClose {
+                tabs: vec![tab_id],
+                why: tabmenu::CloseWhy::Ended(tab_name),
+            });
+            return Task::none();
         }
         self.close_pane_at(index, handle)
     }
@@ -5494,6 +5960,12 @@ impl App {
                 })
                 .collect(),
             scheme: self.settings.appearance.scheme,
+            tab: palette_entries::TabState {
+                pinned: self.tab().pinned,
+                protected: self.tab().protected,
+                color: self.tab().color,
+                right: self.active + 1 < self.tabs.len(),
+            },
         }
     }
 
@@ -5661,6 +6133,10 @@ impl App {
                     self.select_tab(index);
                 }
                 Task::none()
+            }
+            Command::TabChoice(choice) => {
+                let id = self.tab().id;
+                self.tab_choice(id, choice)
             }
         }
     }
@@ -6094,9 +6570,10 @@ impl App {
         let mut keys = Vec::new();
         let flags = [
             (
-                self.menu.is_some() || self.profile_menu.is_some(),
+                self.menu.is_some() || self.profile_menu.is_some() || self.tab_menu.is_some(),
                 Key::Menu,
             ),
+            (self.pending_close.is_some(), Key::CloseConfirm),
             (self.pending_paste.is_some(), Key::PasteConfirm),
             (self.pending_run.is_some(), Key::RunConfirm),
             (self.link_confirm.is_some(), Key::LinkConfirm),
@@ -7004,6 +7481,258 @@ mod tests {
         assert!(app.tab_drag.is_some());
         chord(&mut app, "T");
         assert!(app.tab_drag.is_none());
+    }
+
+    fn tab_event(app: &mut App, event: titlebar::Event) {
+        let _ = app.update(Message::Title(event));
+    }
+
+    fn tab_choice(app: &mut App, id: TabId, choice: tabmenu::Choice) {
+        tab_event(app, titlebar::Event::TabMenu(id));
+        assert_eq!(app.tab_menu.map(|menu| menu.tab), Some(id));
+        let _ = app.update(Message::TabMenu(tabmenu::Message::Choose(id, choice)));
+        assert!(app.tab_menu.is_none());
+    }
+
+    #[test]
+    fn tabs_are_renamed_inline() {
+        let mut app = app();
+        chord(&mut app, "T");
+        let id = app.tabs[0].id;
+        let automatic = App::tab_label(&app.tabs[0]);
+        // Double click: the field opens with the title; unchanged it fixes nothing.
+        tab_event(&mut app, titlebar::Event::RenameTab(id));
+        assert_eq!(
+            app.tab_rename
+                .as_ref()
+                .map(|(tab, r)| (*tab, r.value.clone())),
+            Some((id, automatic.clone()))
+        );
+        let _ = app.view();
+        tab_event(&mut app, titlebar::Event::RenameCommit);
+        assert!(app.tab_rename.is_none());
+        assert_eq!(app.tabs[0].name, None);
+        // Enter keeps the name (cleaned, without control characters).
+        tab_event(&mut app, titlebar::Event::RenameTab(id));
+        tab_event(
+            &mut app,
+            titlebar::Event::RenameInput(" Logs\u{7}  ".into()),
+        );
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert_eq!(app.tabs[0].name.as_deref(), Some("Logs"));
+        assert_eq!(App::tab_label(&app.tabs[0]), "Logs");
+        // Escape keeps the old name.
+        tab_event(&mut app, titlebar::Event::RenameTab(id));
+        tab_event(&mut app, titlebar::Event::RenameInput("other".into()));
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        assert!(app.tab_rename.is_none());
+        assert_eq!(app.tabs[0].name.as_deref(), Some("Logs"));
+        // A click elsewhere (the field lost the focus) keeps the text.
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::RenameTab)));
+        assert_eq!(
+            app.tab_rename.as_ref().map(|(tab, _)| *tab),
+            Some(app.tab().id)
+        );
+        tab_event(&mut app, titlebar::Event::RenameInput("build".into()));
+        let _ = app.update(Message::TabRenameFocus(None));
+        assert_eq!(app.tab().name.as_deref(), Some("build"));
+        // Empty: the automatic title again.
+        tab_event(&mut app, titlebar::Event::RenameTab(id));
+        tab_event(&mut app, titlebar::Event::RenameInput("   ".into()));
+        tab_event(&mut app, titlebar::Event::RenameCommit);
+        assert_eq!(app.tabs[0].name, None);
+        assert_eq!(App::tab_label(&app.tabs[0]), automatic);
+        // While the field is open, keys never reach the shell and pastes are dropped.
+        tab_event(&mut app, titlebar::Event::RenameTab(id));
+        assert!(app.update(Message::Paste(Some("x".into()))).units() == 0);
+    }
+
+    #[test]
+    fn the_tab_menu_colours_pins_and_protects() {
+        let mut app = app();
+        chord(&mut app, "T");
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        tab_choice(
+            &mut app,
+            ids[1],
+            tabmenu::Choice::Color(Some(session_state::TabColor::Copper)),
+        );
+        assert_eq!(app.tabs[1].color, Some(session_state::TabColor::Copper));
+        // Pinning moves the tab to the pinned ones at the left; the shown tab stays.
+        let shown = app.tab().id;
+        tab_choice(&mut app, ids[2], tabmenu::Choice::TogglePin);
+        assert_eq!(tab_ids(&app), vec![ids[2], ids[0], ids[1]]);
+        assert!(app.tabs[0].pinned);
+        assert_eq!(app.tab().id, shown);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::TogglePin);
+        assert_eq!(tab_ids(&app), vec![ids[2], ids[1], ids[0]]);
+        assert_eq!(app.pinned_count(), 2);
+        // The keyboard moves keep the areas apart.
+        app.select_tab(1);
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::MoveTabRight)));
+        assert_eq!(
+            tab_ids(&app),
+            vec![ids[2], ids[1], ids[0]],
+            "not out of the pinned area"
+        );
+        // Unpinning: in front of the other tabs.
+        tab_choice(&mut app, ids[2], tabmenu::Choice::TogglePin);
+        assert_eq!(tab_ids(&app), vec![ids[1], ids[2], ids[0]]);
+        tab_choice(&mut app, ids[0], tabmenu::Choice::ToggleProtect);
+        assert!(app.tabs[2].protected);
+        // The strip and the menu build with all of it.
+        tab_event(&mut app, titlebar::Event::TabMenu(ids[0]));
+        let _ = app.view();
+        // Keys: Down, Enter renames; any other key closes the menu.
+        named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.tab_menu.is_none());
+        assert_eq!(app.tab_rename.as_ref().map(|(tab, _)| *tab), Some(ids[0]));
+        // The session keeps the options and brings them back.
+        let snapshot = app.snapshot();
+        let options: Vec<_> = snapshot
+            .tabs
+            .iter()
+            .map(|tab| tab.options.clone())
+            .collect();
+        assert!(options[0].pinned && !options[1].pinned);
+        assert_eq!(options[0].color, Some(session_state::TabColor::Copper));
+        assert!(options[2].protected);
+        let mut restored = app_without_tabs();
+        restored.restore_tabs(
+            &snapshot,
+            GridSize {
+                columns: 80,
+                lines: 24,
+            },
+        );
+        let back: Vec<_> = restored.tabs.iter().map(|tab| tab.options()).collect();
+        assert_eq!(back, options);
+    }
+
+    /// An app whose tabs were all removed (to restore a snapshot into).
+    fn app_without_tabs() -> App {
+        let mut app = app();
+        app.tabs.clear();
+        app.active = 0;
+        app
+    }
+
+    #[test]
+    fn protected_tabs_ask_before_they_close() {
+        let mut app = app();
+        chord(&mut app, "T");
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::ToggleProtect);
+        // Its close button: asked, Cancel (the focus) keeps it.
+        tab_event(&mut app, titlebar::Event::CloseTab(ids[1]));
+        assert!(matches!(
+            app.pending_close.as_ref().map(|pending| &pending.why),
+            Some(tabmenu::CloseWhy::Tab(_))
+        ));
+        let _ = app.view();
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.pending_close.is_none());
+        assert_eq!(tab_ids(&app), ids);
+        // Ctrl+Shift+W in its last pane, and the shortcut for the tab: asked too.
+        app.select_tab(1);
+        chord(&mut app, "W");
+        assert!(app.pending_close.is_some());
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::CloseTab)));
+        assert!(app.pending_close.is_some());
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Confirm));
+        assert_eq!(tab_ids(&app), vec![ids[0], ids[2]]);
+        // The shortcut (Ctrl+F4) for an unprotected tab closes it at once.
+        chord(&mut app, "T");
+        let extra = app.tab().id;
+        named_key(&mut app, Named::F4, Modifiers::CTRL);
+        assert!(app.pending_close.is_none());
+        assert!(app.tab_index(extra).is_none());
+        // "Close others" with a protected one among them: one question for all.
+        tab_choice(&mut app, ids[0], tabmenu::Choice::ToggleProtect);
+        chord(&mut app, "T");
+        let before = tab_ids(&app);
+        tab_choice(&mut app, ids[2], tabmenu::Choice::CloseOthers);
+        assert_eq!(
+            app.pending_close
+                .as_ref()
+                .map(|pending| pending.why.clone()),
+            Some(tabmenu::CloseWhy::Tabs { protected: 1 })
+        );
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Cancel));
+        assert_eq!(tab_ids(&app), before);
+        // Unprotected tabs to the right close at once.
+        tab_choice(&mut app, ids[2], tabmenu::Choice::CloseRight);
+        assert!(app.pending_close.is_none());
+        assert_eq!(tab_ids(&app), vec![ids[0], ids[2]]);
+        // The window: asked while a protected tab is open.
+        let _ = app.update(Message::CloseRequested);
+        assert_eq!(
+            app.pending_close
+                .as_ref()
+                .map(|pending| pending.why.clone()),
+            Some(tabmenu::CloseWhy::Window { protected: 1 })
+        );
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Cancel));
+        assert_eq!(tab_ids(&app), vec![ids[0], ids[2]]);
+    }
+
+    #[test]
+    fn the_shell_ending_in_a_protected_tab_asks_and_keeping_starts_a_new_one() {
+        let mut app = app();
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::ToggleProtect);
+        let old = app.tabs[1]
+            .panes
+            .iter()
+            .next()
+            .map(|(_, pane)| pane.id)
+            .unwrap();
+        let _ = app.update(Message::Term(old, TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::Term(old, TermEvent::Exit(None)));
+        assert!(matches!(
+            app.pending_close.as_ref().map(|pending| &pending.why),
+            Some(tabmenu::CloseWhy::Ended(_))
+        ));
+        assert_eq!(tab_ids(&app), ids, "the tab stays while asked");
+        let _ = app.view();
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        assert_eq!(tab_ids(&app), ids);
+        let new = app.tabs[1]
+            .panes
+            .iter()
+            .next()
+            .map(|(_, pane)| pane.id)
+            .unwrap();
+        assert_ne!(new, old, "a new shell runs in the tab");
+        // Closing it after all.
+        let _ = app.update(Message::Term(new, TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Confirm));
+        assert_eq!(tab_ids(&app), vec![ids[0]]);
+    }
+
+    #[test]
+    fn a_tab_is_duplicated_beside_it() {
+        let mut app = app();
+        chord(&mut app, "E");
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        app.tabs[0].name = Some("Work".into());
+        app.tabs[0].color = Some(session_state::TabColor::Blue);
+        tab_choice(&mut app, ids[0], tabmenu::Choice::Duplicate);
+        assert_eq!(app.tabs.len(), 3);
+        assert_eq!(app.tabs[0].id, ids[0]);
+        assert_eq!(app.tabs[2].id, ids[1]);
+        let copy = &app.tabs[1];
+        assert_eq!(app.active, 1, "the copy is shown");
+        assert_eq!(copy.panes.len(), 2, "the same split");
+        assert_eq!(copy.name.as_deref(), Some("Work"));
+        assert_eq!(copy.color, Some(session_state::TabColor::Blue));
+        let _ = app.view();
     }
 
     #[test]
@@ -9685,12 +10414,14 @@ mod tests {
             active: 1,
             tabs: vec![
                 TabSnap {
+                    options: session_state::TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 1,
                     layout: nested.clone(),
                 },
                 TabSnap {
+                    options: session_state::TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 0,
