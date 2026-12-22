@@ -194,15 +194,6 @@ pub fn footer_style(card_radius: f32) -> impl Fn(&iced::Theme) -> container::Sty
 
 // ---- Pills, chips and tags ----
 
-/// A fully round small label (11 px semibold), as in the pane header.
-#[allow(dead_code)] // for the settings dialog (next stage)
-pub fn pill<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<'a, M> {
-    container(text(label).size(dim::font_caption()).font(fonts::UI_SEMIBOLD))
-        .padding(theme::pill_padding())
-        .style(theme::pill_style(kind))
-        .into()
-}
-
 /// A round status chip (12 px), e.g. "8 hosts", "1 invalid"; also the filter chips.
 pub fn chip<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<'a, M> {
     container(text(label).size(dim::font_small()).font(fonts::UI_MEDIUM))

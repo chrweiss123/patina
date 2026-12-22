@@ -118,7 +118,7 @@ impl Block {
     }
 
     /// The lines of the typed command (from the end of the prompt up to the line before the output).
-    #[allow(dead_code)] // part of the block API for features built on it
+    #[cfg(test)]
     pub fn cmd_lines(&self) -> Option<std::ops::Range<i64>> {
         Some(self.cmd_start?.line..self.output_start?)
     }

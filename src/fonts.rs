@@ -35,10 +35,8 @@ pub const DEJAVU_FAMILY: &str = "DejaVu Sans Mono";
 /// The UI font (Regular); also the application's default font.
 pub const UI_FONT: Font = Font::with_name("Inter");
 /// UI font, Medium weight (tab labels, buttons).
-#[allow(dead_code)] // used by the new bars and dialogs of the following stages
 pub const UI_MEDIUM: Font = Font { weight: Weight::Medium, ..UI_FONT };
 /// UI font, SemiBold weight (headings).
-#[allow(dead_code)] // used by the new bars and dialogs of the following stages
 pub const UI_SEMIBOLD: Font = Font { weight: Weight::Semibold, ..UI_FONT };
 /// The default terminal font (used when no family is configured).
 pub const TERMINAL_FONT: Font = Font::with_name(TERMINAL_FAMILY);

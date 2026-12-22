@@ -10,15 +10,11 @@
 //! * Dimensions: the functions in [`dim`] (radii, spacing, bar and control sizes,
 //!   font sizes). They are functions so the interface scale is applied in one place.
 //! * Shadows: [`shadow_overlay`] & co. return an `iced::Shadow`.
-//! * Styles: [`container_style`], [`pane_style`], [`pill_style`], [`scrim_style`],
+//! * Styles: [`container_style`], [`pane_style_in`], [`pill_style`], [`scrim_style`],
 //!   [`button_style`] — ready-made closures for `.style(...)`.
 //!
 //! The terminal's ANSI colors, selection and search highlight stay in `colors`;
 //! only the terminal background is shared with the pane color defined here.
-
-// The helpers are adopted stage by stage (title bar, panes, overlays, settings);
-// unused ones are removed in the final cleanup.
-#![allow(dead_code)]
 
 use crate::colors::{self, Scheme};
 use iced::widget::{button, container};
@@ -267,6 +263,7 @@ pub fn tokens() -> &'static Tokens {
 }
 
 /// `color` (with its alpha) drawn over the opaque `background`.
+#[cfg(test)]
 pub fn over(color: Color, background: Color) -> Color {
     let a = color.a;
     Color {
@@ -428,7 +425,6 @@ pub mod dim {
         new_tab_menu_button = 18.0;
         window_button = 26.0;
         logo = 22.0;
-        icon_header = 17.0;
 
         // Title bar
         /// Maximum width of a tab.
@@ -460,12 +456,10 @@ pub mod dim {
         resize_corner = 12.0;
 
         // Pills and rows
-        pill_height = 20.0;
         pill_padding_x = 9.0;
         pill_padding_y = 3.0;
         menu_row_height = 34.0;
         list_row_height = 40.0;
-        list_row_height_large = 44.0;
         control_height = 36.0;
         field_height = 40.0;
         glow_width = 3.0;
@@ -564,8 +558,6 @@ fn border(color: Color, width: f32, radius: f32) -> Border {
 /// Which kind of surface a card is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
-    /// Plain card (no shadow), e.g. inside a dialog.
-    Card,
     /// Floating overlay with the large shadow.
     Overlay,
     /// Context menu.
@@ -601,7 +593,7 @@ pub fn container_style(surface: Surface, radius: f32) -> impl Fn(&iced::Theme) -
                     Surface::Menu => shadow_menu(),
                     Surface::Floating => shadow_card(),
                     Surface::BroadcastBar => shadow_bar_bottom(),
-                    Surface::Card | Surface::Window => Shadow::default(),
+                    Surface::Window => Shadow::default(),
                 },
                 ..container::Style::default()
             },
@@ -658,11 +650,12 @@ pub enum PaneKind {
     Excluded,
 }
 
+#[cfg(test)]
 pub fn pane_style(kind: PaneKind) -> impl Fn(&iced::Theme) -> container::Style {
     pane_style_in(kind, None)
 }
 
-/// Like [`pane_style`], for a pane that is drawn in another scheme than the window
+/// Like the unscoped pane style, for a pane that is drawn in another scheme than the window
 /// (its profile's): the pane's own surface follows that scheme, the rest of the window does not.
 pub fn pane_style_in(kind: PaneKind, scheme: Option<Scheme>) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| {
