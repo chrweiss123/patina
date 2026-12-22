@@ -17,9 +17,10 @@ use crate::config::{OnStart, Settings};
 use crate::focus;
 use crate::i18n::{fill, tr};
 use crate::layouts::{self, LayoutId, Layouts};
+use crate::listwindow;
 use crate::settings_pages::{
-    button_of, error_hint, field, list_row, muted, page, section, segmented, setting, switch_with,
-    SaveTimer,
+    button_of, error_hint, field, list_row, list_row_stop, muted, page, section, segmented,
+    setting, switch_with, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{dim, ButtonKind};
@@ -27,6 +28,8 @@ use crate::theme::{dim, ButtonKind};
 /// The id of the name field (the app puts the cursor there after saving a new layout).
 pub const NAME_FIELD: &str = "layout-name";
 const FIELD_WIDTH: f32 = 260.0;
+/// Id of the box of a long list.
+const LIST_ID: &str = "settings-layout-list";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
@@ -40,6 +43,8 @@ pub enum Msg {
     DeleteCancel,
     /// Timer while a name edit waits to be applied.
     Tick(Instant),
+    /// The box of a long list was scrolled.
+    ListScrolled(listwindow::View),
 }
 
 pub struct State {
@@ -54,6 +59,8 @@ pub struct State {
     /// When the name edit is applied.
     pub save: SaveTimer,
     pub confirm_delete: bool,
+    /// Where the box of a long list is scrolled to.
+    pub list_view: listwindow::View,
 }
 
 impl State {
@@ -65,6 +72,7 @@ impl State {
             edited: false,
             save: SaveTimer::default(),
             confirm_delete: false,
+            list_view: listwindow::View::default(),
         }
     }
 
@@ -185,6 +193,10 @@ impl State {
             }
             Msg::Tick(now) if self.save.due(now) => self.flush(current),
             Msg::Tick(_) => None,
+            Msg::ListScrolled(view) => {
+                self.list_view = view;
+                None
+            }
         }
     }
 }
@@ -269,19 +281,29 @@ fn list_section<'a>(state: &'a State, layouts: &'a Layouts) -> Element<'a, Messa
         ));
     }
     let group = focus::new_group();
-    for (index, layout) in layouts.list.iter().enumerate() {
-        let mut hint = layout.summary();
-        if layouts.is_start(index) {
-            hint = format!("{hint} · {}", tr("start layout"));
-        }
-        rows.push(list_row(
-            group,
-            msg(Msg::Select(index)),
-            layout.name.clone(),
-            hint,
-            state.selected == Some(index),
-        ));
-    }
+    let list = listwindow::page_list(
+        LIST_ID,
+        layouts.list.len(),
+        state.list_view,
+        dim::menu_row_height(),
+        dim::space_xs(),
+        |index| {
+            let layout = &layouts.list[index];
+            let mut hint = layout.summary();
+            if layouts.is_start(index) {
+                hint = format!("{hint} · {}", tr("start layout"));
+            }
+            list_row(
+                group,
+                msg(Msg::Select(index)),
+                layout.name.clone(),
+                hint,
+                state.selected == Some(index),
+            )
+        },
+        |index| list_row_stop(group, msg(Msg::Select(index))),
+        |view| msg(Msg::ListScrolled(view)),
+    );
     let selected = state.selected.filter(|index| *index < layouts.list.len());
     let delete: Element<'a, Message> = if state.confirm_delete {
         row![
@@ -304,7 +326,7 @@ fn list_section<'a>(state: &'a State, layouts: &'a Layouts) -> Element<'a, Messa
     section(
         Some(tr("Saved layouts")),
         vec![
-            column![hint, column(rows).spacing(dim::space_xs()), buttons]
+            column![hint, column(rows).spacing(dim::space_xs()), list, buttons]
                 .spacing(dim::space_m())
                 .into(),
         ],

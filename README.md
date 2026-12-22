@@ -441,6 +441,10 @@ cannot be changed) starts your usual shell, exactly as Patina always did.
   hand-edits take effect within about two seconds.
 * A split pane starts with the profile of the pane it is split from, in the
   same directory. The start directory of a profile only counts for new tabs.
+* Changes to a profile reach its open panes as far as they can: a new **name**
+  and a new **colour scheme** apply at once (the panes follow a rename);
+  shell, arguments, start directory and variables apply to panes started
+  afterwards (the page says so).
 * The session remembers the profile **name** per pane. A profile that no
   longer exists gives the default profile, quietly (one line in the log).
 * **Colour scheme** (Global, System or any of the [colour schemes](#colour-schemes)) paints the terminal text area
@@ -817,7 +821,9 @@ followed (a link is reported).
 
 Open with the gear in the title bar, the context menu entry "Settings" or
 Ctrl+Comma. Changes apply immediately and are written to the
-[configuration file](#configuration-file).
+[configuration file](#configuration-file). Long lists (snippets, layouts, host
+lists) scroll in a box of their own; like the shortcut list, they build only
+the rows near the visible part, so thousands of entries stay smooth.
 
 | Page               | Option                 | Values (default first)                              |
 |--------------------|------------------------|-----------------------------------------------------|

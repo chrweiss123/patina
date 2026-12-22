@@ -1448,6 +1448,76 @@ mod tests {
     }
 
     #[test]
+    fn long_lists_keep_one_stop_per_row_and_reach_rows_out_of_view() {
+        let mut settings = Settings::default();
+        settings.snippets.list = (0..crate::snippets::MAX_SNIPPETS)
+            .map(|n| crate::snippets::Snippet {
+                name: format!("snippet {n}"),
+                text: "echo".into(),
+                ..crate::snippets::Snippet::default()
+            })
+            .collect();
+        let mut state = state();
+        let count = |slots: &[focus::Slot], kind: focus::Kind| {
+            slots.iter().filter(|slot| slot.kind == kind).count()
+        };
+        let slots = slots_of(&mut state, Category::Snippets, &settings);
+        assert_eq!(
+            count(&slots, focus::Kind::List),
+            crate::snippets::MAX_SNIPPETS
+        );
+        // The last row is far out of the box; its stop selects it all the same.
+        let last = slots
+            .iter()
+            .rposition(|slot| slot.kind == focus::Kind::List)
+            .unwrap();
+        assert_eq!(
+            focus::press::<Message>(Scope::Settings, last),
+            Some(Message::Snippets(settings_snippets::Msg::Select(
+                crate::snippets::MAX_SNIPPETS - 1
+            )))
+        );
+        // With the ring on it, it is built and the stops stay where they were.
+        state.focus.set(last, &slots);
+        let again = slots_of(&mut state, Category::Snippets, &settings);
+        assert_eq!(again, slots);
+        // Thousands of host lists: two buttons each, whether built or not.
+        let dir = crate::test_dir::TempDir::new();
+        let lists_file = dir.join("lists.toml");
+        let mut state = State::with_hosts(settings_hosts::State::with_paths(
+            Some(lists_file.clone()),
+            None,
+        ));
+        let plain = {
+            let mut fresh =
+                State::with_hosts(settings_hosts::State::with_paths(Some(lists_file), None));
+            count(
+                &slots_of(&mut fresh, Category::Hosts, &settings),
+                focus::Kind::Press,
+            )
+        };
+        state.hosts.lists = (0..3000)
+            .map(|n| crate::hosts::lists::HostList {
+                name: format!("list {n}"),
+                user: None,
+                hosts: vec!["web-01".into()],
+            })
+            .collect();
+        let slots = slots_of(&mut state, Category::Hosts, &settings);
+        assert_eq!(count(&slots, focus::Kind::Press), plain + 2 * 3000);
+        // Scrolling the box changes nothing about the stops.
+        let _ = state.hosts.update(
+            settings_hosts::Msg::ListsScrolled(crate::listwindow::View {
+                offset: 64.0 * 2000.0,
+                height: 400.0,
+            }),
+            &settings,
+        );
+        assert_eq!(slots_of(&mut state, Category::Hosts, &settings), slots);
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
     fn every_page_has_the_kinds_of_controls_the_design_shows() {
         let settings = Settings::default();
         let mut state = state();

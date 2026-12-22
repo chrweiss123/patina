@@ -44,6 +44,7 @@ mod patina {
     pub mod layouts;
     pub mod linkcard;
     pub mod links;
+    pub mod listwindow;
     pub mod logging;
     pub mod menu;
     pub mod mouse_report;

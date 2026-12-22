@@ -17,29 +17,34 @@ use crate::focus::{self, Spec};
 use crate::fonts;
 use crate::i18n::tr;
 use crate::keymap::{Action, Chord, Keymap};
+use crate::listwindow;
 use crate::overlay;
 use crate::theme::{self, dim, ButtonKind};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, row, scrollable, space, text};
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
+use iced::widget::{button, column, container, row, space, text};
+use iced::{Alignment, Background, Border, Color, Element, Length};
 
 /// Page state: which action waits for a key press and the last error.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
     /// The action whose chord is being captured.
     capturing: Option<Action>,
     /// Error of the last rejected chord, shown under the row of that action.
     error: Option<(Action, String)>,
+    /// Where the list is scrolled to (only the rows near the visible part are built).
+    view: listwindow::View,
 }
 
 /// Messages of the page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Msg {
     StartCapture(Action),
     CancelCapture,
     Reset(Action),
     ResetAll,
+    /// The list was scrolled.
+    Scrolled(listwindow::View),
 }
 
 /// True while a chord field waits for a key press.
@@ -50,8 +55,13 @@ pub fn capturing(state: &State) -> bool {
 /// Handles a page message. `Some(map)` = the new override map to store in
 /// `settings.keys` (the keymap must be rebuilt from it).
 pub fn update(state: &mut State, msg: Msg, keymap: &Keymap) -> Option<BTreeMap<String, String>> {
+    if let Msg::Scrolled(view) = msg {
+        state.view = view;
+        return None;
+    }
     state.error = None;
     match msg {
+        Msg::Scrolled(_) => None,
         Msg::StartCapture(action) => {
             state.capturing = Some(action);
             None
@@ -151,15 +161,40 @@ pub const LIST_ID: &str = "keys-list";
 
 /// The page: a scrollable list of all actions and a "Reset all" button.
 pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
-    let mut list = column![].width(Length::Fill);
     // Up and Down move between the chord fields.
     let group = focus::new_group();
-    for (i, action) in Action::ALL.iter().enumerate() {
-        if i > 0 {
-            list = list.push(overlay::divider());
-        }
-        list = list.push(action_row(group, state, keymap, *action));
-    }
+    let error_row = state.error.as_ref().map(|(failed, _)| *failed);
+    let pitch = move |i: usize| {
+        let extra = if error_row == Some(Action::ALL[i]) {
+            ROW_ERROR_HEIGHT
+        } else {
+            0.0
+        };
+        dim::scaled(ROW_HEIGHT + extra)
+    };
+    let list = listwindow::list(
+        LIST_ID,
+        Action::ALL.len(),
+        state.view,
+        Length::Fill,
+        pitch,
+        |i| {
+            let row = action_row(group, state, keymap, Action::ALL[i]);
+            if i == 0 {
+                row
+            } else {
+                column![overlay::divider(), row].into()
+            }
+        },
+        |i| {
+            let (chord, reset) = row_stops(state, keymap, Action::ALL[i]);
+            let _ = focus::register_with_id(Spec::list_row(group, Some(chord)));
+            if let Some(reset) = reset {
+                let _ = focus::register_with_id(Spec::press(Some(reset)));
+            }
+        },
+        Msg::Scrolled,
+    );
     let any_override = !keymap.overrides().is_empty();
     let reset_all = focus::control(
         overlay::compact_action(
@@ -170,25 +205,29 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
         Spec::press(any_override.then_some(Msg::ResetAll)),
         dim::radius_button(),
     );
-    column![
-        scrollable(
-            container(list)
-                .padding(Padding {
-                    right: dim::space_l(),
-                    ..Padding::ZERO
-                })
-                .width(Length::Fill)
-        )
-        .id(LIST_ID)
-        .direction(theme::scroll_vertical())
+    column![list, row![space::horizontal(), reset_all],]
+        .spacing(dim::space_l())
+        .width(Length::Fill)
         .height(Length::Fill)
-        .style(theme::scrollbar_style),
-        row![space::horizontal(), reset_all],
-    ]
-    .spacing(dim::space_l())
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+        .into()
+}
+
+/// Height of a row of the list with its divider (design pixels), and what the error line adds.
+const ROW_HEIGHT: f32 = 52.0;
+const ROW_ERROR_HEIGHT: f32 = 20.0;
+
+/// What the keyboard stops of an action's row send: the chord field, and "Reset shortcut"
+/// if the shortcut is not the default one. The same for a built row and one out of view.
+fn row_stops(state: &State, keymap: &Keymap, action: Action) -> (Msg, Option<Msg>) {
+    let press = if state.capturing == Some(action) {
+        Msg::CancelCapture
+    } else {
+        Msg::StartCapture(action)
+    };
+    (
+        press,
+        (!keymap.is_default(action)).then_some(Msg::Reset(action)),
+    )
 }
 
 fn action_row<'a>(
@@ -222,11 +261,7 @@ fn action_row<'a>(
             .into()
         }
     };
-    let press = if waiting {
-        Msg::CancelCapture
-    } else {
-        Msg::StartCapture(action)
-    };
+    let (press, reset) = row_stops(state, keymap, action);
     let chord_field = button(caps)
         .on_press(press)
         .padding([dim::space_s(), dim::space_m()])
@@ -237,14 +272,10 @@ fn action_row<'a>(
         dim::radius_button(),
     );
 
-    let reset: Element<'a, Msg> = if modified {
+    let reset: Element<'a, Msg> = if let Some(reset) = reset {
         focus::control(
-            overlay::compact_action(
-                tr("Reset shortcut"),
-                ButtonKind::Ghost,
-                Some(Msg::Reset(action)),
-            ),
-            Spec::press(Some(Msg::Reset(action))),
+            overlay::compact_action(tr("Reset shortcut"), ButtonKind::Ghost, Some(reset)),
+            Spec::press(Some(reset)),
             dim::radius_button(),
         )
     } else {
@@ -269,6 +300,8 @@ fn action_row<'a>(
     container(content)
         .padding([dim::space_s(), 0.0])
         .width(Length::Fill)
+        .height(Length::Fill)
+        .center_y(Length::Fill)
         .into()
 }
 

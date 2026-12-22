@@ -518,6 +518,10 @@ fn editor_section<'a>(
     if let Some(problem) = name_problem(state, profiles, index) {
         rows.push(error_hint(problem.message().to_owned()));
     }
+    rows.push(muted(
+        tr("Name and color scheme apply to open panes at once; shell, arguments, start directory and variables to new panes.")
+            .to_owned(),
+    ));
 
     // Shell and arguments.
     rows.push(setting(

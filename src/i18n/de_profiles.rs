@@ -142,4 +142,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("…and more.", "…und mehr."),
     ("The variables are applied once every line is valid.", "Die Variablen gelten, sobald jede Zeile gültig ist."),
     ("Profile “{name}”", "Profil „{name}“"),
+    (
+        "Name and color scheme apply to open panes at once; shell, arguments, start directory and variables to new panes.",
+        "Name und Farbschema gelten sofort auch für offene Panes; Shell, Argumente, Startverzeichnis und Variablen erst für neue Panes.",
+    ),
 ];

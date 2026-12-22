@@ -430,6 +430,11 @@ pub(crate) fn list_row<'a>(
     focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
 
+/// The keyboard stop of a [`list_row`] that is not built (a long list, see `listwindow`).
+pub(crate) fn list_row_stop(group: u32, message: Message) {
+    let _ = focus::register_with_id(Spec::list_row(group, Some(message)));
+}
+
 /// An entry of a pick list: the value and the text shown for it.
 #[derive(Clone, PartialEq)]
 struct Choice<T> {

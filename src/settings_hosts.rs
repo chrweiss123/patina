@@ -24,6 +24,7 @@ use crate::config::{
 use crate::focus::{self, Spec};
 use crate::hosts::{self, history, lists, lists::HostList};
 use crate::i18n::{fill, tr};
+use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
     button_of, error_hint, field, page, range_hint, section, segmented, setting, step_targets,
@@ -64,6 +65,8 @@ pub enum Msg {
     EditorHosts(text_editor::Action),
     EditorSave,
     EditorCancel,
+    /// The box of a long list of host lists was scrolled.
+    ListsScrolled(listwindow::View),
 }
 
 /// The inline editor of one host list.
@@ -167,6 +170,8 @@ pub struct State {
     pub lists_error: Option<String>,
     pub confirm_delete: Option<String>,
     pub editor: Option<ListEditor>,
+    /// Where the box of a long list of host lists is scrolled to.
+    pub lists_view: listwindow::View,
 }
 
 impl State {
@@ -201,6 +206,7 @@ impl State {
             lists_error: None,
             confirm_delete: None,
             editor: None,
+            lists_view: listwindow::View::default(),
         }
     }
 
@@ -407,6 +413,10 @@ impl State {
             }
             Msg::EditorCancel => {
                 self.editor = None;
+                None
+            }
+            Msg::ListsScrolled(view) => {
+                self.lists_view = view;
                 None
             }
         }
@@ -885,12 +895,38 @@ fn lists_section<'a>(state: &'a State) -> Element<'a, Message> {
     if state.lists.is_empty() && state.lists_error.is_none() {
         rows.push(muted(tr("No host lists yet.").to_owned()));
     }
-    for list in &state.lists {
-        match &state.editor {
-            Some(editor) if editor.original.as_deref() == Some(list.name.as_str()) => {
-                rows.push(list_editor(editor))
+    let editing = |list: &HostList| {
+        state
+            .editor
+            .as_ref()
+            .filter(|editor| editor.original.as_deref() == Some(list.name.as_str()))
+    };
+    if state.lists.len() <= listwindow::MAX_PLAIN_ROWS {
+        for list in &state.lists {
+            match editing(list) {
+                Some(editor) => rows.push(list_editor(editor)),
+                None => rows.push(list_row(state, list)),
             }
-            _ => rows.push(list_row(state, list)),
+        }
+    } else {
+        // A long list scrolls in its own box of rows of one height; the editor of a list
+        // opens below the box.
+        rows.push(listwindow::page_list(
+            LISTS_ID,
+            state.lists.len(),
+            state.lists_view,
+            dim::scaled(HOST_LIST_ROW_HEIGHT),
+            dim::space_m(),
+            |index| list_row(state, &state.lists[index]),
+            |index| {
+                for (_, on_press, _) in list_row_actions(state, &state.lists[index]) {
+                    let _ = focus::register_with_id(Spec::press(on_press.map(msg)));
+                }
+            },
+            |view| msg(Msg::ListsScrolled(view)),
+        ));
+        if let Some(editor) = state.lists.iter().find_map(editing) {
+            rows.push(list_editor(editor));
         }
     }
     match &state.editor {
@@ -910,6 +946,44 @@ fn lists_section<'a>(state: &'a State) -> Element<'a, Message> {
     section(title, vec![column(rows).spacing(dim::space_m()).into()])
 }
 
+/// Id of the box of a long list of host lists.
+const LISTS_ID: &str = "settings-host-lists";
+/// Height of a row of a long list of host lists (design pixels; the gap comes on top).
+const HOST_LIST_ROW_HEIGHT: f32 = 56.0;
+
+/// The two buttons of a row of the host lists: Edit and Delete, or Cancel and Delete while
+/// the deletion waits for its confirmation. The same for a row that is built and one that
+/// only registers its keyboard stops.
+fn list_row_actions(state: &State, list: &HostList) -> [RowAction; 2] {
+    if state.confirm_delete.as_deref() == Some(list.name.as_str()) {
+        [
+            row_action("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
+            row_action("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
+        ]
+    } else {
+        let idle = state.editor.is_none();
+        [
+            row_action(
+                "Edit",
+                idle.then(|| Msg::EditList(list.name.clone())),
+                ButtonKind::Secondary,
+            ),
+            row_action(
+                "Delete",
+                idle.then(|| Msg::DeleteList(list.name.clone())),
+                ButtonKind::Danger,
+            ),
+        ]
+    }
+}
+
+/// A button of a row: its label (translated where it is shown), what it sends, its kind.
+type RowAction = (&'static str, Option<Msg>, ButtonKind);
+
+fn row_action(label: &'static str, on_press: Option<Msg>, kind: ButtonKind) -> RowAction {
+    (label, on_press, kind)
+}
+
 fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
     let hosts = fill(
         tr("Hosts: {count}"),
@@ -924,33 +998,15 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
         muted(details)
     ]
     .spacing(dim::space_xxs());
-    let controls: Element<'a, Message> =
-        if state.confirm_delete.as_deref() == Some(list.name.as_str()) {
-            row![
-                text(tr("Delete this list?")).size(dim::font_ui()),
-                action_button("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
-                action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
-            ]
-            .spacing(dim::space_m())
-            .align_y(iced::Alignment::Center)
-            .into()
-        } else {
-            let idle = state.editor.is_none();
-            row![
-                action_button(
-                    "Edit",
-                    idle.then(|| Msg::EditList(list.name.clone())),
-                    ButtonKind::Secondary
-                ),
-                action_button(
-                    "Delete",
-                    idle.then(|| Msg::DeleteList(list.name.clone())),
-                    ButtonKind::Danger
-                ),
-            ]
-            .spacing(dim::space_m())
-            .into()
-        };
+    let mut controls = row![]
+        .spacing(dim::space_m())
+        .align_y(iced::Alignment::Center);
+    if state.confirm_delete.as_deref() == Some(list.name.as_str()) {
+        controls = controls.push(text(tr("Delete this list?")).size(dim::font_ui()));
+    }
+    for (label, on_press, kind) in list_row_actions(state, list) {
+        controls = controls.push(action_button(label, on_press, kind));
+    }
     overlay::inset(
         row![container(texts).width(Length::Fill), controls]
             .spacing(dim::space_l())
@@ -1480,7 +1536,7 @@ mod tests {
         let joined = crate::i18n::tests::join_call_lines(view_part);
         let view_part = joined.as_str();
         let mut keys = Vec::new();
-        for call in ["action_button(\"", " input(\""] {
+        for call in ["action_button(\"", " input(\"", "row_action(\""] {
             for part in view_part.split(call).skip(1) {
                 keys.push(&part[..part.find('"').expect("closing quote")]);
             }

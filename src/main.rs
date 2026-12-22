@@ -27,6 +27,7 @@ mod keys;
 mod layouts;
 mod linkcard;
 mod links;
+mod listwindow;
 mod logging;
 mod menu;
 mod mouse_report;
@@ -2031,6 +2032,7 @@ impl App {
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
                     let old = std::mem::replace(&mut self.settings, settings);
+                    self.follow_profile_renames(&old.profiles.list);
                     if snippets_changed {
                         self.save_snippets();
                     }
@@ -3301,6 +3303,26 @@ impl App {
         self.clear_profile_pane_caches();
     }
 
+    /// Open panes of a profile that was renamed (`old`: the list before) take the new name, so
+    /// its scheme stays on them and a split starts the same profile. Shell, arguments, start
+    /// directory and variables only apply to panes started afterwards.
+    fn follow_profile_renames(&mut self, old: &[profiles::Profile]) {
+        let renames = profiles::renames(old, &self.settings.profiles.list);
+        if renames.is_empty() {
+            return;
+        }
+        for tab in &mut self.tabs {
+            for (_, pane) in tab.panes.iter_mut() {
+                if let Some((_, new)) = renames
+                    .iter()
+                    .find(|(before, _)| pane.profile.as_deref() == Some(before.as_str()))
+                {
+                    pane.profile = Some(new.clone());
+                }
+            }
+        }
+    }
+
     fn clear_profile_pane_caches(&self) {
         for tab in &self.tabs {
             for (_, pane) in tab.panes.iter() {
@@ -3474,9 +3496,10 @@ impl App {
                 // The snippets and the saved layouts are not in this file: they stay as they are.
                 let snippets = std::mem::take(&mut self.settings.snippets);
                 let layouts = std::mem::take(&mut self.settings.layouts.list);
-                self.settings = report.settings;
+                let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
                 self.settings.layouts.list = layouts;
+                self.follow_profile_renames(&old.profiles.list);
                 self.apply_settings();
                 if let Some(dialog) = &mut self.settings_dialog {
                     dialog.settings_reloaded(&self.settings);
@@ -16045,6 +16068,50 @@ mod tests {
             Some("Work")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renamed_or_recoloured_profile_applies_to_its_open_panes() {
+        let mut app = app();
+        let mut work = profile("Work");
+        work.scheme = Some(config::SchemeSetting::PatinaLight);
+        app.settings.profiles.list.extend([work, profile("Home")]);
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        app.new_tab_with(Some("Work"));
+        let id = app.focused().id;
+        let home_tab = {
+            app.new_tab_with(Some("Home"));
+            app.focused().id
+        };
+        let pane = |app: &App, id: PaneId| {
+            let pane = app.pane_by_id(id).unwrap();
+            (pane.profile.clone(), app.pane_scheme(pane))
+        };
+        // Renamed in the settings: the open pane keeps its scheme under the new name.
+        let mut settings = app.settings.clone();
+        settings.profiles.list[0].name = "Office".into();
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(
+            pane(&app, id),
+            (Some("Office".into()), Some(colors::Scheme::PatinaLight))
+        );
+        assert_eq!(pane(&app, home_tab).0.as_deref(), Some("Home"));
+        // Another scheme: at once.
+        let mut settings = app.settings.clone();
+        settings.profiles.list[0].scheme = Some(config::SchemeSetting::PatinaDark);
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(pane(&app, id).1, Some(colors::Scheme::PatinaDark));
+        // A split of the pane starts the renamed profile.
+        let tab = app.locate(id).unwrap().0;
+        app.select_tab(tab);
+        app.split_focused(Axis::Vertical);
+        assert_eq!(app.focused().profile.as_deref(), Some("Office"));
+        // Moving profiles is no rename.
+        let mut settings = app.settings.clone();
+        settings.profiles.list.swap(0, 1);
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(pane(&app, id).0.as_deref(), Some("Office"));
+        colors::set_scheme(colors::Scheme::PatinaDark);
     }
 
     #[test]

@@ -696,10 +696,65 @@ fn resolve_shell(shell: &str, host: &dyn Host) -> Option<String> {
     path.to_str().map(str::to_owned)
 }
 
+/// The profiles that were renamed between `old` and `new`, as `(old name, new name)`: the
+/// list kept its length and a profile at the same place has another name that neither list
+/// had before (so adding, deleting and moving profiles are not taken for renames). Open
+/// panes follow a rename, so they keep their scheme and a split starts the same profile.
+pub fn renames(old: &[Profile], new: &[Profile]) -> Vec<(String, String)> {
+    if old.len() != new.len() {
+        return Vec::new();
+    }
+    old.iter()
+        .zip(new)
+        .filter(|(before, after)| {
+            before.name != after.name
+                && new.iter().all(|profile| profile.name != before.name)
+                && old.iter().all(|profile| profile.name != after.name)
+        })
+        .map(|(before, after)| (before.name.clone(), after.name.clone()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn renames_are_told_apart_from_adding_deleting_and_moving() {
+        let named = |names: &[&str]| -> Vec<Profile> {
+            names
+                .iter()
+                .map(|name| Profile {
+                    name: (*name).to_owned(),
+                    ..Profile::default()
+                })
+                .collect()
+        };
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        let before = named(&["Work", "Home", "Ops"]);
+        assert!(renames(&before, &before).is_empty());
+        assert_eq!(
+            renames(&before, &named(&["Office", "Home", "Ops"])),
+            vec![pair("Work", "Office")]
+        );
+        // Only the case changed: still a rename (names are compared exactly).
+        assert_eq!(
+            renames(&before, &named(&["work", "Home", "Ops"])),
+            vec![pair("Work", "work")]
+        );
+        // Two at once (an edited config file).
+        assert_eq!(
+            renames(&before, &named(&["A", "Home", "B"])),
+            vec![pair("Work", "A"), pair("Ops", "B")]
+        );
+        // Moved, added, deleted: no renames.
+        assert!(renames(&before, &named(&["Home", "Work", "Ops"])).is_empty());
+        assert!(renames(&before, &named(&["Work", "Home", "Ops", "New"])).is_empty());
+        assert!(renames(&before, &named(&["Work", "Home"])).is_empty());
+        // A name swapped with another existing one is a move, not a rename.
+        assert!(renames(&before, &named(&["Ops", "Home", "Work"])).is_empty());
+    }
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()

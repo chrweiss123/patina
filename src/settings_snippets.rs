@@ -17,15 +17,19 @@ use iced::{Element, Length, Subscription};
 use crate::config::Settings;
 use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
+use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, error_hint, field, list_row, muted, page, section, setting, switch, SaveTimer,
+    button_of, error_hint, field, list_row, list_row_stop, muted, page, section, setting, switch,
+    SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::snippets::{self, Snippets};
 use crate::theme::{self, dim, ButtonKind};
 
 const FIELD_WIDTH: f32 = 260.0;
+/// Id of the box of a long list.
+const LIST_ID: &str = "settings-snippet-list";
 const TEXT_HEIGHT: f32 = 130.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,6 +48,8 @@ pub enum Msg {
     Text(text_editor::Action),
     /// Timer while a text edit waits to be applied.
     Tick(Instant),
+    /// The box of a long list was scrolled.
+    ListScrolled(listwindow::View),
 }
 
 /// Which text fields hold edits that are not applied yet.
@@ -71,6 +77,8 @@ pub struct State {
     /// When the text edits are applied.
     pub save: SaveTimer,
     pub confirm_delete: bool,
+    /// Where the box of a long list is scrolled to.
+    pub list_view: listwindow::View,
 }
 
 impl State {
@@ -83,6 +91,7 @@ impl State {
             edited: Edited::default(),
             save: SaveTimer::default(),
             confirm_delete: false,
+            list_view: listwindow::View::default(),
         }
     }
 
@@ -252,6 +261,10 @@ impl State {
             }
             Msg::Tick(now) if self.save.due(now) => self.flush(current),
             Msg::Tick(_) => None,
+            Msg::ListScrolled(view) => {
+                self.list_view = view;
+                None
+            }
         }
     }
 
@@ -300,15 +313,25 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
         ));
     }
     let group = focus::new_group();
-    for (index, snippet) in snippets.list.iter().enumerate() {
-        rows.push(list_row(
-            group,
-            msg(Msg::Select(index)),
-            snippet.name.clone(),
-            snippets::hint_of(snippet),
-            state.selected == Some(index),
-        ));
-    }
+    let list = listwindow::page_list(
+        LIST_ID,
+        snippets.list.len(),
+        state.list_view,
+        dim::menu_row_height(),
+        dim::space_xs(),
+        |index| {
+            let snippet = &snippets.list[index];
+            list_row(
+                group,
+                msg(Msg::Select(index)),
+                snippet.name.clone(),
+                snippets::hint_of(snippet),
+                state.selected == Some(index),
+            )
+        },
+        |index| list_row_stop(group, msg(Msg::Select(index))),
+        |view| msg(Msg::ListScrolled(view)),
+    );
     let selected = state.selected.filter(|index| *index < snippets.list.len());
     let can_add = snippets.list.len() < snippets::MAX_SNIPPETS;
     let delete: Element<'a, Message> = if state.confirm_delete {
@@ -365,6 +388,7 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
             hint,
             secrets,
             column(rows).spacing(dim::space_xs()),
+            list,
             buttons
         ]
         .spacing(dim::space_m())
