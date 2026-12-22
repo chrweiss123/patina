@@ -132,7 +132,8 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
-their normal terminal encoding.
+their normal terminal encoding. Shift+F10 never reaches programs; if one needs
+it (mc), move the context menu to another key in the settings (Keyboard shortcuts).
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the

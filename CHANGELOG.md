@@ -12,7 +12,7 @@ nothing is fetched from the network.
 
 ### Added
 
-- The context menu opens from the keyboard: the Menu key or Shift+F10 (new rebindable shortcut `context_menu`) shows it at the text cursor, or in the middle of the pane when the cursor is hidden. The same key closes it again.
+- The context menu opens from the keyboard: the Menu key or Shift+F10 (new rebindable shortcut `context_menu`) shows it at the text cursor (above the cursor line when there is no room below), or in the middle of the pane when the cursor is hidden. The same key closes it again. If your own shortcuts already use Shift+F10, they keep it and only the Menu key opens the menu.
 - Icon-only buttons (header bar, tabs, search bar, dialogs, settings) show a short tooltip with their name and keyboard shortcut, in English and German; rebound shortcuts show the new keys.
 
 ### Changed
@@ -24,8 +24,10 @@ nothing is fetched from the network.
 - A prompt of several rows keeps its highlighted `user@host` when the window is resized, instead of only at the next prompt.
 - Without shell integration, text left on the row before a bare `$` prompt no longer counts as `user@host`.
 - bash: the shell integration's marks survive `source ~/.bashrc` (bash 5.1 or newer), and sourcing the integration again no longer adds its hooks twice.
-- The "Open hosts" dialog keeps what you typed when a close question (window, protected tab) comes up in the meantime.
-- "Copy" is greyed out, and the copy shortcut does nothing, when the selection holds only empty cells or spaces.
+- The "Open hosts" dialog keeps what you typed when a close question (window, protected tab) comes up in the meantime, and the keyboard focus goes back to the field or button it was on.
+- A close question no longer leaves the keys in the broadcast input line, the search bar or a name field: the Enter that answers it no longer sends the half-typed input line to all panes.
+- "Copy" is greyed out, and the copy shortcut does nothing, when the selection holds only empty cells or spaces; copy-on-select leaves the clipboard alone for such a selection too.
+- Tooltips of the header buttons no longer show on top of an open context, tab or profile menu.
 
 ## [0.7.0] - 2026-12-22
 
