@@ -164,7 +164,7 @@ pub struct Terminal {
     pub scrollback_lines: u32,
     /// Also copy to the clipboard when selecting (the primary selection is always set).
     pub copy_on_select: bool,
-    /// The prompt's `user@host` as a pill in the terminal and in the pane's header row
+    /// The prompt's `user@host` in bold colour in the terminal and in the pane's header row
     /// (see `userhost.rs`).
     pub highlight_user_host: bool,
 }

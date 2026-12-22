@@ -128,7 +128,7 @@ pub enum Change {
     CursorBlink(bool),
     ScrollbackLines(u32),
     CopyOnSelect(bool),
-    /// The prompt's `user@host` as a pill and in the pane's header row.
+    /// The prompt's `user@host` in bold colour and in the pane's header row.
     HighlightUserHost(bool),
     ShellIntegration(bool),
     NotifyEnabled(bool),
