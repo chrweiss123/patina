@@ -61,9 +61,32 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
-/// Does the host contain a non-ASCII character or an `xn--` label (an internationalised name)?
+/// Does the host contain a non-ASCII character, an `xn--` label (an internationalised name) or a `%`
+/// (a browser decodes `%D0%B0pple.com` to the Cyrillic name)?
 pub fn is_idn(host: &str) -> bool {
-    !host.is_ascii() || host.split('.').any(|label| label.to_ascii_lowercase().starts_with("xn--"))
+    !host.is_ascii() || host.contains('%') || host.split('.').any(|label| label.to_ascii_lowercase().starts_with("xn--"))
+}
+
+/// The host with its `%XX` escapes decoded, as a browser reads it. `None` if there is none or the
+/// result is not valid UTF-8.
+fn percent_decoded(host: &str) -> Option<String> {
+    if !host.contains('%') {
+        return None;
+    }
+    let bytes = host.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = host.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Full stops that browsers read like `.` in a host name.
@@ -74,7 +97,7 @@ fn dots_to_ascii(host: &str) -> String {
 /// The host in ASCII: every label with non-ASCII characters becomes `xn--…` (punycode).
 /// `None` if a label cannot be converted (absurdly large values).
 pub fn ascii_host(host: &str) -> Option<String> {
-    let host = dots_to_ascii(host);
+    let host = dots_to_ascii(&percent_decoded(host).unwrap_or_else(|| host.to_owned()));
     if host.is_ascii() {
         return Some(host.to_ascii_lowercase());
     }
@@ -215,12 +238,45 @@ pub fn truncate_middle(text: &str, max: usize) -> String {
 /// A URL for display: printable, with an internationalised host name shown in its
 /// punycode form so look-alike characters are visible. The flag tells whether the
 /// host is an internationalised one.
+#[cfg(test)]
 pub fn display_url(url: &str) -> (String, bool) {
     let parts = split(url);
     let idn = is_idn(parts.host);
     let host = if idn { ascii_host(parts.host).unwrap_or_else(|| printable_escaped(parts.host)) } else { parts.host.to_owned() };
     let shown = format!("{}{}{}{}{}", parts.prefix, parts.userinfo, host, parts.port, parts.tail);
     (printable(&shown), idn)
+}
+
+/// `url` for display in at most about `max` characters, for the pill under the pointer: the scheme, the
+/// host (internationalised names in punycode) and the port are never cut in the middle, user information is
+/// replaced by `…@`, and what has to go is taken from the path. A host that is longer than `max` loses its
+/// start, not its end (the name that counts is at the end).
+pub fn display_url_short(url: &str, max: usize) -> String {
+    let parts = split(url);
+    let host = if is_idn(parts.host) { ascii_host(parts.host).unwrap_or_else(|| printable_escaped(parts.host)) } else { parts.host.to_owned() };
+    let marker = if parts.userinfo.is_empty() { "" } else { "…@" };
+    let prefix = printable(parts.prefix);
+    let head = printable(&format!("{}{marker}{host}{}", parts.prefix, parts.port));
+    let max = max.max(prefix.chars().count() + 4);
+    let head_len = head.chars().count();
+    if head_len >= max {
+        let keep = prefix.chars().count();
+        let end = max - keep - 1;
+        let chars: Vec<char> = head.chars().collect();
+        let mut out: String = chars[..keep].iter().collect();
+        out.push('…');
+        out.extend(&chars[head_len - end..]);
+        return out;
+    }
+    let tail = printable(parts.tail);
+    let room = max - head_len;
+    if tail.chars().count() <= room {
+        format!("{head}{tail}")
+    } else if room >= 4 {
+        format!("{head}{}", truncate_middle(&tail, room))
+    } else {
+        format!("{head}…")
+    }
 }
 
 /// Every non-ASCII character as `\u{…}` (when punycode is not possible).
@@ -244,6 +300,29 @@ mod tests {
         assert_eq!(split("https://good.com@evil.com").host, "evil.com");
         assert_eq!(split("https://good.com:80@evil.com:81/").host, "evil.com");
         assert_eq!(split("https://a.b:notaport").host, "a.b:notaport");
+    }
+
+    #[test]
+    fn percent_encoded_hosts_are_decoded_like_a_browser_does() {
+        assert!(is_idn("a%D0%B0pple.com") && is_idn("ex%61mple.com") && is_idn("a%zz.com"));
+        assert_eq!(ascii_host("ex%61mple.com").as_deref(), Some("example.com"));
+        assert_eq!(ascii_host("a%D0%B0pple.com").as_deref(), Some("xn--apple-4ve.com"));
+        assert_eq!(comparable_host("WWW.ex%61mple.com").as_deref(), Some("example.com"));
+        // Not valid UTF-8 or not hex: left as it is.
+        assert_eq!(ascii_host("a%FFb.com").as_deref(), Some("a%ffb.com"));
+        assert_eq!(ascii_host("a%zz.com").as_deref(), Some("a%zz.com"));
+        assert_eq!(ascii_host("a%4").as_deref(), Some("a%4"));
+    }
+
+    #[test]
+    fn the_short_form_keeps_scheme_host_and_port_whole() {
+        assert_eq!(display_url_short("https://example.com/a/b", 80), "https://example.com/a/b");
+        assert_eq!(display_url_short("https://u:p@example.com:81/a", 80), "https://…@example.com:81/a");
+        assert_eq!(display_url_short("https://example.com/abcdefghijklmnop", 25), "https://example.com/abc…p");
+        let shown = display_url_short(&format!("https://example.com/{}", "x".repeat(50)), 21);
+        assert!(shown.starts_with("https://example.com") && shown.chars().count() <= 22, "{shown}");
+        // Controls and direction characters in the path are made visible.
+        assert!(display_url_short("https://example.com/\u{202e}x", 80).contains("\\u{202e}"));
     }
 
     #[test]

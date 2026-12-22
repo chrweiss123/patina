@@ -16,19 +16,26 @@
 //!
 //! # When Patina asks before opening
 //!
-//! Only two rules, both on the *target* and the *visible text* of the cells:
+//! Three rules, all on the *target* and the *visible text* of the cells:
 //!
-//! 1. The text itself looks like a web address (it, or a word of it, starts with
-//!    `http://`, `https://` or `www.`, or all of it looks like a domain name such as
-//!    `example.com/path`) and its host differs from the host of the target. Hosts are
-//!    compared in their ASCII (punycode) form, in lower case, without a leading `www.`,
-//!    a trailing dot, port and user information (so `https://good.com@evil.com` is
-//!    `evil.com`). Nothing else is compared: not the path, not the scheme.
-//! 2. The host of the target is an internationalised name (a non-ASCII character
-//!    or an `xn--` label), whatever the text says: look-alike characters are the
-//!    classic trick, and a link that is honest about it can be confirmed once.
+//! 1. The text claims a host that is not the host of the target. Every piece of the
+//!    text counts (cut at white space, quotes and brackets, punctuation around it
+//!    removed, the ideographic and fullwidth full stops read as dots): one that starts
+//!    like a web address (`http://`, `https://`, `www.`, any `scheme://`), looks like a
+//!    domain name (`name.tld`, the last label letters only), is a dotted-quad IPv4
+//!    address or an `[IPv6]` literal. Hosts are compared in their ASCII (punycode) form,
+//!    in lower case, without a leading `www.`, a trailing dot, port and user
+//!    information (so `https://good.com@evil.com` is `evil.com`). If any claimed host
+//!    differs from the target, Patina asks. Nothing else is compared: not the path,
+//!    not the scheme. The first 4096 characters of the text are looked at.
+//! 2. The host of the target is an internationalised name (a non-ASCII character,
+//!    an `xn--` label or a `%` escape that a browser decodes), whatever the text says:
+//!    look-alike characters are the classic trick, and a link that is honest about it
+//!    can be confirmed once.
+//! 3. The target has user information (`https://name@host/`): what stands before the
+//!    `@` is not the host, and it is easily taken for it.
 //!
-//! IP literals, ports and other targets open directly unless rule 1 applies. Plain
+//! IP literals, ports and other targets open directly unless a rule applies. Plain
 //! URLs found in the text (not sent by a program) are not asked about: what you see
 //! is what opens.
 
@@ -44,7 +51,7 @@ use crate::urlhost;
 /// Longest target that is considered (bytes); a longer one is ignored.
 pub const MAX_URI_BYTES: usize = 2048;
 /// Most characters of the visible text that are kept for comparing and showing.
-const MAX_TEXT_CHARS: usize = 512;
+const MAX_TEXT_CHARS: usize = 4096;
 
 /// Is the target of a hyperlink usable (see the module documentation)?
 pub fn accept(uri: &str) -> bool {
@@ -67,20 +74,77 @@ pub enum Verdict {
 pub enum Why {
     /// The text shows another address than the target leads to.
     TextDiffers,
-    /// The target host contains non-ASCII characters (or is punycode).
+    /// The target host contains non-ASCII characters (or is punycode, or percent-encoded).
     IdnHost,
+    /// The target has user information (`https://name@host/`): what stands before the `@` is not the host.
+    UserInfo,
 }
 
-/// Words of `text` that start like a web address, with the characters around
-/// them (quotes, brackets, trailing punctuation) cut off.
-fn address_words(text: &str) -> impl Iterator<Item = &str> {
-    text.split_whitespace().map(|word| word.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`' | ',' | ';' | ':' | '!' | '?' | '*' | '\u{201c}'..='\u{201f}' | '\u{ab}' | '\u{bb}' | '\u{2018}'..='\u{201b}'))).filter(|word| {
-        let lower = word.to_ascii_lowercase();
-        lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.")
-    })
+/// Characters that separate the pieces of the visible text: white space, quotes, brackets (round, curly,
+/// angle), pipes, commas and semicolons. `[` and `]` are handled apart (IPv6 literals).
+fn is_separator(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '(' | ')' | '{' | '}' | '<' | '>' | '"' | '\'' | '`' | ',' | ';' | '|' | '[' | ']' | '\u{201c}'..='\u{201f}' | '\u{ab}' | '\u{bb}' | '\u{2018}'..='\u{201b}'
+        )
 }
 
-/// Does the whole text look like a domain name with an optional path
+/// Punctuation cut off both ends of a piece of text (a sentence end, a colon, emphasis marks).
+fn is_edge_punctuation(c: char) -> bool {
+    matches!(c, '.' | ':' | '!' | '?' | '*' | '=' | '~' | '^' | '_' | '-')
+}
+
+/// The ideographic and fullwidth full stops that browsers read like `.`.
+fn dots_to_ascii(text: &str) -> String {
+    text.chars().map(|c| if matches!(c, '\u{3002}' | '\u{ff0e}' | '\u{ff61}') { '.' } else { c }).collect()
+}
+
+/// Does the piece start like a web address (`http://`, `https://`, `www.`)?
+fn starts_like_address(word: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.")
+}
+
+/// Is `host` a dotted-quad IPv4 address (four decimal numbers 0–255)?
+fn is_ipv4(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    labels.len() == 4 && labels.iter().all(|label| (1..=3).contains(&label.len()) && label.bytes().all(|b| b.is_ascii_digit()) && label.parse::<u16>().is_ok_and(|n| n <= 255))
+}
+
+/// The parts of a piece of text that can be an address: from a `scheme://` on (the text before it is cut at
+/// colons), otherwise the parts between colons (`Sign in:paypal.com`, `paypal.com:8080`).
+fn candidates(piece: &str) -> Vec<&str> {
+    let Some(at) = piece.find("://") else {
+        return piece.split(':').collect();
+    };
+    let start = piece[..at]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+        .map_or(0, |(index, c)| index + c.len_utf8());
+    let mut found: Vec<&str> = piece[..start].split(':').collect();
+    found.push(&piece[start..]);
+    found
+}
+
+/// The IPv6 literals in `[...]` of the text, brackets included (`[::1]`, `[2001:db8::1]`).
+fn ipv6_literals(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(']') else { break };
+        let inner = &after[..close];
+        if inner.contains(':') && inner.len() <= 45 && inner.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.')) {
+            found.push(format!("[{}]", inner.to_ascii_lowercase()));
+        }
+        rest = &after[close + 1..];
+    }
+    found
+}
+
+/// Does the whole piece look like a domain name with an optional path
 /// (`[a-z0-9.-]+\.[a-z]{2,}(/…)?`, letters of any script, optional port)?
 fn looks_like_domain(text: &str) -> bool {
     if text.is_empty() || text.chars().any(char::is_whitespace) {
@@ -102,13 +166,34 @@ fn looks_like_domain(text: &str) -> bool {
     last.chars().count() >= 2 && (last.chars().all(char::is_alphabetic) || last.to_ascii_lowercase().starts_with("xn--"))
 }
 
-/// The hosts that the visible text claims to be: one per word that starts like a
-/// web address, or the single one if the whole text looks like a domain.
+/// The hosts that the visible text claims to be. Every piece of the text (cut at white space, quotes and
+/// brackets, with punctuation around it removed, `。` `．` `｡` read as `.`) that starts like a web address,
+/// looks like a domain name (`name.tld`, the last label letters only) or is a dotted-quad IPv4 address
+/// claims its host; so does every `[IPv6]` literal. At most [`MAX_TEXT_CHARS`] characters are looked at.
+/// A file name such as `README.md` looks like a domain too (`.md` is a real top-level domain): that is
+/// the price of not being fooled by `Log in at paypal.com`.
 pub fn claimed_hosts(text: &str) -> Vec<String> {
-    let text = text.trim();
-    let mut hosts: Vec<String> = address_words(text).filter_map(|word| comparable(urlhost::split(word).host)).collect();
-    if hosts.is_empty() && looks_like_domain(text) {
-        hosts.extend(comparable(urlhost::split(text).host));
+    let text = dots_to_ascii(&text.chars().take(MAX_TEXT_CHARS).collect::<String>());
+    let mut hosts: Vec<String> = Vec::new();
+    let mut claim = |host: Option<String>| {
+        if let Some(host) = host.filter(|host| !hosts.contains(host)) {
+            hosts.push(host);
+        }
+    };
+    for piece in text.split(is_separator) {
+        for candidate in candidates(piece) {
+            let word = candidate.trim_matches(is_edge_punctuation);
+            if word.is_empty() {
+                continue;
+            }
+            let parts = urlhost::split(word);
+            if starts_like_address(word) || !parts.prefix.is_empty() || looks_like_domain(word) || (parts.userinfo.is_empty() && is_ipv4(parts.host)) {
+                claim(comparable(parts.host));
+            }
+        }
+    }
+    for literal in ipv6_literals(&text) {
+        claim(Some(literal));
     }
     hosts
 }
@@ -131,6 +216,9 @@ pub fn decide(text: &str, uri: &str) -> Verdict {
     }
     if urlhost::is_idn(host) {
         return Verdict::Ask(Why::IdnHost);
+    }
+    if !urlhost::split(uri).userinfo.is_empty() {
+        return Verdict::Ask(Why::UserInfo);
     }
     Verdict::Open
 }
@@ -201,8 +289,7 @@ pub fn has_link<T>(term: &Term<T>, line: i32, col: usize) -> bool {
 /// The text of the hover pill: the real target, shortened in the middle, with an
 /// internationalised host in its punycode form.
 pub fn pill_text(uri: &str, max_chars: usize) -> String {
-    let (shown, _) = urlhost::display_url(uri);
-    urlhost::truncate_middle(&shown, max_chars)
+    urlhost::display_url_short(uri, max_chars)
 }
 
 /// Which side of the pane the pill sits on: bottom left, unless the pointer is in
@@ -304,9 +391,10 @@ mod tests {
             ("README.md", "https://github.com/x/README.md", Ask(TextDiffers)),
             ("https://a.com and https://b.com", "https://a.com/", Ask(TextDiffers)),
             // User information tricks: the real host is after the @.
-            ("https://good.com@evil.com", "https://good.com@evil.com/", Open),
+            // (A target with user information always asks: see "has a user name" below.)
+            ("https://good.com@evil.com", "https://good.com@evil.com/", Ask(UserInfo)),
             ("https://good.com", "https://good.com@evil.com/", Ask(TextDiffers)),
-            ("https://good.com", "https://evil.com@good.com/", Open),
+            ("https://good.com", "https://evil.com@good.com/", Ask(UserInfo)),
             ("https://good.com", "https://good.com\\@evil.com/", Open),
             // IP literals: only the text matters.
             ("click", "http://192.168.0.1/", Open),
@@ -320,6 +408,55 @@ mod tests {
             ("bücher.de", "https://xn--bcher-kva.de/", Ask(IdnHost)),
             ("apple.com", "https://аррӏе.com/", Ask(TextDiffers)),
             ("https://аррӏе.com", "https://аррӏе.com/", Ask(IdnHost)),
+            // A claim anywhere in a sentence, with punctuation around it.
+            ("Log in at paypal.com", "https://evil.example/", Ask(TextDiffers)),
+            ("Log in at paypal.com.", "https://evil.example/", Ask(TextDiffers)),
+            ("paypal.com!", "https://evil.example/", Ask(TextDiffers)),
+            ("(paypal.com)", "https://evil.example/", Ask(TextDiffers)),
+            ("paypal.com, bank.example", "https://paypal.com/", Ask(TextDiffers)),
+            ("see \"paypal.com\"; thanks", "https://evil.example/", Ask(TextDiffers)),
+            ("Go to <paypal.com/login>", "https://evil.example/", Ask(TextDiffers)),
+            ("Sign in: paypal.com/login?x=1", "https://evil.example/", Ask(TextDiffers)),
+            ("Sign in:paypal.com", "https://evil.example/", Ask(TextDiffers)),
+            ("ftp://paypal.com/x", "https://evil.example/", Ask(TextDiffers)),
+            ("Log in at paypal.com", "https://paypal.com/", Open),
+            ("Log in at paypal.com or www.paypal.com.", "https://paypal.com/", Open),
+            // The ideographic, fullwidth and halfwidth full stops are dots.
+            ("paypal\u{3002}com", "https://evil.example/", Ask(TextDiffers)),
+            ("paypal\u{ff0e}com", "https://evil.example/", Ask(TextDiffers)),
+            ("paypal\u{ff61}com", "https://evil.example/", Ask(TextDiffers)),
+            ("https://paypal\u{3002}com/", "https://evil.example/", Ask(TextDiffers)),
+            ("paypal\u{3002}com", "https://paypal.com/", Open),
+            // A bare IP address is a claim too.
+            ("8.8.8.8", "https://evil.example/", Ask(TextDiffers)),
+            ("Server 8.8.8.8:443 ok", "https://evil.example/", Ask(TextDiffers)),
+            ("8.8.8.8", "http://8.8.8.8/", Open),
+            ("[2001:db8::1]", "https://evil.example/", Ask(TextDiffers)),
+            ("Go to [2001:db8::1]:8080/x", "https://evil.example/", Ask(TextDiffers)),
+            ("[2001:db8::1]", "http://[2001:db8::1]/", Open),
+            ("(8.8.8.8)", "https://evil.example/", Ask(TextDiffers)),
+            // Not host names: version numbers, numbers, lists, short words.
+            ("1.2.3", "https://example.com/", Open),
+            ("version 1.2.3-beta.1 released", "https://example.com/", Open),
+            ("300.1.1.1", "https://example.com/", Open),
+            ("1.2.3.4.5", "https://example.com/", Open),
+            ("3.14 and 2.71", "https://example.com/", Open),
+            ("e.g. this, i.e. that", "https://example.com/", Open),
+            ("a.b", "https://example.com/", Open),
+            ("user@paypal.com", "https://example.com/", Open),
+            ("[1, 2, 3]", "https://example.com/", Open),
+            ("[ok]", "https://example.com/", Open),
+            // User information in the target always asks (the text does not matter, a differing one comes first).
+            ("click", "https://paypal.com:x@evil.example/", Ask(UserInfo)),
+            ("click", "https://user@example.com/", Ask(UserInfo)),
+            ("example.com", "https://user:pw@example.com/", Ask(UserInfo)),
+            ("click", "https://@example.com/", Ignore),
+            // Percent-encoded host names are decoded by browsers: treated like non-ASCII names.
+            ("click", "https://a%D0%B0pple.com/", Ask(IdnHost)),
+            ("apple.com", "https://a%D0%B0pple.com/", Ask(TextDiffers)),
+            ("click", "https://ex%61mple.com/", Ask(IdnHost)),
+            ("click", "https://a%zz.com/", Ask(IdnHost)),
+            ("click", "https://%D0%B0pple.com/", Ignore),
             // Not usable at all.
             ("https://example.com", "file:///etc/passwd", Ignore),
             ("click", "javascript:alert(1)", Ignore),
@@ -356,6 +493,27 @@ mod tests {
         assert!(!looks_like_domain(""));
     }
 
+    #[test]
+    fn a_claim_beyond_the_old_limit_is_still_seen() {
+        let padded = format!("{} Log in at paypal.com", "word ".repeat(300));
+        assert!(padded.chars().count() > 512 && padded.chars().count() < MAX_TEXT_CHARS);
+        assert_eq!(decide(&padded, "https://evil.example/"), Verdict::Ask(Why::TextDiffers));
+        assert_eq!(decide(&padded, "https://paypal.com/"), Verdict::Open);
+        // Far beyond the limit nothing is scanned (and nothing is slow).
+        let huge = format!("{} paypal.com", "x ".repeat(MAX_TEXT_CHARS));
+        assert_eq!(decide(&huge, "https://evil.example/"), Verdict::Open);
+        // Many pieces are fine.
+        let many = "a.b ".repeat(MAX_TEXT_CHARS / 4);
+        assert_eq!(decide(&many, "https://evil.example/"), Verdict::Open);
+    }
+
+    #[test]
+    fn claimed_hosts_lists_every_claim_once() {
+        assert_eq!(claimed_hosts("paypal.com https://www.paypal.com 8.8.8.8 [::1] paypal.com"), ["paypal.com", "8.8.8.8", "[::1]"]);
+        assert_eq!(claimed_hosts("see https://good.com@evil.com now"), ["evil.com"]);
+        assert!(claimed_hosts("nothing here, 1.2.3").is_empty());
+    }
+
     // ---- the hover text ----
 
     #[test]
@@ -366,6 +524,29 @@ mod tests {
         let shown = pill_text(&long, 50);
         assert_eq!(shown.chars().count(), 50);
         assert!(shown.starts_with("https://example.com/") && shown.contains('…'));
+    }
+
+    /// The host is the part that matters: it is never cut out, whatever comes before or after it.
+    #[test]
+    fn the_pill_never_hides_the_real_host() {
+        let tricky = format!("https://paypal.com:{}@evil.example/login", "a".repeat(120));
+        for max in [8, 20, 30, 50, 100] {
+            let shown = pill_text(&tricky, max);
+            assert!(shown.contains("evil.example") || max < 28, "{max}: {shown}");
+            assert!(!shown.contains("paypal.com"), "{max}: user information is not shown: {shown}");
+        }
+        assert_eq!(pill_text("https://user@evil.example:8443/a", 80), "https://…@evil.example:8443/a");
+        // A path that is too long gives way, not the host.
+        let long_path = format!("https://evil.example/{}", "p".repeat(200));
+        let shown = pill_text(&long_path, 40);
+        assert!(shown.starts_with("https://evil.example/") && shown.chars().count() <= 40, "{shown}");
+        // A host longer than the room loses its start.
+        let long_host = format!("https://{}.example.com/", "sub".repeat(40));
+        let shown = pill_text(&long_host, 30);
+        assert!(shown.starts_with("https://…") && shown.ends_with("example.com"), "{shown}");
+        assert!(shown.chars().count() <= 30);
+        // Percent-encoded and internationalised hosts are shown decoded, in punycode.
+        assert_eq!(pill_text("https://a%D0%B0pple.com/x", 80), "https://xn--apple-4ve.com/x");
     }
 
     #[test]

@@ -636,6 +636,7 @@ impl TerminalView<'_> {
         let (hint, tone) = match hyperlinks::decide(&span.text, &span.link.url) {
             hyperlinks::Verdict::Ask(hyperlinks::Why::TextDiffers) => (Some(tr("Link text differs")), t.live_text),
             hyperlinks::Verdict::Ask(hyperlinks::Why::IdnHost) => (Some(tr("Non-ASCII host")), t.live_text),
+            hyperlinks::Verdict::Ask(hyperlinks::Why::UserInfo) => (Some(tr("Has a user name")), t.live_text),
             _ => ((!ctrl).then(|| tr("Ctrl+click to open")), t.text_secondary),
         };
         let gap = theme::dim::scaled(10.0);

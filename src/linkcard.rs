@@ -46,9 +46,10 @@ impl Pending {
         urlhost::printable(&shown)
     }
 
-    /// The target for display: shortened in the middle, host in its ASCII form.
+    /// The target for display: the host (in its ASCII form) is always whole, user information is shown as `…@`,
+    /// the path is shortened in the middle.
     pub fn target(&self) -> String {
-        urlhost::truncate_middle(&urlhost::display_url(&self.uri).0, TARGET_CHARS)
+        urlhost::display_url_short(&self.uri, TARGET_CHARS)
     }
 }
 
@@ -66,6 +67,7 @@ pub fn question(pending: &Pending) -> String {
     match pending.why {
         Why::TextDiffers => fill(tr("This link shows “{text}” but leads to {host}. Open anyway?"), &[("text", &pending.text), ("host", &host)]),
         Why::IdnHost => fill(tr("This link leads to {host}, a name with non-ASCII characters. Open anyway?"), &[("host", &host)]),
+        Why::UserInfo => fill(tr("This link has a user name in front of the host and leads to {host}. Open anyway?"), &[("host", &host)]),
     }
 }
 
@@ -102,6 +104,19 @@ pub fn dialog(pending: &Pending, anim: f32, shown: Option<usize>) -> Element<'_,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_question_for_a_user_name_shows_the_real_host_in_both_languages() {
+        use crate::i18n::{set_language, Lang};
+        let pending = Pending::new("click", "https://paypal.com:x@evil.example/", Why::UserInfo);
+        let english = question(&pending);
+        assert!(english.contains("user name") && english.contains("evil.example") && !english.contains("paypal"), "{english}");
+        assert_eq!(pending.target(), "https://…@evil.example/");
+        set_language(Lang::De);
+        let german = question(&pending);
+        set_language(Lang::En);
+        assert!(german.contains("Benutzername") && german.contains("evil.example"), "{german}");
+    }
 
     #[test]
     fn the_question_names_the_shown_text_and_the_real_host() {

@@ -153,12 +153,14 @@ cancels.
 - Ctrl+click on an `http`/`https` address opens it in the browser.
 - Links that programs send (OSC 8, e.g. `ls --hyperlink`, `gcc`, `ripgrep`) are underlined
   subtly. Hover one to see its real target at the bottom edge of the pane (long
-  addresses shortened in the middle, non-ASCII host names in punycode) and the whole link
+  addresses shortened in the path, never in the host; non-ASCII host names in punycode) and the whole link
   underlined; Ctrl+click opens it. Only `http` and `https` targets that pass the same check
   as plain addresses count; everything else (`file:`, `javascript:`, `ssh:`, …) is plain
-  text. Patina asks first ("Open anyway?", Cancel is the default) if the link text looks like
-  an address of another host than the target, or if the target host has non-ASCII
-  characters. As with plain addresses, nothing is clickable while a program uses the mouse
+  text. Patina asks first ("Open anyway?", Cancel is the default) if anything in the link
+  text (any word, such as "Log in at paypal.com", also with punctuation around it, an IP
+  address or an `[IPv6]` literal) looks like an address of another host than the target,
+  if the target host has non-ASCII characters (or `%` escapes), or if the target has a user
+  name in front of the host (`https://name@host/`). As with plain addresses, nothing is clickable while a program uses the mouse
   (hold Shift to get it back).
 - A click on the thin exit marker at the left edge of a finished command block
   opens a small menu (see [Command blocks](#command-blocks)); the context menu
