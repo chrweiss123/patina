@@ -70,6 +70,45 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
+/// Is `host` (as [`split`] gives it) a host name a browser can reach: a bracketed IPv6
+/// literal (hex digits, `:` and `.`), or a name of ASCII letters, digits, `-`, `_` and `.`
+/// and non-ASCII characters (internationalised names; they ask before opening). `%XX`
+/// escapes are read as a browser does, decoded once; an invalid escape, or one that decodes
+/// to anything else, makes the host unusable. Characters such as `}`, `'`, `;` or `%` are
+/// not part of a host name (browsers refuse them or read them differently).
+pub fn valid_host(host: &str) -> bool {
+    if let Some(inner) = host.strip_prefix('[') {
+        return inner.strip_suffix(']').is_some_and(|inner| {
+            inner.contains(':')
+                && inner
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.'))
+        });
+    }
+    let decoded = if host.contains('%') {
+        match percent_decoded(host) {
+            Some(decoded) => decoded,
+            None => return false,
+        }
+    } else {
+        host.to_owned()
+    };
+    !decoded.is_empty()
+        && decoded.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '-' | '_' | '.')
+                || (!c.is_ascii() && !crate::cleantext::is_hidden(c) && !c.is_whitespace())
+        })
+}
+
+/// Is `port` (as [`split`] gives it) empty or `:` and digits?
+pub fn valid_port(port: &str) -> bool {
+    port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Does the host contain a non-ASCII character, an `xn--` label (an internationalised name) or a `%`
 /// (a browser decodes `%D0%B0pple.com` to the Cyrillic name)?
 pub fn is_idn(host: &str) -> bool {

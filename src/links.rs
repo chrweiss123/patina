@@ -217,8 +217,10 @@ impl<'a> SafeUrl<'a> {
 }
 
 /// The one check every link goes through, whether it was found in the text or sent
-/// by a program (OSC 8): http/https only, with a host name, without control
-/// characters, whitespace or direction characters, of limited length.
+/// by a program (OSC 8): http/https only, with a valid host name
+/// ([`crate::urlhost::valid_host`]) and port, user information without the characters
+/// [`for_opener`] would have to escape, without control characters, whitespace or
+/// direction characters, of limited length.
 pub fn validate_link(url: &str) -> Result<SafeUrl<'_>, Reject> {
     if url.is_empty() {
         return Err(Reject::Empty);
@@ -238,11 +240,15 @@ pub fn validate_link(url: &str) -> Result<SafeUrl<'_>, Reject> {
     if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
         return Err(Reject::Scheme);
     }
+    let parts = crate::urlhost::split(url);
     if !rest
         .chars()
         .next()
         .is_some_and(|c| c.is_alphanumeric() || c == '[')
         || crate::urlhost::host_of(url).is_none()
+        || !crate::urlhost::valid_host(parts.host)
+        || !crate::urlhost::valid_port(parts.port)
+        || parts.userinfo.chars().any(is_shell_special)
     {
         return Err(Reject::Host);
     }
@@ -263,20 +269,32 @@ fn command(url: &str) -> Command {
     command
 }
 
-/// The URL as it is handed to the opener: the characters that RFC 3986 does not allow and
-/// the ones a shell reads something into (`"` `'` `$` `` ` `` `<` `>` `\` `^` `{` `|` `}` and
-/// white space) percent-encoded, so nothing on the way to the browser (`xdg-open`, a
-/// `$BROWSER` command line) can make more of it than an address. The URL stays the same
-/// address: browsers and servers decode these escapes, and a backslash before the query or
-/// fragment is a `/` in http(s) URLs (WHATWG), so it is written as one there.
+/// Characters a shell reads something into, or that RFC 3986 does not allow in a URL.
+fn is_shell_special(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\'' | '$' | '`' | '<' | '>' | '\\' | '^' | '{' | '|' | '}'
+    )
+}
+
+/// The URL as it is handed to the opener: in its path, query and fragment the
+/// [`is_shell_special`] characters and white space are percent-encoded, so nothing on the
+/// way to the browser (`xdg-open`, a `$BROWSER` command line) can make more of it than an
+/// address. The authority (user information, host, port) is never changed; a valid link
+/// has none of these characters there. The URL stays the same address: browsers and
+/// servers decode these escapes, and a backslash before the query or fragment is a `/` in
+/// http(s) URLs (WHATWG), so it is written as one there.
 pub fn for_opener(url: &str) -> String {
+    let parts = crate::urlhost::split(url);
+    let authority_end = url.len() - parts.tail.len();
     let mut out = String::with_capacity(url.len());
+    out.push_str(&url[..authority_end]);
     let mut in_query = false;
-    for c in url.chars() {
+    for c in parts.tail.chars() {
         in_query |= matches!(c, '?' | '#');
         match c {
             '\\' if !in_query => out.push('/'),
-            '"' | '\'' | '$' | '`' | '<' | '>' | '\\' | '^' | '{' | '|' | '}' => {
+            c if is_shell_special(c) => {
                 out.push_str(&format!("%{:02X}", c as u32));
             }
             c if c.is_whitespace() || c.is_control() => {
@@ -442,6 +460,61 @@ mod tests {
         // Every link that passes the check stays one that passes it.
         for url in ["https://a.example/x'y", "http://a.example/$HOME"] {
             assert!(validate_link(&for_opener(url)).is_ok(), "{url}");
+        }
+    }
+
+    /// Inputs the fuzzer found (`fuzz/regressions/`): hosts with characters that are not
+    /// part of a host name used to pass the check, and escaping them changed the host.
+    #[test]
+    fn hosts_with_characters_outside_a_host_name_are_refused() {
+        let bad = [
+            "http://a}p-le%.h",
+            "https://ex'\u{fffd}\u{fffd}%\u{fffd};Co\u{fffd}ex'ample.org/a",
+            "https://ex'ample.org/",
+            "https://a;b.example/",
+            "https://a$b.example/",
+            "https://a%zz.example/",
+            "https://a%2541.example/",
+            "https://example.org:80x/",
+            "https://[::1]x/",
+            "https://[g::1]/",
+            "https://u$(id)@example.org/",
+        ];
+        for url in bad {
+            assert!(validate_link(url).is_err(), "{url}");
+        }
+        for good in [
+            "https://exa_mple.org/",
+            "https://a%D0%B0pple.com/",
+            "https://bücher.de/",
+            "https://[2001:db8::1]:8443/",
+            "https://user:pw@example.org:8080/x'y",
+        ] {
+            assert!(validate_link(good).is_ok(), "{good}");
+        }
+    }
+
+    /// What the fuzzer checks: an escaped valid link is still valid and has the same
+    /// authority, character for character.
+    #[test]
+    fn escaping_never_changes_the_authority() {
+        for url in [
+            "https://user:pw@example.org:8080/a'b?c=$d#e`f",
+            "https://a%D0%B0pple.com/{x}",
+            "https://[::1]:80/|",
+            "http://a}p-le%.h",
+            "https://good.com\\@evil.com/",
+        ] {
+            let escaped = for_opener(url);
+            let (before, after) = (crate::urlhost::split(url), crate::urlhost::split(&escaped));
+            assert_eq!(
+                (before.prefix, before.userinfo, before.host, before.port),
+                (after.prefix, after.userinfo, after.host, after.port),
+                "{url}"
+            );
+            if validate_link(url).is_ok() {
+                assert!(validate_link(&escaped).is_ok(), "{url} -> {escaped}");
+            }
         }
     }
 

@@ -680,7 +680,8 @@ mod tests {
             ("click", "https://a%D0%B0pple.com/", Ask(IdnHost)),
             ("apple.com", "https://a%D0%B0pple.com/", Ask(TextDiffers)),
             ("click", "https://ex%61mple.com/", Ask(IdnHost)),
-            ("click", "https://a%zz.com/", Ask(IdnHost)),
+            // An escape that does not decode makes the host unusable (browsers refuse it).
+            ("click", "https://a%zz.com/", Ignore),
             ("click", "https://%D0%B0pple.com/", Ignore),
             // Not usable at all.
             ("https://example.com", "file:///etc/passwd", Ignore),
