@@ -716,7 +716,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
-| Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop) |
+| Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop). − and + step by 10; a typed value applies on Enter or when the field is left (Escape or an invalid value keeps the old one) |
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |

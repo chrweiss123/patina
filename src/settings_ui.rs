@@ -206,12 +206,18 @@ pub enum Message {
     /// The text field with this id has the keyboard focus (after a click into it): the ring
     /// moves there, so the keys belong to the field.
     FieldFocused(iced::widget::Id),
+    /// After a click no text field has the keyboard focus (a field the cursor was in lost it).
+    FieldBlurred,
     /// A control changed a setting.
     Set(Change),
     /// Text typed into the font size field.
     FontSizeInput(String),
     /// Text typed into the scrollback field.
     ScrollbackInput(String),
+    /// Text typed into the interface size field; it applies on Enter or when the field is left.
+    UiScaleInput(String),
+    /// Enter in the interface size field.
+    UiScaleSubmit,
     /// A message of the shortcut editor page.
     Keys(settings_keys::Msg),
     /// A message of the "Hosts & Broadcast" page.
@@ -236,7 +242,12 @@ pub enum Outcome {
 pub struct Edits {
     pub font_size: Option<String>,
     pub scrollback: Option<String>,
+    /// Typed into the interface size field and not applied yet (Enter or leaving the field does).
+    pub ui_scale: Option<String>,
 }
+
+/// The id of the interface size field (keyboard focus, leaving the field).
+pub const UI_SCALE_FIELD: &str = "ui-scale";
 
 pub struct State {
     pub category: Category,
@@ -282,7 +293,23 @@ impl State {
         let profiles = self.profiles.flush(hosts.as_ref().unwrap_or(current));
         let base = profiles.as_ref().or(hosts.as_ref()).unwrap_or(current);
         let snippets = self.snippets.flush(base);
-        snippets.or(profiles).or(hosts)
+        let pages = snippets.or(profiles).or(hosts);
+        let scale = self.commit_ui_scale(pages.as_ref().unwrap_or(current));
+        scale.or(pages)
+    }
+
+    /// Applies the number typed into the interface size field, if any: the settings with it, or
+    /// `None` when nothing was typed, the value is unchanged or the text is no valid size (the
+    /// field then shows the old value again).
+    fn commit_ui_scale(&mut self, current: &Settings) -> Option<Settings> {
+        let percent = parse_ui_scale(&self.edits.ui_scale.take()?)?;
+        (percent != current.appearance.ui_scale).then(|| Change::UiScale(percent).applied_to(current))
+    }
+
+    /// Is slot `index` of the last view the interface size field?
+    fn is_ui_scale_field(index: Option<usize>, slots: &[focus::Slot]) -> bool {
+        let field = iced::widget::Id::from(UI_SCALE_FIELD);
+        index.and_then(|index| slots.get(index)).is_some_and(|slot| slot.text.as_ref() == Some(&field))
     }
 
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
@@ -294,6 +321,13 @@ impl State {
                 if let Some(index) = slots.iter().position(|slot| slot.text.as_ref() == Some(&id)) {
                     self.focus.set(index, &slots);
                 }
+                // Another field got the focus: the interface size field was left.
+                let left = (id != iced::widget::Id::from(UI_SCALE_FIELD)).then(|| self.commit_ui_scale(current)).flatten();
+                left.map_or(Outcome::Nothing, Outcome::Apply)
+            }
+            Message::FieldBlurred | Message::UiScaleSubmit => self.commit_ui_scale(current).map_or(Outcome::Nothing, Outcome::Apply),
+            Message::UiScaleInput(text) => {
+                self.edits.ui_scale = Some(text);
                 Outcome::Nothing
             }
             Message::Select(category) => {
@@ -326,6 +360,7 @@ impl State {
                 match change {
                     Change::FontSize(_) => self.edits.font_size = None,
                     Change::ScrollbackLines(_) => self.edits.scrollback = None,
+                    Change::UiScale(_) => self.edits.ui_scale = None,
                     Change::HostsPerTab(_) => self.hosts.clear_edits(),
                     _ => {}
                 }
@@ -503,20 +538,25 @@ impl State {
     /// message of the activated control, if any, and what to do with the iced focus and scrolling.
     pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> (Option<Message>, Task<Message>) {
         let slots = focus::slots(Scope::Settings);
+        let before = self.focus.current();
         let effect = self.focus.key(key, modifiers, &slots);
+
         let moved = |this: &Self, index: usize| {
             Task::batch([
                 focus::move_task(&slots, index),
                 focus::scroll_into_view(this.scroll_id(), focus::slot_id(Scope::Settings, index)),
             ])
         };
-        match effect {
+        let (message, task) = match effect {
             Effect::Ignored => (None, Task::none()),
             Effect::Moved => (None, self.focus.current().map_or_else(Task::none, |index| moved(self, index))),
             Effect::Press(index) => (self.activation(index), Task::none()),
             Effect::Choose(index) => (self.activation(index), moved(self, index)),
             Effect::Adjust(index, delta) => (self.adjustment(index, delta), Task::none()),
-        }
+        };
+        // Leaving the interface size field with the keyboard applies what was typed there.
+        let left = Self::is_ui_scale_field(before, &slots) && self.focus.current() != before && self.edits.ui_scale.is_some();
+        (if left { message.or(Some(Message::UiScaleSubmit)) } else { message }, task)
     }
 
     /// The message slot `index` sends when pressed. The shortcut page's controls speak
@@ -537,6 +577,8 @@ impl State {
         }
         if self.focus.in_text() {
             self.focus.leave_text();
+            // Escape gives up a number typed into the interface size field.
+            self.edits.ui_scale = None;
             return true;
         }
         false
@@ -583,6 +625,14 @@ fn category_style(selected: bool, status: button::Status) -> button::Style {
 pub fn parse_font_size(text: &str) -> Option<f32> {
     let size: f32 = text.trim().parse().ok()?;
     (size.is_finite() && (MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&size)).then_some(size)
+}
+
+/// An interface size typed by the user: a whole number of percent (a `%` after it is fine)
+/// within `UI_SCALE_MIN..=UI_SCALE_MAX`.
+pub fn parse_ui_scale(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let percent: u32 = text.strip_suffix('%').unwrap_or(text).trim_end().parse().ok()?;
+    (dim::UI_SCALE_MIN..=dim::UI_SCALE_MAX).contains(&percent).then_some(percent)
 }
 
 /// A scrollback length typed by the user: a whole number within the allowed range.
@@ -740,6 +790,89 @@ mod tests {
         assert_eq!(state.update(Message::Close, &Settings::default(), &Keymap::default()), Outcome::Close);
     }
 
+    #[test]
+    fn interface_size_parsing_validates() {
+        assert_eq!(parse_ui_scale("70"), Some(70));
+        assert_eq!(parse_ui_scale(" 125 "), Some(125));
+        assert_eq!(parse_ui_scale("150%"), Some(150));
+        assert_eq!(parse_ui_scale("150 %"), Some(150));
+        assert_eq!(parse_ui_scale("200"), Some(200));
+        for bad in ["", " ", "%", "abc", "69", "201", "-100", "1.5", "120.0", "1e2", "99999999999", "1 20", "%120"] {
+            assert_eq!(parse_ui_scale(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_typed_interface_size_applies_on_enter_and_when_the_field_is_left() {
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        let mut state = state();
+        // Typing alone changes nothing (each key would rescale the dialog under the cursor).
+        assert_eq!(state.update(Message::UiScaleInput("15".into()), &settings, &keymap), Outcome::Nothing);
+        assert_eq!(state.update(Message::UiScaleInput("150".into()), &settings, &keymap), Outcome::Nothing);
+        // Enter applies it, and the field shows the setting again.
+        let applied = apply(&mut state, Message::UiScaleSubmit, &settings);
+        assert_eq!(applied.appearance.ui_scale, 150);
+        assert_eq!(state.edits.ui_scale, None);
+        // Invalid or out of range: the old value comes back, nothing is applied.
+        for bad in ["abc", "69", "201", ""] {
+            let _ = state.update(Message::UiScaleInput(bad.into()), &applied, &keymap);
+            assert_eq!(state.update(Message::UiScaleSubmit, &applied, &keymap), Outcome::Nothing, "{bad:?}");
+            assert_eq!(state.edits.ui_scale, None, "{bad:?}");
+        }
+        // The same value again is no change.
+        let _ = state.update(Message::UiScaleInput("150".into()), &applied, &keymap);
+        assert_eq!(state.update(Message::UiScaleSubmit, &applied, &keymap), Outcome::Nothing);
+        // A click elsewhere (no field focused, or another field) applies it as well.
+        let _ = state.update(Message::UiScaleInput("90".into()), &applied, &keymap);
+        assert_eq!(apply(&mut state, Message::FieldBlurred, &applied).appearance.ui_scale, 90);
+        let _ = state.update(Message::UiScaleInput("110".into()), &applied, &keymap);
+        assert_eq!(apply(&mut state, Message::FieldFocused("font-size".into()), &applied).appearance.ui_scale, 110);
+        // A click into the field itself is no leaving.
+        let _ = state.update(Message::UiScaleInput("120".into()), &applied, &keymap);
+        assert_eq!(state.update(Message::FieldFocused(UI_SCALE_FIELD.into()), &applied, &keymap), Outcome::Nothing);
+        assert_eq!(state.edits.ui_scale.as_deref(), Some("120"));
+        // Another page, closing the dialog, or a button take it along.
+        assert_eq!(apply(&mut state, Message::Select(Category::Terminal), &applied).appearance.ui_scale, 120);
+        let _ = state.update(Message::UiScaleInput("130".into()), &applied, &keymap);
+        assert_eq!(state.finish(&applied).map(|s| s.appearance.ui_scale), Some(130));
+        let _ = state.update(Message::UiScaleInput("140".into()), &applied, &keymap);
+        let both = apply(&mut state, Message::Set(Change::CopyOnSelect(true)), &applied);
+        assert_eq!((both.appearance.ui_scale, both.terminal.copy_on_select), (140, true));
+        // The stepper buttons replace what was typed.
+        let _ = state.update(Message::UiScaleInput("180".into()), &applied, &keymap);
+        assert_eq!(apply(&mut state, Message::Set(Change::UiScale(160)), &applied).appearance.ui_scale, 160);
+        assert_eq!(state.edits.ui_scale, None);
+    }
+
+    #[test]
+    fn tab_out_of_the_interface_size_field_applies_it_and_escape_gives_it_up() {
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        let mut state = state();
+        let slots = slots_of(&mut state, Category::Appearance, &settings);
+        let field = slots.iter().position(|slot| slot.text == Some(UI_SCALE_FIELD.into())).expect("the field has a slot");
+        state.focus.set(field, &slots);
+        assert!(state.focus.in_text());
+        let _ = state.update(Message::UiScaleInput("175".into()), &settings, &keymap);
+        // Keys inside the field (arrows, Enter) leave the ring where it is: nothing is sent for them.
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
+        assert_eq!(message, None);
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::empty());
+        assert_eq!(message, Some(Message::UiScaleSubmit));
+        assert_ne!(state.focus.current(), Some(field));
+        assert_eq!(apply(&mut state, Message::UiScaleSubmit, &settings).appearance.ui_scale, 175);
+        // Shift+Tab back into the field and out again without typing: nothing to apply.
+        state.focus.set(field, &slots);
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::SHIFT);
+        assert_eq!(message, None);
+        // Escape gives up what was typed.
+        state.focus.set(field, &slots);
+        let _ = state.update(Message::UiScaleInput("80".into()), &settings, &keymap);
+        assert!(state.escape_consumed());
+        assert_eq!(state.edits.ui_scale, None);
+    }
+
     /// The registered slots after building the page of `category`.
     fn slots_of(state: &mut State, category: Category, settings: &Settings) -> Vec<focus::Slot> {
         state.category = category;
@@ -809,7 +942,7 @@ mod tests {
             crate::settings_pages::scheme_choices().len(),
             "a card for every scheme and for following the system"
         );
-        assert_eq!(count(&appearance, focus::Kind::Text), 1, "the font size");
+        assert_eq!(count(&appearance, focus::Kind::Text), 2, "the font size and the interface size");
         assert_eq!(count(&appearance, focus::Kind::Adjust), 3, "font choice, font size, interface size");
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(count(&terminal, focus::Kind::Adjust), 2, "scrollback and notification delay");
@@ -955,7 +1088,7 @@ mod tests {
                 let _ = state.view(&settings, &keymap, 1.0);
                 let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
             }
-            state.edits = Edits { font_size: Some("x".into()), scrollback: Some("-1".into()) };
+            state.edits = Edits { font_size: Some("x".into()), scrollback: Some("-1".into()), ui_scale: Some("5".into()) };
             let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
         }
         crate::i18n::set_language(crate::i18n::Lang::En);

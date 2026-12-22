@@ -454,6 +454,32 @@ pub fn release_text<M: Send + 'static>() -> Task<M> {
     iced::widget::operation::focus(Id::unique())
 }
 
+/// The text field that has the iced focus, `None` if none has (iced's `find_focused` gives no
+/// answer at all then, so a field that lost the focus to a click elsewhere would go unnoticed).
+pub fn focused_text_field() -> impl iced::advanced::widget::Operation<Option<Id>> {
+    use iced::advanced::widget::operation::{Focusable, Operation, Outcome};
+
+    struct FocusedField(Option<Id>);
+
+    impl Operation<Option<Id>> for FocusedField {
+        fn focusable(&mut self, id: Option<&Id>, _bounds: iced::Rectangle, state: &mut dyn Focusable) {
+            if state.is_focused() && id.is_some() {
+                self.0 = id.cloned();
+            }
+        }
+
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Option<Id>>)) {
+            operate(self);
+        }
+
+        fn finish(&self) -> Outcome<Option<Id>> {
+            Outcome::Some(self.0.clone())
+        }
+    }
+
+    FocusedField(None)
+}
+
 // ---------------------------------------------------------------------------
 // Scrolling the focused control into view
 // ---------------------------------------------------------------------------

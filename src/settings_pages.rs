@@ -15,7 +15,7 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay;
-use crate::settings_ui::{parse_font_size, parse_scrollback, Change, Edits, Message};
+use crate::settings_ui::{parse_font_size, parse_scrollback, parse_ui_scale, Change, Edits, Message, UI_SCALE_FIELD};
 use crate::theme::{self, dim, ButtonKind};
 
 /// Width of the font size / scrollback value between the stepper buttons.
@@ -197,10 +197,21 @@ pub(crate) fn stepper<'a>(
 /// The typable value of a stepper: centred, without a frame of its own. `id` names the field
 /// for the keyboard focus.
 pub(crate) fn value_input<'a>(id: &'static str, shown: &str, on_input: impl Fn(String) -> Message + 'a, width: f32) -> Element<'a, Message> {
+    value_input_with_submit(id, shown, on_input, Message::FieldSubmitted, width)
+}
+
+/// Like [`value_input`], with the message Enter sends.
+fn value_input_with_submit<'a>(
+    id: &'static str,
+    shown: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Message,
+    width: f32,
+) -> Element<'a, Message> {
     let input = text_input("", shown)
         .id(id)
         .on_input(on_input)
-        .on_submit(Message::FieldSubmitted)
+        .on_submit(on_submit)
         .size(dim::font_ui())
         .padding([dim::space_s(), 0.0])
         .align_x(Alignment::Center)
@@ -602,28 +613,37 @@ pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [Stri
     page(vec![
         column![overlay::section_label(tr("Color scheme")), cards].spacing(dim::space_m()).into(),
         column![overlay::section_label(tr("Font")), column(font_rows).spacing(dim::space_s())].spacing(dim::space_m()).into(),
-        column![
-            overlay::section_label(tr("Interface size")),
-            row![ui_scale_stepper(settings.appearance.ui_scale)].align_y(Alignment::Center),
-            overlay::hint(tr("Scales bars, buttons and dialogs. The terminal text keeps its own size.")),
-        ]
-        .spacing(dim::space_s())
-        .into(),
+        column(scale_rows(settings.appearance.ui_scale, edits.ui_scale.as_deref())).spacing(dim::space_s()).into(),
     ])
 }
 
-/// The "−  100 %  +" control of the interface size (steps of `UI_SCALE_STEP`).
-fn ui_scale_stepper<'a>(percent: u32) -> Element<'a, Message> {
+/// The "Interface size" section: the stepper with its typable value, the hint, and a
+/// warning while the typed text is no valid size.
+fn scale_rows<'a>(percent: u32, typed: Option<&str>) -> Vec<Element<'a, Message>> {
+    let invalid = typed.is_some_and(|text| parse_ui_scale(text).is_none());
+    let mut rows = vec![
+        overlay::section_label(tr("Interface size")),
+        row![ui_scale_stepper(percent, typed, invalid)].align_y(Alignment::Center).into(),
+        overlay::hint(tr("Scales bars, buttons and dialogs. The terminal text keeps its own size.")),
+    ];
+    if invalid {
+        rows.push(error_hint(range_hint(dim::UI_SCALE_MIN, dim::UI_SCALE_MAX, true)));
+    }
+    rows
+}
+
+/// The "−  100 %  +" control of the interface size (steps of `UI_SCALE_STEP`); the value can
+/// also be typed (from `UI_SCALE_MIN` to `UI_SCALE_MAX`) and applies on Enter or when the field
+/// is left.
+fn ui_scale_stepper<'a>(percent: u32, typed: Option<&str>, invalid: bool) -> Element<'a, Message> {
     let (down, up) = step_targets(percent as f32, dim::UI_SCALE_STEP as f32, dim::UI_SCALE_MIN as f32, dim::UI_SCALE_MAX as f32);
-    let value = container(text(percent.to_string()).size(dim::font_ui()).color(theme::tokens().text))
-        .width(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)))
-        .align_x(iced::alignment::Horizontal::Center);
+    let shown = typed.map_or_else(|| percent.to_string(), str::to_owned);
     stepper(
-        value.into(),
+        value_input_with_submit(UI_SCALE_FIELD, &shown, Message::UiScaleInput, Message::UiScaleSubmit, VALUE_WIDTH - 20.0),
         Some("%"),
         down.map(|value| Message::Set(Change::UiScale(value as u32))),
         up.map(|value| Message::Set(Change::UiScale(value as u32))),
-        false,
+        invalid,
     )
 }
 

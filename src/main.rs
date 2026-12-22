@@ -1662,8 +1662,9 @@ impl App {
             }
             Message::Settings(message) => return self.settings_message(message),
             Message::SettingsClick => {
-                return iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::find_focused())
-                    .map(|id| Message::Settings(settings_ui::Message::FieldFocused(id)));
+                return iced::advanced::widget::operate(focus::focused_text_field()).map(|id| {
+                    Message::Settings(id.map_or(settings_ui::Message::FieldBlurred, settings_ui::Message::FieldFocused))
+                });
             }
             Message::Broadcast(message) => return self.broadcast_message(message),
             Message::HostDialog(message) => return self.host_dialog_message(message),
