@@ -43,6 +43,7 @@ mod profiles;
 mod recorder;
 mod schemes;
 mod search;
+mod ticker;
 mod session;
 mod session_state;
 mod settings_hosts;
@@ -5018,26 +5019,17 @@ impl App {
 /// Ticks for `Message::SchemeTick`; the first one comes after one interval (the
 /// scheme was detected when the setting was applied).
 fn scheme_ticks() -> impl iced::futures::Stream<Item = Message> {
-    iced::stream::channel(1, async |mut out| loop {
-        let _ = updater::blocking(|| std::thread::sleep(colors::SYSTEM_RECHECK_INTERVAL)).await;
-        let _ = iced::futures::SinkExt::send(&mut out, Message::SchemeTick).await;
-    })
+    ticker::every(colors::SYSTEM_RECHECK_INTERVAL, || Message::SchemeTick)
 }
 
 /// Ticks for `Message::SearchTick`; the first one comes after one interval.
 fn search_ticks() -> impl iced::futures::Stream<Item = Message> {
-    iced::stream::channel(1, async |mut out| loop {
-        let _ = updater::blocking(|| std::thread::sleep(search::TICK)).await;
-        let _ = iced::futures::SinkExt::send(&mut out, Message::SearchTick).await;
-    })
+    ticker::every(search::TICK, || Message::SearchTick)
 }
 
 /// Frame ticks for `Message::AnimTick`; the first one comes after one interval.
 fn anim_ticks() -> impl iced::futures::Stream<Item = Message> {
-    iced::stream::channel(1, async |mut out| loop {
-        let _ = updater::blocking(|| std::thread::sleep(anim::TICK_INTERVAL)).await;
-        let _ = iced::futures::SinkExt::send(&mut out, Message::AnimTick).await;
-    })
+    ticker::every(anim::TICK_INTERVAL, || Message::AnimTick)
 }
 
 /// The animations: which transitions start when the app state changes.
@@ -5127,10 +5119,7 @@ const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Ticks for `Message::Housekeeping`; the first one comes after one interval.
 fn housekeeping_ticks() -> impl iced::futures::Stream<Item = Message> {
-    iced::stream::channel(1, async |mut out| loop {
-        let _ = updater::blocking(|| std::thread::sleep(HOUSEKEEPING_INTERVAL)).await;
-        let _ = iced::futures::SinkExt::send(&mut out, Message::Housekeeping).await;
-    })
+    ticker::every(HOUSEKEEPING_INTERVAL, || Message::Housekeeping)
 }
 
 impl Pane {

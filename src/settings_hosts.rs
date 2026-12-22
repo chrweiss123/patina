@@ -468,10 +468,7 @@ impl ListEditor {
 }
 
 fn ticks() -> impl iced::futures::Stream<Item = Msg> {
-    iced::stream::channel(1, async |mut out| loop {
-        let _ = crate::updater::blocking(|| std::thread::sleep(TICK_INTERVAL)).await;
-        let _ = iced::futures::SinkExt::send(&mut out, Msg::Tick(Instant::now())).await;
-    })
+    crate::ticker::every(TICK_INTERVAL, || Msg::Tick(Instant::now()))
 }
 
 // ---------------------------------------------------------------------------

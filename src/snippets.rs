@@ -310,11 +310,16 @@ pub fn placeholders(text: &str) -> Vec<String> {
 pub fn sanitize_value(raw: &str) -> (String, bool) {
     let mut changed = false;
     let mut out = String::new();
+    let mut kept = 0;
     for c in raw.chars() {
-        if (c.is_control() && c != '\t') || crate::palette_entries::is_bidi_format(c) || out.chars().count() >= MAX_VALUE_CHARS {
+        if (c.is_control() && c != '\t') || crate::palette_entries::is_bidi_format(c) {
             changed = true;
+        } else if kept >= MAX_VALUE_CHARS {
+            // Everything after the limit is dropped; no need to look at it (a paste can be megabytes).
+            return (out, true);
         } else {
             out.push(c);
+            kept += 1;
         }
     }
     (out, changed)
@@ -769,6 +774,20 @@ mod tests {
         assert_eq!(placeholders("{{b}} {{a}} {{b}} {{c}} {{a}}"), ["b", "a", "c"]);
         assert!(placeholders("no placeholders").is_empty());
         assert_eq!(placeholders("{{A}} {{a}}"), ["A", "a"], "names are case sensitive");
+    }
+
+    #[test]
+    fn a_huge_paste_is_cut_in_linear_time() {
+        let started = std::time::Instant::now();
+        let big = "ab\ncd".repeat(1_000_000);
+        let (cut, changed) = sanitize_value(&big);
+        assert!(changed);
+        assert_eq!(cut.chars().count(), MAX_VALUE_CHARS);
+        let plain = "x".repeat(5 * 1024 * 1024);
+        assert_eq!(sanitize_value(&plain), ("x".repeat(MAX_VALUE_CHARS), true));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "took {:?}", started.elapsed());
+        // Exactly the limit is not a change.
+        assert_eq!(sanitize_value(&"y".repeat(MAX_VALUE_CHARS)).1, false);
     }
 
     #[test]

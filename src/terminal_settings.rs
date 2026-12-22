@@ -18,7 +18,7 @@ use crate::config::{CursorShapeSetting, Settings};
 use crate::i18n::tr;
 use crate::session::TermOptions;
 use crate::view::{measure_cell, measure_family, CellMetrics};
-use crate::{updater, App, Message};
+use crate::{App, Message};
 
 /// Time the cursor stays on or off while blinking.
 pub const BLINK_INTERVAL: Duration = Duration::from_millis(530);
@@ -66,10 +66,7 @@ impl Blink {
 
 /// Ticks for `Message::BlinkTick`. Only subscribed to while blinking is wanted.
 pub fn blink_ticks() -> impl iced::futures::Stream<Item = Message> {
-    iced::stream::channel(1, async |mut out| loop {
-        let _ = updater::blocking(|| std::thread::sleep(BLINK_INTERVAL)).await;
-        let _ = iced::futures::SinkExt::send(&mut out, Message::BlinkTick).await;
-    })
+    crate::ticker::every(BLINK_INTERVAL, || Message::BlinkTick)
 }
 
 /// State of the applied terminal settings.
