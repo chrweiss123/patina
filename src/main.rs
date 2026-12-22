@@ -24,6 +24,7 @@ mod i18n;
 mod icons;
 mod keymap;
 mod keys;
+mod layouts;
 mod linkcard;
 mod links;
 mod logging;
@@ -49,6 +50,7 @@ mod session;
 mod session_state;
 mod settings_hosts;
 mod settings_keys;
+mod settings_layouts;
 mod settings_pages;
 mod settings_profiles;
 mod settings_snippets;
@@ -107,10 +109,12 @@ const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
 /// Smallest window: the header bar with its buttons needs this width.
 const MIN_SIZE: Size = Size::new(640.0, 360.0);
 
-/// Whether the settings are the same as far as `config.toml` is concerned (the snippets are not in it).
+/// Whether the settings are the same as far as `config.toml` is concerned (the snippets and the
+/// saved layouts are not in it; only the name of the start layout is).
 fn same_config(a: &config::Settings, b: &config::Settings) -> bool {
     let mut a = a.clone();
     a.snippets = b.snippets.clone();
+    a.layouts.list = b.layouts.list.clone();
     a == *b
 }
 
@@ -419,6 +423,15 @@ struct App {
     snippets_stamp: Option<config::Stamp>,
     /// Backups of the snippets file written by this process.
     snippet_backups: config::Backups,
+    /// `layouts.toml` (next to the config file) to save to and watch; `None` disables both (tests).
+    layouts_path: Option<PathBuf>,
+    /// State of the layouts file after our last read or write (to spot outside changes).
+    layouts_stamp: Option<config::Stamp>,
+    /// Backups of the layouts file written by this process.
+    layout_backups: config::Backups,
+    /// The tabs the start layout opened ("On start: Both"): the session file keeps only the
+    /// other tabs, since the start layout brings these back.
+    start_tabs: std::collections::HashSet<TabId>,
     /// The folder of custom color scheme files (next to the config file) to watch; `None` in tests.
     themes_dir: Option<PathBuf>,
     /// State of that folder when it was last read (names, times and sizes of its files).
@@ -758,6 +771,21 @@ impl App {
         )
     }
 
+    /// Like `with_state`, with the given settings (no config file); `restore` comes from them.
+    #[cfg(test)]
+    fn with_settings(
+        shell: Option<Shell>,
+        state_file: Option<PathBuf>,
+        settings: config::Settings,
+    ) -> (Self, Task<Message>) {
+        let restore = settings.general.restore_session;
+        let report = config::LoadReport {
+            settings,
+            notices: Vec::new(),
+        };
+        Self::build(shell, None, report, state_file, restore)
+    }
+
     fn build(
         shell: Option<Shell>,
         config_path: Option<PathBuf>,
@@ -786,6 +814,22 @@ impl App {
                 }
                 snippets::Reload::Unusable(notice) => notices.push(notice),
                 snippets::Reload::Missing => {}
+            }
+            notices.truncate(MAX_NOTICES);
+        }
+        // The saved layouts too (the name of the start layout is in the config file).
+        let layouts_path = config_path.as_deref().map(layouts::path_beside);
+        if let Some(path) = &layouts_path {
+            match layouts::reload_from(path) {
+                layouts::Reload::Loaded(loaded) => {
+                    if let Some(line) = &loaded.log {
+                        log::warn!("{line}");
+                    }
+                    settings.layouts.list = loaded.list;
+                    notices.extend(loaded.notices);
+                }
+                layouts::Reload::Unusable(notice) => notices.push(notice),
+                layouts::Reload::Missing => {}
             }
             notices.truncate(MAX_NOTICES);
         }
@@ -849,6 +893,10 @@ impl App {
             themes_stamp: themes_dir.as_deref().and_then(config::stamp_of),
             themes_dir,
             snippet_backups: config::Backups::default(),
+            layouts_stamp: layouts_path.as_deref().and_then(config::stamp_of),
+            layouts_path,
+            layout_backups: config::Backups::default(),
+            start_tabs: std::collections::HashSet::new(),
             snippet_card: None,
             snippet_values: HashMap::new(),
             settings,
@@ -896,6 +944,24 @@ impl App {
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
         let size = grid_size(scaled_size(INITIAL_SIZE), app.metrics);
+        // Only the window that owns the session uses the start layout (a second one starts fresh).
+        let start = layouts::start(
+            app.settings.general.on_start,
+            &app.settings.layouts,
+            app.state_file.is_some(),
+            restore,
+        );
+        let (start_layout, restore, start_notice) =
+            (start.layout.cloned(), start.session, start.notice);
+        if let Some(notice) = start_notice {
+            log::info!("start: the start layout is missing; starting without it");
+            app.add_notice(notice);
+        }
+        if let Some(layout) = &start_layout {
+            app.restore_tabs(&layout.to_snapshot(), size);
+            app.start_tabs = app.tabs.iter().map(|tab| tab.id).collect();
+            log::info!("start layout opened: {} tab(s)", app.tabs.len());
+        }
         let snapshot = restore
             .then(|| app.state_file.as_deref().and_then(session_state::load))
             .flatten();
@@ -1076,7 +1142,16 @@ impl App {
         if !self.settings.general.restore_session || self.tabs.is_empty() {
             return;
         }
-        let snapshot = self.snapshot();
+        let mut snapshot = self.snapshot();
+        // "Both": the tabs of the start layout come from the layout at the next start.
+        if self.settings.general.on_start == config::OnStart::Both && !self.start_tabs.is_empty() {
+            let keep: Vec<bool> = self
+                .tabs
+                .iter()
+                .map(|tab| !self.start_tabs.contains(&tab.id))
+                .collect();
+            snapshot = layouts::keep_tabs(snapshot, &keep);
+        }
         if self.last_saved.as_ref() == Some(&snapshot) {
             return;
         }
@@ -1789,6 +1864,7 @@ impl App {
                 let settings = settings.clamped();
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
+                    let layouts_changed = settings.layouts.list != self.settings.layouts.list;
                     // The config file is only rewritten when something in it changed.
                     let config_changed = !same_config(&settings, &self.settings);
                     self.settings = settings;
@@ -1797,6 +1873,9 @@ impl App {
                     }
                     if snippets_changed {
                         self.save_snippets();
+                    }
+                    if layouts_changed {
+                        self.save_layouts();
                     }
                     self.apply_settings();
                 }
@@ -1885,6 +1964,7 @@ impl App {
                 self.reload_themes();
                 self.reload_settings();
                 self.reload_snippets();
+                self.reload_layouts();
                 return Task::none();
             }
             Message::NoticesDismiss => {
@@ -2488,15 +2568,19 @@ impl App {
         self.menu = None;
         self.input_line_focused = false;
         let origin = titlebar::profile_menu_origin(self.window_width, self.tabs.len());
-        self.profile_menu = Some(profile_menu::State::new(origin, &self.settings.profiles));
+        self.profile_menu = Some(
+            profile_menu::State::new(origin, &self.settings.profiles)
+                .with_layouts(&self.settings.layouts),
+        );
     }
 
-    /// A click in the menu of profiles: close it and open the tab.
+    /// A click in the menu of profiles: close it and open the tab (or the layout's tabs).
     fn profile_menu_message(&mut self, message: profile_menu::Message) -> Task<Message> {
         self.profile_menu = None;
         match message {
             profile_menu::Message::Close => {}
             profile_menu::Message::Choose(name) => self.new_tab_with(Some(&name)),
+            profile_menu::Message::OpenLayout(name) => self.open_layout(&name),
         }
         Task::none()
     }
@@ -2509,6 +2593,9 @@ impl App {
             profile_menu::Step::Moved => Some(Task::none()),
             profile_menu::Step::Choose(name) => {
                 Some(self.profile_menu_message(profile_menu::Message::Choose(name)))
+            }
+            profile_menu::Step::OpenLayout(name) => {
+                Some(self.profile_menu_message(profile_menu::Message::OpenLayout(name)))
             }
             profile_menu::Step::Close => {
                 self.profile_menu = None;
@@ -3010,10 +3097,12 @@ impl App {
                     log::warn!("{} problem(s) in the changed config file; the affected values use their defaults", report.notices.len());
                 }
                 self.replace_config_notices(report.notices);
-                // The snippets are not in this file: they stay as they are.
+                // The snippets and the saved layouts are not in this file: they stay as they are.
                 let snippets = std::mem::take(&mut self.settings.snippets);
+                let layouts = std::mem::take(&mut self.settings.layouts.list);
                 self.settings = report.settings;
                 self.settings.snippets = snippets;
+                self.settings.layouts.list = layouts;
                 self.apply_settings();
                 if let Some(dialog) = &mut self.settings_dialog {
                     dialog.settings_reloaded(&self.settings);
@@ -3081,6 +3170,70 @@ impl App {
                 if loaded.snippets != self.settings.snippets {
                     self.settings.snippets = loaded.snippets;
                     self.snippets_changed();
+                    if let Some(dialog) = &mut self.settings_dialog {
+                        dialog.settings_reloaded(&self.settings);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Writes `layouts.toml`, like `save_snippets` does for the snippets.
+    fn save_layouts(&mut self) {
+        let Some(path) = self.layouts_path.clone() else {
+            return;
+        };
+        if config::stamp_of(&path).is_some_and(|now| Some(now) != self.layouts_stamp) {
+            log::info!("the layouts file changed on disk before a save; it is reloaded and the save is skipped");
+            self.reload_layouts();
+            self.add_notice(tr("The layouts file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            return;
+        }
+        let omitted = layouts::serialize_capped(&self.settings.layouts).1;
+        match layouts::save(&path, &self.settings.layouts, &mut self.layout_backups) {
+            Ok(saved) => {
+                self.layouts_stamp = config::stamp_of(&path);
+                if omitted > 0 {
+                    log::warn!("the layouts file is full: {omitted} layout(s) were not written");
+                    self.add_notice(i18n::fill(
+                        tr("The layouts file is full: {count} layouts were not saved. Delete some large layouts."),
+                        &[("count", &omitted.to_string())],
+                    ));
+                }
+                if let Some(notice) = saved.notice(config::SavedFile::Layouts) {
+                    self.add_notice(notice);
+                }
+            }
+            Err(err) => {
+                log::warn!("layouts could not be saved: {}", err.log_reason());
+                self.add_notice(err.notice(config::SavedFile::Layouts));
+            }
+        }
+    }
+
+    /// Re-reads `layouts.toml` if it was changed by someone else (hand edits).
+    fn reload_layouts(&mut self) {
+        let Some(path) = self.layouts_path.clone() else {
+            return;
+        };
+        let stamp = config::stamp_of(&path);
+        if stamp == self.layouts_stamp {
+            return;
+        }
+        self.layouts_stamp = stamp;
+        match layouts::reload_from(&path) {
+            // Deleted: the running layouts stay until the next save recreates the file.
+            layouts::Reload::Missing => {}
+            layouts::Reload::Unusable(notice) => self.add_notice(notice),
+            layouts::Reload::Loaded(loaded) => {
+                if let Some(line) = &loaded.log {
+                    log::warn!("{line}");
+                }
+                for notice in loaded.notices {
+                    self.add_notice(notice);
+                }
+                if loaded.list != self.settings.layouts.list {
+                    self.settings.layouts.list = loaded.list;
                     if let Some(dialog) = &mut self.settings_dialog {
                         dialog.settings_reloaded(&self.settings);
                     }
@@ -3950,11 +4103,13 @@ impl App {
                 .then_some(Message::SettingsClick)
             }));
         }
-        // One timer watches the config file, the snippets file and the folder of color scheme files.
+        // One timer watches the config file, the snippets and layouts files and the folder of
+        // color scheme files.
         let watched: Vec<PathBuf> = self
             .config_path
             .iter()
             .chain(self.snippets_path.iter())
+            .chain(self.layouts_path.iter())
             .chain(self.themes_dir.iter())
             .cloned()
             .collect();
@@ -5413,6 +5568,16 @@ impl App {
                     hint: snippets::hint_of(snippet),
                 })
                 .collect(),
+            layouts: self
+                .settings
+                .layouts
+                .list
+                .iter()
+                .map(|layout| palette_entries::LayoutInfo {
+                    name: layout.name.clone(),
+                    hint: layout.summary(),
+                })
+                .collect(),
             scheme: self.settings.appearance.scheme,
         }
     }
@@ -5560,6 +5725,12 @@ impl App {
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
+            Command::OpenLayout(name) => {
+                self.open_layout(&name);
+                Task::none()
+            }
+            Command::SaveTabAsLayout => self.save_as_layout(false),
+            Command::SaveWindowAsLayout => self.save_as_layout(true),
             Command::NewTabWithProfile(name) => {
                 self.new_tab_with(Some(&name));
                 Task::none()
@@ -5583,6 +5754,75 @@ impl App {
                 Task::none()
             }
         }
+    }
+}
+
+/// Saved layouts (see `layouts.rs`): opening one, saving the tab or the window as one.
+impl App {
+    /// Opens the tabs of the layout `name` after the ones there are and shows its active tab.
+    /// They are restored like the session: host panes come back disconnected.
+    fn open_layout(&mut self, name: &str) {
+        let Some(layout) = self.settings.layouts.get(name) else {
+            self.add_notice(i18n::fill(
+                tr("The layout “{name}” no longer exists."),
+                &[("name", &palette_entries::plain(name))],
+            ));
+            return;
+        };
+        let snapshot = layout.to_snapshot();
+        let current = self.focused().session.window_size();
+        let size = GridSize {
+            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
+            lines: usize::from(current.num_lines).max(MIN_LINES),
+        };
+        let before = self.tabs.len();
+        let active = self.active;
+        self.restore_tabs(&snapshot, size);
+        if self.tabs.len() == before {
+            self.active = active;
+            self.add_notice(i18n::fill(
+                tr("The layout “{name}” could not be opened: none of its panes started."),
+                &[("name", &palette_entries::plain(name))],
+            ));
+            return;
+        }
+        // `restore_tabs` points `active` at the layout's active tab (if that one started).
+        self.select_tab(self.active.max(before));
+    }
+
+    /// "Save tab as layout…" and "Save window as layout…": adds a layout of the visible tab or of
+    /// all tabs under a free name and shows it in the settings, with the cursor in its name.
+    fn save_as_layout(&mut self, whole_window: bool) -> Task<Message> {
+        let snapshot = self.snapshot();
+        let (base, active, tabs) = if whole_window {
+            (tr("Window").to_owned(), snapshot.active, snapshot.tabs)
+        } else {
+            let tab = snapshot.tabs.into_iter().nth(snapshot.active);
+            (Self::tab_label(self.tab()), 0, tab.into_iter().collect())
+        };
+        let mut settings = self.settings.clone();
+        let added = layouts::SavedLayout::from_tabs(base, active, &tabs)
+            .and_then(|layout| settings.layouts.add(layout));
+        let index = match added {
+            Ok(index) => index,
+            Err(problem) => {
+                self.add_notice(problem.message());
+                return Task::none();
+            }
+        };
+        let saved = self.update_message(Message::SettingsChanged(settings));
+        self.open_settings();
+        let page = self.settings_message(settings_ui::Message::Select(
+            settings_ui::Category::Layouts,
+        ));
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.layouts.select(index, &self.settings);
+        }
+        let field = iced::widget::Id::from(settings_layouts::NAME_FIELD);
+        let focus = iced::widget::operation::focus(field.clone()).chain(Task::done(
+            Message::Settings(settings_ui::Message::FieldFocused(field)),
+        ));
+        Task::batch([saved, page, focus])
     }
 }
 
@@ -14626,5 +14866,232 @@ mod tests {
             "no other action has the chord"
         );
         assert_eq!(Action::from_id("open_snippets"), Some(Action::OpenSnippets));
+    }
+
+    fn layout_of(name: &str, cwd: &str, tabs: &[&str]) -> layouts::SavedLayout {
+        layouts::SavedLayout {
+            name: name.to_owned(),
+            active: tabs.len() - 1,
+            tabs: tabs
+                .iter()
+                .map(|tab| layouts::SavedTab {
+                    options: layouts::TabOptions {
+                        name: Some((*tab).to_owned()),
+                        ..layouts::TabOptions::default()
+                    },
+                    focus: 0,
+                    tree: session_state::Layout::Pane {
+                        cwd: Some(cwd.to_owned()),
+                        name: None,
+                        launch: None,
+                        excluded: false,
+                        profile: None,
+                    },
+                })
+                .collect(),
+        }
+    }
+
+    fn tab_titles(app: &App) -> Vec<Option<&str>> {
+        app.tabs.iter().map(|tab| tab.title.as_deref()).collect()
+    }
+
+    #[test]
+    fn layouts_open_from_the_palette_and_the_menu_and_host_panes_wait() {
+        let dir = temp_dir("layouts-open");
+        let cwd = dir.to_str().unwrap().to_owned();
+        let mut app = app_with_config(&dir);
+        let mut ops = layout_of("Ops", &cwd, &["api"]);
+        ops.tabs[0].tree = session_state::Layout::Split {
+            axis: session_state::SplitAxis::Vertical,
+            ratio: 0.3,
+            a: Box::new(ops.tabs[0].tree.clone()),
+            b: Box::new(session_state::Layout::Pane {
+                cwd: None,
+                name: Some("web".into()),
+                launch: session_state::LaunchSnap::new("web01", Some("admin"), hosts::Connect::Ssh),
+                excluded: true,
+                profile: None,
+            }),
+        };
+        ops.tabs[0].focus = 1;
+        let mut changed = app.settings.clone();
+        changed.layouts.list.push(ops.clone());
+        let _ = app.update(Message::SettingsChanged(changed));
+        // Saved to layouts.toml (0600), not to config.toml.
+        let file = dir.join("patina").join("layouts.toml");
+        assert_eq!(mode_of(&file), 0o600);
+        assert!(!dir.join("patina").join("config.toml").exists());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("host = \"web01\"") && text.contains("split = \"beside 0.3 pane pane\""), "{text}");
+
+        // The palette lists it; running it adds the tab after the ones there are and shows it.
+        let entries = palette_entries::build(&app.palette_snapshot());
+        assert!(entries
+            .iter()
+            .any(|entry| entry.command == palette_entries::Command::OpenLayout("Ops".into())));
+        let _ = app.run_command(palette_entries::Command::OpenLayout("Ops".into()));
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.active, 1);
+        assert_eq!(app.tabs[1].title.as_deref(), Some("api"));
+        assert_eq!(app.tab().panes.len(), 2);
+        // The host pane waits for "Connect": nothing connects by itself.
+        let web = pane_named(&app, "web");
+        assert_eq!(web.status, connection::Status::Disconnected);
+        assert!(!web.session.has_process());
+        assert!(web.broadcast_excluded);
+        assert_eq!(
+            web.launch,
+            Some(connection::Launch {
+                host: "web01".into(),
+                user: Some("admin".into()),
+                connect: hosts::Connect::Ssh
+            })
+        );
+        assert_eq!(app.focused().id, web.id, "the saved focus");
+
+        // The menu at "+" lists it after the profiles and opens it too.
+        let _ = app.update(Message::Title(titlebar::Event::NewTabMenu));
+        let menu = app.profile_menu.as_ref().unwrap();
+        assert_eq!(menu.items.len(), 2);
+        assert!(menu.items[1].layout);
+        named_key(&mut app, Named::End, Modifiers::empty());
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.profile_menu.is_none());
+        assert_eq!(app.tabs.len(), 3);
+        assert_eq!(app.active, 2);
+
+        // A layout that is gone says so and opens nothing.
+        let _ = app.run_command(palette_entries::Command::OpenLayout("Gone".into()));
+        assert_eq!(app.tabs.len(), 3);
+        assert!(app.notices.iter().any(|notice| notice.contains("Gone")));
+
+        // The next start reads the same layouts.
+        let restarted = app_with_config(&dir);
+        assert_eq!(restarted.settings.layouts.list, [ops]);
+        assert!(restarted.notices.is_empty(), "{:?}", restarted.notices);
+    }
+
+    #[test]
+    fn the_tab_or_the_window_is_saved_as_a_layout_and_shown_to_be_named() {
+        let dir = temp_dir("layouts-save");
+        let mut app = app_with_config(&dir);
+        let _ = app.run_action(Action::SplitBeside);
+        app.new_tab();
+        assert_eq!(app.tabs.len(), 2);
+        let _ = app.run_command(palette_entries::Command::SaveWindowAsLayout);
+        let list = &app.settings.layouts.list;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "Window");
+        assert_eq!((list[0].tabs.len(), list[0].pane_count(), list[0].active), (2, 3, 1));
+        // The settings show the new layout, ready to be named.
+        let dialog = app.settings_dialog.as_ref().expect("the settings are open");
+        assert_eq!(dialog.category, settings_ui::Category::Layouts);
+        assert_eq!(dialog.layouts.selected, Some(0));
+        assert_eq!(dialog.layouts.name, "Window");
+        let _ = app.close_settings();
+
+        app.select_tab(0);
+        let _ = app.run_command(palette_entries::Command::SaveTabAsLayout);
+        let list = &app.settings.layouts.list;
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[1].tabs.len(), list[1].pane_count()), (1, 2));
+        assert_eq!(app.settings_dialog.as_ref().unwrap().layouts.selected, Some(1));
+        // Renaming on the page follows the rules and is saved.
+        let _ = app.settings_message(settings_ui::Message::Layouts(
+            settings_layouts::Msg::Name("window".into()),
+        ));
+        let _ = app.close_settings();
+        assert_ne!(app.settings.layouts.list[1].name, "window", "taken (case-insensitive)");
+        let _ = app.run_command(palette_entries::Command::SaveTabAsLayout);
+        let _ = app.settings_message(settings_ui::Message::Layouts(
+            settings_layouts::Msg::Name("Two panes".into()),
+        ));
+        let _ = app.close_settings();
+        assert_eq!(app.settings.layouts.list[2].name, "Two panes");
+        let restarted = app_with_config(&dir);
+        assert_eq!(restarted.settings.layouts.list, app.settings.layouts.list);
+    }
+
+    #[test]
+    fn the_start_opens_the_session_the_start_layout_or_both() {
+        use config::OnStart;
+        let dir = temp_dir("layouts-start");
+        let cwd = dir.to_str().unwrap().to_owned();
+        let file = dir.join("session.json");
+        let rest = session_state::Snapshot::new(
+            0,
+            vec![session_state::TabSnap {
+                title: Some("Rest".into()),
+                focus: 0,
+                layout: session_state::Layout::Pane {
+                    cwd: Some(cwd.clone()),
+                    name: None,
+                    launch: None,
+                    excluded: false,
+                    profile: None,
+                },
+                group: None,
+            }],
+        );
+        let reset = || session_state::save(&file, &rest).unwrap();
+        let settings = |on_start: OnStart, start: &str| {
+            let mut settings = config::Settings::default();
+            settings.general.on_start = on_start;
+            settings.layouts.list = vec![layout_of("Morning", &cwd, &["mail", "logs"])];
+            settings.layouts.start = start.to_owned();
+            settings
+        };
+
+        reset();
+        let (app, _) = App::with_settings(sh(), Some(file.clone()), settings(OnStart::Session, "Morning"));
+        assert_eq!(tab_titles(&app), [Some("Rest")]);
+
+        reset();
+        let (mut app, _) = App::with_settings(sh(), Some(file.clone()), settings(OnStart::Layout, "Morning"));
+        assert_eq!(tab_titles(&app), [Some("mail"), Some("logs")]);
+        assert_eq!(app.active, 1, "the layout's active tab");
+        // The session is still remembered (all tabs: it is not restored in this mode).
+        app.save_session();
+        assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
+
+        reset();
+        let (mut app, _) = App::with_settings(sh(), Some(file.clone()), settings(OnStart::Both, "Morning"));
+        assert_eq!(tab_titles(&app), [Some("mail"), Some("logs"), Some("Rest")]);
+        assert_eq!(app.active, 2, "the session's active tab wins");
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        // The session keeps only the rest: the start layout brings its tabs back.
+        app.new_tab();
+        app.save_session();
+        let saved = session_state::load(&file).unwrap();
+        assert_eq!(saved.tabs.len(), 2);
+        assert_eq!(saved.tabs[0].title.as_deref(), Some("Rest"));
+        let (mut app, _) = App::with_settings(sh(), Some(file.clone()), settings(OnStart::Both, "Morning"));
+        assert_eq!(app.tabs.len(), 4, "the layout's two tabs, then the rest of the session");
+        // Only the start layout's tabs left: an empty rest, nothing old comes back.
+        app.start_tabs = app.tabs.iter().map(|tab| tab.id).collect();
+        app.save_session();
+        assert!(session_state::load(&file).is_none());
+
+        // A start layout that is gone: a hint, and the session as without one.
+        reset();
+        let (app, _) = App::with_settings(sh(), Some(file.clone()), settings(OnStart::Layout, "Gone"));
+        assert_eq!(tab_titles(&app), [Some("Rest")]);
+        assert_eq!(app.notices.len(), 1);
+        assert!(app.notices[0].contains("Gone"), "{:?}", app.notices);
+        let (app, _) = App::with_settings(sh(), Some(file.clone()), settings(OnStart::Both, ""));
+        assert_eq!(tab_titles(&app), [Some("Rest")]);
+        assert_eq!(app.notices.len(), 1);
+
+        // Both without "Restore session": the start layout alone.
+        let mut off = settings(OnStart::Both, "Morning");
+        off.general.restore_session = false;
+        let (app, _) = App::with_settings(sh(), Some(file.clone()), off);
+        assert_eq!(tab_titles(&app), [Some("mail"), Some("logs")]);
+
+        // A second window (another one owns the session) starts with one fresh tab.
+        let (app, _) = App::with_settings(sh(), None, settings(OnStart::Layout, "Morning"));
+        assert_eq!(tab_titles(&app), [None]);
+        assert!(app.notices.is_empty());
     }
 }

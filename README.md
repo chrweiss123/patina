@@ -15,8 +15,8 @@ Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
 - [Colour schemes](#colour-schemes) (seven built in, your own as small TOML files),
   bundled fonts (Inter, JetBrains Mono, DejaVu Sans Mono), adjustable interface size
 - [Command blocks](#command-blocks) with shell integration, a
-  [command palette](#command-palette), [profiles](#profiles) and
-  [snippets](#snippets)
+  [command palette](#command-palette), [profiles](#profiles),
+  [snippets](#snippets) and [saved layouts](#saved-layouts)
 - Mouse support for programs, safe [links](#mouse), maximise and move panes,
   [notifications](#notifications) for long commands, [recording](#recording-output)
 - Usable [with the keyboard](#keyboard-operation), in English and German,
@@ -493,6 +493,49 @@ name = "Two steps"
 text = "cd {{folder}}\nls -la\n"
 ```
 
+## Saved layouts
+
+A layout is a tab or a whole window kept under a name: its tabs, splits with
+their ratios, and per pane the working directory, name and profile, plus the
+tab names and tab options. Host panes keep only host, user and ssh or tsh.
+
+* Save one from the [command palette](#command-palette): "Save tab as
+  layout…" or "Save window as layout…". The settings then show it under
+  **Settings, Layouts**, with the cursor in its name.
+* Open one from the palette ("Open layout: …") or the menu at "+". Its tabs
+  are added after the ones there are. Host panes open disconnected and show
+  "Connect"; nothing connects by itself.
+* **Settings, Layouts**: rename, delete (asks first), and choose what the
+  first window opens **on start**: the last session (default), a start layout,
+  or both (the start layout, then the other tabs of the last session). A
+  second window always starts with one fresh tab.
+* They live in `$XDG_CONFIG_HOME/patina/layouts.toml` (mode 600, written
+  atomically; at most 100 layouts, 64 tabs and 256 panes each); the start
+  layout is `general.on_start` and `general.start_layout` in `config.toml`.
+  A layout with anything doubtful in it is left out with one notice, and the
+  file is kept as `layouts.toml.bak` before Patina rewrites it.
+
+```toml
+[[layout]]
+name = "Ops"
+active = 0                    # the tab shown after opening
+
+[[layout.tab]]
+name = "api"                  # optional
+split = "beside 0.5 pane below 0.3 pane pane"
+
+[[layout.tab.pane]]           # one per "pane", in order
+cwd = "/srv/api"
+
+[[layout.tab.pane]]
+host = "web01"
+user = "admin"
+connect = "ssh"               # or "tsh"
+
+[[layout.tab.pane]]
+profile = "Work"
+```
+
 ## Groups and broadcast
 
 A host group opens one pane per host, each running its own program (such as
@@ -789,6 +832,8 @@ version = 1
 language = "auto"          # "auto", "en", "de"
 check_updates = true
 restore_session = true
+on_start = "session"       # "session", "layout", "both"; see Saved layouts
+start_layout = ""          # name of the start layout
 animations = true          # subtle fades; see Troubleshooting
 default_profile = ""       # name of the profile for new tabs; empty = built-in Default
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
