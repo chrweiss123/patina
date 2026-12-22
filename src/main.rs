@@ -8928,7 +8928,7 @@ mod tests {
         chord(&mut app, "E");
         let shown = app.focused().id;
         assert_ne!(hidden, shown);
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         assert!(app.tab().panes.maximized().is_some());
         let info = notify::tests::finished("backup", Some(0), Some(120));
         let _ = app.update(Message::CommandFinished { pane: shown, info: info.clone() });
@@ -8945,7 +8945,7 @@ mod tests {
         let mut app = app_with_panes(3);
         let focus = app.tab().focus;
         let before = tab_panes(&app, 0);
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         assert_eq!(app.tab().panes.maximized(), Some(focus));
         assert!(app.focused().has_strip(false) || app.tab().pills_for(focus));
         // Layout, focus and the sessions are untouched.
@@ -8953,7 +8953,7 @@ mod tests {
         assert_eq!(app.tab().focus, focus);
         assert_eq!(app.tab().panes.len(), 3);
         let _ = app.view();
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         assert_eq!(app.tab().panes.maximized(), None);
         assert_eq!(tab_panes(&app, 0), before);
         let _ = app.view();
@@ -8962,7 +8962,7 @@ mod tests {
     #[test]
     fn a_lone_pane_is_not_maximised() {
         let mut app = app();
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         assert_eq!(app.tab().panes.maximized(), None);
         assert!(!app.pane_drag.is_some());
     }
@@ -8970,12 +8970,12 @@ mod tests {
     #[test]
     fn closing_or_splitting_while_maximised_restores_the_layout() {
         let mut app = app_with_panes(3);
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBelow)));
         assert_eq!(app.tab().panes.maximized(), None, "a new pane is never hidden");
         assert_eq!(app.tab().panes.len(), 4);
 
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         assert!(app.tab().panes.maximized().is_some());
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::ClosePane)));
         assert_eq!(app.tab().panes.maximized(), None);
@@ -8985,13 +8985,13 @@ mod tests {
     #[test]
     fn moving_the_focus_from_a_maximised_pane_shows_all_panes_again() {
         let mut app = app_with_panes(2);
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         let right = app.tab().focus;
         alt_arrow(&mut app, Named::ArrowLeft);
         assert_eq!(app.tab().panes.maximized(), None);
         assert_ne!(app.tab().focus, right);
         // Nowhere to go: stays maximised.
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         alt_arrow(&mut app, Named::ArrowLeft);
         assert!(app.tab().panes.maximized().is_some());
     }
@@ -8999,7 +8999,7 @@ mod tests {
     #[test]
     fn a_pane_closed_behind_a_maximised_one_leaves_it_until_one_is_left() {
         let mut app = app_with_panes(3);
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         let shown = app.tab().focus;
         let hidden: Vec<pane_grid::Pane> = app.tab().panes.iter().map(|(h, _)| *h).filter(|h| *h != shown).collect();
         let _ = app.close_pane(hidden[0]);
@@ -9012,7 +9012,7 @@ mod tests {
     #[test]
     fn maximise_belongs_to_the_tab_and_survives_a_tab_switch() {
         let mut app = app_with_panes(2);
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         chord(&mut app, "T");
         assert_eq!(app.tabs[1].panes.maximized(), None);
         named_key(&mut app, Named::PageUp, Modifiers::CTRL);
@@ -9025,7 +9025,7 @@ mod tests {
         let mut app = app_with_panes(2);
         let sizes: Vec<_> = app.tab().panes.iter().map(|(_, p)| (p.session.window_size().num_cols, p.area)).collect();
         chord(&mut app, "B");
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         let _ = app.view();
         let after: Vec<_> = app.tab().panes.iter().map(|(_, p)| (p.session.window_size().num_cols, p.area)).collect();
         // Nothing is resized for the hidden pane; the maximised one waits for its canvas to report.
@@ -9040,7 +9040,7 @@ mod tests {
     fn maximising_does_not_change_what_is_saved() {
         let mut app = app_with_panes(3);
         let full = app.snapshot();
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         let hidden = app.snapshot();
         assert_eq!(serde_json::to_string(&full).unwrap(), serde_json::to_string(&hidden).unwrap());
         // A restored session shows the normal layout.
@@ -9057,7 +9057,7 @@ mod tests {
         assert!(!offered(&app));
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBeside)));
         assert!(offered(&app));
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         assert!(offered(&app));
     }
 
@@ -9134,10 +9134,10 @@ mod tests {
 
         let mut app = app_with_panes(2);
         let ids = tab_panes(&app, 0);
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
         let _ = app.update(Message::PaneDragPress(ids[0]));
         assert!(app.pane_drag.is_none());
-        chord(&mut app, "Z");
+        chord(&mut app, "X");
 
         let _ = app.update(Message::PaneDragPress(ids[0]));
         assert!(app.pane_drag.is_some());
@@ -9171,7 +9171,7 @@ mod tests {
             assert!(app.pane_drag.is_some_and(|d| d.is_active()));
             let _ = app.view();
             let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
-            chord(&mut app, "Z");
+            chord(&mut app, "X");
             let _ = app.view();
             // With a broadcast pill, a live mark and a name next to the maximised pill.
             chord(&mut app, "B");
@@ -9938,7 +9938,7 @@ mod tests {
         assert_ne!(tab_panes(&app, 0), at_edge);
         chord_keys(&mut app, Named::ArrowRight);
         assert_eq!(tab_panes(&app, 0), at_edge);
-        chord(&mut app, "z");
+        chord(&mut app, "x");
         assert!(app.tab().panes.maximized().is_some());
         chord_keys(&mut app, Named::ArrowLeft);
         assert_eq!(tab_panes(&app, 0), at_edge, "nothing moves while a pane is maximised");

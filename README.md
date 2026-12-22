@@ -103,7 +103,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+O            | Split pane below                               | `split_below`   |
 | Ctrl+Shift+E            | Split pane to the right                        | `split_beside`  |
 | Ctrl+Shift+W            | Close pane (the last one: tab, then window)    | `close_pane`    |
-| Ctrl+Shift+Z            | Maximise the pane / bring the others back      | `maximize_pane` |
+| Ctrl+Shift+X            | Maximise the pane / bring the others back      | `maximize_pane` |
 | Alt+Left / Right / Up / Down | Focus neighboring pane                    | `focus_left`, `focus_right`, `focus_up`, `focus_down` |
 | Ctrl+Shift+Alt+Left / Right / Up / Down | Move the pane one place that way (swaps with its neighbour) | `move_pane_left`, `move_pane_right`, `move_pane_up`, `move_pane_down` |
 | Ctrl+Shift+C            | Copy selection                                 | `copy`          |
@@ -145,7 +145,7 @@ cancels.
   Drag a pane by its name pill to move it: drop it on the left, right, top or
   bottom quarter of another pane to place it beside that pane, or on the middle
   to swap the two. Esc cancels. Only named panes show the pill (Ctrl+Shift+R),
-  and it only moves panes within their tab. Ctrl+Shift+Z (or the command
+  and it only moves panes within their tab. Ctrl+Shift+X (or the command
   palette) shows one pane alone in its tab: the others keep running (and stay in
   a broadcast) but are hidden, with a "maximised" pill (click it to restore).
   Moving the focus, closing the pane or splitting brings the layout back; it is

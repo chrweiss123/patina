@@ -279,7 +279,7 @@ impl Action {
             Action::PrevPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Up)),
             Action::NextPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Down)),
             Action::CommandPalette => ctrl_shift('p'),
-            Action::MaximizePane => ctrl_shift('z'),
+            Action::MaximizePane => ctrl_shift('x'),
             Action::MovePaneLeft => ctrl_shift_alt(NamedKey::Left),
             Action::MovePaneRight => ctrl_shift_alt(NamedKey::Right),
             Action::MovePaneUp => ctrl_shift_alt(NamedKey::Up),
@@ -653,6 +653,13 @@ impl fmt::Display for Chord {
     }
 }
 
+/// Built-in chords that were changed in a release: the action and its former chord
+/// (see `Keymap::keep_moved_defaults`).
+const MOVED_DEFAULTS: [(Action, &str); 1] = [
+    // 0.6.1: maximising moved from Ctrl+Shift+Z to Ctrl+Shift+X.
+    (Action::MaximizePane, "ctrl+shift+z"),
+];
+
 /// The current assignment of chords to actions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keymap {
@@ -694,6 +701,7 @@ impl Keymap {
                 },
             }
         }
+        keymap.keep_moved_defaults(overrides);
         // Resolve duplicates: the later action in order falls back to its default.
         // Defaults are pairwise unique, so every duplicate involves a non-default
         // chord; each round resets one, hence this terminates.
@@ -720,6 +728,25 @@ impl Keymap {
 
     pub fn chord(&self, action: Action) -> Chord {
         self.chords[index(action)]
+    }
+
+    /// An action whose built-in chord changed in a release keeps its old chord when the user's
+    /// own shortcuts already give the new one to another action, so that override stays as it is
+    /// (and nothing is "used twice"). Configs hold only overrides: an action without an entry had
+    /// the old default and simply gets the new one; an entry of the user's own is never changed.
+    fn keep_moved_defaults(&mut self, overrides: &BTreeMap<String, String>) {
+        for (action, old) in MOVED_DEFAULTS {
+            if overrides.contains_key(action.id()) {
+                continue;
+            }
+            let new = action.default_chord();
+            let taken = |chord: Chord| Action::ALL.into_iter().any(|other| other != action && self.chord(other) == chord);
+            if let Ok(old) = Chord::parse(old) {
+                if taken(new) && !taken(old) {
+                    self.chords[index(action)] = old;
+                }
+            }
+        }
     }
 
     pub fn is_default(&self, action: Action) -> bool {
@@ -1195,6 +1222,41 @@ mod tests {
         let (restored, notices) = Keymap::from_overrides(&keymap.overrides());
         assert!(notices.is_empty(), "{notices:?}");
         assert_eq!(restored, keymap);
+    }
+
+    #[test]
+    fn maximise_moved_to_ctrl_shift_x_without_touching_own_shortcuts() {
+        // A config written by an earlier release has no entry for the old default: the new one applies.
+        let (keymap, notices) = Keymap::from_overrides(&BTreeMap::new());
+        assert!(notices.is_empty());
+        assert_eq!(keymap.chord(Action::MaximizePane), chord("ctrl+shift+x"));
+        assert_eq!(pressed(&keymap, character("x"), CS), Some(Action::MaximizePane));
+        assert_eq!(pressed(&keymap, character("z"), CS), None);
+        let (keymap, notices) = Keymap::from_overrides(&BTreeMap::from([("new_tab".to_owned(), "ctrl+alt+t".to_owned())]));
+        assert!(notices.is_empty());
+        assert_eq!(keymap.chord(Action::MaximizePane), chord("ctrl+shift+x"));
+        // A shortcut of the user's own for this action stays, whatever it is (even the old default).
+        for own in ["ctrl+alt+m", "ctrl+shift+z"] {
+            let (keymap, notices) = Keymap::from_overrides(&BTreeMap::from([("maximize_pane".to_owned(), own.to_owned())]));
+            assert!(notices.is_empty(), "{notices:?}");
+            assert_eq!(keymap.chord(Action::MaximizePane), chord(own));
+        }
+        // The user gave Ctrl+Shift+X to another action: that stays, and maximising keeps
+        // Ctrl+Shift+Z; saving writes that down as an override.
+        let overrides = BTreeMap::from([("split_below".to_owned(), "ctrl+shift+x".to_owned())]);
+        let (keymap, notices) = Keymap::from_overrides(&overrides);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(keymap.chord(Action::SplitBelow), chord("ctrl+shift+x"));
+        assert_eq!(keymap.chord(Action::MaximizePane), chord("ctrl+shift+z"));
+        let saved = keymap.overrides();
+        assert_eq!(saved.get("maximize_pane").map(String::as_str), Some("ctrl+shift+z"));
+        let (again, notices) = Keymap::from_overrides(&saved);
+        assert!(notices.is_empty());
+        assert_eq!(again, keymap);
+        // Resetting it in the editor gives it Ctrl+Shift+X; the other action yields as for any reset.
+        let mut reset = keymap.clone();
+        reset.reset(Action::MaximizePane);
+        assert!(reset.is_default(Action::MaximizePane) && reset.is_default(Action::SplitBelow));
     }
 
     #[test]
