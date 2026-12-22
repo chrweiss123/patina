@@ -339,6 +339,26 @@ pub fn press<M: Clone + 'static>(scope: Scope, index: usize) -> Option<M> {
     action(scope, index, |actions| &actions.press)
 }
 
+/// A key for the buttons of a card in `scope` whose focus is `ring`: Tab moves between them,
+/// Enter and Space press the focused one. Before the card's first frame it has no buttons yet;
+/// then the key in `early` gives its message (the card's default). The message to handle, if any.
+pub fn card_key<M: Clone + 'static>(
+    ring: &mut Ring,
+    scope: Scope,
+    key: &Key,
+    modifiers: Modifiers,
+    early: (Named, M),
+) -> Option<M> {
+    let slots = slots(scope);
+    if slots.is_empty() && matches!(key, Key::Named(named) if *named == early.0) {
+        return Some(early.1);
+    }
+    match ring.key(key, modifiers, &slots) {
+        Effect::Press(index) => press(scope, index),
+        _ => None,
+    }
+}
+
 /// The message slot `index` of `scope` sends for a step down (`delta < 0`) or up.
 pub fn adjust<M: Clone + 'static>(scope: Scope, index: usize, delta: i32) -> Option<M> {
     if delta < 0 {

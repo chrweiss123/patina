@@ -74,6 +74,7 @@ mod patina {
     pub mod snippet_card;
     pub mod snippets;
     pub mod startup;
+    pub mod subprocess;
     pub mod tap;
     pub mod theme;
     pub mod themefile;

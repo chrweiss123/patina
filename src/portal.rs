@@ -9,13 +9,12 @@
 //! Both go through `gdbus` (part of GLib, on every desktop that has a portal): a local process
 //! with a fixed argument list, started without a shell, whose output is read by the pure parsers
 //! below. Patina links no D-Bus library for this one value. Without a portal (or without `gdbus`)
-//! the watch falls back to asking every `SYSTEM_RECHECK_INTERVAL` (`Event::Poll`).
+//! the watch falls back to asking `gsettings` every `SYSTEM_RECHECK_INTERVAL` (`Event::Poll`).
 
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self as std_mpsc, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -24,6 +23,7 @@ use iced::futures::channel::mpsc;
 use iced::futures::Stream;
 
 use crate::colors::{self, Scheme};
+use crate::ticker;
 
 const DEST: &str = "org.freedesktop.portal.Desktop";
 const OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -35,8 +35,8 @@ const GTK_THEME_PREFIX: &str =
     "/org/freedesktop/portal/desktop: org.freedesktop.portal.Settings.SettingChanged ('org.gnome.desktop.interface', 'gtk-theme', ";
 /// Longest monitor line that is looked at; longer ones (other settings with big values) are skipped.
 const MAX_LINE: u64 = 64 * 1024;
-/// How long the first read may take (the portal may have to be started for it).
-const READ_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a read from a background thread may take (the portal may have to be started for it).
+pub const READ_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A `uint32` in GVariant text form, possibly inside variants: `uint32 1`, `<uint32 1>`, `<<uint32 1>>`.
 fn variant_uint32(text: &str) -> Option<u32> {
@@ -123,7 +123,7 @@ pub fn scheme_for(
 }
 
 /// [`scheme_for`] with the hints of this process (from a background thread).
-fn scheme_now(code: u32) -> Option<Scheme> {
+pub(crate) fn scheme_now(code: u32) -> Option<Scheme> {
     scheme_for(code, std::env::var("GTK_THEME").ok().as_deref(), || {
         colors::gsettings_get("gtk-theme")
     })
@@ -173,30 +173,9 @@ pub fn read_changes(mut reader: impl BufRead, mut on_change: impl FnMut(Change) 
 }
 
 /// Runs `gdbus` with `args` and returns what it printed if it succeeded within `timeout`
-/// (at most 4 KiB are read).
+/// (with at most 4 KiB of output).
 fn gdbus_output(args: &[&str], timeout: Duration) -> Option<String> {
-    let mut child = gdbus(args).spawn().ok()?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if started.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-        }
-    }
-    let mut output = String::new();
-    child
-        .stdout
-        .take()?
-        .take(4096)
-        .read_to_string(&mut output)
-        .ok()?;
-    Some(output)
+    crate::subprocess::stdout_of(&mut gdbus(args), timeout, 4096)
 }
 
 /// A `gdbus` command: no shell, no input, output to a pipe, errors discarded. The process gets
@@ -220,16 +199,23 @@ fn gdbus(args: &[&str]) -> Command {
 }
 
 /// The portal's `color-scheme` value; `None` if there is no portal (or no `gdbus`), or it did
-/// not answer in time. A local process (bounded wait), to be called from a background thread.
-pub fn read_color_scheme() -> Option<u32> {
+/// not answer within `timeout`. A local process (bounded wait): [`READ_TIMEOUT`] from a
+/// background thread, shorter on the UI thread.
+pub fn read_color_scheme(timeout: Duration) -> Option<u32> {
+    let deadline = Instant::now() + timeout;
     let call = |method: &str| {
-        let timeout = (READ_TIMEOUT.as_secs() - 1).to_string();
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        // gdbus counts whole seconds; the process is ended after `left` anyway.
+        let seconds = left.as_secs().saturating_sub(1).max(1).to_string();
         gdbus_output(
             &[
                 "call",
                 "--session",
                 "--timeout",
-                &timeout,
+                &seconds,
                 "--dest",
                 DEST,
                 "--object-path",
@@ -239,7 +225,7 @@ pub fn read_color_scheme() -> Option<u32> {
                 "'org.freedesktop.appearance'",
                 "'color-scheme'",
             ],
-            READ_TIMEOUT,
+            left,
         )
     };
     call("org.freedesktop.portal.Settings.ReadOne")
@@ -257,7 +243,7 @@ pub fn read_color_scheme() -> Option<u32> {
 pub enum Event {
     /// The desktop's scheme (the first value, then every change).
     Scheme(Scheme),
-    /// No portal: time to ask the desktop the old way.
+    /// No portal: time to ask `gsettings`.
     Poll,
 }
 
@@ -282,19 +268,34 @@ fn end_monitor(slot: &Mutex<Slot>) {
 }
 
 /// The stream of [`Event`]s. Dropping it (iced does that when nothing follows the desktop any
-/// more) ends the monitor process at once and the thread with it.
+/// more) ends the monitor process at once and the thread with it (or the polling timer).
 pub struct Watch {
+    /// What the portal reports; ends when the portal cannot be used (any more).
     events: mpsc::UnboundedReceiver<Event>,
     slot: Arc<Mutex<Slot>>,
-    /// Dropped with the stream: a polling thread notices at once.
-    _stop: std_mpsc::Sender<()>,
+    interval: Duration,
+    /// After the portal: `Event::Poll` every `interval`.
+    polls: Option<ticker::Ticks<Event>>,
 }
 
 impl Stream for Watch {
     type Item = Event;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Event>> {
-        Pin::new(&mut self.events).poll_next(cx)
+        let this = &mut *self;
+        if this.polls.is_none() {
+            match Pin::new(&mut this.events).poll_next(cx) {
+                Poll::Ready(None) => {
+                    log::info!(target: "patina::colors", "no desktop portal for the colour scheme; asking every {} s", this.interval.as_secs());
+                    this.polls = Some(ticker::every(this.interval, || Event::Poll));
+                }
+                other => return other,
+            }
+        }
+        match &mut this.polls {
+            Some(polls) => Pin::new(polls).poll_next(cx),
+            None => Poll::Pending,
+        }
     }
 }
 
@@ -313,36 +314,26 @@ impl Drop for Watch {
 /// `interval` for as long as the stream exists.
 pub fn watch(interval: Duration) -> Watch {
     let (events_tx, events) = mpsc::unbounded();
-    let (stop, stopped) = std_mpsc::channel::<()>();
     let slot = Arc::new(Mutex::new(Slot::default()));
     let shared = slot.clone();
-    std::thread::spawn(move || {
-        if follow_portal(&events_tx, &shared) {
-            return;
-        }
-        log::info!(target: "patina::colors", "no desktop portal for the colour scheme; asking every {} s", interval.as_secs());
-        // Only a timeout is a tick; a message or a closed channel means the stream is gone.
-        while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(interval) {
-            if events_tx.unbounded_send(Event::Poll).is_err() {
-                break;
-            }
-        }
-    });
+    // The thread ends with the portal; dropping `events_tx` then makes the stream poll.
+    std::thread::spawn(move || follow_portal(&events_tx, &shared));
     Watch {
         events,
         slot,
-        _stop: stop,
+        interval,
+        polls: None,
     }
 }
 
-/// Reads the value and follows its changes until the monitor ends. True if the stream is gone
-/// (nothing more to do), false if the portal cannot be used (any more): the caller polls instead.
-fn follow_portal(events: &mpsc::UnboundedSender<Event>, slot: &Mutex<Slot>) -> bool {
+/// Reads the value and follows its changes until the monitor ends, the portal cannot be used
+/// (any more), or the stream is gone.
+fn follow_portal(events: &mpsc::UnboundedSender<Event>, slot: &Mutex<Slot>) {
     // The monitor starts first, so a change between the first read and the subscription is not lost.
     let output = {
         let mut slot = lock(slot);
         if slot.stopped {
-            return true;
+            return;
         }
         let Ok(mut child) = gdbus(&[
             "monitor",
@@ -353,7 +344,7 @@ fn follow_portal(events: &mpsc::UnboundedSender<Event>, slot: &Mutex<Slot>) -> b
             OBJECT_PATH,
         ])
         .spawn() else {
-            return false;
+            return;
         };
         let output = child.stdout.take();
         slot.child = Some(child);
@@ -362,7 +353,7 @@ fn follow_portal(events: &mpsc::UnboundedSender<Event>, slot: &Mutex<Slot>) -> b
     let send = |scheme: Option<Scheme>| {
         scheme.is_none_or(|scheme| events.unbounded_send(Event::Scheme(scheme)).is_ok())
     };
-    let followed = match (output, read_color_scheme()) {
+    let followed = match (output, read_color_scheme(READ_TIMEOUT)) {
         (Some(output), Some(code)) => {
             let mut last = code;
             if send(scheme_now(code)) {
@@ -379,7 +370,6 @@ fn follow_portal(events: &mpsc::UnboundedSender<Event>, slot: &Mutex<Slot>) -> b
     if followed && !gone {
         log::warn!(target: "patina::colors", "the desktop portal monitor ended");
     }
-    gone
 }
 
 #[cfg(test)]
@@ -600,5 +590,23 @@ mod tests {
             true
         });
         assert_eq!(seen, [Change::ColorScheme(2)]);
+    }
+
+    #[test]
+    fn without_the_portal_the_watch_polls() {
+        use iced::futures::StreamExt;
+        let (tx, events) = mpsc::unbounded();
+        let mut watch = Watch {
+            events,
+            slot: Arc::new(Mutex::new(Slot::default())),
+            interval: Duration::from_millis(20),
+            polls: None,
+        };
+        let light = Event::Scheme(Scheme::PatinaLight);
+        tx.unbounded_send(light).unwrap();
+        // The portal thread ends (no portal, or its monitor ended): the timer takes over.
+        drop(tx);
+        let got: Vec<Event> = iced::futures::executor::block_on(watch.by_ref().take(3).collect());
+        assert_eq!(got, [light, Event::Poll, Event::Poll]);
     }
 }

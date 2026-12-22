@@ -234,6 +234,7 @@ impl HostSource for ListsSource {
 
 /// The file content for `lists`. `parse` reads it back unchanged.
 pub fn serialize(lists: &[HostList]) -> String {
+    use crate::config::quote;
     let mut out = format!("{HEADER}\n");
     for list in lists {
         out.push_str("\n[[list]]\n");
@@ -251,25 +252,6 @@ pub fn serialize(lists: &[HostList]) -> String {
             out.push_str("]\n");
         }
     }
-    out
-}
-
-/// A basic TOML string.
-fn quote(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
     out
 }
 

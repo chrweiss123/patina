@@ -57,6 +57,7 @@ mod shellint;
 mod snippet_card;
 mod snippets;
 mod startup;
+mod subprocess;
 mod tap;
 mod terminal_settings;
 #[cfg(test)]
@@ -446,6 +447,9 @@ struct App {
     scheme_request: bool,
     /// The window is up: slow questions to the desktop are no longer asked on the UI thread.
     booted: bool,
+    /// The pane last told that it has the focus (mode 1004, see `sync_focus_reports`); `None`
+    /// while the window is not focused.
+    focus_reported: Option<PaneId>,
     /// Shortcut overrides the current keymap was built from (`None`: nothing applied yet).
     applied_keys: Option<std::collections::BTreeMap<String, String>>,
     next_group_id: group::GroupId,
@@ -614,8 +618,10 @@ enum Message {
     SearchTick,
     /// "Follow system" is active and there is no portal to listen to: time to ask the desktop again.
     SchemeTick,
-    /// The desktop's answer (`None`: no answer).
+    /// The desktop's answer to a question (`None`: no answer).
     SchemeDetected(Option<colors::Scheme>),
+    /// The desktop portal reported the desktop's scheme (without a question).
+    SchemeChanged(colors::Scheme),
     /// The system's animation setting (`None`: no answer).
     SystemAnimations(Option<bool>),
     /// A command finished in a pane (needs the shell integration): what ran, how it ended
@@ -856,6 +862,7 @@ impl App {
             scheme_in_flight: false,
             scheme_request: false,
             booted: false,
+            focus_reported: None,
             applied_keys: None,
             next_group_id: 1,
             pending_paste: None,
@@ -920,6 +927,8 @@ impl App {
             used_before,
             env!("CARGO_PKG_VERSION"),
         );
+        // Programs are told about focus changes from now on, not about the start.
+        app.focus_reported = app.focus_holder();
         app.booted = true;
         (app, Task::stream(events))
     }
@@ -1157,33 +1166,45 @@ impl App {
                 pane.cache.clear();
             }
         }
-        let old = tab.panes.get(tab.focus).map(|pane| pane.id);
         tab.focus = handle;
         // Focusing another pane than the maximised one brings the others back.
         if panelayout::settle_maximise(&mut tab.panes, handle) {
             tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
         }
-        let new = tab.panes.get(handle).map(|pane| pane.id);
-        if let Some(id) = old {
-            self.report_focus(id, false);
-        }
-        if let Some(id) = new {
-            self.report_focus(id, true);
-        }
     }
 
-    /// Tells a program that asked for focus reports (mode 1004) that its pane gained
-    /// or lost the focus. Only that pane gets it, never a broadcast; nothing while
-    /// the window itself is not focused.
-    pub(crate) fn report_focus(&self, id: PaneId, focused: bool) {
+    /// The pane whose program has the keyboard focus: the focused pane of the shown tab, while
+    /// the window is focused.
+    fn focus_holder(&self) -> Option<PaneId> {
         if !self.fx.window_focused {
+            return None;
+        }
+        let tab = self.tabs.get(self.active)?;
+        tab.panes.get(tab.focus).map(|pane| pane.id)
+    }
+
+    /// Tells programs that asked for focus reports (mode 1004) that their pane lost or gained
+    /// the focus. Run after every message, so every way the focus moves is covered (a click, a
+    /// tab switch, a closed pane or tab, the window's focus): the pane that had it is told it
+    /// lost it, the one that has it now that it gained it. Only these panes get it, never a
+    /// broadcast.
+    fn sync_focus_reports(&mut self) {
+        let holder = self.focus_holder();
+        if holder == self.focus_reported {
             return;
         }
-        if let Some(pane) = self.pane_by_id(id).filter(|pane| pane.status.is_running()) {
+        for (id, focused) in [(self.focus_reported, false), (holder, true)] {
+            let Some(pane) = id.and_then(|id| self.pane_by_id(id)) else {
+                continue;
+            };
+            if !pane.status.is_running() {
+                continue;
+            }
             if let Some(bytes) = mouse_report::focus_report(pane.session.mode(), focused) {
                 pane.session.write(bytes);
             }
         }
+        self.focus_reported = holder;
     }
 
     /// Starts a new session with a fresh pane ID, with the default profile.
@@ -1375,13 +1396,11 @@ impl App {
         if tab.panes.len() <= 1 {
             return self.close_tab(index);
         }
-        let mut gained = None;
         if let Some((_closed, sibling)) = tab.panes.close(handle) {
             if handle == tab.focus {
                 tab.focus = sibling;
                 if let Some(pane) = tab.panes.get(sibling) {
                     pane.cache.clear();
-                    gained = Some(pane.id);
                 }
             }
             // Closing the maximised pane restores the layout by itself; a single pane left
@@ -1389,10 +1408,6 @@ impl App {
             if panelayout::settle_maximise(&mut tab.panes, tab.focus) {
                 tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
             }
-        }
-        // The pane that now has the focus is told (a program in a hidden tab is not).
-        if let Some(id) = gained.filter(|_| index == self.active) {
-            self.report_focus(id, true);
         }
         Task::none()
     }
@@ -1508,17 +1523,6 @@ impl App {
         if index >= self.tabs.len() {
             return;
         }
-        if index != self.active {
-            let focus_id = |tab: &Tab| tab.panes.get(tab.focus).map(|pane| pane.id);
-            let old = self.tabs.get(self.active).and_then(focus_id);
-            let new = focus_id(&self.tabs[index]);
-            if let Some(id) = old {
-                self.report_focus(id, false);
-            }
-            if let Some(id) = new {
-                self.report_focus(id, true);
-            }
-        }
         self.active = index;
         self.tabs[index].finished = None;
         // The input line of the tab shown before loses the keyboard focus.
@@ -1599,7 +1603,6 @@ impl App {
         if self.tabs.len() <= 1 {
             return iced::exit();
         }
-        let was_shown = index == self.active;
         let closed = self.tabs.remove(index);
         if self.hovered_tab == Some(closed.id) {
             self.hovered_tab = None;
@@ -1612,11 +1615,6 @@ impl App {
         } else {
             self.active = self.active.min(self.tabs.len() - 1);
             self.select_tab(self.active);
-            // Another tab became visible: its focused pane gets the focus report.
-            if was_shown {
-                let id = self.focused().id;
-                self.report_focus(id, true);
-            }
         }
         Task::none()
     }
@@ -1709,6 +1707,7 @@ impl App {
         }
         self.check_pane_drag();
         self.commit_stale_renames();
+        self.sync_focus_reports();
         let task = Task::batch([
             task,
             self.sync_animations(animations_before),
@@ -1817,13 +1816,8 @@ impl App {
                 {
                     return Task::none();
                 }
-                self.scheme_asked = Some(now);
-                self.scheme_in_flight = true;
-                // The question runs on its own thread; the UI never waits for it.
-                return Task::perform(
-                    updater::blocking(colors::detect_system_scheme_checked),
-                    |answer| Message::SchemeDetected(answer.ok().flatten()),
-                );
+                // The watch polls only when it found no portal: gsettings alone answers.
+                return self.start_scheme_question(now, colors::Ask::GsettingsOnly);
             }
             Message::SchemeDetected(detected) => {
                 self.scheme_in_flight = false;
@@ -1833,19 +1827,14 @@ impl App {
                         .is_none()
                         .then_some(colors::Scheme::PatinaDark)
                 });
-                let Some(scheme) = detected else {
-                    return Task::none();
-                };
-                let moved = self.system_scheme.replace(scheme) != Some(scheme);
-                if self.settings.appearance.scheme == config::SchemeSetting::System {
-                    // The setting may have been changed while the question was out: only then is the answer used.
-                    if let Some(scheme) = colors::scheme_change(colors::scheme(), Some(scheme)) {
-                        self.apply_scheme(scheme);
-                    }
-                } else if moved {
-                    // Panes whose profile follows the desktop are drawn from a cache.
-                    self.clear_profile_pane_caches();
+                if let Some(scheme) = detected {
+                    self.system_scheme_known(scheme);
                 }
+                return Task::none();
+            }
+            // A question that is out stays out: its answer still comes.
+            Message::SchemeChanged(scheme) => {
+                self.system_scheme_known(scheme);
                 return Task::none();
             }
             Message::SearchTick => {
@@ -2014,6 +2003,10 @@ impl App {
                 match event {
                     TermEvent::Wakeup => {
                         pane.session.wakeup_handled();
+                        // The event loop wakes the window once more when it ends.
+                        if pane.session.take_dead_loop() {
+                            return self.end_dead_loop(index, handle);
+                        }
                         // A pane in a tab that is not shown is neither drawn nor searched now;
                         // `tab_shown` catches up when its tab comes back.
                         if index == self.active {
@@ -2204,9 +2197,8 @@ impl App {
             Message::CommandFinished { pane, info } => self.command_finished(pane, &info),
             Message::CloseRequested => return self.quit(),
             Message::Housekeeping => {
-                let ended = self.end_panes_with_dead_loop();
                 self.save_session();
-                return Task::batch([ended, self.watch_connections()]);
+                return self.watch_connections();
             }
             Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Rename(id, msg) => return self.update_rename(id, msg),
@@ -2911,20 +2903,13 @@ impl App {
         match config::save(&path, &self.settings, &mut self.config_backups) {
             Ok(saved) => {
                 self.config_stamp = config::stamp_of(&path);
-                if let Some(notice) = saved.notice() {
+                if let Some(notice) = saved.notice(config::SavedFile::Config) {
                     self.add_notice(notice);
                 }
             }
             Err(err) => {
-                log::warn!(
-                    "settings could not be saved: {}",
-                    match &err {
-                        config::SaveError::Io(io) => format!("{:?}", io.kind()),
-                        config::SaveError::BackupInUse(_) =>
-                            "an earlier backup is in the way".to_owned(),
-                    }
-                );
-                self.add_notice(err.notice())
+                log::warn!("settings could not be saved: {}", err.log_reason());
+                self.add_notice(err.notice(config::SavedFile::Config));
             }
         }
     }
@@ -3055,30 +3040,13 @@ impl App {
                         &[("count", &omitted.to_string())],
                     ));
                 }
-                if let config::Saved::BackedUp(backup) = saved {
-                    self.add_notice(i18n::fill(
-                        tr("The snippets file had content Patina could not keep; the previous version was saved as {path}."),
-                        &[("path", &backup.display().to_string())],
-                    ));
+                if let Some(notice) = saved.notice(config::SavedFile::Snippets) {
+                    self.add_notice(notice);
                 }
             }
             Err(err) => {
-                log::warn!(
-                    "snippets could not be saved: {}",
-                    match &err {
-                        config::SaveError::Io(io) => format!("{:?}", io.kind()),
-                        config::SaveError::BackupInUse(_) =>
-                            "an earlier backup is in the way".to_owned(),
-                    }
-                );
-                let notice = match &err {
-                    config::SaveError::Io(io) => i18n::fill(tr("Snippets could not be saved: {error}"), &[("error", &io.to_string())]),
-                    config::SaveError::BackupInUse(backup) => i18n::fill(
-                        tr("Snippets were not saved: the snippets file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
-                        &[("path", &backup.display().to_string())],
-                    ),
-                };
-                self.add_notice(notice);
+                log::warn!("snippets could not be saved: {}", err.log_reason());
+                self.add_notice(err.notice(config::SavedFile::Snippets));
             }
         }
     }
@@ -3990,38 +3958,24 @@ impl App {
         Subscription::batch(subscriptions)
     }
 
-    /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)? Looking for
-    /// panes whose event loop has died is one, so the timer always runs (it costs a message
-    /// every few seconds).
+    /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
     fn housekeeping_wanted(&self) -> bool {
-        true
+        (self.state_file.is_some() && self.settings.general.restore_session)
+            || self.settings.hosts.history
     }
 
-    /// A pane whose event loop thread has ended without an exit (a bug, or a PTY that failed) would
-    /// stay on screen, frozen. It ends like a pane whose process exited, and a notice says so.
-    fn end_panes_with_dead_loop(&mut self) -> Task<Message> {
-        let dead: Vec<PaneId> = self
-            .tabs
-            .iter()
-            .flat_map(|tab| tab.panes.iter())
-            .filter(|(_, pane)| pane.session.take_dead_loop())
-            .map(|(_, pane)| pane.id)
-            .collect();
-        let mut tasks = Vec::new();
-        for id in dead {
-            log::error!(target: "patina::session", "the terminal thread of a pane ended unexpectedly");
-            self.add_notice(
-                i18n::tr("A terminal ended unexpectedly. Its pane was closed or marked as ended.")
-                    .to_owned(),
-            );
-            if let Some((index, handle)) = self.locate(id) {
-                tasks.push(self.pane_exited(index, handle, None));
-            }
-        }
-        Task::batch(tasks)
+    /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
+    /// `Session::take_dead_loop`) would stay on screen, frozen. It ends like a pane whose
+    /// process exited, and a notice says so.
+    fn end_dead_loop(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        log::error!(target: "patina::session", "the terminal thread of a pane ended unexpectedly");
+        self.add_notice(
+            i18n::tr("A terminal ended unexpectedly. Its pane was closed or marked as ended.")
+                .to_owned(),
+        );
+        self.pane_exited(index, handle, None)
     }
 
-    /// The scheme follows the desktop, so it is asked again from time to time.
     /// The scheme a pane is drawn in when its profile has one of its own (`None`: the window's).
     fn pane_scheme(&self, pane: &Pane) -> Option<colors::Scheme> {
         let profile = self.settings.profiles.get(pane.profile.as_deref()?)?;
@@ -4083,14 +4037,36 @@ impl App {
             // A question that is out already brings the answer for this request too.
             return Task::none();
         }
-        self.scheme_asked = Some(Instant::now());
+        // No answer at all means dark while nothing is known (see `Message::SchemeDetected`).
+        self.start_scheme_question(
+            Instant::now(),
+            colors::Ask::PortalFirst(portal::READ_TIMEOUT),
+        )
+    }
+
+    /// Asks the desktop for its scheme on a thread of its own; the UI never waits for it. The
+    /// answer comes as `Message::SchemeDetected`. The callers decide whether a question is due.
+    fn start_scheme_question(&mut self, now: Instant, ask: colors::Ask) -> Task<Message> {
+        self.scheme_asked = Some(now);
         self.scheme_in_flight = true;
-        // The portal first, else gsettings; no answer at all means dark while nothing is known
-        // (see `Message::SchemeDetected`).
         Task::perform(
-            updater::blocking(colors::detect_system_scheme_checked),
+            updater::blocking(move || colors::system_scheme(ask)),
             |answer| Message::SchemeDetected(answer.ok().flatten()),
         )
+    }
+
+    /// The desktop's scheme is `scheme` (an answer or a change the portal reported).
+    fn system_scheme_known(&mut self, scheme: colors::Scheme) {
+        let moved = self.system_scheme.replace(scheme) != Some(scheme);
+        if self.settings.appearance.scheme == config::SchemeSetting::System {
+            // The setting may have been changed while the question was out: only then is the answer used.
+            if let Some(scheme) = colors::scheme_change(colors::scheme(), Some(scheme)) {
+                self.apply_scheme(scheme);
+            }
+        } else if moved {
+            // Panes whose profile follows the desktop are drawn from a cache.
+            self.clear_profile_pane_caches();
+        }
     }
 
     /// Does any open search have output it has not looked at yet?
@@ -4716,22 +4692,16 @@ impl App {
             Key::Named(Named::Escape) => self.guard_message(guard::Msg::Cancel),
             // Tab moves between the buttons; Enter and Space press the one with the focus
             // (Cancel until Tab moves it).
-            _ => {
-                let slots = focus::slots(focus::Scope::RunConfirm);
-                // Before the first frame there are no buttons to focus: Enter takes the default.
-                if slots.is_empty() && matches!(key, Key::Named(Named::Enter)) {
-                    return self.guard_message(guard::Msg::Cancel);
-                }
-                match self.confirm_focus.key(key, modifiers, &slots) {
-                    focus::Effect::Press(index) => {
-                        match focus::press::<guard::Msg>(focus::Scope::RunConfirm, index) {
-                            Some(message) => self.guard_message(message),
-                            None => Task::none(),
-                        }
-                    }
-                    _ => Task::none(),
-                }
-            }
+            _ => match focus::card_key(
+                &mut self.confirm_focus,
+                focus::Scope::RunConfirm,
+                key,
+                modifiers,
+                (Named::Enter, guard::Msg::Cancel),
+            ) {
+                Some(message) => self.guard_message(message),
+                None => Task::none(),
+            },
         }
     }
 
@@ -4769,19 +4739,15 @@ impl App {
         if matches!(key, Key::Named(Named::Escape)) {
             return self.link_card_message(linkcard::Msg::Cancel);
         }
-        let slots = focus::slots(focus::Scope::LinkConfirm);
-        // Before the first frame there are no buttons to focus: Enter takes the default.
-        if slots.is_empty() && matches!(key, Key::Named(Named::Enter)) {
-            return self.link_card_message(linkcard::Msg::Cancel);
-        }
-        match self.confirm_focus.key(key, modifiers, &slots) {
-            focus::Effect::Press(index) => {
-                match focus::press::<linkcard::Msg>(focus::Scope::LinkConfirm, index) {
-                    Some(message) => self.link_card_message(message),
-                    None => Task::none(),
-                }
-            }
-            _ => Task::none(),
+        match focus::card_key(
+            &mut self.confirm_focus,
+            focus::Scope::LinkConfirm,
+            key,
+            modifiers,
+            (Named::Enter, linkcard::Msg::Cancel),
+        ) {
+            Some(message) => self.link_card_message(message),
+            None => Task::none(),
         }
     }
 
@@ -4899,21 +4865,16 @@ impl App {
             Key::Named(Named::Escape) => self.broadcast_message(broadcast::Msg::CancelPaste),
             // Tab moves between the buttons; Enter and Space press the one with the focus
             // (Paste until Tab moves it).
-            _ => {
-                let slots = focus::slots(focus::Scope::PasteConfirm);
-                if slots.is_empty() && matches!(key, Key::Named(Named::Enter)) {
-                    return self.broadcast_message(broadcast::Msg::ConfirmPaste);
-                }
-                match self.confirm_focus.key(key, modifiers, &slots) {
-                    focus::Effect::Press(index) => {
-                        match focus::press::<broadcast::Msg>(focus::Scope::PasteConfirm, index) {
-                            Some(message) => self.broadcast_message(message),
-                            None => Task::none(),
-                        }
-                    }
-                    _ => Task::none(),
-                }
-            }
+            _ => match focus::card_key(
+                &mut self.confirm_focus,
+                focus::Scope::PasteConfirm,
+                key,
+                modifiers,
+                (Named::Enter, broadcast::Msg::ConfirmPaste),
+            ) {
+                Some(message) => self.broadcast_message(message),
+                None => Task::none(),
+            },
         }
     }
 
@@ -5988,36 +5949,30 @@ impl App {
                 ),
                 None => Task::none(),
             },
-            // Tab and Space: the focus ring (the close button is its only stop).
-            None => {
-                let slots = focus::slots(focus::Scope::WhatsNew);
-                // Before the first frame there is no button yet; Space takes the only one.
-                if slots.is_empty() && matches!(key, Key::Named(Named::Space)) {
-                    self.close_whats_new();
-                    return Task::none();
-                }
-                match card.focus.key(key, modifiers, &slots) {
-                    focus::Effect::Press(index) => {
-                        match focus::press::<whatsnew::Msg>(focus::Scope::WhatsNew, index) {
-                            Some(message) => self.whats_new_message(message),
-                            None => Task::none(),
-                        }
-                    }
-                    _ => Task::none(),
-                }
-            }
+            // Tab and Space: the focus ring (the close button is its only stop; before the first
+            // frame, Space takes it).
+            None => match focus::card_key(
+                &mut card.focus,
+                focus::Scope::WhatsNew,
+                key,
+                modifiers,
+                (Named::Space, whatsnew::Msg::Close),
+            ) {
+                Some(message) => self.whats_new_message(message),
+                None => Task::none(),
+            },
         }
     }
 }
 
 /// Follows the desktop's scheme: every change the desktop portal reports comes as
-/// `Message::SchemeDetected`; without a portal, `Message::SchemeTick` every
+/// `Message::SchemeChanged`; without a portal, `Message::SchemeTick` every
 /// `SYSTEM_RECHECK_INTERVAL` (the first after one interval: the scheme was detected when the
 /// setting was applied). Dropping the subscription ends the `gdbus` monitor.
 fn scheme_watch() -> impl iced::futures::Stream<Item = Message> {
     use iced::futures::StreamExt;
     portal::watch(colors::SYSTEM_RECHECK_INTERVAL).map(|event| match event {
-        portal::Event::Scheme(scheme) => Message::SchemeDetected(Some(scheme)),
+        portal::Event::Scheme(scheme) => Message::SchemeChanged(scheme),
         portal::Event::Poll => Message::SchemeTick,
     })
 }
@@ -8011,6 +7966,29 @@ mod tests {
     }
 
     #[test]
+    fn a_change_the_portal_reports_leaves_the_question_out() {
+        let _reset = ResetScheme;
+        let mut app = app();
+        ctrl_comma(&mut app);
+        let _ = app.update(Message::Settings(settings_ui::Message::Set(
+            settings_ui::Change::Scheme(config::SchemeSetting::System),
+        )));
+        assert!(app.scheme_in_flight, "choosing it asks");
+        let asked = app.scheme_asked;
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        let _ = app.update(Message::SchemeChanged(colors::Scheme::PatinaLight));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
+        assert_eq!(app.system_scheme, Some(colors::Scheme::PatinaLight));
+        assert!(app.scheme_in_flight, "the answer to the question still comes");
+        // So no second question is started meanwhile.
+        let _ = app.update(Message::SchemeTick);
+        assert_eq!(app.scheme_asked, asked);
+        let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaLight)));
+        assert!(!app.scheme_in_flight);
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
+    }
+
+    #[test]
     fn choosing_follow_the_system_after_start_asks_in_the_background_and_shows_what_is_known() {
         let _reset = ResetScheme;
         let mut app = app();
@@ -8101,14 +8079,20 @@ mod tests {
     }
 
     #[test]
-    fn housekeeping_timer_always_runs_for_the_liveness_check() {
+    fn housekeeping_timer_exists_only_with_a_chore() {
         let mut app = app();
         app.state_file = None;
+        app.settings.hosts.history = true;
+        assert!(app.housekeeping_wanted(), "host history");
         app.settings.hosts.history = false;
         assert!(
-            app.housekeeping_wanted(),
-            "dead event loops are looked for even without other chores"
+            !app.housekeeping_wanted(),
+            "nothing to remember, nothing to record (a dead event loop reports itself)"
         );
+        app.state_file = Some(PathBuf::from("/nonexistent/session.json"));
+        assert!(app.housekeeping_wanted(), "remembered layout");
+        app.settings.general.restore_session = false;
+        assert!(!app.housekeeping_wanted());
     }
 
     #[test]
@@ -8117,7 +8101,7 @@ mod tests {
         app.split_focused(Axis::Vertical);
         assert_eq!(app.tab().panes.len(), 2);
         let id = app.focused().id;
-        let _ = app.update(Message::Housekeeping);
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
         assert_eq!(app.tab().panes.len(), 2, "a healthy loop changes nothing");
         assert!(app.notices.is_empty());
         let handle = app.tab().focus;
@@ -8127,12 +8111,13 @@ mod tests {
             .unwrap()
             .session
             .simulate_dead_loop();
-        let _ = app.update(Message::Housekeeping);
+        // The loop's end wakes the window.
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
         assert!(app.pane_by_id(id).is_none(), "the frozen pane is closed");
         assert_eq!(app.tab().panes.len(), 1);
         assert_eq!(app.notices.len(), 1);
         // Reported once only.
-        let _ = app.update(Message::Housekeeping);
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
         assert_eq!(app.notices.len(), 1);
     }
 
@@ -8147,7 +8132,7 @@ mod tests {
             .unwrap()
             .session
             .simulate_dead_loop();
-        let _ = app.update(Message::Housekeeping);
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
         assert!(
             matches!(status_of(&app, id), connection::Status::Ended { .. }),
             "{:?}",
@@ -10655,7 +10640,7 @@ mod tests {
     #[test]
     fn closing_a_pane_reports_the_focus_to_the_pane_that_gets_it() {
         let mut app = app_with_focus_reports();
-        app.split_focused(Axis::Vertical);
+        chord(&mut app, "E");
         let first = app
             .tab()
             .panes
@@ -10670,7 +10655,7 @@ mod tests {
             app.pane_by_id(first).unwrap().session.visible_text()
         );
         // ... and is told it got it back when the other pane closes.
-        let _ = app.close_pane(app.tab().focus);
+        chord(&mut app, "W");
         assert_eq!(app.focused().id, first);
         assert!(wait_for_text(&app, first, "^[[O^[[I"), "{}", screen(&app));
     }
@@ -10679,16 +10664,39 @@ mod tests {
     fn closing_a_tab_reports_the_focus_to_the_pane_that_becomes_visible() {
         let mut app = app_with_focus_reports();
         let first = app.focused().id;
-        app.new_tab();
+        chord(&mut app, "T");
         assert_eq!(app.active, 1);
         assert!(
             wait_for_text(&app, first, "^[[O"),
             "{}",
             app.pane_by_id(first).unwrap().session.visible_text()
         );
-        let _ = app.close_tab(1);
+        let shown = app.tab().id;
+        let _ = app.update(Message::Title(titlebar::Event::CloseTab(shown)));
         assert_eq!((app.active, app.focused().id), (0, first));
         assert!(wait_for_text(&app, first, "^[[O^[[I"), "{}", screen(&app));
+    }
+
+    /// Every way the focus moves is reported, also ones without a call of their own: the
+    /// window's focus, and moving the focus between panes.
+    #[test]
+    fn the_window_focus_and_focus_moves_are_reported() {
+        let mut app = app_with_focus_reports();
+        let first = app.focused().id;
+        let _ = app.update(Message::WindowFocus(false));
+        assert!(wait_for_text(&app, first, "^[[O"), "{}", screen(&app));
+        // Nothing moves while the window is not focused: no report for the new pane yet.
+        chord(&mut app, "E");
+        let second = app.focused().id;
+        assert_ne!(second, first);
+        alt_arrow(&mut app, Named::Left);
+        assert_eq!(app.focused().id, first);
+        let _ = app.update(Message::WindowFocus(true));
+        assert!(wait_for_text(&app, first, "^[[O^[[I"), "{}", screen(&app));
+        // Within the window: the pane that is left loses it.
+        alt_arrow(&mut app, Named::Right);
+        assert_eq!(app.focused().id, second);
+        assert!(wait_for_text(&app, first, "^[[O^[[I^[[O"), "{}", screen(&app));
     }
 
     #[test]
@@ -13008,7 +13016,7 @@ mod tests {
             .unwrap()
             .session
             .simulate_dead_loop();
-        let _ = app.update(Message::Housekeeping);
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
         assert!(matches!(
             status_of(&app, id),
             connection::Status::Ended { .. }

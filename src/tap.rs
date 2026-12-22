@@ -25,6 +25,7 @@
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -318,12 +319,46 @@ impl Sink for PtySink {
     }
 }
 
+/// Reports the end of the event loop: sets the flag, then wakes the GUI once.
+///
+/// The core deregisters the PTY at every regular end of its loop (see `TapPty::deregister`).
+/// A panic in the loop thread drops the PTY while unwinding, and a failed registration hands
+/// it back as the thread's result, which is dropped when the (detached) thread ends. So the
+/// end is always reported, without anyone polling the thread.
+pub struct LoopEnd {
+    ended: Arc<AtomicBool>,
+    wake: Box<dyn Fn() + Send>,
+}
+
+impl LoopEnd {
+    pub fn new(ended: Arc<AtomicBool>, wake: impl Fn() + Send + 'static) -> Self {
+        Self {
+            ended,
+            wake: Box::new(wake),
+        }
+    }
+
+    fn signal(&self) {
+        // The flag is set before the wake-up, so the GUI sees it when the wake-up arrives.
+        if !self.ended.swap(true, Ordering::AcqRel) {
+            (self.wake)();
+        }
+    }
+}
+
+impl Drop for LoopEnd {
+    fn drop(&mut self) {
+        self.signal();
+    }
+}
+
 /// The PTY of a session with the tap in its reader; used by the terminal core's event loop.
 pub struct TapPty {
     pty: Pty,
     reader: TapReader<File, PtySink>,
     /// The read end of the wake-up socket, for the poller (a copy of the sink's).
     wake: UnixStream,
+    end: LoopEnd,
 }
 
 impl TapPty {
@@ -333,6 +368,7 @@ impl TapPty {
         blocks: blocks::Shared,
         listener: Listener,
         recorder: Arc<recorder::Slot>,
+        end: LoopEnd,
     ) -> io::Result<Self> {
         let (wake_tx, wake_rx) = UnixStream::pair()?;
         wake_tx.set_nonblocking(true)?;
@@ -350,6 +386,7 @@ impl TapPty {
             pty,
             reader: TapReader::new(file, sink).with_recorder(recorder),
             wake,
+            end,
         })
     }
 }
@@ -384,7 +421,10 @@ impl EventedReadWrite for TapPty {
 
     fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
         let _ = poll.delete(&self.wake);
-        self.pty.deregister(poll)
+        let result = self.pty.deregister(poll);
+        // The core deregisters only when its loop ends.
+        self.end.signal();
+        result
     }
 
     fn reader(&mut self) -> &mut Self::Reader {
@@ -824,5 +864,31 @@ mod tests {
             pass(&mut reader, &world, 0);
         }
         assert_eq!(world.borrow().parsed, b"abc\x1b]133;A\x07def");
+    }
+
+    #[test]
+    fn the_end_of_the_loop_sets_the_flag_and_wakes_once() {
+        let ended = Arc::new(AtomicBool::new(false));
+        let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = wakes.clone();
+        let flag = ended.clone();
+        let end = LoopEnd::new(ended.clone(), move || {
+            assert!(flag.load(Ordering::Acquire), "the flag is set before the wake-up");
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        assert!(!ended.load(Ordering::Acquire));
+        // A regular end deregisters, and the PTY is dropped afterwards: one report.
+        end.signal();
+        drop(end);
+        assert!(ended.load(Ordering::Acquire));
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        // A panic or a failed registration only drops it.
+        let ended = Arc::new(AtomicBool::new(false));
+        let counter = wakes.clone();
+        drop(LoopEnd::new(ended.clone(), move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }));
+        assert!(ended.load(Ordering::Acquire));
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
     }
 }
