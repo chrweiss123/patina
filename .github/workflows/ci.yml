@@ -216,7 +216,7 @@ jobs:
   release:
     name: Sign and publish
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
-    needs: [test, package, smoke]
+    needs: [test, deny, audit, package, smoke]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write.
     # The environment requires manual approval and only applies to v* tags.
