@@ -55,6 +55,7 @@ fn chrome_width() -> f32 {
         + 2.0 * dim::bar_gap()
         + dim::tabs_inset()
         + dim::new_tab_button()
+        + dim::new_tab_menu_button()
         + 2.0 * dim::tab_gap()
         + controls_width()
         + broadcast_extra()
@@ -65,6 +66,13 @@ fn chrome_width() -> f32 {
 /// never starts a resize.
 fn top_corner() -> f32 {
     (dim::header_height() - dim::window_button()) / 2.0
+}
+
+/// Where the menu of profiles opens: below the "+" button (window coordinates).
+pub fn profile_menu_origin(window_width: f32, tab_count: usize) -> iced::Point {
+    let strip = strip_layout(window_width, tab_count);
+    let x = dim::bar_pad_left() + dim::logo() + dim::bar_gap() + dim::tabs_inset() + strip.viewport + dim::tab_gap();
+    iced::Point::new(x, dim::header_height() - dim::space_xs())
 }
 
 /// Identifier of the scrollable tab strip.
@@ -85,6 +93,8 @@ pub enum Event {
     /// Pointer enters a tab or leaves all of them.
     HoverTab(Option<TabId>),
     NewTab,
+    /// The arrow beside "+" (or a right click on it): choose the profile of the new tab.
+    NewTabMenu,
     /// The magnifier button: open the search bar in the focused pane.
     OpenSearch,
     /// The gear button: open the settings dialog.
@@ -511,6 +521,17 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .height(dim::tab_height() + 2.0 * dim::strip_margin())
         .on_scroll(|viewport| Event::Scrolled(viewport.absolute_offset().x));
     let plus = icon_button(Glyph::Plus, dim::new_tab_button(), ButtonKind::Ghost, dim::radius_button(), t.text_tertiary, Event::NewTab);
+    // A right click on "+" opens the menu of profiles as well.
+    let plus = mouse_area(plus).on_right_press(Event::NewTabMenu);
+    let menu_size = dim::new_tab_menu_button();
+    let profiles = button(glyph_canvas(Glyph::ChevronDown, t.text_tertiary, Some(dim::scaled(12.0)), menu_size, dim::new_tab_button()))
+        .padding(0)
+        .width(menu_size)
+        .height(dim::new_tab_button())
+        .on_press(Event::NewTabMenu)
+        .style(theme::button_style_with_radius(ButtonKind::Ghost, dim::radius_button()));
+    // "+" and its arrow touch: one button in two parts.
+    let plus = row![plus, profiles];
     let tabs = row![strip, plus, Space::new().width(Length::Fill)]
         .spacing(dim::tab_gap())
         .padding(Padding { left: dim::tabs_inset(), ..Padding::ZERO })
@@ -772,8 +793,8 @@ mod tests {
         // Outer row: padding, logo, tab row, controls and the two gaps between them.
         let outer = dim::bar_pad_left() + dim::bar_pad_right() + dim::logo() + controls_width() + 2.0 * dim::bar_gap();
         assert_eq!(controls_width(), 3.0 * 34.0 + 13.0 + 3.0 * 26.0 + 6.0 * 6.0);
-        // Tab row `[strip, +, filler]`: the inset, the "+" button and two gaps.
-        let tab_row = dim::tabs_inset() + dim::new_tab_button() + 2.0 * dim::tab_gap();
+        // Tab row `[strip, + with its arrow, filler]`: the inset, the "+" button, its arrow and two gaps.
+        let tab_row = dim::tabs_inset() + dim::new_tab_button() + dim::new_tab_menu_button() + 2.0 * dim::tab_gap();
         assert_eq!(chrome_width(), outer + tab_row + broadcast_extra());
         // The strip leaves room for the broadcast button in its wide form.
         assert!(bar_controls(1000.0).iter().all(|c| c.x >= 0.0));
@@ -785,7 +806,7 @@ mod tests {
         let total = dim::bar_pad_left()
             + dim::logo()
             + dim::bar_gap()
-            + (dim::tabs_inset() + layout.viewport + 2.0 * dim::tab_gap() + dim::new_tab_button())
+            + (dim::tabs_inset() + layout.viewport + 2.0 * dim::tab_gap() + dim::new_tab_button() + dim::new_tab_menu_button())
             + dim::bar_gap()
             + wide_controls
             + dim::bar_pad_right();

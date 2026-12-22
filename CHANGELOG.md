@@ -26,6 +26,7 @@ nothing is fetched from the network.
 - Crash reports (`crash-<time>.txt`) and a rotating log file (`patina.log`) in the state folder, both readable by you only. A hint with the path appears on the next start after a crash. The log level can be set under Settings › General or with `PATINA_LOG`.
 - Everything can be used with the keyboard: Tab, Shift+Tab, the arrow keys, Enter, Space and Esc work in all dialogs, menus and bars, with a visible focus ring. Ctrl+Shift+N moves the focus to the bars at the top.
 - "What's new": after an update this card shows what changed; open it again any time from the command palette.
+- Profiles: a profile bundles a shell with arguments, a start directory, a colour scheme for the terminal text area and environment variables. Manage them under Settings › Profiles (stored as `[[profile]]` in the config file), open a tab with one from the arrow next to "+" or the command palette, and choose which one new tabs (Ctrl+Shift+T) use. The session remembers the profile of each pane. Do not put secrets into a profile: they are stored in plain text.
 - Record output: right-click a pane (or use the command palette) and choose "Record output" to save what the pane prints to a plain-text file, without colours or other escape sequences. A "REC" pill marks the pane; click it to stop. The folder defaults to `patina-protokolle` in your documents folder and can be changed under Settings › Terminal. Files are private (mode 600). The log can contain sensitive data, and Patina says so when it starts.
 
 ### Changed
@@ -46,6 +47,7 @@ nothing is fetched from the network.
 - Terminal programs cannot trigger any action through the new shell integration marks: they only mark positions in the output. Clipboard access by programs (OSC 52) stays off.
 - Notifications are sent without a shell, with fixed options and sanitised text.
 - Crash reports contain no screen contents and no environment variables.
+- Profiles start programs directly, never through a shell, and refuse environment variables that load code into programs or disturb the shell integration (such as `LD_PRELOAD`, `BASH_ENV`, `PROMPT_COMMAND`). Log lines and notices name a profile and the kind of problem, never a value.
 - Recordings of a pane's output are never started by themselves, are written with mode 600 into a folder with mode 700, never overwrite an existing file or follow a symbolic link, and are not part of the broadcast or of the restored session.
 
 ## [0.5.1] - 2026-12-21

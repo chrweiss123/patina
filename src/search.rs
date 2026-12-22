@@ -73,11 +73,11 @@ pub enum MatchKind {
 }
 
 /// Colors (foreground, background) of a match cell.
-pub fn match_colors(kind: MatchKind, fg: Rgb) -> (Rgb, Rgb) {
+pub fn match_colors(palette: &colors::Palette, kind: MatchKind, fg: Rgb) -> (Rgb, Rgb) {
     match kind {
-        MatchKind::Normal => (fg, colors::palette().search_match),
+        MatchKind::Normal => (fg, palette.search_match),
         // Dark text on copper (contrast checked in colors.rs: `selection_and_search_keep_text_readable`).
-        MatchKind::Active => (colors::palette().background, colors::palette().search_match_active),
+        MatchKind::Active => (palette.background, palette.search_match_active),
     }
 }
 

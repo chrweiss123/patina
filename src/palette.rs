@@ -402,6 +402,7 @@ mod tests {
             maximised: false,
             bars: false,
             recording: Some(false),
+            profiles: Vec::new(),
         })
     }
 
@@ -674,6 +675,7 @@ mod tests {
             maximised: false,
             bars: false,
             recording: Some(false),
+            profiles: Vec::new(),
         });
         let page = built.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
         assert_eq!(page.title, "Einstellungen: Darstellung");

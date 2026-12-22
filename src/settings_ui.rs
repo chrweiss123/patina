@@ -34,6 +34,7 @@ use crate::overlay::{self, CardKind, Place};
 use crate::settings_hosts;
 use crate::settings_keys;
 use crate::settings_pages;
+use crate::settings_profiles;
 
 /// Id of the scrollable around a page.
 const PAGE_SCROLL: &str = "settings-page";
@@ -55,13 +56,14 @@ pub enum Category {
     General,
     Appearance,
     Terminal,
+    Profiles,
     Hosts,
     Keys,
 }
 
 impl Category {
-    pub const ALL: [Category; 5] =
-        [Category::General, Category::Appearance, Category::Terminal, Category::Hosts, Category::Keys];
+    pub const ALL: [Category; 6] =
+        [Category::General, Category::Appearance, Category::Terminal, Category::Profiles, Category::Hosts, Category::Keys];
 
     /// English name of the page (the translation key).
     pub fn english_label(self) -> &'static str {
@@ -69,6 +71,7 @@ impl Category {
             Category::General => "General",
             Category::Appearance => "Appearance",
             Category::Terminal => "Terminal",
+            Category::Profiles => "Profiles",
             Category::Hosts => "Hosts & Broadcast",
             Category::Keys => "Keyboard shortcuts",
         }
@@ -85,6 +88,7 @@ impl Category {
             Category::General => Glyph::Clock,
             Category::Appearance => Glyph::Palette,
             Category::Terminal => Glyph::Prompt,
+            Category::Profiles => Glyph::List,
             Category::Hosts => Glyph::Server,
             Category::Keys => Glyph::Keyboard,
         }
@@ -126,6 +130,8 @@ pub enum Change {
     ConfirmCommands(Vec<String>),
     /// Replaces all shortcut overrides (action ID → chord).
     Keys(std::collections::BTreeMap<String, String>),
+    /// The colour scheme of the profile at this index of the list (`None`: the global one).
+    ProfileScheme(usize, Option<SchemeSetting>),
 }
 
 impl Change {
@@ -161,6 +167,11 @@ impl Change {
             Change::LivePattern(value) => settings.broadcast.live_pattern = value,
             Change::ConfirmCommands(value) => settings.broadcast.confirm_commands = value,
             Change::Keys(value) => settings.keys = value,
+            Change::ProfileScheme(index, value) => {
+                if let Some(profile) = settings.profiles.list.get_mut(index) {
+                    profile.scheme = value;
+                }
+            }
         }
         settings.clamped()
     }
@@ -181,6 +192,8 @@ pub enum Message {
     Keys(settings_keys::Msg),
     /// A message of the "Hosts & Broadcast" page.
     Hosts(settings_hosts::Msg),
+    /// A message of the "Profiles" page.
+    Profiles(settings_profiles::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -210,6 +223,8 @@ pub struct State {
     pub keys: settings_keys::State,
     /// State of the "Hosts & Broadcast" page (text being edited, host lists, history).
     pub hosts: settings_hosts::State,
+    /// State of the "Profiles" page (the selected profile, text being edited).
+    pub profiles: settings_profiles::State,
 }
 
 impl State {
@@ -227,7 +242,16 @@ impl State {
             fonts: crate::fonts::installed_monospace(),
             keys: settings_keys::State::default(),
             hosts,
+            profiles: settings_profiles::State::new(),
         }
+    }
+
+    /// The settings with the text edits of the pages that are still pending (the hosts page's,
+    /// then the profiles page's), if any.
+    fn flush_pending(&mut self, current: &Settings) -> Option<Settings> {
+        let hosts = self.hosts.flush(current);
+        let profiles = self.profiles.flush(hosts.as_ref().unwrap_or(current));
+        profiles.or(hosts)
     }
 
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
@@ -235,7 +259,7 @@ impl State {
             Message::Close => Outcome::Close,
             Message::Select(category) => {
                 // Leaving a page applies its pending text edits.
-                let flushed = self.hosts.flush(current);
+                let flushed = self.flush_pending(current);
                 // The controls of the new page are others; only a move within the category list keeps the ring.
                 if category != self.category && self.focus.current().is_none_or(|index| index >= Category::ALL.len()) {
                     self.focus.reset();
@@ -245,6 +269,9 @@ impl State {
                 self.keys = settings_keys::State::default();
                 if category == Category::Hosts {
                     self.hosts.open(flushed.as_ref().unwrap_or(current));
+                }
+                if category == Category::Profiles {
+                    self.profiles.open(flushed.as_ref().unwrap_or(current));
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -257,10 +284,11 @@ impl State {
                     _ => {}
                 }
                 // Pending text edits go along, so this change does not undo them.
-                let base = self.hosts.flush(current);
+                let base = self.flush_pending(current);
                 Outcome::Apply(change.applied_to(base.as_ref().unwrap_or(current)))
             }
             Message::Hosts(msg) => self.hosts.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Profiles(msg) => self.profiles.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -289,16 +317,20 @@ impl State {
     pub fn settings_reloaded(&mut self, settings: &Settings) {
         self.clear_edits();
         self.hosts.settings_reloaded(settings);
+        self.profiles.settings_reloaded(settings);
     }
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
     pub fn finish(&mut self, current: &Settings) -> Option<Settings> {
-        self.hosts.flush(current)
+        self.flush_pending(current)
     }
 
     /// Timers the dialog needs (only while a text edit waits to be applied).
     pub fn subscription(&self) -> Subscription<Message> {
-        self.hosts.subscription().map(Message::Hosts)
+        Subscription::batch([
+            self.hosts.subscription().map(Message::Hosts),
+            self.profiles.subscription().map(Message::Profiles),
+        ])
     }
 
     /// The modal dialog over the whole window.
@@ -360,6 +392,7 @@ impl State {
                 Category::General => settings_pages::general(settings),
                 Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
                 Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
+                Category::Profiles => settings_profiles::view(&self.profiles, settings),
                 Category::Hosts => settings_hosts::view(&self.hosts, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             };
@@ -802,7 +835,7 @@ mod tests {
     #[test]
     fn categories_come_in_the_specified_order() {
         let labels: Vec<_> = Category::ALL.iter().map(|c| c.label()).collect();
-        assert_eq!(labels, ["General", "Appearance", "Terminal", "Hosts & Broadcast", "Keyboard shortcuts"]);
+        assert_eq!(labels, ["General", "Appearance", "Terminal", "Profiles", "Hosts & Broadcast", "Keyboard shortcuts"]);
     }
 
     #[test]

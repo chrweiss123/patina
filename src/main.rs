@@ -35,6 +35,8 @@ mod panedrag;
 mod panelayout;
 mod panename;
 mod picker;
+mod profile_menu;
+mod profiles;
 mod recorder;
 mod search;
 mod session;
@@ -43,6 +45,7 @@ mod settings_hosts;
 mod settings_keys;
 mod terminal_settings;
 mod settings_pages;
+mod settings_profiles;
 mod settings_ui;
 mod shellint;
 mod startup;
@@ -222,6 +225,8 @@ struct Pane {
     /// The file and the start hint of the recording of this pane's output, while one runs
     /// (the recording itself lives in the session).
     recording: Option<RecordingInfo>,
+    /// Name of the profile the shell was started with (`None`: a host pane or another program).
+    profile: Option<String>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -281,6 +286,11 @@ struct App {
     update_installed: Option<String>,
     /// Open context menu (right click), otherwise `None`.
     menu: Option<menu::State>,
+    /// The menu of profiles at the "+" button while it is open.
+    profile_menu: Option<profile_menu::State>,
+    /// The desktop's scheme as last asked, for panes whose profile says "follow the system"
+    /// while the window itself does not (`None`: not asked yet).
+    system_scheme: Option<colors::Scheme>,
     /// Tab under the mouse pointer.
     hovered_tab: Option<TabId>,
     /// Tab that is currently being dragged with the mouse.
@@ -421,6 +431,8 @@ enum Message {
     Menu(menu::Message),
     /// Event from the title bar.
     Title(titlebar::Event),
+    /// A choice in (or a click outside) the menu of profiles at the "+" button.
+    ProfileMenu(profile_menu::Message),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The button went down on a pane's name: a click or the start of a drag.
@@ -605,6 +617,8 @@ impl App {
             update_dismissed: None,
             update_installed: None,
             menu: None,
+            profile_menu: None,
+            system_scheme: None,
             hovered_tab: None,
             dragging_tab: None,
             pane_drag: None,
@@ -722,7 +736,10 @@ impl App {
                     }
                     None => {
                         let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home.clone());
-                        let mut pane = self.spawn_pane(size, cwd)?;
+                        // A profile that still exists starts as before; a missing one (or a
+                        // file without profiles) gives the default profile. Quietly: a hint
+                        // for every pane would be noise.
+                        let mut pane = self.spawn_profile(size, cwd, leaf.profile.as_deref(), false, true)?;
                         pane.name = leaf.name;
                         pane
                     }
@@ -780,6 +797,7 @@ impl App {
                         name: if pane.launched && launch.is_none() { None } else { pane.name.clone() },
                         launch,
                         excluded: pane.broadcast_excluded,
+                        profile: pane.profile.clone(),
                     }
                 });
                 let focus = session_state::leaf_handles(tab.panes.layout()).iter().position(|h| *h == tab.focus);
@@ -910,20 +928,88 @@ impl App {
         }
     }
 
-    /// Starts a new session with a fresh pane ID.
+    /// Starts a new session with a fresh pane ID, with the default profile.
     fn spawn_pane(&mut self, size: GridSize, cwd: Option<std::path::PathBuf>) -> Option<Pane> {
-        self.spawn_pane_with(size, cwd, self.shell.clone())
+        self.spawn_profile(size, cwd, None, false, false)
+    }
+
+    /// Starts a pane with a profile: `wanted` names it (`None`, or a name that does not exist
+    /// any more: the default profile). `cwd` is where the pane starts without a profile (that of
+    /// the pane it comes from); `new_tab` lets the profile's own start directory replace it.
+    /// `quiet` (a restored session) logs what had to be replaced instead of showing a notice.
+    /// Whatever in the profile cannot be used is replaced by what a plain pane does.
+    fn spawn_profile(
+        &mut self,
+        size: GridSize,
+        cwd: Option<std::path::PathBuf>,
+        wanted: Option<&str>,
+        new_tab: bool,
+        quiet: bool,
+    ) -> Option<Pane> {
+        let known = wanted.filter(|name| *name == profiles::BUILTIN_NAME || self.settings.profiles.get(name).is_some());
+        if wanted.is_some() && known.is_none() {
+            log::info!("a pane's profile no longer exists; the default profile is used");
+        }
+        let profile = match known {
+            Some(name) => self.settings.profiles.get(name).cloned(),
+            None => self.settings.profiles.default_profile().cloned(),
+        };
+        let label = profile.as_ref().map_or(profiles::BUILTIN_NAME, |profile| profile.name.as_str()).to_owned();
+        let login_shell = shellint::login_shell();
+        let plan = profiles::plan_spawn(
+            &profiles::SpawnRequest {
+                profile: profile.as_ref(),
+                inherited_cwd: cwd,
+                use_profile_cwd: new_tab,
+                // Tests start fixed shells and leave the shell integration off.
+                integration: self.settings.shell.integration && !cfg!(test),
+                login_shell: login_shell.as_deref(),
+            },
+            &profiles::System,
+        );
+        for problem in &plan.problems {
+            // Only the kind of problem and the profile's name; never a value.
+            log::warn!("profile \"{label}\": {}", problem.kind());
+            if !quiet {
+                self.add_notice(problem.notice(&label));
+            }
+        }
+        let (program, mut env) = match plan.program {
+            Some((program, args)) => match plan.integration.and_then(|kind| shellint::prepare_kind(kind, &program)) {
+                Some(setup) => (Some(Shell::new(setup.program, setup.args)), setup.env),
+                None => (Some(Shell::new(program, args)), Vec::new()),
+            },
+            None => match self.shell_integration(self.shell.is_none()) {
+                Some(setup) => (Some(Shell::new(setup.program, setup.args)), setup.env),
+                None => (self.shell.clone(), Vec::new()),
+            },
+        };
+        // The profile's variables come last, on top of the usual ones (the denied ones are gone).
+        env.extend(plan.env);
+        let mut pane = self.start_pane(size, plan.cwd, program, env)?;
+        pane.profile = Some(label);
+        Some(pane)
     }
 
     /// Like `spawn_pane`, with the program to start (`None`: `$SHELL`). The program
     /// is executed directly, never through a shell.
     fn spawn_pane_with(&mut self, size: GridSize, cwd: Option<std::path::PathBuf>, program: Option<Shell>) -> Option<Pane> {
-        let id = self.next_id;
         // A plain local shell may get the shell integration; anything else starts as asked.
         let (program, env) = match self.shell_integration(program.is_none()) {
             Some(plan) => (Some(Shell::new(plan.program, plan.args)), plan.env),
             None => (program, Vec::new()),
         };
+        self.start_pane(size, cwd, program, env)
+    }
+
+    fn start_pane(
+        &mut self,
+        size: GridSize,
+        cwd: Option<std::path::PathBuf>,
+        program: Option<Shell>,
+        env: Vec<(String, String)>,
+    ) -> Option<Pane> {
+        let id = self.next_id;
         match Session::start(id, program, cwd, size, cell_pixels(self.metrics), self.tx.clone(), self.fx.options, &env) {
             Ok(session) => {
                 self.next_id += 1;
@@ -964,7 +1050,9 @@ impl App {
             Axis::Vertical => GridSize { columns: (columns / 2).max(MIN_COLUMNS), lines },
         };
         let cwd = focused.session.working_directory();
-        let Some(pane) = self.spawn_pane(size, cwd) else {
+        // The new shell starts like the one it is split from: same profile, same directory.
+        let profile = focused.profile.clone();
+        let Some(pane) = self.spawn_profile(size, cwd, profile.as_deref(), false, false) else {
             return;
         };
         let tab = self.tab_mut();
@@ -1081,8 +1169,14 @@ impl App {
         }
     }
 
-    /// Opens a tab with a shell in the working directory of the active pane.
+    /// Opens a tab with the default profile, in the working directory of the active pane
+    /// (unless the profile has a start directory of its own).
     fn new_tab(&mut self) {
+        self.new_tab_with(None);
+    }
+
+    /// Opens a tab with the profile `wanted` (`None`: the default profile).
+    fn new_tab_with(&mut self, wanted: Option<&str>) {
         let focused = self.focused();
         let current = focused.session.window_size();
         let size = GridSize {
@@ -1090,7 +1184,7 @@ impl App {
             lines: usize::from(current.num_lines).max(MIN_LINES),
         };
         let cwd = focused.session.working_directory();
-        let Some(pane) = self.spawn_pane(size, cwd) else {
+        let Some(pane) = self.spawn_profile(size, cwd, wanted, true, false) else {
             return;
         };
         let (panes, focus) = pane_grid::State::new(pane);
@@ -1231,6 +1325,7 @@ impl App {
                 }
             }
             Bar::NewTab => self.new_tab(),
+            Bar::NewTabMenu => self.open_profile_menu(),
             Bar::OpenSettings => self.open_settings(),
             Bar::ToggleBroadcast => self.toggle_broadcast(self.active),
             Bar::OpenSearch => return self.open_search(),
@@ -1486,6 +1581,12 @@ impl App {
                 if matches!(event, TermEvent::Wakeup) && index == self.active && handle == self.tabs[index].focus {
                     self.restart_blink();
                 }
+                // Colour questions of programs are answered with the colours the pane is drawn in.
+                let scheme = if matches!(event, TermEvent::ColorRequest(..)) {
+                    self.tabs[index].panes.get(handle).and_then(|pane| self.pane_scheme(pane))
+                } else {
+                    None
+                };
                 let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
                     return Task::none();
                 };
@@ -1514,7 +1615,8 @@ impl App {
                     TermEvent::ResetTitle => pane.title.clear(),
                     TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
                     TermEvent::ColorRequest(index, format) => {
-                        let color = colors::rgb_for_index(index, pane.session.term.lock().colors());
+                        let palette = scheme.map_or_else(colors::palette, colors::palette_of);
+                        let color = colors::rgb_for_index_in(palette, index, pane.session.term.lock().colors());
                         pane.session.write(format(color).into_bytes());
                     }
                     TermEvent::TextAreaSizeRequest(format) => {
@@ -1593,7 +1695,7 @@ impl App {
                     return self.paste_confirmation_key(&key, modifiers);
                 }
                 // An open context menu closes first (Escape only closes the menu).
-                if self.menu.take().is_some() {
+                if self.menu.take().is_some() || self.profile_menu.take().is_some() {
                     return Task::none();
                 }
                 // Keys of the broadcast input line belong to it, not to the pane's fields.
@@ -1671,6 +1773,7 @@ impl App {
             }
             Message::Maximized(maximized) => self.maximized = maximized,
             Message::Menu(message) => return self.menu_message(message),
+            Message::ProfileMenu(message) => return self.profile_menu_message(message),
         }
         Task::none()
     }
@@ -1698,6 +1801,7 @@ impl App {
     /// Carries out the choice made in the context menu and closes the menu.
     fn menu_message(&mut self, message: menu::Message) -> Task<Message> {
         self.menu = None;
+        self.profile_menu = None;
         match message {
             menu::Message::Choose(action) => self.run_action(action),
             menu::Message::ToggleBroadcastPane(id) => {
@@ -1879,6 +1983,39 @@ impl App {
         }
     }
 
+    /// Opens the menu of profiles below the "+" button.
+    fn open_profile_menu(&mut self) {
+        self.menu = None;
+        self.input_line_focused = false;
+        let origin = titlebar::profile_menu_origin(self.window_width, self.tabs.len());
+        self.profile_menu = Some(profile_menu::State::new(origin, &self.settings.profiles));
+    }
+
+    /// A click in the menu of profiles: close it and open the tab.
+    fn profile_menu_message(&mut self, message: profile_menu::Message) -> Task<Message> {
+        self.profile_menu = None;
+        match message {
+            profile_menu::Message::Close => {}
+            profile_menu::Message::Choose(name) => self.new_tab_with(Some(&name)),
+        }
+        Task::none()
+    }
+
+    /// Keys of the open menu of profiles (see `profile_menu::key`); `None` for any other key,
+    /// which closes the menu.
+    fn profile_menu_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let state = self.profile_menu.as_mut()?;
+        match profile_menu::key(state, key, modifiers) {
+            profile_menu::Step::Moved => Some(Task::none()),
+            profile_menu::Step::Choose(name) => Some(self.profile_menu_message(profile_menu::Message::Choose(name))),
+            profile_menu::Step::Close => {
+                self.profile_menu = None;
+                Some(Task::none())
+            }
+            profile_menu::Step::Other => None,
+        }
+    }
+
     /// Is there a bar with buttons (notices, crash hint, update offer)?
     fn bars_present(&self) -> bool {
         !self.notices.is_empty() || self.crash_hint.is_some() || !matches!(self.update, UpdateState::Idle | UpdateState::Installing(_))
@@ -1887,6 +2024,7 @@ impl App {
     /// Opens the settings dialog (one at a time) above everything else.
     fn open_settings(&mut self) {
         self.menu = None;
+        self.profile_menu = None;
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
             self.settings_dialog = Some(settings_ui::State::new());
@@ -2013,6 +2151,10 @@ impl App {
                 return task;
             }
         }
+        // The menu of profiles works like the context menu.
+        if let Some(task) = self.profile_menu_key(key, modifiers) {
+            return task;
+        }
         // The context menu: Up, Down, Home and End move the highlight, Enter and Space choose it.
         if let Some(task) = self.menu_key(key, modifiers) {
             return task;
@@ -2023,6 +2165,9 @@ impl App {
             Key::Named(Named::Shift | Named::Control | Named::Alt | Named::AltGraph | Named::Super)
         );
         if !is_modifier && self.menu.take().is_some() && matches!(key, Key::Named(Named::Escape)) {
+            return Task::none();
+        }
+        if !is_modifier && self.profile_menu.take().is_some() {
             return Task::none();
         }
         let searching = self.focused().search.is_some();
@@ -2140,6 +2285,15 @@ impl App {
         }
         self.apply_terminal_settings();
         self.reevaluate_live();
+        // A profile may have got another scheme (its panes are drawn from a cache).
+        self.note_system_scheme();
+        for tab in &self.tabs {
+            for (_, pane) in tab.panes.iter() {
+                if pane.profile.is_some() {
+                    pane.cache.clear();
+                }
+            }
+        }
     }
 
     /// Writes the settings to disk; a failure becomes a notice.
@@ -2441,12 +2595,14 @@ impl App {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
                 let recording = Self::can_record(pane).then_some((id, pane.session.is_recording()));
                 self.menu = Some(menu::State { position, can_copy, broadcast, recording, block, block_only: false });
+                self.profile_menu = None;
                 self.menu_highlight = None;
             }
             // A click on the exit marker of a command block: a menu with its entries only.
             ViewEvent::BlockMenu { block, position } => {
                 let block = Some(menu::BlockRef { pane: id, block });
                 self.menu = Some(menu::State { position, can_copy: false, broadcast: None, recording: None, block, block_only: true });
+                self.profile_menu = None;
                 self.menu_highlight = None;
             }
         }
@@ -2467,6 +2623,8 @@ impl App {
         let dragged_name = dragged.and_then(|drag| self.pane_by_id(drag.pane)).map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()));
         let grid = PaneGrid::new(&tab.panes, |handle, pane, maximized| {
             let focused = handle == tab.focus;
+            // A profile with its own scheme paints its pane's text area (and the pane's surface) in it.
+            let scheme = self.pane_scheme(pane);
             let terminal = TerminalView {
                 pane: pane.id,
                 term: &pane.session.term,
@@ -2478,6 +2636,7 @@ impl App {
                 excluded: tab.broadcast && pane.broadcast_excluded,
                 running: pane.status.is_running(),
                 blocks: pane.session.blocks(),
+                palette: scheme.map_or_else(colors::palette, colors::palette_of),
             };
             let id = pane.id;
             let canvas = Element::from(Canvas::new(terminal).width(Length::Fill).height(Length::Fill))
@@ -2533,7 +2692,7 @@ impl App {
                 .padding(Padding { top: pane_padding_y(), bottom: pane_padding_y(), left: pane_padding_x(), right: pane_padding_x() })
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .style(theme::pane_style(kind));
+                .style(theme::pane_style_in(kind, scheme));
             let body: Element<'_, Message> = body.into();
             let content: Element<'_, Message> = match &pane.search {
                 Some(search) => {
@@ -2638,6 +2797,9 @@ impl App {
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = self.menu {
             layers.push(menu::overlay(state, &self.keymap, appear(anim::Key::Menu), self.menu_highlight).map(Message::Menu));
+        }
+        if let Some(state) = &self.profile_menu {
+            layers.push(profile_menu::overlay(state, appear(anim::Key::Menu)).map(Message::ProfileMenu));
         }
         if let Some(pending) = &self.pending_paste {
             layers.push(Element::from(broadcast::confirm_dialog(pending, appear(anim::Key::PasteConfirm), self.confirm_focus.shown())).map(Message::Broadcast));
@@ -2813,6 +2975,31 @@ impl App {
     }
 
     /// The scheme follows the desktop, so it is asked again from time to time.
+    /// The scheme a pane is drawn in when its profile has one of its own (`None`: the window's).
+    fn pane_scheme(&self, pane: &Pane) -> Option<colors::Scheme> {
+        let profile = self.settings.profiles.get(pane.profile.as_deref()?)?;
+        match profile.scheme? {
+            config::SchemeSetting::PatinaDark => Some(colors::Scheme::PatinaDark),
+            config::SchemeSetting::PatinaLight => Some(colors::Scheme::PatinaLight),
+            // "Follow the system" follows the window when it does; otherwise the desktop's
+            // scheme as it was when the profile's setting was applied.
+            config::SchemeSetting::System => Some(match self.settings.appearance.scheme {
+                config::SchemeSetting::System => colors::scheme(),
+                _ => self.system_scheme.unwrap_or(colors::scheme()),
+            }),
+        }
+    }
+
+    /// Asks the desktop for its scheme once, when a profile wants "follow the system" while the
+    /// window does not (the window itself re-checks it regularly, see `scheme_ticks`).
+    fn note_system_scheme(&mut self) {
+        let wanted = self.settings.appearance.scheme != config::SchemeSetting::System
+            && self.settings.profiles.list.iter().any(|profile| profile.scheme == Some(config::SchemeSetting::System));
+        if wanted && self.system_scheme.is_none() && !cfg!(test) {
+            self.system_scheme = Some(colors::detect_system_scheme());
+        }
+    }
+
     fn scheme_watch_wanted(&self) -> bool {
         self.settings.appearance.scheme == config::SchemeSetting::System
     }
@@ -2874,6 +3061,7 @@ impl App {
     /// names of the saved host lists are read once, for the "replaces" hint.
     fn open_host_dialog(&mut self) -> Task<Message> {
         self.menu = None;
+        self.profile_menu = None;
         self.input_line_focused = false;
         if self.host_dialog.is_none() {
             focus::clear(focus::Scope::HostDialog);
@@ -2893,6 +3081,7 @@ impl App {
             return self.open_host_dialog();
         };
         self.menu = None;
+        self.profile_menu = None;
         self.input_line_focused = false;
         focus::clear(focus::Scope::HostDialog);
         let dialog = hostdialog::State::with_list(saved_list_names(), &list);
@@ -3287,6 +3476,7 @@ impl App {
             return false;
         };
         self.menu = None;
+        self.profile_menu = None;
         self.pending_run = Some(guard::PendingRun { origin, bytes: bytes.to_vec(), targets: targets.to_vec(), warning });
         // Cancel (the first button) has the focus; Enter keeps cancelling.
         self.confirm_focus = focus::Ring::starting_at(0);
@@ -3384,6 +3574,7 @@ impl App {
         let panes = targets.len();
         if broadcast::needs_confirmation(&text, panes) {
             self.menu = None;
+            self.profile_menu = None;
             self.pending_paste = Some(broadcast::PendingPaste { source, text, panes });
             // Paste (the second button) has the focus; Enter keeps pasting.
             self.confirm_focus = focus::Ring::starting_at(1);
@@ -3677,6 +3868,7 @@ impl App {
             return Task::none();
         }
         self.menu = None;
+        self.profile_menu = None;
         let picker = picker::Picker::new();
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.picker = Some(picker);
@@ -3843,7 +4035,16 @@ impl App {
             maximised: self.tab().panes.maximized().is_some(),
             bars: self.bars_present(),
             recording: Self::can_record(self.focused()).then(|| self.focused().session.is_recording()),
+            profiles: self.profile_choices(),
         }
+    }
+
+    /// The profiles as the palette and the menu at "+" list them: the built-in one, then the stored ones.
+    fn profile_choices(&self) -> Vec<palette_entries::ProfileInfo> {
+        profile_menu::items(&self.settings.profiles)
+            .into_iter()
+            .map(|item| palette_entries::ProfileInfo { name: item.name, label: item.label, is_default: item.is_default })
+            .collect()
     }
 
     /// Opens the palette (or closes it, when it is open).
@@ -3852,6 +4053,7 @@ impl App {
             return Task::none();
         }
         self.menu = None;
+        self.profile_menu = None;
         self.input_line_focused = false;
         let entries = palette_entries::build(&self.palette_snapshot());
         let visible = palette::visible_rows(Size::new(self.window_width, self.window_height));
@@ -3951,6 +4153,10 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            Command::NewTabWithProfile(name) => {
+                self.new_tab_with(Some(&name));
+                Task::none()
+            }
             Command::ToggleRecording => {
                 let id = self.focused().id;
                 self.toggle_recording(id)
@@ -4124,6 +4330,7 @@ impl App {
         let releases = whatsnew::on_start(dir, used_before, current, &changelog::embedded());
         if !releases.is_empty() {
             self.menu = None;
+            self.profile_menu = None;
             self.whats_new = Some(whatsnew::State::new(releases));
         }
     }
@@ -4135,6 +4342,7 @@ impl App {
             return Task::none();
         }
         self.menu = None;
+        self.profile_menu = None;
         self.input_line_focused = false;
         focus::clear(focus::Scope::WhatsNew);
         self.whats_new = Some(whatsnew::State::new(releases));
@@ -4231,7 +4439,7 @@ impl App {
         use anim::Key;
         let mut keys = Vec::new();
         let flags = [
-            (self.menu.is_some(), Key::Menu),
+            (self.menu.is_some() || self.profile_menu.is_some(), Key::Menu),
             (self.pending_paste.is_some(), Key::PasteConfirm),
             (self.pending_run.is_some(), Key::RunConfirm),
             (self.host_dialog.is_some(), Key::HostDialog),
@@ -4330,6 +4538,7 @@ impl Pane {
             broadcast_excluded: false,
             connection: None,
             recording: None,
+            profile: None,
         }
     }
 
@@ -6641,7 +6850,7 @@ mod tests {
         use session_state::{Layout, Snapshot, SplitAxis, TabSnap};
         let dir = state_dir("restore");
         let file = dir.join("patina").join("session.json");
-        let pane = |cwd: &str| Layout::Pane { cwd: Some(cwd.to_owned()), name: None, launch: None, excluded: false };
+        let pane = |cwd: &str| Layout::Pane { cwd: Some(cwd.to_owned()), name: None, launch: None, excluded: false, profile: None };
         let nested = Layout::Split {
             axis: SplitAxis::Vertical,
             ratio: 0.3,
@@ -8965,5 +9174,292 @@ mod tests {
             app.settings_dialog = Some(dialog);
             let _ = app.view();
         }
+    }
+
+    // -- Profiles ----------------------------------------------------------
+
+    fn profile(name: &str) -> profiles::Profile {
+        profiles::Profile { name: name.to_owned(), ..profiles::Profile::default() }
+    }
+
+    /// Waits until the focused pane shows a line with `needle` (a profile's output; the
+    /// typed command itself does not count).
+    fn shows(app: &App, needle: &str) -> bool {
+        wait_for(app, needle)
+    }
+
+    #[test]
+    fn a_profile_starts_its_own_shell_with_its_environment_and_directory() {
+        let dir = temp_dir("profile-e2e");
+        let mut app = app();
+        let mut work = profile("Work");
+        work.shell = "/bin/sh".into();
+        work.cwd = dir.to_str().unwrap().to_owned();
+        work.env = vec![("PTEST_FOO".into(), "from_profile".into()), ("PTEST_B".into(), "two words".into())];
+        app.settings.profiles.list.push(work);
+
+        app.new_tab_with(Some("Work"));
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.focused().profile.as_deref(), Some("Work"));
+        type_text(&mut app, "echo \"[$PTEST_FOO|$PTEST_B]\"; pwd");
+        enter(&mut app);
+        assert!(shows(&app, "[from_profile|two words]"), "{}", screen(&app));
+        assert!(shows(&app, dir.to_str().unwrap()), "{}", screen(&app));
+
+        // The first tab (the built-in profile) does not have the variable.
+        let _ = app.update(Message::Title(titlebar::Event::SelectTab(app.tabs[0].id)));
+        assert_eq!(app.focused().profile.as_deref(), Some("Default"));
+        type_text(&mut app, "echo \"[${PTEST_FOO:-none}]\"");
+        enter(&mut app);
+        assert!(shows(&app, "[none]"), "{}", screen(&app));
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn denied_variables_never_reach_the_shell_and_the_profile_says_so() {
+        let mut app = app();
+        let mut odd = profile("Odd");
+        // A list built by hand (as a bug or an old file could): the spawn filters again.
+        odd.env = vec![("LD_PRELOAD".into(), "/evil.so".into()), ("PTEST_OK".into(), "yes".into())];
+        app.settings.profiles.list.push(odd);
+        app.new_tab_with(Some("Odd"));
+        type_text(&mut app, "echo \"[${LD_PRELOAD:-unset}|$PTEST_OK]\"");
+        enter(&mut app);
+        assert!(shows(&app, "[unset|yes]"), "{}", screen(&app));
+        assert!(app.notices.iter().any(|notice| notice.contains("LD_PRELOAD") && notice.contains("Odd")), "{:?}", app.notices);
+        assert!(app.notices.iter().all(|notice| !notice.contains("evil")), "{:?}", app.notices);
+    }
+
+    #[test]
+    fn an_unusable_shell_or_directory_falls_back_with_one_notice_each() {
+        let mut app = app();
+        let mut broken = profile("Broken");
+        broken.shell = "/definitely/not/a/shell".into();
+        broken.args = vec!["-l".into()];
+        broken.cwd = "/definitely/not/a/dir".into();
+        app.settings.profiles.list.push(broken);
+        app.new_tab_with(Some("Broken"));
+        // The pane runs (with the usual shell) and says what happened.
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.focused().status.is_running());
+        assert_eq!(app.notices.len(), 2, "{:?}", app.notices);
+        assert!(app.notices.iter().all(|notice| notice.contains("Broken")), "{:?}", app.notices);
+        type_text(&mut app, "echo alive-$((20+22))");
+        enter(&mut app);
+        assert!(shows(&app, "alive-42"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn new_tabs_use_the_default_profile_and_a_missing_one_means_the_default() {
+        let mut app = app();
+        let mut work = profile("Work");
+        work.env = vec![("PTEST_W".into(), "w".into())];
+        app.settings.profiles.list.push(work);
+        app.settings.profiles.default = "Work".into();
+        // Ctrl+Shift+T and the "+" button.
+        chord(&mut app, "T");
+        assert_eq!(app.focused().profile.as_deref(), Some("Work"));
+        let _ = app.update(Message::Title(titlebar::Event::NewTab));
+        assert_eq!(app.focused().profile.as_deref(), Some("Work"));
+        // The built-in profile can be asked for by name.
+        app.new_tab_with(Some(profiles::BUILTIN_NAME));
+        assert_eq!(app.focused().profile.as_deref(), Some("Default"));
+        // A name that does not exist: the default profile.
+        app.new_tab_with(Some("Gone"));
+        assert_eq!(app.focused().profile.as_deref(), Some("Work"));
+        // A split keeps the profile of the pane it comes from.
+        let _ = app.update(Message::Title(titlebar::Event::SelectTab(app.tabs[0].id)));
+        assert_eq!(app.focused().profile.as_deref(), Some("Default"));
+        app.split_focused(Axis::Vertical);
+        assert!(app.tab().panes.iter().all(|(_, pane)| pane.profile.as_deref() == Some("Default")));
+        app.new_tab_with(Some("Work"));
+        app.split_focused(Axis::Vertical);
+        assert!(app.tab().panes.iter().all(|(_, pane)| pane.profile.as_deref() == Some("Work")));
+    }
+
+    #[test]
+    fn the_menu_at_plus_opens_with_the_mouse_and_works_with_the_keyboard() {
+        let mut app = app();
+        app.settings.profiles.list.push(profile("Work"));
+        app.settings.profiles.list.push(profile("Play"));
+        assert!(app.profile_menu.is_none());
+        let _ = app.update(Message::Title(titlebar::Event::NewTabMenu));
+        let menu = app.profile_menu.as_ref().expect("opened");
+        assert_eq!(menu.items.len(), 3);
+        assert!(menu.position.y > 0.0);
+        let _ = app.view();
+        // Arrows move, Enter opens a tab with the profile and closes the menu.
+        named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(app.profile_menu.as_ref().unwrap().highlight, Some(1));
+        let _ = app.view();
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.profile_menu.is_none());
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.focused().profile.as_deref(), Some("Work"));
+        // Nothing went to the shell.
+        assert!(!screen(&app).contains("Work"));
+
+        // Escape closes without a tab; so does a click outside and any other key.
+        let _ = app.update(Message::Title(titlebar::Event::NewTabMenu));
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        assert!(app.profile_menu.is_none());
+        let _ = app.update(Message::Title(titlebar::Event::NewTabMenu));
+        let _ = app.update(Message::ProfileMenu(profile_menu::Message::Close));
+        assert!(app.profile_menu.is_none());
+        let _ = app.update(Message::Title(titlebar::Event::NewTabMenu));
+        named_key(&mut app, Named::Tab, Modifiers::empty());
+        assert!(app.profile_menu.is_none());
+        assert_eq!(app.tabs.len(), 2);
+        // A click on a row.
+        let _ = app.update(Message::Title(titlebar::Event::NewTabMenu));
+        let _ = app.update(Message::ProfileMenu(profile_menu::Message::Choose("Play".into())));
+        assert_eq!(app.tabs.len(), 3);
+        assert_eq!(app.focused().profile.as_deref(), Some("Play"));
+        // Opening a context menu or the settings closes it.
+        let _ = app.update(Message::Title(titlebar::Event::NewTabMenu));
+        app.open_settings();
+        assert!(app.profile_menu.is_none());
+    }
+
+    #[test]
+    fn the_palette_offers_a_new_tab_per_profile() {
+        let mut app = app();
+        app.settings.profiles.list.push(profile("Work"));
+        app.settings.profiles.default = "Work".into();
+        let entries = palette_entries::build(&app.palette_snapshot());
+        let found: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| match &entry.command {
+                palette_entries::Command::NewTabWithProfile(name) => Some((entry.title.clone(), name.clone(), entry.hint.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("New tab: Default".to_owned(), "Default".to_owned(), None),
+                ("New tab: Work".to_owned(), "Work".to_owned(), Some("default profile".to_owned())),
+            ]
+        );
+        let _ = app.run_command(palette_entries::Command::NewTabWithProfile("Work".into()));
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.focused().profile.as_deref(), Some("Work"));
+    }
+
+    #[test]
+    fn the_session_remembers_the_profile_per_pane() {
+        let dir = temp_dir("profile-session");
+        let file = dir.join("session.json");
+        let mut app = app();
+        let mut work = profile("Work");
+        work.env = vec![("PTEST_RESTORED".into(), "yes_restored".into())];
+        app.settings.profiles.list.push(work);
+        app.new_tab_with(Some("Work"));
+        let snapshot = app.snapshot();
+        let leaf = |tab: &session_state::TabSnap| match &tab.layout {
+            session_state::Layout::Pane { profile, .. } => profile.clone(),
+            _ => panic!("one pane"),
+        };
+        assert_eq!(leaf(&snapshot.tabs[0]), Some("Default".to_owned()));
+        assert_eq!(leaf(&snapshot.tabs[1]), Some("Work".to_owned()));
+        session_state::save(&file, &snapshot).unwrap();
+
+        // The profile still exists: the pane comes back with it.
+        let (mut restored, _) = App::build(sh(), None, config::LoadReport { settings: app.settings.clone(), notices: vec![] }, Some(file.clone()), true);
+        assert_eq!(restored.tabs.len(), 2);
+        assert_eq!(restored.tabs[1].panes.iter().next().unwrap().1.profile.as_deref(), Some("Work"));
+        let _ = restored.update(Message::Title(titlebar::Event::SelectTab(restored.tabs[1].id)));
+        type_text(&mut restored, "echo \"[$PTEST_RESTORED]\"");
+        enter(&mut restored);
+        assert!(shows(&restored, "[yes_restored]"), "{}", screen(&restored));
+
+        // The profile is gone: the default profile, quietly.
+        let mut without = app.settings.clone();
+        without.profiles.list.clear();
+        let (gone, _) = App::build(sh(), None, config::LoadReport { settings: without, notices: vec![] }, Some(file.clone()), true);
+        assert_eq!(gone.tabs.len(), 2);
+        assert_eq!(gone.tabs[1].panes.iter().next().unwrap().1.profile.as_deref(), Some("Default"));
+        assert!(gone.notices.is_empty(), "{:?}", gone.notices);
+
+        // An old file (no profile field at all) starts the default profile.
+        let old = r#"{"version":1,"active":0,"tabs":[{"focus":0,"layout":{"type":"pane","cwd":"/usr","name":null}}]}"#;
+        std::fs::write(&file, old).unwrap();
+        let mut settings = app.settings.clone();
+        settings.profiles.default = "Work".into();
+        let (old_app, _) = App::build(sh(), None, config::LoadReport { settings, notices: vec![] }, Some(file.clone()), true);
+        assert_eq!(old_app.tabs[0].panes.iter().next().unwrap().1.profile.as_deref(), Some("Work"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_profile_can_paint_its_pane_in_another_scheme() {
+        let mut app = app();
+        let mut light = profile("Light");
+        light.scheme = Some(config::SchemeSetting::PatinaLight);
+        let mut dark = profile("Dark");
+        dark.scheme = Some(config::SchemeSetting::PatinaDark);
+        let mut system = profile("Sys");
+        system.scheme = Some(config::SchemeSetting::System);
+        app.settings.profiles.list.extend([light, dark, system, profile("Plain")]);
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        let scheme_of = |app: &mut App, name: &str| {
+            app.new_tab_with(Some(name));
+            app.pane_scheme(app.focused())
+        };
+        assert_eq!(scheme_of(&mut app, "Light"), Some(colors::Scheme::PatinaLight));
+        assert_eq!(scheme_of(&mut app, "Dark"), Some(colors::Scheme::PatinaDark));
+        assert_eq!(scheme_of(&mut app, "Plain"), None, "follows the window");
+        assert_eq!(scheme_of(&mut app, "Default"), None);
+        // "System" follows the window when the window follows the system.
+        app.new_tab_with(Some("Sys"));
+        app.settings.appearance.scheme = config::SchemeSetting::System;
+        colors::set_scheme(colors::Scheme::PatinaLight);
+        assert_eq!(app.pane_scheme(app.focused()), Some(colors::Scheme::PatinaLight));
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        assert_eq!(app.pane_scheme(app.focused()), Some(colors::Scheme::PatinaDark));
+        // A profile that was deleted leaves its panes in the window's scheme.
+        app.settings.profiles.list.clear();
+        assert_eq!(app.pane_scheme(app.focused()), None);
+        // Every pane builds in both window schemes and scales.
+        let _ = crate::view::measure_cell(14.0);
+        for window in [colors::Scheme::PatinaDark, colors::Scheme::PatinaLight] {
+            colors::set_scheme(window);
+            for scale in [70, 200] {
+                theme::dim::with_ui_scale(scale, || {
+                    let _ = app.view();
+                });
+            }
+        }
+        colors::set_scheme(colors::Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn profiles_changed_in_the_config_file_apply_to_new_tabs() {
+        let dir = temp_dir("profile-reload");
+        let path = dir.join("patina").join("config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "version = 1\n[[profile]]\nname = \"A\"\nenv = [\"PTEST_R=one\"]\n").unwrap();
+        let report = config::load_from(&path);
+        let (mut app, _) = App::build(sh(), Some(path.clone()), report, None, true);
+        assert_eq!(app.settings.profiles.list.len(), 1);
+        // Edited by hand: another profile, a default, a broken entry.
+        std::fs::write(
+            &path,
+            "version = 1\n[general]\ndefault_profile = \"B\"\n[[profile]]\nname = \"A\"\n[[profile]]\nname = \"B\"\nenv = [\"PTEST_R=two\"]\n[[profile]]\nbroken\n",
+        )
+        .unwrap();
+        app.config_stamp = None;
+        app.reload_settings();
+        assert_eq!(app.settings.profiles.list.len(), 2);
+        assert_eq!(app.settings.profiles.default, "B");
+        assert!(!app.notices.is_empty(), "the broken entry is reported");
+        chord(&mut app, "T");
+        assert_eq!(app.focused().profile.as_deref(), Some("B"));
+        type_text(&mut app, "echo \"[$PTEST_R]\"");
+        enter(&mut app);
+        assert!(shows(&app, "[two]"), "{}", screen(&app));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

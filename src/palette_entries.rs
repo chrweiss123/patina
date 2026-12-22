@@ -22,6 +22,8 @@ const MAX_SHOWN_CHARS: usize = 80;
 pub const MAX_LISTS: usize = 200;
 /// Tabs offered.
 pub const MAX_TABS: usize = 200;
+/// Profiles offered (the list in the config file is capped far lower).
+const MAX_PROFILES: usize = 100;
 
 /// The kinds of entries, in the order the palette lists them without a query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -29,6 +31,8 @@ pub enum Kind {
     Action,
     /// Start or stop recording the output of the focused pane.
     Recording,
+    /// Open a new tab with a profile.
+    Profile,
     Tab,
     Settings,
     HostList,
@@ -40,7 +44,7 @@ impl Kind {
     /// The small tag at the end of a row; actions need none.
     pub fn tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action | Kind::Recording => None,
+            Kind::Action | Kind::Recording | Kind::Profile => None,
             Kind::Tab => Some(tr("Tab")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
@@ -51,7 +55,7 @@ impl Kind {
     /// The tag's English text (the other language is searched too).
     fn english_tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action | Kind::Recording => None,
+            Kind::Action | Kind::Recording | Kind::Profile => None,
             Kind::Tab => Some("Tab"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
@@ -75,6 +79,8 @@ pub enum Command {
     WhatsNew,
     /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
     ToggleRecording,
+    /// A new tab with the profile of this name (the same as a choice in the menu at "+").
+    NewTabWithProfile(String),
 }
 
 /// One line of the palette.
@@ -105,6 +111,17 @@ pub struct TabInfo {
     pub active: bool,
 }
 
+/// A profile as the palette sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileInfo {
+    /// The profile's name (what is asked for when the tab opens).
+    pub name: String,
+    /// The name as shown.
+    pub label: String,
+    /// New tabs use this one.
+    pub is_default: bool,
+}
+
 /// A saved host list as the palette sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListInfo {
@@ -131,6 +148,8 @@ pub struct Snapshot<'a> {
     pub bars: bool,
     /// The focused pane can be recorded: `Some(true)` while it is being recorded.
     pub recording: Option<bool>,
+    /// The profiles, the built-in one first.
+    pub profiles: Vec<ProfileInfo>,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -185,6 +204,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
     actions(snapshot, &mut entries);
     recording(snapshot, &mut entries);
+    profiles(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     settings_pages(&mut entries);
     host_lists(snapshot, &mut entries);
@@ -223,6 +243,24 @@ fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         shortcut: None,
         command: Command::ToggleRecording,
     });
+}
+
+/// "New tab: <profile>" for every profile, the built-in one included; the default one says so.
+fn profiles(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let other = i18n::other_language();
+    for profile in snapshot.profiles.iter().take(MAX_PROFILES) {
+        let label = plain(&profile.label);
+        let alt_label = if profile.name == crate::profiles::BUILTIN_NAME { tr_in(other, crate::profiles::BUILTIN_NAME).to_owned() } else { label.clone() };
+        out.push(PaletteEntry {
+            id: format!("profile:{}", profile.name),
+            kind: Kind::Profile,
+            title: fill(tr("New tab: {name}"), &[("name", &label)]),
+            alt_title: Some(fill(tr_in(other, "New tab: {name}"), &[("name", &alt_label)])),
+            hint: profile.is_default.then(|| tr("default profile").to_owned()),
+            shortcut: None,
+            command: Command::NewTabWithProfile(profile.name.clone()),
+        });
+    }
 }
 
 fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
@@ -333,6 +371,10 @@ mod tests {
             maximised: false,
             bars: true,
             recording: Some(false),
+            profiles: vec![
+                ProfileInfo { name: "Default".into(), label: "Default".into(), is_default: true },
+                ProfileInfo { name: "Work".into(), label: "Work".into(), is_default: false },
+            ],
         }
     }
 
@@ -524,5 +566,56 @@ mod tests {
         let page = entries.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
         assert_eq!(page.alt_title.as_deref(), Some("Einstellungen: Darstellung"));
         assert!(page.secondary_texts().contains(&"Settings"));
+    }
+
+    #[test]
+    fn every_profile_gets_a_new_tab_entry() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        let profile_entries: Vec<_> = entries.iter().filter(|entry| entry.kind == Kind::Profile).collect();
+        assert_eq!(ids(&entries).iter().filter(|id| id.starts_with("profile:")).count(), 2);
+        assert_eq!(profile_entries[0].title, "New tab: Default");
+        assert_eq!(profile_entries[0].command, Command::NewTabWithProfile("Default".into()));
+        assert_eq!(profile_entries[0].hint.as_deref(), Some("default profile"));
+        assert_eq!(profile_entries[1].title, "New tab: Work");
+        assert_eq!(profile_entries[1].hint, None);
+        // They come between the recording entry and the tabs.
+        let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
+        let first = order.iter().position(|kind| *kind == Kind::Profile).unwrap();
+        assert!(order[..first].iter().all(|kind| *kind <= Kind::Profile));
+        assert!(order[first..].iter().skip(2).all(|kind| *kind > Kind::Profile));
+        // Names with control characters are cleaned for the title; the command keeps the real name.
+        let odd = Snapshot {
+            profiles: vec![ProfileInfo { name: "a\u{1b}[31m\nb".into(), label: "a\u{1b}[31m\nb".into(), is_default: false }],
+            ..snapshot(&keymap)
+        };
+        let entry = build(&odd).into_iter().find(|entry| entry.kind == Kind::Profile).unwrap();
+        assert!(!entry.title.contains('\u{1b}') && !entry.title.contains('\n'), "{:?}", entry.title);
+        // No profiles at all (a snapshot without any): nothing is offered.
+        let none = Snapshot { profiles: vec![], ..snapshot(&keymap) };
+        assert!(build(&none).iter().all(|entry| entry.kind != Kind::Profile));
+    }
+
+    #[test]
+    fn profile_entries_are_found_in_both_languages() {
+        use crate::i18n::{set_language, Lang};
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                set_language(Lang::En);
+            }
+        }
+        let _reset = Reset;
+        let keymap = Keymap::default();
+        set_language(Lang::De);
+        // The built-in profile's label is translated by the app that builds the snapshot.
+        let german = Snapshot {
+            profiles: vec![ProfileInfo { name: "Default".into(), label: crate::profiles::builtin_label().into(), is_default: true }],
+            ..snapshot(&keymap)
+        };
+        let entry = build(&german).into_iter().find(|entry| entry.id == "profile:Default").unwrap();
+        assert_eq!(entry.title, "Neuer Tab: Standard");
+        assert_eq!(entry.alt_title.as_deref(), Some("New tab: Default"));
+        assert_eq!(entry.hint.as_deref(), Some("Standardprofil"));
     }
 }

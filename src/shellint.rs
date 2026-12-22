@@ -155,12 +155,18 @@ pub fn default_dir(runtime: Option<&str>, state: Option<&str>, home: Option<&str
 /// integration, when `$SHELL` is not usable, or when the files cannot be written
 /// (then the shell simply starts as before).
 pub fn prepare(shell: Option<&str>) -> Option<Plan> {
-    let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let program = shell?;
     let kind = kind(program)?;
     if !Path::new(program).is_absolute() {
         return None;
     }
+    prepare_kind(kind, program)
+}
+
+/// Like [`prepare`], for a shell of a profile: the program (an absolute path, checked by
+/// the caller) and its kind are already known.
+pub fn prepare_kind(kind: Kind, program: &str) -> Option<Plan> {
+    let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let dir = default_dir(env("XDG_RUNTIME_DIR").as_deref(), env("XDG_STATE_HOME").as_deref(), env("HOME").as_deref())?;
     let files = Files::in_dir(&dir)?;
     if let Err(err) = files.install() {

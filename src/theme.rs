@@ -427,6 +427,8 @@ pub mod dim {
         header_button = 34.0;
         tab_close_button = 22.0;
         new_tab_button = 30.0;
+        /// The small arrow beside it that opens the menu of profiles.
+        new_tab_menu_button = 18.0;
         window_button = 26.0;
         logo = 22.0;
         icon_header = 17.0;
@@ -660,8 +662,14 @@ pub enum PaneKind {
 }
 
 pub fn pane_style(kind: PaneKind) -> impl Fn(&iced::Theme) -> container::Style {
+    pane_style_in(kind, None)
+}
+
+/// Like [`pane_style`], for a pane that is drawn in another scheme than the window
+/// (its profile's): the pane's own surface follows that scheme, the rest of the window does not.
+pub fn pane_style_in(kind: PaneKind, scheme: Option<Scheme>) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| {
-        let t = tokens();
+        let t = scheme.map_or_else(tokens, tokens_for);
         let (background, line, shadow) = match kind {
             PaneKind::Normal => (t.pane, t.line_subtle, Shadow::default()),
             PaneKind::Active => (t.pane, t.verdigris_border, glow(t.verdigris_glow)),

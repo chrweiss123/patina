@@ -130,7 +130,12 @@ pub fn scheme() -> Scheme {
 
 /// The active palette.
 pub fn palette() -> &'static Palette {
-    match scheme() {
+    palette_of(scheme())
+}
+
+/// The palette of a scheme (a pane whose profile has its own scheme draws with it).
+pub fn palette_of(scheme: Scheme) -> &'static Palette {
+    match scheme {
         Scheme::PatinaDark => &PATINA_DARK,
         Scheme::PatinaLight => &PATINA_LIGHT,
     }
@@ -296,11 +301,12 @@ const INDEX_DIM_FOREGROUND: usize = 268;
 
 /// Color for a palette index (0..269) in the active scheme. Values set by
 /// programs via OSC 4/10/11 in `overrides` take precedence.
+#[cfg(test)]
 pub fn rgb_for_index(index: usize, overrides: &Colors) -> Rgb {
     rgb_for_index_in(palette(), index, overrides)
 }
 
-fn rgb_for_index_in(palette: &Palette, index: usize, overrides: &Colors) -> Rgb {
+pub fn rgb_for_index_in(palette: &Palette, index: usize, overrides: &Colors) -> Rgb {
     if index < COUNT {
         if let Some(color) = overrides[index] {
             return color;
@@ -327,12 +333,18 @@ fn rgb_for_index_in(palette: &Palette, index: usize, overrides: &Colors) -> Rgb 
     }
 }
 
-/// Resolves a cell color (named, indexed or truecolor).
+/// Resolves a cell color (named, indexed or truecolor) in the active scheme.
+#[cfg(test)]
 pub fn resolve(color: Color, overrides: &Colors) -> Rgb {
+    resolve_in(palette(), color, overrides)
+}
+
+/// Resolves a cell color in the given palette.
+pub fn resolve_in(palette: &Palette, color: Color, overrides: &Colors) -> Rgb {
     match color {
         Color::Spec(rgb) => rgb,
-        Color::Named(named) => rgb_for_index(named as usize, overrides),
-        Color::Indexed(index) => rgb_for_index(usize::from(index), overrides),
+        Color::Named(named) => rgb_for_index_in(palette, named as usize, overrides),
+        Color::Indexed(index) => rgb_for_index_in(palette, usize::from(index), overrides),
     }
 }
 

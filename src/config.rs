@@ -3,7 +3,8 @@
 //! `config.toml` file.
 //!
 //! The file uses a subset of TOML: `version = 1`, the tables `[general]`,
-//! `[appearance]`, `[terminal]`, `[keys]`, `[hosts]` and `[broadcast]`, values
+//! `[appearance]`, `[terminal]`, `[keys]`, `[hosts]` and `[broadcast]`, the array
+//! of tables `[[profile]]` (see `profiles.rs`), values
 //! that are strings, booleans, integers, floats or arrays of strings (which may
 //! span several lines, with comments and a trailing comma), and `#` comments.
 //! No external TOML crate is used.
@@ -30,6 +31,7 @@ use iced::Subscription;
 use crate::theme::dim::{UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN};
 
 use crate::i18n::{fill, tr};
+use crate::profiles::{self, Profile, Profiles};
 
 /// Schema version written to and expected in the file.
 pub const SCHEMA_VERSION: i64 = 1;
@@ -72,6 +74,8 @@ pub struct Settings {
     pub shell: ShellSettings,
     pub notifications: Notifications,
     pub recording: RecordingSettings,
+    /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
+    pub profiles: Profiles,
 }
 
 /// Recording the output of a pane to a file (see `recorder.rs`).
@@ -317,6 +321,7 @@ impl Settings {
         self.notifications.finished_after_secs =
             self.notifications.finished_after_secs.clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
         self.broadcast.confirm_commands.truncate(MAX_CONFIRM_COMMANDS);
+        self.profiles.limited();
         self
     }
 }
@@ -488,6 +493,8 @@ enum Value {
 enum Line<'a> {
     Blank,
     Table(String),
+    /// `[[name]]`: starts a new entry of an array of tables.
+    TableArray(String),
     Pair(String, Value),
     /// `key = [`: the text after the bracket; the array may go on in the next lines.
     ArrayStart(String, &'a str),
@@ -498,6 +505,14 @@ fn parse_line(line: &str) -> Option<Line<'_>> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
         return Some(Line::Blank);
+    }
+    if let Some(rest) = line.strip_prefix("[[") {
+        let (name, rest) = rest.split_once("]]")?;
+        let name = name.trim();
+        if !is_bare_key(name) || !only_comment(rest) {
+            return None;
+        }
+        return Some(Line::TableArray(name.to_owned()));
     }
     if let Some(rest) = line.strip_prefix('[') {
         let (name, rest) = rest.split_once(']')?;
@@ -666,6 +681,8 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
         syntax_errors: 0,
         recognized: 0,
         dropped: 0,
+        profile: None,
+        profiles_seen: 0,
     };
     let mut section = String::new();
     // Unknown sections are reported once; their content is skipped.
@@ -698,7 +715,20 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
             }
             // `ArrayStart` has been turned into a pair (or an error) above.
             Some(Line::Blank | Line::ArrayStart(..)) => {}
+            Some(Line::TableArray(name)) => {
+                reader.finish_profile();
+                skipping = name != "profile";
+                if skipping {
+                    reader.dropped += 1;
+                    reader.notice(tr("Unknown section [[{name}]] ignored.").replace("{name}", &name));
+                } else {
+                    reader.profiles_seen += 1;
+                    reader.profile = Some(RawProfile::default());
+                    section = PROFILE_SECTION.to_owned();
+                }
+            }
             Some(Line::Table(name)) => {
+                reader.finish_profile();
                 skipping =
                     !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys" | "hosts" | "broadcast" | "shell" | "notifications" | "recording");
                 if skipping {
@@ -708,18 +738,40 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
                 section = name;
             }
             Some(Line::Pair(key, value)) => {
-                if !skipping {
+                if skipping {
+                    // The content of an unknown section is skipped.
+                } else if section == PROFILE_SECTION {
+                    reader.profile_pair(&key, value);
+                } else {
                     reader.pair(&section, &key, value);
                 }
             }
         }
     }
+    reader.finish_profile();
+    reader.check_default_profile();
     Parsed {
         report: LoadReport { settings: reader.out, notices: reader.notices },
         syntax_errors: reader.syntax_errors,
         recognized: reader.recognized,
         dropped: reader.dropped,
     }
+}
+
+/// Marks the lines of a `[[profile]]` entry (not a possible table name).
+const PROFILE_SECTION: &str = "[[profile]]";
+
+/// A `[[profile]]` entry as it was read, before it is checked.
+#[derive(Default)]
+struct RawProfile {
+    name: Option<Value>,
+    shell: Option<Value>,
+    args: Option<Value>,
+    cwd: Option<Value>,
+    scheme: Option<Value>,
+    env: Option<Value>,
+    /// Keys read so far (a second one is ignored).
+    seen: HashSet<String>,
 }
 
 struct Reader<'a> {
@@ -730,6 +782,10 @@ struct Reader<'a> {
     syntax_errors: usize,
     recognized: usize,
     dropped: usize,
+    /// The `[[profile]]` entry being read.
+    profile: Option<RawProfile>,
+    /// How many `[[profile]]` entries the file has (for the notices about nameless ones).
+    profiles_seen: usize,
 }
 
 impl Reader<'_> {
@@ -791,6 +847,16 @@ impl Reader<'_> {
             }
             ("general", "animations") => {
                 self.out.general.animations = self.boolean(&name, &value, base.general.animations);
+                true
+            }
+            ("general", "default_profile") => {
+                self.out.profiles.default = match &value {
+                    Value::Str(name) if usable_text(name) => name.trim().to_owned(),
+                    _ => {
+                        self.invalid(&name);
+                        base.profiles.default.clone()
+                    }
+                };
                 true
             }
             ("general", "log_level") => {
@@ -1021,6 +1087,182 @@ impl Reader<'_> {
         }
     }
 
+    /// A key of the `[[profile]]` entry being read. Values are checked in `finish_profile`.
+    fn profile_pair(&mut self, key: &str, value: Value) {
+        let Some(raw) = self.profile.as_mut() else {
+            return;
+        };
+        if !raw.seen.insert(key.to_owned()) {
+            self.dropped += 1;
+            let name = format!("profile.{key}");
+            self.notice(tr("Setting '{name}' appears more than once; the later one is ignored.").replace("{name}", &name));
+            return;
+        }
+        let slot = match key {
+            "name" => &mut raw.name,
+            "shell" => &mut raw.shell,
+            "args" => &mut raw.args,
+            "cwd" => &mut raw.cwd,
+            "scheme" => &mut raw.scheme,
+            "env" => &mut raw.env,
+            _ => {
+                self.dropped += 1;
+                let name = format!("profile.{key}");
+                self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", &name));
+                return;
+            }
+        };
+        *slot = Some(value);
+        self.recognized += 1;
+    }
+
+    /// Checks the finished `[[profile]]` entry and adds it to the list. A bad value costs
+    /// that value (with a notice), a bad name costs the entry; the rest of the file is not affected.
+    fn finish_profile(&mut self) {
+        let Some(raw) = self.profile.take() else {
+            return;
+        };
+        let number = self.profiles_seen;
+        let Some(name) = self.profile_name(&raw, number) else {
+            self.dropped += 1;
+            return;
+        };
+        if self.out.profiles.list.len() >= profiles::MAX_PROFILES {
+            self.dropped += 1;
+            self.notice(fill(
+                tr("There are more than {count} profiles; the rest is ignored."),
+                &[("count", &profiles::MAX_PROFILES.to_string())],
+            ));
+            return;
+        }
+        let mut profile = Profile { name: name.clone(), ..Profile::default() };
+        let bad = |this: &mut Self, key: &str| {
+            this.notice(fill(
+                tr("Profile “{name}”: setting '{key}' has an invalid value and was ignored."),
+                &[("name", &name), ("key", key)],
+            ));
+        };
+        let path_text = |value: &Value| match value {
+            Value::Str(text) if text.chars().count() <= profiles::MAX_PATH_CHARS && !text.chars().any(char::is_control) => {
+                Some(text.trim().to_owned())
+            }
+            _ => None,
+        };
+        if let Some(value) = &raw.shell {
+            match path_text(value) {
+                Some(shell) => profile.shell = shell,
+                None => bad(self, "shell"),
+            }
+        }
+        if let Some(value) = &raw.cwd {
+            match path_text(value) {
+                Some(cwd) => profile.cwd = cwd,
+                None => bad(self, "cwd"),
+            }
+        }
+        if let Some(value) = &raw.args {
+            match value {
+                Value::Array(items) if items.len() <= profiles::MAX_ARGS && items.iter().all(|arg| profiles::arg_ok(arg)) => {
+                    profile.args = items.clone();
+                }
+                _ => bad(self, "args"),
+            }
+        }
+        if let Some(value) = &raw.scheme {
+            match value {
+                Value::Str(text) if matches!(text.trim(), "" | "global") => {}
+                Value::Str(text) => match SchemeSetting::from_id(text.trim()) {
+                    Some(scheme) => profile.scheme = Some(scheme),
+                    None => bad(self, "scheme"),
+                },
+                _ => bad(self, "scheme"),
+            }
+        }
+        if let Some(value) = &raw.env {
+            match value {
+                Value::Array(items) => profile.env = self.profile_env(&name, items),
+                _ => bad(self, "env"),
+            }
+        }
+        self.out.profiles.list.push(profile);
+    }
+
+    /// The name of an entry, or `None` (with a notice) if the entry cannot be used.
+    fn profile_name(&mut self, raw: &RawProfile, number: usize) -> Option<String> {
+        let number = number.to_string();
+        let name = match &raw.name {
+            Some(Value::Str(text)) => profiles::sanitize_name(text),
+            _ => None,
+        };
+        let Some(name) = name else {
+            self.notice(fill(tr("Profile {number} has no valid name and was ignored."), &[("number", &number)]));
+            return None;
+        };
+        if profiles::is_reserved(&name) {
+            self.notice(fill(tr("Profile “{name}”: this name is used by the built-in profile; the entry was ignored."), &[("name", &name)]));
+            return None;
+        }
+        if self.out.profiles.name_taken(&name, None) {
+            self.notice(fill(tr("Profile “{name}” appears more than once; the later one is ignored."), &[("name", &name)]));
+            return None;
+        }
+        Some(name)
+    }
+
+    /// The usable `KEY=VALUE` entries of a profile; the others are left out with a notice
+    /// that names the variable (never its value).
+    fn profile_env(&mut self, name: &str, items: &[String]) -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> = Vec::new();
+        for item in items {
+            match profiles::parse_env_entry(item) {
+                Ok((key, value)) => match env.iter().position(|(known, _)| *known == key) {
+                    Some(position) => env[position].1 = value,
+                    None if env.len() >= profiles::MAX_ENV_VARS => {
+                        self.notice(fill(
+                            tr("Profile “{name}”: more than {count} variables; the rest is ignored."),
+                            &[("name", name), ("count", &profiles::MAX_ENV_VARS.to_string())],
+                        ));
+                        break;
+                    }
+                    None => env.push((key, value)),
+                },
+                Err(problem) => {
+                    let key = item.split_once('=').map(|(key, _)| key.trim()).filter(|key| key.len() <= 64 && (profiles::check_env(key, "").is_ok() || profiles::is_denied_key(key)));
+                    let text = match (problem, key) {
+                        (profiles::EnvProblem::Denied, Some(key)) => fill(
+                            tr("Profile “{name}”: the variable {key} is not allowed and was left out."),
+                            &[("name", name), ("key", key)],
+                        ),
+                        (_, Some(key)) => fill(
+                            tr("Profile “{name}”: the value of {key} is not usable and was left out."),
+                            &[("name", name), ("key", key)],
+                        ),
+                        (_, None) => fill(
+                            tr("Profile “{name}”: an environment entry is not valid (NAME=value) and was left out."),
+                            &[("name", name)],
+                        ),
+                    };
+                    self.notice(text);
+                }
+            }
+        }
+        env
+    }
+
+    /// A default profile that does not exist means the built-in one.
+    fn check_default_profile(&mut self) {
+        let default = &self.out.profiles.default;
+        if !default.is_empty() && self.out.profiles.get(default).is_none() {
+            let text = fill(
+                tr("The default profile “{name}” does not exist; the built-in profile is used."),
+                &[("name", &default.clone())],
+            );
+            self.dropped += 1;
+            self.notice(text);
+            self.out.profiles.default.clear();
+        }
+    }
+
     /// An entry of `[keys]`: action ID → chord. The chord itself is checked by the keymap.
     fn shortcut(&mut self, action: &str, name: &str, value: Value) {
         self.recognized += 1;
@@ -1061,7 +1303,11 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("check_updates = {}\n", settings.general.check_updates));
     out.push_str(&format!("restore_session = {}\n", settings.general.restore_session));
     out.push_str(&format!("animations = {}\n", settings.general.animations));
-    out.push_str(&format!("log_level = {}\n\n", quote(settings.general.log_level.id())));
+    out.push_str(&format!("log_level = {}\n", quote(settings.general.log_level.id())));
+    if !settings.profiles.default.is_empty() {
+        out.push_str(&format!("default_profile = {}\n", quote(&settings.profiles.default)));
+    }
+    out.push('\n');
 
     out.push_str("[appearance]\n");
     out.push_str(&format!("scheme = {}\n", quote(settings.appearance.scheme.id())));
@@ -1114,6 +1360,17 @@ pub fn serialize(settings: &Settings) -> String {
             let action = if is_bare_key(action) { action.clone() } else { quote(action) };
             out.push_str(&format!("{action} = {}\n", quote(chord)));
         }
+    }
+    for profile in settings.profiles.list.iter().take(profiles::MAX_PROFILES) {
+        out.push_str("\n[[profile]]\n");
+        out.push_str(&format!("name = {}\n", quote(&profile.name)));
+        out.push_str(&format!("shell = {}\n", quote(&profile.shell)));
+        out.push_str(&format!("args = {}\n", array(&profile.args)));
+        out.push_str(&format!("cwd = {}\n", quote(&profile.cwd)));
+        let scheme = profile.scheme.map_or("global", SchemeSetting::id);
+        out.push_str(&format!("scheme = {}\n", quote(scheme)));
+        let env: Vec<String> = profile.env.iter().map(|(key, value)| format!("{key}={value}")).collect();
+        out.push_str(&format!("env = {}\n", array(&env)));
     }
     out
 }
@@ -2204,5 +2461,229 @@ mod tests {
         }
         assert_eq!(LanguageSetting::from_id("DE"), Some(LanguageSetting::German));
         assert_eq!(LanguageSetting::from_id(""), None);
+    }
+
+    // -- Profiles ----------------------------------------------------------
+
+    fn profile_file(entries: &str) -> String {
+        format!("version = 1\n[general]\nlanguage = \"en\"\n{entries}")
+    }
+
+    #[test]
+    fn profiles_are_read_from_array_of_tables_and_round_trip() {
+        let text = profile_file(
+            r#"default_profile = "Work"
+
+[[profile]]
+name = "Work"
+shell = "/usr/bin/zsh"
+args = ["-l", "a b"]
+cwd = "~/work"
+scheme = "patina-light"
+env = ["EDITOR=vim", "FOO=a=b"]
+
+[[profile]]
+name = "Plain"
+
+[terminal]
+cursor_blink = true
+"#,
+        );
+        let report = parse(&text);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let profiles = &report.settings.profiles;
+        assert_eq!(profiles.default, "Work");
+        assert_eq!(profiles.list.len(), 2);
+        assert_eq!(profiles.list[0].name, "Work");
+        assert_eq!(profiles.list[0].shell, "/usr/bin/zsh");
+        assert_eq!(profiles.list[0].args, ["-l", "a b"]);
+        assert_eq!(profiles.list[0].cwd, "~/work");
+        assert_eq!(profiles.list[0].scheme, Some(SchemeSetting::PatinaLight));
+        assert_eq!(profiles.list[0].env, [("EDITOR".to_owned(), "vim".to_owned()), ("FOO".to_owned(), "a=b".to_owned())]);
+        assert_eq!(profiles.list[1], Profile { name: "Plain".into(), ..Profile::default() });
+        // A table after the entries is still read as a table.
+        assert!(report.settings.terminal.cursor_blink);
+        // And back.
+        assert_eq!(parse(&serialize(&report.settings)).settings, report.settings);
+        assert!(serialize(&report.settings).contains("[[profile]]\nname = \"Work\""));
+        // No profiles: nothing is written for them.
+        let plain = serialize(&Settings::default());
+        assert!(!plain.contains("profile"), "{plain}");
+    }
+
+    #[test]
+    fn broken_profile_entries_never_break_the_rest_of_the_file() {
+        let text = profile_file(
+            r#"[[profile]]
+name = "Good"
+shell = "/bin/sh"
+
+[[profile]]
+this is not toml at all
+name = 5
+shell = [
+
+[[profile]]
+name = "Good"
+
+[[profile]]
+name = "good"
+
+[[profile]]
+name = ""
+
+[[profile]]
+shell = "/bin/zsh"
+
+[[profile]]
+name = "Default"
+
+[[profile]]
+name = "Typed"
+shell = 7
+args = "-l"
+cwd = ["x"]
+scheme = "neon"
+env = "A=b"
+bogus = 1
+name = "Twice"
+
+[[other]]
+name = "x"
+
+[[profile]
+name = "Late"
+
+[appearance]
+ui_scale = 130
+"#,
+        );
+        let report = parse(&text);
+        // Entries that could be used: the first one, and the one with wrong types (its name is fine).
+        let names: Vec<&str> = report.settings.profiles.list.iter().map(|profile| profile.name.as_str()).collect();
+        assert_eq!(names, ["Good", "Typed"]);
+        let typed = &report.settings.profiles.list[1];
+        assert_eq!((typed.shell.as_str(), typed.args.len(), typed.cwd.as_str(), typed.scheme, typed.env.len()), ("", 0, "", None, 0));
+        // The rest of the file is read.
+        assert_eq!(report.settings.appearance.ui_scale, 130);
+        assert_eq!(report.settings.general.language, LanguageSetting::English);
+        // Every problem is reported, none of them panics; the notices stay bounded.
+        let notices = report.notices.join("\n");
+        for needle in ["no valid name", "built-in profile", "more than once", "Unknown section [[other]]", "not understood"] {
+            assert!(notices.contains(needle), "{needle}: {notices}");
+        }
+        assert!(report.notices.len() <= MAX_NOTICES);
+        // The notices name profiles, never values.
+        assert!(!notices.contains("/bin/zsh"), "{notices}");
+    }
+
+    #[test]
+    fn profile_environment_entries_are_checked_with_notices_that_hide_values() {
+        let text = profile_file(
+            r#"[[profile]]
+name = "Env"
+env = [
+    "OK=fine",
+    "LD_PRELOAD=/secret/evil.so",
+    "ZDOTDIR=/x",
+    "no equals sign",
+    "1BAD=x",
+    "NUL=a\u0000b",
+    "OK=again",
+    "LONG=aaaa",
+]
+"#,
+        );
+        let report = parse(&text);
+        let env = &report.settings.profiles.list[0].env;
+        assert_eq!(env, &[("OK".to_owned(), "again".to_owned()), ("LONG".to_owned(), "aaaa".to_owned())]);
+        let notices = report.notices.join("\n");
+        assert!(notices.contains("LD_PRELOAD") && notices.contains("ZDOTDIR"), "{notices}");
+        assert!(!notices.contains("evil.so") && !notices.contains("secret"), "{notices}");
+        assert!(notices.contains("not valid"), "{notices}");
+        // Too many variables: the first ones are used.
+        let many: String = (0..40).map(|n| format!("    \"V{n}=x\",\n")).collect();
+        let report = parse(&profile_file(&format!("[[profile]]\nname = \"Many\"\nenv = [\n{many}]\n")));
+        assert_eq!(report.settings.profiles.list[0].env.len(), profiles::MAX_ENV_VARS);
+        assert!(report.notices.iter().any(|notice| notice.contains("more than 32 variables")), "{:?}", report.notices);
+        // A value that is too long.
+        let long = "x".repeat(2000);
+        let report = parse(&profile_file(&format!("[[profile]]\nname = \"L\"\nenv = [\"A={long}\"]\n")));
+        assert!(report.settings.profiles.list[0].env.is_empty());
+    }
+
+    #[test]
+    fn profile_names_are_cleaned_and_unknown_defaults_fall_back() {
+        let report = parse(&profile_file("[[profile]]\nname = \"  A\\u001b[1m  \\u202eB \"\n"));
+        assert_eq!(report.settings.profiles.list[0].name, "A[1m B");
+        let long = "n".repeat(100);
+        let report = parse(&profile_file(&format!("[[profile]]\nname = \"{long}\"\n")));
+        assert_eq!(report.settings.profiles.list[0].name.chars().count(), profiles::MAX_NAME_CHARS);
+
+        let report = parse(&profile_file("default_profile = \"Nope\"\n[[profile]]\nname = \"Work\"\n"));
+        assert_eq!(report.settings.profiles.default, "");
+        assert_eq!(report.settings.profiles.default_name(), profiles::BUILTIN_NAME);
+        assert!(report.notices.iter().any(|notice| notice.contains("“Nope” does not exist")), "{:?}", report.notices);
+        // A wrong type keeps what was there before; a known one is read.
+        let report = parse(&profile_file("default_profile = 5\n[[profile]]\nname = \"Work\"\n"));
+        assert_eq!(report.settings.profiles.default, "");
+        assert!(report.notices.iter().any(|notice| notice.contains("default_profile")), "{:?}", report.notices);
+        // "global" and an empty scheme mean no scheme of its own.
+        let report = parse(&profile_file("[[profile]]\nname = \"A\"\nscheme = \"global\"\n[[profile]]\nname = \"B\"\nscheme = \"system\"\n[[profile]]\nname = \"C\"\nscheme = \"\"\n"));
+        let schemes: Vec<_> = report.settings.profiles.list.iter().map(|profile| profile.scheme).collect();
+        assert_eq!(schemes, [None, Some(SchemeSetting::System), None]);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+    }
+
+    #[test]
+    fn too_many_profiles_are_cut_off() {
+        let entries: String = (0..70).map(|n| format!("[[profile]]\nname = \"P{n}\"\n")).collect();
+        let report = parse(&profile_file(&entries));
+        assert_eq!(report.settings.profiles.list.len(), profiles::MAX_PROFILES);
+        assert!(report.notices.iter().any(|notice| notice.contains("more than 64 profiles")), "{:?}", report.notices);
+    }
+
+    #[test]
+    fn profiles_with_odd_text_survive_a_round_trip() {
+        let mut settings = Settings::default();
+        settings.profiles.list.push(Profile {
+            name: "Üñí \"q\" \\ ✓".into(),
+            shell: "/opt/my shell/zsh".into(),
+            args: vec!["a b".into(), "it's".into(), "\"x\"".into(), "back\\slash".into(), String::new()],
+            cwd: "~/ä dir".into(),
+            scheme: Some(SchemeSetting::System),
+            env: vec![("A".into(), "x # y [z]".into()), ("B".into(), "tab\tin".into()), ("C".into(), String::new())],
+        });
+        settings.profiles.default = "Üñí \"q\" \\ ✓".into();
+        let text = serialize(&settings);
+        let report = parse(&text);
+        assert!(report.notices.is_empty(), "{:?}\n{text}", report.notices);
+        assert_eq!(report.settings, settings);
+    }
+
+    #[test]
+    fn saving_a_file_with_profiles_keeps_the_profiles_and_needs_no_backup() {
+        let dir = std::env::temp_dir().join(format!("patina-config-profiles-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        let mut settings = Settings::default();
+        settings.profiles.list.push(Profile { name: "Work".into(), shell: "/bin/sh".into(), ..Profile::default() });
+        save_to(&path, &settings).unwrap();
+        // A file that is understood completely is replaced without a backup.
+        let mut backups = Backups::default();
+        let mut changed = settings.clone();
+        changed.profiles.list[0].cwd = "/tmp".into();
+        let saved = save(&path, &changed, &mut backups).unwrap();
+        assert_eq!(saved.notice(), None);
+        assert!(!backup_path(&path).exists());
+        assert_eq!(load_from(&path).settings, changed);
+        // A hand-written entry that is not understood is kept in a backup first.
+        let mut text = fs::read_to_string(&path).unwrap();
+        text.push_str("\n[[profile]]\nname = \"Hand\"\nunknown_key = 1\n");
+        fs::write(&path, text).unwrap();
+        let saved = save(&path, &changed, &mut backups).unwrap();
+        assert!(saved.notice().is_some());
+        assert!(backup_path(&path).exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

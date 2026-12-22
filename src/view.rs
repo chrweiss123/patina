@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::blocks::{self, BlockId};
 use crate::boxdraw;
-use crate::colors::{self, dimmed, rgb_for_index, to_iced};
+use crate::colors::{self, dimmed, rgb_for_index_in, to_iced};
 use crate::theme;
 use crate::links;
 use crate::mouse_report::{self, Button};
@@ -192,6 +192,8 @@ pub struct TerminalView<'a> {
     pub running: bool,
     /// Command blocks from the shell integration (empty without it).
     pub blocks: &'a blocks::Shared,
+    /// The colours of the text area: the window's scheme, or the scheme of the pane's profile.
+    pub palette: &'static colors::Palette,
 }
 
 #[derive(Default)]
@@ -397,7 +399,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.term.lock();
             let plan = blocks::lock(self.blocks).plan_for(&term);
-            paint(frame, &term, self.metrics, self.focused, self.cursor_visible, self.highlight, self.excluded, &plan);
+            paint(frame, &term, self.metrics, self.focused, self.cursor_visible, self.highlight, self.excluded, &plan, self.palette);
         });
         let mut geometries = vec![geometry];
         // The underline lives in its own layer and does not need the cache.
@@ -726,9 +728,11 @@ fn paint(
     highlight: Highlight<'_>,
     excluded: bool,
     plan: &blocks::Plan,
+    palette: &colors::Palette,
 ) {
     let content = term.renderable_content();
     let overrides = content.colors;
+    let rgb_for_index = |index: usize, overrides: &alacritty_terminal::term::color::Colors| rgb_for_index_in(palette, index, overrides);
     let default_bg = rgb_for_index(257, overrides);
     let offset = content.display_offset as i32;
     let cursor = content.cursor;
@@ -761,8 +765,8 @@ fn paint(
         let col = indexed.point.column.0;
         let flags = cell.flags;
 
-        let mut fg = colors::resolve(cell.fg, overrides);
-        let mut bg = colors::resolve(cell.bg, overrides);
+        let mut fg = colors::resolve_in(palette, cell.fg, overrides);
+        let mut bg = colors::resolve_in(palette, cell.bg, overrides);
         if flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
         }
@@ -770,10 +774,10 @@ fn paint(
             fg = dimmed(fg);
         }
         if content.selection.is_some_and(|s| s.contains(indexed.point)) {
-            bg = colors::palette().selection;
+            bg = palette.selection;
         }
         if let Some(kind) = marks.kind_at(indexed.point.line.0, col) {
-            (fg, bg) = search::match_colors(kind, fg);
+            (fg, bg) = search::match_colors(palette, kind, fg);
         }
         if block_cursor && cursor_covers((cursor_row, cursor_col), cursor_wide, row, col) {
             fg = default_bg;
@@ -1122,6 +1126,7 @@ mod tests {
             excluded: false,
             running,
             blocks: session.blocks(),
+            palette: colors::palette(),
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
