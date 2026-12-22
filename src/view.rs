@@ -226,6 +226,17 @@ pub struct ViewState {
     report_cell: Option<(usize, usize)>,
     /// Screen cell (row, column) of the program link under the pointer (to redraw its hover only when it changes).
     hover: Option<(usize, usize)>,
+    /// What the terminal looked like the last time it was read for a mouse event (see `TerminalView::report_mouse`).
+    modes: Option<Modes>,
+}
+
+/// The terminal facts a mouse report needs.
+#[derive(Clone, Copy)]
+struct Modes {
+    mode: TermMode,
+    columns: usize,
+    lines: usize,
+    offset: usize,
 }
 
 impl ViewState {
@@ -345,7 +356,14 @@ impl Program<ViewEvent> for TerminalView<'_> {
             mouse::Event::CursorMoved { .. } => {
                 // Keep the underline of the URL under the pointer and the target of a
                 // program's link up to date (redraw only while one is or was under it).
-                let over = cursor.position_in(bounds).and_then(|position| self.hyperlink_cell(position));
+                // (While the terminal is busy the pointer does not wait for it: the hover stays as it was.)
+                let over = match cursor.position_in(bounds) {
+                    None => None,
+                    Some(position) => match self.term.try_lock_unfair() {
+                        Some(term) => self.hyperlink_cell_in(&term, position),
+                        None => return state.ctrl.then(Action::request_redraw),
+                    },
+                };
                 let changed = std::mem::replace(&mut state.hover, over) != over;
                 if changed || state.ctrl {
                     return Some(Action::request_redraw());
@@ -380,7 +398,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         }
 
         let (mode, columns, lines, offset) = {
-            let term = self.term.lock();
+            let term = self.lock_term();
             (*term.mode(), term.columns(), term.screen_lines(), term.grid().display_offset())
         };
         let up = steps > 0.0;
@@ -413,13 +431,14 @@ impl Program<ViewEvent> for TerminalView<'_> {
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
-            let term = self.term.lock();
+            let term = self.lock_term();
             let plan = blocks::lock(self.blocks).plan_for(&term);
             paint(frame, &term, self.metrics, self.focused, self.cursor_visible, self.highlight, self.excluded, &plan, self.palette);
         });
         let mut geometries = vec![geometry];
         // The underline lives in its own layer and does not need the cache.
-        let owns = self.owns_mouse(state);
+        // Only a pointer inside the pane can hover a link; no need to look at the terminal otherwise.
+        let owns = cursor.position_in(bounds).is_some() && self.owns_mouse(state);
         let span = if owns { None } else { cursor.position_in(bounds).and_then(|p| self.hyperlink_under(p)) };
         if let Some(span) = &span {
             let mut frame = Frame::new(renderer, bounds.size());
@@ -428,7 +447,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         } else if state.ctrl && !owns {
             if let Some(link) = cursor.position_in(bounds).and_then(|p| self.link_under(p)) {
                 let (offset, columns, lines) = {
-                    let term = self.term.lock();
+                    let term = self.lock_term();
                     (term.grid().display_offset() as i32, term.columns(), term.screen_lines() as i32)
                 };
                 let mut frame = Frame::new(renderer, bounds.size());
@@ -457,6 +476,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
     ) -> mouse::Interaction {
         let inside = cursor.position_in(bounds);
         if state.ctrl
+            && inside.is_some()
             && !self.owns_mouse(state)
             && inside.is_some_and(|p| self.hyperlink_cell(p).is_some() || self.link_under(p).is_some())
         {
@@ -474,10 +494,29 @@ impl Program<ViewEvent> for TerminalView<'_> {
     }
 }
 
+impl Modes {
+    fn of<T>(term: &Term<T>) -> Self {
+        Self { mode: *term.mode(), columns: term.columns(), lines: term.screen_lines(), offset: term.grid().display_offset() }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test hook: how often the canvas of this thread waited for the terminal lock.
+    static LOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl TerminalView<'_> {
+    /// Locks the terminal (waiting for the PTY thread if it is busy).
+    fn lock_term(&self) -> impl std::ops::DerefMut<Target = Term<Listener>> + '_ {
+        #[cfg(test)]
+        LOCKS.with(|count| count.set(count.get() + 1));
+        self.term.lock()
+    }
+
     /// Whether the program in this pane owns the mouse right now.
     fn owns_mouse(&self, state: &ViewState) -> bool {
-        let term = self.term.lock();
+        let term = self.lock_term();
         mouse_report::program_owns_mouse(*term.mode(), state.shift, term.grid().display_offset(), self.running)
     }
 
@@ -500,10 +539,42 @@ impl TerminalView<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<Option<Action<ViewEvent>>> {
-        let (mode, columns, lines, offset) = {
-            let term = self.term.lock();
-            (*term.mode(), term.columns(), term.screen_lines(), term.grid().display_offset())
+        // Events that cannot concern the program take no look at the terminal at all (the lock
+        // can wait for a whole pass of the PTY thread, and every pane sees every mouse event).
+        let inside = cursor.position_in(bounds).is_some();
+        match event {
+            mouse::Event::ButtonPressed(_) if !inside => return None,
+            mouse::Event::ButtonReleased(button) => {
+                // Only the release of a button whose press was reported belongs to the program.
+                if !report_button(*button).is_some_and(|(_, index)| state.held[index]) {
+                    return None;
+                }
+            }
+            mouse::Event::CursorMoved { .. } if !inside => {
+                state.report_cell = None;
+                return None;
+            }
+            mouse::Event::ButtonPressed(_) | mouse::Event::CursorMoved { .. } => {}
+            _ => return None,
+        }
+        let modes = if matches!(event, mouse::Event::CursorMoved { .. }) {
+            // Motion comes often: when the terminal is busy (output is being processed or painted)
+            // the last known state is good enough, and the pointer never waits for it.
+            match self.term.try_lock_unfair() {
+                Some(term) => Modes::of(&*term),
+                None => match state.modes {
+                    Some(modes) => modes,
+                    None => {
+                        state.report_cell = None;
+                        return None;
+                    }
+                },
+            }
+        } else {
+            Modes::of(&*self.lock_term())
         };
+        state.modes = Some(modes);
+        let Modes { mode, columns, lines, offset } = modes;
         let owns = mouse_report::program_owns_mouse(mode, state.shift, offset, self.running);
         let modifiers = self.modifiers(state);
         match event {
@@ -564,7 +635,7 @@ impl TerminalView<'_> {
         if position.x < 0.0 || position.x >= marker_hit_width() || position.y < 0.0 {
             return None;
         }
-        let term = self.term.lock();
+        let term = self.lock_term();
         let row = (position.y / self.metrics.height).floor() as usize;
         if row >= term.screen_lines() {
             return None;
@@ -578,7 +649,7 @@ impl TerminalView<'_> {
         if position.x < 0.0 || position.y < 0.0 {
             return None;
         }
-        let term = self.term.lock();
+        let term = self.lock_term();
         let row = (position.y / self.metrics.height).floor() as usize;
         if row >= term.screen_lines() || term.mode().contains(TermMode::ALT_SCREEN) {
             return None;
@@ -591,20 +662,23 @@ impl TerminalView<'_> {
 
     /// Screen cell (row, column) under a position in the canvas if a program's link is on it.
     fn hyperlink_cell(&self, position: Point) -> Option<(usize, usize)> {
-        let term = self.term.lock();
+        self.hyperlink_cell_in(&*self.lock_term(), position)
+    }
+
+    fn hyperlink_cell_in(&self, term: &Term<Listener>, position: Point) -> Option<(usize, usize)> {
         let column = (position.x / self.metrics.width).floor();
         let row = (position.y / self.metrics.height).floor();
         if column < 0.0 || row < 0.0 || column as usize >= term.columns() || row as usize >= term.screen_lines() {
             return None;
         }
         let offset = term.grid().display_offset() as i32;
-        hyperlinks::has_link(&term, row as i32 - offset, column as usize).then_some((row as usize, column as usize))
+        hyperlinks::has_link(term, row as i32 - offset, column as usize).then_some((row as usize, column as usize))
     }
 
     /// The program's link (OSC 8) under a position in the canvas.
     fn hyperlink_under(&self, position: Point) -> Option<hyperlinks::Span> {
         let (row, column) = self.hyperlink_cell(position)?;
-        let term = self.term.lock();
+        let term = self.lock_term();
         hyperlinks::span_at(&term, row as i32 - term.grid().display_offset() as i32, column)
     }
 
@@ -614,7 +688,7 @@ impl TerminalView<'_> {
     fn paint_hover(&self, frame: &mut Frame, span: &hyperlinks::Span, pointer: Option<Point>, ctrl: bool) {
         let t = theme::tokens();
         let (offset, columns, lines) = {
-            let term = self.term.lock();
+            let term = self.lock_term();
             (term.grid().display_offset() as i32, term.columns(), term.screen_lines() as i32)
         };
         let thickness = theme::dim::border_width().max(1.5);
@@ -685,7 +759,7 @@ impl TerminalView<'_> {
 
     /// URL under a position in the canvas.
     fn link_under(&self, position: Point) -> Option<links::Link> {
-        let term = self.term.lock();
+        let term = self.lock_term();
         let offset = term.grid().display_offset() as i32;
         let column = (position.x / self.metrics.width).floor();
         let row = (position.y / self.metrics.height).floor();
@@ -698,7 +772,7 @@ impl TerminalView<'_> {
     /// Grid cell and cell half for a position in the canvas.
     /// Positions outside are clamped to the edge.
     fn grid_position(&self, position: Point) -> (GridPoint, Side) {
-        let term = self.term.lock();
+        let term = self.lock_term();
         let columns = term.columns();
         let lines = term.screen_lines();
         let offset = term.grid().display_offset() as i32;
@@ -1366,6 +1440,72 @@ mod tests {
         assert_eq!(written(result), Some(vec![0x1b, b'[', b'M', 32, 33, 33]));
         let result = mouse_event(&pane, &mut state, true, release(mouse::Button::Left), at(0.0, 0.0));
         assert_eq!(written(result), Some(vec![0x1b, b'[', b'M', 35, 33, 33]));
+    }
+
+    fn locks() -> usize {
+        LOCKS.with(std::cell::Cell::get)
+    }
+
+    #[test]
+    fn mouse_events_outside_the_pane_or_without_a_pressed_button_do_not_wait_for_the_terminal() {
+        let session = pane_with("\x1b[?1003h\x1b[?1006h");
+        let mut st = state();
+        let before = locks();
+        let outside = mouse::Cursor::Available(Point::new(5.0, 5.0));
+        for event in [moved(outside), press(mouse::Button::Left), release(mouse::Button::Left), release(mouse::Button::Right)] {
+            let _ = mouse_event(&session, &mut st, true, event, outside);
+        }
+        let _ = mouse_event(&session, &mut st, true, mouse::Event::WheelScrolled { delta: ScrollDelta::Lines { x: 0.0, y: 1.0 } }, outside);
+        assert_eq!(locks(), before, "nothing outside the pane or without a held button looks at the terminal");
+        // A click inside waits for the terminal like before (it must be right).
+        let _ = mouse_event(&session, &mut st, true, press(mouse::Button::Left), at(15.0, 25.0));
+        assert_eq!(locks(), before + 1);
+        let _ = mouse_event(&session, &mut st, true, release(mouse::Button::Left), at(15.0, 25.0));
+        assert_eq!(locks(), before + 2);
+    }
+
+    #[test]
+    fn pointer_motion_over_a_busy_terminal_never_waits_and_uses_what_was_seen_last() {
+        let session = pane_with("\x1b[?1003h\x1b[?1006h");
+        let mut st = state();
+        let before = locks();
+        // Nothing is known yet and the terminal is busy: no report, no wait.
+        {
+            let _busy = session.term.lock();
+            assert_eq!(written(mouse_event(&session, &mut st, true, moved(at(15.0, 25.0)), at(15.0, 25.0))), None);
+        }
+        // Free: the motion is reported and the state remembered.
+        assert!(written(mouse_event(&session, &mut st, true, moved(at(15.0, 25.0)), at(15.0, 25.0))).is_some());
+        // Busy again: the remembered state still reports the motion.
+        let _busy = session.term.lock();
+        let report = written(mouse_event(&session, &mut st, true, moved(at(45.0, 65.0)), at(45.0, 65.0)));
+        assert!(report.is_some_and(|bytes| bytes.starts_with(b"\x1b[<35;")));
+        assert_eq!(locks(), before, "motion never waits for the terminal");
+    }
+
+    #[test]
+    fn a_pane_far_from_the_pointer_costs_no_lock_in_draw_decisions() {
+        let session = pane_with("plain");
+        let cache = Cache::new();
+        let view = TerminalView {
+            pane: 1,
+            term: &session.term,
+            cache: &cache,
+            metrics: metrics(),
+            focused: true,
+            cursor_visible: true,
+            highlight: Highlight::NONE,
+            excluded: false,
+            running: true,
+            blocks: session.blocks(),
+            palette: colors::palette(),
+        };
+        let mut st = state();
+        st.ctrl = true;
+        let before = locks();
+        let outside = mouse::Cursor::Available(Point::new(5.0, 5.0));
+        assert_eq!(view.mouse_interaction(&st, BOUNDS, outside), mouse::Interaction::default());
+        assert_eq!(locks(), before);
     }
 
     #[test]
