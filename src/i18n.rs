@@ -7,8 +7,8 @@
 //! parallel work does not collide). Missing entries fall back to English.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::OnceLock;
 
 mod de_blocks;
 mod de_broadcast;
@@ -18,19 +18,19 @@ mod de_core;
 mod de_crash;
 mod de_fixes;
 mod de_guard;
-mod de_hosts;
 mod de_hostdialog;
+mod de_hosts;
 mod de_keymap;
+mod de_keysui;
+mod de_links;
 mod de_palette;
 mod de_panes;
 mod de_picker;
 mod de_profiles;
 mod de_recording;
-mod de_settings;
-mod de_links;
 mod de_schemes;
+mod de_settings;
 mod de_snippets;
-mod de_keysui;
 mod de_terminal;
 mod de_whatsnew;
 
@@ -74,7 +74,11 @@ pub fn set_language(lang: Lang) {
 }
 
 pub fn language() -> Lang {
-    if CURRENT.load(Ordering::Relaxed) == Lang::De as u8 { Lang::De } else { Lang::En }
+    if CURRENT.load(Ordering::Relaxed) == Lang::De as u8 {
+        Lang::De
+    } else {
+        Lang::En
+    }
 }
 
 /// Language from the locale variables: the first non-empty one of
@@ -93,7 +97,11 @@ pub fn detect_system_language() -> Lang {
 /// `de`, `de_DE.UTF-8`, `de_AT@euro` → German; everything else → English.
 pub fn lang_from_locale(locale: &str) -> Lang {
     let code = locale.split(['_', '.', '@']).next().unwrap_or("");
-    if code.eq_ignore_ascii_case("de") { Lang::De } else { Lang::En }
+    if code.eq_ignore_ascii_case("de") {
+        Lang::De
+    } else {
+        Lang::En
+    }
 }
 
 /// Translates an English UI text; unknown texts and English mode return it unchanged.
@@ -106,7 +114,11 @@ pub fn tr(text: &'static str) -> &'static str {
 
 /// The other language than the current one.
 pub fn other_language() -> Lang {
-    if language() == Lang::En { Lang::De } else { Lang::En }
+    if language() == Lang::En {
+        Lang::De
+    } else {
+        Lang::En
+    }
 }
 
 /// Like `tr()`, for a given language (the palette also searches the other one).
@@ -120,12 +132,20 @@ pub fn tr_in(lang: Lang, text: &'static str) -> &'static str {
 /// All German entries, indexed once on first use (`tr()` runs on every redraw).
 fn german() -> &'static HashMap<&'static str, &'static str> {
     static INDEX: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    INDEX.get_or_init(|| TABLES.iter().flat_map(|table| table.iter().copied()).collect())
+    INDEX.get_or_init(|| {
+        TABLES
+            .iter()
+            .flat_map(|table| table.iter().copied())
+            .collect()
+    })
 }
 
 /// Replaces `{name}` placeholders in a (translated) template.
 pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
-    args.iter().fold(template.to_owned(), |text, (name, value)| text.replace(&format!("{{{name}}}"), value))
+    args.iter()
+        .fold(template.to_owned(), |text, (name, value)| {
+            text.replace(&format!("{{{name}}}"), value)
+        })
 }
 
 /// German names of the modifier and key words in a chord label.
@@ -153,19 +173,29 @@ pub fn tr_chord(label: &str) -> String {
     }
     label
         .split('+')
-        .map(|part| GERMAN_KEYS.iter().find(|(english, _)| *english == part).map_or(part, |(_, german)| german))
+        .map(|part| {
+            GERMAN_KEYS
+                .iter()
+                .find(|(english, _)| *english == part)
+                .map_or(part, |(_, german)| german)
+        })
         .collect::<Vec<_>>()
         .join("+")
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn placeholders(text: &str) -> Vec<&str> {
-        let mut found: Vec<&str> = text.match_indices('{').filter_map(|(start, _)| {
-            text[start..].find('}').map(|end| &text[start..start + end + 1])
-        }).collect();
+        let mut found: Vec<&str> = text
+            .match_indices('{')
+            .filter_map(|(start, _)| {
+                text[start..]
+                    .find('}')
+                    .map(|end| &text[start..start + end + 1])
+            })
+            .collect();
         found.sort_unstable();
         found
     }
@@ -228,11 +258,30 @@ mod tests {
 
     #[test]
     fn fill_replaces_placeholders() {
-        assert_eq!(fill("a {x} b {y} {x}", &[("x", "1"), ("y", "2")]), "a 1 b 2 1");
+        assert_eq!(
+            fill("a {x} b {y} {x}", &[("x", "1"), ("y", "2")]),
+            "a 1 b 2 1"
+        );
     }
 
     fn has_german(text: &str) -> bool {
-        TABLES.iter().flat_map(|table| table.iter()).any(|(english, _)| *english == text)
+        TABLES
+            .iter()
+            .flat_map(|table| table.iter())
+            .any(|(english, _)| *english == text)
+    }
+
+    /// Joins a call that rustfmt broke after its `(` back onto one line, so a source scan for
+    /// `tr("` and similar finds every literal.
+    pub(crate) fn join_call_lines(source: &str) -> String {
+        let mut joined = String::with_capacity(source.len());
+        let mut rest = source;
+        while let Some(at) = rest.find("(\n") {
+            joined.push_str(&rest[..=at]);
+            rest = rest[at + 1..].trim_start();
+        }
+        joined.push_str(rest);
+        joined
     }
 
     #[test]
@@ -251,6 +300,7 @@ mod tests {
             include_str!("palette.rs"),
             include_str!("palette_entries.rs"),
         ] {
+            let source = join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {
                 let key = &part[..part.find('"').expect("closing quote")];
                 assert!(has_german(key), "missing German text: {key}");
@@ -259,13 +309,22 @@ mod tests {
         // Texts that reach `tr()` through variables.
         for entry in crate::menu::items(true, &crate::keymap::Keymap::default()) {
             if let crate::menu::Item::Entry(entry) = entry {
-                assert!(has_german(entry.label), "missing German text: {}", entry.label);
+                assert!(
+                    has_german(entry.label),
+                    "missing German text: {}",
+                    entry.label
+                );
             }
         }
         for key in ["Update now", "Later", "Close"] {
             assert!(has_german(key), "missing German text: {key}");
         }
-        for key in ["Exclude from broadcast", "Include in broadcast", "Run", "Paste"] {
+        for key in [
+            "Exclude from broadcast",
+            "Include in broadcast",
+            "Run",
+            "Paste",
+        ] {
             assert!(has_german(key), "missing German text: {key}");
         }
     }
@@ -274,7 +333,10 @@ mod tests {
     fn every_action_label_has_a_german_translation() {
         for action in crate::keymap::Action::ALL {
             let label = action.english_label();
-            assert!(has_german(label), "missing German text for {action:?}: {label}");
+            assert!(
+                has_german(label),
+                "missing German text for {action:?}: {label}"
+            );
         }
     }
 
@@ -283,7 +345,11 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for (english, german) in TABLES.iter().flat_map(|table| table.iter()) {
             assert!(seen.insert(*english), "duplicate key: {english}");
-            assert_eq!(placeholders(english), placeholders(german), "placeholders differ: {english}");
+            assert_eq!(
+                placeholders(english),
+                placeholders(german),
+                "placeholders differ: {english}"
+            );
             assert!(!german.is_empty(), "empty translation: {english}");
         }
     }
