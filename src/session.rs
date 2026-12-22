@@ -20,7 +20,7 @@ use iced::futures::channel::mpsc::UnboundedSender;
 
 use crate::blocks::{self, BlockId, FinishedBlock};
 use crate::recorder;
-use crate::tap::TapPty;
+use crate::tap::{LoopEnd, TapPty};
 
 /// Identifier of a pane; routes events to the right session.
 pub type PaneId = u64;
@@ -151,8 +151,8 @@ pub struct Session {
     recorder_slot: Arc<recorder::Slot>,
     /// The recording of this session's output, while one runs (or has ended by itself).
     recording: Option<recorder::Recording>,
-    /// Whether the thread of the event loop has ended (`None` for an idle session).
-    loop_finished: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// Set when the event loop has ended (`None` for an idle session, see `tap::LoopEnd`).
+    loop_ended: Option<Arc<AtomicBool>>,
 }
 
 /// The process side of a session.
@@ -224,19 +224,25 @@ impl Session {
         blocks::lock(&blocks).set_scrollback(options.scrollback_lines);
         let wake = listener.clone();
         let recorder_slot = recorder::Slot::new(move || wake.send_event(Event::Wakeup));
+        let loop_ended = Arc::new(AtomicBool::new(false));
+        let wake = listener.clone();
+        let end = LoopEnd::new(loop_ended.clone(), move || wake.send_event(Event::Wakeup));
         let tap = TapPty::new(
             pty,
             term.clone(),
             blocks.clone(),
             listener.clone(),
             recorder_slot.clone(),
+            end,
         )?;
         // Draining on exit keeps the last output of a program that ends (such as
         // ssh's "Connection closed") for a pane that stays open afterwards.
         let event_loop = EventLoop::new(term.clone(), listener, tap, true, false)?;
         let notifier = Notifier(event_loop.channel());
-        // The thread ends with Msg::Shutdown (see Drop) or when the shell exits.
-        let thread = event_loop.spawn();
+        // The thread ends with Msg::Shutdown (see Drop) or when the shell exits, and reports
+        // its end itself (`loop_ended`). It is not joined: its result, the PTY, is dropped
+        // when it ends.
+        drop(event_loop.spawn());
 
         Ok(Self {
             term,
@@ -250,7 +256,7 @@ impl Session {
             blocks,
             recorder_slot,
             recording: None,
-            loop_finished: Some(Box::new(move || thread.is_finished())),
+            loop_ended: Some(loop_ended),
         })
     }
 
@@ -274,7 +280,7 @@ impl Session {
             blocks: blocks::shared(),
             recorder_slot: recorder::Slot::new(|| {}),
             recording: None,
-            loop_finished: None,
+            loop_ended: None,
         }
     }
 
@@ -291,16 +297,16 @@ impl Session {
         self.exit.lock().ok().and_then(|exit| *exit)
     }
 
-    /// The thread of the event loop ended without reporting an exit (it panicked, or the PTY
-    /// failed): the pane would stay on screen with nobody reading or writing. The exit is then
-    /// recorded, so the pane can end like one whose process exited, and `true` is returned once.
+    /// The event loop ended without reporting an exit (it panicked, or the PTY failed): the
+    /// pane would stay on screen with nobody reading or writing. The exit is then recorded, so
+    /// the pane can end like one whose process exited, and `true` is returned once. The loop's
+    /// end sends a wake-up, so this is asked when one is handled (after `wakeup_handled`).
     pub fn take_dead_loop(&self) -> bool {
-        let dead = self.io.is_some()
-            && self.exit().is_none()
-            && self
-                .loop_finished
-                .as_ref()
-                .is_some_and(|finished| finished());
+        let ended = self
+            .loop_ended
+            .as_ref()
+            .is_some_and(|ended| ended.load(Ordering::Acquire));
+        let dead = ended && self.io.is_some() && self.exit().is_none();
         if dead {
             if let Ok(mut exit) = self.exit.lock() {
                 exit.get_or_insert(None);
@@ -312,7 +318,7 @@ impl Session {
     /// Test hook: the event loop counts as ended from now on.
     #[cfg(test)]
     pub fn simulate_dead_loop(&mut self) {
-        self.loop_finished = Some(Box::new(|| true));
+        self.loop_ended = Some(Arc::new(AtomicBool::new(true)));
     }
 
     /// Applies new options to the running session: a smaller history drops the
@@ -471,7 +477,10 @@ impl Session {
 
     /// The GUI has handled the last wakeup; the next one may be reported again.
     pub fn wakeup_handled(&self) {
-        self.wakeup_pending.store(false, Ordering::Release);
+        // A swap, not a store: it reads the flag the listener set and so sees everything set
+        // before that wake-up (such as `loop_ended`), even when that wake-up was not sent
+        // because an earlier one was still pending.
+        self.wakeup_pending.swap(false, Ordering::AcqRel);
     }
 
     /// Scrolls the view (positive = into the history, negative = towards the end).
@@ -1145,6 +1154,14 @@ mod tests {
         assert_eq!(session.exit(), Some(Some(3)));
         // The last output stays readable.
         assert!(wait_for(&session, "bye-42"), "{}", session.visible_text());
+        // The loop reports its end; with the exit recorded first, that is no dead loop.
+        let ended = session.loop_ended.clone().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !ended.load(Ordering::Acquire) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ended.load(Ordering::Acquire));
+        assert!(!session.take_dead_loop());
     }
 
     #[test]
