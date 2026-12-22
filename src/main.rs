@@ -508,6 +508,9 @@ struct AnimSeen {
     overlays: Vec<anim::Key>,
     hovered: Option<TabId>,
     active: TabId,
+    /// Until then a tab's hover changes without a fade: the window's focus or the pointer
+    /// just left or came back (switching to another app animates nothing).
+    hover_settles_until: Option<Instant>,
 }
 
 /// What the update banner is currently showing.
@@ -592,6 +595,8 @@ enum Message {
     BlinkTick,
     /// The window gained (`true`) or lost the keyboard focus.
     WindowFocus(bool),
+    /// The mouse pointer left the window (also when another app or the desktop takes it).
+    PointerLeft,
     /// Message from the settings dialog.
     Settings(settings_ui::Message),
     /// A click while the settings dialog is open: find out whether a text field has the focus now.
@@ -1861,6 +1866,12 @@ impl App {
             }
             Message::WindowFocus(focused) => {
                 self.set_window_focus(focused);
+                // Switching to another app leaves everything as it is, without a fade.
+                self.settle_hover(!focused);
+                return Task::none();
+            }
+            Message::PointerLeft => {
+                self.settle_hover(true);
                 return Task::none();
             }
             Message::Settings(message) => return self.settings_message(message),
@@ -3882,6 +3893,7 @@ impl App {
                 iced::Event::Window(iced::window::Event::Unfocused) => {
                     Some(Message::WindowFocus(false))
                 }
+                iced::Event::Mouse(iced::mouse::Event::CursorLeft) => Some(Message::PointerLeft),
                 _ => None,
             }),
             if self.settings.general.check_updates {
@@ -5988,6 +6000,10 @@ fn search_ticks() -> impl iced::futures::Stream<Item = Message> {
     ticker::every(search::TICK, || Message::SearchTick)
 }
 
+/// How long after a change of the window's focus or a pointer leaving the window a tab's
+/// hover changes without a fade (the pointer's enter follows the focus a moment later).
+const HOVER_SETTLE: Duration = Duration::from_millis(250);
+
 /// Frame ticks for `Message::AnimTick`; the first one comes after one interval.
 fn anim_ticks() -> impl iced::futures::Stream<Item = Message> {
     ticker::every(anim::TICK_INTERVAL, || Message::AnimTick)
@@ -6054,7 +6070,17 @@ impl App {
         }
         self.anim_seen.overlays = open;
         let hovered = self.hovered_tab;
-        if hovered != self.anim_seen.hovered {
+        let hover_fades = self.fx.window_focused
+            && self
+                .anim_seen
+                .hover_settles_until
+                .is_none_or(|until| now >= until);
+        if hovered != self.anim_seen.hovered && !hover_fades {
+            // A window in the background or one the pointer just left changes without a fade.
+            self.anim_seen.hovered = hovered;
+            self.anims
+                .settle(|key| matches!(key, anim::Key::TabHover(_)));
+        } else if hovered != self.anim_seen.hovered {
             let previous = std::mem::replace(&mut self.anim_seen.hovered, hovered);
             if let Some(id) = previous.filter(|id| self.tab_index(*id).is_some()) {
                 self.anims
@@ -6094,6 +6120,19 @@ impl App {
         } else {
             Task::none()
         }
+    }
+
+    /// The window's focus or the pointer left or came back: the tab hover ends (`clear`) or
+    /// stays, at once and without a fade, and so does what follows right after (the pointer
+    /// entering again).
+    fn settle_hover(&mut self, clear: bool) {
+        if clear {
+            self.hovered_tab = None;
+            self.anim_seen.hovered = None;
+        }
+        self.anims
+            .settle(|key| matches!(key, anim::Key::TabHover(_)));
+        self.anim_seen.hover_settles_until = Some(Instant::now() + HOVER_SETTLE);
     }
 
     /// Asks the system whether animations are allowed, in the background, unless
@@ -6965,6 +7004,47 @@ mod tests {
         let _ = app.view();
         app.anims.prune(Instant::now() + Duration::from_secs(1));
         assert!(!app.anims.is_active());
+    }
+
+    /// Switching to another app and back animates nothing: the window's focus and the pointer
+    /// leaving end a tab's hover at once, and the hover that comes back with the pointer does
+    /// not fade in either.
+    #[test]
+    fn a_change_of_the_window_focus_starts_no_animation() {
+        let mut app = animated_app();
+        let _ = app.update(Message::Title(titlebar::Event::NewTab));
+        let id = app.tabs[0].id;
+        app.anims.settle(|_| true);
+        for focused in [false, true, false, true] {
+            let _ = app.update(Message::WindowFocus(focused));
+            assert!(!app.anims.is_active(), "focus {focused}");
+        }
+        // A hovered tab when the focus goes: the hover ends without a fade.
+        app.anim_seen.hover_settles_until = None;
+        let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(id))));
+        assert!(
+            app.anims.is_active(),
+            "a hover inside the focused window fades"
+        );
+        let _ = app.update(Message::WindowFocus(false));
+        assert!(!app.anims.is_active());
+        assert_eq!(app.hovered_tab, None);
+        // Back again: the pointer's enter right after the focus does not fade in.
+        let _ = app.update(Message::WindowFocus(true));
+        let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(id))));
+        assert!(!app.anims.is_active());
+        assert_eq!(app.hovered_tab, Some(id));
+        // The pointer leaving the window (another app takes it) works the same.
+        let _ = app.update(Message::PointerLeft);
+        assert!(!app.anims.is_active());
+        assert_eq!(app.hovered_tab, None);
+        // Pointer moves over a window in the background change the hover at once.
+        app.anim_seen.hover_settles_until = None;
+        let _ = app.update(Message::WindowFocus(false));
+        app.anim_seen.hover_settles_until = None;
+        let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(id))));
+        assert!(!app.anims.is_active());
+        let _ = app.view();
     }
 
     #[test]

@@ -171,6 +171,12 @@ impl<K: Hash + Eq + Copy> Anims<K> {
             .map_or(resting, |transition| transition.value(now))
     }
 
+    /// Ends the transitions in flight whose key matches at once: their values jump to the
+    /// resting value the caller passes.
+    pub fn settle(&mut self, mut matches: impl FnMut(&K) -> bool) {
+        self.running.retain(|key, _| !matches(key));
+    }
+
     /// Forgets the transitions that have finished.
     pub fn prune(&mut self, now: Instant) {
         self.running
@@ -336,6 +342,26 @@ mod tests {
             "no jump when reversing"
         );
         assert_eq!(anims.value(Key::TabHover(1), at(base, 140), 0.0), 0.0);
+    }
+
+    #[test]
+    fn settling_ends_only_the_matching_transitions() {
+        let base = Instant::now();
+        let mut anims = Anims::<Key>::new(true);
+        anims.animate_to(Key::TabHover(1), base, TAB_DURATION, 1.0, 0.0);
+        anims.animate_to(Key::Menu, base, OVERLAY_DURATION, 1.0, 0.0);
+        anims.settle(|key| matches!(key, Key::TabHover(_)));
+        assert_eq!(
+            anims.value(Key::TabHover(1), base, 1.0),
+            1.0,
+            "jumps to rest"
+        );
+        assert!(
+            anims.value(Key::Menu, base, 1.0) < 1.0,
+            "the menu still fades"
+        );
+        anims.settle(|_| true);
+        assert!(!anims.is_active());
     }
 
     #[test]
