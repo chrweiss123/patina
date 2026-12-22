@@ -971,6 +971,8 @@ overridden under Settings, General, Language.
   passwords, keys or tokens are stored. Teleport is only asked when `tsh` is
   installed and logged in, with a time limit.
 
+To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
+
 ## Crash reports and log
 
 Both live in Patina's state folder: `$XDG_STATE_HOME/patina/` (default
@@ -1012,6 +1014,13 @@ whatever the setting says. They are also off when the system turns animations
 off (`gsettings get org.gnome.desktop.interface enable-animations` is `false`;
 asked at startup and at most once a minute when an animation would start).
 Nothing ticks while no animation runs.
+
+## How Patina is built
+
+Patina is developed with AI assistance (Claude Code). The maintainer plans the
+features, makes the decisions, reviews the changes and tests them. The checks in
+CI (tests, clippy, rustfmt, cargo-deny, cargo-audit, fuzzing; see
+[`SECURITY.md`](SECURITY.md)) run on every change.
 
 ## License
 
