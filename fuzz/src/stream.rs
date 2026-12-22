@@ -253,7 +253,7 @@ pub fn terminal(data: &[u8]) {
         // The prompt's user@host, as the app reads it after output and draws its pills.
         let mut prompt = crate::userhost::Tracker::default();
         let _ = prompt.refresh(&*term, session.blocks());
-        for pill in prompt.pills(&*term, "-live-") {
+        for pill in prompt.pills(&*term, "-live-", false) {
             assert!(
                 pill.row < size.lines && pill.first < pill.last && pill.last <= size.columns,
                 "a pill outside the grid: {pill:?}"

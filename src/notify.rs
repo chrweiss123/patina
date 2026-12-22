@@ -387,6 +387,7 @@ pub(crate) mod tests {
             block: Block {
                 id: 1,
                 prompt_line: 0,
+                prompt_col: 0,
                 cmd_start: None,
                 output_start: None,
                 output_end: None,

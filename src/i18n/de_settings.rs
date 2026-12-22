@@ -61,8 +61,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Highlight user@host", "user@host hervorheben"),
     (
-        "Marks user@host in the prompt (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. Output can only colour it, never trigger anything.",
-        "Hinterlegt user@host im Prompt (Grünspan; Kupfer für root, Rot auf Live-Hosts) und zeigt es in der Kopfzeile des Panes. Ausgaben können es nur färben, nie etwas auslösen.",
+        "Marks user@host in the prompt (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts.",
+        "Hinterlegt user@host im Prompt (Grünspan; Kupfer für root, Rot auf Live-Hosts) und zeigt es in der Kopfzeile des Panes. Nur ein Farbhinweis: Ausgaben können nie etwas auslösen, und die Rückfrage vor gefährlichen Befehlen gilt nur für Panes, die als Live-Host geöffnet wurden.",
     ),
     // Hosts & Broadcast
     ("Hosts & Broadcast", "Hosts & Broadcast"),
