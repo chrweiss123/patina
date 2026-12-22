@@ -668,13 +668,13 @@ impl SearchState {
         self.remember(term);
     }
 
-    /// New output in the pane: the matches are updated right away after a quiet
-    /// period, otherwise by [`Self::tick`] (see [`Pacer`]).
-    pub fn output<T>(&mut self, term: &Term<T>, now: Instant) {
+    /// New output in the pane. `true` if the matches are to be updated right away
+    /// with [`Self::refresh`] (after a quiet period); otherwise a later [`Self::due`]
+    /// says when (see [`Pacer`]). Needs no terminal, so the caller locks it only for a scan.
+    #[must_use]
+    pub fn output(&mut self, now: Instant) -> bool {
         self.pacer.output();
-        if self.pacer.due(now) {
-            self.refresh(term);
-        }
+        self.pacer.due(now)
     }
 
     /// New output in a pane nobody looks at: only noted, searched when the tab is shown again.
@@ -682,13 +682,15 @@ impl SearchState {
         self.pacer.output();
     }
 
-    /// Searches pending output if it is time for it; `true` if the matches were updated.
-    pub fn tick<T>(&mut self, term: &Term<T>, now: Instant) -> bool {
-        let due = self.pacer.due(now);
-        if due {
-            self.refresh(term);
-        }
-        due
+    /// Is it time to search the pending output with [`Self::refresh`]?
+    pub fn due(&self, now: Instant) -> bool {
+        self.pacer.due(now)
+    }
+
+    /// Lets the next scan wait as if the last one had finished at `at`.
+    #[cfg(test)]
+    pub(crate) fn hold_scans_until(&mut self, at: Instant) {
+        self.pacer.scanned(at, at);
     }
 
     /// Is output waiting to be searched (a timer is needed)?
@@ -1630,20 +1632,21 @@ pub(crate) mod tests {
         assert_eq!(state.matches.len(), 1);
         // Right after the query there is a gap; output waits for the tick.
         feed(&mut term, "error 2\r\n");
-        state.output(&term, base);
+        assert!(!state.output(base));
         assert!(state.pending());
         assert_eq!(state.matches.len(), 1);
         feed(&mut term, "error 3\r\n");
-        state.output(&term, base + Duration::from_millis(10));
-        assert!(!state.tick(&term, base + Duration::from_millis(20)));
-        assert!(state.tick(&term, base + Duration::from_secs(1)));
+        assert!(!state.output(base + Duration::from_millis(10)));
+        assert!(!state.due(base + Duration::from_millis(20)));
+        assert!(state.due(base + Duration::from_secs(1)));
+        state.refresh(&term);
         assert!(!state.pending());
         assert_eq!(state.matches.len(), 3);
-        // Nothing pending: the tick does nothing.
-        assert!(!state.tick(&term, base + Duration::from_secs(2)));
+        // Nothing pending: nothing is due.
+        assert!(!state.due(base + Duration::from_secs(2)));
         // Stepping uses current results even if the timer has not fired yet.
         feed(&mut term, "error 4\r\n");
-        state.output(&term, Instant::now());
+        let _ = state.output(Instant::now());
         state.step(true, &mut term);
         assert_eq!(state.matches.len(), 4);
         assert!(!state.pending());

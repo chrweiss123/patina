@@ -4,7 +4,7 @@
 //! Toggles and choices emit `Message::Set(Change)` like on the other pages. The
 //! hosts-per-tab field applies as soon as it holds a valid number (like the
 //! other number fields). The live host pattern and the command list are free
-//! text: they are applied once typing pauses for `SAVE_DELAY`, when the page is
+//! text: they are applied once typing pauses (see [`SaveTimer`]), when the page is
 //! left and when the dialog closes, so the config file is not rewritten on
 //! every keystroke.
 //!
@@ -13,7 +13,7 @@
 //! through the config.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use iced::widget::{column, container, row, space, text, text_editor};
 use iced::{Background, Border, Element, Length, Subscription};
@@ -27,15 +27,11 @@ use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::settings_pages::{
     button_of, error_hint, field, page, range_hint, section, segmented, setting, step_targets,
-    stepper, switch, value_input,
+    stepper, switch, value_input, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
 
-/// Pause in typing after which the pattern and the command list are applied.
-pub const SAVE_DELAY: Duration = Duration::from_millis(700);
-/// How often a pending text edit is checked while one exists.
-const TICK_INTERVAL: Duration = Duration::from_millis(250);
 const TEXT_FIELD_WIDTH: f32 = 220.0;
 /// Room for "→ not live" / "→ nicht live" after the pattern tester.
 const VERDICT_WIDTH: f32 = 100.0;
@@ -160,8 +156,8 @@ pub struct State {
     commands_edited: bool,
     pub sample: String,
     pub commands: text_editor::Content,
-    /// Time of the last pattern or command edit that is not applied yet.
-    pub pending_since: Option<Instant>,
+    /// When the pattern, folder and command edits are applied.
+    pub save: SaveTimer,
     /// `Ok(entries)`, or the error of reading the history.
     pub history_count: Result<usize, String>,
     pub confirm_clear: bool,
@@ -196,7 +192,7 @@ impl State {
             commands_edited: false,
             sample: SAMPLE_HOST.to_owned(),
             commands: text_editor::Content::new(),
-            pending_since: None,
+            save: SaveTimer::default(),
             history_count: Ok(0),
             confirm_clear: false,
             history_cleared: false,
@@ -211,7 +207,7 @@ impl State {
     /// The page is shown: read the files once and fill the text fields.
     pub fn open(&mut self, settings: &Settings) {
         self.per_tab_edit = None;
-        self.pending_since = None;
+        self.save.clear();
         self.pattern_edited = false;
         self.commands_edited = false;
         self.pattern = settings.broadcast.live_pattern.clone();
@@ -233,7 +229,7 @@ impl State {
     /// user is typing.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
         self.per_tab_edit = None;
-        if self.pending_since.is_some() {
+        if self.save.pending() {
             return;
         }
         self.folder = None;
@@ -252,7 +248,9 @@ impl State {
     /// The settings with the pending pattern and command edits, if there are any
     /// (and they change something). Afterwards nothing is pending.
     pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
-        self.pending_since.take()?;
+        if !self.save.take() {
+            return None;
+        }
         let mut settings = current.clone();
         let pattern = self.pattern.trim();
         // A pattern the config file would reject is not applied (the page shows why).
@@ -278,11 +276,7 @@ impl State {
 
     /// A timer exists only while an edit waits to be applied.
     pub fn subscription(&self) -> Subscription<Msg> {
-        if self.pending_since.is_some() {
-            Subscription::run(ticks)
-        } else {
-            Subscription::none()
-        }
+        self.save.subscription(Msg::Tick)
     }
 
     /// Handles a page message; returns new settings to apply, if any.
@@ -296,12 +290,12 @@ impl State {
             Msg::PatternInput(text) => {
                 self.pattern = text;
                 self.pattern_edited = true;
-                self.pending_since = Some(Instant::now());
+                self.save.touch();
                 None
             }
             Msg::FolderInput(text) => {
                 self.folder = Some(text);
-                self.pending_since = Some(Instant::now());
+                self.save.touch();
                 None
             }
             Msg::SampleInput(text) => {
@@ -313,7 +307,7 @@ impl State {
                 self.commands.perform(action);
                 if edit {
                     self.commands_edited = true;
-                    self.pending_since = Some(Instant::now());
+                    self.save.touch();
                 }
                 None
             }
@@ -322,19 +316,11 @@ impl State {
                     &config::default_confirm_commands(),
                 ));
                 self.commands_edited = true;
-                self.pending_since = Some(Instant::now());
+                self.save.touch();
                 self.flush(current)
             }
-            Msg::Tick(now) => {
-                let due = self
-                    .pending_since
-                    .is_some_and(|since| now.duration_since(since) >= SAVE_DELAY);
-                if due {
-                    self.flush(current)
-                } else {
-                    None
-                }
-            }
+            Msg::Tick(now) if self.save.due(now) => self.flush(current),
+            Msg::Tick(_) => None,
             Msg::ClearHistory => {
                 self.confirm_clear = true;
                 self.history_cleared = false;
@@ -523,10 +509,6 @@ impl ListEditor {
             error: None,
         }
     }
-}
-
-fn ticks() -> impl iced::futures::Stream<Item = Msg> {
-    crate::ticker::every(TICK_INTERVAL, || Msg::Tick(Instant::now()))
 }
 
 // ---------------------------------------------------------------------------
@@ -904,8 +886,8 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
         if state.confirm_delete.as_deref() == Some(list.name.as_str()) {
             row![
                 text(tr("Delete this list?")).size(dim::font_ui()),
-                action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
                 action_button("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
+                action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
             ]
             .spacing(dim::space_m())
             .align_y(iced::Alignment::Center)
@@ -1025,6 +1007,7 @@ fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
 mod tests {
     use super::*;
     use crate::hosts::Connect;
+    use crate::settings_pages::SAVE_DELAY;
 
     use crate::test_dir::TempDir;
 
@@ -1135,7 +1118,7 @@ mod tests {
             state.update(Msg::PatternInput(" prod-* ".into()), &settings),
             None
         );
-        let since = state.pending_since.expect("pending");
+        let since = state.save.since().expect("pending");
         assert_eq!(
             state.update(Msg::Tick(since + SAVE_DELAY / 2), &settings),
             None,
@@ -1146,7 +1129,7 @@ mod tests {
             .expect("applied after the pause");
         assert_eq!(new.broadcast.confirm_commands, ["rm -rf", "dd"]);
         assert_eq!(new.broadcast.live_pattern, "prod-*");
-        assert_eq!(state.pending_since, None);
+        assert!(!state.save.pending());
         assert_eq!(
             state.update(Msg::Tick(since + SAVE_DELAY * 4), &new),
             None,
@@ -1157,7 +1140,7 @@ mod tests {
             Msg::Commands(text_editor::Action::Move(text_editor::Motion::Up)),
             &new,
         );
-        assert_eq!(state.pending_since, None);
+        assert!(!state.save.pending());
         // A pattern the config file would reject stays unapplied.
         let _ = state.update(Msg::PatternInput("p".repeat(201)), &new);
         assert_eq!(state.flush(&new), None);
@@ -1181,7 +1164,7 @@ mod tests {
             commands_from_text(&state.commands.text()).0,
             config::default_confirm_commands()
         );
-        assert_eq!(state.pending_since, None);
+        assert!(!state.save.pending());
     }
 
     #[test]
@@ -1336,6 +1319,30 @@ mod tests {
         assert_eq!(state.confirm_delete, None);
         assert_eq!(state.lists, [list("B", None, &["b1"])]);
         assert_eq!(lists::load(&path).unwrap(), state.lists);
+    }
+
+    #[test]
+    fn the_delete_question_offers_cancel_before_delete_like_the_other_lists() {
+        use crate::focus::Scope;
+        use crate::keymap::Keymap;
+        use crate::settings_ui::{Category, Message as UiMessage, State as UiState};
+        let dir = TempDir::new();
+        let settings = Settings::default();
+        let mut ui = UiState::with_hosts(state(&dir));
+        ui.category = Category::Hosts;
+        ui.hosts.lists = vec![list("A", None, &["a1"])];
+        ui.hosts.confirm_delete = Some("A".into());
+        ui.rebuild(&settings, &Keymap::default());
+        let slots = focus::slots(Scope::Settings);
+        let position = |wanted: Msg| {
+            (0..slots.len())
+                .find(|&i| {
+                    focus::press::<UiMessage>(Scope::Settings, i)
+                        == Some(UiMessage::Hosts(wanted.clone()))
+                })
+                .expect("a button")
+        };
+        assert!(position(Msg::DeleteCancel) < position(Msg::DeleteConfirm));
     }
 
     #[test]

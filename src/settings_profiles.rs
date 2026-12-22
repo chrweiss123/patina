@@ -9,7 +9,7 @@
 //! is not rewritten on every keystroke. A field whose text cannot be used (an unclosed
 //! quote, a bad variable name) is not applied; the page says why, below the field.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use iced::widget::{button, column, container, row, space, text, text_editor};
 use iced::{Element, Length, Subscription};
@@ -20,15 +20,11 @@ use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::profiles::{self, Profile, Profiles};
 use crate::settings_pages::{
-    button_of, error_hint, field, page, profile_scheme_pick, section, setting,
+    button_of, error_hint, field, page, profile_scheme_pick, section, setting, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
 
-/// Pause in typing after which the text fields are applied.
-pub const SAVE_DELAY: Duration = Duration::from_millis(700);
-/// How often a pending text edit is checked while one exists.
-const TICK_INTERVAL: Duration = Duration::from_millis(250);
 const FIELD_WIDTH: f32 = 260.0;
 const ENV_HEIGHT: f32 = 110.0;
 
@@ -77,8 +73,8 @@ pub struct State {
     pub cwd: String,
     pub env: text_editor::Content,
     edited: Edited,
-    /// Time of the last text edit that is not applied yet.
-    pub pending_since: Option<Instant>,
+    /// When the text edits are applied.
+    pub save: SaveTimer,
     /// Whether the shell and the start directory exist (looked up when typed, not on every redraw).
     shell_found: bool,
     cwd_found: bool,
@@ -95,7 +91,7 @@ impl State {
             cwd: String::new(),
             env: text_editor::Content::new(),
             edited: Edited::default(),
-            pending_since: None,
+            save: SaveTimer::default(),
             shell_found: true,
             cwd_found: true,
             confirm_delete: false,
@@ -125,7 +121,7 @@ impl State {
         self.cwd = profile.cwd.clone();
         self.env = text_editor::Content::with_text(&profiles::env_to_text(&profile.env));
         self.edited = Edited::default();
-        self.pending_since = None;
+        self.save.clear();
         self.confirm_delete = false;
         self.check_paths();
     }
@@ -139,7 +135,7 @@ impl State {
 
     /// The config file changed from outside: show it unless the user is typing.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
-        if self.pending_since.is_some() {
+        if self.save.pending() {
             return;
         }
         if self
@@ -153,7 +149,9 @@ impl State {
 
     /// The settings with the pending text edits, if there are any (and they change something).
     pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
-        self.pending_since.take()?;
+        if !self.save.take() {
+            return None;
+        }
         let edited = std::mem::take(&mut self.edited);
         let index = self
             .selected
@@ -187,16 +185,12 @@ impl State {
 
     /// A timer exists only while an edit waits to be applied.
     pub fn subscription(&self) -> Subscription<Msg> {
-        if self.pending_since.is_some() {
-            Subscription::run(ticks)
-        } else {
-            Subscription::none()
-        }
+        self.save.subscription(Msg::Tick)
     }
 
     fn edit(&mut self, field: impl FnOnce(&mut Edited)) {
         field(&mut self.edited);
-        self.pending_since = Some(Instant::now());
+        self.save.touch();
     }
 
     /// The settings with the pending edits already in them (or a plain copy).
@@ -292,16 +286,8 @@ impl State {
                 }
                 None
             }
-            Msg::Tick(now) => {
-                let due = self
-                    .pending_since
-                    .is_some_and(|since| now.duration_since(since) >= SAVE_DELAY);
-                if due {
-                    self.flush(current)
-                } else {
-                    None
-                }
-            }
+            Msg::Tick(now) if self.save.due(now) => self.flush(current),
+            Msg::Tick(_) => None,
         }
     }
 
@@ -310,10 +296,6 @@ impl State {
     pub fn has_pending(&self) -> bool {
         self.edited.any()
     }
-}
-
-fn ticks() -> impl iced::futures::Stream<Item = Msg> {
-    crate::ticker::every(TICK_INTERVAL, || Msg::Tick(Instant::now()))
 }
 
 /// A shell path or directory the config file can hold.
@@ -383,7 +365,9 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
 fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let profiles = &settings.profiles;
     let default = profiles.default_name();
+    let group = focus::new_group();
     let mut rows: Vec<Element<'a, Message>> = vec![list_row(
+        group,
         None,
         profiles::builtin_label().to_owned(),
         tr("Your usual shell").to_owned(),
@@ -397,6 +381,7 @@ fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
             profile.shell.clone()
         };
         rows.push(list_row(
+            group,
             Some(index),
             profile.name.clone(),
             detail,
@@ -453,6 +438,7 @@ fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
 }
 
 fn list_row<'a>(
+    group: u32,
     index: Option<usize>,
     name: String,
     detail: String,
@@ -492,7 +478,7 @@ fn list_row<'a>(
         .height(Length::Fixed(dim::menu_row_height()))
         .padding([0.0, dim::scaled(10.0)])
         .style(overlay::row_style(selected, radius));
-    focus::control(item, Spec::press(Some(message)), radius)
+    focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
 
 /// What to show for the built-in profile: it cannot be edited, only made the default.
@@ -767,7 +753,7 @@ mod tests {
         // Name: renamed, the default follows.
         settings = state.update(Msg::SetDefault, &settings).unwrap();
         assert_eq!(state.update(Msg::Name("Office".into()), &settings), None);
-        assert!(state.pending_since.is_some());
+        assert!(state.save.pending());
         settings = state.flush(&settings).unwrap();
         assert_eq!(settings.profiles.list[0].name, "Office");
         assert_eq!(settings.profiles.default, "Office");
@@ -1098,5 +1084,11 @@ mod tests {
         ui.focus.set(rows[2], &slots);
         let (message, _) = ui.key(&Key::Named(Named::Enter), Modifiers::empty());
         assert_eq!(message, Some(UiMessage::Profiles(Msg::Select(Some(1)))));
+        // Up and Down move within the list, like in the snippets list.
+        ui.focus.set(rows[0], &slots);
+        let _ = ui.key(&Key::Named(Named::ArrowDown), Modifiers::empty());
+        assert_eq!(ui.focus.current(), Some(rows[1]));
+        let _ = ui.key(&Key::Named(Named::ArrowUp), Modifiers::empty());
+        assert_eq!(ui.focus.current(), Some(rows[0]));
     }
 }

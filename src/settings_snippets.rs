@@ -9,7 +9,7 @@
 //! edited is applied. A value that cannot be used (an empty or taken name, an empty or
 //! too long text) is not applied; the page says why, below the field.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use iced::widget::{column, container, row, space, text, text_editor};
 use iced::{Element, Length, Subscription};
@@ -18,15 +18,13 @@ use crate::config::Settings;
 use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
 use crate::overlay;
-use crate::settings_pages::{button_of, error_hint, field, page, section, setting, switch};
+use crate::settings_pages::{
+    button_of, error_hint, field, page, section, setting, switch, SaveTimer,
+};
 use crate::settings_ui::{Change, Message};
 use crate::snippets::{self, Snippets};
 use crate::theme::{self, dim, ButtonKind};
 
-/// Pause in typing after which the text fields are applied.
-pub const SAVE_DELAY: Duration = Duration::from_millis(700);
-/// How often a pending text edit is checked while one exists.
-const TICK_INTERVAL: Duration = Duration::from_millis(250);
 const FIELD_WIDTH: f32 = 260.0;
 const TEXT_HEIGHT: f32 = 130.0;
 
@@ -70,8 +68,8 @@ pub struct State {
     pub description: String,
     pub text: text_editor::Content,
     edited: Edited,
-    /// Time of the last text edit that is not applied yet.
-    pub pending_since: Option<Instant>,
+    /// When the text edits are applied.
+    pub save: SaveTimer,
     pub confirm_delete: bool,
 }
 
@@ -83,7 +81,7 @@ impl State {
             description: String::new(),
             text: text_editor::Content::new(),
             edited: Edited::default(),
-            pending_since: None,
+            save: SaveTimer::default(),
             confirm_delete: false,
         }
     }
@@ -109,13 +107,13 @@ impl State {
         self.description = snippet.description;
         self.text = text_editor::Content::with_text(&snippet.text);
         self.edited = Edited::default();
-        self.pending_since = None;
+        self.save.clear();
         self.confirm_delete = false;
     }
 
     /// The snippets file changed from outside: show it unless the user is typing.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
-        if self.pending_since.is_some() {
+        if self.save.pending() {
             return;
         }
         if self
@@ -130,7 +128,9 @@ impl State {
     /// The settings with the pending text edits, if there are any (and they change something).
     /// Only what was edited is applied; everything else stays as `current` has it.
     pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
-        self.pending_since.take()?;
+        if !self.save.take() {
+            return None;
+        }
         let edited = std::mem::take(&mut self.edited);
         let index = self
             .selected
@@ -156,16 +156,12 @@ impl State {
 
     /// A timer exists only while an edit waits to be applied.
     pub fn subscription(&self) -> Subscription<Msg> {
-        if self.pending_since.is_some() {
-            Subscription::run(ticks)
-        } else {
-            Subscription::none()
-        }
+        self.save.subscription(Msg::Tick)
     }
 
     fn edit(&mut self, field: impl FnOnce(&mut Edited)) {
         field(&mut self.edited);
-        self.pending_since = Some(Instant::now());
+        self.save.touch();
     }
 
     /// The settings with the pending edits already in them (or a plain copy).
@@ -254,16 +250,8 @@ impl State {
                 }
                 None
             }
-            Msg::Tick(now) => {
-                let due = self
-                    .pending_since
-                    .is_some_and(|since| now.duration_since(since) >= SAVE_DELAY);
-                if due {
-                    self.flush(current)
-                } else {
-                    None
-                }
-            }
+            Msg::Tick(now) if self.save.due(now) => self.flush(current),
+            Msg::Tick(_) => None,
         }
     }
 
@@ -272,10 +260,6 @@ impl State {
     pub fn has_pending(&self) -> bool {
         self.edited.any()
     }
-}
-
-fn ticks() -> impl iced::futures::Stream<Item = Msg> {
-    crate::ticker::every(TICK_INTERVAL, || Msg::Tick(Instant::now()))
 }
 
 // ---------------------------------------------------------------------------
@@ -483,7 +467,7 @@ fn editor_section<'a>(
     .spacing(dim::space_s());
     if let Err(problem) = snippets::check_text(&cleaned) {
         text_column = text_column.push(error_hint(problem.message().to_owned()));
-        if state.pending_since.is_some() || state.text.text() != snippet.text {
+        if state.save.pending() || state.text.text() != snippet.text {
             text_column = text_column.push(muted(
                 tr("The text is applied once it is valid.").to_owned(),
             ));
@@ -621,7 +605,7 @@ mod tests {
         let mut settings = settings_with(&["Work", "Play"]);
         state.open(&settings);
         assert_eq!(state.update(Msg::Name("Office".into()), &settings), None);
-        assert!(state.pending_since.is_some());
+        assert!(state.save.pending());
         settings = state.flush(&settings).unwrap();
         assert_eq!(settings.snippets.list[0].name, "Office");
         assert_eq!(state.flush(&settings), None, "nothing is pending any more");

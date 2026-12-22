@@ -1426,7 +1426,9 @@ impl RowPainter {
 
     fn flush_run(&mut self, frame: &mut Frame) {
         if let Some(run) = self.run.take() {
-            let text = run.text.trim_end().to_owned();
+            // Trimmed in place: the run's own string is handed on, not copied.
+            let mut text = run.text;
+            text.truncate(text.trim_end().len());
             if !text.is_empty() {
                 self.draw_text(frame, run.start_col, text, run.style, Shaping::Basic);
             }

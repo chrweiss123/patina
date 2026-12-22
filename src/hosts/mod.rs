@@ -76,7 +76,7 @@ pub enum SourceId {
 impl SourceId {
     /// Stable identifier: `ssh`, `list:<name>`, `history`, `teleport` or the
     /// id of another source.
-    #[allow(dead_code, reason = "part of the interface for further host sources")]
+    #[cfg(test)]
     pub fn id(&self) -> String {
         match self {
             Self::SshConfig => SOURCE_SSH.to_owned(),
@@ -202,7 +202,7 @@ impl Registry {
     }
 
     /// Ids of the registered sources, in order.
-    #[allow(dead_code, reason = "part of the interface for further host sources")]
+    #[cfg(test)]
     pub fn ids(&self) -> Vec<&str> {
         self.sources.iter().map(|source| source.id()).collect()
     }
