@@ -58,6 +58,7 @@ mod settings_snippets;
 mod settings_ui;
 mod shellint;
 mod snippet_card;
+mod snippet_scope;
 mod snippets;
 mod startup;
 mod subprocess;
@@ -541,6 +542,10 @@ struct App {
     pending_run: Option<guard::PendingRun>,
     /// A link from a program (OSC 8) waiting for the answer to "open anyway?".
     link_confirm: Option<linkcard::Pending>,
+    /// A snippet for other panes waiting for the answer to "insert anyway?".
+    snippet_scope_confirm: Option<snippet_scope::Pending>,
+    /// The open palette lists the snippets for other panes too (dimmed); off at every opening.
+    snippets_show_hidden: bool,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The broadcast input line of the visible tab has the keyboard focus (as far as
@@ -707,6 +712,8 @@ enum Message {
     /// Message from the snippet card (the placeholder values).
     SnippetCard(snippet_card::Msg),
     LinkCard(linkcard::Msg),
+    /// Answer to the question before a snippet goes to panes it is not meant for.
+    SnippetScope(snippet_scope::Msg),
     /// Message from the "What's new" card.
     WhatsNew(whatsnew::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
@@ -1009,6 +1016,8 @@ impl App {
             pending_paste: None,
             pending_run: None,
             link_confirm: None,
+            snippet_scope_confirm: None,
+            snippets_show_hidden: false,
             link_opener: links::open,
             input_line_focused: false,
             host_dialog: None,
@@ -2133,6 +2142,7 @@ impl App {
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Guard(message) => return self.guard_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
+            Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::ConfigPoll => {
                 self.reload_themes();
@@ -2406,6 +2416,9 @@ impl App {
                 if self.link_confirm.is_some() {
                     return self.link_confirmation_key(&key, modifiers);
                 }
+                if self.snippet_scope_confirm.is_some() {
+                    return self.snippet_scope_key(&key, modifiers);
+                }
                 if self.whats_new.is_some() {
                     return self.whats_new_key(&key, modifiers);
                 }
@@ -2498,6 +2511,7 @@ impl App {
                     || self.host_dialog.is_some()
                     || self.snippet_card.is_some()
                     || self.link_confirm.is_some()
+                    || self.snippet_scope_confirm.is_some()
                 {
                     return Task::none();
                 }
@@ -2939,6 +2953,7 @@ impl App {
             || self.snippet_card.is_some()
             || self.whats_new.is_some()
             || self.link_confirm.is_some()
+            || self.snippet_scope_confirm.is_some()
             || self.pending_paste.is_some()
             || self.pending_run.is_some()
     }
@@ -2957,6 +2972,27 @@ impl App {
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
             self.settings_dialog = Some(settings_ui::State::new());
+        }
+        let context = self.snippet_context();
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.snippets.context = Some(context);
+        }
+    }
+
+    /// The focused pane for the preview "Matches the current pane" on the snippets page.
+    fn snippet_context(&self) -> settings_snippets::PaneContext {
+        let pane = self.focused();
+        let target = self.scope_target(self.active, pane);
+        settings_snippets::PaneContext {
+            label: target
+                .hosts
+                .first()
+                .cloned()
+                .unwrap_or_else(|| tr("local").to_owned()),
+            target,
+            lists: hosts::lists::default_path()
+                .and_then(|path| hosts::lists::load(&path).ok())
+                .unwrap_or_default(),
         }
     }
 
@@ -3103,6 +3139,10 @@ impl App {
         // So is the question before a program's link is opened: Enter and Escape cancel.
         if self.link_confirm.is_some() {
             return self.link_confirmation_key(key, modifiers);
+        }
+        // And so is the question before a snippet goes to panes it is not meant for.
+        if self.snippet_scope_confirm.is_some() {
+            return self.snippet_scope_key(key, modifiers);
         }
         // The "What's new" card is modal too: Esc and Enter close it, the arrow keys scroll it.
         if self.whats_new.is_some() {
@@ -4286,6 +4326,16 @@ impl App {
                     self.confirm_focus.shown(),
                 ))
                 .map(Message::LinkCard),
+            );
+        }
+        if let Some(pending) = &self.snippet_scope_confirm {
+            layers.push(
+                Element::from(snippet_scope::dialog(
+                    pending,
+                    appear(anim::Key::SnippetScopeConfirm),
+                    self.confirm_focus.shown(),
+                ))
+                .map(Message::SnippetScope),
             );
         }
         if let Some(dialog) = &self.host_dialog {
@@ -5603,6 +5653,14 @@ impl App {
         }
     }
 
+    /// How a question names a pane: its host, else its name, else `#id`.
+    fn pane_label(pane: &Pane) -> String {
+        pane.host
+            .clone()
+            .or_else(|| pane.name.clone())
+            .unwrap_or_else(|| format!("#{}", pane.id))
+    }
+
     /// A pane in any tab, by ID.
     fn pane_by_id(&self, id: PaneId) -> Option<&Pane> {
         let (index, handle) = self.locate(id)?;
@@ -5682,12 +5740,7 @@ impl App {
             };
             found.get_or_insert(hit);
             uncertain |= pane.line.uncertain() && !matches!(origin, Origin::InputLine(_));
-            let name = pane
-                .host
-                .clone()
-                .or_else(|| pane.name.clone())
-                .unwrap_or_else(|| format!("#{}", pane.id));
-            hosts.push(name);
+            hosts.push(Self::pane_label(pane));
         }
         let (line, rule) = found?;
         Some(guard::LiveWarning {
@@ -6457,9 +6510,43 @@ impl App {
                 active: index == self.active,
             })
             .collect();
-        let lists = hosts::lists::default_path()
+        let host_lists = hosts::lists::default_path()
             .and_then(|path| hosts::lists::load(&path).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // The panes a snippet would reach, looked at once (not once per snippet), and only if
+        // a snippet has a scope.
+        let reached = if self
+            .settings
+            .snippets
+            .list
+            .iter()
+            .any(|snippet| !snippet.scope.is_everywhere())
+        {
+            self.snippet_targets()
+        } else {
+            Vec::new()
+        };
+        let snippets = self
+            .settings
+            .snippets
+            .list
+            .iter()
+            .map(|snippet| {
+                let everywhere = snippet.scope.is_everywhere();
+                palette_entries::SnippetInfo {
+                    name: snippet.name.clone(),
+                    hint: snippets::hint_of(snippet),
+                    scope: (!everywhere).then(|| snippet.scope.describe()),
+                    misses: if everywhere {
+                        Vec::new()
+                    } else {
+                        Self::scope_misses(&snippet.scope, &reached, &host_lists)
+                    },
+                    panes: reached.len(),
+                }
+            })
+            .collect();
+        let lists = host_lists
             .into_iter()
             .map(|list| palette_entries::ListInfo {
                 hosts: list.hosts.len(),
@@ -6478,16 +6565,8 @@ impl App {
             recording: Self::can_record(self.focused())
                 .then(|| self.focused().session.is_recording()),
             profiles: self.profile_choices(),
-            snippets: self
-                .settings
-                .snippets
-                .list
-                .iter()
-                .map(|snippet| palette_entries::SnippetInfo {
-                    name: snippet.name.clone(),
-                    hint: snippets::hint_of(snippet),
-                })
-                .collect(),
+            snippets,
+            show_hidden_snippets: self.snippets_show_hidden,
             layouts: self
                 .settings
                 .layouts
@@ -6533,6 +6612,8 @@ impl App {
         self.menu = None;
         self.profile_menu = None;
         self.input_line_focused = false;
+        // The snippets for other panes stay hidden until asked for, at every opening.
+        self.snippets_show_hidden = false;
         let entries = palette_entries::build(&self.palette_snapshot());
         let visible = palette::visible_rows(Size::new(self.window_width, self.window_height));
         let state = match only {
@@ -6634,6 +6715,19 @@ impl App {
             return Task::none();
         };
         let (id, command) = (entry.id.clone(), entry.command.clone());
+        // "Show hidden snippets" changes the list in place: the palette stays open.
+        if let palette_entries::Command::ShowHiddenSnippets(on) = command {
+            let mut state = state;
+            self.snippets_show_hidden = on;
+            state.replace_entries(palette_entries::build(&self.palette_snapshot()));
+            let focus = iced::widget::operation::focus(state.input_id.clone());
+            let top = iced::widget::operation::scroll_to(
+                state.list_id.clone(),
+                iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 },
+            );
+            self.palette = Some(state);
+            return Task::batch([focus, top]);
+        }
         self.palette_mru.touch(&id);
         self.run_command(command)
     }
@@ -6651,6 +6745,11 @@ impl App {
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
+            // Only meaningful in the open palette (`palette_run` handles it there).
+            Command::ShowHiddenSnippets(on) => {
+                self.snippets_show_hidden = on;
+                Task::none()
+            }
             Command::OpenLayout(name) => {
                 self.open_layout(&name);
                 Task::none()
@@ -6805,7 +6904,10 @@ impl App {
     /// values first; the text then goes the way a paste goes (`snippet_send`).
     fn insert_snippet(&mut self, name: &str) -> Task<Message> {
         // Another question is open: one at a time.
-        if self.pending_run.is_some() || self.pending_paste.is_some() {
+        if self.pending_run.is_some()
+            || self.pending_paste.is_some()
+            || self.snippet_scope_confirm.is_some()
+        {
             return Task::none();
         }
         // Like a paste, a snippet never reaches the shell while the search bar or the name
@@ -6817,6 +6919,35 @@ impl App {
         let Some(snippet) = self.settings.snippets.get(name).cloned() else {
             return Task::none();
         };
+        // Meant for other panes: asked first (the panes are looked at again, they may have changed).
+        if !snippet.scope.is_everywhere() {
+            let reached = self.snippet_targets();
+            let host_lists = hosts::lists::default_path()
+                .and_then(|path| hosts::lists::load(&path).ok())
+                .unwrap_or_default();
+            let misses = Self::scope_misses(&snippet.scope, &reached, &host_lists);
+            if !misses.is_empty() {
+                self.menu = None;
+                self.profile_menu = None;
+                self.input_line_focused = false;
+                self.snippet_scope_confirm = Some(snippet_scope::Pending {
+                    name: snippet.name.clone(),
+                    scope: snippet.scope.describe(),
+                    misses,
+                    total: reached.len(),
+                });
+                // Cancel (the first button) has the focus; Enter keeps cancelling.
+                self.confirm_focus = focus::Ring::starting_at(0);
+                focus::clear(focus::Scope::SnippetScopeConfirm);
+                return Task::none();
+            }
+        }
+        self.insert_snippet_now(snippet)
+    }
+
+    /// Inserts a snippet whose scope was checked (or that the user wants anyway): the card asks
+    /// for the placeholder values first, if it has any.
+    fn insert_snippet_now(&mut self, snippet: snippets::Snippet) -> Task<Message> {
         if snippets::placeholders(&snippet.text).is_empty() {
             return self.snippet_send(snippet.text, snippet.enter);
         }
@@ -6824,7 +6955,8 @@ impl App {
         self.profile_menu = None;
         self.input_line_focused = false;
         focus::clear(focus::Scope::SnippetCard);
-        let card = snippet_card::State::new(snippet, self.snippet_values.get(name));
+        let values = self.snippet_values.get(&snippet.name);
+        let card = snippet_card::State::new(snippet, values);
         let focus = card.focus_first().map(Message::SnippetCard);
         self.snippet_card = Some(card);
         focus
@@ -6842,6 +6974,99 @@ impl App {
         }
         let source = self.focused().id;
         self.paste_with(source, text, Some(enter))
+    }
+
+    /// The panes a snippet from the focused pane would reach (with broadcast: all the
+    /// participating ones, else the focused one), with their labels and what they are.
+    fn snippet_targets(&self) -> Vec<(String, snippet_scope::Target)> {
+        let focused = self.focused().id;
+        let mut ids = self.input_targets(Origin::Snippet(focused, false));
+        if ids.is_empty() {
+            ids.push(focused);
+        }
+        ids.into_iter()
+            .filter_map(|id| {
+                let (index, handle) = self.locate(id)?;
+                let pane = self.tabs[index].panes.get(handle)?;
+                Some((Self::pane_label(pane), self.scope_target(index, pane)))
+            })
+            .collect()
+    }
+
+    /// What a pane is for the scope of a snippet: its remote hosts (the one Patina connected
+    /// it to or the ssh/tsh running in it, then the host its prompt shows unless that is this
+    /// computer), its profile and its tab's group. A best guess, not a safety check.
+    fn scope_target(&self, index: usize, pane: &Pane) -> snippet_scope::Target {
+        let mut target = snippet_scope::Target {
+            hosts: Vec::new(),
+            profile: pane.profile.clone(),
+            group: self.tabs[index]
+                .group
+                .as_ref()
+                .map(|group| group.name.clone()),
+        };
+        if let Some(host) = &pane.host {
+            target.add_host(host);
+        } else if let Some(seen) = pane
+            .session
+            .foreground_command()
+            .and_then(|argv| picker::seen_connection(&argv))
+        {
+            target.add_host(&seen.host);
+        }
+        if let Some(identity) = pane.prompt.current() {
+            if !snippet_scope::is_local_name(&identity.host, snippet_scope::local_hostname()) {
+                target.add_host(&identity.host);
+            }
+        }
+        target
+    }
+
+    /// The labels of the panes in `reached` that `scope` does not fit.
+    fn scope_misses(
+        scope: &snippet_scope::Scope,
+        reached: &[(String, snippet_scope::Target)],
+        lists: &[hosts::lists::HostList],
+    ) -> Vec<String> {
+        reached
+            .iter()
+            .filter(|(_, target)| !snippet_scope::matches(scope, target, lists))
+            .map(|(label, _)| label.clone())
+            .collect()
+    }
+
+    /// The answer to "insert anyway?".
+    fn snippet_scope_message(&mut self, message: snippet_scope::Msg) -> Task<Message> {
+        let Some(pending) = self.snippet_scope_confirm.take() else {
+            return Task::none();
+        };
+        focus::clear(focus::Scope::SnippetScopeConfirm);
+        if message != snippet_scope::Msg::Insert {
+            return Task::none();
+        }
+        // The snippet may have changed or gone meanwhile; the checks of a paste still follow.
+        match self.settings.snippets.get(&pending.name).cloned() {
+            Some(snippet) => self.insert_snippet_now(snippet),
+            None => Task::none(),
+        }
+    }
+
+    /// Keys while "insert anyway?" is open: Enter and Escape cancel; Tab moves between the
+    /// buttons, Enter and Space press the one with the focus.
+    fn snippet_scope_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        if matches!(key, Key::Named(Named::Escape)) {
+            return self.snippet_scope_message(snippet_scope::Msg::Cancel);
+        }
+        match focus::card_key(
+            &mut self.confirm_focus,
+            focus::Scope::SnippetScopeConfirm,
+            key,
+            modifiers,
+            (Named::Enter, snippet_scope::Msg::Cancel),
+        ) {
+            Some(message) => self.snippet_scope_message(message),
+            None => Task::none(),
+        }
     }
 
     fn snippet_card_message(&mut self, message: snippet_card::Msg) -> Task<Message> {
@@ -7293,6 +7518,10 @@ impl App {
             (self.pending_paste.is_some(), Key::PasteConfirm),
             (self.pending_run.is_some(), Key::RunConfirm),
             (self.link_confirm.is_some(), Key::LinkConfirm),
+            (
+                self.snippet_scope_confirm.is_some(),
+                Key::SnippetScopeConfirm,
+            ),
             (self.host_dialog.is_some(), Key::HostDialog),
             (self.snippet_card.is_some(), Key::SnippetCard),
             (self.picker.is_some(), Key::Picker),
@@ -10354,6 +10583,7 @@ mod tests {
                 description: "d".into(),
                 text: "ls".into(),
                 enter: false,
+                scope: Default::default(),
             });
             changed
         };
@@ -16424,6 +16654,7 @@ mod tests {
             description: String::new(),
             text: text.into(),
             enter,
+            scope: Default::default(),
         });
     }
 
@@ -16677,6 +16908,207 @@ mod tests {
         assert!(stays_silent(&app, &ids[1..], "ex-2"));
     }
 
+    fn web_only(app: &mut App, name: &str, text: &str) {
+        snip(app, name, text, true);
+        if let Some(snippet) = app.settings.snippets.list.last_mut() {
+            snippet.scope.hosts = vec!["web-*".into()];
+        }
+    }
+
+    fn palette_titles(app: &App) -> Vec<String> {
+        let state = app.palette.as_ref().expect("the palette is open");
+        (0..)
+            .map_while(|i| state.entry_at(i))
+            .map(|entry| entry.title.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_snippet_for_other_hosts_asks_before_it_is_inserted() {
+        let mut app = app();
+        let id = app.focused().id;
+        web_only(&mut app, "Web", "echo sc-$((3*3))");
+        let _ = insert(&mut app, "Web");
+        let pending = app.snippet_scope_confirm.clone().expect("asks first");
+        assert_eq!(pending.misses, [format!("#{id}")]);
+        assert_eq!((pending.total, pending.scope.as_str()), (1, "web-*"));
+        assert_eq!(
+            snippet_scope::question(&pending),
+            "“Web” is meant for other panes. Insert anyway?"
+        );
+        assert!(app.dialog_open());
+        let _ = snippet_scope::dialog(&pending, 1.0, Some(0));
+        // Modal: typing and pasting reach nothing; Enter cancels.
+        type_text(&mut app, "zz");
+        let _ = app.update(Message::Paste(Some("echo pasted\n".into())));
+        assert_eq!(app.focused().line.line(), "");
+        enter(&mut app);
+        assert!(app.snippet_scope_confirm.is_none());
+        assert!(stays_silent(&app, &[id], "sc-9"));
+        // Escape cancels too; "Insert anyway" inserts.
+        let _ = insert(&mut app, "Web");
+        escape(&mut app);
+        assert!(app.snippet_scope_confirm.is_none());
+        let _ = insert(&mut app, "Web");
+        let _ = app.update(Message::SnippetScope(snippet_scope::Msg::Insert));
+        assert!(app.snippet_scope_confirm.is_none());
+        assert!(wait_for(&app, "sc-9"), "{}", screen(&app));
+        // In a pane connected to a matching host it is inserted at once.
+        app.pane_mut(id).unwrap().host = Some("web-01".into());
+        let _ = insert(&mut app, "Web");
+        assert!(app.snippet_scope_confirm.is_none());
+        // A profile or "local" scope fits the local shell pane.
+        app.pane_mut(id).unwrap().host = None;
+        app.pane_mut(id).unwrap().profile = Some("Work".into());
+        snip(&mut app, "Mine", "echo pr-$((2*4))", true);
+        app.settings
+            .snippets
+            .list
+            .last_mut()
+            .unwrap()
+            .scope
+            .profiles = vec!["WORK".into()];
+        let _ = insert(&mut app, "Mine");
+        assert!(app.snippet_scope_confirm.is_none());
+        assert!(wait_for(&app, "pr-8"), "{}", screen(&app));
+        snip(&mut app, "Here", "true", false);
+        app.settings.snippets.list.last_mut().unwrap().scope.local = true;
+        let _ = insert(&mut app, "Here");
+        assert!(app.snippet_scope_confirm.is_none());
+        // The question goes along with a snippet that is gone by the answer.
+        let _ = insert(&mut app, "Web");
+        assert!(app.snippet_scope_confirm.is_some());
+        app.settings.snippets.list.clear();
+        let _ = app.update(Message::SnippetScope(snippet_scope::Msg::Insert));
+        assert!(app.snippet_scope_confirm.is_none() && app.snippet_card.is_none());
+    }
+
+    #[test]
+    fn insert_anyway_still_meets_the_live_host_guard() {
+        let mut app = app();
+        let id = app.focused().id;
+        make_live(&mut app, id, "db-live-01");
+        web_only(&mut app, "Wipe", "rm -rf /tmp/patina-scope-none");
+        let _ = insert(&mut app, "Wipe");
+        assert_eq!(
+            app.snippet_scope_confirm.as_ref().map(|p| p.misses.clone()),
+            Some(vec!["db-live-01".to_owned()])
+        );
+        let _ = app.update(Message::SnippetScope(snippet_scope::Msg::Insert));
+        assert!(app.pending_run.is_some(), "the live guard asks as well");
+    }
+
+    #[test]
+    fn the_palette_hides_snippets_for_other_panes_until_asked() {
+        let mut app = app();
+        snip(&mut app, "Everywhere", "ls", false);
+        web_only(&mut app, "Web", "ls");
+        let _ = app.open_snippets();
+        assert_eq!(
+            palette_titles(&app),
+            ["Everywhere", "Show hidden snippets (1)"]
+        );
+        let _ = app.palette_run(1);
+        assert!(app.snippets_show_hidden);
+        assert!(app.palette.is_some(), "the palette stays open");
+        assert_eq!(
+            palette_titles(&app),
+            ["Everywhere", "Web", "Hide snippets for other panes"]
+        );
+        let state = app.palette.as_ref().unwrap();
+        assert!(state.entry_at(1).unwrap().dimmed);
+        assert!(!app
+            .palette_mru
+            .ids()
+            .iter()
+            .any(|id| id.starts_with("snippets:")));
+        // Running the dimmed one asks first.
+        let _ = app.palette_run(1);
+        assert!(app.palette.is_none() && app.snippet_scope_confirm.is_some());
+        let _ = app.update(Message::SnippetScope(snippet_scope::Msg::Cancel));
+        // Every opening starts with them hidden again.
+        let _ = app.open_palette(None);
+        assert!(!app.snippets_show_hidden);
+        assert!(palette_titles(&app).contains(&"Show hidden snippets (1)".to_owned()));
+        app.palette = None;
+        // In a web pane it is offered as usual.
+        let id = app.focused().id;
+        app.pane_mut(id).unwrap().host = Some("web-7".into());
+        let _ = app.open_snippets();
+        let mut titles = palette_titles(&app);
+        titles.sort();
+        assert_eq!(
+            titles,
+            ["Everywhere", "Web"],
+            "no hidden row (Web was used: first)"
+        );
+    }
+
+    #[test]
+    fn with_broadcast_a_snippet_must_fit_every_participating_pane() {
+        let mut app = app_with_group(3, true);
+        let ids = tab_panes(&app, 1);
+        for (index, host) in ["web-1", "web-2", "db-1"].iter().enumerate() {
+            app.pane_mut(ids[index]).unwrap().host = Some((*host).to_owned());
+            app.pane_mut(ids[index]).unwrap().live = false;
+        }
+        web_only(&mut app, "Web", "echo bc-$((1+2))");
+        let _ = insert(&mut app, "Web");
+        let pending = app
+            .snippet_scope_confirm
+            .clone()
+            .expect("one pane does not fit");
+        assert_eq!(
+            (pending.misses.clone(), pending.total),
+            (vec!["db-1".to_owned()], 3)
+        );
+        assert_eq!(
+            snippet_scope::question(&pending),
+            "“Web” does not fit 1 of the 3 panes. Insert anyway?"
+        );
+        let _ = app.update(Message::SnippetScope(snippet_scope::Msg::Cancel));
+        let snapshot = app.palette_snapshot();
+        let info = snapshot.snippets.iter().find(|s| s.name == "Web").unwrap();
+        assert_eq!(
+            (info.misses.clone(), info.panes),
+            (vec!["db-1".to_owned()], 3)
+        );
+        // Left out of the broadcast, the db pane no longer counts.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        let _ = insert(&mut app, "Web");
+        assert!(app.snippet_scope_confirm.is_none());
+        // Two panes with Enter: the usual question of a paste follows.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::ConfirmPaste));
+        assert!(wait_for_all(&app, &ids[..2], "bc-3"));
+        // A group scope fits all of them.
+        snip(&mut app, "Group", "true", false);
+        app.settings
+            .snippets
+            .list
+            .last_mut()
+            .unwrap()
+            .scope
+            .host_lists = vec!["dns live".into()];
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        let _ = insert(&mut app, "Group");
+        assert!(app.snippet_scope_confirm.is_none());
+    }
+
+    #[test]
+    fn the_settings_know_the_focused_pane_for_the_preview() {
+        let mut app = app();
+        let id = app.focused().id;
+        app.pane_mut(id).unwrap().host = Some("web-3".into());
+        app.open_settings();
+        let context = app
+            .settings_dialog
+            .as_ref()
+            .and_then(|dialog| dialog.snippets.context.clone())
+            .expect("set when the dialog opens");
+        assert_eq!(context.label, "web-3");
+        assert_eq!(context.target.hosts, ["web-3"]);
+    }
+
     #[test]
     fn placeholders_are_asked_for_in_a_card_that_is_modal_and_remembers_values() {
         let mut app = app();
@@ -16893,6 +17325,7 @@ mod tests {
             description: "d".into(),
             text: "ls".into(),
             enter: false,
+            scope: Default::default(),
         });
         let _ = app.update(Message::SettingsChanged(changed));
         assert!(

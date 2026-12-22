@@ -270,6 +270,8 @@ pub enum Scope {
     PasteConfirm,
     RunConfirm,
     LinkConfirm,
+    /// The question before a snippet goes to panes it is not meant for.
+    SnippetScopeConfirm,
     WhatsNew,
     Bars,
     SnippetCard,

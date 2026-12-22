@@ -101,6 +101,8 @@ pub enum Command {
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
     /// the text then takes the path of a paste: broadcast, confirmations, the live host guard).
     InsertSnippet(String),
+    /// List the snippets meant for other panes too (dimmed), or hide them again.
+    ShowHiddenSnippets(bool),
     /// Open the saved layout of this name: its tabs are added (host panes open disconnected).
     OpenLayout(String),
     /// Save the visible tab as a new layout (the settings then show it, to be named).
@@ -130,6 +132,8 @@ pub struct PaletteEntry {
     /// The shortcut as the keymap has it now (localised, e.g. "Ctrl+Shift+T").
     pub shortcut: Option<String>,
     pub command: Command,
+    /// Shown greyed out: a snippet meant for other panes (listed on request).
+    pub dimmed: bool,
 }
 
 /// A tab as the palette sees it.
@@ -154,11 +158,17 @@ pub struct ProfileInfo {
 }
 
 /// A snippet as the palette sees it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SnippetInfo {
     pub name: String,
     /// Its description, or the first line of its text.
     pub hint: String,
+    /// Its scope, described (`None`: offered everywhere).
+    pub scope: Option<String>,
+    /// The panes it would reach but does not fit (labels); empty: it fits them all.
+    pub misses: Vec<String>,
+    /// How many panes it would reach (more than one with broadcast on).
+    pub panes: usize,
 }
 
 /// A saved layout as the palette sees it.
@@ -199,6 +209,8 @@ pub struct Snapshot<'a> {
     pub profiles: Vec<ProfileInfo>,
     /// The snippets, in the user's order.
     pub snippets: Vec<SnippetInfo>,
+    /// List the snippets that do not fit the focused pane too (dimmed).
+    pub show_hidden_snippets: bool,
     /// The saved layouts, in the user's order.
     pub layouts: Vec<LayoutInfo>,
     /// The colour scheme setting in use (marked in the list of schemes).
@@ -293,6 +305,7 @@ fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         .filter(|action| action_offered(*action, snapshot))
     {
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("action:{}", action.id()),
             kind: Kind::Action,
             title: action.label().to_owned(),
@@ -319,6 +332,7 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             None => (tr(english).to_owned(), tr_in(other, english).to_owned()),
         };
         out.push(PaletteEntry {
+            dimmed: false,
             id,
             kind: Kind::Action,
             title,
@@ -396,6 +410,7 @@ fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     };
     let other = i18n::other_language();
     out.push(PaletteEntry {
+        dimmed: false,
         id: "recording:toggle".to_owned(),
         kind: Kind::Recording,
         title: tr(english).to_owned(),
@@ -417,6 +432,7 @@ fn profiles(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             label.clone()
         };
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("profile:{}", profile.name),
             kind: Kind::Profile,
             title: fill(tr("New tab: {name}"), &[("name", &label)]),
@@ -431,21 +447,84 @@ fn profiles(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-/// One entry per snippet: its name, with the description or the first line as the hint.
+/// Most pane labels named in the hint of a snippet that does not fit.
+const MISSES_IN_HINT: usize = 3;
+
+/// One entry per snippet that fits the focused pane (with broadcast: every participating
+/// pane): its name, with the description or the first line as the hint. The others are
+/// hidden behind one row "Show hidden snippets", which lists them dimmed, with their scope.
 fn snippets(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let mut hidden = 0;
+    let mut dimmed = 0;
     for snippet in snapshot.snippets.iter().take(MAX_SNIPPETS) {
         let title = plain(&snippet.name);
         if title.is_empty() {
             continue;
         }
+        let fits = snippet.misses.is_empty();
+        if !fits && !snapshot.show_hidden_snippets {
+            hidden += 1;
+            continue;
+        }
+        let hint = if fits {
+            plain(&snippet.hint)
+        } else {
+            dimmed += 1;
+            let scope = snippet.scope.clone().unwrap_or_default();
+            if snippet.panes > 1 {
+                let mut panes = snippet
+                    .misses
+                    .iter()
+                    .take(MISSES_IN_HINT)
+                    .map(|label| plain(label))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if snippet.misses.len() > MISSES_IN_HINT {
+                    panes += ", …";
+                }
+                fill(
+                    tr("Only for {scope} · does not fit {panes}"),
+                    &[("panes", &panes), ("scope", &scope)],
+                )
+            } else {
+                fill(tr("Only for {scope}"), &[("scope", &scope)])
+            }
+        };
         out.push(PaletteEntry {
+            dimmed: !fits,
             id: format!("snippet:{}", snippet.name),
             kind: Kind::Snippet,
             title,
             alt_title: None,
-            hint: Some(plain(&snippet.hint)).filter(|hint| !hint.is_empty()),
+            hint: Some(plain(&hint)).filter(|hint| !hint.is_empty()),
             shortcut: None,
             command: Command::InsertSnippet(snippet.name.clone()),
+        });
+    }
+    let toggle = if hidden > 0 {
+        Some((
+            fill(
+                tr("Show hidden snippets ({count})"),
+                &[("count", &hidden.to_string())],
+            ),
+            Some(tr("Snippets for other hosts, dimmed").to_owned()),
+            true,
+        ))
+    } else if dimmed > 0 {
+        Some((tr("Hide snippets for other panes").to_owned(), None, false))
+    } else {
+        None
+    };
+    if let Some((title, hint, on)) = toggle {
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: "snippets:show-hidden".to_owned(),
+            kind: Kind::Snippet,
+            title,
+            alt_title: None,
+            hint,
+            shortcut: None,
+            command: Command::ShowHiddenSnippets(on),
         });
     }
 }
@@ -459,6 +538,7 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             continue;
         }
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("layout:open:{}", layout.name),
             kind: Kind::Layout,
             title: fill(tr("Open layout: {name}"), &[("name", &name)]),
@@ -484,6 +564,7 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         ),
     ] {
         out.push(PaletteEntry {
+            dimmed: false,
             id: id.to_owned(),
             kind: Kind::Layout,
             title: tr(english).to_owned(),
@@ -509,6 +590,7 @@ fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             });
         }
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("tab:{}", tab.id),
             kind: Kind::Tab,
             title: plain(&tab.title),
@@ -525,6 +607,7 @@ fn settings_pages(out: &mut Vec<PaletteEntry>) {
     for category in Category::ALL {
         let page = category.english_label();
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("settings:{page}"),
             kind: Kind::Settings,
             title: fill(tr("Settings: {page}"), &[("page", category.label())]),
@@ -551,6 +634,7 @@ fn host_lists(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             count => fill(tr("{count} hosts"), &[("count", &count.to_string())]),
         };
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("list:{}", list.name),
             kind: Kind::HostList,
             title: fill(tr("Open host list: {name}"), &[("name", &name)]),
@@ -577,6 +661,7 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             name.clone()
         };
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("scheme:{}", setting.id()),
             kind: Kind::Scheme,
             title: fill(tr("Color scheme: {name}"), &[("name", &name)]),
@@ -594,6 +679,7 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
 /// "What's new": always offered.
 fn info(out: &mut Vec<PaletteEntry>) {
     out.push(PaletteEntry {
+        dimmed: false,
         id: "info:whats_new".to_owned(),
         kind: Kind::Info,
         title: tr("What's new").to_owned(),
@@ -674,12 +760,15 @@ mod tests {
                 SnippetInfo {
                     name: "Disk usage".into(),
                     hint: "df -h".into(),
+                    ..Default::default()
                 },
                 SnippetInfo {
                     name: "Copy to host".into(),
                     hint: "Copies a file".into(),
+                    ..Default::default()
                 },
             ],
+            show_hidden_snippets: false,
             layouts: vec![LayoutInfo {
                 name: "Ops".into(),
                 hint: "2 tabs, 3 panes".into(),
@@ -1011,6 +1100,106 @@ mod tests {
         assert!(start[0].shortcut.is_none());
     }
 
+    fn scoped(name: &str, misses: &[&str], panes: usize) -> SnippetInfo {
+        SnippetInfo {
+            name: name.into(),
+            hint: "hint".into(),
+            scope: Some("web-*".into()),
+            misses: misses.iter().map(|m| (*m).to_owned()).collect(),
+            panes,
+        }
+    }
+
+    fn snippet_rows(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
+        build(snapshot)
+            .into_iter()
+            .filter(|entry| entry.kind == Kind::Snippet)
+            .collect()
+    }
+
+    #[test]
+    fn snippets_for_other_panes_are_hidden_behind_one_row() {
+        let keymap = Keymap::default();
+        let mut state = Snapshot {
+            snippets: vec![
+                scoped("Fits", &[], 1),
+                scoped("Web only", &["#3"], 1),
+                scoped("Also web", &["db-01"], 1),
+            ],
+            ..snapshot(&keymap)
+        };
+        let rows = snippet_rows(&state);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Fits", "Show hidden snippets (2)"]);
+        assert!(!rows[0].dimmed);
+        assert_eq!(rows[0].hint.as_deref(), Some("hint"));
+        assert_eq!(rows[1].command, Command::ShowHiddenSnippets(true));
+        assert_eq!(rows[1].id, "snippets:show-hidden");
+        assert_eq!(
+            rows[1].hint.as_deref(),
+            Some("Snippets for other hosts, dimmed")
+        );
+        // Shown: dimmed with their scope, and the row to hide them again.
+        state.show_hidden_snippets = true;
+        let rows = snippet_rows(&state);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Fits",
+                "Web only",
+                "Also web",
+                "Hide snippets for other panes"
+            ]
+        );
+        assert_eq!(
+            rows.iter().map(|row| row.dimmed).collect::<Vec<_>>(),
+            [false, true, true, false]
+        );
+        assert_eq!(rows[1].hint.as_deref(), Some("Only for web-*"));
+        assert_eq!(rows[1].command, Command::InsertSnippet("Web only".into()));
+        assert_eq!(rows[3].command, Command::ShowHiddenSnippets(false));
+        // Nothing hidden: no extra row, either way.
+        for show in [false, true] {
+            let all_fit = Snapshot {
+                snippets: vec![scoped("Fits", &[], 1)],
+                show_hidden_snippets: show,
+                ..snapshot(&keymap)
+            };
+            assert_eq!(snippet_rows(&all_fit).len(), 1);
+        }
+    }
+
+    #[test]
+    fn with_broadcast_the_hint_names_the_panes_that_do_not_fit() {
+        let keymap = Keymap::default();
+        let state = Snapshot {
+            snippets: vec![
+                scoped("Two", &["db-01", "#4"], 3),
+                scoped("Many", &["a", "b", "c", "d"], 5),
+            ],
+            show_hidden_snippets: true,
+            ..snapshot(&keymap)
+        };
+        let rows = snippet_rows(&state);
+        assert_eq!(
+            rows[0].hint.as_deref(),
+            Some("Only for web-* · does not fit db-01, #4")
+        );
+        assert_eq!(
+            rows[1].hint.as_deref(),
+            Some("Only for web-* · does not fit a, b, c, …")
+        );
+        // German.
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = snippet_rows(&Snapshot {
+            show_hidden_snippets: false,
+            ..state.clone()
+        });
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german[0].title, "Ausgeblendete Snippets anzeigen (2)");
+    }
+
     #[test]
     fn every_snippet_gets_an_entry_with_its_hint_and_runs_by_name() {
         let keymap = Keymap::default();
@@ -1037,6 +1226,7 @@ mod tests {
             snippets: vec![SnippetInfo {
                 name: "a\u{1b}[31m\nb".into(),
                 hint: "x\u{7}\u{202e}y".into(),
+                ..Default::default()
             }],
             ..snapshot(&keymap)
         };
@@ -1059,6 +1249,7 @@ mod tests {
             snippets: vec![SnippetInfo {
                 name: "\u{1b}".into(),
                 hint: String::new(),
+                ..Default::default()
             }],
             ..snapshot(&keymap)
         };
@@ -1259,6 +1450,7 @@ mod tests {
                 .map(|n| SnippetInfo {
                     name: format!("s{n}"),
                     hint: String::new(),
+                    ..Default::default()
                 })
                 .collect(),
             ..snapshot(&keymap)

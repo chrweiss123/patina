@@ -155,6 +155,8 @@ pub enum Change {
     ProfileScheme(usize, Option<SchemeSetting>),
     /// "Send Enter" of the snippet at this index of the list.
     SnippetEnter(usize, bool),
+    /// "Local panes" in the scope of the snippet at this index of the list.
+    SnippetLocal(usize, bool),
     /// What the first window opens at start.
     OnStart(crate::config::OnStart),
 }
@@ -202,6 +204,11 @@ impl Change {
             Change::SnippetEnter(index, value) => {
                 if let Some(snippet) = settings.snippets.list.get_mut(index) {
                     snippet.enter = value;
+                }
+            }
+            Change::SnippetLocal(index, value) => {
+                if let Some(snippet) = settings.snippets.list.get_mut(index) {
+                    snippet.scope.local = value;
                 }
             }
             Change::OnStart(value) => settings.general.on_start = value,

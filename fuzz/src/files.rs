@@ -12,6 +12,7 @@ use crate::keymap::Keymap;
 use crate::layouts;
 use crate::schemes::CUSTOM_PREFIX;
 use crate::session_state::{self, Layout, Snapshot};
+use crate::snippet_scope;
 use crate::snippets;
 use crate::themefile;
 
@@ -106,7 +107,7 @@ pub fn hosts_toml(data: &[u8]) {
     );
 }
 
-/// `snippets.toml`: parse, write, parse again.
+/// `snippets.toml`: parse, write, parse again; match the scopes against a few panes.
 pub fn snippets_toml(data: &[u8]) {
     let Some(text) = utf8(data) else {
         return;
@@ -114,10 +115,35 @@ pub fn snippets_toml(data: &[u8]) {
     let parsed = snippets::parse(text);
     let _ = parsed.notices();
     let _ = parsed.log_line();
+    // A local pane, a host pane with the built-in profile, a tab of a group.
+    let mut web = snippet_scope::Target {
+        profile: Some("Default".to_owned()),
+        ..Default::default()
+    };
+    web.add_host("web-01.example.com");
+    let targets = [
+        snippet_scope::Target::default(),
+        web,
+        snippet_scope::Target {
+            group: Some("Production".to_owned()),
+            ..Default::default()
+        },
+    ];
     for snippet in &parsed.snippets.list {
         let _ = snippets::segments(&snippet.text);
         let _ = snippets::placeholders(&snippet.text);
         let _ = snippets::hint_of(snippet);
+        // A scope that was read is one the settings would accept.
+        assert_eq!(snippet.scope.check(), Ok(()), "{:?}", snippet.scope);
+        let _ = snippet.scope.describe();
+        for target in &targets {
+            let _ = snippet_scope::matches(&snippet.scope, target, &[]);
+        }
+    }
+    // The data as a pattern and a host name (split at the first line break).
+    if let Some((pattern, host)) = text.split_once('\n') {
+        let _ = snippet_scope::host_matches(pattern, host);
+        let _ = snippet_scope::is_local_name(host, pattern);
     }
     let (written, omitted) = snippets::serialize_capped(&parsed.snippets);
     if omitted == 0 {

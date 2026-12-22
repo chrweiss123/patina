@@ -1,0 +1,20 @@
+[[snippet]]
+name = "Restart nginx"
+text = "sudo systemctl restart nginx"
+enter = true
+hosts = [
+    "web-*",
+    "db?.example.com", # comment
+]
+host_lists = ["Production"]
+profiles = ['Work']
+local = true
+
+[[snippet]]
+name = "Broken array"
+text = "ls"
+hosts = ["web-*"
+[[snippet]]
+name = "After"
+text = "df -h"
+local = false

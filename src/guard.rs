@@ -67,6 +67,14 @@ pub fn is_live(host: &str, pattern: &str) -> bool {
         })
 }
 
+/// Whether the glob `pattern` (`*` any run of characters, `?` one character) matches the whole
+/// `text`, ignoring case. Unlike [`is_live`], an entry without wildcards must equal the text.
+pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let text: Vec<char> = text.to_lowercase().chars().collect();
+    glob(&pattern, &text)
+}
+
 /// Glob match of the whole `text` with `*` and `?` (iterative, no recursion).
 fn glob(pattern: &[char], text: &[char]) -> bool {
     let (mut p, mut t) = (0, 0);

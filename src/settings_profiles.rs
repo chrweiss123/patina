@@ -160,8 +160,14 @@ impl State {
         let list = &mut settings.profiles;
         if edited.name {
             // A name that cannot be used is not applied (the page shows why).
-            let _ = list.rename(index, &self.name);
+            let old = list.list[index].name.clone();
+            if list.rename(index, &self.name).is_ok() {
+                // Snippets meant for the profile follow its new name.
+                let new = list.list[index].name.clone();
+                settings.snippets.rename_profile(&old, &new);
+            }
         }
+        let list = &mut settings.profiles;
         let profile = &mut list.list[index];
         if edited.shell && path_ok(self.shell.trim()) {
             profile.shell = self.shell.trim().to_owned();

@@ -313,6 +313,7 @@ mod tests {
             description: String::new(),
             text: text.into(),
             enter,
+            scope: Default::default(),
         }
     }
 

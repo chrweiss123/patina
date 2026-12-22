@@ -75,6 +75,7 @@ mod patina {
     pub mod settings_ui;
     pub mod shellint;
     pub mod snippet_card;
+    pub mod snippet_scope;
     pub mod snippets;
     pub mod startup;
     pub mod subprocess;

@@ -60,6 +60,8 @@ pub struct Snippet {
     pub text: String,
     /// Press Enter after the text.
     pub enter: bool,
+    /// Where it is offered (see `snippet_scope.rs`); empty: everywhere.
+    pub scope: crate::snippet_scope::Scope,
 }
 
 /// All snippets, in the order the user keeps them.
@@ -111,6 +113,7 @@ impl Snippets {
             description: String::new(),
             text: STARTER_TEXT.to_owned(),
             enter: false,
+            scope: Default::default(),
         });
         Some(self.list.len() - 1)
     }
@@ -158,6 +161,15 @@ impl Snippets {
     /// Brings values from the UI into their limits (the file reader does the full check).
     pub fn limited(&mut self) {
         self.list.truncate(MAX_SNIPPETS);
+    }
+
+    /// A profile was renamed: the scopes that name it follow.
+    pub fn rename_profile(&mut self, old: &str, new: &str) -> bool {
+        let mut changed = false;
+        for snippet in &mut self.list {
+            changed |= snippet.scope.rename_profile(old, new);
+        }
+        changed
     }
 }
 
@@ -442,6 +454,7 @@ enum Fault {
     Text,
     Placeholders,
     Value,
+    Scope,
 }
 
 impl Fault {
@@ -452,6 +465,7 @@ impl Fault {
             Fault::Text => tr("text missing, empty, too long or with control characters"),
             Fault::Placeholders => tr("too many placeholders"),
             Fault::Value => tr("a value of the wrong kind"),
+            Fault::Scope => tr("scope with invalid or too many entries"),
         }
     }
 }
@@ -463,6 +477,10 @@ struct Raw {
     description: Option<Value>,
     text: Option<Value>,
     enter: Option<Value>,
+    hosts: Option<Value>,
+    host_lists: Option<Value>,
+    profiles: Option<Value>,
+    local: Option<Value>,
     seen: HashSet<String>,
 }
 
@@ -540,8 +558,32 @@ pub fn parse(text: &str) -> Parsed {
     // Content of a section Patina does not know is skipped.
     let mut skipping = false;
     let mut names: HashSet<String> = HashSet::new();
-    for line in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
-        match config::parse_line(line) {
+    let lines: Vec<&str> = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .collect();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        index += 1;
+        // An array may go on in the next lines; a broken one costs only its own lines.
+        let parsed_line = match config::parse_line(line) {
+            Some(Line::ArrayStart(key, first)) => {
+                match config::scan_array(first, &lines[index..]) {
+                    Ok((items, used)) => {
+                        index += used;
+                        Some(Line::Pair(key, Value::Array(items)))
+                    }
+                    Err(skip) => {
+                        index += skip;
+                        None
+                    }
+                }
+            }
+            other => other,
+        };
+        match parsed_line {
             None if config::is_header_line(line) => {
                 // A header that is not understood: the entry before it ends, and its keys are skipped.
                 finish(&mut raw, &mut parsed, &mut names);
@@ -582,6 +624,10 @@ pub fn parse(text: &str) -> Parsed {
                     "description" => entry.description = Some(value),
                     "text" => entry.text = Some(value),
                     "enter" => entry.enter = Some(value),
+                    "hosts" => entry.hosts = Some(value),
+                    "host_lists" => entry.host_lists = Some(value),
+                    "profiles" => entry.profiles = Some(value),
+                    "local" => entry.local = Some(value),
                     _ => parsed.unknown += 1,
                 }
             }
@@ -634,6 +680,27 @@ fn finish(raw: &mut Option<Raw>, parsed: &mut Parsed, names: &mut HashSet<String
         Some(Value::Bool(flag)) => flag,
         Some(_) => return fault(Fault::Value),
     };
+    let mut scope = crate::snippet_scope::Scope::default();
+    for (value, items) in [
+        (raw.hosts, &mut scope.hosts),
+        (raw.host_lists, &mut scope.host_lists),
+        (raw.profiles, &mut scope.profiles),
+    ] {
+        match value {
+            None => {}
+            Some(Value::Array(list)) => *items = list,
+            Some(_) => return fault(Fault::Value),
+        }
+    }
+    scope.local = match raw.local {
+        None => false,
+        Some(Value::Bool(flag)) => flag,
+        Some(_) => return fault(Fault::Value),
+    };
+    // A scope that cannot be used drops the entry: offering it everywhere instead would widen it silently.
+    if scope.check().is_err() {
+        return fault(Fault::Scope);
+    }
     if !names.insert(name.to_lowercase()) {
         return fault(Fault::Duplicate);
     }
@@ -647,6 +714,7 @@ fn finish(raw: &mut Option<Raw>, parsed: &mut Parsed, names: &mut HashSet<String
         description,
         text: cleaned,
         enter,
+        scope,
     });
 }
 
@@ -663,7 +731,8 @@ pub fn serialize_capped(snippets: &Snippets) -> (String, usize) {
     let mut out = String::from(
         "# Patina snippets. Plain text: do not store secrets here.\n\
          # Insert them from the command palette (Ctrl+Shift+P) or the context menu.\n\
-         # {{name}} in a text asks for a value before the snippet is inserted.\n",
+         # {{name}} in a text asks for a value before the snippet is inserted.\n\
+         # hosts/host_lists/profiles/local limit where a snippet is offered.\n",
     );
     for snippet in snippets.list.iter().take(MAX_SNIPPETS) {
         let mut entry = String::from("\n[[snippet]]\n");
@@ -676,6 +745,19 @@ pub fn serialize_capped(snippets: &Snippets) -> (String, usize) {
         }
         entry.push_str(&format!("text = {}\n", config::quote(&snippet.text)));
         entry.push_str(&format!("enter = {}\n", snippet.enter));
+        let scope = &snippet.scope;
+        for (key, items) in [
+            ("hosts", &scope.hosts),
+            ("host_lists", &scope.host_lists),
+            ("profiles", &scope.profiles),
+        ] {
+            if !items.is_empty() {
+                entry.push_str(&format!("{key} = {}\n", config::array(items)));
+            }
+        }
+        if scope.local {
+            entry.push_str("local = true\n");
+        }
         if out.len() as u64 + entry.len() as u64 > MAX_FILE_BYTES {
             omitted += 1;
         } else {
@@ -778,6 +860,7 @@ mod tests {
             description: String::new(),
             text: text.to_owned(),
             enter,
+            scope: Default::default(),
         }
     }
 
@@ -1107,6 +1190,7 @@ mod tests {
                     description: "Ünï ✓ — 日本".into(),
                     text: "echo \"a\\b\"\n\tindented\n# not a comment\n[[snippet]]\n".into(),
                     enter: true,
+                    scope: Default::default(),
                 },
                 snippet("Plain", "ls -la", false),
                 Snippet {
@@ -1114,6 +1198,7 @@ mod tests {
                     description: String::new(),
                     text: "scp {{file}} {{host}}:~".into(),
                     enter: false,
+                    scope: Default::default(),
                 },
             ],
         };
@@ -1155,7 +1240,8 @@ mod tests {
                 name: "B".into(),
                 description: "desc".into(),
                 text: "a\nb".into(),
-                enter: true
+                enter: true,
+                scope: Default::default(),
             }
         );
         // A BOM and Windows line ends are fine.
@@ -1425,6 +1511,139 @@ mod tests {
         );
         assert_eq!(parsed.snippets.list[0].text, "echo a");
         assert!(parsed.lossy());
+    }
+
+    fn scoped(name: &str, scope: crate::snippet_scope::Scope) -> Snippet {
+        Snippet {
+            scope,
+            ..snippet(name, "echo x", false)
+        }
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn scopes_round_trip_and_are_written_only_when_set() {
+        use crate::snippet_scope::Scope;
+        let list = Snippets {
+            list: vec![
+                scoped(
+                    "All",
+                    Scope {
+                        hosts: strings(&["web-*", "db?.example.com"]),
+                        host_lists: strings(&["Produktion ✓", "Quote \"q\""]),
+                        profiles: strings(&["Work"]),
+                        local: true,
+                    },
+                ),
+                scoped(
+                    "Local",
+                    Scope {
+                        local: true,
+                        ..Scope::default()
+                    },
+                ),
+                snippet("Everywhere", "ls", true),
+            ],
+        };
+        let text = serialize(&list);
+        let parsed = parse(&text);
+        assert!(!parsed.lossy(), "{:?}\n{text}", parsed.notices());
+        assert_eq!(parsed.snippets, list);
+        assert_eq!(serialize(&parsed.snippets), text, "stable");
+        // A snippet without a scope has no scope keys: the entry is written as before.
+        let plain = serialize(&Snippets {
+            list: vec![snippet("Everywhere", "ls", true)],
+        });
+        assert!(
+            plain.ends_with("\n[[snippet]]\nname = \"Everywhere\"\ntext = \"ls\"\nenter = true\n")
+        );
+        for key in ["hosts", "host_lists", "profiles", "local"] {
+            assert!(!plain.contains(&format!("\n{key} =")), "{key}");
+        }
+        // Hand-written: single-line and multi-line arrays with comments.
+        let hand = "[[snippet]]\nname = \"A\"\ntext = \"x\"\nhosts = [\"web-*\", 'db1']\nprofiles = [\n  \"Work\", # mine\n  \"Home\",\n]\nlocal = false\n";
+        let parsed = parse(hand);
+        assert!(!parsed.lossy(), "{:?}", parsed.notices());
+        let scope = &parsed.snippets.list[0].scope;
+        assert_eq!(scope.hosts, ["web-*", "db1"]);
+        assert_eq!(scope.profiles, ["Work", "Home"]);
+        assert!(scope.host_lists.is_empty() && !scope.local);
+    }
+
+    #[test]
+    fn a_scope_that_cannot_be_used_drops_the_entry() {
+        let too_many: Vec<String> = (0..=crate::snippet_scope::MAX_SCOPE_ITEMS)
+            .map(|i| format!("\"h{i}\""))
+            .collect();
+        let text = format!(
+            "[[snippet]]\nname = \"kind\"\ntext = \"x\"\nhosts = \"web-*\"\n\
+             [[snippet]]\nname = \"flag\"\ntext = \"x\"\nlocal = 1\n\
+             [[snippet]]\nname = \"many\"\ntext = \"x\"\nhosts = [{}]\n\
+             [[snippet]]\nname = \"blank\"\ntext = \"x\"\nhosts = [\"web 01\"]\n\
+             [[snippet]]\nname = \"empty name\"\ntext = \"x\"\nprofiles = [\"\"]\n\
+             [[snippet]]\nname = \"ok\"\ntext = \"x\"\nhosts = []\n",
+            too_many.join(", ")
+        );
+        let parsed = parse(&text);
+        let names: Vec<&str> = parsed
+            .snippets
+            .list
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["ok"]);
+        assert!(parsed.snippets.list[0].scope.is_everywhere());
+        assert_eq!(parsed.faults.get(&Fault::Value), Some(&2));
+        assert_eq!(parsed.faults.get(&Fault::Scope), Some(&3));
+        let notices = parsed.notices().join("\n");
+        assert!(notices.contains("scope"), "{notices}");
+        assert!(!notices.contains("web 01"), "no content in the notice");
+    }
+
+    #[test]
+    fn a_broken_array_costs_only_its_lines() {
+        let text = "[[snippet]]\nname = \"A\"\ntext = \"x\"\nhosts = [\"web-*\"\n[[snippet]]\nname = \"B\"\ntext = \"y\"\n";
+        let parsed = parse(text);
+        let names: Vec<&str> = parsed
+            .snippets
+            .list
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["A", "B"], "the entry after it is still read");
+        assert!(parsed.snippets.list[0].scope.is_everywhere());
+        assert!(parsed.syntax_errors >= 1);
+        // A file of 0.7.1 (no scopes) reads as before.
+        let old = "[[snippet]]\nname = \"Disk\"\ntext = \"df -h\"\nenter = false\n";
+        let parsed = parse(old);
+        assert!(!parsed.lossy());
+        assert_eq!(parsed.snippets.list, [snippet("Disk", "df -h", false)]);
+    }
+
+    #[test]
+    fn a_profile_rename_reaches_the_snippets() {
+        use crate::snippet_scope::Scope;
+        let mut list = Snippets {
+            list: vec![
+                scoped(
+                    "A",
+                    Scope {
+                        profiles: strings(&["Work"]),
+                        ..Scope::default()
+                    },
+                ),
+                snippet("B", "x", false),
+            ],
+        };
+        assert!(list.rename_profile("work", "Office"));
+        assert_eq!(list.list[0].scope.profiles, ["Office"]);
+        assert!(!list.rename_profile("Home", "Office"));
+        // A copy keeps the scope.
+        let copy = list.duplicate(0).unwrap();
+        assert_eq!(list.list[copy].scope, list.list[0].scope);
     }
 
     #[test]

@@ -1843,7 +1843,7 @@ pub(crate) fn usable_text(text: &str) -> bool {
 }
 
 /// An array of strings, one item per line (`[]` when empty).
-fn array(items: &[String]) -> String {
+pub(crate) fn array(items: &[String]) -> String {
     if items.is_empty() {
         return "[]".to_owned();
     }

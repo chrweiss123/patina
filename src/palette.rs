@@ -142,6 +142,8 @@ pub struct State {
     offset: f32,
     /// Rows that fit into the window.
     visible: usize,
+    /// Only entries of this kind are offered (see `open_with_kind`).
+    only: Option<crate::palette_entries::Kind>,
 }
 
 impl State {
@@ -156,6 +158,7 @@ impl State {
             selected: 0,
             offset: 0.0,
             visible: visible.clamp(MIN_VISIBLE_ROWS, MAX_VISIBLE_ROWS),
+            only: None,
         };
         state.refilter();
         state
@@ -169,14 +172,31 @@ impl State {
         visible: usize,
         kind: crate::palette_entries::Kind,
     ) -> Self {
-        Self::new(
+        let mut state = Self::new(
             entries
                 .into_iter()
                 .filter(|entry| entry.kind == kind)
                 .collect(),
             mru,
             visible,
-        )
+        );
+        state.only = Some(kind);
+        state
+    }
+
+    /// New entries for the open palette (the snippets for other panes shown or hidden): the
+    /// kind it was opened for and the query stay, the selection starts at the top.
+    pub fn replace_entries(&mut self, entries: Vec<PaletteEntry>) {
+        self.entries = match self.only {
+            Some(kind) => entries
+                .into_iter()
+                .filter(|entry| entry.kind == kind)
+                .collect(),
+            None => entries,
+        };
+        self.refilter();
+        self.selected = 0;
+        self.offset = 0.0;
     }
 
     #[cfg(test)]
@@ -346,10 +366,12 @@ impl State {
     }
 }
 
-/// The title as styled runs: matched letters in verdigris and medium weight.
+/// The title as styled runs: matched letters in verdigris and medium weight; a dimmed entry
+/// in the weakest text colour.
 fn title_spans<'a>(
     title: &str,
     highlight: &[usize],
+    dimmed: bool,
 ) -> Vec<iced::widget::text::Span<'a, (), iced::Font>> {
     let t = theme::tokens();
     let mut runs: Vec<(String, bool)> = Vec::new();
@@ -364,6 +386,8 @@ fn title_spans<'a>(
         .map(|(run, hit)| {
             if hit {
                 span(run).color(t.verdigris_text).font(fonts::UI_SEMIBOLD)
+            } else if dimmed {
+                span(run).color(t.text_weak)
             } else {
                 span(run).color(t.text)
             }
@@ -380,6 +404,7 @@ impl State {
         let title = rich_text::<(), Msg, iced::Theme, iced::Renderer>(title_spans(
             &entry.title,
             &item.highlight,
+            entry.dimmed,
         ))
         .size(dim::font_ui());
         let mut line = iced::widget::row![title]
@@ -569,6 +594,7 @@ mod tests {
             recording: Some(false),
             profiles: Vec::new(),
             snippets: Vec::new(),
+            show_hidden_snippets: false,
             layouts: Vec::new(),
             scheme: Default::default(),
             tab: Default::default(),
@@ -821,6 +847,7 @@ mod tests {
     fn only_rows_near_the_visible_part_are_built() {
         let many: Vec<PaletteEntry> = (0..200)
             .map(|n| PaletteEntry {
+                dimmed: false,
                 id: format!("action:{n}"),
                 kind: crate::palette_entries::Kind::Action,
                 title: format!("Entry {n}"),
@@ -876,6 +903,7 @@ mod tests {
     fn rows_are_capped() {
         let many: Vec<PaletteEntry> = (0..MAX_ROWS + 50)
             .map(|n| PaletteEntry {
+                dimmed: false,
                 id: format!("x:{n}"),
                 kind: crate::palette_entries::Kind::Action,
                 title: format!("Entry {n}"),
@@ -893,14 +921,14 @@ mod tests {
 
     #[test]
     fn title_runs_add_up_and_mark_the_matches() {
-        let runs = title_spans("New tab", &[0, 1, 2, 5]);
+        let runs = title_spans("New tab", &[0, 1, 2, 5], false);
         let joined: String = runs.iter().map(|span| span.text.to_string()).collect();
         assert_eq!(joined, "New tab");
         assert_eq!(runs.len(), 4);
         assert!(runs[0].font.is_some() && runs[1].font.is_none() && runs[2].font.is_some());
-        assert_eq!(title_spans("", &[]).len(), 0);
+        assert_eq!(title_spans("", &[], false).len(), 0);
         // Positions past the end do no harm.
-        assert_eq!(title_spans("ab", &[7]).len(), 1);
+        assert_eq!(title_spans("ab", &[7], false).len(), 1);
     }
 
     #[test]
@@ -947,20 +975,55 @@ mod tests {
                 palette_entries::SnippetInfo {
                     name: "Disk usage".into(),
                     hint: "df -h".into(),
+                    ..Default::default()
                 },
                 palette_entries::SnippetInfo {
                     name: "Copy to host".into(),
                     hint: "scp {{file}}".into(),
+                    ..Default::default()
                 },
                 palette_entries::SnippetInfo {
                     name: "Restart service".into(),
                     hint: String::new(),
+                    ..Default::default()
                 },
             ],
+            show_hidden_snippets: false,
             layouts: Vec::new(),
             scheme: Default::default(),
             tab: Default::default(),
         })
+    }
+
+    #[test]
+    fn new_entries_keep_the_kind_and_the_query() {
+        use crate::palette_entries::Kind;
+        let mut state = State::open_with_kind(
+            with_snippets(),
+            &Mru::default(),
+            MAX_VISIBLE_ROWS,
+            Kind::Snippet,
+        );
+        state.set_query("disk".into());
+        state.selected = 0;
+        let mut entries = with_snippets();
+        for entry in &mut entries {
+            entry.dimmed = entry.kind == Kind::Snippet;
+        }
+        state.replace_entries(entries);
+        assert_eq!(state.query, "disk");
+        assert_eq!(state.selected, 0);
+        let entry = state.selected_entry().expect("a match");
+        assert_eq!((entry.title.as_str(), entry.dimmed), ("Disk usage", true));
+        state.set_query(String::new());
+        assert!((0..state.rows().len()).all(|i| state.entry_at(i).unwrap().kind == Kind::Snippet));
+        // A palette with every kind keeps every kind.
+        let mut all = State::new(with_snippets(), &Mru::default(), MAX_VISIBLE_ROWS);
+        let count = all.rows().len();
+        all.replace_entries(with_snippets());
+        assert_eq!(all.rows().len(), count);
+        // Rows of dimmed entries build.
+        let _ = state.view(1.0);
     }
 
     #[test]
@@ -1034,6 +1097,7 @@ mod tests {
             recording: Some(false),
             profiles: Vec::new(),
             snippets: Vec::new(),
+            show_hidden_snippets: false,
             layouts: Vec::new(),
             scheme: Default::default(),
             tab: Default::default(),

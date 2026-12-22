@@ -535,6 +535,16 @@ pane.
   are left out with one notice (counts only; nothing of a snippet is ever
   logged). Before Patina rewrites a file that had such entries it keeps a copy
   as `snippets.toml.bak`.
+* **Where a snippet is offered**: optionally limit it to host name patterns
+  (`web-*`, `db?.example.com`), host lists or groups, profiles, or local panes
+  (any of them fits; nothing set = everywhere). The host of the focused pane
+  counts: the host Patina connected it to, an ssh/tsh running in it, or the
+  host its prompt shows. With broadcast on, a snippet is offered only if it
+  fits every participating pane. The palette row "Show hidden snippets" lists
+  the others dimmed, with what they are for; inserting one of them asks first.
+  The snippets page shows whether the snippet fits the current pane. This is a
+  convenience, not a safety check: the live host guard still applies. Older
+  versions of Patina ignore these settings (with a notice).
 * Snippets are not part of the session and need no network.
 
 Example (`\n` is a line break; write the text on one line, in quotes):
@@ -553,6 +563,14 @@ text = "scp {{file}} {{user}}@{{host}}:~/"
 [[snippet]]
 name = "Two steps"
 text = "cd {{folder}}\nls -la\n"
+
+[[snippet]]
+name = "Restart nginx"
+text = "sudo systemctl restart nginx"
+hosts = ["web-*"]                          # host name patterns (* and ?)
+host_lists = ["Production"]                # members of a host list, tabs of a group
+profiles = ["Work"]                        # shell panes of a profile
+local = true                               # panes without a remote host
 ```
 
 ## Saved layouts
@@ -846,7 +864,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](#recording-output)) |
 | Terminal           | Delete recordings after | off / 1 to 365 days (off; see [Recording output](#recording-output)) |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](#profiles)) |
-| Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter (see [Snippets](#snippets)) |
+| Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter; show in: host names, host lists or groups, profiles, local panes (see [Snippets](#snippets)) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
 | Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
 | Hosts & Broadcast  | Layout                 | Grid, spread over tabs; All in one tab              |

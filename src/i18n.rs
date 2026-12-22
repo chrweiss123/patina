@@ -312,6 +312,8 @@ pub(crate) mod tests {
             include_str!("palette_entries.rs"),
             include_str!("tabmenu.rs"),
             include_str!("settings_layouts.rs"),
+            include_str!("settings_snippets.rs"),
+            include_str!("snippet_scope.rs"),
         ] {
             let source = join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {
