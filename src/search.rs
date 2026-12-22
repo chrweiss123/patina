@@ -27,6 +27,7 @@ use crate::i18n::tr;
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind};
 use crate::theme::{self, dim, ButtonKind};
+use crate::tip;
 use iced::widget::{button, container, row, text, text_input};
 use iced::{Element, Length};
 use std::time::{Duration, Instant};
@@ -973,12 +974,24 @@ pub fn bar(state: &SearchState, anim: f32) -> Element<'_, SearchMsg> {
         },
         dim::scaled(7.0),
     ));
+    let help = |content: Element<'static, SearchMsg>, help: String| {
+        tip::tip(content, help, tip::Position::Bottom)
+    };
     let content = row![
         field,
-        case,
-        overlay::icon_action(Glyph::ChevronUp, t.text_icon, SearchMsg::Prev),
-        overlay::icon_action(Glyph::ChevronDown, t.text_icon, SearchMsg::Next),
-        overlay::icon_action(Glyph::TabClose, t.text_tertiary, SearchMsg::Close),
+        help(case.into(), tip::with_key("Match case", "Alt+C")),
+        help(
+            overlay::icon_action(Glyph::ChevronUp, t.text_icon, SearchMsg::Prev),
+            tip::with_key("Previous match", "Shift+Enter"),
+        ),
+        help(
+            overlay::icon_action(Glyph::ChevronDown, t.text_icon, SearchMsg::Next),
+            tip::with_key("Next match", "Enter"),
+        ),
+        help(
+            overlay::icon_action(Glyph::TabClose, t.text_tertiary, SearchMsg::Close),
+            tip::with_key("Close search", "Escape"),
+        ),
     ]
     .spacing(dim::space_xs())
     .align_y(iced::Alignment::Center);

@@ -34,9 +34,10 @@ mod de_settings;
 mod de_snippets;
 mod de_tabs;
 mod de_terminal;
+mod de_tips;
 mod de_whatsnew;
 
-const TABLES: [&[(&str, &str)]; 25] = [
+const TABLES: [&[(&str, &str)]; 26] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -62,6 +63,7 @@ const TABLES: [&[(&str, &str)]; 25] = [
     de_layouts::ENTRIES,
     de_schemes::ENTRIES,
     de_tabs::ENTRIES,
+    de_tips::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,7 +270,7 @@ pub(crate) mod tests {
         );
     }
 
-    fn has_german(text: &str) -> bool {
+    pub(crate) fn has_german(text: &str) -> bool {
         TABLES
             .iter()
             .flat_map(|table| table.iter())

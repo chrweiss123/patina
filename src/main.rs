@@ -69,6 +69,7 @@ mod test_dir;
 mod theme;
 mod themefile;
 mod ticker;
+mod tip;
 mod titlebar;
 mod updater;
 mod urlhost;
@@ -4106,6 +4107,7 @@ impl App {
                         id: &rename.id,
                         value: &rename.value,
                     }),
+                keymap: &self.keymap,
             },
             &self.logo,
         )

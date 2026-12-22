@@ -22,6 +22,7 @@ use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
+use crate::tip;
 
 /// Invalid entries listed by name; the rest are summed up with "…".
 pub const MAX_INVALID_SHOWN: usize = 6;
@@ -398,6 +399,11 @@ impl State {
         .on_press(Msg::Cancel)
         .style(theme::button_style(ButtonKind::Secondary));
         let close = focus::control(close, Spec::press(Some(Msg::Cancel)), dim::radius_button());
+        let close = tip::tip(
+            close,
+            tip::with_key("Close", "Escape"),
+            tip::Position::Bottom,
+        );
         container(
             row![heading, close]
                 .spacing(dim::space_l())
