@@ -4690,22 +4690,16 @@ impl App {
             Key::Named(Named::Escape) => self.guard_message(guard::Msg::Cancel),
             // Tab moves between the buttons; Enter and Space press the one with the focus
             // (Cancel until Tab moves it).
-            _ => {
-                let slots = focus::slots(focus::Scope::RunConfirm);
-                // Before the first frame there are no buttons to focus: Enter takes the default.
-                if slots.is_empty() && matches!(key, Key::Named(Named::Enter)) {
-                    return self.guard_message(guard::Msg::Cancel);
-                }
-                match self.confirm_focus.key(key, modifiers, &slots) {
-                    focus::Effect::Press(index) => {
-                        match focus::press::<guard::Msg>(focus::Scope::RunConfirm, index) {
-                            Some(message) => self.guard_message(message),
-                            None => Task::none(),
-                        }
-                    }
-                    _ => Task::none(),
-                }
-            }
+            _ => match focus::card_key(
+                &mut self.confirm_focus,
+                focus::Scope::RunConfirm,
+                key,
+                modifiers,
+                (Named::Enter, guard::Msg::Cancel),
+            ) {
+                Some(message) => self.guard_message(message),
+                None => Task::none(),
+            },
         }
     }
 
@@ -4742,19 +4736,15 @@ impl App {
         if matches!(key, Key::Named(Named::Escape)) {
             return self.link_card_message(linkcard::Msg::Cancel);
         }
-        let slots = focus::slots(focus::Scope::LinkConfirm);
-        // Before the first frame there are no buttons to focus: Enter takes the default.
-        if slots.is_empty() && matches!(key, Key::Named(Named::Enter)) {
-            return self.link_card_message(linkcard::Msg::Cancel);
-        }
-        match self.confirm_focus.key(key, modifiers, &slots) {
-            focus::Effect::Press(index) => {
-                match focus::press::<linkcard::Msg>(focus::Scope::LinkConfirm, index) {
-                    Some(message) => self.link_card_message(message),
-                    None => Task::none(),
-                }
-            }
-            _ => Task::none(),
+        match focus::card_key(
+            &mut self.confirm_focus,
+            focus::Scope::LinkConfirm,
+            key,
+            modifiers,
+            (Named::Enter, linkcard::Msg::Cancel),
+        ) {
+            Some(message) => self.link_card_message(message),
+            None => Task::none(),
         }
     }
 
@@ -4872,21 +4862,16 @@ impl App {
             Key::Named(Named::Escape) => self.broadcast_message(broadcast::Msg::CancelPaste),
             // Tab moves between the buttons; Enter and Space press the one with the focus
             // (Paste until Tab moves it).
-            _ => {
-                let slots = focus::slots(focus::Scope::PasteConfirm);
-                if slots.is_empty() && matches!(key, Key::Named(Named::Enter)) {
-                    return self.broadcast_message(broadcast::Msg::ConfirmPaste);
-                }
-                match self.confirm_focus.key(key, modifiers, &slots) {
-                    focus::Effect::Press(index) => {
-                        match focus::press::<broadcast::Msg>(focus::Scope::PasteConfirm, index) {
-                            Some(message) => self.broadcast_message(message),
-                            None => Task::none(),
-                        }
-                    }
-                    _ => Task::none(),
-                }
-            }
+            _ => match focus::card_key(
+                &mut self.confirm_focus,
+                focus::Scope::PasteConfirm,
+                key,
+                modifiers,
+                (Named::Enter, broadcast::Msg::ConfirmPaste),
+            ) {
+                Some(message) => self.broadcast_message(message),
+                None => Task::none(),
+            },
         }
     }
 
@@ -5959,24 +5944,18 @@ impl App {
                 ),
                 None => Task::none(),
             },
-            // Tab and Space: the focus ring (the close button is its only stop).
-            None => {
-                let slots = focus::slots(focus::Scope::WhatsNew);
-                // Before the first frame there is no button yet; Space takes the only one.
-                if slots.is_empty() && matches!(key, Key::Named(Named::Space)) {
-                    self.close_whats_new();
-                    return Task::none();
-                }
-                match card.focus.key(key, modifiers, &slots) {
-                    focus::Effect::Press(index) => {
-                        match focus::press::<whatsnew::Msg>(focus::Scope::WhatsNew, index) {
-                            Some(message) => self.whats_new_message(message),
-                            None => Task::none(),
-                        }
-                    }
-                    _ => Task::none(),
-                }
-            }
+            // Tab and Space: the focus ring (the close button is its only stop; before the first
+            // frame, Space takes it).
+            None => match focus::card_key(
+                &mut card.focus,
+                focus::Scope::WhatsNew,
+                key,
+                modifiers,
+                (Named::Space, whatsnew::Msg::Close),
+            ) {
+                Some(message) => self.whats_new_message(message),
+                None => Task::none(),
+            },
         }
     }
 }
