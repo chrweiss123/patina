@@ -27,6 +27,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "die Datei ist kein gültiges UTF-8",
     ),
     ("not a regular file", "keine normale Datei"),
+    (
+        "The host lists file had content Patina could not keep; the previous version was saved as {path}.",
+        "Die Datei mit den Hostlisten enthielt Inhalte, die Patina nicht übernehmen konnte; die vorherige Fassung wurde als {path} gesichert.",
+    ),
+    (
+        "The host lists were not saved: the file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away.",
+        "Die Hostlisten wurden nicht gespeichert: Die Datei enthält Inhalte, die Patina nicht übernehmen kann, und {path} enthält bereits eine frühere Sicherung. Korrigiere die Datei oder verschiebe die Sicherung.",
+    ),
     ("Invalid host name: {host}", "Ungültiger Hostname: {host}"),
     (
         "Invalid user name: {user}",

@@ -384,7 +384,7 @@ impl State {
                     (self.confirm_delete.take(), self.lists_path.clone())
                 {
                     match lists::remove_list(&path, &name) {
-                        Ok(_) => self.reload_lists(),
+                        Ok(notice) => self.reloaded_after_save(notice),
                         Err(err) => self.lists_error = Some(err),
                     }
                 }
@@ -444,15 +444,23 @@ impl State {
         }
     }
 
+    /// Reloads the lists after a save; a backup the save made is reported where load errors are.
+    fn reloaded_after_save(&mut self, notice: Option<String>) {
+        self.reload_lists();
+        if notice.is_some() {
+            self.lists_error = notice;
+        }
+    }
+
     /// Validates the editor and writes the list; on success the editor closes.
     fn save_editor(&mut self) {
         let (Some(editor), Some(path)) = (&mut self.editor, self.lists_path.clone()) else {
             return;
         };
         match save_list(&path, editor) {
-            Ok(()) => {
+            Ok(notice) => {
                 self.editor = None;
-                self.reload_lists();
+                self.reloaded_after_save(notice);
             }
             Err(err) => editor.error = Some(err),
         }
@@ -460,8 +468,8 @@ impl State {
 }
 
 /// Saves the edited list (normalized, through `lists::add_list`); a renamed
-/// list replaces the old one. Errors are texts for the user.
-fn save_list(path: &Path, editor: &ListEditor) -> Result<(), String> {
+/// list replaces the old one. Errors and the notice about a backup are texts for the user.
+fn save_list(path: &Path, editor: &ListEditor) -> Result<Option<String>, String> {
     if !editor.parsed.invalid.is_empty() {
         return Err(tr("Correct or remove the invalid entries first.").to_owned());
     }
@@ -491,7 +499,8 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<(), String> {
         ));
     }
     let name = list.name.clone();
-    lists::add_list(path, list)?;
+    // Only the first save can need a backup: it leaves a file Patina wrote itself.
+    let notice = lists::add_list(path, list)?;
     if let Some(original) = editor
         .original
         .as_ref()
@@ -499,7 +508,7 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<(), String> {
     {
         lists::remove_list(path, original)?;
     }
-    Ok(())
+    Ok(notice)
 }
 
 impl ListEditor {

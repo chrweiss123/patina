@@ -4218,10 +4218,11 @@ impl App {
             }
             hostdialog::Outcome::Open(request) => {
                 self.host_dialog = None;
-                // A failed save is reported, the hosts are opened anyway.
+                // A failed save (or the backup it made) is reported, the hosts are opened anyway.
                 if let (Some(list), Some(path)) = (request.save, hosts::lists::default_path()) {
-                    if let Err(err) = hosts::lists::add_list(&path, list) {
-                        self.add_notice(err);
+                    match hosts::lists::add_list(&path, list) {
+                        Ok(None) => {}
+                        Ok(Some(notice)) | Err(notice) => self.add_notice(notice),
                     }
                 }
                 self.open_hosts(request.name, request.hosts, request.user)

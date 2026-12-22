@@ -1616,10 +1616,7 @@ impl Reader<'_> {
 
 /// The file content for `settings`.
 pub fn serialize(settings: &Settings) -> String {
-    let mut out = String::from(
-        "# Patina settings. Changes made here take effect while Patina is running.\n\
-         # Invalid values are ignored and replaced by their defaults.\n\n",
-    );
+    let mut out = format!("{}\n{}\n\n", HEADER[0], HEADER[1]);
     out.push_str(&format!("version = {SCHEMA_VERSION}\n\n"));
 
     out.push_str("[general]\n");
@@ -1808,7 +1805,8 @@ pub(crate) fn quote(text: &str) -> String {
 //
 // Before a save replaces a config file whose content Patina could not fully
 // take in (not readable as UTF-8, over the size limit, lines it cannot parse,
-// unknown sections or settings, duplicates, a newer schema version), that file
+// unknown sections or settings, duplicates, a newer schema version, comments
+// of the user's own), that file
 // is first copied to `config.toml.bak` (mode 600, written atomically); then the
 // save goes ahead and a notice names the backup. Saves are not refused instead:
 // zoom and the settings dialog save on their own, and changes that silently do
@@ -1829,6 +1827,27 @@ pub(crate) fn quote(text: &str) -> String {
 #[derive(Debug, Default)]
 pub struct Backups {
     written: Vec<PathBuf>,
+}
+
+impl Backups {
+    pub const fn new() -> Self {
+        Self {
+            written: Vec::new(),
+        }
+    }
+}
+
+/// Whether `text` has comments of the user's own, which a rewrite as `written` drops: it has more
+/// `#` than `written`, not counting Patina's own `header` lines. A `#` inside a value is in both
+/// texts (values are written back as they were read); one that starts a comment only in `text`.
+pub(crate) fn has_own_comments(text: &str, written: &str, header: &[&str]) -> bool {
+    let count = |text: &str| -> usize {
+        text.lines()
+            .filter(|line| !header.contains(&line.trim()))
+            .map(|line| line.matches('#').count())
+            .sum()
+    };
+    count(text) > count(written)
 }
 
 /// What a successful `save` did.
@@ -1887,13 +1906,24 @@ pub fn backup_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Saves the settings; first backs up a file that would lose content (see above).
+/// The comment lines at the top of the file as Patina writes it.
+const HEADER: [&str; 2] = [
+    "# Patina settings. Changes made here take effect while Patina is running.",
+    "# Invalid values are ignored and replaced by their defaults.",
+];
+
+/// Saves the settings; first backs up a file that would lose content (see above), which
+/// includes comments of the user's own: the rewrite keeps only Patina's own.
 pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
     save_protected(
         path,
         backups,
         MAX_FILE_BYTES,
-        |text| parse_onto(text, &Settings::default()).dropped > 0,
+        |text| {
+            let parsed = parse_onto(text, &Settings::default());
+            parsed.dropped > 0
+                || has_own_comments(text, &serialize(&parsed.report.settings), &HEADER)
+        },
         |file| file.write_all(serialize(settings).as_bytes()),
     )
 }
@@ -2253,8 +2283,9 @@ mod tests {
 
     #[test]
     fn file_without_the_new_sections_loads_cleanly() {
-        // A file as Patina 0.4 wrote it.
-        let old = "# Patina settings.\n\nversion = 1\n\n[general]\nlanguage = \"de\"\ncheck_updates = true\n\
+        // A file as Patina 0.4 wrote it (with the same header as today).
+        let old = "# Patina settings. Changes made here take effect while Patina is running.\n\
+                   # Invalid values are ignored and replaced by their defaults.\n\nversion = 1\n\n[general]\nlanguage = \"de\"\ncheck_updates = true\n\
                    restore_session = true\n\n[appearance]\nscheme = \"patina-dark\"\nfont_size = 14.0\n\n\
                    [terminal]\ncursor_shape = \"block\"\ncursor_blink = false\nscrollback_lines = 10000\n\
                    copy_on_select = false\n\n[keys]\nnew_tab = \"ctrl+shift+t\"\n";
@@ -3056,6 +3087,11 @@ mod tests {
                 b"version = 2\n[general]\ncheck_updates = false\n".to_vec(),
             ),
             ("unknown setting", b"[general]\ncolour = \"red\"\n".to_vec()),
+            (
+                "own comment",
+                b"[general]\n# my note\ncheck_updates = false # off\n".to_vec(),
+            ),
+            ("only a comment", b"# just a comment\n".to_vec()),
             ("unknown section", b"[profiles]\nname = \"work\"\n".to_vec()),
             (
                 "duplicate",
@@ -3100,7 +3136,6 @@ mod tests {
         );
         for text in [
             "",
-            "# just a comment\n",
             "[appearance]\nfont_size = \"big\"\n[general]\nlanguage = \"klingon\"\n",
             "version = 0\n",
         ] {
