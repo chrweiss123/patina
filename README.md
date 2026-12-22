@@ -26,17 +26,31 @@ Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
 
 Packages are available under [Releases](https://github.com/chrweiss123/patina/releases)
 (x86_64). They run on Ubuntu 22.04+, Debian 12+, current Fedora,
-AlmaLinux 9+ and Arch.
+AlmaLinux 9+, Arch and CachyOS.
 
 | System                    | Command                                                    |
 |---------------------------|------------------------------------------------------------|
 | Ubuntu, Debian            | `sudo apt install ./patina_<version>_amd64.deb`            |
 | Fedora, AlmaLinux, RHEL   | `sudo dnf install ./patina-<version>-1.x86_64.rpm`         |
-| Arch (AUR)                | `yay -S patina-bin`                                        |
+| Arch, CachyOS             | `sudo pacman -U ./patina-<version>-1-x86_64.pkg.tar.zst`   |
+| Arch, CachyOS (AUR)       | `yay -S patina-bin`                                        |
 | Anywhere (AppImage)       | `chmod +x Patina-<version>-x86_64.AppImage`, then run it   |
 
 After installation, start Patina from the application menu or with `patina`.
 A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
+
+### Arch Linux and CachyOS
+
+Download `patina-<version>-1-x86_64.pkg.tar.zst` and its `.minisig` from the
+release, verify it (below), then run
+`sudo pacman -U ./patina-<version>-1-x86_64.pkg.tar.zst`. Patina then updates
+itself: after checking the signature it runs `pkexec pacman -U` (system
+password prompt). CachyOS uses the same package. The package is signed with
+minisign, not with a pacman key: if you set `LocalFileSigLevel = Required` in
+`/etc/pacman.conf`, pacman refuses it; use the AUR package then.
+
+Alternatively install `patina-bin` from the AUR; your AUR helper updates it,
+Patina only shows a notice. The two packages conflict: use one of them.
 
 ### Verifying signatures
 
@@ -59,6 +73,7 @@ after a restart.
 | .deb         | `pkexec apt install` (system password prompt)                 |
 | .rpm         | `pkexec dnf install`                                          |
 | AppImage     | The file is replaced                                          |
+| .pkg.tar.zst (Arch, CachyOS) | `pkexec pacman -U`                            |
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
 
 Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. This is Patina's only network connection;

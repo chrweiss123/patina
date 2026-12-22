@@ -8054,6 +8054,15 @@ mod tests {
         assert_eq!(app.update, UpdateState::Available(arch));
         let _ = app.update(Message::UpdateDismiss);
 
+        // The Arch package of the release offers "Update now" like a .deb.
+        let pacman = offer(updater::InstallKind::Pacman, true);
+        assert!(pacman.installable());
+        app.update_dismissed = None;
+        let _ = app.update(Message::UpdateFound(pacman.clone()));
+        assert_eq!(app.update, UpdateState::Available(pacman));
+        assert!(app.update_banner().is_some());
+        let _ = app.update(Message::UpdateDismiss);
+
         // While installing, "Close" has no effect; the result replaces the state.
         app.update = UpdateState::Installing(offer(updater::InstallKind::Deb, true));
         let _ = app.update(Message::UpdateDismiss);
