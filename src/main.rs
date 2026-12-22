@@ -5138,6 +5138,9 @@ impl App {
             }
         };
         self.record_host(&launch.host(), launch.user.as_deref());
+        // A recording of the ended connection can still run (no `Exit` followed, e.g. a dead
+        // event loop): it is finished and reported now, not dropped with the old session.
+        let _ = self.stop_recording(id);
         let Some(pane) = self.pane_mut(id) else {
             return Task::none();
         };
@@ -12884,6 +12887,50 @@ mod tests {
         assert!(!app.pane_by_id(first).unwrap().session.is_recording());
         assert!(app.pane_by_id(second).unwrap().session.is_recording());
         let _ = app.stop_recording(second);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A dead event loop sends no `Exit`, so a recording of a kept connection is still open
+    /// when the pane is connected again: it is finished and reported, not dropped.
+    #[test]
+    fn reconnecting_finishes_a_recording_the_ended_connection_left_open() {
+        let dir = recording_dir("reconnect");
+        let mut app = app_with_host();
+        set_recording_dir(&mut app, &dir);
+        let id = app.focused().id;
+        let _ = app.update(Message::View(id, ViewEvent::Resized(Size::new(800.0, 400.0))));
+        let _ = app.start_recording(id);
+        let path = recording_path(&app, id);
+        let handle = app.tab().focus;
+        app.tabs[0]
+            .panes
+            .get_mut(handle)
+            .unwrap()
+            .session
+            .simulate_dead_loop();
+        let _ = app.update(Message::Housekeeping);
+        assert!(matches!(
+            status_of(&app, id),
+            connection::Status::Ended { .. }
+        ));
+        assert!(app.pane_by_id(id).unwrap().session.is_recording());
+        let lines = lines_of(&app, id);
+        let _ = app.connect_pane(id);
+        assert!(status_of(&app, id).is_running());
+        let pane = app.pane_by_id(id).unwrap();
+        assert!(pane.recording.is_none());
+        assert!(!pane.session.is_recording());
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.starts_with("Recording saved: ")),
+            "{:?}",
+            app.notices
+        );
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("# Recording ended "));
+        assert_eq!(lines_of(&app, id), lines);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

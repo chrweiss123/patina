@@ -644,10 +644,35 @@ enum Msg {
     Stop,
 }
 
+/// The state of one recording, shared by its feed, its writer thread and its `Recording`.
+/// Every recording has its own: a writer that outlives `stop` (a slow disk) never marks or
+/// closes the next recording of the same pane.
+#[derive(Default)]
+struct Shared {
+    /// Bytes handed to the writer and not written yet.
+    pending: AtomicUsize,
+    /// Why the recording ended on its own (disk full, output too fast).
+    failure: Mutex<Option<String>>,
+    failed: AtomicBool,
+}
+
+impl Shared {
+    fn fail(&self, reason: String) {
+        if let Ok(mut failure) = self.failure.lock() {
+            failure.get_or_insert(reason);
+        }
+        self.failed.store(true, Ordering::Release);
+    }
+
+    fn reason(&self) -> Option<String> {
+        self.failure.lock().ok().and_then(|failure| failure.clone())
+    }
+}
+
 /// The reader's end of a running recording.
 struct Feed {
     tx: Sender<Msg>,
-    pending: Arc<AtomicUsize>,
+    shared: Arc<Shared>,
 }
 
 /// Where the PTY reader hands its bytes: shared between the reader (in the event loop's
@@ -655,9 +680,6 @@ struct Feed {
 pub struct Slot {
     active: AtomicBool,
     feed: Mutex<Option<Feed>>,
-    /// Why the last recording ended on its own (disk full, output too fast).
-    failure: Mutex<Option<String>>,
-    failed: AtomicBool,
     /// Asks the GUI to look at the pane (a recording failed).
     wake: Box<dyn Fn() + Send + Sync>,
 }
@@ -667,8 +689,6 @@ impl Slot {
         Arc::new(Self {
             active: AtomicBool::new(false),
             feed: Mutex::new(None),
-            failure: Mutex::new(None),
-            failed: AtomicBool::new(false),
             wake: Box::new(wake),
         })
     }
@@ -684,41 +704,39 @@ impl Slot {
         let Some(feed) = guard.as_ref() else {
             return;
         };
-        if feed.pending.load(Ordering::Acquire) + bytes.len() > MAX_PENDING {
+        if feed.shared.pending.load(Ordering::Acquire) + bytes.len() > MAX_PENDING {
             // The disk cannot keep up: the recording ends here (the writer finishes the file).
-            self.fail("the output came faster than it could be written".to_owned());
+            feed.shared
+                .fail("the output came faster than it could be written".to_owned());
             *guard = None;
             self.active.store(false, Ordering::Release);
             drop(guard);
             (self.wake)();
             return;
         }
-        feed.pending.fetch_add(bytes.len(), Ordering::AcqRel);
+        feed.shared.pending.fetch_add(bytes.len(), Ordering::AcqRel);
         if feed.tx.send(Msg::Data(bytes.to_vec())).is_err() {
             *guard = None;
             self.active.store(false, Ordering::Release);
         }
     }
 
-    fn fail(&self, reason: String) {
-        if let Ok(mut failure) = self.failure.lock() {
-            failure.get_or_insert(reason);
+    /// Ends the feed of the recording `own`, if it is still the one in the slot (a later
+    /// recording's feed stays); with `stop` the writer is told to finish.
+    fn close(&self, own: &Arc<Shared>, stop: bool) {
+        let Ok(mut guard) = self.feed.lock() else {
+            return;
+        };
+        if !guard
+            .as_ref()
+            .is_some_and(|feed| Arc::ptr_eq(&feed.shared, own))
+        {
+            return;
         }
-        self.failed.store(true, Ordering::Release);
-    }
-
-    fn reason(&self) -> Option<String> {
-        self.failure.lock().ok().and_then(|failure| failure.clone())
-    }
-
-    /// Ends the feed; with `stop` the writer is told to finish.
-    fn close(&self, stop: bool) {
         self.active.store(false, Ordering::Release);
-        if let Ok(mut guard) = self.feed.lock() {
-            if let Some(feed) = guard.take() {
-                if stop {
-                    let _ = feed.tx.send(Msg::Stop);
-                }
+        if let Some(feed) = guard.take() {
+            if stop {
+                let _ = feed.tx.send(Msg::Stop);
             }
         }
     }
@@ -727,6 +745,7 @@ impl Slot {
 /// A running recording; stopping it (or dropping it) finishes the file.
 pub struct Recording {
     slot: Arc<Slot>,
+    shared: Arc<Shared>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -739,7 +758,7 @@ pub fn start(
     alt_screen: bool,
 ) -> io::Result<Recording> {
     let (tx, rx) = mpsc::channel::<Msg>();
-    let pending = Arc::new(AtomicUsize::new(0));
+    let shared = Arc::new(Shared::default());
     {
         let mut guard = slot
             .feed
@@ -750,33 +769,31 @@ pub fn start(
         }
         *guard = Some(Feed {
             tx,
-            pending: pending.clone(),
+            shared: shared.clone(),
         });
     }
-    slot.failed.store(false, Ordering::Release);
-    if let Ok(mut failure) = slot.failure.lock() {
-        *failure = None;
-    }
     let writer_slot = slot.clone();
+    let writer_shared = shared.clone();
     let join = std::thread::Builder::new()
         .name("patina-recorder".into())
         .spawn(move || {
-            if let Err(err) = write_loop(rx, out, &header, alt_screen, &pending, &writer_slot) {
-                writer_slot.fail(reason_of(&err));
-                writer_slot.close(false);
+            if let Err(err) = write_loop(rx, out, &header, alt_screen, &writer_shared) {
+                writer_shared.fail(reason_of(&err));
+                writer_slot.close(&writer_shared, false);
                 (writer_slot.wake)();
             }
         });
     let join = match join {
         Ok(join) => join,
         Err(err) => {
-            slot.close(false);
+            slot.close(&shared, false);
             return Err(err);
         }
     };
     slot.active.store(true, Ordering::Release);
     Ok(Recording {
         slot: slot.clone(),
+        shared,
         join: Some(join),
     })
 }
@@ -797,8 +814,7 @@ fn write_loop(
     out: Box<dyn Write + Send>,
     header: &str,
     alt_screen: bool,
-    pending: &AtomicUsize,
-    slot: &Slot,
+    shared: &Shared,
 ) -> io::Result<()> {
     let mut out = io::BufWriter::with_capacity(32 * 1024, out);
     out.write_all(header.as_bytes())?;
@@ -819,7 +835,7 @@ fn write_loop(
     loop {
         match rx.recv_timeout(FLUSH_EVERY) {
             Ok(Msg::Data(bytes)) => {
-                pending.fetch_sub(bytes.len(), Ordering::AcqRel);
+                shared.pending.fetch_sub(bytes.len(), Ordering::AcqRel);
                 stripper.feed(&bytes, &mut text);
                 write(&mut out, &mut text)?;
                 if last_flush.elapsed() >= FLUSH_EVERY {
@@ -839,7 +855,7 @@ fn write_loop(
     if !at_line_start {
         out.write_all(b"\n")?;
     }
-    if let Some(reason) = slot.reason() {
+    if let Some(reason) = shared.reason() {
         out.write_all(format!("# Recording stopped early: {reason}\n").as_bytes())?;
     }
     out.write_all(footer(logging::now_secs()).as_bytes())?;
@@ -849,17 +865,17 @@ fn write_loop(
 impl Recording {
     /// Why the recording ended on its own (disk full, output too fast), if it did.
     pub fn failure(&self) -> Option<String> {
-        self.slot
+        self.shared
             .failed
             .load(Ordering::Acquire)
-            .then(|| self.slot.reason())
+            .then(|| self.shared.reason())
             .flatten()
     }
 
     /// Whether the recording ended on its own.
     #[cfg(test)]
     pub fn failed(&self) -> bool {
-        self.slot.failed.load(Ordering::Acquire)
+        self.shared.failed.load(Ordering::Acquire)
     }
 
     /// Ends the recording: what was received is written, the footer follows and the file
@@ -867,17 +883,17 @@ impl Recording {
     /// writer, no longer.
     pub fn stop(mut self) -> Option<String> {
         self.finish();
-        self.slot.reason()
+        self.shared.reason()
     }
 
     /// Tells the writer to finish without waiting for it (see `stop`): with several recordings
     /// to end (the window closes), all are told first and then waited for, so the waits overlap.
     pub fn signal_stop(&self) {
-        self.slot.close(true);
+        self.slot.close(&self.shared, true);
     }
 
     fn finish(&mut self) {
-        self.slot.close(true);
+        self.slot.close(&self.shared, true);
         if let Some(join) = self.join.take() {
             let deadline = Instant::now() + STOP_WAIT;
             while !join.is_finished() && Instant::now() < deadline {
@@ -1541,6 +1557,55 @@ mod tests {
         }
         assert!(recording.failed());
         assert!(wakes.load(Ordering::SeqCst) >= 1);
+    }
+
+    /// A writer that blocks until it is released and then fails (a stalled disk that fills up).
+    struct StallThenFail(Arc<AtomicBool>);
+
+    impl Write for StallThenFail {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            while !self.0.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(io::Error::from(io::ErrorKind::StorageFull))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.write(&[]).map(|_| ())
+        }
+    }
+
+    #[test]
+    fn a_writer_that_outlives_stop_never_touches_the_next_recording() {
+        let (slot, wakes) = no_wake();
+        let release = Arc::new(AtomicBool::new(false));
+        let first = start(
+            &slot,
+            Box::new(StallThenFail(release.clone())),
+            "head\n".into(),
+            false,
+        )
+        .unwrap();
+        // `stop` gives up waiting for the blocked writer; a new recording starts at once.
+        assert_eq!(first.stop(), None);
+        let sink = Memory::default();
+        let second = start(&slot, Box::new(sink.clone()), "second\n".into(), false).unwrap();
+        // Now the old writer fails.
+        release.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while wakes.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(wakes.load(Ordering::SeqCst), 1, "the old writer failed");
+        // The second recording goes on, without the old failure.
+        assert!(!second.failed());
+        assert_eq!(second.failure(), None);
+        assert!(slot.active.load(Ordering::SeqCst));
+        feed(&slot, b"still here\n");
+        assert_eq!(second.stop(), None);
+        let text = sink.text();
+        assert!(text.starts_with("second\n"), "{text}");
+        assert!(text.contains("still here\n"), "{text}");
+        assert!(!text.contains("stopped early"), "{text}");
     }
 
     /// A writer that takes a long time for every write.
