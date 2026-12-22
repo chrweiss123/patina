@@ -103,8 +103,6 @@ const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
 /// Smallest window: the header bar with its buttons needs this width.
 const MIN_SIZE: Size = Size::new(640.0, 360.0);
 
-/// A window size in design pixels at the current interface scale. The window
-/// system's scale factor is not involved: sizes are logical pixels.
 /// Whether the settings are the same as far as `config.toml` is concerned (the snippets are not in it).
 fn same_config(a: &config::Settings, b: &config::Settings) -> bool {
     let mut a = a.clone();
@@ -112,12 +110,15 @@ fn same_config(a: &config::Settings, b: &config::Settings) -> bool {
     a == *b
 }
 
+/// A window size in design pixels at the current interface scale. The window
+/// system's scale factor is not involved: sizes are logical pixels.
 fn scaled_size(size: Size) -> Size {
     Size::new(
         theme::dim::scaled(size.width),
         theme::dim::scaled(size.height),
     )
 }
+
 /// Smallest grid size that is reported to the shell.
 const MIN_COLUMNS: usize = 2;
 const MIN_LINES: usize = 1;
