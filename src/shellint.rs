@@ -6,7 +6,9 @@
 //! plain local shell they are written to a per-user directory
 //! (`$XDG_RUNTIME_DIR/patina/shell-integration/`, else
 //! `$XDG_STATE_HOME/patina/shell-integration/`; directories 0700, files 0600), so
-//! no packaging change is needed. Nothing else is installed and nothing in the
+//! no packaging change is needed. Every directory on the way must be a real directory
+//! of this user that others cannot write to (the runtime directory must be 0700);
+//! otherwise the next one is tried, and without one the shell starts without integration. Nothing else is installed and nothing in the
 //! user's own files is touched.
 //!
 //! # How each shell gets the integration
@@ -27,7 +29,7 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub const BASH_SCRIPT: &str = include_str!("../assets/shell-integration/patina.bash");
@@ -118,14 +120,52 @@ impl Files {
         ]
     }
 
-    /// Writes the files (directories 0700, files 0600), leaving those that are up to date alone.
-    pub fn install(&self) -> io::Result<()> {
-        make_dir(&self.dir)?;
-        make_dir(&self.zsh_dir())?;
+    /// Writes the files below `base` (directories 0700, files 0600), leaving those that are
+    /// up to date alone. The shell runs these files, so every directory on the way must be a
+    /// real directory (not a link) of this user that nobody else can write to; otherwise
+    /// someone else could swap the scripts for their own. Fails if one is not.
+    pub fn install(&self, base: &Base) -> io::Result<()> {
+        let uid = effective_uid();
+        if !base.runtime
+            && matches!(fs::symlink_metadata(&base.path), Err(err) if err.kind() == io::ErrorKind::NotFound)
+        {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&base.path)?;
+        }
+        // The XDG spec demands a runtime directory that only its owner can enter.
+        check_dir(&base.path, uid, if base.runtime { 0o077 } else { 0o022 })?;
+        let below = self
+            .dir
+            .strip_prefix(&base.path)
+            .map_err(|_| io::Error::other("the folder is not below its base"))?;
+        let mut dir = base.path.clone();
+        for part in below.components() {
+            dir.push(part);
+            own_dir(&dir, uid)?;
+        }
+        own_dir(&self.zsh_dir(), uid)?;
         for (path, content) in self.contents() {
             write_file(&path, &content)?;
         }
         Ok(())
+    }
+}
+
+/// A folder the generated files are placed below.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Base {
+    pub path: PathBuf,
+    /// `$XDG_RUNTIME_DIR`: used only if it exists and is private (0700). Otherwise it is the
+    /// state folder, which is created when missing and must not be writable by others.
+    pub runtime: bool,
+}
+
+impl Base {
+    /// The generated files below this folder (`patina/shell-integration`).
+    pub fn files(&self) -> Option<Files> {
+        Files::in_dir(&self.path.join("patina").join("shell-integration"))
     }
 }
 
@@ -176,21 +216,49 @@ pub fn plan(kind: Kind, program: &str, files: &Files, user_zdotdir: Option<&str>
     }
 }
 
-/// Where the generated files go: the runtime directory, or the state directory without one.
-pub fn default_dir(
-    runtime: Option<&str>,
-    state: Option<&str>,
-    home: Option<&str>,
-) -> Option<PathBuf> {
+/// Where the generated files can go, best first: the runtime directory, then the state
+/// directory. Relative or missing values are not used.
+pub fn bases(runtime: Option<&str>, state: Option<&str>, home: Option<&str>) -> Vec<Base> {
     let absolute = |value: Option<&str>| {
         value
             .filter(|v| Path::new(v).is_absolute())
             .map(PathBuf::from)
     };
-    let base = absolute(runtime)
-        .or_else(|| absolute(state))
-        .or_else(|| absolute(home).map(|home| home.join(".local").join("state")))?;
-    Some(base.join("patina").join("shell-integration"))
+    let state =
+        absolute(state).or_else(|| absolute(home).map(|home| home.join(".local").join("state")));
+    let runtime = absolute(runtime).map(|path| Base {
+        path,
+        runtime: true,
+    });
+    runtime
+        .into_iter()
+        .chain(state.map(|path| Base {
+            path,
+            runtime: false,
+        }))
+        .collect()
+}
+
+/// Installs the files below the first of `bases` where that is possible and safe.
+fn install_first(bases: &[Base]) -> io::Result<Files> {
+    let mut last = io::Error::other("no folder for the shell integration");
+    for base in bases {
+        let Some(files) = base.files() else {
+            continue;
+        };
+        match files.install(base) {
+            Ok(()) => return Ok(files),
+            Err(err) => {
+                log::warn!(
+                    "shell integration files not written below the {} folder: {:?}",
+                    if base.runtime { "runtime" } else { "state" },
+                    err.kind()
+                );
+                last = err;
+            }
+        }
+    }
+    Err(last)
 }
 
 /// Everything needed to start the user's login shell (from `$SHELL`) with the integration:
@@ -210,21 +278,18 @@ pub fn prepare(shell: Option<&str>) -> Option<Plan> {
 /// the caller) and its kind are already known.
 pub fn prepare_kind(kind: Kind, program: &str) -> Option<Plan> {
     let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let dir = default_dir(
+    let bases = bases(
         env("XDG_RUNTIME_DIR").as_deref(),
         env("XDG_STATE_HOME").as_deref(),
         env("HOME").as_deref(),
-    )?;
-    let files = Files::in_dir(&dir)?;
-    if let Err(err) = files.install() {
-        eprintln!("Shell integration not available: {err}");
-        log::warn!(
-            "shell integration files could not be written: {:?}",
-            err.kind()
-        );
-        return None;
+    );
+    match install_first(&bases) {
+        Ok(files) => Some(plan(kind, program, &files, env("ZDOTDIR").as_deref())),
+        Err(err) => {
+            eprintln!("Shell integration not available: {err}");
+            None
+        }
     }
-    Some(plan(kind, program, &files, env("ZDOTDIR").as_deref()))
 }
 
 /// Whether a pane gets the integration: the setting is on and the pane is a plain local
@@ -294,11 +359,38 @@ fn zshrc(script: &str) -> String {
     )
 }
 
-fn make_dir(path: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
+/// The effective user id of this process.
+fn effective_uid() -> u32 {
+    // SAFETY: `geteuid` has no preconditions, touches no memory of ours and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Whether a directory (`symlink_metadata`, so a link is not followed) can be trusted: a real
+/// directory owned by `uid` without any of the `forbidden` mode bits.
+fn trusted(meta: &fs::Metadata, uid: u32, forbidden: u32) -> bool {
+    meta.file_type().is_dir() && meta.uid() == uid && meta.mode() & forbidden == 0
+}
+
+fn check_dir(path: &Path, uid: u32, forbidden: u32) -> io::Result<()> {
+    if trusted(&fs::symlink_metadata(path)?, uid, forbidden) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "a folder for the shell integration is a link, belongs to someone else or others may write to it",
+        ))
+    }
+}
+
+/// A directory of our own: created (0700) when missing, then checked and made private.
+fn own_dir(path: &Path, uid: u32) -> io::Result<()> {
+    match fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(err),
+    }
+    check_dir(path, uid, 0o022)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
 /// Writes a file (mode 0600) through a temporary file in the same directory, unless it is already right.
@@ -441,26 +533,140 @@ mod tests {
 
     #[test]
     fn the_directory_comes_from_the_runtime_or_state_directory() {
-        let dir = |r, s, h| default_dir(r, s, h).map(|p| p.display().to_string());
+        let dir = |r, s, h| {
+            bases(r, s, h)
+                .iter()
+                .map(|base| {
+                    let files = base.files().unwrap();
+                    (files.dir.display().to_string(), base.runtime)
+                })
+                .collect::<Vec<_>>()
+        };
+        let owned = |list: &[(&str, bool)]| {
+            list.iter()
+                .map(|(path, runtime)| (path.to_string(), *runtime))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            dir(Some("/run/user/1"), Some("/s"), Some("/h")).as_deref(),
-            Some("/run/user/1/patina/shell-integration")
+            dir(Some("/run/user/1"), Some("/s"), Some("/h")),
+            owned(&[
+                ("/run/user/1/patina/shell-integration", true),
+                ("/s/patina/shell-integration", false)
+            ])
         );
         assert_eq!(
-            dir(None, Some("/s"), Some("/h")).as_deref(),
-            Some("/s/patina/shell-integration")
+            dir(None, Some("/s"), Some("/h")),
+            owned(&[("/s/patina/shell-integration", false)])
         );
         assert_eq!(
-            dir(None, None, Some("/h")).as_deref(),
-            Some("/h/.local/state/patina/shell-integration")
+            dir(None, None, Some("/h")),
+            owned(&[("/h/.local/state/patina/shell-integration", false)])
         );
         // Relative or missing values are not used.
         assert_eq!(
-            dir(Some("run"), None, Some("/h")).as_deref(),
-            Some("/h/.local/state/patina/shell-integration")
+            dir(Some("run"), None, Some("/h")),
+            owned(&[("/h/.local/state/patina/shell-integration", false)])
         );
-        assert_eq!(dir(None, None, None), None);
-        assert_eq!(dir(Some("rel"), Some("rel"), Some("rel")), None);
+        assert!(dir(None, None, None).is_empty());
+        assert!(dir(Some("rel"), Some("rel"), Some("rel")).is_empty());
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn only_private_folders_of_this_user_are_trusted() {
+        let temp = crate::test_dir::TempDir::new();
+        let uid = effective_uid();
+        let meta = |path: &Path| fs::symlink_metadata(path).unwrap();
+        assert!(trusted(&meta(temp.path()), uid, 0o077));
+        // Someone else's folder (another uid) is never trusted.
+        assert!(!trusted(&meta(temp.path()), uid.wrapping_add(1), 0o077));
+        set_mode(temp.path(), 0o755);
+        assert!(trusted(&meta(temp.path()), uid, 0o022));
+        assert!(!trusted(&meta(temp.path()), uid, 0o077));
+        set_mode(temp.path(), 0o777);
+        assert!(!trusted(&meta(temp.path()), uid, 0o022));
+        set_mode(temp.path(), 0o700);
+        // A link to a good folder and a file are not folders.
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(temp.path(), &link).unwrap();
+        assert!(!trusted(&meta(&link), uid, 0o022));
+        let file = temp.path().join("file");
+        fs::write(&file, "").unwrap();
+        set_mode(&file, 0o600);
+        assert!(!trusted(&meta(&file), uid, 0o022));
+    }
+
+    #[test]
+    fn folders_others_could_change_are_refused() {
+        let state = |path: &Path| Base {
+            path: path.to_owned(),
+            runtime: false,
+        };
+        // A folder on the way that others may write to.
+        let temp = crate::test_dir::TempDir::new();
+        fs::create_dir(temp.path().join("patina")).unwrap();
+        set_mode(&temp.path().join("patina"), 0o777);
+        let base = state(temp.path());
+        assert!(base.files().unwrap().install(&base).is_err());
+        assert!(!temp.path().join("patina/shell-integration").exists());
+        // `patina` is a link to another folder (even one of ours).
+        let temp = crate::test_dir::TempDir::new();
+        let elsewhere = crate::test_dir::TempDir::new();
+        std::os::unix::fs::symlink(elsewhere.path(), temp.path().join("patina")).unwrap();
+        let base = state(temp.path());
+        assert!(base.files().unwrap().install(&base).is_err());
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+        // The generated zsh folder is a link.
+        let temp = crate::test_dir::TempDir::new();
+        let base = state(temp.path());
+        let files = base.files().unwrap();
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&files.dir)
+            .unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), files.zsh_dir()).unwrap();
+        assert!(files.install(&base).is_err());
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_runtime_folder_that_is_not_private_falls_back_to_the_state_folder() {
+        let runtime = crate::test_dir::TempDir::new();
+        let state = crate::test_dir::TempDir::new();
+        set_mode(runtime.path(), 0o755);
+        // The state folder does not exist yet; it is created.
+        let state_path = state.path().join("state");
+        let bases = bases(
+            runtime.path().to_str(),
+            state_path.to_str(),
+            Some("/nonexistent"),
+        );
+        let files = install_first(&bases).unwrap();
+        assert_eq!(files.dir, state_path.join("patina/shell-integration"));
+        assert!(!runtime.path().join("patina").exists());
+        assert_eq!(mode(&state_path), 0o700);
+        // A private runtime folder is used.
+        set_mode(runtime.path(), 0o700);
+        let files = install_first(&bases).unwrap();
+        assert_eq!(files.dir, runtime.path().join("patina/shell-integration"));
+        // A runtime folder that does not exist is not created, and with no usable state
+        // folder either there is no integration.
+        let gone = runtime.path().join("gone");
+        let blocked = runtime.path().join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        set_mode(&blocked, 0o777);
+        let bases = super::bases(gone.to_str(), blocked.to_str(), None);
+        assert!(install_first(&bases).is_err());
+        assert!(!gone.exists());
+        set_mode(&blocked, 0o700);
     }
 
     #[test]
@@ -526,12 +732,14 @@ mod tests {
 
     #[test]
     fn install_writes_private_files_and_is_idempotent() {
-        let base =
-            std::env::temp_dir().join(format!("patina-shellint-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let dir = base.join("patina").join("shell-integration");
-        let f = Files::in_dir(&dir).unwrap();
-        f.install().unwrap();
+        let temp = crate::test_dir::TempDir::new();
+        let base = Base {
+            path: temp.path().to_owned(),
+            runtime: true,
+        };
+        let f = base.files().unwrap();
+        let dir = f.dir.clone();
+        f.install(&base).unwrap();
         for (path, content) in f.contents() {
             assert_eq!(fs::read_to_string(&path).unwrap(), content);
             assert_eq!(
@@ -550,13 +758,13 @@ mod tests {
         );
         // A second time changes nothing; a damaged file is repaired.
         let stamp = fs::metadata(f.bash_script()).unwrap().modified().unwrap();
-        f.install().unwrap();
+        f.install(&base).unwrap();
         assert_eq!(
             fs::metadata(f.bash_script()).unwrap().modified().unwrap(),
             stamp
         );
         fs::write(f.bash_script(), "tampered").unwrap();
-        f.install().unwrap();
+        f.install(&base).unwrap();
         assert_eq!(fs::read_to_string(f.bash_script()).unwrap(), BASH_SCRIPT);
         // No temporary files are left behind.
         let leftovers = fs::read_dir(&dir)
@@ -565,7 +773,6 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
             .count();
         assert_eq!(leftovers, 0);
-        let _ = fs::remove_dir_all(&base);
     }
 
     // --- End to end: real shells in a pseudo terminal, with the generated files ---
@@ -607,8 +814,8 @@ mod tests {
         status_command: &str,
         name: &str,
     ) {
-        let base = std::env::temp_dir().join(format!("patina-e2e-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let temp = crate::test_dir::TempDir::sub(name);
+        let base = temp.path();
         let home = base.join("home");
         fs::create_dir_all(&home).unwrap();
         for (path, content) in rc {
@@ -617,7 +824,12 @@ mod tests {
             fs::write(path, content).unwrap();
         }
         let files = Files::in_dir(&base.join("integration")).unwrap();
-        files.install().unwrap();
+        files
+            .install(&Base {
+                path: base.to_owned(),
+                runtime: false,
+            })
+            .unwrap();
         let plan = plan(kind, program, &files, None);
         let mut env = plan.env.clone();
         let home_text = home.to_str().unwrap().to_owned();
@@ -724,7 +936,6 @@ mod tests {
             }
         }
         drop(session);
-        let _ = fs::remove_dir_all(&base);
     }
 
     fn installed(program: &str) -> Option<String> {
