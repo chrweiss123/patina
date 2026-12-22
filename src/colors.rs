@@ -193,7 +193,7 @@ pub fn scheme_from_hints(
 /// Like [`scheme_from_hints`], but `None` when the answer depends on a `gsettings`
 /// query that gave no answer at all (missing tool, error, timeout). Dark is only
 /// the decision when the desktop was asked and has no preference.
-fn scheme_from_known_hints(
+pub(crate) fn scheme_from_known_hints(
     color_scheme: Option<&str>,
     gtk_theme_env: Option<&str>,
     gtk_theme_setting: impl FnOnce() -> Option<String>,
@@ -214,15 +214,18 @@ fn scheme_from_known_hints(
     }
 }
 
-/// How often "follow system" asks the desktop again.
+/// How often "follow system" asks the desktop again when there is no portal to listen to.
 pub const SYSTEM_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// Two questions are never closer than this, whatever triggers them.
 const SYSTEM_RECHECK_MIN_SPACING: Duration = Duration::from_secs(20);
 
-/// Asks the desktop again (as [`detect_system_scheme`], to be called from a
-/// background thread); `None` if it did not answer, so that a slow or failing
-/// `gsettings` never flips the scheme.
+/// Asks the desktop again, from a background thread: the XDG desktop portal first (see
+/// `portal.rs`), without one as [`detect_system_scheme`]. `None` if it did not answer, so that a
+/// slow or failing query never flips the scheme.
 pub fn detect_system_scheme_checked() -> Option<Scheme> {
+    if let Some(code) = crate::portal::read_color_scheme() {
+        return crate::portal::scheme_for(code, std::env::var("GTK_THEME").ok().as_deref(), || gsettings_get("gtk-theme"));
+    }
     scheme_from_known_hints(
         gsettings_get("color-scheme").as_deref(),
         std::env::var("GTK_THEME").ok().as_deref(),

@@ -382,8 +382,8 @@ cannot be changed) starts your usual shell, exactly as Patina always did.
 * **Colour scheme** (Global, System or any of the [colour schemes](#colour-schemes)) paints the terminal text area
   of that profile's panes (and the pane's own surface) in that scheme; the
   window, its bars and dialogs always follow the global scheme.
-  "System" follows the window when it follows the system, otherwise it is the
-  desktop's scheme at the time the setting was applied.
+  "System" follows the window when it follows the system, otherwise it follows
+  the desktop's scheme on its own (as "Follow system" does, see Settings).
 * **Arguments** are split on white space; `'...'` keeps everything, `"..."`
   understands `\"` and `\\`, a backslash makes the next character literal.
   Nothing is expanded (no `$VAR`, `~`, globs or commands) and nothing goes
@@ -743,14 +743,20 @@ in typing, when you switch pages or when you close the dialog. Host lists
 (`$XDG_STATE_HOME/patina/host-history.json`) are separate files, mode 600:
 Save, Delete and Clear write them at once.
 
-"Follow system" asks `gsettings` for `color-scheme` (`prefer-dark`,
+"Follow system" reads the desktop's `color-scheme` from the XDG desktop
+portal (`org.freedesktop.portal.Settings`, namespace `org.freedesktop.appearance`:
+dark, light or no preference) and then listens to its change signal, so a
+switch on the desktop shows at once. Both go through `gdbus` (part of GLib; a
+local process with a fixed argument list, no shell), which runs only while
+something follows the system. "No preference" (what GNOME reports for its
+light style) is decided like `default` below. Without a portal (or without
+`gdbus`) Patina asks `gsettings` for `color-scheme` (`prefer-dark`,
 `prefer-light`), then looks at `$GTK_THEME`. If `color-scheme` is `default`
 (what GNOME Settings writes for "Light"), the `gtk-theme` setting decides: a
 name containing "dark" means dark, any other name light. Without any of these
-hints it falls back to dark. While "Follow system" is selected, Patina asks
-again every 30 seconds in the background and switches the colours when the
-desktop changed (no restart needed); a failed or slow `gsettings` call changes
-nothing. With a fixed scheme nothing is checked.
+hints it falls back to dark. Without a portal Patina asks again every 30
+seconds in the background while "Follow system" is selected; a failed or slow
+call changes nothing. With a fixed scheme nothing is checked.
 
 A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
 Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,

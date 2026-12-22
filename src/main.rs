@@ -38,6 +38,7 @@ mod panedrag;
 mod panelayout;
 mod panename;
 mod picker;
+mod portal;
 mod profile_menu;
 mod profiles;
 mod recorder;
@@ -577,7 +578,7 @@ enum Message {
     AnimTick,
     /// Time to look at output that open searches have not covered yet.
     SearchTick,
-    /// "Follow system" is active: time to ask the desktop for its scheme again.
+    /// "Follow system" is active and there is no portal to listen to: time to ask the desktop again.
     SchemeTick,
     /// The desktop's answer (`None`: no answer).
     SchemeDetected(Option<colors::Scheme>),
@@ -1613,7 +1614,7 @@ impl App {
                 }
                 self.scheme_asked = Some(now);
                 self.scheme_in_flight = true;
-                // `gsettings` runs on its own thread; the UI never waits for it.
+                // The question runs on its own thread; the UI never waits for it.
                 return Task::perform(updater::blocking(colors::detect_system_scheme_checked), |answer| {
                     Message::SchemeDetected(answer.ok().flatten())
                 });
@@ -2502,8 +2503,9 @@ impl App {
         if size != self.metrics.font_size {
             self.apply_font_size(size);
         }
-        // "Follow system" is detected when the scheme setting is applied and then
-        // re-checked every `SYSTEM_RECHECK_INTERVAL` in the background (`scheme_ticks`).
+        // "Follow system" is detected when the scheme setting is applied and then followed in the
+        // background (`scheme_watch`: the desktop portal's change signal, else a check every
+        // `SYSTEM_RECHECK_INTERVAL`).
         let scheme = self.settings.appearance.scheme;
         if self.applied_scheme != Some(scheme) {
             self.applied_scheme = Some(scheme);
@@ -3374,7 +3376,7 @@ impl App {
         }
         // Checking the desktop's scheme only makes sense while the scheme follows it.
         if self.scheme_watch_wanted() {
-            subscriptions.push(Subscription::run(scheme_ticks));
+            subscriptions.push(Subscription::run(scheme_watch));
         }
         // The search timer exists only while output waits to be searched.
         if self.search_pending() {
@@ -3443,7 +3445,7 @@ impl App {
     /// Asks the desktop for its scheme, when a profile wants "follow the system" while the window
     /// does not and nothing is known yet. (While the window follows the system itself,
     /// `apply_settings` asks.) Before the window is up this happens right here; later in the
-    /// background (`ask_system_scheme_if_wanted`). Afterwards the 30 second check keeps it fresh
+    /// background (`ask_system_scheme_if_wanted`). Afterwards `scheme_watch` keeps it fresh
     /// (`scheme_watch_wanted`).
     fn note_system_scheme(&mut self) {
         let wanted = self.settings.appearance.scheme != config::SchemeSetting::System
@@ -3470,7 +3472,7 @@ impl App {
     }
 
     /// Starts the background question that `apply_settings` asked for. The UI thread never waits
-    /// for `gsettings`; the answer comes as `Message::SchemeDetected`.
+    /// for the desktop; the answer comes as `Message::SchemeDetected`.
     fn ask_system_scheme_if_wanted(&mut self) -> Task<Message> {
         if !std::mem::take(&mut self.scheme_request) || self.scheme_in_flight {
             // A question that is out already brings the answer for this request too.
@@ -3478,8 +3480,9 @@ impl App {
         }
         self.scheme_asked = Some(Instant::now());
         self.scheme_in_flight = true;
-        // The unchecked detection always has an answer (dark if the desktop says nothing).
-        Task::perform(updater::blocking(colors::detect_system_scheme), |answer| Message::SchemeDetected(answer.ok()))
+        // The portal first, else gsettings; no answer at all means dark while nothing is known
+        // (see `Message::SchemeDetected`).
+        Task::perform(updater::blocking(colors::detect_system_scheme_checked), |answer| Message::SchemeDetected(answer.ok().flatten()))
     }
 
     /// Does any open search have output it has not looked at yet?
@@ -5118,10 +5121,16 @@ impl App {
     }
 }
 
-/// Ticks for `Message::SchemeTick`; the first one comes after one interval (the
-/// scheme was detected when the setting was applied).
-fn scheme_ticks() -> impl iced::futures::Stream<Item = Message> {
-    ticker::every(colors::SYSTEM_RECHECK_INTERVAL, || Message::SchemeTick)
+/// Follows the desktop's scheme: every change the desktop portal reports comes as
+/// `Message::SchemeDetected`; without a portal, `Message::SchemeTick` every
+/// `SYSTEM_RECHECK_INTERVAL` (the first after one interval: the scheme was detected when the
+/// setting was applied). Dropping the subscription ends the `gdbus` monitor.
+fn scheme_watch() -> impl iced::futures::Stream<Item = Message> {
+    use iced::futures::StreamExt;
+    portal::watch(colors::SYSTEM_RECHECK_INTERVAL).map(|event| match event {
+        portal::Event::Scheme(scheme) => Message::SchemeDetected(Some(scheme)),
+        portal::Event::Poll => Message::SchemeTick,
+    })
 }
 
 /// Ticks for `Message::SearchTick`; the first one comes after one interval.
@@ -6747,7 +6756,7 @@ mod tests {
         assert!(!app.scheme_watch_wanted());
         app.new_tab_with(Some("Sys"));
         assert!(app.scheme_watch_wanted(), "an open pane with a profile that follows the desktop");
-        // The 30 second check asks; its answer moves the pane, not the window.
+        // The check without a portal asks; its answer moves the pane, not the window.
         let _ = app.update(Message::SchemeTick);
         assert!(app.scheme_in_flight);
         let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaLight)));
