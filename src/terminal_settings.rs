@@ -77,8 +77,6 @@ pub struct Effects {
     pub blink: Blink,
     /// Options currently applied to all sessions (and used for new ones).
     pub options: TermOptions,
-    /// The window has the keyboard focus; the cursor does not blink otherwise.
-    pub window_focused: bool,
     /// Family the settings asked for last time (a missing font is reported once).
     requested_family: Option<String>,
     /// Family in use; `None` is the bundled font.
@@ -90,7 +88,6 @@ impl Default for Effects {
         Self {
             blink: Blink::new(Instant::now()),
             options: TermOptions::default(),
-            window_focused: true,
             requested_family: None,
             family: None,
         }
@@ -138,7 +135,7 @@ impl App {
         let options = term_options(&self.settings);
         if options != self.fx.options {
             self.fx.options = options;
-            for tab in &self.tabs {
+            for tab in &self.w.tabs {
                 for (_, pane) in tab.panes.iter() {
                     pane.session.set_options(options);
                     pane.cache.clear();
@@ -189,12 +186,12 @@ impl App {
     /// The window gained or lost the keyboard focus; the cursor stays steady without it. The
     /// focused pane's program is told at the end of the message (`sync_focus_reports`).
     pub(crate) fn set_window_focus(&mut self, focused: bool) {
-        self.fx.window_focused = focused;
+        self.w.focused = focused;
         self.restart_blink();
     }
 
     fn blink_wanted(&self) -> bool {
-        self.settings.terminal.cursor_blink && self.fx.window_focused
+        self.settings.terminal.cursor_blink && self.w.focused
     }
 
     /// The timer exists only while the cursor blinks; otherwise nothing runs.
@@ -342,7 +339,8 @@ mod tests {
     }
 
     fn all_panes(app: &App) -> Vec<&crate::Pane> {
-        app.tabs
+        app.w
+            .tabs
             .iter()
             .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
             .collect()
@@ -352,7 +350,7 @@ mod tests {
     fn cursor_shape_applies_to_all_sessions_and_new_ones() {
         let mut app = app();
         let _ = app.update(Message::Title(crate::titlebar::Event::NewTab));
-        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.w.tabs.len(), 2);
         change(&mut app, |s| {
             s.terminal.cursor_shape = CursorShapeSetting::Underline
         });
