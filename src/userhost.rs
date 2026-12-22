@@ -162,9 +162,7 @@ fn user_at_host(chars: &[char], at: usize) -> Option<(Identity, usize)> {
 fn plain_dir(dir: &[char]) -> bool {
     dir.len() <= MAX_DIR_CHARS
         && dir.iter().all(|c| {
-            !crate::cleantext::is_hidden(*c)
-                && !PROMPT_CHARS.contains(c)
-                && !matches!(c, '[' | ']')
+            !crate::cleantext::is_hidden(*c) && !PROMPT_CHARS.contains(c) && !matches!(c, '[' | ']')
         })
 }
 
@@ -672,11 +670,21 @@ mod tests {
     fn marked_rows_find_the_first_name() {
         let found = |row: &str| {
             let chars = chars(row);
-            parse_marked(&chars).map(|found| chars[found.start..found.end].iter().collect::<String>())
+            parse_marked(&chars)
+                .map(|found| chars[found.start..found.end].iter().collect::<String>())
         };
-        assert_eq!(found("chris@laptop ~/src (main) ❯ ").as_deref(), Some("chris@laptop"));
-        assert_eq!(found("┌──[chris@laptop]─[~]").as_deref(), Some("chris@laptop"));
-        assert_eq!(found("(venv) root@db1 /etc ➜ ").as_deref(), Some("root@db1"));
+        assert_eq!(
+            found("chris@laptop ~/src (main) ❯ ").as_deref(),
+            Some("chris@laptop")
+        );
+        assert_eq!(
+            found("┌──[chris@laptop]─[~]").as_deref(),
+            Some("chris@laptop")
+        );
+        assert_eq!(
+            found("(venv) root@db1 /etc ➜ ").as_deref(),
+            Some("root@db1")
+        );
         assert_eq!(found("❯ "), None);
         assert_eq!(found("~/src on main via 🦀"), None);
         assert_eq!(found("a@@b c"), None);
@@ -695,7 +703,10 @@ mod tests {
         };
         assert_eq!(tone(&id("chris", "laptop", false), "-live-"), Tone::Normal);
         assert_eq!(tone(&id("root", "laptop", true), "-live-"), Tone::Root);
-        assert_eq!(tone(&id("chris", "web-live-01", false), "-live-"), Tone::Live);
+        assert_eq!(
+            tone(&id("chris", "web-live-01", false), "-live-"),
+            Tone::Live
+        );
         // Live wins over root.
         assert_eq!(tone(&id("root", "web-live-01", true), "-live-"), Tone::Live);
         assert_eq!(tone(&id("chris", "prod-db1", false), "prod-*"), Tone::Live);

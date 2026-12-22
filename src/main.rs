@@ -309,6 +309,9 @@ struct Pane {
     profile: Option<String>,
     /// The `user@host` its prompts showed (see `userhost.rs`): only colours and the header row.
     prompt: userhost::Tracker,
+    /// Output arrived that `prompt` has not looked at yet (the pane's tab was hidden, or the
+    /// terminal was busy): looked at when the tab is shown or at the next housekeeping tick.
+    prompt_due: bool,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -2123,8 +2126,13 @@ impl App {
                             return self.end_dead_loop(index, handle);
                         }
                         // The prompt's user@host: it only colours and fills the header row.
+                        // A hidden tab's panes catch up when it is shown (`tab_shown`).
                         if show_user_host {
-                            pane.follow_prompt(pills, metrics);
+                            if index == self.active {
+                                pane.follow_prompt(pills, metrics);
+                            } else {
+                                pane.prompt_due = true;
+                            }
                         }
                         // A pane in a tab that is not shown is neither drawn nor searched now;
                         // `tab_shown` catches up when its tab comes back.
@@ -2332,6 +2340,7 @@ impl App {
             Message::CommandFinished { pane, info } => self.command_finished(pane, &info),
             Message::CloseRequested => return self.request_quit(),
             Message::Housekeeping => {
+                self.catch_up_prompts();
                 self.save_session();
                 return self.watch_connections();
             }
@@ -3648,15 +3657,13 @@ impl App {
                         // Only a pane of a tab with others can be moved, and not while one is maximised.
                         drag: (several && tab.panes.maximized().is_none())
                             .then_some(Message::PaneDragPress(id)),
-                        user_host: pane
-                            .prompt
-                            .current()
-                            .filter(|_| show_user_host)
-                            .map(|identity| {
+                        user_host: pane.prompt.current().filter(|_| show_user_host).map(
+                            |identity| {
                                 let pattern = &self.settings.broadcast.live_pattern;
                                 let tone = userhost::tone(identity, pattern);
                                 (identity.label(), userhost::pill_kind(tone))
-                            }),
+                            },
+                        ),
                     },
                     move |msg| Message::Rename(id, msg),
                 );
@@ -4329,6 +4336,7 @@ impl App {
     /// A tab has come into view: its panes missed the redraws and search scans of the output that
     /// arrived meanwhile, so they are drawn afresh and searched now.
     fn tab_shown(&mut self) {
+        self.catch_up_prompts();
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
@@ -4339,6 +4347,24 @@ impl App {
                     // Once, whatever the pacing says: the user is looking at it now.
                     search.refresh(&pane.session.term.lock());
                 }
+            }
+        }
+    }
+
+    /// Looks at the prompts of the visible tab's panes that had output nobody has looked at
+    /// yet (see `Pane::follow_prompt`).
+    fn catch_up_prompts(&mut self) {
+        if !self.settings.terminal.highlight_user_host {
+            return;
+        }
+        let metrics = self.metrics;
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
+        for (handle, pane) in tab.panes.iter_mut() {
+            if pane.prompt_due {
+                pane.follow_prompt(broadcast || maximised == Some(*handle), metrics);
             }
         }
     }
@@ -6834,6 +6860,7 @@ impl Pane {
             recording: None,
             profile: None,
             prompt: userhost::Tracker::default(),
+            prompt_due: false,
         }
     }
 
@@ -6852,10 +6879,16 @@ impl Pane {
 
     /// Looks at the newest prompt after output (see `userhost.rs`); a changed label or pill
     /// redraws, and the first `user@host` brings the header row.
+    /// The GUI never waits for the terminal here: while the PTY thread holds it, the look is
+    /// left for later (`prompt_due`).
     fn follow_prompt(&mut self, broadcasting: bool, metrics: CellMetrics) {
         let had_strip = self.has_strip(broadcasting);
         let changed = {
-            let term = self.session.term.lock();
+            let Some(term) = self.session.term.try_lock_unfair() else {
+                self.prompt_due = true;
+                return;
+            };
+            self.prompt_due = false;
             self.prompt.refresh(&term, self.session.blocks())
         };
         if changed {
@@ -11321,6 +11354,57 @@ mod tests {
     }
 
     #[test]
+    fn prompts_of_hidden_tabs_and_busy_terminals_are_read_later() {
+        let mut app = quiet_app();
+        let hidden = app.focused().id;
+        let first_tab = app.tabs[0].id;
+        chord(&mut app, "T");
+        assert_eq!(app.active, 1);
+        let pane = |app: &App| {
+            app.tabs[0]
+                .panes
+                .iter()
+                .next()
+                .unwrap()
+                .1
+                .prompt
+                .current()
+                .cloned()
+        };
+        blocks::tests::feed_session(
+            &app.tabs[0].panes.iter().next().unwrap().1.session,
+            "root@db1:~# ",
+        );
+        let _ = app.update(Message::Term(hidden, TermEvent::Wakeup));
+        assert_eq!(pane(&app), None, "a hidden tab's terminal is not looked at");
+        let _ = app.update(Message::Title(titlebar::Event::SelectTab(first_tab)));
+        assert_eq!(pane(&app).map(|id| id.label()).as_deref(), Some("root@db1"));
+        // While another thread holds the terminal, the wake-up does not wait for it.
+        let term = Arc::clone(&app.focused().session.term);
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _guard = term.lock();
+            locked_tx.send(()).unwrap();
+            let _ = done_rx.recv_timeout(Duration::from_secs(3));
+        });
+        locked_rx.recv().unwrap();
+        let started = Instant::now();
+        let _ = app.update(Message::Term(hidden, TermEvent::Wakeup));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(app.focused().prompt_due, "noted for later");
+        let _ = done_tx.send(());
+        holder.join().unwrap();
+        blocks::tests::feed_session(&app.focused().session, "exit\r\nchris@laptop:~$ ");
+        let _ = app.update(Message::Housekeeping);
+        assert!(!app.focused().prompt_due);
+        assert_eq!(
+            pane(&app).map(|id| id.label()).as_deref(),
+            Some("chris@laptop")
+        );
+    }
+
+    #[test]
     fn group_tabs_survive_the_session_snapshot() {
         let dir = state_dir("group");
         let file = dir.join("patina").join("session.json");
@@ -12647,7 +12731,7 @@ mod tests {
         }
         assert_eq!(
             flipped,
-            3 + 4 + 6,
+            3 + 5 + 6,
             "every switch of the General, Terminal and Hosts pages"
         );
     }
