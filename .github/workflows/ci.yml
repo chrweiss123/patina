@@ -19,6 +19,9 @@ env:
   MAX_GLIBC: '2.34'
   APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
   APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+  # Fuzzing only (jobs fuzz-build and fuzz): a dated nightly and a pinned cargo-fuzz.
+  FUZZ_TOOLCHAIN: 'nightly-2026-12-15'
+  CARGO_FUZZ_VERSION: '0.13.2'
 
 jobs:
   test:
@@ -158,6 +161,111 @@ jobs:
           pacman -Sy --noconfirm --needed wayland libxkbcommon
           tar -xzf out/patina-*-x86_64-linux.tar.gz -C /
           patina --version
+
+  # Fuzzing of the parsers (fuzz/README.md): all targets are built once, then each runs
+  # in its own job, time-limited. A crash fails the job and its input is uploaded.
+  # Found crash -> regression test: put the input into fuzz/regressions/<target>/
+  # (every run executes those first) and add a unit test with it in the parser's
+  # module (example: FUZZ_INPUTS in src/osc133.rs).
+  fuzz-build:
+    name: Fuzz targets (build)
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up nightly Rust (fuzzing only)
+        run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo-fuzz
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-${{ env.CARGO_FUZZ_VERSION }}-${{ env.FUZZ_TOOLCHAIN }}
+      - name: Install cargo-fuzz
+        if: steps.cargo-fuzz.outputs.cache-hit != 'true'
+        run: cargo +"$FUZZ_TOOLCHAIN" install --locked "cargo-fuzz@$CARGO_FUZZ_VERSION"
+      - name: Use Patina's dependency versions
+        # fuzz/Cargo.lock is Patina's plus the fuzzing crates; start from Patina's own.
+        run: cp Cargo.lock fuzz/Cargo.lock
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            fuzz/target
+          key: fuzz-${{ env.FUZZ_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'fuzz/Cargo.toml') }}
+      - name: Build all targets
+        # Address sanitizer (the default) and debug assertions, like the debug builds.
+        run: cargo +"$FUZZ_TOOLCHAIN" fuzz build --debug-assertions
+      - name: Collect the binaries
+        id: list
+        run: |
+          mkdir fuzz-bin
+          targets=$(cargo +"$FUZZ_TOOLCHAIN" fuzz list)
+          for target in $targets; do
+            cp "fuzz/target/x86_64-unknown-linux-gnu/release/$target" fuzz-bin/
+          done
+          echo "targets=$(printf '%s\n' $targets | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-targets
+          path: fuzz-bin/
+          if-no-files-found: error
+          retention-days: 3
+
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    needs: fuzz-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.fuzz-build.outputs.targets) }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-targets
+          path: fuzz-bin
+      # The corpus a run grows is kept between runs here, never in the repository.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Fuzz (2 minutes; 15 in the scheduled run)
+        run: |
+          seconds=120
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then seconds=900; fi
+          chmod +x fuzz-bin/*
+          mkdir -p "fuzz-corpus/$TARGET" fuzz-crash
+          # stderr of the target is closed (some parsers log every dropped entry); the
+          # panic message is shown below by running the crash input once more.
+          args=(-max_total_time="$seconds" -timeout=10 -rss_limit_mb=2048 -close_fd_mask=2
+            -print_final_stats=1 -artifact_prefix=fuzz-crash/)
+          if [ -f "fuzz/dicts/$TARGET.dict" ]; then args+=(-dict="fuzz/dicts/$TARGET.dict"); fi
+          # New inputs go to the first folder; the seeds and the regressions are only read.
+          dirs=("fuzz-corpus/$TARGET" "fuzz/corpus/$TARGET")
+          if [ -d "fuzz/regressions/$TARGET" ]; then dirs+=("fuzz/regressions/$TARGET"); fi
+          status=0
+          "fuzz-bin/$TARGET" "${args[@]}" "${dirs[@]}" || status=$?
+          if [ "$status" -ne 0 ]; then
+            for input in fuzz-crash/*; do
+              [ -f "$input" ] || continue
+              echo "::group::$input"
+              timeout 60 "fuzz-bin/$TARGET" "$input" || true
+              echo "::endgroup::"
+            done
+            echo "::error::Fuzz target $TARGET failed (exit $status); the input is in the artifact fuzz-crash-$TARGET"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz-crash/
+          if-no-files-found: warn
 
   release:
     name: Sign and publish
