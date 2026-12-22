@@ -146,6 +146,24 @@ fn window_icon() -> Option<iced::window::Icon> {
     iced::window::icon::from_rgba(pixels, info.width, info.height).ok()
 }
 
+/// The session file this process may restore and save: `file` if it is the first Patina that
+/// runs (with the lock that says so), `None` if another one owns it. That one keeps its layout;
+/// this window starts with one fresh tab and never writes the file.
+fn claim_session(
+    file: Option<PathBuf>,
+) -> (Option<PathBuf>, Option<session_state::InstanceLock>) {
+    let Some(file) = file else {
+        return (None, None);
+    };
+    match session_state::claim(&file) {
+        session_state::Claim::Owner(lock) => (Some(file), lock),
+        session_state::Claim::Busy => {
+            log::info!("another Patina window owns the session; this one starts fresh and does not save it");
+            (None, None)
+        }
+    }
+}
+
 /// `PATINA_DEBUG_KEYS=1` prints every keyboard event (and the shortcut it maps
 /// to) to stderr, to diagnose keys that a desktop or input method changes.
 /// Off by default: typed text would otherwise end up in logs.
@@ -379,6 +397,8 @@ struct App {
     tab_scroll: f32,
     /// File the layout is remembered in (`None`: do not remember).
     state_file: Option<std::path::PathBuf>,
+    /// Held while this window owns `state_file` (see `session_state::claim`).
+    _session_lock: Option<session_state::InstanceLock>,
     /// What was last written to `state_file` successfully (avoids pointless writes).
     last_saved: Option<session_state::Snapshot>,
     /// Last session save error that was logged (logs a repeated error only once).
@@ -660,13 +680,9 @@ impl App {
                 report.notices.len()
             );
         }
-        let (mut app, task) = Self::build(
-            None,
-            config_path,
-            report,
-            session_state::default_file(),
-            restore,
-        );
+        let (state_file, session_lock) = claim_session(session_state::default_file());
+        let (mut app, task) = Self::build(None, config_path, report, state_file, restore);
+        app._session_lock = session_lock;
         app.config_notices = config_notices;
         #[cfg(debug_assertions)]
         let (app, task) = app.debug_group(task);
@@ -817,6 +833,7 @@ impl App {
             modifiers: Modifiers::empty(),
             tab_scroll: 0.0,
             state_file,
+            _session_lock: None,
             last_saved: None,
             session_error: None,
             keymap: Keymap::default(),
@@ -2070,6 +2087,17 @@ impl App {
                 {
                     return Task::none();
                 }
+                // A held shortcut acts once, unless repeating is what the action is for (moving,
+                // zooming, the word keys): a held Ctrl+Shift+W must not close pane after pane.
+                // The repeats are dropped, not typed: the first press did not reach the shell either.
+                if repeat
+                    && self
+                        .keymap
+                        .action_for(&key, modifiers, text.as_deref())
+                        .is_some_and(|action| !action.repeats())
+                {
+                    return Task::none();
+                }
                 if debug_keys() {
                     eprintln!(
                         "patina: key {key:?} -> {:?}",
@@ -2103,7 +2131,7 @@ impl App {
                 // only leaves a field); nothing for the terminal behind it.
                 if let Some(dialog) = &mut self.settings_dialog {
                     if matches!(key, Key::Named(Named::Escape)) {
-                        dialog.focus.leave_text();
+                        dialog.leave_field();
                     }
                     return Task::none();
                 }
@@ -2779,8 +2807,9 @@ impl App {
         // The zoom level is the saved font size.
         self.settings.appearance.font_size = target;
         self.save_settings();
+        // Only the font size changed: other typed values (the interface size) stay.
         if let Some(dialog) = &mut self.settings_dialog {
-            dialog.clear_edits();
+            dialog.font_size_changed();
         }
     }
 
@@ -3010,6 +3039,13 @@ impl App {
         let Some(path) = self.snippets_path.clone() else {
             return;
         };
+        // As for the config file: a hand edit the poll has not seen yet is loaded, not overwritten.
+        if config::stamp_of(&path).is_some_and(|now| Some(now) != self.snippets_stamp) {
+            log::info!("the snippets file changed on disk before a save; it is reloaded and the save is skipped");
+            self.reload_snippets();
+            self.add_notice(tr("The snippets file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            return;
+        }
         let omitted = snippets::serialize_capped(&self.settings.snippets).1;
         match snippets::save(&path, &self.settings.snippets, &mut self.snippet_backups) {
             Ok(saved) => {
@@ -4186,10 +4222,11 @@ impl App {
             }
             hostdialog::Outcome::Open(request) => {
                 self.host_dialog = None;
-                // A failed save is reported, the hosts are opened anyway.
+                // A failed save (or the backup it made) is reported, the hosts are opened anyway.
                 if let (Some(list), Some(path)) = (request.save, hosts::lists::default_path()) {
-                    if let Err(err) = hosts::lists::add_list(&path, list) {
-                        self.add_notice(err);
+                    match hosts::lists::add_list(&path, list) {
+                        Ok(None) => {}
+                        Ok(Some(notice)) | Err(notice) => self.add_notice(notice),
                     }
                 }
                 self.open_hosts(request.name, request.hosts, request.user)
@@ -5124,6 +5161,9 @@ impl App {
             }
         };
         self.record_host(&launch.host(), launch.user.as_deref());
+        // A recording of the ended connection can still run (no `Exit` followed, e.g. a dead
+        // event loop): it is finished and reported now, not dropped with the old session.
+        let _ = self.stop_recording(id);
         let Some(pane) = self.pane_mut(id) else {
             return Task::none();
         };
@@ -8394,6 +8434,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The same for snippets.toml: a hand edit the poll has not seen yet is loaded, not overwritten.
+    #[test]
+    fn a_snippet_save_does_not_overwrite_an_unseen_hand_edit() {
+        let dir = temp_dir("save-snippet-edit");
+        let folder = dir.join("patina");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("snippets.toml");
+        std::fs::write(&file, TWO_SNIPPETS).unwrap();
+        let mut app = app_with_config(&dir);
+        assert_eq!(app.settings.snippets.list.len(), 2);
+        let with_new = |app: &App| {
+            let mut changed = app.settings.clone();
+            changed.snippets.list.push(snippets::Snippet {
+                name: "New".into(),
+                description: "d".into(),
+                text: "ls".into(),
+                enter: false,
+            });
+            changed
+        };
+        // An edit by hand (a third snippet, all valid), then a change in the settings before the poll.
+        std::fs::write(
+            &file,
+            format!("{TWO_SNIPPETS}\n[[snippet]]\nname = \"By hand\"\ntext = \"uptime\"\n"),
+        )
+        .unwrap();
+        let _ = app.update(Message::SettingsChanged(with_new(&app)));
+        let names = |app: &App| -> Vec<String> {
+            app.settings
+                .snippets
+                .list
+                .iter()
+                .map(|snippet| snippet.name.clone())
+                .collect()
+        };
+        assert_eq!(names(&app), ["Disk", "Say", "By hand"], "the edit is in use");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("By hand") && !text.contains("\"New\""), "{text}");
+        assert!(
+            app.notices.iter().any(|notice| notice.contains("reloaded")),
+            "{:?}",
+            app.notices
+        );
+        // The user repeats the change: it is saved now, with the edit kept.
+        let _ = app.update(Message::SettingsChanged(with_new(&app)));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("By hand") && text.contains("\"New\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A reload of the config file replaces the notices of the config file only: a theme, snippet or
     /// save problem that is still on the bar stays.
     #[test]
@@ -10304,6 +10394,34 @@ mod tests {
     }
 
     #[test]
+    fn a_second_window_starts_fresh_and_leaves_the_session_alone() {
+        let dir = state_dir("second-window");
+        let file = dir.join("state").join("patina").join("session.json");
+        // The first window owns the session and has saved its layout.
+        let (first_file, first_lock) = claim_session(Some(file.clone()));
+        assert_eq!(first_file.as_deref(), Some(file.as_path()));
+        assert!(first_lock.is_some());
+        let (mut first, _task) = App::with_state(sh(), first_file, true);
+        chord(&mut first, "T");
+        first.save_session();
+        let saved = std::fs::read(&file).unwrap();
+        // A second window gets no session file: one fresh tab, and nothing is written.
+        let (second_file, second_lock) = claim_session(Some(file.clone()));
+        assert!(second_file.is_none() && second_lock.is_none());
+        let (mut second, _task) = App::with_state(sh(), second_file, true);
+        assert_eq!(second.tabs.len(), 1);
+        chord(&mut second, "T");
+        chord(&mut second, "T");
+        second.save_session();
+        let _ = second.update(Message::Housekeeping);
+        assert_eq!(std::fs::read(&file).unwrap(), saved);
+        // Once the first one has ended, the next window owns the session again.
+        drop(first_lock);
+        assert_eq!(claim_session(Some(file.clone())).0, Some(file));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn failed_session_write_is_retried_on_quit() {
         let dir = state_dir("retry");
         // A file where the state directory should be makes every write fail.
@@ -11541,6 +11659,115 @@ mod tests {
         assert_ne!(app.settings.general.check_updates, before);
     }
 
+    /// The settings dialog on the Appearance page with the ring in the interface size field.
+    fn app_in_the_ui_scale_field() -> App {
+        let mut app = settings_app();
+        select_page(&mut app, settings_ui::Category::Appearance);
+        let field = focus::slots(focus::Scope::Settings)
+            .iter()
+            .position(|slot| slot.text == Some(settings_ui::UI_SCALE_FIELD.into()))
+            .expect("the field has a slot");
+        focus_slot(&mut app, field);
+        app
+    }
+
+    fn type_ui_scale(app: &mut App, text: &str) {
+        let _ = app.update(Message::Settings(settings_ui::Message::UiScaleInput(
+            text.to_owned(),
+        )));
+    }
+
+    #[test]
+    fn escape_in_the_interface_size_field_gives_up_the_typed_number() {
+        let mut app = app_in_the_ui_scale_field();
+        type_ui_scale(&mut app, "80");
+        // The field takes the Escape itself: it arrives as a captured key.
+        let _ = app.update(Message::SearchKey(escape_event()));
+        assert!(app.settings_dialog.is_some());
+        assert_eq!(
+            app.settings_dialog.as_ref().unwrap().edits.ui_scale,
+            None
+        );
+        // The next Escape closes the dialog without applying the 80 %.
+        escape(&mut app);
+        assert!(app.settings_dialog.is_none());
+        assert_eq!(app.settings.appearance.ui_scale, 100);
+    }
+
+    #[test]
+    fn zoom_keeps_a_number_typed_into_the_interface_size_field() {
+        let mut app = app_in_the_ui_scale_field();
+        type_ui_scale(&mut app, "150");
+        let size = app.settings.appearance.font_size;
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.settings.appearance.font_size, size + 1.0);
+        assert_eq!(
+            app.settings_dialog.as_ref().unwrap().edits.ui_scale.as_deref(),
+            Some("150")
+        );
+        let _ = app.close_settings();
+        assert_eq!(app.settings.appearance.ui_scale, 150);
+        theme::dim::set_ui_scale(100);
+    }
+
+    #[test]
+    fn one_escape_closes_the_dialog_after_a_click_away_from_a_field() {
+        let mut app = settings_app();
+        select_page(&mut app, settings_ui::Category::Appearance);
+        let _ = app.update(Message::Settings(settings_ui::Message::FieldFocused(
+            settings_ui::UI_SCALE_FIELD.into(),
+        )));
+        assert!(app.settings_dialog.as_ref().unwrap().focus.in_text());
+        // The click on the empty page area: no field has the focus any more.
+        let _ = app.update(Message::Settings(settings_ui::Message::FieldBlurred));
+        assert!(!app.settings_dialog.as_ref().unwrap().focus.in_text());
+        escape(&mut app);
+        assert!(app.settings_dialog.is_none());
+    }
+
+    /// The character `key` with `modifiers`, as a first press or as a key auto-repeat.
+    fn held_key(app: &mut App, key: &str, modifiers: Modifiers, repeat: bool) {
+        let _ = app.update(Message::Key(keyboard::Event::KeyPressed {
+            key: Key::Character(key.into()),
+            modified_key: Key::Character(key.into()),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers,
+            text: None,
+            repeat,
+        }));
+    }
+
+    #[test]
+    fn a_held_shortcut_acts_once_unless_repeating_is_its_point() {
+        let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
+        let mut app = app_with_panes(3);
+        // A held Ctrl+Shift+W closes one pane (and never the window).
+        held_key(&mut app, "W", ctrl_shift, false);
+        for _ in 0..5 {
+            held_key(&mut app, "W", ctrl_shift, true);
+        }
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tab().panes.len(), 2);
+        // A held Ctrl+Shift+X maximises once (a repeat would toggle it back).
+        held_key(&mut app, "X", ctrl_shift, false);
+        assert!(app.tab().panes.maximized().is_some());
+        held_key(&mut app, "X", ctrl_shift, true);
+        assert!(app.tab().panes.maximized().is_some());
+        // A held Ctrl+Shift+T opens one tab.
+        held_key(&mut app, "T", ctrl_shift, false);
+        for _ in 0..5 {
+            held_key(&mut app, "T", ctrl_shift, true);
+        }
+        assert_eq!(app.tabs.len(), 2);
+        // Zooming is a step: the repeats go on.
+        let size = app.settings.appearance.font_size;
+        held_key(&mut app, "+", Modifiers::CTRL, false);
+        held_key(&mut app, "+", Modifiers::CTRL, true);
+        held_key(&mut app, "+", Modifiers::CTRL, true);
+        assert_eq!(app.settings.appearance.font_size, size + 3.0);
+    }
+
     #[test]
     fn dialogs_keep_the_keyboard_focus_from_the_search_bar_behind_them() {
         let mut app = app();
@@ -12746,6 +12973,50 @@ mod tests {
         assert!(!app.pane_by_id(first).unwrap().session.is_recording());
         assert!(app.pane_by_id(second).unwrap().session.is_recording());
         let _ = app.stop_recording(second);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A dead event loop sends no `Exit`, so a recording of a kept connection is still open
+    /// when the pane is connected again: it is finished and reported, not dropped.
+    #[test]
+    fn reconnecting_finishes_a_recording_the_ended_connection_left_open() {
+        let dir = recording_dir("reconnect");
+        let mut app = app_with_host();
+        set_recording_dir(&mut app, &dir);
+        let id = app.focused().id;
+        let _ = app.update(Message::View(id, ViewEvent::Resized(Size::new(800.0, 400.0))));
+        let _ = app.start_recording(id);
+        let path = recording_path(&app, id);
+        let handle = app.tab().focus;
+        app.tabs[0]
+            .panes
+            .get_mut(handle)
+            .unwrap()
+            .session
+            .simulate_dead_loop();
+        let _ = app.update(Message::Housekeeping);
+        assert!(matches!(
+            status_of(&app, id),
+            connection::Status::Ended { .. }
+        ));
+        assert!(app.pane_by_id(id).unwrap().session.is_recording());
+        let lines = lines_of(&app, id);
+        let _ = app.connect_pane(id);
+        assert!(status_of(&app, id).is_running());
+        let pane = app.pane_by_id(id).unwrap();
+        assert!(pane.recording.is_none());
+        assert!(!pane.session.is_recording());
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.starts_with("Recording saved: ")),
+            "{:?}",
+            app.notices
+        );
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("# Recording ended "));
+        assert_eq!(lines_of(&app, id), lines);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

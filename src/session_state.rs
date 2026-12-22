@@ -31,11 +31,13 @@
 //!   700, written atomically (temporary file next to it, then rename).
 //! - Reading never fails loudly: a missing, corrupt, oversized, hostile or
 //!   foreign-version file simply means "no session" and a fresh tab is opened.
+//! - Only the first Patina that runs restores and saves the file ([`claim`]); another window
+//!   opened meanwhile starts with one fresh tab and leaves the file alone.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use iced::widget::pane_grid::{self, Axis, Configuration};
@@ -612,65 +614,87 @@ pub fn default_file() -> Option<PathBuf> {
     Some(dir.join(FILE_NAME))
 }
 
-/// Reads and validates the session file. Any problem means `None`.
+/// Reads and validates the session file. Any problem means `None` (also anything but a regular
+/// file: a FIFO there must not hang the start).
 pub fn load(file: &Path) -> Option<Snapshot> {
-    let mut text = String::new();
-    std::fs::File::open(file)
-        .ok()?
-        .take(MAX_FILE_BYTES + 1)
-        .read_to_string(&mut text)
-        .ok()?;
-    if text.len() as u64 > MAX_FILE_BYTES {
-        return None;
-    }
+    let text = crate::config::read_bounded(file, MAX_FILE_BYTES).ok()??;
     sanitize(serde_json::from_str(&text).ok()?)
 }
 
-/// Writes the snapshot atomically: directory mode 700, file mode 600.
+/// Writes the snapshot atomically: directory mode 700 (a symbolic link in its place is refused),
+/// file mode 600.
 pub fn save(file: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
-    let dir = file
-        .parent()
-        .ok_or_else(|| std::io::Error::other("session file has no directory"))?;
-    if !dir.is_dir() {
-        if let Some(parent) = dir.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::DirBuilder::new().mode(0o700).create(dir)?;
-    }
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     let json = serde_json::to_vec_pretty(snapshot).map_err(std::io::Error::other)?;
-    let tmp = dir.join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
-    let written = (|| {
-        // `create_new` never follows a symbolic link; a leftover from a crash is removed once.
-        let open = || {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)
-        };
-        let mut out = match open() {
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                std::fs::remove_file(&tmp)?;
-                open()?
-            }
-            other => other?,
-        };
-        out.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        out.write_all(&json)?;
-        // No fsync: this runs on the UI thread every few seconds while the layout changes, and a
-        // layout lost to a power failure only means a fresh tab (a damaged file is not used).
-        std::fs::rename(&tmp, file)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    // No fsync: this runs on the UI thread every few seconds while the layout changes, and a
+    // layout lost to a power failure only means a fresh tab (a damaged file is not used).
+    crate::logging::write_state_file(file, false, |out| out.write_all(&json))
+}
+
+/// Held for as long as this process owns the session file (see [`claim`]); dropping it (the
+/// process ends) lets the next Patina take over.
+pub struct InstanceLock {
+    _file: std::fs::File,
+}
+
+/// Who restores and saves the session file.
+pub enum Claim {
+    /// This process: it holds the lock while the value lives. `None`: no lock could be taken
+    /// (no state folder, a file system without locks); the session is used as without one.
+    Owner(Option<InstanceLock>),
+    /// Another Patina that is still running.
+    Busy,
+}
+
+/// Only the first Patina restores and saves the session: two windows would otherwise both
+/// rebuild the same tabs and then overwrite each other's layout. The first one holds an advisory
+/// lock (`flock`) on `<file>.lock` next to the session file until it ends (also by a crash: the
+/// system drops the lock with the process). The lock is not inherited by the shells (the file is
+/// closed on exec). Failing to lock for any other reason than another holder keeps the behaviour
+/// without a lock, so a file system without lock support never costs the session.
+pub fn claim(file: &Path) -> Claim {
+    use std::os::fd::AsRawFd;
+    let Some(dir) = file.parent().filter(|dir| !dir.as_os_str().is_empty()) else {
+        return Claim::Owner(None);
+    };
+    if let Err(err) = crate::logging::make_state_dir(dir) {
+        log::warn!("session lock: the state folder cannot be used ({:?})", err.kind());
+        return Claim::Owner(None);
     }
-    written
+    let mut name = file
+        .file_name()
+        .map_or_else(|| FILE_NAME.into(), std::ffi::OsStr::to_os_string);
+    name.push(".lock");
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(file.with_file_name(name));
+    let lock = match opened {
+        Ok(lock) => lock,
+        Err(err) => {
+            log::warn!("session lock: the lock file cannot be opened ({:?})", err.kind());
+            return Claim::Owner(None);
+        }
+    };
+    // SAFETY: `flock` on a file descriptor that `lock` owns and keeps open for the call.
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Claim::Owner(Some(InstanceLock { _file: lock }));
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
+        return Claim::Busy;
+    }
+    log::warn!("session lock: locking failed ({:?}); going on without it", err.kind());
+    Claim::Owner(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn pane(cwd: &str, name: Option<&str>) -> Layout {
         Layout::Pane {
@@ -847,16 +871,67 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let victim = dir.join("victim.txt");
         std::fs::write(&victim, "precious").unwrap();
-        let stale = file
-            .parent()
-            .unwrap()
-            .join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
+        let stale = crate::config::next_temp_path(&file);
         std::os::unix::fs::symlink(&victim, &stale).unwrap();
         save(&file, &sample()).unwrap();
         assert_eq!(load(&file), Some(sample()));
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
         assert!(!stale.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fifo_or_a_linked_folder_is_no_session() {
+        let dir = temp_dir("fifo");
+        // Reading a FIFO gives up at once instead of waiting for a writer.
+        let fifo = dir.join("session.json");
+        crate::config::make_fifo(&fifo);
+        let (done, finished) = std::sync::mpsc::channel();
+        let reader = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = done.send(load(&reader));
+        });
+        assert_eq!(
+            finished.recv_timeout(std::time::Duration::from_secs(2)),
+            Ok(None)
+        );
+        // A state folder that is a symbolic link is not written through.
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let link = dir.join("linked");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        assert!(save(&link.join("session.json"), &sample()).is_err());
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_one_process_claims_the_session() {
+        let dir = temp_dir("claim");
+        let file = dir.join("patina").join("session.json");
+        let Claim::Owner(Some(first)) = claim(&file) else {
+            panic!("the first claim gets the lock");
+        };
+        assert_eq!(
+            mode_of(&dir.join("patina").join("session.json.lock")),
+            0o600
+        );
+        // A second claim (another window; here another open file in the same process) is refused.
+        assert!(matches!(claim(&file), Claim::Busy));
+        drop(first);
+        assert!(matches!(claim(&file), Claim::Owner(Some(_))));
+        // A symbolic link in place of the lock file is not followed.
+        let other = dir.join("other").join("session.json");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(dir.join("victim"), dir.join("other").join("session.json.lock"))
+            .unwrap();
+        assert!(matches!(claim(&other), Claim::Owner(None)));
+        assert!(!dir.join("victim").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
     #[test]

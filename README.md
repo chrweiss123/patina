@@ -747,7 +747,10 @@ The live host pattern and the command list are applied after a short pause
 in typing, when you switch pages or when you close the dialog. Host lists
 (`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
 (`$XDG_STATE_HOME/patina/host-history.json`) are separate files, mode 600:
-Save, Delete and Clear write them at once.
+Save, Delete and Clear write them at once. Before a save rewrites a
+`hosts.toml` with content Patina cannot keep (comments, unknown keys or
+tables, lists without a name or with a duplicate name), the file is first
+copied to `hosts.toml.bak`, as for `config.toml`.
 
 "Follow system" reads the desktop's `color-scheme` from the XDG desktop
 portal (`org.freedesktop.portal.Settings`, namespace `org.freedesktop.appearance`:
@@ -869,7 +872,8 @@ confirm_commands = [
   or duplicate shortcuts. Files larger than 1 MiB are ignored.
 - When Patina saves (zoom, settings dialog) over a file it could not fully take
   in (not UTF-8, larger than 1 MiB, lines it cannot parse, unknown settings or
-  sections, duplicates, a newer `version`), it first copies that file to
+  sections, duplicates, a newer `version`, or comments of your own: Patina
+  writes the file anew and keeps only its own header), it first copies that file to
   `config.toml.bak` (mode 600) and says so in the notice bar. A backup made
   during the current run is never overwritten: if the file needs another one,
   the save is refused with a notice until you fix the file or move the backup
@@ -942,7 +946,10 @@ when you close the window and every few seconds while something changes. At
 the next start it is restored if "Restore session" is on. A directory that no
 longer exists falls back to your home directory; an unreadable or foreign
 file is ignored and a single fresh tab opens. Closing the last pane with
-`exit` does not overwrite the saved session with an empty one. Up to 256 tabs
+`exit` does not overwrite the saved session with an empty one. Only the first
+Patina window restores and saves the session (a lock file `session.json.lock`
+next to it tells them apart); a second window started while it runs opens a
+single fresh tab and leaves the saved session alone. Up to 256 tabs
 are restored; a tab with more than 256 panes or splits nested deeper than 100
 levels is left out.
 

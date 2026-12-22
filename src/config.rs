@@ -1616,10 +1616,7 @@ impl Reader<'_> {
 
 /// The file content for `settings`.
 pub fn serialize(settings: &Settings) -> String {
-    let mut out = String::from(
-        "# Patina settings. Changes made here take effect while Patina is running.\n\
-         # Invalid values are ignored and replaced by their defaults.\n\n",
-    );
+    let mut out = format!("{}\n{}\n\n", HEADER[0], HEADER[1]);
     out.push_str(&format!("version = {SCHEMA_VERSION}\n\n"));
 
     out.push_str("[general]\n");
@@ -1808,7 +1805,8 @@ pub(crate) fn quote(text: &str) -> String {
 //
 // Before a save replaces a config file whose content Patina could not fully
 // take in (not readable as UTF-8, over the size limit, lines it cannot parse,
-// unknown sections or settings, duplicates, a newer schema version), that file
+// unknown sections or settings, duplicates, a newer schema version, comments
+// of the user's own), that file
 // is first copied to `config.toml.bak` (mode 600, written atomically); then the
 // save goes ahead and a notice names the backup. Saves are not refused instead:
 // zoom and the settings dialog save on their own, and changes that silently do
@@ -1829,6 +1827,27 @@ pub(crate) fn quote(text: &str) -> String {
 #[derive(Debug, Default)]
 pub struct Backups {
     written: Vec<PathBuf>,
+}
+
+impl Backups {
+    pub const fn new() -> Self {
+        Self {
+            written: Vec::new(),
+        }
+    }
+}
+
+/// Whether `text` has comments of the user's own, which a rewrite as `written` drops: it has more
+/// `#` than `written`, not counting Patina's own `header` lines. A `#` inside a value is in both
+/// texts (values are written back as they were read); one that starts a comment only in `text`.
+pub(crate) fn has_own_comments(text: &str, written: &str, header: &[&str]) -> bool {
+    let count = |text: &str| -> usize {
+        text.lines()
+            .filter(|line| !header.contains(&line.trim()))
+            .map(|line| line.matches('#').count())
+            .sum()
+    };
+    count(text) > count(written)
 }
 
 /// What a successful `save` did.
@@ -1887,13 +1906,24 @@ pub fn backup_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Saves the settings; first backs up a file that would lose content (see above).
+/// The comment lines at the top of the file as Patina writes it.
+const HEADER: [&str; 2] = [
+    "# Patina settings. Changes made here take effect while Patina is running.",
+    "# Invalid values are ignored and replaced by their defaults.",
+];
+
+/// Saves the settings; first backs up a file that would lose content (see above), which
+/// includes comments of the user's own: the rewrite keeps only Patina's own.
 pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
     save_protected(
         path,
         backups,
         MAX_FILE_BYTES,
-        |text| parse_onto(text, &Settings::default()).dropped > 0,
+        |text| {
+            let parsed = parse_onto(text, &Settings::default());
+            parsed.dropped > 0
+                || has_own_comments(text, &serialize(&parsed.report.settings), &HEADER)
+        },
         |file| file.write_all(serialize(settings).as_bytes()),
     )
 }
@@ -1948,13 +1978,36 @@ pub(crate) fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
     read_capped_to(path, MAX_FILE_BYTES)
 }
 
-/// Reads at most `limit + 1` bytes.
+/// Reads at most `limit + 1` bytes of a regular file. Anything else is an error, without waiting
+/// for it: a FIFO would block the opening (and the UI thread) until a writer comes, a device might
+/// never end. The file is opened without blocking and checked through the open handle, so it cannot
+/// be swapped in between.
 pub(crate) fn read_capped_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(tr("not a regular file")));
+    }
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(limit + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// Reads a UTF-8 regular file of at most `max` bytes (see `read_capped_to`). A missing file is
+/// `Ok(None)`; anything else that is not such a file is an error.
+pub fn read_bounded(path: &Path, max: u64) -> io::Result<Option<String>> {
+    let bytes = match read_capped_to(path, max) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    if bytes.len() as u64 > max {
+        return Err(io::Error::other(tr("the file is too large")));
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| io::Error::other(tr("the file is not valid UTF-8")))
 }
 
 /// True if both files exist and have the same bytes.
@@ -1993,11 +2046,50 @@ pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
 /// Makes the temp file names of `write_atomic` unique within the process.
 static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-/// Atomic write: temp file (mode 600) in the same directory, then rename. A
-/// symbolic link at `path` is replaced, never followed. The directory gets mode
-/// 700, also when it already existed.
+/// The temp file for the `n`th atomic write to `path` (see `write_atomic`).
+fn temp_path(dir: &Path, path: &Path, n: u32) -> PathBuf {
+    let name = path.file_name().map_or_else(
+        || "config".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()))
+}
+
+/// The temp file the next atomic write to `path` uses (tests put stale files there).
+#[cfg(test)]
+pub(crate) fn next_temp_path(path: &Path) -> PathBuf {
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    temp_path(
+        dir.unwrap_or(Path::new(".")),
+        path,
+        TEMP_COUNTER.load(Ordering::Relaxed),
+    )
+}
+
+/// Makes a FIFO at `path` (tests: reading one must not hang).
+#[cfg(test)]
+pub(crate) fn make_fifo(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is a valid NUL-terminated path that lives for the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "mkfifo");
+}
+
+/// Atomic write: temp file (mode 600) in the same directory, flushed to the disk, then rename.
+/// A symbolic link at `path` is replaced, never followed. The directory gets mode 700, also
+/// when it already existed. The one implementation for every file Patina writes this way.
 pub(crate) fn write_atomic(
     path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    write_atomic_as(path, true, write)
+}
+
+/// `write_atomic`, with `fsync` false without the flush to the disk before the rename: for a
+/// file that is rewritten often and cheap to lose (the session layout).
+pub(crate) fn write_atomic_as(
+    path: &Path,
+    fsync: bool,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
@@ -2010,15 +2102,7 @@ pub(crate) fn write_atomic(
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     let dir = dir.unwrap_or(Path::new("."));
-    let name = path.file_name().map_or_else(
-        || "config".into(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let temp = dir.join(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temp = temp_path(dir, path, TEMP_COUNTER.fetch_add(1, Ordering::Relaxed));
     let result: io::Result<()> = (|| {
         // `create_new` never follows a symbolic link. A leftover with the same name
         // (crash plus PID reuse) is removed once; removing a link does not follow it either.
@@ -2039,7 +2123,9 @@ pub(crate) fn write_atomic(
         // Independent of the umask.
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         write(&mut file)?;
-        file.sync_all()?;
+        if fsync {
+            file.sync_all()?;
+        }
         fs::rename(&temp, path)
     })();
     if result.is_err() {
@@ -2177,8 +2263,9 @@ mod tests {
 
     #[test]
     fn file_without_the_new_sections_loads_cleanly() {
-        // A file as Patina 0.4 wrote it.
-        let old = "# Patina settings.\n\nversion = 1\n\n[general]\nlanguage = \"de\"\ncheck_updates = true\n\
+        // A file as Patina 0.4 wrote it (with the same header as today).
+        let old = "# Patina settings. Changes made here take effect while Patina is running.\n\
+                   # Invalid values are ignored and replaced by their defaults.\n\nversion = 1\n\n[general]\nlanguage = \"de\"\ncheck_updates = true\n\
                    restore_session = true\n\n[appearance]\nscheme = \"patina-dark\"\nfont_size = 14.0\n\n\
                    [terminal]\ncursor_shape = \"block\"\ncursor_blink = false\nscrollback_lines = 10000\n\
                    copy_on_select = false\n\n[keys]\nnew_tab = \"ctrl+shift+t\"\n";
@@ -2980,6 +3067,11 @@ mod tests {
                 b"version = 2\n[general]\ncheck_updates = false\n".to_vec(),
             ),
             ("unknown setting", b"[general]\ncolour = \"red\"\n".to_vec()),
+            (
+                "own comment",
+                b"[general]\n# my note\ncheck_updates = false # off\n".to_vec(),
+            ),
+            ("only a comment", b"# just a comment\n".to_vec()),
             ("unknown section", b"[profiles]\nname = \"work\"\n".to_vec()),
             (
                 "duplicate",
@@ -3024,7 +3116,6 @@ mod tests {
         );
         for text in [
             "",
-            "# just a comment\n",
             "[appearance]\nfont_size = \"big\"\n[general]\nlanguage = \"klingon\"\n",
             "version = 0\n",
         ] {
@@ -3130,6 +3221,14 @@ mod tests {
         let dir = temp.0.join("dir");
         fs::create_dir(&dir).unwrap();
         assert_eq!(load_from(&dir).notices.len(), 1);
+
+        // A FIFO is unusable at once (opening it the usual way would wait for a writer).
+        let fifo = temp.0.join("fifo.toml");
+        make_fifo(&fifo);
+        assert!(matches!(
+            reload_from(&fifo, &Settings::default()),
+            Reload::Unusable(_)
+        ));
     }
 
     #[test]

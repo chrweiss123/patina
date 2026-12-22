@@ -323,7 +323,8 @@ pub fn prune(dir: &Path, keep: usize) -> usize {
 
 /// The name of the newest report the user has dismissed, if the marker is usable.
 fn acknowledged(dir: &Path) -> Option<String> {
-    let text = fs::read_to_string(dir.join(ACK_FILE)).ok()?;
+    // A report name is short; anything large or odd (a FIFO) is no marker.
+    let text = crate::config::read_bounded(&dir.join(ACK_FILE), 1024).ok()??;
     let name = text.trim();
     is_report_name(name).then(|| name.to_owned())
 }

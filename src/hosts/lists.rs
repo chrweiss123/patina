@@ -17,15 +17,23 @@
 //! with `#`. Unknown keys and tables are ignored (their values must be strings,
 //! string arrays or single-line scalars). A syntax error makes the whole file
 //! unreadable: Patina then refuses to overwrite it instead of losing lists.
-//! Comments are not kept when Patina writes the file.
+//! Comments are not kept when Patina writes the file. Before it rewrites a file that has
+//! something it would drop (comments of the user's own, unknown keys or tables, a list without
+//! a name or with a name used before), the file is copied to `hosts.toml.bak`, as for the
+//! settings (`config::save_protected`).
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use super::launch::{validate_host, validate_user};
 use super::{Connect, Host, HostSource, SourceId, SOURCE_LISTS};
+use crate::config;
 use crate::i18n::{fill, tr};
 
 const FILE_NAME: &str = "hosts.toml";
+/// The first line of the file as Patina writes it.
+const HEADER: &str = "# Patina host lists. Written by Patina; comments are not kept.";
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Longest list name, in characters.
 pub const MAX_NAME_CHARS: usize = 100;
@@ -96,21 +104,61 @@ pub fn load(path: &Path) -> Result<Vec<HostList>, String> {
         Ok(None) => return Ok(Vec::new()),
         Err(err) => return Err(super::read_error(path, err)),
     };
-    let mut lists = parse(&text).map_err(|err| super::read_error(path, err))?;
-    let mut names = std::collections::HashSet::new();
-    lists.retain(|list| !list.name.trim().is_empty() && names.insert(list.name.clone()));
-    Ok(lists)
+    let lists = parse(&text).map_err(|err| super::read_error(path, err))?;
+    Ok(named_once(lists))
 }
 
-/// Writes all lists (atomic, mode 600).
-pub fn save(path: &Path, lists: &[HostList]) -> Result<(), String> {
-    super::files::write_atomic(path, serialize(lists).as_bytes())
-        .map_err(|err| super::write_error(path, err))
+/// The lists without those that have no name or a name used before.
+fn named_once(mut lists: Vec<HostList>) -> Vec<HostList> {
+    let mut names = std::collections::HashSet::new();
+    lists.retain(|list| !list.name.trim().is_empty() && names.insert(list.name.clone()));
+    lists
+}
+
+/// Whether rewriting a file with this text would drop something of it: lists `load` leaves out,
+/// keys and tables Patina does not know, or comments of the user's own. (A file that cannot be
+/// read at all is never rewritten: `load` refuses it first.)
+fn loses(text: &str) -> bool {
+    let Ok((lists, ignored)) = parse_counting(text) else {
+        return true;
+    };
+    let count = lists.len();
+    let kept = named_once(lists);
+    ignored > 0
+        || kept.len() != count
+        || config::has_own_comments(text, &serialize(&kept), &[HEADER])
+}
+
+/// Backups of host list files written by this process (see `config::save_protected`).
+static BACKUPS: Mutex<config::Backups> = Mutex::new(config::Backups::new());
+
+/// Writes all lists (atomic, mode 600). A file with content the rewrite would drop is backed up
+/// first: `Ok(Some(notice))` then says where.
+pub fn save(path: &Path, lists: &[HostList]) -> Result<Option<String>, String> {
+    let mut backups = BACKUPS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let shown = |backup: &Path| super::printable(&backup.display().to_string());
+    match config::save_protected(path, &mut backups, MAX_FILE_BYTES, loses, |file| {
+        file.write_all(serialize(lists).as_bytes())
+    }) {
+        Ok(config::Saved::Written) => Ok(None),
+        Ok(config::Saved::BackedUp(backup)) => Ok(Some(fill(
+            tr("The host lists file had content Patina could not keep; the previous version was saved as {path}."),
+            &[("path", &shown(&backup))],
+        ))),
+        Err(config::SaveError::Io(err)) => Err(super::write_error(path, err)),
+        Err(config::SaveError::BackupInUse(backup)) => Err(fill(
+            tr("The host lists were not saved: the file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
+            &[("path", &shown(&backup))],
+        )),
+    }
 }
 
 /// Adds a list, or replaces the one with the same name (in place). The list is
-/// normalized first. Refuses to touch a file that cannot be read.
-pub fn add_list(path: &Path, list: HostList) -> Result<(), String> {
+/// normalized first. Refuses to touch a file that cannot be read. `Ok(Some(notice))`:
+/// the old file was backed up (see `save`).
+pub fn add_list(path: &Path, list: HostList) -> Result<Option<String>, String> {
     let list = list.normalized()?;
     let mut lists = load(path)?;
     match lists.iter_mut().find(|known| known.name == list.name) {
@@ -120,15 +168,16 @@ pub fn add_list(path: &Path, list: HostList) -> Result<(), String> {
     save(path, &lists)
 }
 
-/// Removes the list with this name. `Ok(false)` if there was none.
-pub fn remove_list(path: &Path, name: &str) -> Result<bool, String> {
+/// Removes the list with this name, if there is one (otherwise the file is left alone).
+/// `Ok(Some(notice))`: the old file was backed up (see `save`).
+pub fn remove_list(path: &Path, name: &str) -> Result<Option<String>, String> {
     let mut lists = load(path)?;
     let before = lists.len();
     lists.retain(|list| list.name != name);
     if lists.len() == before {
-        return Ok(false);
+        return Ok(None);
     }
-    save(path, &lists).map(|()| true)
+    save(path, &lists)
 }
 
 /// All lists as hosts; each list is its own source (`SourceId::List(name)`).
@@ -184,7 +233,7 @@ impl HostSource for ListsSource {
 
 /// The file content for `lists`. `parse` reads it back unchanged.
 pub fn serialize(lists: &[HostList]) -> String {
-    let mut out = String::from("# Patina host lists. Written by Patina; comments are not kept.\n");
+    let mut out = format!("{HEADER}\n");
     for list in lists {
         out.push_str("\n[[list]]\n");
         out.push_str(&format!("name = {}\n", quote(&list.name)));
@@ -237,18 +286,27 @@ enum Value {
 
 /// Parses the file content. Errors name the line.
 pub fn parse(text: &str) -> Result<Vec<HostList>, String> {
-    Parser {
+    parse_counting(text).map(|(lists, _)| lists)
+}
+
+/// `parse`, with the number of keys and tables that were ignored (unknown ones).
+fn parse_counting(text: &str) -> Result<(Vec<HostList>, usize), String> {
+    let mut parser = Parser {
         chars: text.chars().collect(),
         pos: 0,
         line: 1,
-    }
-    .file()
+        ignored: 0,
+    };
+    let lists = parser.file()?;
+    Ok((lists, parser.ignored))
 }
 
 struct Parser {
     chars: Vec<char>,
     pos: usize,
     line: usize,
+    /// Unknown keys and tables seen (a rewrite drops them).
+    ignored: usize,
 }
 
 /// Where the parser is: before any table, in a `[[list]]`, or in another table.
@@ -328,7 +386,7 @@ impl Parser {
         }
     }
 
-    fn file(mut self) -> Result<Vec<HostList>, String> {
+    fn file(&mut self) -> Result<Vec<HostList>, String> {
         let mut lists: Vec<HostList> = Vec::new();
         let mut table = Table::Root;
         loop {
@@ -337,8 +395,10 @@ impl Parser {
                 None => return Ok(lists),
                 Some('[') => {
                     table = self.header()?;
-                    if matches!(table, Table::List) {
-                        lists.push(HostList::default());
+                    match table {
+                        Table::List => lists.push(HostList::default()),
+                        Table::Other => self.ignored += 1,
+                        Table::Root => {}
                     }
                 }
                 Some(_) => {
@@ -362,8 +422,11 @@ impl Parser {
                             ("name" | "user" | "hosts", _) => {
                                 return Err(self.error_at(value_line, tr("unexpected value type")))
                             }
-                            _ => {}
+                            _ => self.ignored += 1,
                         }
+                    } else if matches!(table, Table::Root) {
+                        // Keys of other tables are counted with their table.
+                        self.ignored += 1;
                     }
                 }
             }
@@ -687,9 +750,45 @@ hosts = [
             [list("A", None, &["a3"]), list("B", None, &["b1"])]
         );
         assert!(add_list(&path, list("C", None, &["bad host"])).is_err());
-        assert_eq!(remove_list(&path, "A"), Ok(true));
-        assert_eq!(remove_list(&path, "A"), Ok(false));
+        assert_eq!(remove_list(&path, "A"), Ok(None));
+        assert_eq!(remove_list(&path, "A"), Ok(None));
         assert_eq!(load(&path).unwrap(), [list("B", None, &["b1"])]);
+        // Patina's own file never needs a backup.
+        assert!(!path.with_file_name("hosts.toml.bak").exists());
+    }
+
+    #[test]
+    fn a_file_with_content_a_rewrite_would_drop_is_backed_up_first() {
+        let temp = TempDir::new();
+        let path = temp.0.join("hosts.toml");
+        let backup = temp.0.join("hosts.toml.bak");
+        let twice = "[[list]]\nname = \"web\"\nhosts = [\"w1\", \"w2\"]\n\n[[list]]\nname = \"web\"\nhosts = [\"w3\", \"w4\"]\n";
+        std::fs::write(&path, twice).unwrap();
+        let notice = add_list(&path, list("db", None, &["d1"])).unwrap();
+        assert!(notice.is_some_and(|notice| notice.contains("hosts.toml.bak")));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), twice);
+        assert_eq!(mode(&backup), 0o600);
+        assert_eq!(
+            load(&path).unwrap(),
+            [list("web", None, &["w1", "w2"]), list("db", None, &["d1"])]
+        );
+        // The rewritten file is Patina's own: the next save needs no backup.
+        assert_eq!(remove_list(&path, "db"), Ok(None));
+
+        // What else counts: comments, unknown keys and tables, lists without a name.
+        assert!(!loses(&serialize(&[list("a #1", Some("u"), &["h"])])));
+        assert!(!loses("[[list]]\nname = 'a'\nhosts = [ \"h\" , ]\n"));
+        for text in [
+            "# mine\n[[list]]\nname = \"a\"\nhosts = []\n",
+            "[[list]]\nname = \"a\" # mine\nhosts = []\n",
+            "[[list]]\nname = \"a\"\nhosts = [\n  \"h\", # mine\n]\n",
+            "[[list]]\nname = \"a\"\nhosts = []\ncolor = \"red\"\n",
+            "top = 1\n[[list]]\nname = \"a\"\nhosts = []\n",
+            "[other]\n[[list]]\nname = \"a\"\nhosts = []\n",
+            "[[list]]\nhosts = [\"h\"]\n",
+        ] {
+            assert!(loses(text), "{text:?}");
+        }
     }
 
     #[test]
