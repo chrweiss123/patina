@@ -1619,7 +1619,9 @@ mod tests {
             assert_ne!(english, german);
         }
         assert!(
-            german.iter().any(|notice| notice.contains("unbekannte Taste \"banana\"")),
+            german
+                .iter()
+                .any(|notice| notice.contains("unbekannte Taste \"banana\"")),
             "{german:?}"
         );
         assert!(

@@ -138,7 +138,9 @@ fn scheme_after(last: &mut u32, change: Change) -> Option<Scheme> {
             scheme_now(code)
         }
         Change::GtkTheme(theme) if *last == 0 => {
-            scheme_for(0, std::env::var("GTK_THEME").ok().as_deref(), || Some(theme))
+            scheme_for(0, std::env::var("GTK_THEME").ok().as_deref(), || {
+                Some(theme)
+            })
         }
         Change::GtkTheme(_) => None,
     }
@@ -588,7 +590,7 @@ mod tests {
             true
         });
         // The long line is dropped whole; the last one has no line end (the monitor was cut off).
-        assert_eq!(seen, [2]);
+        assert_eq!(seen, [Change::ColorScheme(2)]);
         // Not UTF-8: skipped, the next line still counts.
         let mut bytes = b"\xff\xfe garbage\n".to_vec();
         bytes.extend_from_slice(format!("{}\n", changed("<uint32 2>")).as_bytes());
@@ -597,6 +599,6 @@ mod tests {
             seen.push(code);
             true
         });
-        assert_eq!(seen, [2]);
+        assert_eq!(seen, [Change::ColorScheme(2)]);
     }
 }

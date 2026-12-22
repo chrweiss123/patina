@@ -672,8 +672,7 @@ mod tests {
     fn marks_inside_a_synchronized_update_are_dropped() {
         // The core applies the update's bytes only at its end: the prompt mark inside would be
         // recorded with the cursor from before the update.
-        let stream: &[u8] =
-            b"\x1b[?2026h\r\n\r\n\x1b]133;A\x07$ \x1b[?2026l\x1b]133;B\x07tail";
+        let stream: &[u8] = b"\x1b[?2026h\r\n\r\n\x1b]133;A\x07$ \x1b[?2026l\x1b]133;B\x07tail";
         let expected = vec![(Mark::PromptEnd, stream.len() - 4)];
         for busy in [0, 2] {
             let world = run(&[stream], busy);
@@ -695,10 +694,7 @@ mod tests {
         // The update never ends; the PTY runs dry.
         pass(&mut reader, &world, 0);
         std::thread::sleep(SYNC_TIMEOUT + Duration::from_millis(20));
-        reader
-            .inner
-            .0
-            .push_back(b"\x1b]133;A\x07$ ".to_vec());
+        reader.inner.0.push_back(b"\x1b]133;A\x07$ ".to_vec());
         for _ in 0..10 {
             pass(&mut reader, &world, 0);
         }

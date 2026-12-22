@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! File helpers for the host lists and the history: where the files are, bounded reading and
-//! atomic, private writing (the helpers of `config.rs`, so the guarantees are the same).
+//! File helpers for the host lists and the history: where the files are and bounded reading
+//! (the helper of `config.rs`, so the guarantees are the same). Both files are written through
+//! `config.rs` too: the lists with its protected save, the history as a state file.
 
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// `$XDG_CONFIG_HOME/patina/<name>` (default `~/.config/patina/<name>`).
 /// Tests never touch the user's real files: they get `None`.
@@ -29,11 +29,6 @@ pub fn state_file(name: &str) -> Option<PathBuf> {
 
 pub use crate::config::read_bounded;
 
-/// Atomic, private write of `bytes` (see `config::write_atomic`).
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    crate::config::write_atomic(path, |file| file.write_all(bytes))
-}
-
 #[cfg(test)]
 pub mod test_support {
     pub use crate::test_dir::TempDir;
@@ -49,7 +44,14 @@ mod tests {
     use super::test_support::{mode, TempDir};
     use super::*;
     use std::fs;
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    /// The writer the host files use (see `config::write_atomic`).
+    fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        crate::config::write_atomic(path, |file| file.write_all(bytes))
+    }
 
     #[test]
     fn real_paths_are_off_in_tests() {

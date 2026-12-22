@@ -138,7 +138,8 @@ pub fn save(path: &Path, lists: &[HostList]) -> Result<Option<String>, String> {
     let mut backups = BACKUPS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let shown = |backup: &Path| super::printable(&backup.display().to_string());
+    // The whole path, as in the settings notice (a cut one could not be found).
+    let shown = |backup: &Path| backup.display().to_string();
     match config::save_protected(path, &mut backups, MAX_FILE_BYTES, loses, |file| {
         file.write_all(serialize(lists).as_bytes())
     }) {

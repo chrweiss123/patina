@@ -657,7 +657,10 @@ pub fn claim(file: &Path) -> Claim {
         return Claim::Owner(None);
     };
     if let Err(err) = crate::logging::make_state_dir(dir) {
-        log::warn!("session lock: the state folder cannot be used ({:?})", err.kind());
+        log::warn!(
+            "session lock: the state folder cannot be used ({:?})",
+            err.kind()
+        );
         return Claim::Owner(None);
     }
     let mut name = file
@@ -675,7 +678,10 @@ pub fn claim(file: &Path) -> Claim {
     let lock = match opened {
         Ok(lock) => lock,
         Err(err) => {
-            log::warn!("session lock: the lock file cannot be opened ({:?})", err.kind());
+            log::warn!(
+                "session lock: the lock file cannot be opened ({:?})",
+                err.kind()
+            );
             return Claim::Owner(None);
         }
     };
@@ -687,7 +693,10 @@ pub fn claim(file: &Path) -> Claim {
     if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
         return Claim::Busy;
     }
-    log::warn!("session lock: locking failed ({:?}); going on without it", err.kind());
+    log::warn!(
+        "session lock: locking failed ({:?}); going on without it",
+        err.kind()
+    );
     Claim::Owner(None)
 }
 
@@ -923,8 +932,11 @@ mod tests {
         // A symbolic link in place of the lock file is not followed.
         let other = dir.join("other").join("session.json");
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(dir.join("victim"), dir.join("other").join("session.json.lock"))
-            .unwrap();
+        std::os::unix::fs::symlink(
+            dir.join("victim"),
+            dir.join("other").join("session.json.lock"),
+        )
+        .unwrap();
         assert!(matches!(claim(&other), Claim::Owner(None)));
         assert!(!dir.join("victim").exists());
         let _ = std::fs::remove_dir_all(&dir);

@@ -149,9 +149,7 @@ fn window_icon() -> Option<iced::window::Icon> {
 /// The session file this process may restore and save: `file` if it is the first Patina that
 /// runs (with the lock that says so), `None` if another one owns it. That one keeps its layout;
 /// this window starts with one fresh tab and never writes the file.
-fn claim_session(
-    file: Option<PathBuf>,
-) -> (Option<PathBuf>, Option<session_state::InstanceLock>) {
+fn claim_session(file: Option<PathBuf>) -> (Option<PathBuf>, Option<session_state::InstanceLock>) {
     let Some(file) = file else {
         return (None, None);
     };
@@ -7911,7 +7909,8 @@ mod tests {
         ctrl(&mut app, "+", false);
         assert_eq!(app.settings.appearance.font_size, 19.0);
         let dialog = app.settings_dialog.as_ref().expect("still open");
-        assert_eq!(dialog.edits, settings_ui::Edits::default());
+        // Only the font size field gives up its text; other typed numbers stay.
+        assert_eq!(dialog.edits.font_size, None);
         assert_eq!(
             settings_pages::font_size_text(dialog.edits.font_size.as_deref(), 19.0),
             "19"
@@ -8469,9 +8468,16 @@ mod tests {
                 .map(|snippet| snippet.name.clone())
                 .collect()
         };
-        assert_eq!(names(&app), ["Disk", "Say", "By hand"], "the edit is in use");
+        assert_eq!(
+            names(&app),
+            ["Disk", "Say", "By hand"],
+            "the edit is in use"
+        );
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("By hand") && !text.contains("\"New\""), "{text}");
+        assert!(
+            text.contains("By hand") && !text.contains("\"New\""),
+            "{text}"
+        );
         assert!(
             app.notices.iter().any(|notice| notice.contains("reloaded")),
             "{:?}",
@@ -8480,7 +8486,10 @@ mod tests {
         // The user repeats the change: it is saved now, with the edit kept.
         let _ = app.update(Message::SettingsChanged(with_new(&app)));
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("By hand") && text.contains("\"New\""), "{text}");
+        assert!(
+            text.contains("By hand") && text.contains("\"New\""),
+            "{text}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -11684,10 +11693,7 @@ mod tests {
         // The field takes the Escape itself: it arrives as a captured key.
         let _ = app.update(Message::SearchKey(escape_event()));
         assert!(app.settings_dialog.is_some());
-        assert_eq!(
-            app.settings_dialog.as_ref().unwrap().edits.ui_scale,
-            None
-        );
+        assert_eq!(app.settings_dialog.as_ref().unwrap().edits.ui_scale, None);
         // The next Escape closes the dialog without applying the 80 %.
         escape(&mut app);
         assert!(app.settings_dialog.is_none());
@@ -11702,7 +11708,12 @@ mod tests {
         ctrl(&mut app, "+", false);
         assert_eq!(app.settings.appearance.font_size, size + 1.0);
         assert_eq!(
-            app.settings_dialog.as_ref().unwrap().edits.ui_scale.as_deref(),
+            app.settings_dialog
+                .as_ref()
+                .unwrap()
+                .edits
+                .ui_scale
+                .as_deref(),
             Some("150")
         );
         let _ = app.close_settings();
@@ -12984,7 +12995,10 @@ mod tests {
         let mut app = app_with_host();
         set_recording_dir(&mut app, &dir);
         let id = app.focused().id;
-        let _ = app.update(Message::View(id, ViewEvent::Resized(Size::new(800.0, 400.0))));
+        let _ = app.update(Message::View(
+            id,
+            ViewEvent::Resized(Size::new(800.0, 400.0)),
+        ));
         let _ = app.start_recording(id);
         let path = recording_path(&app, id);
         let handle = app.tab().focus;

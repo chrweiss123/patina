@@ -107,10 +107,8 @@ fn save(path: &Path, entries: Vec<Entry>) -> Result<(), String> {
     };
     let json = serde_json::to_vec_pretty(&file).map_err(|err| super::write_error(path, err))?;
     // The history lives in the state folder: written like the other files there.
-    crate::logging::write_state_file(path, true, |out| {
-        std::io::Write::write_all(out, &json)
-    })
-    .map_err(|err| super::write_error(path, err))
+    crate::logging::write_state_file(path, true, |out| std::io::Write::write_all(out, &json))
+        .map_err(|err| super::write_error(path, err))
 }
 
 /// Remembers a connection at the front. Host and user must be valid. An
