@@ -1088,12 +1088,14 @@ fn paint_block_lines(frame: &mut Frame, plan: &blocks::Plan, metrics: CellMetric
 }
 
 /// The colour of each viewport row's `user@host` (see `userhost.rs`): first column, column
-/// after the last, and the text colour, readable on the terminal's background `default_bg`
-/// (grey for the label's prompt while its command runs).
+/// after the last, and the text colour, readable on the `background` the text is drawn on
+/// (grey for the label's prompt while its command runs; `scheme_background` as for
+/// `userhost::text_color`).
 fn tint_rows(
     tints: &[userhost::Tint],
     lines: usize,
-    default_bg: Rgb,
+    background: Rgb,
+    scheme_background: Rgb,
 ) -> Vec<Option<(usize, usize, Rgb)>> {
     let mut rows = vec![None; lines];
     if tints.is_empty() {
@@ -1102,7 +1104,8 @@ fn tint_rows(
     let t = theme::tokens();
     for tint in tints {
         if let Some(row) = rows.get_mut(tint.row) {
-            let color = userhost::text_color(tint.tone, tint.muted, t, default_bg);
+            let color =
+                userhost::text_color(tint.tone, tint.muted, t, background, scheme_background);
             *row = Some((tint.first, tint.last, color));
         }
     }
@@ -1211,7 +1214,12 @@ fn paint(
     if !plan.is_empty() {
         paint_block_lines(frame, plan, metrics, term.columns());
     }
-    let tinted = tint_rows(tints, term.screen_lines(), default_bg);
+    let tinted = tint_rows(
+        tints,
+        term.screen_lines(),
+        colors::from_iced(base),
+        palette.background,
+    );
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
     let mut painter = RowPainter::new(metrics, default_bg);
@@ -1234,26 +1242,26 @@ fn paint(
         if flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
         }
-        // A prompt's `user@host`: bold in its colour, where it stands on the terminal's own
-        // background (its colour only holds its contrast there). A selection keeps the text's
-        // own colour.
+        let selected = content.selection.is_some_and(|s| s.contains(indexed.point));
+        let mark = marks.kind_at(indexed.point.line.0, col);
+        // A prompt's `user@host`: bold in its colour, where it stands on the pane's own
+        // background (its colour only holds its contrast there, so it is not dimmed either).
+        // A selection and a search match keep their own colours.
         let tint = tinted
             .get(row as usize)
             .copied()
             .flatten()
             .filter(|(first, last, _)| (*first..*last).contains(&col))
-            .filter(|_| bg == default_bg)
-            .filter(|_| !content.selection.is_some_and(|s| s.contains(indexed.point)));
+            .filter(|_| bg == default_bg && !selected && mark.is_none());
         if let Some((_, _, color)) = tint {
             fg = color;
-        }
-        if flags.contains(Flags::DIM) || excluded {
+        } else if flags.contains(Flags::DIM) || excluded {
             fg = dimmed(fg);
         }
-        if content.selection.is_some_and(|s| s.contains(indexed.point)) {
+        if selected {
             bg = palette.selection;
         }
-        if let Some(kind) = marks.kind_at(indexed.point.line.0, col) {
+        if let Some(kind) = mark {
             (fg, bg) = search::match_colors(palette, kind, fg);
         }
         if block_cursor && cursor_covers((cursor_row, cursor_col), cursor_wide, row, col) {

@@ -4,7 +4,7 @@
 //! with Patina's configuration and event listener (`session.rs`: OSC 52 off), the
 //! command blocks (`blocks.rs`), and what the GUI does with the events and the grid
 //! afterwards (titles, colour and size answers, finished commands, OSC 8 links, the
-//! prompt's `user@host` and its pills).
+//! prompt's `user@host` and its colour, also through a resize).
 //!
 //! The event loop of the core is replaced by a copy of its read/parse cycle (the same
 //! as in the tests of `tap.rs`), so everything runs on one thread and the input alone
@@ -210,7 +210,7 @@ pub fn terminal(data: &[u8]) {
         scrollback_lines: SCROLLBACK,
         ..TermOptions::default()
     };
-    let session = Session::idle(1, size, (8, 16), tx, options);
+    let mut session = Session::idle(1, size, (8, 16), tx, options);
     blocks::lock(session.blocks()).set_scrollback(SCROLLBACK);
 
     let world = Rc::new(World {
@@ -247,18 +247,14 @@ pub fn terminal(data: &[u8]) {
         "the terminal did not get the stream unchanged"
     );
 
+    // The prompt's user@host, as the app reads it after output and colours it.
+    let mut prompt = crate::userhost::Tracker::default();
+    let _ = prompt.refresh(&*session.term.lock(), session.blocks());
+    check_tints(&prompt, &*session.term.lock(), size);
+
     // What drawing and hovering look at.
     let ids = {
         let term = session.term.lock();
-        // The prompt's user@host, as the app reads it after output and colours it.
-        let mut prompt = crate::userhost::Tracker::default();
-        let _ = prompt.refresh(&*term, session.blocks());
-        for tint in prompt.tints(&*term, "-live-", false) {
-            assert!(
-                tint.row < size.lines && tint.first < tint.last && tint.last <= size.columns,
-                "a coloured name outside the grid: {tint:?}"
-            );
-        }
         let mut blocks = blocks::lock(session.blocks());
         let _ = blocks.plan_for(&*term);
         // The finished blocks on screen, found the way the context menu finds them (`view.rs`).
@@ -299,4 +295,30 @@ pub fn terminal(data: &[u8]) {
     }
     session.select_all();
     let _ = session.selection_text();
+
+    // A resize to another width, looked at right before and after as the app does it
+    // (`resize_grid` in `main.rs`): the prompt's name is found again in the rewrapped rows.
+    let other = GridSize {
+        columns: 2 + (size.columns + usize::from(*lines)) % 119,
+        lines: size.lines,
+    };
+    let blocks = session.blocks().clone();
+    session.resize_watched(other, (8, 16), |term, resized| {
+        let _ = if resized {
+            prompt.refresh(term, &blocks)
+        } else {
+            prompt.before_resize(term, &blocks)
+        };
+    });
+    check_tints(&prompt, &*session.term.lock(), other);
+}
+
+/// The coloured names of the prompts lie inside the grid.
+fn check_tints<T>(prompt: &crate::userhost::Tracker, term: &Term<T>, size: GridSize) {
+    for tint in prompt.tints(term, "-live-", false) {
+        assert!(
+            tint.row < size.lines && tint.first < tint.last && tint.last <= size.columns,
+            "a coloured name outside the grid: {tint:?}"
+        );
+    }
 }
