@@ -34,8 +34,13 @@ CI runs on every push to `main`, every pull request and every release tag:
   show up without a code change.
 - Fuzzing of the parsers (terminal input, configuration and state files,
   colour schemes, shortcuts): briefly on every run, longer in the weekly run.
-- The actions used in CI are pinned by commit hash; downloaded tools are
-  pinned by version and checked against a SHA-256 checksum.
+- The actions used in CI are pinned by commit hash. Downloaded helper tools
+  (cargo-deny, cargo-audit, appimagetool) are pinned by version and checked
+  against a SHA-256 checksum; the Rust toolchains (stable and the nightly used
+  for fuzzing) are pinned by version and installed with rustup, cargo-fuzz by
+  version from crates.io.
+- A release is only published when all of these checks pass, and only after a
+  manual approval.
 
 See also the [Security](README.md#security) section of the README for how
 Patina handles links, the clipboard, files and the network.
