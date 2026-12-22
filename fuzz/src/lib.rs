@@ -55,6 +55,7 @@ mod patina {
     pub mod panelayout;
     pub mod panename;
     pub mod picker;
+    pub mod portal;
     pub mod profile_menu;
     pub mod profiles;
     pub mod recorder;

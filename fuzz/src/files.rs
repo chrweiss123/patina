@@ -26,8 +26,15 @@ pub fn config_toml(data: &[u8]) {
     let settings = config::parse(text).settings;
     let written = config::serialize(&settings);
     let again = config::parse(&written).settings;
-    assert_eq!(again, settings, "the written config does not read back:\n{written}");
-    assert_eq!(config::serialize(&again), written, "writing the config is not stable");
+    assert_eq!(
+        again, settings,
+        "the written config does not read back:\n{written}"
+    );
+    assert_eq!(
+        config::serialize(&again),
+        written,
+        "writing the config is not stable"
+    );
     // The `[keys]` table becomes the keymap.
     let _ = Keymap::from_overrides(&settings.keys);
 }
@@ -45,12 +52,19 @@ pub fn session_json(data: &[u8]) {
         return;
     };
     assert!(!clean.tabs.is_empty(), "a usable session without tabs");
-    assert!(clean.active < clean.tabs.len(), "the active tab is out of range");
+    assert!(
+        clean.active < clean.tabs.len(),
+        "the active tab is out of range"
+    );
 
     // Saving and loading again changes nothing.
     let saved = serde_json::to_string(&clean).expect("a snapshot can be written");
     let reread = serde_json::from_str::<Snapshot>(&saved).expect("a written snapshot reads back");
-    assert_eq!(session_state::sanitize(reread).as_ref(), Some(&clean), "the saved session reads back differently");
+    assert_eq!(
+        session_state::sanitize(reread).as_ref(),
+        Some(&clean),
+        "the saved session reads back differently"
+    );
 
     let _ = session_state::groups(&clean);
     for tab in &clean.tabs {
@@ -68,7 +82,9 @@ pub fn session_json(data: &[u8]) {
         assert_eq!(handles.len(), leaves, "panes lost on restore");
         let origins: Vec<usize> = (0..leaves).collect();
         assert!(session_state::restored_focus(&origins, tab.focus) < leaves);
-        let back = Layout::from_node(panes.layout(), &|pane| panes.get(pane).cloned().unwrap_or_default());
+        let back = Layout::from_node(panes.layout(), &|pane| {
+            panes.get(pane).cloned().unwrap_or_default()
+        });
         assert_eq!(back, tab.layout, "restoring and saving changes the layout");
     }
 }
@@ -82,7 +98,11 @@ pub fn hosts_toml(data: &[u8]) {
         return;
     };
     let written = lists::serialize(&parsed);
-    assert_eq!(lists::parse(&written).as_ref(), Ok(&parsed), "the written host lists do not read back:\n{written}");
+    assert_eq!(
+        lists::parse(&written).as_ref(),
+        Ok(&parsed),
+        "the written host lists do not read back:\n{written}"
+    );
 }
 
 /// `snippets.toml`: parse, write, parse again.
@@ -100,7 +120,11 @@ pub fn snippets_toml(data: &[u8]) {
     }
     let (written, omitted) = snippets::serialize_capped(&parsed.snippets);
     if omitted == 0 {
-        assert_eq!(snippets::parse(&written).snippets, parsed.snippets, "the written snippets do not read back:\n{written}");
+        assert_eq!(
+            snippets::parse(&written).snippets,
+            parsed.snippets,
+            "the written snippets do not read back:\n{written}"
+        );
     }
 }
 
@@ -117,7 +141,14 @@ pub fn theme_file(data: &[u8]) {
     }
     let parsed = themefile::parse(stem, text);
     if let Some(def) = parsed.def {
-        assert_eq!(def.id, format!("{CUSTOM_PREFIX}{}", stem.to_ascii_lowercase()));
-        assert!(!def.name.is_empty() && !def.name.chars().any(char::is_control), "unusable scheme name {:?}", def.name);
+        assert_eq!(
+            def.id,
+            format!("{CUSTOM_PREFIX}{}", stem.to_ascii_lowercase())
+        );
+        assert!(
+            !def.name.is_empty() && !def.name.chars().any(char::is_control),
+            "unusable scheme name {:?}",
+            def.name
+        );
     }
 }

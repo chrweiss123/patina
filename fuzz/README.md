@@ -27,8 +27,16 @@ to the same value.
 
 ## Running locally
 
-Needs a nightly toolchain and `cargo-fuzz` (both only for this; Patina itself builds on
-stable). From the repository root:
+Without nightly: `tests/seeds.rs` runs every target on stable over the seeds, the saved
+regressions and a fixed sequence of simple mutations (`FUZZ_ROUNDS=<n>` per seed, default
+300). No coverage guidance, but a quick check of the targets and their checks:
+
+```sh
+RUSTFLAGS="--cfg fuzzing" cargo test --manifest-path fuzz/Cargo.toml
+```
+
+Real fuzzing needs a nightly toolchain and `cargo-fuzz` (both only for this; Patina itself
+builds on stable). From the repository root:
 
 ```sh
 cargo +nightly fuzz list

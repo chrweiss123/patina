@@ -13,6 +13,11 @@ cargo-fuzz = true
 
 [workspace]
 
+[lib]
+# Patina's own unit tests run in the main crate, not again here.
+test = false
+doctest = false
+
 [dependencies]
 libfuzzer-sys = "=0.4.13"
 # The parsers are compiled straight from ../src (see src/lib.rs), so this crate needs

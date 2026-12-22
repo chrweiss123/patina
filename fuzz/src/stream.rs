@@ -78,7 +78,10 @@ struct FuzzSink(Rc<World>);
 impl Sink for FuzzSink {
     fn resolve(&mut self, mark: Mark, at: Instant) {
         // With the real event loop this would wait for the lock forever.
-        assert!(!self.0.held.get(), "a mark is recorded while the event loop holds the terminal");
+        assert!(
+            !self.0.held.get(),
+            "a mark is recorded while the event loop holds the terminal"
+        );
         let term = self.0.term.lock_unfair();
         // A panic in there is caught in the program (blocks are switched off for the pane);
         // under the fuzzer it aborts and is reported, which is what we want to see.
@@ -107,7 +110,13 @@ impl Sink for FuzzSink {
 /// One pass of the core's event loop over the reader (`EventLoop::pty_read`): read, take the
 /// terminal lock on the first data (after `busy` failed attempts), parse, read again until
 /// the reader would block.
-fn pass(reader: &mut TapReader<Pipe, FuzzSink>, world: &World, parser: &mut Processor<StdSyncHandler>, buf: &mut [u8], busy: usize) {
+fn pass(
+    reader: &mut TapReader<Pipe, FuzzSink>,
+    world: &World,
+    parser: &mut Processor<StdSyncHandler>,
+    buf: &mut [u8],
+    busy: usize,
+) {
     let mut unprocessed = 0;
     let mut guard = None;
     let mut failures = 0;
@@ -132,7 +141,10 @@ fn pass(reader: &mut TapReader<Pipe, FuzzSink>, world: &World, parser: &mut Proc
         }
         let term = guard.as_mut().expect("held");
         parser.advance(&mut **term, &buf[..unprocessed]);
-        world.parsed.borrow_mut().extend_from_slice(&buf[..unprocessed]);
+        world
+            .parsed
+            .borrow_mut()
+            .extend_from_slice(&buf[..unprocessed]);
         unprocessed = 0;
     }
     drop(guard);
@@ -144,14 +156,23 @@ fn handle_events(rx: &mut UnboundedReceiver<(PaneId, Event)>, session: &Session)
     while let Ok((_, event)) = rx.try_recv() {
         match event {
             // The listener drops these and OSC 52 is off in the core: none may arrive.
-            Event::ClipboardStore(..) | Event::ClipboardLoad(..) => panic!("a program reached the clipboard"),
+            Event::ClipboardStore(..) | Event::ClipboardLoad(..) => {
+                panic!("a program reached the clipboard")
+            }
             Event::Title(title) => {
                 let title = session::sanitize_title(&title);
-                assert!(!title.chars().any(char::is_control), "control character in a title: {title:?}");
+                assert!(
+                    !title.chars().any(char::is_control),
+                    "control character in a title: {title:?}"
+                );
                 assert!(title.chars().count() <= MAX_TITLE_CHARS, "title too long");
             }
             Event::ColorRequest(_, format) => {
-                let _ = format(Rgb { r: 0x12, g: 0x34, b: 0x56 });
+                let _ = format(Rgb {
+                    r: 0x12,
+                    g: 0x34,
+                    b: 0x56,
+                });
             }
             Event::TextAreaSizeRequest(format) => {
                 let _ = format(session.window_size());
@@ -172,7 +193,10 @@ pub fn terminal(data: &[u8]) {
         return;
     };
     // Not below Patina's smallest grid (`MIN_COLUMNS`, `MIN_LINES` in `main.rs`: 2 x 1).
-    let size = GridSize { columns: 2 + usize::from(columns % 119), lines: 1 + usize::from(lines % 40) };
+    let size = GridSize {
+        columns: 2 + usize::from(columns % 119),
+        lines: 1 + usize::from(lines % 40),
+    };
     // 1..=253 bytes per read of the PTY.
     let piece = 1 + usize::from(shape & 0x3f) * 4;
     // The terminal is busy at the first attempt to lock it in a pass.
@@ -181,7 +205,10 @@ pub fn terminal(data: &[u8]) {
     let exited = shape & 0x80 != 0;
 
     let (tx, mut rx) = mpsc::unbounded();
-    let options = TermOptions { scrollback_lines: SCROLLBACK, ..TermOptions::default() };
+    let options = TermOptions {
+        scrollback_lines: SCROLLBACK,
+        ..TermOptions::default()
+    };
     let session = Session::idle(1, size, (8, 16), tx, options);
     blocks::lock(session.blocks()).set_scrollback(SCROLLBACK);
 
@@ -202,20 +229,34 @@ pub fn terminal(data: &[u8]) {
 
     let mut passes = 0;
     while !world.pipe.borrow().is_empty() || world.wake.get() {
-        assert!(!exited || passes == 0, "the last pass of an ended child left data behind");
-        assert!(passes < MAX_PASSES, "the event loop does not come to an end");
+        assert!(
+            !exited || passes == 0,
+            "the last pass of an ended child left data behind"
+        );
+        assert!(
+            passes < MAX_PASSES,
+            "the event loop does not come to an end"
+        );
         pass(&mut reader, &world, &mut parser, &mut buf, busy);
         handle_events(&mut rx, &session);
         passes += 1;
     }
-    assert!(*world.parsed.borrow() == stream, "the terminal did not get the stream unchanged");
+    assert!(
+        *world.parsed.borrow() == stream,
+        "the terminal did not get the stream unchanged"
+    );
 
     // What drawing and hovering look at.
     let ids = {
         let term = session.term.lock();
         let mut blocks = blocks::lock(session.blocks());
         let _ = blocks.plan_for(&*term);
-        let ids: Vec<blocks::BlockId> = blocks.iter().map(|block| block.id).collect();
+        // The finished blocks on screen, found the way the context menu finds them (`view.rs`).
+        let top = blocks.viewport_top(&*term);
+        let mut ids: Vec<blocks::BlockId> = (0..size.lines as i64)
+            .filter_map(|row| blocks.finished_block_at(top + row).map(|block| block.id))
+            .collect();
+        ids.dedup();
         drop(blocks);
         for line in 0..size.lines as i32 {
             for col in 0..size.columns {

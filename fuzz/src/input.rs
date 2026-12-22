@@ -21,19 +21,33 @@ fn utf8(data: &[u8]) -> Option<&str> {
 
 /// A host Patina would connect to: valid, and it can never be read as an option of ssh.
 fn check_host(host: &str, user: Option<&str>) {
-    assert!(hosts::validate_host(host), "invalid host accepted: {host:?}");
+    assert!(
+        hosts::validate_host(host),
+        "invalid host accepted: {host:?}"
+    );
     assert!(!host.starts_with('-'), "host reads as an option: {host:?}");
     if let Some(user) = user {
-        assert!(hosts::validate_user(user), "invalid user accepted: {user:?}");
+        assert!(
+            hosts::validate_user(user),
+            "invalid user accepted: {user:?}"
+        );
         assert!(!user.starts_with('-'), "user reads as an option: {user:?}");
     }
     for connect in [Connect::Ssh, Connect::Tsh] {
-        let entry = Host { name: host.to_owned(), user: user.map(str::to_owned), source: SourceId::List("fuzz".to_owned()), connect };
+        let entry = Host {
+            name: host.to_owned(),
+            user: user.map(str::to_owned),
+            source: SourceId::List("fuzz".to_owned()),
+            connect,
+        };
         let (program, args) = hosts::command(&entry, None).expect("a valid host gives a command");
         assert!(program == "ssh" || program == "tsh");
         // The host is the last argument, right after `--`.
         let end = args.len();
-        assert!(end >= 2 && args[end - 2] == "--", "no `--` before the host: {args:?}");
+        assert!(
+            end >= 2 && args[end - 2] == "--",
+            "no `--` before the host: {args:?}"
+        );
     }
 }
 
@@ -47,12 +61,18 @@ pub fn host_list(data: &[u8]) {
     let mut seen = std::collections::HashSet::new();
     for host in &parsed.valid {
         check_host(&host.host, host.user.as_deref());
-        assert!(seen.insert((host.host.to_lowercase(), host.user.clone())), "duplicate host kept: {host:?}");
+        assert!(
+            seen.insert((host.host.to_lowercase(), host.user.clone())),
+            "duplicate host kept: {host:?}"
+        );
     }
 
     // A command line: arguments split at NUL (as in /proc/<pid>/cmdline) or else at white space.
-    let argv: Vec<String> =
-        if text.contains('\0') { text.split('\0').map(str::to_owned).collect() } else { text.split_whitespace().map(str::to_owned).collect() };
+    let argv: Vec<String> = if text.contains('\0') {
+        text.split('\0').map(str::to_owned).collect()
+    } else {
+        text.split_whitespace().map(str::to_owned).collect()
+    };
     if let Some((host, user)) = hosts::ssh_destination(&argv) {
         check_host(&host, user.as_deref());
     }
@@ -73,31 +93,62 @@ pub(crate) fn check_link(text: &str, uri: &str) {
     let accepted = hyperlinks::accept(uri);
     if verdict != Verdict::Ignore || accepted {
         assert!(is_web(uri), "a non-web target is usable: {uri:?}");
-        assert!(links::validate_link(uri).is_ok(), "a target that fails the link check is usable: {uri:?}");
-        assert!(uri.len() <= hyperlinks::MAX_URI_BYTES, "an oversized target is usable");
-        assert!(!uri.chars().any(|c| c.is_control() || c.is_whitespace()), "control or white space in a usable target: {uri:?}");
+        assert!(
+            links::validate_link(uri).is_ok(),
+            "a target that fails the link check is usable: {uri:?}"
+        );
+        assert!(
+            uri.len() <= hyperlinks::MAX_URI_BYTES,
+            "an oversized target is usable"
+        );
+        assert!(
+            !uri.chars().any(|c| c.is_control() || c.is_whitespace()),
+            "control or white space in a usable target: {uri:?}"
+        );
     }
     if links::validate_link(uri).is_ok() {
-        assert!(is_web(uri), "the link check let a non-web URL through: {uri:?}");
+        assert!(
+            is_web(uri),
+            "the link check let a non-web URL through: {uri:?}"
+        );
     }
     let host = urlhost::split(uri).host;
     if verdict == Verdict::Open {
         // Opened without asking: no user information, no internationalised host, and
         // every host the text claims is the target's.
-        assert!(urlhost::split(uri).userinfo.is_empty(), "user information opened without asking: {uri:?}");
-        assert!(!urlhost::is_idn(host), "internationalised host opened without asking: {uri:?}");
+        assert!(
+            urlhost::split(uri).userinfo.is_empty(),
+            "user information opened without asking: {uri:?}"
+        );
+        assert!(
+            !urlhost::is_idn(host),
+            "internationalised host opened without asking: {uri:?}"
+        );
         let target = urlhost::comparable_host(host).expect("an opened target has a host");
         for claimed in hyperlinks::claimed_hosts(text) {
-            assert_eq!(claimed, target, "the text shows another host than the target: {text:?} -> {uri:?}");
+            assert_eq!(
+                claimed, target,
+                "the text shows another host than the target: {text:?} -> {uri:?}"
+            );
         }
     }
 
     // What the hover pill and the question show is printable; shortening keeps its limit.
-    for shown in [hyperlinks::pill_text(uri, 60), urlhost::printable(text), urlhost::printable(uri)] {
-        assert!(!shown.chars().any(char::is_control), "control character shown: {shown:?}");
+    for shown in [
+        hyperlinks::pill_text(uri, 60),
+        urlhost::printable(text),
+        urlhost::printable(uri),
+    ] {
+        assert!(
+            !shown.chars().any(char::is_control),
+            "control character shown: {shown:?}"
+        );
     }
     for max in [0, 1, 3, 10, 40] {
-        assert!(urlhost::truncate_middle(text, max).chars().count() <= max.max(3), "truncate_middle too long");
+        assert!(
+            urlhost::truncate_middle(text, max).chars().count() <= max.max(3),
+            "truncate_middle too long"
+        );
     }
     let _ = urlhost::ascii_host(host);
     let _ = urlhost::host_of(uri);
@@ -116,7 +167,10 @@ pub fn link_guard(data: &[u8]) {
     let chars: Vec<char> = text.chars().collect();
     let mut last_end = 0;
     for range in links::find_url_ranges(&chars) {
-        assert!(range.start >= last_end && range.start < range.end && range.end <= chars.len(), "bad URL range {range:?}");
+        assert!(
+            range.start >= last_end && range.start < range.end && range.end <= chars.len(),
+            "bad URL range {range:?}"
+        );
         last_end = range.end;
         let url: String = chars[range].iter().collect();
         check_link(&url, &url);
@@ -142,7 +196,11 @@ pub fn chord(data: &[u8]) {
         };
         if let Ok(chord) = Chord::parse(chord_text) {
             let written = chord.to_config_string();
-            assert_eq!(Chord::parse(&written), Ok(chord), "{written:?} does not read back");
+            assert_eq!(
+                Chord::parse(&written),
+                Ok(chord),
+                "{written:?} does not read back"
+            );
             let _ = chord.display_localized();
             let _ = chord.to_string();
             let _ = chord.check_assignable();
@@ -155,11 +213,18 @@ pub fn chord(data: &[u8]) {
     let (keymap, _notices) = Keymap::from_overrides(&overrides);
     for (i, first) in Action::ALL.iter().enumerate() {
         for second in &Action::ALL[i + 1..] {
-            assert_ne!(keymap.chord(*first), keymap.chord(*second), "{first:?} and {second:?} share a chord");
+            assert_ne!(
+                keymap.chord(*first),
+                keymap.chord(*second),
+                "{first:?} and {second:?} share a chord"
+            );
         }
     }
     // What Patina writes back into the config gives the same keymap.
     let (again, notices) = Keymap::from_overrides(&keymap.overrides());
     assert_eq!(again, keymap, "the written shortcuts do not read back");
-    assert!(notices.is_empty(), "the written shortcuts give notices: {notices:?}");
+    assert!(
+        notices.is_empty(),
+        "the written shortcuts give notices: {notices:?}"
+    );
 }

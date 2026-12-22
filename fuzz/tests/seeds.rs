@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The fuzz targets on a stable toolchain, without libFuzzer: every seed and every saved
+//! regression input, plus a few hundred simple mutations of each seed (a fixed sequence,
+//! so a failure repeats). A quick check that the targets and their checks hold before CI
+//! fuzzes them for real:
+//!
+//! `RUSTFLAGS="--cfg fuzzing" cargo test --manifest-path fuzz/Cargo.toml`
+//!
+//! `FUZZ_ROUNDS=<n>` sets the number of mutations per seed.
+
+use std::fs;
+use std::path::Path;
+
+/// Mutations per seed unless `FUZZ_ROUNDS` says otherwise.
+const ROUNDS: usize = 300;
+
+fn rounds() -> usize {
+    std::env::var("FUZZ_ROUNDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(ROUNDS)
+}
+
+/// A small xorshift generator: the same sequence on every run.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+/// Inserts, removes, overwrites or duplicates a few bytes.
+fn mutate(rng: &mut Rng, input: &[u8]) -> Vec<u8> {
+    const INTERESTING: &[&[u8]] = &[
+        b"\x1b", b"\x1b]", b"\x07", b"\x1b\\", b"\n", b"\"", b"[", b"]", b"=", b"#", b"\0",
+        b"\xff", b"0", b"-1",
+    ];
+    let mut out = input.to_vec();
+    for _ in 0..1 + rng.below(4) {
+        let at = rng.below(out.len() + 1);
+        match rng.below(5) {
+            0 if !out.is_empty() => {
+                let end = (at + 1 + rng.below(8)).min(out.len());
+                out.drain(at.min(end)..end);
+            }
+            1 => {
+                let piece = INTERESTING[rng.below(INTERESTING.len())];
+                out.splice(at..at, piece.iter().copied());
+            }
+            2 if at < out.len() => out[at] = rng.next() as u8,
+            3 if !out.is_empty() => {
+                let start = rng.below(out.len());
+                let end = (start + 1 + rng.below(32)).min(out.len());
+                let copy = out[start..end].to_vec();
+                out.splice(at..at, copy);
+            }
+            _ => out.insert(at, rng.next() as u8),
+        }
+    }
+    out
+}
+
+fn inputs(dir: &Path) -> Vec<Vec<u8>> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|path| fs::read(path).expect("readable input"))
+        .collect()
+}
+
+fn run(target: &str, entry: fn(&[u8])) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let seeds = inputs(&root.join("corpus").join(target));
+    assert!(!seeds.is_empty(), "no seeds for {target}");
+    for input in inputs(&root.join("regressions").join(target)) {
+        entry(&input);
+    }
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ target.len() as u64);
+    let rounds = rounds();
+    for seed in &seeds {
+        entry(seed);
+        let mut current = seed.clone();
+        for _ in 0..rounds {
+            current = mutate(&mut rng, &current);
+            entry(&current);
+            if rng.below(8) == 0 {
+                current = seed.clone();
+            }
+        }
+    }
+}
+
+#[test]
+fn terminal() {
+    run("terminal", patina_fuzz::terminal);
+}
+
+#[test]
+fn config() {
+    run("config", patina_fuzz::config_toml);
+}
+
+#[test]
+fn session() {
+    run("session", patina_fuzz::session_json);
+}
+
+#[test]
+fn hosts() {
+    run("hosts", patina_fuzz::hosts_toml);
+}
+
+#[test]
+fn snippets() {
+    run("snippets", patina_fuzz::snippets_toml);
+}
+
+#[test]
+fn theme() {
+    run("theme", patina_fuzz::theme_file);
+}
+
+#[test]
+fn host_list() {
+    run("host_list", patina_fuzz::host_list);
+}
+
+#[test]
+fn link_guard() {
+    run("link_guard", patina_fuzz::link_guard);
+}
+
+#[test]
+fn chord() {
+    run("chord", patina_fuzz::chord);
+}

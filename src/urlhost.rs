@@ -219,14 +219,14 @@ pub fn printable(text: &str) -> String {
     out
 }
 
-/// `text` shortened to at most `max` characters by cutting out the middle (`…`),
+/// `text` shortened to at most `max` characters (at least 3) by cutting out the middle (`…`),
 /// keeping more of the start (where the host is) than of the end.
 pub fn truncate_middle(text: &str, max: usize) -> String {
+    let max = max.max(3);
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= max {
         return text.to_owned();
     }
-    let max = max.max(3);
     let tail = (max - 1) / 3;
     let head = max - 1 - tail;
     let mut out: String = chars[..head].iter().collect();
@@ -391,6 +391,9 @@ mod tests {
         assert!(cut.contains('…'));
         assert_eq!(truncate_middle("日本語日本語日本語", 5).chars().count(), 5);
         assert_eq!(truncate_middle("abcdefgh", 0).chars().count(), 3);
+        // Found by fuzzing (the link checks): a text shorter than 3 with a smaller limit.
+        assert_eq!(truncate_middle("a", 0), "a");
+        assert_eq!(truncate_middle("ab", 1), "ab");
     }
 
     #[test]
