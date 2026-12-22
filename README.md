@@ -345,20 +345,27 @@ Setting **Terminal, Shell, Highlight user@host** (`[terminal]
 highlight_user_host`, on by default). The `user@host` of the newest prompt
 gets a pill behind it in the terminal and is shown in the pane's header row
 next to its name: verdigris, copper for root (user `root` or a `#` prompt),
-red for a live host (the same `live_pattern` as the LIVE mark). It follows
-`sudo -i`, `su`, `ssh` and `exit`: the newest prompt decides, and a prompt
-without `user@host` clears the label.
+red for a live host (the same `live_pattern` as the LIVE mark, matched
+against the host name the prompt shows, often the short one). In a pane
+opened as a live host every prompt is red. It follows `sudo -i`, `su`, `ssh`
+and `exit`: the newest prompt decides.
 
-- With shell integration the prompt's rows are known exactly.
+- With shell integration the prompt's rows are known exactly, and a prompt
+  without `user@host` clears the label.
 - Elsewhere (ssh, tsh, root shells) only the line the cursor is on counts,
   only left of the cursor, and only if it ends there like a prompt:
   `[user@host dir]$ `, `user@host:dir$ `, `user@host dir # ` (also `%`, `>`;
   a `(venv) ` in front is fine). Text in the middle of the output never matches.
+- While a command runs, or once the prompt is not recognised, the label may be
+  out of date: verdigris turns grey until the next recognised prompt (copper
+  and red stay).
 
 Output can only colour: nothing is clickable, nothing runs, nothing connects.
 User and host must pass the same checks as hosts Patina connects to, and are
 length-limited. A program can print something that looks like a prompt, so
-the label is a hint, not a proof.
+the label is a hint, not a proof. Red after a typed `ssh` is a colour only:
+the confirmation before dangerous commands applies only to panes opened as
+live hosts (from the host list).
 
 ## Recording output
 

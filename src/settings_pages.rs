@@ -1097,7 +1097,7 @@ pub fn terminal<'a>(
                 setting(
                     tr("Highlight user@host").to_owned(),
                     Some(
-                        tr("Marks user@host in the prompt (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. Output can only colour it, never trigger anything.")
+                        tr("Marks user@host in the prompt (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts.")
                             .to_owned(),
                     ),
                     switch(

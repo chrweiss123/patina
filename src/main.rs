@@ -313,8 +313,9 @@ struct Pane {
     profile: Option<String>,
     /// The `user@host` its prompts showed (see `userhost.rs`): only colours and the header row.
     prompt: userhost::Tracker,
-    /// Output arrived that `prompt` has not looked at yet (the pane's tab was hidden, or the
-    /// terminal was busy): looked at when the tab is shown or at the next housekeeping tick.
+    /// Output arrived that `prompt` has not looked at yet (the pane's tab was hidden, the
+    /// terminal was busy, or the grid was resized): looked at when the tab is shown, and in
+    /// the visible tab by a short timer that only runs while a pane is due (`PromptTick`).
     prompt_due: bool,
 }
 
@@ -692,6 +693,8 @@ enum Message {
     AnimTick,
     /// Time to look at output that open searches have not covered yet.
     SearchTick,
+    /// Time to look again at prompts a busy terminal kept from being read (`Pane::prompt_due`).
+    PromptTick,
     /// "Follow system" is active and there is no portal to listen to: time to ask the desktop again.
     SchemeTick,
     /// The desktop's answer to a question (`None`: no answer).
@@ -1991,6 +1994,10 @@ impl App {
             }
             Message::AnimTick => {
                 self.anims.prune(Instant::now());
+                return Task::none();
+            }
+            Message::PromptTick => {
+                self.catch_up_prompts();
                 return Task::none();
             }
             Message::SchemeTick => {
@@ -3782,6 +3789,7 @@ impl App {
                 palette: scheme.map_or_else(colors::palette, colors::palette_of),
                 prompt: show_user_host.then_some(&pane.prompt),
                 live_pattern: &self.settings.broadcast.live_pattern,
+                live: pane.live,
             };
             let id = pane.id;
             let canvas = Element::from(
@@ -3812,13 +3820,10 @@ impl App {
                         // Only a pane of a tab with others can be moved, and not while one is maximised.
                         drag: (several && tab.panes.maximized().is_none())
                             .then_some(Message::PaneDragPress(id)),
-                        user_host: pane.prompt.current().filter(|_| show_user_host).map(
-                            |identity| {
-                                let pattern = &self.settings.broadcast.live_pattern;
-                                let tone = userhost::tone(identity, pattern);
-                                (identity.label(), userhost::pill_kind(tone))
-                            },
-                        ),
+                        user_host: pane
+                            .prompt
+                            .header(&self.settings.broadcast.live_pattern, pane.live)
+                            .filter(|_| show_user_host),
                     },
                     move |msg| Message::Rename(id, msg),
                 );
@@ -4341,6 +4346,11 @@ impl App {
         if self.search_pending() {
             subscriptions.push(Subscription::run(search_ticks));
         }
+        // The same for a prompt that could not be read (the terminal was busy, see
+        // `Pane::follow_prompt`): not left to the housekeeping, which may not run at all.
+        if self.prompt_retry_wanted() {
+            subscriptions.push(Subscription::run(prompt_ticks));
+        }
         if let Some(dialog) = &self.settings_dialog {
             subscriptions.push(dialog.subscription().map(Message::Settings));
             // A click may have put the cursor into a text field; its keys are then the field's.
@@ -4368,6 +4378,15 @@ impl App {
             subscriptions.push(config::poll(watched).map(|()| Message::ConfigPoll));
         }
         Subscription::batch(subscriptions)
+    }
+
+    /// Does a pane of the visible tab wait for a look at its prompt (see `Message::PromptTick`)?
+    fn prompt_retry_wanted(&self) -> bool {
+        self.settings.terminal.highlight_user_host
+            && self
+                .tabs
+                .get(self.active)
+                .is_some_and(|tab| tab.panes.iter().any(|(_, pane)| pane.prompt_due))
     }
 
     /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
@@ -5915,6 +5934,9 @@ impl App {
         pane.status = connection::Status::Running;
         pane.line = guard::LineBuffer::new();
         pane.search = None;
+        // The old session's prompts say nothing about the new one; the header row stays.
+        pane.prompt.forget_session();
+        pane.prompt_due = false;
         pane.title.clear();
         pane.connection = None;
         pane.cache.clear();
@@ -6883,6 +6905,14 @@ fn search_ticks() -> impl iced::futures::Stream<Item = Message> {
     ticker::every(search::TICK, || Message::SearchTick)
 }
 
+/// How soon a prompt the busy terminal kept from being read is looked at again.
+const PROMPT_RETRY: Duration = Duration::from_millis(100);
+
+/// Ticks for `Message::PromptTick`; the first one comes after one interval.
+fn prompt_ticks() -> impl iced::futures::Stream<Item = Message> {
+    ticker::every(PROMPT_RETRY, || Message::PromptTick)
+}
+
 /// How long after a change of the window's focus or a pointer leaving the window a tab's
 /// hover changes without a fade (the pointer's enter follows the focus a moment later).
 const HOVER_SETTLE: Duration = Duration::from_millis(250);
@@ -7146,20 +7176,27 @@ impl Pane {
     /// left for later (`prompt_due`).
     fn follow_prompt(&mut self, broadcasting: bool, metrics: CellMetrics) {
         let had_strip = self.has_strip(broadcasting);
-        let changed = {
-            let Some(term) = self.session.term.try_lock_unfair() else {
-                self.prompt_due = true;
-                return;
-            };
-            self.prompt_due = false;
-            self.prompt.refresh(&term, self.session.blocks())
-        };
-        if changed {
+        if self.look_at_prompt() {
             self.cache.clear();
         }
         if had_strip != self.has_strip(broadcasting) {
             self.strip_changed(had_strip, broadcasting, metrics);
+            // The new row resized the grid (see `search_after_reflow`): look again now.
+            if self.prompt_due {
+                self.look_at_prompt();
+            }
         }
+    }
+
+    /// One look at the prompt (see `follow_prompt`): whether anything changed. A busy
+    /// terminal leaves it for later.
+    fn look_at_prompt(&mut self) -> bool {
+        let Some(term) = self.session.term.try_lock_unfair() else {
+            self.prompt_due = true;
+            return false;
+        };
+        self.prompt_due = false;
+        self.prompt.refresh(&term, self.session.blocks())
     }
 
     /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(broadcasting)`
@@ -7210,10 +7247,14 @@ impl Pane {
     }
 
     /// A resize rewraps the lines and renumbers them; an open search must find its
-    /// matches again right away, not only with the next output.
+    /// matches again right away, not only with the next output. The prompt is looked at
+    /// again too (a wider grid moves the rows its pills are on; `userhost::Tracker::refresh`).
     fn search_after_reflow(&mut self) {
         if let Some(search) = &mut self.search {
             search.reflowed(&self.session.term.lock());
+        }
+        if self.prompt.header_row() {
+            self.prompt_due = true;
         }
     }
 }
@@ -11598,7 +11639,7 @@ mod tests {
         let identity = app.focused().prompt.current().unwrap().clone();
         assert_eq!(identity.label(), "admin@web-live-01");
         assert_eq!(
-            userhost::tone(&identity, &app.settings.broadcast.live_pattern),
+            userhost::tone(&identity, &app.settings.broadcast.live_pattern, false),
             userhost::Tone::Live
         );
         // Switched off: no label and no row; output brings nothing back.
@@ -11652,19 +11693,34 @@ mod tests {
             let _ = done_rx.recv_timeout(Duration::from_secs(3));
         });
         locked_rx.recv().unwrap();
+        // Without any housekeeping chore (no session to remember, no host history).
+        app.settings.general.restore_session = false;
+        app.settings.hosts.history = false;
+        assert!(!app.housekeeping_wanted());
+        assert!(!app.prompt_retry_wanted());
         let started = Instant::now();
         let _ = app.update(Message::Term(hidden, TermEvent::Wakeup));
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(app.focused().prompt_due, "noted for later");
+        assert!(app.prompt_retry_wanted(), "a timer looks again");
+        let _ = app.update(Message::PromptTick);
+        assert!(app.focused().prompt_due, "still busy");
         let _ = done_tx.send(());
         holder.join().unwrap();
         blocks::tests::feed_session(&app.focused().session, "exit\r\nchris@laptop:~$ ");
-        let _ = app.update(Message::Housekeeping);
+        let _ = app.update(Message::PromptTick);
         assert!(!app.focused().prompt_due);
+        assert!(!app.prompt_retry_wanted(), "the timer stops again");
         assert_eq!(
             pane(&app).map(|id| id.label()).as_deref(),
             Some("chris@laptop")
         );
+        // Housekeeping still catches up too.
+        blocks::tests::feed_session(&app.focused().session, "exit\r\nroot@db1:~# ");
+        app.focused_mut().prompt_due = true;
+        let _ = app.update(Message::Housekeeping);
+        assert!(!app.focused().prompt_due);
+        assert_eq!(pane(&app).map(|id| id.label()).as_deref(), Some("root@db1"));
     }
 
     #[test]
@@ -14542,10 +14598,21 @@ mod tests {
             connection::Status::Ended { .. }
         ));
         assert!(app.pane_by_id(id).unwrap().session.is_recording());
+        // What the old connection's prompt said.
+        {
+            let pane = app.pane_mut(id).unwrap();
+            blocks::tests::feed_session(&pane.session, "admin@db1:~$ ");
+            let term = pane.session.term.lock();
+            pane.prompt.refresh(&term, pane.session.blocks());
+        }
+        assert!(app.pane_by_id(id).unwrap().prompt.header_row());
         let lines = lines_of(&app, id);
         let _ = app.connect_pane(id);
         assert!(status_of(&app, id).is_running());
         let pane = app.pane_by_id(id).unwrap();
+        // The new connection starts without the old prompt's user@host, in the same size.
+        assert_eq!(pane.prompt.current(), None);
+        assert!(pane.prompt.header_row());
         assert!(pane.recording.is_none());
         assert!(!pane.session.is_recording());
         assert!(

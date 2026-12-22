@@ -228,6 +228,8 @@ pub struct TerminalView<'a> {
     pub prompt: Option<&'a userhost::Tracker>,
     /// The live host pattern (red pills).
     pub live_pattern: &'a str,
+    /// The pane was opened as a live host: all its pills are red.
+    pub live: bool,
 }
 
 #[derive(Default)]
@@ -491,7 +493,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
             let plan = blocks::lock(self.blocks).plan_for(&term);
             let pills = self
                 .prompt
-                .map_or_else(Vec::new, |prompt| prompt.pills(&term, self.live_pattern));
+                .map_or_else(Vec::new, |prompt| prompt.pills(&term, self.live_pattern, self.live));
             paint(
                 frame,
                 &term,
@@ -1739,6 +1741,7 @@ mod tests {
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
+            live: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -1960,6 +1963,7 @@ mod tests {
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
+            live: false,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2038,6 +2042,7 @@ mod tests {
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
+            live: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();

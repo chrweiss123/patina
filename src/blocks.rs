@@ -78,6 +78,8 @@ pub struct Block {
     pub id: BlockId,
     /// First line of the prompt.
     pub prompt_line: i64,
+    /// Column where the prompt starts on its first line (`A`); text left of it is no part of it.
+    pub prompt_col: usize,
     /// Where the prompt ends and the typed command begins (`B`).
     pub cmd_start: Option<Pos>,
     /// First line of the output (`C`); the command text is everything between
@@ -94,10 +96,11 @@ pub struct Block {
 }
 
 impl Block {
-    fn new(id: BlockId, prompt_line: i64) -> Self {
+    fn new(id: BlockId, prompt_line: i64, prompt_col: usize) -> Self {
         Self {
             id,
             prompt_line,
+            prompt_col,
             cmd_start: None,
             output_start: None,
             output_end: None,
@@ -163,6 +166,18 @@ impl Block {
             |end| end - 1,
         )
     }
+}
+
+/// The newest prompt while it waits for a command (see [`Blocks::open_prompt`]), in grid lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenPrompt {
+    pub id: BlockId,
+    /// First line of the prompt and the column it starts at there.
+    pub first: i32,
+    pub first_col: usize,
+    /// Last line of the prompt and the column where the command is typed.
+    pub last: i32,
+    pub col: usize,
 }
 
 /// What the app gets to know when a command has finished (`D`).
@@ -342,7 +357,7 @@ impl Blocks {
                 self.close_open_block(line, col, at, term);
                 let id = self.next_id;
                 self.next_id += 1;
-                self.list.push_back(Block::new(id, line));
+                self.list.push_back(Block::new(id, line, col));
                 while self.list.len() > MAX_BLOCKS {
                     self.list.pop_front();
                 }
@@ -496,10 +511,9 @@ impl Blocks {
             })
     }
 
-    /// The newest prompt while it waits for a command, once its end is known: its id, its
-    /// first and last grid line, and the column where the command is typed. `None` without
+    /// The newest prompt while it waits for a command, once its end is known. `None` without
     /// one, over a full-screen program, or when part of it has left the grid.
-    pub fn open_prompt<T>(&mut self, term: &Term<T>) -> Option<(BlockId, i32, i32, usize)> {
+    pub fn open_prompt<T>(&mut self, term: &Term<T>) -> Option<OpenPrompt> {
         self.sync(term);
         if term.mode().contains(TermMode::ALT_SCREEN) {
             return None;
@@ -513,12 +527,13 @@ impl Blocks {
         let last = self.grid_line(end.line);
         let top = i64::from(term.topmost_line().0);
         let bottom = i64::from(term.bottommost_line().0);
-        (top <= first && first <= last && last <= bottom).then_some((
-            block.id,
-            first as i32,
-            last as i32,
-            end.col,
-        ))
+        (top <= first && first <= last && last <= bottom).then_some(OpenPrompt {
+            id: block.id,
+            first: first as i32,
+            first_col: block.prompt_col,
+            last: last as i32,
+            col: end.col,
+        })
     }
 
     /// First line of the viewport in absolute coordinates.

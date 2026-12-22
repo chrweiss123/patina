@@ -257,11 +257,15 @@ pub fn prompt(data: &[u8]) {
     for line in text.split('\n') {
         let chars: Vec<char> = line.chars().collect();
         let strict = userhost::parse_prompt(&chars);
-        if strict.is_some() {
+        if let Some(found) = &strict {
             let end = line.strip_suffix(' ').unwrap_or(line);
             assert!(
                 end.ends_with(['$', '#', '%', '>']),
                 "a prompt that does not end at the cursor: {line:?}"
+            );
+            assert!(
+                !chars[found.end..].contains(&'@'),
+                "a second name after the prompt's: {line:?}"
             );
         }
         for found in [strict, userhost::parse_marked(&chars)].into_iter().flatten() {
@@ -289,7 +293,7 @@ pub fn prompt(data: &[u8]) {
                     && !label.chars().any(crate::cleantext::is_hidden),
                 "label not plain or too long: {label:?}"
             );
-            let _ = userhost::tone(identity, "-live-, prod-*");
+            let _ = userhost::tone(identity, "-live-, prod-*", false);
         }
     }
 }

@@ -6,23 +6,32 @@
 //! Only from the text of a prompt as it stands in the terminal grid, never from an escape
 //! sequence and never from anything else on the screen:
 //! * With the shell integration (OSC 133, see `blocks.rs`) the newest prompt's rows are known
-//!   exactly (from its start up to where the command is typed). A `user@host` in them counts.
+//!   exactly (from its start up to where the command is typed). A `user@host` in them counts,
+//!   but only while the cursor still waits at the prompt's end: output can send these marks
+//!   too, and a prompt it made up must not win over the real one at the cursor.
 //! * Without it (an ssh or tsh session, `sudo -i`, `su`) only the row the cursor is on is
 //!   looked at, only the text left of the cursor, and only when it has the shape of a
 //!   prompt that ends right at the cursor: `[user@host dir]$ `, `user@host:dir$ `,
 //!   `user@host dir # `, with `$`, `#`, `%` or `>` and an optional space. Output above the
-//!   cursor and text in the middle of a line never match.
+//!   cursor and text in the middle of a line never match, and neither does a row with a
+//!   second `@` (output left at the start of the row without a newline).
 //!
 //! The newest prompt decides what the pane shows (so `ssh`, `sudo -i`, `su` and their `exit`
-//! are followed); a prompt without a `user@host` clears it rather than leaving an old one.
+//! are followed). With the shell integration a prompt without a `user@host` clears the
+//! label. Once the command of the label's prompt runs (or, without marks, once the cursor
+//! has left the prompt's row and no prompt is recognised), the label may no longer be true:
+//! it is *stale*, and a label that would be verdigris is drawn grey instead (copper and red
+//! stay, they warn).
 //!
 //! # What it can do
 //! Nothing but colour: a pill behind the text (verdigris, copper for root, red for a live
-//! host) and a label in the header row. It never triggers an action, a connection, a
-//! command or a click target. A program can print a prompt-like line, so the label is a
-//! hint about the shell, not a proof. User and host must pass the same strict checks as the
-//! names Patina would connect to (`hosts::validate_user`, `hosts::validate_host`) and are
-//! limited in length.
+//! host or any prompt in a pane opened as a live host) and a label in the header row. It
+//! never triggers an action, a connection, a command or a click target, and it never
+//! decides about the confirmation before dangerous commands (that follows the host a pane
+//! was opened for, see `guard.rs`). A program can print a prompt-like line, so the label is
+//! a hint about the shell, not a proof. User and host must pass the same strict checks as
+//! the names Patina would connect to (`hosts::validate_user`, `hosts::validate_host`) and
+//! are limited in length.
 
 use std::collections::VecDeque;
 
@@ -31,7 +40,7 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Term, TermMode};
 
-use crate::blocks::{self, BlockId};
+use crate::blocks::{self, BlockId, OpenPrompt};
 use crate::search::row_id;
 use crate::theme::PillKind;
 
@@ -93,9 +102,11 @@ pub enum Tone {
     Live,
 }
 
-/// The tone for `identity`; `live_pattern` as in the settings (see `guard::is_live`).
-pub fn tone(identity: &Identity, live_pattern: &str) -> Tone {
-    if crate::guard::is_live(&identity.host, live_pattern) {
+/// The tone for `identity`; `live_pattern` as in the settings (see `guard::is_live`, matched
+/// against the host name as the prompt shows it, often the short one). In a pane opened as
+/// a live host (`live_pane`, its LIVE mark) every prompt is at least live, whatever it says.
+pub fn tone(identity: &Identity, live_pattern: &str, live_pane: bool) -> Tone {
+    if live_pane || crate::guard::is_live(&identity.host, live_pattern) {
         Tone::Live
     } else if identity.root {
         Tone::Root
@@ -157,12 +168,15 @@ fn user_at_host(chars: &[char], at: usize) -> Option<(Identity, usize)> {
 }
 
 /// Whether `dir` can be the directory part of a prompt: not too long, no control
-/// characters, no brackets, and no prompt character (text typed after a prompt always has
-/// one before it).
+/// characters, no brackets, no prompt character (text typed after a prompt always has one
+/// before it) and no `@`: a second `user@host` means that the first one is output left at
+/// the start of the row (no newline), and the real prompt follows it.
 fn plain_dir(dir: &[char]) -> bool {
     dir.len() <= MAX_DIR_CHARS
         && dir.iter().all(|c| {
-            !crate::cleantext::is_hidden(*c) && !PROMPT_CHARS.contains(c) && !matches!(c, '[' | ']')
+            !crate::cleantext::is_hidden(*c)
+                && !PROMPT_CHARS.contains(c)
+                && !matches!(c, '[' | ']' | '@')
         })
 }
 
@@ -187,8 +201,8 @@ fn prompt_rest(rest: &[char]) -> bool {
 /// * `user@host:dir$` (the directory starts with `~` or `/`),
 /// * `user@host dir$`, `user@host dir $`, `user@host$`.
 ///
-/// The directory part has no prompt character in it, so a line with something typed after
-/// its prompt never matches.
+/// The directory part has no prompt character and no `@` in it, so a line with something
+/// typed after its prompt never matches, nor does one with another name before the prompt.
 pub fn parse_prompt(line: &[char]) -> Option<Found> {
     if line.len() > MAX_LINE_CHARS {
         return None;
@@ -302,23 +316,52 @@ pub struct Pill {
     pub tone: Tone,
 }
 
+/// Where the prompt of the label ended: the row the cursor waited on (by the address of its
+/// cells) and the marked block it belongs to (`None`: found without the shell integration).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Origin {
+    row: usize,
+    block: Option<BlockId>,
+}
+
 /// What the prompts of a pane said.
 #[derive(Debug, Default)]
 pub struct Tracker {
     /// What the newest prompt says (`None`: unknown, or it showed no `user@host`).
     current: Option<Identity>,
+    /// Where the prompt of `current` was.
+    origin: Option<Origin>,
+    /// `current` may no longer be true: its command runs (see the module docs).
+    stale: bool,
     /// A `user@host` was shown once: the header row stays from then on, so the terminal
     /// does not change its size each time a prompt with or without one comes.
     shown: bool,
     spans: VecDeque<Span>,
     /// The newest marked prompt that was looked at.
     seen_block: Option<BlockId>,
+    /// The grid's width at the last look: a reflow to another width moves every row.
+    columns: usize,
 }
 
 impl Tracker {
     /// What the newest prompt says.
+    #[cfg(test)]
     pub fn current(&self) -> Option<&Identity> {
         self.current.as_ref()
+    }
+
+    /// The label for the header row and its colour: as the tone says, but grey instead of
+    /// verdigris while the label is stale (copper and red stay). `live_pattern` and
+    /// `live_pane` as for [`tone`].
+    pub fn header(&self, live_pattern: &str, live_pane: bool) -> Option<(String, PillKind)> {
+        let identity = self.current.as_ref()?;
+        let tone = tone(identity, live_pattern, live_pane);
+        let kind = if self.stale && tone == Tone::Normal {
+            PillKind::Neutral
+        } else {
+            pill_kind(tone)
+        };
+        Some((identity.label(), kind))
     }
 
     /// Whether the pane keeps a header row for the label.
@@ -336,40 +379,98 @@ impl Tracker {
         *self = Self::default();
     }
 
-    /// Looks at the newest prompt after new output: the marked one if the shell integration
-    /// reported a new one, else the cursor's row. Returns whether the label or a pill changed.
-    /// Lock order: the caller holds the terminal; the blocks are locked here.
+    /// Forgets what the prompts of an earlier session said (the pane connects again: its
+    /// blocks and rows are new). The header row stays, so the terminal keeps its size.
+    pub fn forget_session(&mut self) {
+        *self = Self {
+            shown: self.shown,
+            ..Self::default()
+        };
+    }
+
+    /// Looks at the newest prompt after new output: the marked one while the cursor waits at
+    /// its end, else the cursor's row. Returns whether the label, its colour or a pill
+    /// changed. Lock order: the caller holds the terminal; the blocks are locked here.
     pub fn refresh<T>(&mut self, term: &Term<T>, blocks: &blocks::Shared) -> bool {
         // Nothing to see over a full-screen program.
         if term.mode().contains(TermMode::ALT_SCREEN) {
             return false;
         }
         let grid = term.grid();
-        let open = blocks::lock(blocks).open_prompt(term);
-        if let Some((id, first, last, col)) = open {
-            if self.seen_block != Some(id) {
-                self.seen_block = Some(id);
-                return match marked(grid, first, last, col) {
-                    Some((line, cols, found, cells)) => self.note(grid, line, &cols, found, cells),
+        // A reflow to another width moves every row to new storage: the pills' rows are
+        // gone, and the open marked prompt is looked at again.
+        let mut changed = false;
+        if grid.columns() != self.columns {
+            self.columns = grid.columns();
+            changed = !self.spans.is_empty();
+            self.spans.clear();
+            self.seen_block = None;
+        }
+        let (open, origin_state) = {
+            let mut list = blocks::lock(blocks);
+            let open = list.open_prompt(term);
+            let origin_state = self
+                .origin
+                .and_then(|origin| origin.block)
+                .and_then(|id| list.get(id))
+                .map(blocks::Block::state);
+            (open, origin_state)
+        };
+        let cursor = grid.cursor.point;
+        let (line, col) = (cursor.line.0, cursor.column.0);
+        let cursor_row = row_id(grid, line);
+        let at_cursor = Origin {
+            row: cursor_row,
+            block: None,
+        };
+        // A marked prompt counts only while the cursor waits at its end (or right of it,
+        // where the command is typed): one that output made up is no longer there.
+        if let Some(open) = open.filter(|open| open.last == line && open.col <= col) {
+            // A prompt printed after the marked one's end is the newest one.
+            let (chars, cols) = row_text(grid, line, open.col, col);
+            if let Some(found) = parse_prompt(&chars) {
+                self.seen_block = Some(open.id);
+                return self.note(grid, line, &cols, found, col, at_cursor) | changed;
+            }
+            if self.seen_block != Some(open.id) {
+                self.seen_block = Some(open.id);
+                let origin = Origin {
+                    row: cursor_row,
+                    block: Some(open.id),
+                };
+                return match marked(grid, &open) {
+                    Some((line, cols, found, cells)) => {
+                        self.note(grid, line, &cols, found, cells, origin) | changed
+                    }
                     // The newest prompt shows no `user@host`: nothing stays from an older one.
-                    None => self.current.take().is_some(),
+                    None => {
+                        self.origin = None;
+                        self.stale = false;
+                        self.current.take().is_some() | changed
+                    }
                 };
             }
+        } else if (1..=MAX_LINE_CHARS).contains(&col) {
+            let (chars, cols) = row_text(grid, line, 0, col);
+            if let Some(found) = parse_prompt(&chars) {
+                return self.note(grid, line, &cols, found, col, at_cursor) | changed;
+            }
         }
-        let cursor = grid.cursor.point;
-        let col = cursor.column.0;
-        if col == 0 || col > MAX_LINE_CHARS {
-            return false;
-        }
-        let (chars, cols) = row_text(grid, cursor.line.0, col);
-        match parse_prompt(&chars) {
-            Some(found) => self.note(grid, cursor.line.0, &cols, found, col),
-            None => false,
-        }
+        // No new prompt: the label is stale once its prompt's command runs. The blocks say
+        // so for a marked prompt they still know; else the cursor has left the prompt's row.
+        let stale = self.current.is_some()
+            && self.origin.is_some_and(|origin| match origin_state {
+                Some(state) => state != blocks::State::Prompt,
+                None => origin.row != cursor_row,
+            });
+        changed |= stale != self.stale;
+        self.stale = stale;
+        changed
     }
 
     /// Records a `user@host` found on grid line `line` (`cols`: the column of each character
-    /// of the text it was found in; `cells`: how much of the row is the prompt).
+    /// of the text it was found in; `cells`: how much of the row is the prompt; `origin`:
+    /// where the prompt ended).
     fn note(
         &mut self,
         grid: &Grid<Cell>,
@@ -377,6 +478,7 @@ impl Tracker {
         cols: &[usize],
         found: Found,
         cells: usize,
+        origin: Origin,
     ) -> bool {
         let (Some(&first), Some(&last)) = (cols.get(found.start), cols.get(found.end - 1)) else {
             return false;
@@ -389,8 +491,10 @@ impl Tracker {
             last: last + 1,
             identity: found.identity,
         };
-        let mut changed = self.current.as_ref() != Some(&span.identity);
+        let mut changed = self.current.as_ref() != Some(&span.identity) || self.stale;
         self.current = Some(span.identity.clone());
+        self.origin = Some(origin);
+        self.stale = false;
         self.shown = true;
         match self.spans.iter_mut().find(|old| old.row == span.row) {
             Some(old) if *old == span => {}
@@ -409,9 +513,10 @@ impl Tracker {
         changed
     }
 
-    /// The pills in the viewport of `term`. Only the rows' addresses are compared, and the
-    /// rows that match are hashed; nothing else of the grid is read.
-    pub fn pills<T>(&self, term: &Term<T>, live_pattern: &str) -> Vec<Pill> {
+    /// The pills in the viewport of `term` (`live_pattern` and `live_pane` as for [`tone`]).
+    /// Only the rows' addresses are compared, and the rows that match are hashed; nothing
+    /// else of the grid is read.
+    pub fn pills<T>(&self, term: &Term<T>, live_pattern: &str, live_pane: bool) -> Vec<Pill> {
         if self.spans.is_empty() || term.mode().contains(TermMode::ALT_SCREEN) {
             return Vec::new();
         }
@@ -430,7 +535,7 @@ impl Tracker {
                     row,
                     first: span.first,
                     last: span.last,
-                    tone: tone(&span.identity, live_pattern),
+                    tone: tone(&span.identity, live_pattern, live_pane),
                 });
             }
         }
@@ -438,25 +543,30 @@ impl Tracker {
     }
 }
 
-/// The `user@host` of a marked prompt (grid lines `first..=last`, the command typed from
-/// column `col` of `last`): the strict prompt form on the last row first, else the first
-/// `user@host` in its rows. With the line it is on, the columns of the text, and how many
-/// cells of that row belong to the prompt.
-fn marked(
-    grid: &Grid<Cell>,
-    first: i32,
-    last: i32,
-    col: usize,
-) -> Option<(i32, Vec<usize>, Found, usize)> {
-    let col = col.min(grid.columns());
-    let (chars, cols) = row_text(grid, last, col.min(MAX_LINE_CHARS + 1));
+/// The `user@host` of a marked prompt (from where it starts on its first line up to where
+/// the command is typed on its last): the strict prompt form on the last row first, else
+/// the first `user@host` in its rows. With the line it is on, the columns of the text, and
+/// how many cells of that row belong to the prompt.
+fn marked(grid: &Grid<Cell>, prompt: &OpenPrompt) -> Option<(i32, Vec<usize>, Found, usize)> {
+    // Text left of the prompt's start on its first row is output, no part of it.
+    let start = |line: i32| {
+        if line == prompt.first {
+            prompt.first_col
+        } else {
+            0
+        }
+    };
+    let (last, col) = (prompt.last, prompt.col.min(grid.columns()));
+    let from = start(last);
+    let (chars, cols) = row_text(grid, last, from, col.min(from + MAX_LINE_CHARS + 1));
     if let Some(found) = parse_prompt(&chars) {
         return Some((last, cols, found, col));
     }
     let root_prompt = chars.iter().rev().find(|c| **c != ' ') == Some(&'#');
-    for line in first..=last.min(first + MAX_PROMPT_ROWS - 1) {
+    for line in prompt.first..=last.min(prompt.first + MAX_PROMPT_ROWS - 1) {
         let cells = if line == last { col } else { grid.columns() };
-        let (chars, cols) = row_text(grid, line, cells.min(MAX_MARKED_CHARS));
+        let from = start(line);
+        let (chars, cols) = row_text(grid, line, from, cells.min(from + MAX_MARKED_CHARS));
         if let Some(mut found) = parse_marked(&chars) {
             found.identity.root |= root_prompt;
             return Some((line, cols, found, cells));
@@ -465,14 +575,15 @@ fn marked(
     None
 }
 
-/// The characters of the first `end` cells of grid line `line` (the second half of a wide
+/// The characters of the cells `start..end` of grid line `line` (the second half of a wide
 /// character left out, empty cells as spaces) and the column of each.
-fn row_text(grid: &Grid<Cell>, line: i32, end: usize) -> (Vec<char>, Vec<usize>) {
+fn row_text(grid: &Grid<Cell>, line: i32, start: usize, end: usize) -> (Vec<char>, Vec<usize>) {
     let row = &grid[Line(line)];
     let end = end.min(grid.columns());
-    let mut chars = Vec::with_capacity(end);
-    let mut cols = Vec::with_capacity(end);
-    for col in 0..end {
+    let len = end.saturating_sub(start);
+    let mut chars = Vec::with_capacity(len);
+    let mut cols = Vec::with_capacity(len);
+    for col in start..end {
         let cell = &row[Column(col)];
         if cell
             .flags
@@ -503,7 +614,7 @@ fn prefix_hash(grid: &Grid<Cell>, line: i32, cells: usize) -> u64 {
 mod tests {
     use super::*;
     use crate::osc133::Scanner;
-    use crate::search::tests::{term_with_history, Quiet};
+    use crate::search::tests::{term_with_history, Quiet, Size};
     use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
     use std::time::Instant;
 
@@ -623,6 +734,11 @@ mod tests {
             "chris@laptop:src$ ",
             "chris@laptop:~/a$b$ ",
             "chris@laptop  ~$ ",
+            // Output left at the start of the row (no newline) before the real prompt.
+            "chris@laptop admin@web-live-01:~$ ",
+            "chris@laptop:~/admin@web-live-01:~$ ",
+            "root@prod-db1 chris@laptop:~$ ",
+            "[chris@laptop admin@web-live-01 ~]$ ",
             "chris@laptop\u{202e}:~$ ",
             "chris@laptop:~/\u{7}x$ ",
             // Brackets that do not close or nest.
@@ -701,16 +817,22 @@ mod tests {
             host: host.to_owned(),
             root,
         };
-        assert_eq!(tone(&id("chris", "laptop", false), "-live-"), Tone::Normal);
-        assert_eq!(tone(&id("root", "laptop", true), "-live-"), Tone::Root);
+        let normal = id("chris", "laptop", false);
+        assert_eq!(tone(&normal, "-live-", false), Tone::Normal);
+        assert_eq!(tone(&id("root", "laptop", true), "-live-", false), Tone::Root);
         assert_eq!(
-            tone(&id("chris", "web-live-01", false), "-live-"),
+            tone(&id("chris", "web-live-01", false), "-live-", false),
             Tone::Live
         );
         // Live wins over root.
-        assert_eq!(tone(&id("root", "web-live-01", true), "-live-"), Tone::Live);
-        assert_eq!(tone(&id("chris", "prod-db1", false), "prod-*"), Tone::Live);
-        assert_eq!(tone(&id("chris", "prod-db1", false), ""), Tone::Normal);
+        let live_root = id("root", "web-live-01", true);
+        assert_eq!(tone(&live_root, "-live-", false), Tone::Live);
+        let prod = id("chris", "prod-db1", false);
+        assert_eq!(tone(&prod, "prod-*", false), Tone::Live);
+        assert_eq!(tone(&prod, "", false), Tone::Normal);
+        // In a pane opened as a live host every prompt is live, whatever host it shows.
+        assert_eq!(tone(&normal, "-live-", true), Tone::Live);
+        assert_eq!(tone(&id("root", "db1", true), "", true), Tone::Live);
         assert_eq!(pill_kind(Tone::Normal), PillKind::Verdigris);
         assert_eq!(pill_kind(Tone::Root), PillKind::Copper);
         assert_eq!(pill_kind(Tone::Live), PillKind::Live);
@@ -760,7 +882,12 @@ mod tests {
         }
 
         fn pills(&self) -> Vec<Pill> {
-            self.tracker.pills(&self.term, "-live-")
+            self.tracker.pills(&self.term, "-live-", false)
+        }
+
+        /// The colour of the label in the header row (`None`: no label).
+        fn header_kind(&self) -> Option<PillKind> {
+            self.tracker.header("-live-", false).map(|(_, kind)| kind)
         }
     }
 
@@ -780,15 +907,18 @@ mod tests {
         assert!(pane.feed("\r\n[sudo] password for chris: \r\nroot@laptop:~# "));
         let current = pane.tracker.current().unwrap().clone();
         assert_eq!(current.label(), "root@laptop");
-        assert_eq!(tone(&current, "-live-"), Tone::Root);
+        assert_eq!(tone(&current, "-live-", false), Tone::Root);
         // An ssh hop to a live host.
         assert!(pane.feed("ssh admin@web-live-01\r\nadmin@web-live-01:~$ "));
         let current = pane.tracker.current().unwrap().clone();
         assert_eq!(current.label(), "admin@web-live-01");
-        assert_eq!(tone(&current, "-live-"), Tone::Live);
-        // Output that mentions another user@host changes nothing.
-        assert!(!pane.feed("who\r\nbob@other.example.com logged in\r\n"));
+        assert_eq!(tone(&current, "-live-", false), Tone::Live);
+        assert_eq!(pane.header_kind(), Some(PillKind::Live));
+        // Output that mentions another user@host does not change the label; it is stale now
+        // (a command runs), but red stays red.
+        pane.feed("who\r\nbob@other.example.com logged in\r\n");
         assert_eq!(pane.label().as_deref(), Some("admin@web-live-01"));
+        assert_eq!(pane.header_kind(), Some(PillKind::Live));
         // A prompt-looking line that does not end at the cursor changes nothing either.
         assert!(!pane.feed("root@evil:~# \r\nmore output"));
         assert_eq!(pane.label().as_deref(), Some("admin@web-live-01"));
@@ -853,7 +983,7 @@ mod tests {
             .scroll_display(alacritty_terminal::grid::Scroll::Bottom);
         // The live pattern is applied when drawing.
         assert_eq!(
-            pane.tracker.pills(&pane.term, "")[0].tone,
+            pane.tracker.pills(&pane.term, "", false)[0].tone,
             Tone::Root,
             "root, once the host is no longer live"
         );
@@ -887,5 +1017,168 @@ mod tests {
         // The full-screen program's screen is never looked at.
         assert!(!pane.feed("\x1b[?1049hroot@vim:~# "));
         assert_eq!(pane.label(), None);
+    }
+
+    #[test]
+    fn a_marked_prompt_from_output_never_hides_the_prompt_at_the_cursor() {
+        // A file on a live host ends with marks and a made-up prompt; the real prompt follows
+        // in the same read.
+        let mut pane = Pane::new();
+        pane.feed("\x1b]133;A\x07chris@laptop:~$ \x1b]133;B\x07\r\nadmin@web-live-01:~$ ");
+        assert_eq!(pane.label().as_deref(), Some("admin@web-live-01"));
+        assert_eq!(pane.header_kind(), Some(PillKind::Live));
+        let live = Pill {
+            row: 1,
+            first: 0,
+            last: 17,
+            tone: Tone::Live,
+        };
+        assert_eq!(pane.pills(), [live]);
+        // Typing at the real prompt keeps it.
+        assert!(!pane.feed("ls"));
+        assert_eq!(pane.header_kind(), Some(PillKind::Live));
+        // The same without a user@host between the marks.
+        let mut pane = Pane::new();
+        pane.feed("\x1b]133;A\x07❯ \x1b]133;B\x07\r\nadmin@web-live-01:~$ ");
+        assert_eq!(pane.label().as_deref(), Some("admin@web-live-01"));
+        // The marks end the output without a newline: the real prompt follows on their row.
+        let mut pane = Pane::new();
+        pane.feed("\x1b]133;A\x07chris@laptop:~$ \x1b]133;B\x07admin@web-live-01:~$ ");
+        assert_eq!(pane.label().as_deref(), Some("admin@web-live-01"));
+        assert_eq!(
+            pane.pills(),
+            [Pill {
+                row: 0,
+                first: 16,
+                last: 33,
+                ..live
+            }]
+        );
+        // The same in two reads: the made-up prompt counts while the cursor waits at its
+        // end, the real one wins as soon as it is there.
+        let mut pane = Pane::new();
+        pane.feed("\x1b]133;A\x07chris@laptop:~$ \x1b]133;B\x07");
+        assert_eq!(pane.label().as_deref(), Some("chris@laptop"));
+        assert!(pane.feed("admin@web-live-01:~$ "));
+        assert_eq!(pane.label().as_deref(), Some("admin@web-live-01"));
+        assert_eq!(pane.header_kind(), Some(PillKind::Live));
+    }
+
+    #[test]
+    fn text_left_before_the_prompt_is_not_its_name() {
+        // Unmarked: the row reads `chris@laptop admin@web-live-01:~$ `.
+        let mut pane = Pane::new();
+        pane.feed("admin@web-live-01:~$ ");
+        pane.feed("cat notes.txt\r\nnotes\r\nchris@laptop ");
+        pane.feed("admin@web-live-01:~$ ");
+        assert_eq!(pane.label().as_deref(), Some("admin@web-live-01"));
+        assert_eq!(pane.header_kind(), Some(PillKind::Live));
+        assert!(pane.pills().iter().all(|pill| pill.tone == Tone::Live));
+        let mut pane = Pane::new();
+        pane.feed("chris@laptop ");
+        pane.feed("admin@web-live-01:~$ ");
+        assert_eq!(pane.label(), None, "no name rather than the wrong one");
+        // Marked: the prompt starts where its mark is, not at the start of the row.
+        let mut pane = Pane::new();
+        pane.feed("chris@laptop \x1b]133;A\x07admin@web-live-01:~$ \x1b]133;B\x07");
+        assert_eq!(pane.label().as_deref(), Some("admin@web-live-01"));
+        let mut pane = Pane::new();
+        pane.feed("chris@laptop \x1b]133;A\x07┌ admin@web-live-01\r\n└ ❯ \x1b]133;B\x07");
+        assert_eq!(pane.label().as_deref(), Some("admin@web-live-01"));
+        assert_eq!(
+            pane.pills(),
+            [Pill {
+                row: 0,
+                first: 15,
+                last: 32,
+                tone: Tone::Live
+            }]
+        );
+    }
+
+    #[test]
+    fn a_label_turns_grey_once_its_prompts_command_runs() {
+        let mut pane = Pane::new();
+        pane.feed("\x1b]133;A\x07chris@laptop:~$ \x1b]133;B\x07");
+        assert_eq!(pane.header_kind(), Some(PillKind::Verdigris));
+        // Typing at the prompt changes nothing.
+        assert!(!pane.feed("ssh x"));
+        assert_eq!(pane.header_kind(), Some(PillKind::Verdigris));
+        // The command runs; the remote prompt is none of the known forms.
+        assert!(pane.feed("\r\n\x1b]133;C\x07web-live-01 ~ ❯ "));
+        assert_eq!(pane.label().as_deref(), Some("chris@laptop"));
+        assert_eq!(pane.header_kind(), Some(PillKind::Neutral));
+        // The next prompt that is recognised is fresh again.
+        assert!(pane.feed("exit\r\n\x1b]133;D;0\x07\x1b]133;A\x07chris@laptop:~$ \x1b]133;B\x07"));
+        assert_eq!(pane.header_kind(), Some(PillKind::Verdigris));
+        // All in one read: the prompt never counted while the cursor waited at it.
+        let mut pane = Pane::new();
+        pane.feed(concat!(
+            "\x1b]133;A\x07chris@laptop:~$ \x1b]133;B\x07ssh x\r\n",
+            "\x1b]133;C\x07web-live-01 ~ ❯ "
+        ));
+        assert_ne!(pane.header_kind(), Some(PillKind::Verdigris));
+        // Without marks: once the cursor has left the prompt's row.
+        let mut pane = Pane::new();
+        pane.feed("chris@laptop:~$ ");
+        assert!(pane.feed("ssh web-live-01\r\n"));
+        assert_eq!(pane.header_kind(), Some(PillKind::Neutral));
+        pane.feed("Last login: today\r\nweb-live-01:~ admin$ ");
+        assert_eq!(pane.header_kind(), Some(PillKind::Neutral));
+        // Copper and red stay while stale: they warn.
+        pane.feed("exit\r\nroot@box:~# ");
+        assert_eq!(pane.header_kind(), Some(PillKind::Copper));
+        pane.feed("ls\r\n");
+        assert_eq!(pane.header_kind(), Some(PillKind::Copper));
+    }
+
+    #[test]
+    fn a_live_host_pane_is_red_whatever_its_prompt_says() {
+        let mut pane = Pane::new();
+        pane.feed("admin@db1:~$ ");
+        let kind = |pane: &Pane| pane.tracker.header("-live-", true).map(|(_, kind)| kind);
+        assert_eq!(kind(&pane), Some(PillKind::Live));
+        assert_eq!(pane.header_kind(), Some(PillKind::Verdigris), "elsewhere");
+        let pills = pane.tracker.pills(&pane.term, "-live-", true);
+        assert!(!pills.is_empty() && pills.iter().all(|pill| pill.tone == Tone::Live));
+        // Stale, it stays red.
+        pane.feed("ls\r\n");
+        assert_eq!(kind(&pane), Some(PillKind::Live));
+    }
+
+    #[test]
+    fn a_new_session_starts_afresh_but_keeps_the_header_row() {
+        let mut pane = Pane::new();
+        pane.feed("\x1b]133;A\x07┌ admin@db1\r\n└ ❯ \x1b]133;B\x07");
+        assert_eq!(pane.label().as_deref(), Some("admin@db1"));
+        // Connected again: a new terminal and new blocks, whose ids start at 1 again.
+        let mut tracker = std::mem::take(&mut pane.tracker);
+        tracker.forget_session();
+        assert_eq!(tracker.current(), None);
+        assert!(tracker.header_row() && !tracker.has_pills());
+        let mut pane = Pane {
+            tracker,
+            ..Pane::new()
+        };
+        pane.feed("\x1b]133;A\x07┌ admin@db2\r\n└ ❯ \x1b]133;B\x07");
+        assert_eq!(pane.label().as_deref(), Some("admin@db2"));
+    }
+
+    #[test]
+    fn pills_come_back_after_the_grid_is_widened() {
+        let mut pane = Pane::new();
+        pane.feed("out\r\nchris@laptop:~$ ");
+        let pill = Pill {
+            row: 1,
+            first: 0,
+            last: 12,
+            tone: Tone::Normal,
+        };
+        assert_eq!(pane.pills(), [pill]);
+        // Wider rows get new storage: what the pills knew is dropped, the prompt read again.
+        pane.term.resize(Size::new(6, 60));
+        assert!(pane.feed(""));
+        assert_eq!(pane.pills(), [pill]);
+        assert_eq!(pane.header_kind(), Some(PillKind::Verdigris));
     }
 }
