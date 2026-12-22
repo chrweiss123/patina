@@ -1837,8 +1837,10 @@ impl App {
                 if let Some(tab) = self.tabs.get_mut(self.active) {
                     for (_, pane) in tab.panes.iter_mut() {
                         if let Some(search) = &mut pane.search {
-                            // Highlights are part of the cached drawing.
-                            if search.tick(&pane.session.term.lock(), now) {
+                            // The terminal is locked only for a scan; highlights are part of the
+                            // cached drawing.
+                            if search.due(now) {
+                                search.refresh(&pane.session.term.lock());
                                 pane.cache.clear();
                             }
                         }
@@ -2000,9 +2002,12 @@ impl App {
                         // A pane in a tab that is not shown is neither drawn nor searched now;
                         // `tab_shown` catches up when its tab comes back.
                         if index == self.active {
-                            // New output: update the matches of the open search (paced, see `search::Pacer`).
+                            // New output: update the matches of the open search (paced, see
+                            // `search::Pacer`); the terminal is locked only when a scan runs.
                             if let Some(search) = &mut pane.search {
-                                search.output(&pane.session.term.lock(), Instant::now());
+                                if search.output(Instant::now()) {
+                                    search.refresh(&pane.session.term.lock());
+                                }
                             }
                             pane.cache.clear();
                         } else if let Some(search) = &mut pane.search {
@@ -8128,18 +8133,53 @@ mod tests {
         ));
         assert!(!app.search_pending(), "an open search alone needs no timer");
         // Output right after a scan waits for the pause.
-        {
-            let pane = app.focused_mut();
-            let term = pane.session.term.lock();
-            pane.search
-                .as_mut()
-                .unwrap()
-                .output(&term, Instant::now() - Duration::from_secs(1));
-        }
+        let due = app
+            .focused_mut()
+            .search
+            .as_mut()
+            .unwrap()
+            .output(Instant::now() - Duration::from_secs(1));
+        assert!(!due);
         assert!(app.search_pending());
         std::thread::sleep(Duration::from_millis(150));
         let _ = app.update(Message::SearchTick);
         assert!(!app.search_pending());
+    }
+
+    #[test]
+    fn search_pacing_takes_no_terminal_lock_while_no_scan_is_due() {
+        let mut app = app();
+        chord(&mut app, "F");
+        let id = app.focused().id;
+        let _ = app.update(Message::Search(id, SearchMsg::Input("needle-xyz".into())));
+        app.focused_mut()
+            .search
+            .as_mut()
+            .unwrap()
+            .hold_scans_until(Instant::now() + Duration::from_secs(60));
+        // Another thread holds the terminal, like the PTY thread during a long read.
+        let term = Arc::clone(&app.focused().session.term);
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _guard = term.lock();
+            locked_tx.send(()).unwrap();
+            // Released when the test is done, or after a while, so that a lock taken by
+            // mistake fails the test instead of hanging it.
+            let _ = done_rx.recv_timeout(Duration::from_secs(3));
+        });
+        locked_rx.recv().unwrap();
+        let started = Instant::now();
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        let _ = app.update(Message::SearchTick);
+        let waited = started.elapsed();
+        let _ = done_tx.send(());
+        holder.join().unwrap();
+        assert!(
+            waited < Duration::from_secs(2),
+            "waited {waited:?} for the terminal"
+        );
+        assert!(app.search_pending(), "noted for a later scan");
     }
 
     #[test]
