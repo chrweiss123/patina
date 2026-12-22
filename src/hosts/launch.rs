@@ -34,7 +34,11 @@ const MAX_USER: usize = 64;
 /// non-ASCII.
 pub fn validate_host(host: &str) -> bool {
     if host.contains(':') || host.starts_with('[') {
-        return validate_ipv6(host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host));
+        return validate_ipv6(
+            host.strip_prefix('[')
+                .and_then(|h| h.strip_suffix(']'))
+                .unwrap_or(host),
+        );
     }
     if host.is_empty() || host.len() > MAX_HOST {
         return false;
@@ -43,7 +47,9 @@ pub fn validate_host(host: &str) -> bool {
         !label.is_empty()
             && label.len() <= MAX_LABEL
             && !label.starts_with('-')
-            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     })
 }
 
@@ -56,7 +62,9 @@ fn validate_ipv6(text: &str) -> bool {
         !zone.is_empty()
             && zone.len() <= MAX_LABEL
             && !zone.starts_with('-')
-            && zone.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+            && zone
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
     });
     zone_ok && address.parse::<Ipv6Addr>().is_ok()
 }
@@ -67,7 +75,9 @@ pub fn validate_user(user: &str) -> bool {
     !user.is_empty()
         && user.len() <= MAX_USER
         && !user.starts_with('-')
-        && user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+        && user
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
 }
 
 /// Program and arguments that connect to `host`:
@@ -85,7 +95,10 @@ pub fn validate_user(user: &str) -> bool {
 /// an invalid one is an error for the user.
 pub fn command(host: &Host, user_override: Option<&str>) -> Result<(String, Vec<String>), String> {
     if !validate_host(&host.name) {
-        return Err(fill(tr("Invalid host name: {host}"), &[("host", &super::printable(&host.name))]));
+        return Err(fill(
+            tr("Invalid host name: {host}"),
+            &[("host", &super::printable(&host.name))],
+        ));
     }
     let user = match user_override.map(str::trim).filter(|user| !user.is_empty()) {
         Some(user) => Some(user),
@@ -94,10 +107,17 @@ pub fn command(host: &Host, user_override: Option<&str>) -> Result<(String, Vec<
     };
     if let Some(user) = user {
         if !validate_user(user) {
-            return Err(fill(tr("Invalid user name: {user}"), &[("user", &super::printable(user))]));
+            return Err(fill(
+                tr("Invalid user name: {user}"),
+                &[("user", &super::printable(user))],
+            ));
         }
     }
-    let name = host.name.strip_prefix('[').and_then(|name| name.strip_suffix(']')).unwrap_or(&host.name);
+    let name = host
+        .name
+        .strip_prefix('[')
+        .and_then(|name| name.strip_suffix(']'))
+        .unwrap_or(&host.name);
 
     let (program, mut args) = match host.connect {
         Connect::Ssh => ("ssh", Vec::new()),
@@ -117,7 +137,12 @@ mod tests {
     use super::*;
 
     fn host(name: &str, user: Option<&str>, source: SourceId, connect: Connect) -> Host {
-        Host { name: name.to_owned(), user: user.map(str::to_owned), source, connect }
+        Host {
+            name: name.to_owned(),
+            user: user.map(str::to_owned),
+            source,
+            connect,
+        }
     }
 
     #[test]
@@ -138,7 +163,13 @@ mod tests {
         ] {
             assert!(validate_host(good), "{good}");
         }
-        let long = format!("{}.{}.{}.{}", "a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(62));
+        let long = format!(
+            "{}.{}.{}.{}",
+            "a".repeat(63),
+            "b".repeat(63),
+            "c".repeat(63),
+            "d".repeat(62)
+        );
         assert_eq!(long.len(), 254);
         for bad in [
             "",
@@ -182,10 +213,28 @@ mod tests {
 
     #[test]
     fn user_names() {
-        for good in ["root", "first.last", "svc_backup", "a-b", "U1", "x".repeat(64).as_str()] {
+        for good in [
+            "root",
+            "first.last",
+            "svc_backup",
+            "a-b",
+            "U1",
+            "x".repeat(64).as_str(),
+        ] {
             assert!(validate_user(good), "{good}");
         }
-        for bad in ["", "-l", "-oUser=x", "a b", "a@b", "a:b", "ä", "a\n", "a;b", "x".repeat(65).as_str()] {
+        for bad in [
+            "",
+            "-l",
+            "-oUser=x",
+            "a b",
+            "a@b",
+            "a:b",
+            "ä",
+            "a\n",
+            "a;b",
+            "x".repeat(65).as_str(),
+        ] {
             assert!(!validate_user(bad), "{bad:?}");
         }
     }
@@ -193,12 +242,26 @@ mod tests {
     #[test]
     fn ssh_command_line() {
         let h = host("web01", None, SourceId::History, Connect::Ssh);
-        assert_eq!(command(&h, None).unwrap(), ("ssh".to_owned(), vec!["--".to_owned(), "web01".to_owned()]));
-        let h = host("web01", Some("root"), SourceId::List("x".into()), Connect::Ssh);
+        assert_eq!(
+            command(&h, None).unwrap(),
+            ("ssh".to_owned(), vec!["--".to_owned(), "web01".to_owned()])
+        );
+        let h = host(
+            "web01",
+            Some("root"),
+            SourceId::List("x".into()),
+            Connect::Ssh,
+        );
         assert_eq!(command(&h, None).unwrap().1, ["-l", "root", "--", "web01"]);
         // The override wins; blank means "no override".
-        assert_eq!(command(&h, Some("admin")).unwrap().1, ["-l", "admin", "--", "web01"]);
-        assert_eq!(command(&h, Some("  ")).unwrap().1, ["-l", "root", "--", "web01"]);
+        assert_eq!(
+            command(&h, Some("admin")).unwrap().1,
+            ["-l", "admin", "--", "web01"]
+        );
+        assert_eq!(
+            command(&h, Some("  ")).unwrap().1,
+            ["-l", "root", "--", "web01"]
+        );
         // IPv6 without brackets.
         let h = host("[::1]", None, SourceId::History, Connect::Ssh);
         assert_eq!(command(&h, None).unwrap().1, ["--", "::1"]);
@@ -208,21 +271,43 @@ mod tests {
     fn ssh_config_user_is_left_to_ssh() {
         let h = host("alias", Some("deploy"), SourceId::SshConfig, Connect::Ssh);
         assert_eq!(command(&h, None).unwrap().1, ["--", "alias"]);
-        assert_eq!(command(&h, Some("root")).unwrap().1, ["-l", "root", "--", "alias"]);
+        assert_eq!(
+            command(&h, Some("root")).unwrap().1,
+            ["-l", "root", "--", "alias"]
+        );
     }
 
     #[test]
     fn tsh_command_line() {
         let h = host("node1", None, SourceId::Teleport, Connect::Tsh);
-        assert_eq!(command(&h, None).unwrap(), ("tsh".to_owned(), vec!["ssh".to_owned(), "--".to_owned(), "node1".to_owned()]));
-        assert_eq!(command(&h, Some("root")).unwrap().1, ["ssh", "-l", "root", "--", "node1"]);
+        assert_eq!(
+            command(&h, None).unwrap(),
+            (
+                "tsh".to_owned(),
+                vec!["ssh".to_owned(), "--".to_owned(), "node1".to_owned()]
+            )
+        );
+        assert_eq!(
+            command(&h, Some("root")).unwrap().1,
+            ["ssh", "-l", "root", "--", "node1"]
+        );
     }
 
     #[test]
     fn invalid_input_is_refused() {
-        let h = host("-oProxyCommand=touch /tmp/x", None, SourceId::History, Connect::Ssh);
+        let h = host(
+            "-oProxyCommand=touch /tmp/x",
+            None,
+            SourceId::History,
+            Connect::Ssh,
+        );
         assert!(command(&h, None).is_err());
-        let h = host("web01", Some("-oProxyCommand=x"), SourceId::History, Connect::Ssh);
+        let h = host(
+            "web01",
+            Some("-oProxyCommand=x"),
+            SourceId::History,
+            Connect::Ssh,
+        );
         assert!(command(&h, None).is_err());
         let h = host("web01", None, SourceId::History, Connect::Tsh);
         assert!(command(&h, Some("a b")).is_err());

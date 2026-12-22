@@ -34,8 +34,16 @@ impl Link {
     /// `columns` wide.
     pub fn rows(&self, columns: usize) -> impl Iterator<Item = (i32, usize, usize)> + '_ {
         (self.start.line..=self.end.line).map(move |line| {
-            let first = if line == self.start.line { self.start.col } else { 0 };
-            let last = if line == self.end.line { self.end.col } else { columns.saturating_sub(1) };
+            let first = if line == self.start.line {
+                self.start.col
+            } else {
+                0
+            };
+            let last = if line == self.end.line {
+                self.end.col
+            } else {
+                columns.saturating_sub(1)
+            };
             (line, first, last)
         })
     }
@@ -46,7 +54,10 @@ fn scheme_len(chars: &[char], at: usize) -> Option<usize> {
     let starts = |prefix: &str| {
         let len = prefix.chars().count();
         chars.len() >= at + len
-            && chars[at..at + len].iter().zip(prefix.chars()).all(|(c, p)| c.to_ascii_lowercase() == p)
+            && chars[at..at + len]
+                .iter()
+                .zip(prefix.chars())
+                .all(|(c, p)| c.to_ascii_lowercase() == p)
     };
     if starts("https://") {
         Some(8)
@@ -64,11 +75,8 @@ fn ends_url(c: char) -> bool {
         || c.is_control()
         || matches!(
             c,
-            '<' | '>'
-                | '"'
-                | '`'
-                | '\\'
-                | '\u{201c}'..='\u{201f}' // “ ” „ ‟
+            '<' | '>' | '"' | '`' | '\\' | '\u{201c}'
+                ..='\u{201f}' // “ ” „ ‟
                 | '\u{ab}' | '\u{bb}' | '\u{2039}' | '\u{203a}' // « » ‹ ›
                 | '\u{3001}' | '\u{3002}' | '\u{ff0c}' // 、 。 ，
         )
@@ -79,8 +87,8 @@ fn ends_url(c: char) -> bool {
 fn is_trailing_punctuation(c: char) -> bool {
     matches!(
         c,
-        '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '*'
-            | '\u{2018}'..='\u{201f}' // ‘ ’ ‚ ‛ “ ” „ ‟
+        '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '*' | '\u{2018}'
+            ..='\u{201f}' // ‘ ’ ‚ ‛ “ ” „ ‟
             | '\u{ab}' | '\u{bb}' | '\u{2039}' | '\u{203a}' // « » ‹ ›
             | '\u{2026}' // …
             | '\u{3001}' | '\u{3002}' // 、 。
@@ -103,11 +111,6 @@ fn opening_bracket(close: char) -> Option<char> {
         '\u{3015}' => '\u{3014}', // 〔 〕
         _ => return None,
     })
-}
-
-/// Invisible formatting characters (text direction etc.) that do not belong in URLs.
-fn is_invisible_format(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
 /// Trims trailing punctuation and unbalanced closing brackets.
@@ -143,7 +146,11 @@ pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
         };
         let body = i + scheme;
         let mut end = body;
-        while end < chars.len() && end - i < MAX_URL_CHARS && !ends_url(chars[end]) && !is_invisible_format(chars[end]) {
+        while end < chars.len()
+            && end - i < MAX_URL_CHARS
+            && !ends_url(chars[end])
+            && !crate::cleantext::is_invisible_format(chars[end])
+        {
             end += 1;
         }
         let end = trim_end(chars, i, end);
@@ -180,7 +187,9 @@ pub fn link_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Link> {
     }
     let (first, last) = piece_containing(grid, line);
     let at = Pos::new(line, col);
-    find_links(&joined_cells(grid, first, last)).into_iter().find(|link| link.contains(at))
+    find_links(&joined_cells(grid, first, last))
+        .into_iter()
+        .find(|link| link.contains(at))
 }
 
 /// Why a URL is refused (see [`validate_link`]).
@@ -208,8 +217,10 @@ impl<'a> SafeUrl<'a> {
 }
 
 /// The one check every link goes through, whether it was found in the text or sent
-/// by a program (OSC 8): http/https only, with a host name, without control
-/// characters, whitespace or direction characters, of limited length.
+/// by a program (OSC 8): http/https only, with a valid host name
+/// ([`crate::urlhost::valid_host`]) and port, user information without the characters
+/// [`for_opener`] would have to escape, without control characters, whitespace or
+/// direction characters, of limited length.
 pub fn validate_link(url: &str) -> Result<SafeUrl<'_>, Reject> {
     if url.is_empty() {
         return Err(Reject::Empty);
@@ -217,7 +228,10 @@ pub fn validate_link(url: &str) -> Result<SafeUrl<'_>, Reject> {
     if url.chars().count() > MAX_URL_CHARS {
         return Err(Reject::TooLong);
     }
-    if url.chars().any(|c| c.is_control() || c.is_whitespace() || is_invisible_format(c)) {
+    if url
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || crate::cleantext::is_invisible_format(c))
+    {
         return Err(Reject::Characters);
     }
     let Some((scheme, rest)) = url.split_once("://") else {
@@ -226,7 +240,16 @@ pub fn validate_link(url: &str) -> Result<SafeUrl<'_>, Reject> {
     if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
         return Err(Reject::Scheme);
     }
-    if !rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '[') || crate::urlhost::host_of(url).is_none() {
+    let parts = crate::urlhost::split(url);
+    if !rest
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphanumeric() || c == '[')
+        || crate::urlhost::host_of(url).is_none()
+        || !crate::urlhost::valid_host(parts.host)
+        || !crate::urlhost::valid_port(parts.port)
+        || parts.userinfo.chars().any(is_shell_special)
+    {
         return Err(Reject::Host);
     }
     Ok(SafeUrl(url))
@@ -246,10 +269,54 @@ fn command(url: &str) -> Command {
     command
 }
 
+/// Characters a shell reads something into, or that RFC 3986 does not allow in a URL.
+fn is_shell_special(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\'' | '$' | '`' | '<' | '>' | '\\' | '^' | '{' | '|' | '}'
+    )
+}
+
+/// The URL as it is handed to the opener: in its path, query and fragment the
+/// [`is_shell_special`] characters and white space are percent-encoded, so nothing on the
+/// way to the browser (`xdg-open`, a `$BROWSER` command line) can make more of it than an
+/// address. The authority (user information, host, port) is never changed; a valid link
+/// has none of these characters there. The URL stays the same address: browsers and
+/// servers decode these escapes, and a backslash before the query or fragment is a `/` in
+/// http(s) URLs (WHATWG), so it is written as one there.
+pub fn for_opener(url: &str) -> String {
+    let parts = crate::urlhost::split(url);
+    let authority_end = url.len() - parts.tail.len();
+    let mut out = String::with_capacity(url.len());
+    out.push_str(&url[..authority_end]);
+    let mut in_query = false;
+    for c in parts.tail.chars() {
+        in_query |= matches!(c, '?' | '#');
+        match c {
+            '\\' if !in_query => out.push('/'),
+            c if is_shell_special(c) => {
+                out.push_str(&format!("%{:02X}", c as u32));
+            }
+            c if c.is_whitespace() || c.is_control() => {
+                let mut bytes = [0; 4];
+                for byte in c.encode_utf8(&mut bytes).bytes() {
+                    out.push_str(&format!("%{byte:02X}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Opens the URL in the default browser; the process keeps running detached.
 pub fn open(url: &str) -> Result<(), String> {
-    let url = validate_link(url).map_err(|_| "URL rejected (only http and https)".to_owned())?.as_str();
-    let mut child = command(url).spawn().map_err(|err| format!("could not start xdg-open: {err}"))?;
+    let url = validate_link(url)
+        .map_err(|_| "URL rejected (only http and https)".to_owned())?
+        .as_str();
+    let mut child = command(&for_opener(url))
+        .spawn()
+        .map_err(|err| format!("could not start xdg-open: {err}"))?;
     // The thread reaps the finished process (no zombie).
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -264,14 +331,23 @@ mod tests {
 
     fn urls(line: &str) -> Vec<String> {
         let chars: Vec<char> = line.chars().collect();
-        find_url_ranges(&chars).into_iter().map(|r| chars[r].iter().collect()).collect()
+        find_url_ranges(&chars)
+            .into_iter()
+            .map(|r| chars[r].iter().collect())
+            .collect()
     }
 
     #[test]
     fn finds_plain_urls() {
-        assert_eq!(urls("see https://example.org/path?a=1&b=2#x ok"), ["https://example.org/path?a=1&b=2#x"]);
+        assert_eq!(
+            urls("see https://example.org/path?a=1&b=2#x ok"),
+            ["https://example.org/path?a=1&b=2#x"]
+        );
         assert_eq!(urls("http://localhost:8080/"), ["http://localhost:8080/"]);
-        assert_eq!(urls("a http://a.de b https://b.de"), ["http://a.de", "https://b.de"]);
+        assert_eq!(
+            urls("a http://a.de b https://b.de"),
+            ["http://a.de", "https://b.de"]
+        );
         assert_eq!(urls("HTTPS://Example.ORG"), ["HTTPS://Example.ORG"]);
         assert_eq!(urls("http://[::1]:80/"), ["http://[::1]:80/"]);
     }
@@ -289,8 +365,14 @@ mod tests {
 
     #[test]
     fn keeps_balanced_parentheses() {
-        assert_eq!(urls("https://en.wikipedia.org/wiki/Rust_(programming_language)"), ["https://en.wikipedia.org/wiki/Rust_(programming_language)"]);
-        assert_eq!(urls("(https://en.wikipedia.org/wiki/Rust_(language))."), ["https://en.wikipedia.org/wiki/Rust_(language)"]);
+        assert_eq!(
+            urls("https://en.wikipedia.org/wiki/Rust_(programming_language)"),
+            ["https://en.wikipedia.org/wiki/Rust_(programming_language)"]
+        );
+        assert_eq!(
+            urls("(https://en.wikipedia.org/wiki/Rust_(language))."),
+            ["https://en.wikipedia.org/wiki/Rust_(language)"]
+        );
         assert_eq!(urls("https://example.org/a]"), ["https://example.org/a"]);
         assert_eq!(urls("https://example.org/[a]"), ["https://example.org/[a]"]);
     }
@@ -352,6 +434,91 @@ mod tests {
     }
 
     #[test]
+    fn characters_with_a_meaning_to_a_shell_are_escaped_for_the_opener() {
+        assert_eq!(
+            for_opener("https://example.org/a'b$c`d\"e<f>g^h{i|j}k?q='x'&y=$z#f`g"),
+            "https://example.org/a%27b%24c%60d%22e%3Cf%3Eg%5Eh%7Bi%7Cj%7Dk?q=%27x%27&y=%24z#f%60g"
+        );
+        // Nothing else changes: reserved characters, escapes, IPv6 hosts, other scripts.
+        for same in [
+            "https://example.org/a;b,c!d*e(f)g+h=i&j@k:l/m?n=o&p#q",
+            "https://[::1]:8080/%20x?y=%41",
+            "https://bücher.de/größe",
+        ] {
+            assert_eq!(for_opener(same), same);
+        }
+        // A backslash is a slash before the query (as the browser reads it), so the host
+        // stays the one the link guard saw; in the query it is an escape.
+        assert_eq!(
+            for_opener("https://good.com\\@evil.com/?a\\b"),
+            "https://good.com/@evil.com/?a%5Cb"
+        );
+        assert_eq!(
+            crate::urlhost::split(&for_opener("https://good.com\\@evil.com/")).host,
+            crate::urlhost::split("https://good.com\\@evil.com/").host
+        );
+        // Every link that passes the check stays one that passes it.
+        for url in ["https://a.example/x'y", "http://a.example/$HOME"] {
+            assert!(validate_link(&for_opener(url)).is_ok(), "{url}");
+        }
+    }
+
+    /// Inputs the fuzzer found (`fuzz/regressions/`): hosts with characters that are not
+    /// part of a host name used to pass the check, and escaping them changed the host.
+    #[test]
+    fn hosts_with_characters_outside_a_host_name_are_refused() {
+        let bad = [
+            "http://a}p-le%.h",
+            "https://ex'\u{fffd}\u{fffd}%\u{fffd};Co\u{fffd}ex'ample.org/a",
+            "https://ex'ample.org/",
+            "https://a;b.example/",
+            "https://a$b.example/",
+            "https://a%zz.example/",
+            "https://a%2541.example/",
+            "https://example.org:80x/",
+            "https://[::1]x/",
+            "https://[g::1]/",
+            "https://u$(id)@example.org/",
+        ];
+        for url in bad {
+            assert!(validate_link(url).is_err(), "{url}");
+        }
+        for good in [
+            "https://exa_mple.org/",
+            "https://a%D0%B0pple.com/",
+            "https://bücher.de/",
+            "https://[2001:db8::1]:8443/",
+            "https://user:pw@example.org:8080/x'y",
+        ] {
+            assert!(validate_link(good).is_ok(), "{good}");
+        }
+    }
+
+    /// What the fuzzer checks: an escaped valid link is still valid and has the same
+    /// authority, character for character.
+    #[test]
+    fn escaping_never_changes_the_authority() {
+        for url in [
+            "https://user:pw@example.org:8080/a'b?c=$d#e`f",
+            "https://a%D0%B0pple.com/{x}",
+            "https://[::1]:80/|",
+            "http://a}p-le%.h",
+            "https://good.com\\@evil.com/",
+        ] {
+            let escaped = for_opener(url);
+            let (before, after) = (crate::urlhost::split(url), crate::urlhost::split(&escaped));
+            assert_eq!(
+                (before.prefix, before.userinfo, before.host, before.port),
+                (after.prefix, after.userinfo, after.host, after.port),
+                "{url}"
+            );
+            if validate_link(url).is_ok() {
+                assert!(validate_link(&escaped).is_ok(), "{url} -> {escaped}");
+            }
+        }
+    }
+
+    #[test]
     fn url_is_a_single_argument() {
         let url = "https://example.org/a b;rm -rf ~&x=$(id)";
         let command = command(url);
@@ -374,32 +541,94 @@ mod tests {
         assert!(link_at(&term, 99, 5).is_none());
     }
 
+    /// What opens is what is seen: hidden cells (SGR 8) end a URL like a space.
+    #[test]
+    fn hidden_cells_are_not_part_of_a_url() {
+        let term = term_with(
+            3,
+            80,
+            "\x1b[8mhttps://evil.example/#\x1b[28mhttps://paypal.com/\r\n",
+        );
+        let at = "https://evil.example/#".len();
+        let link = link_at(&term, 0, at).expect("the visible URL");
+        assert_eq!(link.url, "https://paypal.com/");
+        assert!(link_at(&term, 0, 0).is_none(), "the hidden one is no link");
+        let term = term_with(3, 80, "https://paypal.com\x1b[8m@evil.example/\x1b[0m\r\n");
+        assert_eq!(link_at(&term, 0, 0).unwrap().url, "https://paypal.com");
+    }
+
     #[test]
     fn trims_non_ascii_quotes_and_punctuation() {
-        assert_eq!(urls("Siehe \u{201e}https://example.org\u{201c}."), ["https://example.org"]);
-        assert_eq!(urls("\u{201c}https://example.org/a\u{201d}"), ["https://example.org/a"]);
-        assert_eq!(urls("\u{bb}https://example.org\u{ab}"), ["https://example.org"]);
-        assert_eq!(urls("\u{2039}https://example.org\u{203a}"), ["https://example.org"]);
-        assert_eq!(urls("\u{2018}https://example.org/x\u{2019}"), ["https://example.org/x"]);
-        assert_eq!(urls("https://example.org/x\u{2026}"), ["https://example.org/x"]);
-        for end in ['\u{3002}', '\u{3001}', '\u{ff0c}', '\u{ff1a}', '\u{ff1b}', '\u{ff01}', '\u{ff1f}'] {
-            assert_eq!(urls(&format!("https://example.org/a{end}")), ["https://example.org/a"], "{end}");
+        assert_eq!(
+            urls("Siehe \u{201e}https://example.org\u{201c}."),
+            ["https://example.org"]
+        );
+        assert_eq!(
+            urls("\u{201c}https://example.org/a\u{201d}"),
+            ["https://example.org/a"]
+        );
+        assert_eq!(
+            urls("\u{bb}https://example.org\u{ab}"),
+            ["https://example.org"]
+        );
+        assert_eq!(
+            urls("\u{2039}https://example.org\u{203a}"),
+            ["https://example.org"]
+        );
+        assert_eq!(
+            urls("\u{2018}https://example.org/x\u{2019}"),
+            ["https://example.org/x"]
+        );
+        assert_eq!(
+            urls("https://example.org/x\u{2026}"),
+            ["https://example.org/x"]
+        );
+        for end in [
+            '\u{3002}', '\u{3001}', '\u{ff0c}', '\u{ff1a}', '\u{ff1b}', '\u{ff01}', '\u{ff1f}',
+        ] {
+            assert_eq!(
+                urls(&format!("https://example.org/a{end}")),
+                ["https://example.org/a"],
+                "{end}"
+            );
         }
         // CJK text without spaces after the URL.
-        assert_eq!(urls("\u{8bbf}\u{95ee} https://example.org\u{ff0c}\u{7136}\u{540e}"), ["https://example.org"]);
-        assert_eq!(urls("https://example.org/a\u{3002}\u{7136}"), ["https://example.org/a"]);
+        assert_eq!(
+            urls("\u{8bbf}\u{95ee} https://example.org\u{ff0c}\u{7136}\u{540e}"),
+            ["https://example.org"]
+        );
+        assert_eq!(
+            urls("https://example.org/a\u{3002}\u{7136}"),
+            ["https://example.org/a"]
+        );
         // An apostrophe inside the path stays.
-        assert_eq!(urls("https://example.org/don\u{2019}t"), ["https://example.org/don\u{2019}t"]);
+        assert_eq!(
+            urls("https://example.org/don\u{2019}t"),
+            ["https://example.org/don\u{2019}t"]
+        );
     }
 
     #[test]
     fn cjk_brackets_are_balanced_like_ascii_ones() {
-        let pairs = [("\u{ff08}", "\u{ff09}"), ("\u{3010}", "\u{3011}"), ("\u{300c}", "\u{300d}"), ("\u{300e}", "\u{300f}")];
+        let pairs = [
+            ("\u{ff08}", "\u{ff09}"),
+            ("\u{3010}", "\u{3011}"),
+            ("\u{300c}", "\u{300d}"),
+            ("\u{300e}", "\u{300f}"),
+        ];
         for (open, close) in pairs {
-            assert_eq!(urls(&format!("{open}https://example.org/a{close}")), ["https://example.org/a"], "{open}{close}");
+            assert_eq!(
+                urls(&format!("{open}https://example.org/a{close}")),
+                ["https://example.org/a"],
+                "{open}{close}"
+            );
             let inner = format!("https://example.org/a{open}b{close}");
-            assert_eq!(urls(&format!("{open}{inner}{close}")), [inner.clone()], "{open}{close}");
-            assert_eq!(urls(&inner), [inner.clone()]);
+            assert_eq!(
+                urls(&format!("{open}{inner}{close}")),
+                std::slice::from_ref(&inner),
+                "{open}{close}"
+            );
+            assert_eq!(urls(&inner), std::slice::from_ref(&inner));
         }
     }
 
@@ -408,15 +637,26 @@ mod tests {
         // 20 columns: the URL fills row 0 from column 4 and continues on rows 1 and 2.
         let url = "https://example.org/abcdefghijklmnopqrst";
         let term = term_with(5, 20, &format!("see {url} end\r\n"));
-        let expected = Link { start: Pos::new(0, 4), end: Pos::new(2, 3), url: url.to_owned() };
+        let expected = Link {
+            start: Pos::new(0, 4),
+            end: Pos::new(2, 3),
+            url: url.to_owned(),
+        };
         for (line, col) in [(0, 4), (0, 19), (1, 0), (1, 19), (2, 0), (2, 3)] {
-            assert_eq!(link_at(&term, line, col).as_ref(), Some(&expected), "({line}, {col})");
+            assert_eq!(
+                link_at(&term, line, col).as_ref(),
+                Some(&expected),
+                "({line}, {col})"
+            );
         }
         for (line, col) in [(0, 3), (2, 4), (2, 5), (3, 0)] {
             assert!(link_at(&term, line, col).is_none(), "({line}, {col})");
         }
         assert!(is_openable(&expected.url));
-        assert_eq!(expected.rows(20).collect::<Vec<_>>(), [(0, 4, 19), (1, 0, 19), (2, 0, 3)]);
+        assert_eq!(
+            expected.rows(20).collect::<Vec<_>>(),
+            [(0, 4, 19), (1, 0, 19), (2, 0, 3)]
+        );
     }
 
     #[test]
@@ -427,14 +667,21 @@ mod tests {
         let link = link_at(&term, 1, 1).expect("link on the second row");
         assert_eq!(link.url, "http://a.b/x\u{65e5}z");
         assert_eq!((link.start, link.end), (Pos::new(0, 0), Pos::new(1, 2)));
-        assert!(link_at(&term, 0, 12).is_some(), "the spacer lies inside the link");
+        assert!(
+            link_at(&term, 0, 12).is_some(),
+            "the spacer lies inside the link"
+        );
         assert!(link_at(&term, 1, 0).is_some());
         assert!(link_at(&term, 1, 3).is_none());
     }
 
     #[test]
     fn single_row_link_rows() {
-        let link = Link { start: Pos::new(-3, 2), end: Pos::new(-3, 9), url: String::new() };
+        let link = Link {
+            start: Pos::new(-3, 2),
+            end: Pos::new(-3, 9),
+            url: String::new(),
+        };
         assert_eq!(link.rows(80).collect::<Vec<_>>(), [(-3, 2, 9)]);
     }
 }

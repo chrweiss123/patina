@@ -23,11 +23,44 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Delete word right", "Wort rechts löschen"),
     ("Word left", "Ein Wort nach links"),
     ("Word right", "Ein Wort nach rechts"),
-    ("This key is reserved and cannot be used.", "Diese Taste ist reserviert und kann nicht verwendet werden."),
-    ("Shortcuts need Ctrl or Alt.", "Kürzel brauchen Strg oder Alt."),
+    (
+        "This key is reserved and cannot be used.",
+        "Diese Taste ist reserviert und kann nicht verwendet werden.",
+    ),
+    (
+        "Shortcuts need Ctrl or Alt.",
+        "Kürzel brauchen Strg oder Alt.",
+    ),
     (
         "This combination is a terminal control code and cannot be used.",
         "Diese Kombination ist ein Terminal-Steuerzeichen und kann nicht verwendet werden.",
     ),
-    ("Already used by \"{action}\".", "Bereits belegt durch \"{action}\"."),
+    (
+        "Already used by \"{action}\".",
+        "Bereits belegt durch \"{action}\".",
+    ),
+    // Notices about the [keys] section of the config file.
+    (
+        "Unknown shortcut action \"{id}\" ignored.",
+        "Unbekannte Kürzel-Aktion \"{id}\" ignoriert.",
+    ),
+    (
+        "Invalid shortcut for \"{id}\" ({error}); using the default.",
+        "Ungültiges Kürzel für \"{id}\" ({error}); der Standard gilt.",
+    ),
+    (
+        "Shortcut \"{shortcut}\" for \"{id}\" is reserved; using the default.",
+        "Kürzel \"{shortcut}\" für \"{id}\" ist reserviert; der Standard gilt.",
+    ),
+    (
+        "Shortcut \"{shortcut}\" is used twice; \"{id}\" uses its default again.",
+        "Kürzel \"{shortcut}\" ist doppelt belegt; \"{id}\" nutzt wieder den Standard.",
+    ),
+    ("empty shortcut", "leeres Kürzel"),
+    ("shortcut has no key", "Kürzel ohne Taste"),
+    ("unknown key \"{key}\"", "unbekannte Taste \"{key}\""),
+    (
+        "modifier \"{modifier}\" given twice",
+        "Zusatztaste \"{modifier}\" doppelt angegeben",
+    ),
 ];

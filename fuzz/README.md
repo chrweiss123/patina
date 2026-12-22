@@ -1,0 +1,66 @@
+# Fuzzing
+
+Fuzz targets for the parts of Patina that read input it does not control: program
+output, its own files and pasted or typed text. They run in CI (job `fuzz` in
+`.github/workflows/ci.yml`): about two minutes per target on every push, pull request
+and manual run, fifteen minutes per target in the weekly scheduled run.
+
+Targets:
+
+- `terminal`: Program output through the PTY tap and OSC 133 scanner into the terminal (OSC 52 off), then titles, colour and size answers, command blocks, OSC 8 links and plain URLs as the GUI handles them
+- `config`: `config.toml`; what Patina writes must read back to the same settings; the `[keys]` table as keymap
+- `session`: `session.json`: validation, restoring the pane layouts, saving again
+- `hosts`: `hosts.toml` (host lists); write and read back
+- `snippets`: `snippets.toml`; write and read back
+- `theme`: Custom colour scheme files (first line: file name stem, then the content)
+- `host_list`: The host list of "Open hosts" and the ssh/tsh command line of a pane
+- `link_guard`: The OSC 8 link guard (first line: target, then the visible text) and the URL helpers
+- `chord`: Shortcut texts and the keymap built from them
+
+The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
+compiles its modules from `../src` into this crate (see the comment there). Besides "no
+panic", the targets check what the code promises: the terminal gets the bytes unchanged,
+no program reaches the clipboard, titles are plain text, the link guard never lets a
+non-web target through and never opens a link without asking when the text shows another
+host, accepted hosts can never be read as an option of ssh, files Patina writes read back
+to the same value.
+
+## Running locally
+
+Without nightly: `tests/seeds.rs` runs every target on stable over the seeds, the saved
+regressions and a fixed sequence of simple mutations (`FUZZ_ROUNDS=<n>` per seed, default
+300). No coverage guidance, but a quick check of the targets and their checks:
+
+```sh
+RUSTFLAGS="--cfg fuzzing" cargo test --manifest-path fuzz/Cargo.toml
+```
+
+Real fuzzing needs a nightly toolchain and `cargo-fuzz` (both only for this; Patina itself
+builds on stable). From the repository root:
+
+```sh
+cargo +nightly fuzz list
+cargo +nightly fuzz run config -- -max_total_time=60
+cargo +nightly fuzz run terminal -- -dict=fuzz/dicts/terminal.dict -max_total_time=60
+```
+
+The session file loader reports every dropped entry on stderr; `-close_fd_mask=2` keeps
+that quiet (it also hides the panic message: run the crash input again without it).
+
+`fuzz/corpus/<target>` holds a few hand-written seeds (`*-seed`); inputs a run adds there
+are not committed (see `.gitignore`). `Cargo.lock` here is Patina's plus the fuzzing
+crates; CI starts from `../Cargo.lock` every time, so the fuzzed code uses the same
+versions as the program.
+
+## When a target finds a crash
+
+CI fails and uploads the input as the artifact `fuzz-crash-<target>`. Then:
+
+1. Reproduce: `cargo +nightly fuzz run <target> path/to/crash-…` (prints the panic).
+   `cargo +nightly fuzz tmin <target> path/to/crash-…` makes it smaller.
+2. Keep the input: put it into `fuzz/regressions/<target>/` (any file name). Every CI run
+   executes these first, so the problem cannot come back unnoticed.
+3. Fix it, with a unit test in the module of the parser that has the input as a byte
+   string. Example: `FUZZ_INPUTS` and `fuzz_inputs_scan_the_same_in_any_two_pieces` in
+   `src/osc133.rs`. For the `terminal` target leave out its first three bytes (they only
+   set the grid size and how the stream is cut).

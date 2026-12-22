@@ -20,11 +20,11 @@ use iced::widget::{button, column, container, responsive, row, scrollable, text,
 use iced::{Element, Length, Padding, Size};
 
 use crate::fonts;
+use crate::hosts::{self, Connect, Host, SourceId};
+use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
-use crate::hosts::{self, Connect, Host, SourceId};
-use crate::i18n::{fill, tr};
 
 /// Most rows shown at once (the best matches); keeps typing fast with many hosts.
 pub const MAX_ROWS: usize = 200;
@@ -211,7 +211,9 @@ impl Picker {
         let highlighted = self.rows.get(self.highlight).cloned();
         self.refilter();
         // Keep the highlight on the same host if it is still there.
-        self.highlight = highlighted.and_then(|host| self.rows.iter().position(|row| *row == host)).unwrap_or(0);
+        self.highlight = highlighted
+            .and_then(|host| self.rows.iter().position(|row| *row == host))
+            .unwrap_or(0);
     }
 
     pub fn set_query(&mut self, query: String) {
@@ -225,7 +227,11 @@ impl Picker {
         let typed = typed_host(&self.query, all);
         self.typed_row = typed.is_some();
         let matches = hosts::search(&self.query, all);
-        self.rows = typed.into_iter().chain(matches.into_iter().cloned()).take(MAX_ROWS).collect();
+        self.rows = typed
+            .into_iter()
+            .chain(matches.into_iter().cloned())
+            .take(MAX_ROWS)
+            .collect();
         self.highlight = self.highlight.min(self.rows.len().saturating_sub(1));
     }
 
@@ -251,9 +257,9 @@ impl Picker {
     /// A click on a row: highlights it and toggles its selection. Returns `true`
     /// for the second click of a double click, which opens the row.
     pub fn click(&mut self, index: usize, now: Instant) -> bool {
-        let double = self
-            .last_click
-            .is_some_and(|(last, at)| last == index && now.saturating_duration_since(at) <= DOUBLE_CLICK);
+        let double = self.last_click.is_some_and(|(last, at)| {
+            last == index && now.saturating_duration_since(at) <= DOUBLE_CLICK
+        });
         self.highlight = index.min(self.rows.len().saturating_sub(1));
         if double {
             self.last_click = None;
@@ -287,7 +293,11 @@ impl Picker {
         } else {
             self.selected.clone()
         };
-        Some(Open { name: group_name(&hosts), hosts, user: self.user_override().map(str::to_owned) })
+        Some(Open {
+            name: group_name(&hosts),
+            hosts,
+            user: self.user_override().map(str::to_owned),
+        })
     }
 
     /// What a double click on row `index` opens: that host alone.
@@ -296,7 +306,11 @@ impl Picker {
         if !self.user_ok() {
             return None;
         }
-        Some(Open { name: group_name(std::slice::from_ref(&host)), hosts: vec![host], user: self.user_override().map(str::to_owned) })
+        Some(Open {
+            name: group_name(std::slice::from_ref(&host)),
+            hosts: vec![host],
+            user: self.user_override().map(str::to_owned),
+        })
     }
 
     /// Scroll offset and visible height of the list, as last known.
@@ -326,11 +340,17 @@ impl Picker {
 /// list, otherwise "Hosts (N)".
 pub fn group_name(hosts: &[Host]) -> String {
     if let Some(SourceId::List(name)) = hosts.first().map(|host| &host.source) {
-        if hosts.iter().all(|host| matches!(&host.source, SourceId::List(other) if other == name)) {
+        if hosts
+            .iter()
+            .all(|host| matches!(&host.source, SourceId::List(other) if other == name))
+        {
             return name.clone();
         }
     }
-    fill(tr("Hosts ({count})"), &[("count", &hosts.len().to_string())])
+    fill(
+        tr("Hosts ({count})"),
+        &[("count", &hosts.len().to_string())],
+    )
 }
 
 /// The row offered for what was typed: `host` or `user@host` with a valid
@@ -344,21 +364,31 @@ pub fn typed_host(query: &str, known: &[Host]) -> Option<Host> {
     if !hosts::validate_host(name) || user.is_some_and(|user| !hosts::validate_user(user)) {
         return None;
     }
-    let exists = known.iter().any(|host| host.name.eq_ignore_ascii_case(name) && (user.is_none() || host.user.as_deref() == user));
+    let exists = known.iter().any(|host| {
+        host.name.eq_ignore_ascii_case(name) && (user.is_none() || host.user.as_deref() == user)
+    });
     if exists {
         return None;
     }
     Some(Host {
         name: name.to_owned(),
         user: user.map(str::to_owned),
-        source: SourceId::Other { id: SOURCE_TYPED.to_owned(), label: tr("typed").to_owned() },
+        source: SourceId::Other {
+            id: SOURCE_TYPED.to_owned(),
+            label: tr("typed").to_owned(),
+        },
         connect: Connect::Ssh,
     })
 }
 
 /// Loads the hosts of the enabled built-in sources. Blocks (files, `tsh` with
 /// a timeout): only ever called on a background thread.
-pub fn load(ssh_config: bool, lists: bool, history: bool, teleport: bool) -> (Vec<Host>, Vec<String>) {
+pub fn load(
+    ssh_config: bool,
+    lists: bool,
+    history: bool,
+    teleport: bool,
+) -> (Vec<Host>, Vec<String>) {
     let registry = hosts::Registry::with_builtin(|id| match id {
         hosts::SOURCE_SSH => ssh_config,
         hosts::SOURCE_LISTS => lists,
@@ -367,7 +397,14 @@ pub fn load(ssh_config: bool, lists: bool, history: bool, teleport: bool) -> (Ve
         _ => false,
     });
     let loaded = registry.load();
-    (loaded.hosts, loaded.errors.iter().map(hosts::SourceError::notice).collect())
+    (
+        loaded.hosts,
+        loaded
+            .errors
+            .iter()
+            .map(hosts::SourceError::notice)
+            .collect(),
+    )
 }
 
 /// An ssh or `tsh ssh` connection running in a pane.
@@ -382,8 +419,16 @@ pub struct Seen {
 pub fn seen_connection(argv: &[String]) -> Option<Seen> {
     let (host, user) = hosts::ssh_destination(argv)?;
     let program = std::path::Path::new(argv.first()?).file_name()?.to_str()?;
-    let connect = if program == "tsh" { Connect::Tsh } else { Connect::Ssh };
-    Some(Seen { host, user, connect })
+    let connect = if program == "tsh" {
+        Connect::Tsh
+    } else {
+        Connect::Ssh
+    };
+    Some(Seen {
+        host,
+        user,
+        connect,
+    })
 }
 
 /// Records each connection of a pane once: `last` is what was seen in the pane
@@ -412,10 +457,16 @@ fn panel_size(window: Size) -> Size {
 /// letter by letter.
 pub fn match_spans(name: &str, query: &str) -> Vec<(String, bool)> {
     let chars: Vec<char> = name.chars().collect();
-    let lower: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let lower: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
     let mut marked = vec![false; chars.len()];
     for term in query.split_whitespace() {
-        let term: Vec<char> = term.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect();
+        let term: Vec<char> = term
+            .chars()
+            .map(|c| c.to_lowercase().next().unwrap_or(c))
+            .collect();
         if term.is_empty() || term.len() > lower.len() {
             continue;
         }
@@ -472,22 +523,38 @@ impl Picker {
         let typed = self.has_typed_row() && index == 0;
         let t = theme::tokens();
         let name: Element<'_, Msg> = if typed {
-            text(fill(tr("Connect to {host}"), &[("host", &host.target())])).size(dim::font_ui()).into()
+            text(fill(tr("Connect to {host}"), &[("host", &host.target())]))
+                .size(dim::font_ui())
+                .into()
         } else {
-            let spans = match_spans(&host.name, &self.query).into_iter().map(|(run, hit)| {
-                text(run).size(dim::font_mono()).font(fonts::TERMINAL_FONT).color(if hit { t.verdigris_text } else { t.text }).into()
-            });
+            let spans = match_spans(&host.name, &self.query)
+                .into_iter()
+                .map(|(run, hit)| {
+                    text(run)
+                        .size(dim::font_mono())
+                        .font(fonts::TERMINAL_FONT)
+                        .color(if hit { t.verdigris_text } else { t.text })
+                        .into()
+                });
             row(spans).into()
         };
-        let mut line = row![overlay::checkbox_mark(selected), name].spacing(dim::space_l()).align_y(iced::Alignment::Center);
+        let mut line = row![overlay::checkbox_mark(selected), name]
+            .spacing(dim::space_l())
+            .align_y(iced::Alignment::Center);
         if let (Some(user), false) = (&host.user, typed) {
-            line = line.push(text(format!("· {user}")).size(dim::font_small()).color(t.text_weak));
+            line = line.push(
+                text(format!("· {user}"))
+                    .size(dim::font_small())
+                    .color(t.text_weak),
+            );
         }
         let source = match &host.source {
             SourceId::SshConfig => "ssh".to_owned(),
             other => other.label(),
         };
-        line = line.push(iced::widget::space::horizontal()).push(overlay::tag(source, source_kind(&host.source)));
+        line = line
+            .push(iced::widget::space::horizontal())
+            .push(overlay::tag(source, source_kind(&host.source)));
         let row = button(container(line).center_y(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fixed(dim::list_row_height()))
@@ -495,7 +562,12 @@ impl Picker {
             .on_press(Msg::Click(index))
             .style(overlay::row_style(highlighted, dim::radius_button_large()));
         // The pitch of the rows (`row_height()`) includes the gap below each.
-        container(row).padding(Padding { bottom: row_gap(), ..Padding::ZERO }).into()
+        container(row)
+            .padding(Padding {
+                bottom: row_gap(),
+                ..Padding::ZERO
+            })
+            .into()
     }
 
     /// The search field with its magnifier, and the user field.
@@ -522,10 +594,17 @@ impl Picker {
             .height(Length::Fixed(dim::scaled(30.0)))
             .align_y(iced::alignment::Vertical::Center)
             .style(overlay::field_frame_style(dim::radius_button(), false));
-        let line = row![icons::icon(Glyph::Search, t.verdigris_text, dim::scaled(18.0)), search, user]
-            .spacing(dim::space_l())
-            .align_y(iced::Alignment::Center);
-        container(line).padding([dim::scaled(14.0), dim::space_xl()]).width(Length::Fill).into()
+        let line = row![
+            icons::icon(Glyph::Search, t.verdigris_text, dim::scaled(18.0)),
+            search,
+            user
+        ]
+        .spacing(dim::space_l())
+        .align_y(iced::Alignment::Center);
+        container(line)
+            .padding([dim::scaled(14.0), dim::space_xl()])
+            .width(Length::Fill)
+            .into()
     }
 
     fn panel(&self, size: Size, anim: f32) -> Element<'_, Msg> {
@@ -543,21 +622,50 @@ impl Picker {
             status.push(overlay::hint_colored(tr("Invalid user name"), t.live_text));
         }
         if !status.is_empty() {
-            content = content.push(container(column(status).spacing(dim::space_xxs())).padding([dim::space_s(), dim::space_xl()]));
+            content = content.push(
+                container(column(status).spacing(dim::space_xxs()))
+                    .padding([dim::space_s(), dim::space_xl()]),
+            );
         }
 
         let list: Element<'_, Msg> = if self.rows().is_empty() && !self.loading() {
-            container(text(tr("No matching hosts")).size(dim::font_ui()).color(t.text_tertiary)).padding(dim::space_xl()).height(Length::Fill).into()
+            container(
+                text(tr("No matching hosts"))
+                    .size(dim::font_ui())
+                    .color(t.text_tertiary),
+            )
+            .padding(dim::space_xl())
+            .height(Length::Fill)
+            .into()
         } else {
-            let rows = column(self.rows().iter().enumerate().map(|(index, host)| self.row_view(index, host)));
-            scrollable(container(rows).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
-                .direction(theme::scroll_vertical())
-                .id(self.list_id.clone())
-                .on_scroll(|viewport| Msg::Scrolled { offset: viewport.absolute_offset().y, height: viewport.bounds().height })
-                .height(Length::Fill)
-                .into()
+            let rows = column(
+                self.rows()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, host)| self.row_view(index, host)),
+            );
+            scrollable(
+                container(rows)
+                    .padding(Padding {
+                        right: dim::space_l(),
+                        ..Padding::ZERO
+                    })
+                    .width(Length::Fill),
+            )
+            .direction(theme::scroll_vertical())
+            .id(self.list_id.clone())
+            .on_scroll(|viewport| Msg::Scrolled {
+                offset: viewport.absolute_offset().y,
+                height: viewport.bounds().height,
+            })
+            .height(Length::Fill)
+            .into()
         };
-        content = content.push(container(list).padding([dim::space_s(), dim::space_m()]).height(Length::Fill));
+        content = content.push(
+            container(list)
+                .padding([dim::space_s(), dim::space_m()])
+                .height(Length::Fill),
+        );
 
         let hints = row![
             overlay::key_hint("↑↓", tr("move")),
@@ -568,10 +676,13 @@ impl Picker {
         let count: Element<'_, Msg> = if self.selected().is_empty() {
             iced::widget::Space::new().into()
         } else {
-            text(fill(tr("{count} selected"), &[("count", &self.selected().len().to_string())]))
-                .size(dim::font_small())
-                .color(t.text_icon)
-                .into()
+            text(fill(
+                tr("{count} selected"),
+                &[("count", &self.selected().len().to_string())],
+            ))
+            .size(dim::font_small())
+            .color(t.text_icon)
+            .into()
         };
         let can_open = self.open_request().is_some();
         let footer = row![
@@ -579,7 +690,11 @@ impl Picker {
             iced::widget::space::horizontal(),
             count,
             overlay::compact_action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Close)),
-            overlay::compact_action(tr("Connect"), ButtonKind::Primary, can_open.then_some(Msg::Connect)),
+            overlay::compact_action(
+                tr("Connect"),
+                ButtonKind::Primary,
+                can_open.then_some(Msg::Connect)
+            ),
         ]
         .spacing(dim::space_l())
         .align_y(iced::Alignment::Center);
@@ -589,7 +704,10 @@ impl Picker {
             .style(overlay::footer_style(CardKind::Panel.radius()));
         content = content.push(overlay::divider()).push(footer);
 
-        overlay::card(content, CardKind::Panel, anim).width(Length::Fixed(size.width)).height(Length::Fixed(size.height)).into()
+        overlay::card(content, CardKind::Panel, anim)
+            .width(Length::Fixed(size.width))
+            .height(Length::Fixed(size.height))
+            .into()
     }
 
     /// The modal picker over the whole window.
@@ -608,7 +726,12 @@ mod tests {
     use super::*;
 
     fn host(name: &str, user: Option<&str>, source: SourceId) -> Host {
-        Host { name: name.to_owned(), user: user.map(str::to_owned), source, connect: Connect::Ssh }
+        Host {
+            name: name.to_owned(),
+            user: user.map(str::to_owned),
+            source,
+            connect: Connect::Ssh,
+        }
     }
 
     fn list(name: &str) -> SourceId {
@@ -648,10 +771,16 @@ mod tests {
         picker.loaded(id, Ok((sample(), vec!["Teleport: not logged in".into()])));
         assert!(!picker.loading());
         assert_eq!(picker.errors, ["Teleport: not logged in"]);
-        assert_eq!(names(&picker), ["web01", "dns-live-01", "dns-live-02", "dns-test-01", "mail"]);
+        assert_eq!(
+            names(&picker),
+            ["web01", "dns-live-01", "dns-live-02", "dns-test-01", "mail"]
+        );
         // "dns" is itself a valid host name no source knows: offered first.
         picker.set_query("dns".into());
-        assert_eq!(names(&picker), ["dns", "dns-live-01", "dns-live-02", "dns-test-01"]);
+        assert_eq!(
+            names(&picker),
+            ["dns", "dns-live-01", "dns-live-02", "dns-test-01"]
+        );
         assert!(picker.has_typed_row());
         picker.set_query("live 02".into());
         assert!(!picker.has_typed_row());
@@ -666,7 +795,9 @@ mod tests {
 
     #[test]
     fn rows_are_capped() {
-        let many: Vec<Host> = (0..500).map(|i| host(&format!("h{i}"), None, SourceId::History)).collect();
+        let many: Vec<Host> = (0..500)
+            .map(|i| host(&format!("h{i}"), None, SourceId::History))
+            .collect();
         let picker = loaded_picker(many);
         assert_eq!(picker.rows().len(), MAX_ROWS);
     }
@@ -721,7 +852,10 @@ mod tests {
     fn user_field_overrides_and_must_be_valid() {
         let mut picker = loaded_picker(sample());
         picker.user = "  deploy ".into();
-        assert_eq!(picker.open_request().unwrap().user.as_deref(), Some("deploy"));
+        assert_eq!(
+            picker.open_request().unwrap().user.as_deref(),
+            Some("deploy")
+        );
         picker.user = "   ".into();
         assert_eq!(picker.open_request().unwrap().user, None);
         for bad in ["-oProxyCommand=x", "a b", "$(id)"] {
@@ -765,7 +899,17 @@ mod tests {
         picker.set_query("root@dns-live-01".into());
         assert!(!picker.has_typed_row());
         // Invalid queries never become a host.
-        for bad in ["-oProxyCommand=sh", "a b", "a;b", "$(id)", "host:22", "-l@x", "bad user@x", "", "   "] {
+        for bad in [
+            "-oProxyCommand=sh",
+            "a b",
+            "a;b",
+            "$(id)",
+            "host:22",
+            "-l@x",
+            "bad user@x",
+            "",
+            "   ",
+        ] {
             assert!(typed_host(bad, &[]).is_none(), "{bad:?}");
         }
         // While loading, a typed host can be opened right away.
@@ -796,12 +940,30 @@ mod tests {
     #[test]
     fn keys() {
         let none = Modifiers::empty();
-        assert_eq!(key_command(&Key::Named(Named::ArrowDown), none), Some(KeyCommand::Move(1)));
-        assert_eq!(key_command(&Key::Named(Named::ArrowUp), none), Some(KeyCommand::Move(-1)));
-        assert_eq!(key_command(&Key::Named(Named::Tab), none), Some(KeyCommand::Toggle(1)));
-        assert_eq!(key_command(&Key::Named(Named::Tab), Modifiers::SHIFT), Some(KeyCommand::Toggle(-1)));
-        assert_eq!(key_command(&Key::Named(Named::Enter), none), Some(KeyCommand::Open));
-        assert_eq!(key_command(&Key::Named(Named::Escape), none), Some(KeyCommand::Close));
+        assert_eq!(
+            key_command(&Key::Named(Named::ArrowDown), none),
+            Some(KeyCommand::Move(1))
+        );
+        assert_eq!(
+            key_command(&Key::Named(Named::ArrowUp), none),
+            Some(KeyCommand::Move(-1))
+        );
+        assert_eq!(
+            key_command(&Key::Named(Named::Tab), none),
+            Some(KeyCommand::Toggle(1))
+        );
+        assert_eq!(
+            key_command(&Key::Named(Named::Tab), Modifiers::SHIFT),
+            Some(KeyCommand::Toggle(-1))
+        );
+        assert_eq!(
+            key_command(&Key::Named(Named::Enter), none),
+            Some(KeyCommand::Open)
+        );
+        assert_eq!(
+            key_command(&Key::Named(Named::Escape), none),
+            Some(KeyCommand::Close)
+        );
         // Typing and the input fields' own keys are not picker commands.
         assert_eq!(key_command(&Key::Named(Named::Space), none), None);
         assert_eq!(key_command(&Key::Character("a".into()), none), None);
@@ -815,18 +977,42 @@ mod tests {
         assert_eq!(spans("web01", ""), [("web01".to_owned(), false)]);
         assert_eq!(
             spans("dns-live-rec-01", "dns live"),
-            [("dns".to_owned(), true), ("-".to_owned(), false), ("live".to_owned(), true), ("-rec-01".to_owned(), false)]
+            [
+                ("dns".to_owned(), true),
+                ("-".to_owned(), false),
+                ("live".to_owned(), true),
+                ("-rec-01".to_owned(), false)
+            ]
         );
         // Case does not matter; every occurrence is marked.
-        assert_eq!(spans("Web-web", "WEB"), [("Web".to_owned(), true), ("-".to_owned(), false), ("web".to_owned(), true)]);
+        assert_eq!(
+            spans("Web-web", "WEB"),
+            [
+                ("Web".to_owned(), true),
+                ("-".to_owned(), false),
+                ("web".to_owned(), true)
+            ]
+        );
         // A scattered (fuzzy) term marks its letters one by one.
         assert_eq!(
             spans("db-prod", "dpd"),
-            [("d".to_owned(), true), ("b-".to_owned(), false), ("p".to_owned(), true), ("ro".to_owned(), false), ("d".to_owned(), true)]
+            [
+                ("d".to_owned(), true),
+                ("b-".to_owned(), false),
+                ("p".to_owned(), true),
+                ("ro".to_owned(), false),
+                ("d".to_owned(), true)
+            ]
         );
         // No match, nothing marked; the runs always add up to the name.
         assert_eq!(spans("abc", "xyz"), [("abc".to_owned(), false)]);
-        assert_eq!(spans("grüße.example", "grü").iter().map(|(run, _)| run.as_str()).collect::<String>(), "grüße.example");
+        assert_eq!(
+            spans("grüße.example", "grü")
+                .iter()
+                .map(|(run, _)| run.as_str())
+                .collect::<String>(),
+            "grüße.example"
+        );
     }
 
     #[test]
@@ -836,7 +1022,9 @@ mod tests {
 
     #[test]
     fn scrolling_keeps_the_highlight_visible() {
-        let many: Vec<Host> = (0..50).map(|i| host(&format!("h{i}"), None, SourceId::History)).collect();
+        let many: Vec<Host> = (0..50)
+            .map(|i| host(&format!("h{i}"), None, SourceId::History))
+            .collect();
         let mut picker = loaded_picker(many);
         picker.scrolled(0.0, 5.0 * row_height());
         assert_eq!(picker.scroll_target(), None);
@@ -854,11 +1042,19 @@ mod tests {
     fn connections_are_recognised() {
         assert_eq!(
             seen_connection(&argv("ssh -l root web01")),
-            Some(Seen { host: "web01".into(), user: Some("root".into()), connect: Connect::Ssh })
+            Some(Seen {
+                host: "web01".into(),
+                user: Some("root".into()),
+                connect: Connect::Ssh
+            })
         );
         assert_eq!(
             seen_connection(&argv("/usr/bin/tsh ssh node1")),
-            Some(Seen { host: "node1".into(), user: None, connect: Connect::Tsh })
+            Some(Seen {
+                host: "node1".into(),
+                user: None,
+                connect: Connect::Tsh
+            })
         );
         assert_eq!(seen_connection(&argv("bash")), None);
         assert_eq!(seen_connection(&argv("ssh -- -oProxyCommand=x")), None);
@@ -867,8 +1063,16 @@ mod tests {
 
     #[test]
     fn each_connection_is_recorded_once() {
-        let web = Some(Seen { host: "web01".into(), user: None, connect: Connect::Ssh });
-        let db = Some(Seen { host: "db".into(), user: Some("root".into()), connect: Connect::Ssh });
+        let web = Some(Seen {
+            host: "web01".into(),
+            user: None,
+            connect: Connect::Ssh,
+        });
+        let db = Some(Seen {
+            host: "db".into(),
+            user: Some("root".into()),
+            connect: Connect::Ssh,
+        });
         let mut last = None;
         // Nothing runs: nothing to record.
         assert_eq!(connection_to_record(&mut last, None), None);

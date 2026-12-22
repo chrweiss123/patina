@@ -46,7 +46,13 @@ const LETTER_CODES: [(Code, char); 26] = [
 /// * With Ctrl or Alt held, a non-Latin letter on one of the keys A..Z stands for
 ///   the Latin letter of that key (xterm does the same), so Ctrl+С on a Cyrillic
 ///   layout sends ETX and Ctrl+Shift+С copies.
-pub fn effective_key(key: Key, modified_key: Key, physical: Physical, location: Location, modifiers: Modifiers) -> Key {
+pub fn effective_key(
+    key: Key,
+    modified_key: Key,
+    physical: Physical,
+    location: Location,
+    modifiers: Modifiers,
+) -> Key {
     if location == Location::Numpad {
         return modified_key;
     }
@@ -55,7 +61,9 @@ pub fn effective_key(key: Key, modified_key: Key, physical: Physical, location: 
             let mut chars = text.chars();
             if let (Some(c), None) = (chars.next(), chars.next()) {
                 if c.is_alphabetic() && !c.is_ascii() {
-                    if let Some((_, latin)) = LETTER_CODES.iter().find(|(code, _)| physical == *code) {
+                    if let Some((_, latin)) =
+                        LETTER_CODES.iter().find(|(code, _)| physical == *code)
+                    {
                         return Key::Character(latin.to_string().into());
                     }
                 }
@@ -82,7 +90,9 @@ pub fn keypad_final(physical: Physical, location: Location, key: &Key) -> Option
     }
     let keypad_character = match key {
         Key::Named(named) => *named == Named::Enter,
-        Key::Character(text) => text.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '+' | '-' | '*' | '/' | '=')),
+        Key::Character(text) => text
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '+' | '-' | '*' | '/' | '=')),
         Key::Unidentified => false,
     };
     if !keypad_character {
@@ -143,7 +153,12 @@ fn printable(text: Option<&str>) -> Option<&str> {
 
 /// Encodes a key press like xterm. `text` is the text produced by the keyboard
 /// (taking Shift, Ctrl, Compose and dead keys into account).
-pub fn encode(key: &Key, modifiers: Modifiers, text: Option<&str>, mode: TermMode) -> Option<Vec<u8>> {
+pub fn encode(
+    key: &Key,
+    modifiers: Modifiers,
+    text: Option<&str>,
+    mode: TermMode,
+) -> Option<Vec<u8>> {
     let text = text.filter(|t| !t.is_empty());
     match key {
         Key::Named(named) => encode_named(named, modifiers, mode, text),
@@ -301,7 +316,10 @@ fn encode_character(character: &str, modifiers: Modifiers, text: Option<&str>) -
 /// ending the paste early); otherwise line breaks become carriage returns.
 pub fn prepare_paste(text: &str, mode: TermMode) -> Vec<u8> {
     if mode.contains(TermMode::BRACKETED_PASTE) {
-        let clean: String = text.chars().filter(|&c| c != '\x1b' && c != '\x03').collect();
+        let clean: String = text
+            .chars()
+            .filter(|&c| c != '\x1b' && c != '\x03')
+            .collect();
         let mut bytes = b"\x1b[200~".to_vec();
         bytes.extend_from_slice(clean.as_bytes());
         bytes.extend_from_slice(b"\x1b[201~");
@@ -327,13 +345,19 @@ mod tests {
     fn plain_and_shifted_text() {
         assert_eq!(press(key("a"), Modifiers::empty(), Some("a")), b"a");
         assert_eq!(press(key("a"), Modifiers::SHIFT, Some("A")), b"A");
-        assert_eq!(press(key("ü"), Modifiers::empty(), Some("ü")), "ü".as_bytes());
+        assert_eq!(
+            press(key("ü"), Modifiers::empty(), Some("ü")),
+            "ü".as_bytes()
+        );
     }
 
     #[test]
     fn control_combinations() {
         assert_eq!(press(key("c"), Modifiers::CTRL, Some("\u{3}")), [3]);
-        assert_eq!(press(key("C"), Modifiers::CTRL | Modifiers::SHIFT, None), [3]);
+        assert_eq!(
+            press(key("C"), Modifiers::CTRL | Modifiers::SHIFT, None),
+            [3]
+        );
         assert_eq!(press(key("d"), Modifiers::CTRL, None), [4]);
         assert_eq!(press(key("["), Modifiers::CTRL, None), [0x1b]);
         assert_eq!(press(key("\\"), Modifiers::CTRL, None), [0x1c]);
@@ -343,8 +367,14 @@ mod tests {
     #[test]
     fn alt_prefixes_escape() {
         assert_eq!(press(key("x"), Modifiers::ALT, Some("x")), b"\x1bx");
-        assert_eq!(press(key("b"), Modifiers::ALT | Modifiers::CTRL, None), [0x1b, 2]);
-        assert_eq!(press(Key::Named(Named::Backspace), Modifiers::ALT, None), [0x1b, 0x7f]);
+        assert_eq!(
+            press(key("b"), Modifiers::ALT | Modifiers::CTRL, None),
+            [0x1b, 2]
+        );
+        assert_eq!(
+            press(Key::Named(Named::Backspace), Modifiers::ALT, None),
+            [0x1b, 0x7f]
+        );
     }
 
     #[test]
@@ -353,7 +383,10 @@ mod tests {
         assert_eq!(press(Key::Named(Named::Enter), none, None), b"\r");
         assert_eq!(press(Key::Named(Named::Backspace), none, None), [0x7f]);
         assert_eq!(press(Key::Named(Named::Tab), none, None), b"\t");
-        assert_eq!(press(Key::Named(Named::Tab), Modifiers::SHIFT, None), b"\x1b[Z");
+        assert_eq!(
+            press(Key::Named(Named::Tab), Modifiers::SHIFT, None),
+            b"\x1b[Z"
+        );
         assert_eq!(press(Key::Named(Named::Escape), none, None), [0x1b]);
         assert_eq!(press(Key::Named(Named::Delete), none, None), b"\x1b[3~");
         assert_eq!(press(Key::Named(Named::PageUp), none, None), b"\x1b[5~");
@@ -363,14 +396,32 @@ mod tests {
     fn arrows_and_function_keys() {
         let none = Modifiers::empty();
         assert_eq!(press(Key::Named(Named::ArrowUp), none, None), b"\x1b[A");
-        let app = encode(&Key::Named(Named::ArrowUp), none, None, TermMode::APP_CURSOR);
+        let app = encode(
+            &Key::Named(Named::ArrowUp),
+            none,
+            None,
+            TermMode::APP_CURSOR,
+        );
         assert_eq!(app.unwrap(), b"\x1bOA");
-        assert_eq!(press(Key::Named(Named::ArrowRight), Modifiers::CTRL, None), b"\x1b[1;5C");
-        assert_eq!(press(Key::Named(Named::ArrowLeft), Modifiers::SHIFT | Modifiers::ALT, None), b"\x1b[1;4D");
+        assert_eq!(
+            press(Key::Named(Named::ArrowRight), Modifiers::CTRL, None),
+            b"\x1b[1;5C"
+        );
+        assert_eq!(
+            press(
+                Key::Named(Named::ArrowLeft),
+                Modifiers::SHIFT | Modifiers::ALT,
+                None
+            ),
+            b"\x1b[1;4D"
+        );
         assert_eq!(press(Key::Named(Named::Home), none, None), b"\x1b[H");
         assert_eq!(press(Key::Named(Named::F1), none, None), b"\x1bOP");
         assert_eq!(press(Key::Named(Named::F5), none, None), b"\x1b[15~");
-        assert_eq!(press(Key::Named(Named::F12), Modifiers::SHIFT, None), b"\x1b[24;2~");
+        assert_eq!(
+            press(Key::Named(Named::F12), Modifiers::SHIFT, None),
+            b"\x1b[24;2~"
+        );
     }
 
     #[test]
@@ -388,7 +439,10 @@ mod tests {
         assert_eq!(press(space, Modifiers::CTRL, Some("^")), [0]);
         // "^^": the second press is an unidentified key with the text "^".
         assert_eq!(press(Key::Unidentified, none, Some("^")), b"^");
-        assert_eq!(press(Key::Unidentified, Modifiers::ALT, Some("´")), "\x1b´".as_bytes());
+        assert_eq!(
+            press(Key::Unidentified, Modifiers::ALT, Some("´")),
+            "\x1b´".as_bytes()
+        );
         assert!(encode(&Key::Unidentified, none, None, TermMode::empty()).is_none());
         assert!(encode(&Key::Unidentified, none, Some("\u{7}"), TermMode::empty()).is_none());
         // Compose / dead key on a letter: the text wins.
@@ -399,18 +453,39 @@ mod tests {
     fn control_text_is_sent() {
         // Ctrl+` (NUL) and Ctrl+Shift+- on US (Ctrl+_, readline undo).
         assert_eq!(press(key("`"), Modifiers::CTRL, Some("\0")), [0]);
-        assert_eq!(press(key("-"), Modifiers::CTRL | Modifiers::SHIFT, Some("\u{1f}")), [0x1f]);
-        assert_eq!(press(key("-"), Modifiers::CTRL | Modifiers::ALT, Some("\u{1f}")), [0x1b, 0x1f]);
-        assert_eq!(press(Key::Unidentified, Modifiers::CTRL, Some("\u{1e}")), [0x1e]);
+        assert_eq!(
+            press(key("-"), Modifiers::CTRL | Modifiers::SHIFT, Some("\u{1f}")),
+            [0x1f]
+        );
+        assert_eq!(
+            press(key("-"), Modifiers::CTRL | Modifiers::ALT, Some("\u{1f}")),
+            [0x1b, 0x1f]
+        );
+        assert_eq!(
+            press(Key::Unidentified, Modifiers::CTRL, Some("\u{1e}")),
+            [0x1e]
+        );
         // Without Ctrl a control character in the text is never sent.
-        assert!(encode(&key("x"), Modifiers::empty(), Some("\u{1}"), TermMode::empty()).is_none());
+        assert!(encode(
+            &key("x"),
+            Modifiers::empty(),
+            Some("\u{1}"),
+            TermMode::empty()
+        )
+        .is_none());
         // Ctrl with a key that has no control code still sends its text.
         assert_eq!(press(key("1"), Modifiers::CTRL, Some("1")), b"1");
         assert_eq!(control_char(Some("ab")), None);
         assert_eq!(control_char(Some("\u{7f}")), Some(0x7f));
     }
 
-    fn effective(key: Key, modified: Key, code: Code, location: Location, modifiers: Modifiers) -> Key {
+    fn effective(
+        key: Key,
+        modified: Key,
+        code: Code,
+        location: Location,
+        modifiers: Modifiers,
+    ) -> Key {
         effective_key(key, modified, Physical::Code(code), location, modifiers)
     }
 
@@ -418,21 +493,57 @@ mod tests {
     fn numpad_uses_the_key_with_numlock() {
         let none = Modifiers::empty();
         // NumLock on: KP1 has End as base key but is the digit "1".
-        let kp1 = effective(Key::Named(Named::End), key("1"), Code::Numpad1, Location::Numpad, none);
+        let kp1 = effective(
+            Key::Named(Named::End),
+            key("1"),
+            Code::Numpad1,
+            Location::Numpad,
+            none,
+        );
         assert_eq!(kp1, key("1"));
         assert_eq!(press(kp1, none, Some("1")), b"1");
-        let kp5 = effective(Key::Unidentified, key("5"), Code::Numpad5, Location::Numpad, none);
+        let kp5 = effective(
+            Key::Unidentified,
+            key("5"),
+            Code::Numpad5,
+            Location::Numpad,
+            none,
+        );
         assert_eq!(press(kp5, none, Some("5")), b"5");
-        let decimal = effective(Key::Named(Named::Delete), key(","), Code::NumpadDecimal, Location::Numpad, none);
+        let decimal = effective(
+            Key::Named(Named::Delete),
+            key(","),
+            Code::NumpadDecimal,
+            Location::Numpad,
+            none,
+        );
         assert_eq!(press(decimal, none, Some(",")), b",");
         // Ctrl+KP0 is Ctrl+0 (zoom reset).
-        let ctrl_kp0 = effective(Key::Named(Named::Insert), key("0"), Code::Numpad0, Location::Numpad, Modifiers::CTRL);
+        let ctrl_kp0 = effective(
+            Key::Named(Named::Insert),
+            key("0"),
+            Code::Numpad0,
+            Location::Numpad,
+            Modifiers::CTRL,
+        );
         assert_eq!(ctrl_kp0, key("0"));
         // NumLock off: the navigation keys stay.
-        let end = effective(Key::Named(Named::End), Key::Named(Named::End), Code::Numpad1, Location::Numpad, none);
+        let end = effective(
+            Key::Named(Named::End),
+            Key::Named(Named::End),
+            Code::Numpad1,
+            Location::Numpad,
+            none,
+        );
         assert_eq!(press(end, none, None), b"\x1b[F");
         // The normal End key is untouched.
-        let end = effective(Key::Named(Named::End), key("1"), Code::End, Location::Standard, none);
+        let end = effective(
+            Key::Named(Named::End),
+            key("1"),
+            Code::End,
+            Location::Standard,
+            none,
+        );
         assert_eq!(end, Key::Named(Named::End));
     }
 
@@ -460,8 +571,14 @@ mod tests {
         }
     }
 
-    fn keypad(code: Code, location: Location, modifiers: Modifiers, mode: TermMode) -> Option<Vec<u8>> {
-        keypad_final(Physical::Code(code), location, &keypad_key(code)).and_then(|f| encode_keypad(f, modifiers, mode))
+    fn keypad(
+        code: Code,
+        location: Location,
+        modifiers: Modifiers,
+        mode: TermMode,
+    ) -> Option<Vec<u8>> {
+        keypad_final(Physical::Code(code), location, &keypad_key(code))
+            .and_then(|f| encode_keypad(f, modifiers, mode))
     }
 
     #[test]
@@ -482,16 +599,39 @@ mod tests {
             (Code::NumpadDecimal, Named::Delete),
         ] {
             let logical = Key::Named(named);
-            assert_eq!(keypad_final(Physical::Code(code), Location::Numpad, &logical), None, "{code:?} as {named:?}");
+            assert_eq!(
+                keypad_final(Physical::Code(code), Location::Numpad, &logical),
+                None,
+                "{code:?} as {named:?}"
+            );
             // The same press with NumLock on is a keypad key of the application keypad.
-            assert!(keypad(code, Location::Numpad, none, app).is_some(), "{code:?}");
+            assert!(
+                keypad(code, Location::Numpad, none, app).is_some(),
+                "{code:?}"
+            );
         }
         // KP Enter and the operators stay keypad keys whatever NumLock says.
-        assert_eq!(keypad_final(Physical::Code(Code::NumpadEnter), Location::Numpad, &Key::Named(Named::Enter)), Some(b'M'));
-        assert_eq!(keypad_final(Physical::Code(Code::NumpadAdd), Location::Numpad, &key("+")), Some(b'k'));
+        assert_eq!(
+            keypad_final(
+                Physical::Code(Code::NumpadEnter),
+                Location::Numpad,
+                &Key::Named(Named::Enter)
+            ),
+            Some(b'M')
+        );
+        assert_eq!(
+            keypad_final(Physical::Code(Code::NumpadAdd), Location::Numpad, &key("+")),
+            Some(b'k')
+        );
         // The key then reaches the normal encoding.
-        assert_eq!(encode(&Key::Named(Named::Home), none, None, app), Some(b"\x1b[H".to_vec()));
-        assert_eq!(encode(&Key::Named(Named::PageUp), none, None, app), Some(b"\x1b[5~".to_vec()));
+        assert_eq!(
+            encode(&Key::Named(Named::Home), none, None, app),
+            Some(b"\x1b[H".to_vec())
+        );
+        assert_eq!(
+            encode(&Key::Named(Named::PageUp), none, None, app),
+            Some(b"\x1b[5~".to_vec())
+        );
     }
 
     #[test]
@@ -512,7 +652,11 @@ mod tests {
         ];
         for (n, code) in digits.into_iter().enumerate() {
             let expected = vec![ESC, b'O', b'p' + n as u8];
-            assert_eq!(keypad(code, Location::Numpad, none, app), Some(expected), "KP{n}");
+            assert_eq!(
+                keypad(code, Location::Numpad, none, app),
+                Some(expected),
+                "KP{n}"
+            );
         }
         for (code, last) in [
             (Code::NumpadDecimal, 'n'),
@@ -523,20 +667,36 @@ mod tests {
             (Code::NumpadEnter, 'M'),
             (Code::NumpadEqual, 'X'),
         ] {
-            assert_eq!(keypad(code, Location::Numpad, none, app), Some(format!("\x1bO{last}").into_bytes()), "{code:?}");
+            assert_eq!(
+                keypad(code, Location::Numpad, none, app),
+                Some(format!("\x1bO{last}").into_bytes()),
+                "{code:?}"
+            );
         }
         // Modifiers go in front of the final byte, as in xterm.
-        assert_eq!(keypad(Code::Numpad5, Location::Numpad, Modifiers::SHIFT, app), Some(b"\x1bO2u".to_vec()));
-        assert_eq!(keypad(Code::NumpadEnter, Location::Numpad, Modifiers::CTRL, app), Some(b"\x1bO5M".to_vec()));
+        assert_eq!(
+            keypad(Code::Numpad5, Location::Numpad, Modifiers::SHIFT, app),
+            Some(b"\x1bO2u".to_vec())
+        );
+        assert_eq!(
+            keypad(Code::NumpadEnter, Location::Numpad, Modifiers::CTRL, app),
+            Some(b"\x1bO5M".to_vec())
+        );
     }
 
     #[test]
     fn numeric_keypad_keeps_the_plain_characters() {
         let none = Modifiers::empty();
         // Without DECKPAM the keypad is not special: the normal encoding applies.
-        for mode in [TermMode::empty(), TermMode::APP_CURSOR | TermMode::ALT_SCREEN] {
+        for mode in [
+            TermMode::empty(),
+            TermMode::APP_CURSOR | TermMode::ALT_SCREEN,
+        ] {
             assert_eq!(keypad(Code::Numpad7, Location::Numpad, none, mode), None);
-            assert_eq!(keypad(Code::NumpadEnter, Location::Numpad, none, mode), None);
+            assert_eq!(
+                keypad(Code::NumpadEnter, Location::Numpad, none, mode),
+                None
+            );
         }
         assert_eq!(press(key("7"), none, Some("7")), b"7");
         assert_eq!(press(Key::Named(Named::Enter), none, Some("\r")), b"\r");
@@ -553,7 +713,14 @@ mod tests {
         assert_eq!(keypad(Code::Digit1, Location::Standard, none, app), None);
         assert_eq!(keypad(Code::Enter, Location::Standard, none, app), None);
         assert_eq!(keypad(Code::NumpadComma, Location::Numpad, none, app), None);
-        assert_eq!(keypad_final(Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified), Location::Numpad, &key("5")), None);
+        assert_eq!(
+            keypad_final(
+                Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified),
+                Location::Numpad,
+                &key("5")
+            ),
+            None
+        );
     }
 
     #[test]
@@ -562,11 +729,41 @@ mod tests {
         let ctrl_c = effective(es(), es(), Code::KeyC, Location::Standard, Modifiers::CTRL);
         assert_eq!(ctrl_c, key("c"));
         assert_eq!(press(ctrl_c, Modifiers::CTRL, Some("с")), [3]);
-        assert_eq!(effective(es(), es(), Code::KeyC, Location::Standard, Modifiers::ALT), key("c"));
+        assert_eq!(
+            effective(es(), es(), Code::KeyC, Location::Standard, Modifiers::ALT),
+            key("c")
+        );
         // Typing is unchanged, and Latin or non-letter keys are never replaced.
-        assert_eq!(effective(es(), es(), Code::KeyC, Location::Standard, Modifiers::empty()), es());
-        assert_eq!(effective(key("q"), key("q"), Code::KeyA, Location::Standard, Modifiers::CTRL), key("q"));
-        assert_eq!(effective(key("ü"), key("ü"), Code::BracketLeft, Location::Standard, Modifiers::CTRL), key("ü"));
+        assert_eq!(
+            effective(
+                es(),
+                es(),
+                Code::KeyC,
+                Location::Standard,
+                Modifiers::empty()
+            ),
+            es()
+        );
+        assert_eq!(
+            effective(
+                key("q"),
+                key("q"),
+                Code::KeyA,
+                Location::Standard,
+                Modifiers::CTRL
+            ),
+            key("q")
+        );
+        assert_eq!(
+            effective(
+                key("ü"),
+                key("ü"),
+                Code::BracketLeft,
+                Location::Standard,
+                Modifiers::CTRL
+            ),
+            key("ü")
+        );
         // Alt still sends the typed letter.
         let alt = effective(es(), es(), Code::KeyC, Location::Standard, Modifiers::ALT);
         assert_eq!(press(alt, Modifiers::ALT, Some("с")), "\x1bс".as_bytes());
@@ -576,7 +773,13 @@ mod tests {
     fn modifier_keys_alone_send_nothing() {
         let none = Modifiers::empty();
         assert!(encode(&Key::Named(Named::Shift), none, None, TermMode::empty()).is_none());
-        assert!(encode(&Key::Named(Named::Control), Modifiers::CTRL, None, TermMode::empty()).is_none());
+        assert!(encode(
+            &Key::Named(Named::Control),
+            Modifiers::CTRL,
+            None,
+            TermMode::empty()
+        )
+        .is_none());
     }
 
     #[test]

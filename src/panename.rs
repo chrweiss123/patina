@@ -12,10 +12,13 @@ use crate::theme;
 pub const MAX_NAME_CHARS: usize = 64;
 
 /// Makes a name entered by the user harmless: control characters (including
-/// newlines) are removed, surrounding whitespace is trimmed and the length is
-/// limited. An empty result means "no name".
+/// newlines) and those that reorder or hide text are removed, surrounding whitespace is
+/// trimmed and the length is limited. An empty result means "no name".
 pub fn sanitize_name(raw: &str) -> Option<String> {
-    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !crate::cleantext::is_hidden(*c))
+        .collect();
     let name: String = cleaned.trim().chars().take(MAX_NAME_CHARS).collect();
     let name = name.trim_end().to_owned();
     (!name.is_empty()).then_some(name)
@@ -31,7 +34,10 @@ pub struct RenameState {
 
 impl RenameState {
     pub fn new(current: Option<&str>) -> Self {
-        Self { id: iced::widget::Id::unique(), value: current.unwrap_or_default().to_owned() }
+        Self {
+            id: iced::widget::Id::unique(),
+            value: current.unwrap_or_default().to_owned(),
+        }
     }
 }
 
@@ -72,8 +78,20 @@ pub struct Strip<'a, M> {
 /// name. Without pills the name itself is a pill (verdigris when focused);
 /// next to pills it is plain text, as in the drafts. While renaming, the input
 /// field takes the name's place. The row keeps its height either way.
-pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMsg) -> M + 'a) -> Element<'a, M> {
-    let Strip { name, rename, live, focused, broadcast, recording, maximised, drag } = strip;
+pub fn strip<'a, M: Clone + 'a>(
+    strip: Strip<'a, M>,
+    on_rename: impl Fn(RenameMsg) -> M + 'a,
+) -> Element<'a, M> {
+    let Strip {
+        name,
+        rename,
+        live,
+        focused,
+        broadcast,
+        recording,
+        maximised,
+        drag,
+    } = strip;
     let with_pills = live || broadcast.is_some() || recording.is_some() || maximised.is_some();
     let size = theme::dim::font_small();
     let name_element: Option<Element<'a, M>> = match rename {
@@ -89,21 +107,34 @@ pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMs
         ),
         None => name.map(|name| -> Element<'a, M> {
             if with_pills {
-                container(text(name).size(size).color(theme::tokens().text_tertiary)).padding([0.0, theme::dim::space_xs()]).into()
-            } else {
-                let kind = if focused { theme::PillKind::Verdigris } else { theme::PillKind::Neutral };
-                container(text(name).size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))
-                    .padding(theme::pill_padding())
-                    .style(theme::pill_style(kind))
+                container(text(name).size(size).color(theme::tokens().text_tertiary))
+                    .padding([0.0, theme::dim::space_xs()])
                     .into()
+            } else {
+                let kind = if focused {
+                    theme::PillKind::Verdigris
+                } else {
+                    theme::PillKind::Neutral
+                };
+                container(
+                    text(name)
+                        .size(theme::dim::font_caption())
+                        .font(crate::fonts::UI_SEMIBOLD),
+                )
+                .padding(theme::pill_padding())
+                .style(theme::pill_style(kind))
+                .into()
             }
         }),
     };
     // The name is the handle for moving the pane.
     let name_element = match (name_element, drag, rename.is_some()) {
-        (Some(element), Some(message), false) => {
-            Some(mouse_area(element).on_press(message).interaction(iced::mouse::Interaction::Grab).into())
-        }
+        (Some(element), Some(message), false) => Some(
+            mouse_area(element)
+                .on_press(message)
+                .interaction(iced::mouse::Interaction::Grab)
+                .into(),
+        ),
         (element, _, _) => element,
     };
     let mut items: Vec<Element<'a, M>> = Vec::new();
@@ -118,27 +149,45 @@ pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMs
         items.push(maximised_pill(restore));
     }
     items.extend(name_element);
-    container(row(items).spacing(theme::dim::space_s()).align_y(iced::Alignment::Center))
-        .width(Length::Fill)
-        .height(Length::Fixed(theme::dim::pane_strip_row()))
-        .align_y(iced::alignment::Vertical::Center)
-        .into()
+    container(
+        row(items)
+            .spacing(theme::dim::space_s())
+            .align_y(iced::Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(theme::dim::pane_strip_row()))
+    .align_y(iced::alignment::Vertical::Center)
+    .into()
 }
 
 /// The "REC" pill (live tone, like the LIVE mark); a click stops the recording.
 fn recording_pill<'a, M: Clone + 'a>(stop: M) -> Element<'a, M> {
-    let pill = container(text("REC").size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))
-        .padding(theme::pill_padding())
-        .style(theme::pill_style(theme::PillKind::Live));
-    mouse_area(pill).on_press(stop).interaction(iced::mouse::Interaction::Pointer).into()
+    let pill = container(
+        text("REC")
+            .size(theme::dim::font_caption())
+            .font(crate::fonts::UI_SEMIBOLD),
+    )
+    .padding(theme::pill_padding())
+    .style(theme::pill_style(theme::PillKind::Live));
+    mouse_area(pill)
+        .on_press(stop)
+        .interaction(iced::mouse::Interaction::Pointer)
+        .into()
 }
 
 /// The "maximised" pill; a click on it brings the other panes back.
 fn maximised_pill<'a, M: Clone + 'a>(restore: M) -> Element<'a, M> {
-    let pill = container(text(tr("maximised")).size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))
-        .padding(theme::pill_padding())
-        .style(theme::pill_style(theme::PillKind::Verdigris));
-    mouse_area(pill).on_press(restore).interaction(iced::mouse::Interaction::Pointer).into()
+    let pill = container(
+        text(tr("maximised"))
+            .size(theme::dim::font_caption())
+            .font(crate::fonts::UI_SEMIBOLD),
+    )
+    .padding(theme::pill_padding())
+    .style(theme::pill_style(theme::PillKind::Verdigris));
+    mouse_area(pill)
+        .on_press(restore)
+        .interaction(iced::mouse::Interaction::Pointer)
+        .into()
 }
 
 fn rename_style(_theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
@@ -170,12 +219,18 @@ mod tests {
     #[test]
     fn names_are_cleaned_trimmed_and_limited() {
         assert_eq!(sanitize_name("  build \n"), Some("build".to_owned()));
-        assert_eq!(sanitize_name("a\x1b[31mb\tc\u{7}"), Some("a[31mbc".to_owned()));
+        assert_eq!(
+            sanitize_name("a\x1b[31mb\tc\u{7}"),
+            Some("a[31mbc".to_owned())
+        );
         assert_eq!(sanitize_name("   \n\t "), None);
         assert_eq!(sanitize_name(""), None);
         let long = format!("{}  tail", "x".repeat(MAX_NAME_CHARS - 1));
         let cut = sanitize_name(&long).unwrap();
         assert_eq!(cut, "x".repeat(MAX_NAME_CHARS - 1));
-        assert_eq!(sanitize_name(&"y".repeat(500)).unwrap().chars().count(), MAX_NAME_CHARS);
+        assert_eq!(
+            sanitize_name(&"y".repeat(500)).unwrap().chars().count(),
+            MAX_NAME_CHARS
+        );
     }
 }

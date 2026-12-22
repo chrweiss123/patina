@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
 use alacritty_terminal::tty::{self, Options, Shell};
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
@@ -20,7 +20,7 @@ use iced::futures::channel::mpsc::UnboundedSender;
 
 use crate::blocks::{self, BlockId, FinishedBlock};
 use crate::recorder;
-use crate::tap::TapPty;
+use crate::tap::{LoopEnd, TapPty};
 
 /// Identifier of a pane; routes events to the right session.
 pub type PaneId = u64;
@@ -47,7 +47,10 @@ pub struct TermOptions {
 
 impl Default for TermOptions {
     fn default() -> Self {
-        Self { scrollback_lines: DEFAULT_SCROLLBACK_LINES, default_cursor_shape: CursorShape::Block }
+        Self {
+            scrollback_lines: DEFAULT_SCROLLBACK_LINES,
+            default_cursor_shape: CursorShape::Block,
+        }
     }
 }
 
@@ -57,7 +60,10 @@ impl TermOptions {
         Config {
             scrolling_history: self.scrollback_lines,
             // Blinking is handled by the GUI (see `terminal_settings`), not by the core.
-            default_cursor_style: CursorStyle { shape: self.default_cursor_shape, blinking: false },
+            default_cursor_style: CursorStyle {
+                shape: self.default_cursor_shape,
+                blinking: false,
+            },
             // Security: OSC 52 (clipboard access by programs) is disabled.
             osc52: Osc52::Disabled,
             ..Config::default()
@@ -145,8 +151,8 @@ pub struct Session {
     recorder_slot: Arc<recorder::Slot>,
     /// The recording of this session's output, while one runs (or has ended by itself).
     recording: Option<recorder::Recording>,
-    /// Whether the thread of the event loop has ended (`None` for an idle session).
-    loop_finished: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// Set when the event loop has ended (`None` for an idle session, see `tap::LoopEnd`).
+    loop_ended: Option<Arc<AtomicBool>>,
 }
 
 /// The process side of a session.
@@ -172,7 +178,10 @@ impl Session {
 
     /// Like [`Session::new`], with more environment variables for the program (the
     /// shell integration passes its settings this way, see `shellint.rs`).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "few call sites that pass the values straight through; a parameter struct would only repeat the names"
+    )]
     pub fn start(
         id: PaneId,
         shell: Option<Shell>,
@@ -189,10 +198,24 @@ impl Session {
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
             // Lets programs and the shell integration know which terminal they run in.
             ("TERM_PROGRAM".to_owned(), TERM_PROGRAM.to_owned()),
-            ("TERM_PROGRAM_VERSION".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
+            (
+                "TERM_PROGRAM_VERSION".to_owned(),
+                env!("CARGO_PKG_VERSION").to_owned(),
+            ),
+            // `tty::new` sets both to the id it is given, here the pane id (1, 2, ...): no X11 window
+            // id, and Patina is not Alacritty. Tools that act on `$WINDOWID` (image previews,
+            // xdotool, "is my terminal focused?" checks) would hit some other X11 resource. These
+            // entries are applied after alacritty's own; empty counts as unset for `[ -n ... ]`.
+            ("WINDOWID".to_owned(), String::new()),
+            ("ALACRITTY_WINDOW_ID".to_owned(), String::new()),
         ]);
         env.extend(extra_env.iter().cloned());
-        let pty_options = Options { shell, env, working_directory, ..Options::default() };
+        let pty_options = Options {
+            shell,
+            env,
+            working_directory,
+            ..Options::default()
+        };
         let window_size = window_size(size, cell);
         let pty = tty::new(&pty_options, window_size, id)?;
         let child_pid = pty.child().id();
@@ -201,31 +224,52 @@ impl Session {
         blocks::lock(&blocks).set_scrollback(options.scrollback_lines);
         let wake = listener.clone();
         let recorder_slot = recorder::Slot::new(move || wake.send_event(Event::Wakeup));
-        let tap = TapPty::new(pty, term.clone(), blocks.clone(), listener.clone(), recorder_slot.clone())?;
+        let loop_ended = Arc::new(AtomicBool::new(false));
+        let wake = listener.clone();
+        let end = LoopEnd::new(loop_ended.clone(), move || wake.send_event(Event::Wakeup));
+        let tap = TapPty::new(
+            pty,
+            term.clone(),
+            blocks.clone(),
+            listener.clone(),
+            recorder_slot.clone(),
+            end,
+        )?;
         // Draining on exit keeps the last output of a program that ends (such as
         // ssh's "Connection closed") for a pane that stays open afterwards.
         let event_loop = EventLoop::new(term.clone(), listener, tap, true, false)?;
         let notifier = Notifier(event_loop.channel());
-        // The thread ends with Msg::Shutdown (see Drop) or when the shell exits.
-        let thread = event_loop.spawn();
+        // The thread ends with Msg::Shutdown (see Drop) or when the shell exits, and reports
+        // its end itself (`loop_ended`). It is not joined: its result, the PTY, is dropped
+        // when it ends.
+        drop(event_loop.spawn());
 
         Ok(Self {
             term,
-            io: Some(Io { notifier, child_pid }),
+            io: Some(Io {
+                notifier,
+                child_pid,
+            }),
             wakeup_pending,
             window_size,
             exit,
             blocks,
             recorder_slot,
             recording: None,
-            loop_finished: Some(Box::new(move || thread.is_finished())),
+            loop_ended: Some(loop_ended),
         })
     }
 
     /// A terminal of the given size without a process or PTY: it shows an empty
     /// screen, takes no input (`write` does nothing) and never reports an exit.
     /// Used for panes that wait to be connected.
-    pub fn idle(id: PaneId, size: GridSize, cell: (u16, u16), tx: UnboundedSender<(PaneId, Event)>, options: TermOptions) -> Self {
+    pub fn idle(
+        id: PaneId,
+        size: GridSize,
+        cell: (u16, u16),
+        tx: UnboundedSender<(PaneId, Event)>,
+        options: TermOptions,
+    ) -> Self {
         let (term, _listener, wakeup_pending, exit) = new_term(id, size, tx, options);
         Self {
             term,
@@ -236,7 +280,7 @@ impl Session {
             blocks: blocks::shared(),
             recorder_slot: recorder::Slot::new(|| {}),
             recording: None,
-            loop_finished: None,
+            loop_ended: None,
         }
     }
 
@@ -253,11 +297,16 @@ impl Session {
         self.exit.lock().ok().and_then(|exit| *exit)
     }
 
-    /// The thread of the event loop ended without reporting an exit (it panicked, or the PTY
-    /// failed): the pane would stay on screen with nobody reading or writing. The exit is then
-    /// recorded, so the pane can end like one whose process exited, and `true` is returned once.
+    /// The event loop ended without reporting an exit (it panicked, or the PTY failed): the
+    /// pane would stay on screen with nobody reading or writing. The exit is then recorded, so
+    /// the pane can end like one whose process exited, and `true` is returned once. The loop's
+    /// end sends a wake-up, so this is asked when one is handled (after `wakeup_handled`).
     pub fn take_dead_loop(&self) -> bool {
-        let dead = self.io.is_some() && self.exit().is_none() && self.loop_finished.as_ref().is_some_and(|finished| finished());
+        let ended = self
+            .loop_ended
+            .as_ref()
+            .is_some_and(|ended| ended.load(Ordering::Acquire));
+        let dead = ended && self.io.is_some() && self.exit().is_none();
         if dead {
             if let Ok(mut exit) = self.exit.lock() {
                 exit.get_or_insert(None);
@@ -269,7 +318,7 @@ impl Session {
     /// Test hook: the event loop counts as ended from now on.
     #[cfg(test)]
     pub fn simulate_dead_loop(&mut self) {
-        self.loop_finished = Some(Box::new(|| true));
+        self.loop_ended = Some(Arc::new(AtomicBool::new(true)));
     }
 
     /// Applies new options to the running session: a smaller history drops the
@@ -292,18 +341,29 @@ impl Session {
 
     /// Starts recording the output into `out`, beginning with `header`. Fails for an idle
     /// session or while a recording exists.
-    pub fn start_recording(&mut self, out: Box<dyn std::io::Write + Send>, header: String) -> io::Result<()> {
+    pub fn start_recording(
+        &mut self,
+        out: Box<dyn std::io::Write + Send>,
+        header: String,
+    ) -> io::Result<()> {
         if self.io.is_none() || self.recording.is_some() {
             return Err(io::Error::other("cannot record"));
         }
         let alt_screen = self.term.lock().mode().contains(TermMode::ALT_SCREEN);
-        self.recording = Some(recorder::start(&self.recorder_slot, out, header, alt_screen)?);
+        self.recording = Some(recorder::start(
+            &self.recorder_slot,
+            out,
+            header,
+            alt_screen,
+        )?);
         Ok(())
     }
 
     /// The recording ended by itself (disk full, output too fast): why. The recording is still to be stopped.
     pub fn recording_failure(&self) -> Option<String> {
-        self.recording.as_ref().and_then(recorder::Recording::failure)
+        self.recording
+            .as_ref()
+            .and_then(recorder::Recording::failure)
     }
 
     /// Tells the recording to finish without waiting for it; `stop_recording` then waits.
@@ -399,11 +459,13 @@ impl Session {
     /// Reads `tpgid` from `/proc/<shell>/stat`, then `/proc/<tpgid>/cmdline`.
     /// `None` if the processes are gone or the files cannot be read.
     pub fn foreground_command(&self) -> Option<Vec<String>> {
-        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.io.as_ref()?.child_pid)).ok()?;
+        let stat =
+            std::fs::read_to_string(format!("/proc/{}/stat", self.io.as_ref()?.child_pid)).ok()?;
         let pgid = foreground_pgid(&stat)?;
         let file = std::fs::File::open(format!("/proc/{pgid}/cmdline")).ok()?;
         let mut raw = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CMDLINE_BYTES), &mut raw).ok()?;
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CMDLINE_BYTES), &mut raw)
+            .ok()?;
         let argv = split_cmdline(&raw);
         (!argv.is_empty()).then_some(argv)
     }
@@ -415,7 +477,10 @@ impl Session {
 
     /// The GUI has handled the last wakeup; the next one may be reported again.
     pub fn wakeup_handled(&self) {
-        self.wakeup_pending.store(false, Ordering::Release);
+        // A swap, not a store: it reads the flag the listener set and so sees everything set
+        // before that wake-up (such as `loop_ended`), even when that wake-up was not sent
+        // because an earlier one was still pending.
+        self.wakeup_pending.swap(false, Ordering::AcqRel);
     }
 
     /// Scrolls the view (positive = into the history, negative = towards the end).
@@ -463,12 +528,18 @@ impl Session {
     /// `selection_text` it does not build the text, which for a large selection is megabytes.
     pub fn has_selection(&self) -> bool {
         let term = self.term.lock();
-        term.selection.as_ref().and_then(|selection| selection.to_range(&term)).is_some()
+        term.selection
+            .as_ref()
+            .and_then(|selection| selection.to_range(&term))
+            .is_some()
     }
 
     /// Selected text, `None` if the selection is empty.
     pub fn selection_text(&self) -> Option<String> {
-        self.term.lock().selection_to_string().filter(|text| !text.is_empty())
+        self.term
+            .lock()
+            .selection_to_string()
+            .filter(|text| !text.is_empty())
     }
 
     /// Visible content as text (one line per grid row, without trailing whitespace).
@@ -505,14 +576,33 @@ impl Drop for Session {
     }
 }
 
-type NewTerm = (Arc<FairMutex<Term<Listener>>>, Listener, Arc<AtomicBool>, Arc<Mutex<Option<Option<i32>>>>);
+type NewTerm = (
+    Arc<FairMutex<Term<Listener>>>,
+    Listener,
+    Arc<AtomicBool>,
+    Arc<Mutex<Option<Option<i32>>>>,
+);
 
 /// The terminal state with its listener, shared by running and idle sessions.
-fn new_term(id: PaneId, size: GridSize, tx: UnboundedSender<(PaneId, Event)>, options: TermOptions) -> NewTerm {
+fn new_term(
+    id: PaneId,
+    size: GridSize,
+    tx: UnboundedSender<(PaneId, Event)>,
+    options: TermOptions,
+) -> NewTerm {
     let wakeup_pending = Arc::new(AtomicBool::new(false));
     let exit = Arc::new(Mutex::new(None));
-    let listener = Listener { id, tx, wakeup_pending: wakeup_pending.clone(), exit: exit.clone() };
-    let term = Arc::new(FairMutex::new(Term::new(options.config(), &size, listener.clone())));
+    let listener = Listener {
+        id,
+        tx,
+        wakeup_pending: wakeup_pending.clone(),
+        exit: exit.clone(),
+    };
+    let term = Arc::new(FairMutex::new(Term::new(
+        options.config(),
+        &size,
+        listener.clone(),
+    )));
     (term, listener, wakeup_pending, exit)
 }
 
@@ -555,7 +645,9 @@ fn split_cmdline(raw: &[u8]) -> Vec<String> {
     if raw.is_empty() {
         return Vec::new();
     }
-    raw.split(|&byte| byte == 0).map(|arg| String::from_utf8_lossy(arg).into_owned()).collect()
+    raw.split(|&byte| byte == 0)
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect()
 }
 
 fn window_size(size: GridSize, cell: (u16, u16)) -> WindowSize {
@@ -567,11 +659,11 @@ fn window_size(size: GridSize, cell: (u16, u16)) -> WindowSize {
     }
 }
 
-/// Makes a title set by a program harmless:
-/// control characters are removed and the length is limited.
+/// Makes a title set by a program harmless: control characters and those that reorder or
+/// hide text are removed and the length is limited.
 pub fn sanitize_title(raw: &str) -> String {
     raw.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !crate::cleantext::is_hidden(*c))
         .take(MAX_TITLE_CHARS)
         .collect()
 }
@@ -584,6 +676,11 @@ mod tests {
     #[test]
     fn title_without_control_characters() {
         assert_eq!(sanitize_title("a\x1b[31mb\nc\u{7}d"), "a[31mbcd");
+        // Characters that reorder or hide text are removed too.
+        assert_eq!(
+            sanitize_title("a\u{202e}b\u{200b}c\u{2066}d\u{061c}e"),
+            "abcde"
+        );
     }
 
     #[test]
@@ -608,9 +705,18 @@ mod tests {
     /// with one line of output each, and a prompt waiting.
     fn session_with_commands(lines: usize, count: usize) -> Session {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let session = Session::idle(1, GridSize { columns: 80, lines }, (8, 16), tx, TermOptions::default());
+        let session = Session::idle(
+            1,
+            GridSize { columns: 80, lines },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        );
         for n in 0..count {
-            crate::blocks::tests::feed_session(&session, &crate::blocks::tests::command_output(&format!("c{n}"), &format!("out{n}\r\n"), 0));
+            crate::blocks::tests::feed_session(
+                &session,
+                &crate::blocks::tests::command_output(&format!("c{n}"), &format!("out{n}\r\n"), 0),
+            );
         }
         crate::blocks::tests::feed_session(&session, "\x1b]133;A\x07$ \x1b]133;B\x07");
         session
@@ -653,13 +759,28 @@ mod tests {
     #[test]
     fn jumping_needs_marks_and_not_the_alternate_screen() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let session = Session::idle(1, GridSize { columns: 80, lines: 5 }, (8, 16), tx, TermOptions::default());
-        assert!(!session.can_jump_prompts(), "no marks, the keys stay with the program");
+        let session = Session::idle(
+            1,
+            GridSize {
+                columns: 80,
+                lines: 5,
+            },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        );
+        assert!(
+            !session.can_jump_prompts(),
+            "no marks, the keys stay with the program"
+        );
         assert!(!session.jump_prompt(false));
         let session = session_with_commands(5, 3);
         assert!(session.can_jump_prompts());
         crate::blocks::tests::feed_session(&session, "\x1b[?1049h");
-        assert!(!session.can_jump_prompts(), "full-screen programs keep their keys");
+        assert!(
+            !session.can_jump_prompts(),
+            "full-screen programs keep their keys"
+        );
         crate::blocks::tests::feed_session(&session, "\x1b[?1049l");
         assert!(session.can_jump_prompts());
     }
@@ -667,11 +788,23 @@ mod tests {
     #[test]
     fn block_text_and_selection_through_the_session() {
         let session = session_with_commands(5, 4);
-        let ids: Vec<_> = session.take_finished().into_iter().map(|f| (f.block.id, f.command)).collect();
-        assert_eq!(ids.iter().map(|(_, command)| command.as_str()).collect::<Vec<_>>(), ["c0", "c1", "c2", "c3"]);
+        let ids: Vec<_> = session
+            .take_finished()
+            .into_iter()
+            .map(|f| (f.block.id, f.command))
+            .collect();
+        assert_eq!(
+            ids.iter()
+                .map(|(_, command)| command.as_str())
+                .collect::<Vec<_>>(),
+            ["c0", "c1", "c2", "c3"]
+        );
         let (id, _) = ids[1].clone();
         assert_eq!(session.block_command(id).as_deref(), Some("c1"));
-        assert_eq!(session.block_output(id, 1000), Some(("out1".to_owned(), false)));
+        assert_eq!(
+            session.block_output(id, 1000),
+            Some(("out1".to_owned(), false))
+        );
         // The output has scrolled into the history; selecting it still finds it.
         assert!(session.select_block_output(id));
         assert_eq!(session.selection_text().as_deref(), Some("out1"));
@@ -682,22 +815,46 @@ mod tests {
     fn the_scrollback_setting_limits_the_marks() {
         let session = session_with_commands(5, 3);
         assert!(session.can_jump_prompts());
-        session.set_options(TermOptions { scrollback_lines: 0, ..TermOptions::default() });
-        assert!(!session.can_jump_prompts(), "without scrollback nothing can be followed");
+        session.set_options(TermOptions {
+            scrollback_lines: 0,
+            ..TermOptions::default()
+        });
+        assert!(
+            !session.can_jump_prompts(),
+            "without scrollback nothing can be followed"
+        );
     }
 
     #[test]
     fn shell_runs_commands_and_gets_resized() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 80, lines: 24 };
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let mut session = Session::new(1, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        let mut session = Session::new(
+            1,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
 
         // The result of a calculation can only come from the running shell, not from the echo.
         session.write(b"echo hello-$((6*7))\n".as_slice());
         assert!(wait_for(&session, "hello-42"), "{}", session.visible_text());
 
-        session.resize(GridSize { columns: 40, lines: 10 }, (8, 16));
+        session.resize(
+            GridSize {
+                columns: 40,
+                lines: 10,
+            },
+            (8, 16),
+        );
         session.write(b"stty size\n".as_slice());
         assert!(wait_for(&session, "10 40"), "{}", session.visible_text());
     }
@@ -711,29 +868,85 @@ mod tests {
             std::env::set_var(name, "/tmp/.mount_Patina");
         }
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 80, lines: 24 };
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(5, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
-        session.write(b"echo a=${XDG_ACTIVATION_TOKEN:-empty} b=${DESKTOP_STARTUP_ID:-empty}\n".as_slice());
-        assert!(wait_for(&session, "a=empty b=empty"), "{}", session.visible_text());
+        let session = Session::new(
+            5,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
+        session.write(
+            b"echo a=${XDG_ACTIVATION_TOKEN:-empty} b=${DESKTOP_STARTUP_ID:-empty}\n".as_slice(),
+        );
+        assert!(
+            wait_for(&session, "a=empty b=empty"),
+            "{}",
+            session.visible_text()
+        );
+        // No pane id posing as an X11 window id, no claim to be Alacritty.
+        session.write(b"echo w=${WINDOWID:-empty} y=${ALACRITTY_WINDOW_ID:-empty}\n".as_slice());
+        assert!(
+            wait_for(&session, "w=empty y=empty"),
+            "{}",
+            session.visible_text()
+        );
 
         // Our own environment is cleaned as well, so shells started later
         // inherit neither the token nor the AppImage variables.
         clear_startup_env();
-        assert!(STARTUP_ENV.iter().chain(&APPIMAGE_ENV).all(|name| std::env::var_os(name).is_none()));
+        assert!(STARTUP_ENV
+            .iter()
+            .chain(&APPIMAGE_ENV)
+            .all(|name| std::env::var_os(name).is_none()));
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(6, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
-        session.write(b"echo i=${APPIMAGE:-empty} d=${APPDIR:-empty} v=${ARGV0:-empty} o=${OWD:-empty}\n".as_slice());
-        assert!(wait_for(&session, "i=empty d=empty v=empty o=empty"), "{}", session.visible_text());
+        let session = Session::new(
+            6,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
+        session.write(
+            b"echo i=${APPIMAGE:-empty} d=${APPDIR:-empty} v=${ARGV0:-empty} o=${OWD:-empty}\n"
+                .as_slice(),
+        );
+        assert!(
+            wait_for(&session, "i=empty d=empty v=empty o=empty"),
+            "{}",
+            session.visible_text()
+        );
     }
 
     #[test]
     fn starts_in_the_given_directory() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 80, lines: 24 };
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(4, Some(shell), Some(PathBuf::from("/usr")), size, (8, 16), tx, TermOptions::default()).unwrap();
+        let session = Session::new(
+            4,
+            Some(shell),
+            Some(PathBuf::from("/usr")),
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
         // The shell needs a moment before it has changed to its directory.
         let end = Instant::now() + Duration::from_secs(5);
         while session.working_directory() != Some(PathBuf::from("/usr")) && Instant::now() < end {
@@ -745,24 +958,51 @@ mod tests {
     #[test]
     fn osc52_does_not_reach_the_gui() {
         let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 80, lines: 24 };
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(2, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        let session = Session::new(
+            2,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
 
         // OSC 52 puts "aGVsbG8=" (hello) on the clipboard; then a marker follows.
         session.write(b"printf '\\033]52;c;aGVsbG8=\\007marker-ok\\n'\n".as_slice());
         assert!(wait_for(&session, "marker-ok"));
         while let Ok((_, event)) = rx.try_recv() {
-            assert!(!matches!(event, Event::ClipboardStore(..) | Event::ClipboardLoad(..)));
+            assert!(!matches!(
+                event,
+                Event::ClipboardStore(..) | Event::ClipboardLoad(..)
+            ));
         }
     }
 
     #[test]
     fn scrollback_shows_older_lines() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 40, lines: 5 };
+        let size = GridSize {
+            columns: 40,
+            lines: 5,
+        };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(3, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        let session = Session::new(
+            3,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
 
         session.write(b"seq 1 100; echo done\n".as_slice());
         assert!(wait_for(&session, "done\n$"));
@@ -772,7 +1012,11 @@ mod tests {
         session.scroll(50);
         let text = session.visible_text();
         assert!(!text.contains("done"), "{text}");
-        assert!(text.lines().any(|l| l.trim().parse::<u32>().is_ok_and(|n| (40..60).contains(&n))), "{text}");
+        assert!(
+            text.lines()
+                .any(|l| l.trim().parse::<u32>().is_ok_and(|n| (40..60).contains(&n))),
+            "{text}"
+        );
 
         session.scroll(-1000);
         assert!(session.visible_text().contains("done"));
@@ -781,9 +1025,21 @@ mod tests {
     #[test]
     fn select_all_covers_scrollback_and_screen() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 40, lines: 5 };
+        let size = GridSize {
+            columns: 40,
+            lines: 5,
+        };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(5, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        let session = Session::new(
+            5,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
 
         assert_eq!(session.selection_text(), None);
         assert!(!session.has_selection());
@@ -791,7 +1047,10 @@ mod tests {
         assert!(wait_for(&session, "done\n$"));
 
         session.select_all();
-        assert!(session.has_selection(), "the cheap check agrees with the text");
+        assert!(
+            session.has_selection(),
+            "the cheap check agrees with the text"
+        );
         let text = session.selection_text().expect("selection present");
         // Lines from the scrollback (no longer visible) and from the screen are included.
         assert!(!session.visible_text().contains("\n2\n"));
@@ -806,31 +1065,58 @@ mod tests {
     #[test]
     fn smaller_scrollback_drops_history_at_once() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 40, lines: 5 };
+        let size = GridSize {
+            columns: 40,
+            lines: 5,
+        };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let options = TermOptions { scrollback_lines: 100, ..TermOptions::default() };
+        let options = TermOptions {
+            scrollback_lines: 100,
+            ..TermOptions::default()
+        };
         let session = Session::new(6, Some(shell), None, size, (8, 16), tx, options).unwrap();
         session.write(b"seq 1 300; echo done\n".as_slice());
         assert!(wait_for(&session, "done\n$"));
         assert_eq!(session.term.lock().history_size(), 100);
 
-        session.set_options(TermOptions { scrollback_lines: 10, ..options });
+        session.set_options(TermOptions {
+            scrollback_lines: 10,
+            ..options
+        });
         assert_eq!(session.term.lock().history_size(), 10);
-        session.set_options(TermOptions { scrollback_lines: 0, ..options });
+        session.set_options(TermOptions {
+            scrollback_lines: 0,
+            ..options
+        });
         assert_eq!(session.term.lock().history_size(), 0);
     }
 
     #[test]
     fn idle_session_draws_takes_no_input_and_never_exits() {
         let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 30, lines: 4 };
+        let size = GridSize {
+            columns: 30,
+            lines: 4,
+        };
         let mut session = Session::idle(9, size, (8, 16), tx, TermOptions::default());
         assert!(!session.has_process());
         // An empty screen of the requested size.
         assert_eq!(session.visible_text(), "\n\n\n\n");
-        assert_eq!((session.window_size().num_cols, session.window_size().num_lines), (30, 4));
+        assert_eq!(
+            (
+                session.window_size().num_cols,
+                session.window_size().num_lines
+            ),
+            (30, 4)
+        );
         session.write(b"echo nothing\n".as_slice());
-        session.resize(GridSize { columns: 20, lines: 3 }, (8, 16));
+        session.resize(
+            GridSize {
+                columns: 20,
+                lines: 3,
+            },
+            (8, 16),
+        );
         assert_eq!(session.term.lock().columns(), 20);
         assert_eq!(session.visible_text(), "\n\n\n");
         assert_eq!(session.working_directory(), None);
@@ -838,16 +1124,34 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(session.exit(), None);
         while let Ok((_, event)) = rx.try_recv() {
-            assert!(!matches!(event, Event::Exit | Event::ChildExit(_)), "{event:?}");
+            assert!(
+                !matches!(event, Event::Exit | Event::ChildExit(_)),
+                "{event:?}"
+            );
         }
     }
 
     #[test]
     fn exit_code_of_the_child_is_kept() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 40, lines: 5 };
-        let program = Shell::new("/bin/sh".to_owned(), vec!["-c".to_owned(), "echo bye-$((6*7)); exit 3".to_owned()]);
-        let session = Session::new(8, Some(program), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        let size = GridSize {
+            columns: 40,
+            lines: 5,
+        };
+        let program = Shell::new(
+            "/bin/sh".to_owned(),
+            vec!["-c".to_owned(), "echo bye-$((6*7)); exit 3".to_owned()],
+        );
+        let session = Session::new(
+            8,
+            Some(program),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
         let end = Instant::now() + Duration::from_secs(5);
         while session.exit().is_none() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
@@ -855,22 +1159,42 @@ mod tests {
         assert_eq!(session.exit(), Some(Some(3)));
         // The last output stays readable.
         assert!(wait_for(&session, "bye-42"), "{}", session.visible_text());
+        // The loop reports its end; with the exit recorded first, that is no dead loop.
+        let ended = session.loop_ended.clone().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !ended.load(Ordering::Acquire) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ended.load(Ordering::Acquire));
+        assert!(!session.take_dead_loop());
     }
 
     #[test]
     fn requested_cursor_shape_wins_over_the_default() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 40, lines: 5 };
+        let size = GridSize {
+            columns: 40,
+            lines: 5,
+        };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let options = TermOptions { default_cursor_shape: CursorShape::Beam, ..TermOptions::default() };
+        let options = TermOptions {
+            default_cursor_shape: CursorShape::Beam,
+            ..TermOptions::default()
+        };
         let session = Session::new(7, Some(shell), None, size, (8, 16), tx, options).unwrap();
         assert_eq!(session.term.lock().cursor_style().shape, CursorShape::Beam);
 
         // The program asks for a steady underline: that wins, even over a new default.
         session.write(b"printf '\\033[4 qok-%s\\n' $((6*7))\n".as_slice());
         assert!(wait_for(&session, "ok-42"));
-        session.set_options(TermOptions { default_cursor_shape: CursorShape::Block, ..options });
-        assert_eq!(session.term.lock().cursor_style().shape, CursorShape::Underline);
+        session.set_options(TermOptions {
+            default_cursor_shape: CursorShape::Block,
+            ..options
+        });
+        assert_eq!(
+            session.term.lock().cursor_style().shape,
+            CursorShape::Underline
+        );
 
         // Resetting the request returns to the default.
         session.write(b"printf '\\033[0 qr-%s\\n' $((6*7))\n".as_slice());
@@ -897,7 +1221,10 @@ mod foreground_tests {
 
     #[test]
     fn cmdline_is_split_on_nul() {
-        assert_eq!(split_cmdline(b"ssh\0-l\0root\0host\0"), ["ssh", "-l", "root", "host"]);
+        assert_eq!(
+            split_cmdline(b"ssh\0-l\0root\0host\0"),
+            ["ssh", "-l", "root", "host"]
+        );
         assert_eq!(split_cmdline(b"ssh\0\0host\0"), ["ssh", "", "host"]);
         assert_eq!(split_cmdline(b"sh"), ["sh"]);
         assert!(split_cmdline(b"").is_empty());
@@ -908,9 +1235,21 @@ mod foreground_tests {
     #[test]
     fn foreground_command_of_a_running_shell() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 80, lines: 24 };
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let session = Session::new(1, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        let session = Session::new(
+            1,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
         session.write(b"sleep 30\n".as_slice());
         let end = Instant::now() + Duration::from_secs(5);
         let mut seen = None;
@@ -925,9 +1264,19 @@ mod foreground_tests {
         // Ctrl+C ends the sleep; the shell is in the foreground again.
         session.write(b"\x03".as_slice());
         let end = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < end && session.foreground_command().is_some_and(|argv| argv[0] == "sleep") {
+        while Instant::now() < end
+            && session
+                .foreground_command()
+                .is_some_and(|argv| argv[0] == "sleep")
+        {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert_ne!(session.foreground_command().map(|argv| argv[0].clone()).as_deref(), Some("sleep"));
+        assert_ne!(
+            session
+                .foreground_command()
+                .map(|argv| argv[0].clone())
+                .as_deref(),
+            Some("sleep")
+        );
     }
 }

@@ -303,14 +303,22 @@ pub mod dim {
     /// logical pixel (a whole device pixel at 200 % window scale) so that sizes that
     /// are equal stay equal and nothing ends up at an arbitrary fraction.
     pub fn apply(value: f32, factor: f32) -> f32 {
-        if factor == 1.0 { value } else { (value * factor * 2.0).round() / 2.0 }
+        if factor == 1.0 {
+            value
+        } else {
+            (value * factor * 2.0).round() / 2.0
+        }
     }
 
     /// Like [`apply`], but a positive value never drops below one logical pixel
     /// (borders and hairlines must not vanish when shrinking).
     pub fn apply_hairline(value: f32, factor: f32) -> f32 {
         let scaled = apply(value, factor);
-        if value > 0.0 { scaled.max(1.0) } else { scaled }
+        if value > 0.0 {
+            scaled.max(1.0)
+        } else {
+            scaled
+        }
     }
 
     /// The active factor (the bits of an `f32`), set by the app and read while building,
@@ -510,7 +518,11 @@ pub fn pill_padding() -> iced::Padding {
 // ---- Shadows ----
 
 fn shadow(color: Color, y: f32, blur: f32) -> Shadow {
-    Shadow { color, offset: Vector::new(0.0, dim::scaled(y)), blur_radius: dim::scaled(blur) }
+    Shadow {
+        color,
+        offset: Vector::new(0.0, dim::scaled(y)),
+        blur_radius: dim::scaled(blur),
+    }
 }
 
 /// Large dialogs (settings, pickers): `0 28px 64px`.
@@ -525,17 +537,29 @@ pub fn shadow_menu() -> Shadow {
 
 /// Search bar and small floating cards: `0 18px 40px`.
 pub fn shadow_card() -> Shadow {
-    shadow(with_alpha(tokens().shadow, tokens().shadow.a * 0.9), 18.0, 40.0)
+    shadow(
+        with_alpha(tokens().shadow, tokens().shadow.a * 0.9),
+        18.0,
+        40.0,
+    )
 }
 
 /// The floating tab: `0 2px 8px`.
 pub fn shadow_tab() -> Shadow {
-    shadow(with_alpha(tokens().shadow, tokens().shadow.a * 0.45), 2.0, 8.0)
+    shadow(
+        with_alpha(tokens().shadow, tokens().shadow.a * 0.45),
+        2.0,
+        8.0,
+    )
 }
 
 /// Bar docked at the bottom edge (broadcast input): shadow upwards, `0 -8px 24px`.
 pub fn shadow_bar_bottom() -> Shadow {
-    shadow(with_alpha(tokens().shadow, tokens().shadow.a * 0.55), -8.0, 24.0)
+    shadow(
+        with_alpha(tokens().shadow, tokens().shadow.a * 0.55),
+        -8.0,
+        24.0,
+    )
 }
 
 /// Glow around a highlighted pane (`0 0 0 3px` in the draft; iced shadows have
@@ -552,7 +576,11 @@ pub fn glow(color: Color) -> Shadow {
 // ---- Container styles ----
 
 fn border(color: Color, width: f32, radius: f32) -> Border {
-    Border { color, width, radius: radius.into() }
+    Border {
+        color,
+        width,
+        radius: radius.into(),
+    }
 }
 
 /// Which kind of surface a card is.
@@ -584,7 +612,11 @@ pub fn container_style(surface: Surface, radius: f32) -> impl Fn(&iced::Theme) -
                 background: Some(Background::Color(t.card)),
                 text_color: Some(t.text),
                 border: border(
-                    if surface == Surface::BroadcastBar { t.copper_border_soft } else { t.line },
+                    if surface == Surface::BroadcastBar {
+                        t.copper_border_soft
+                    } else {
+                        t.line
+                    },
                     dim::border_width(),
                     radius,
                 ),
@@ -603,7 +635,9 @@ pub fn container_style(surface: Surface, radius: f32) -> impl Fn(&iced::Theme) -
 
 /// The bar of a vertical scroll area: iced's default 10 px, scaled with the interface.
 pub fn scrollbar() -> iced::widget::scrollable::Scrollbar {
-    iced::widget::scrollable::Scrollbar::new().width(dim::scaled(10.0)).scroller_width(dim::scaled(10.0))
+    iced::widget::scrollable::Scrollbar::new()
+        .width(dim::scaled(10.0))
+        .scroller_width(dim::scaled(10.0))
 }
 
 /// Direction of a vertical scroll area with the scaled [`scrollbar`].
@@ -613,18 +647,28 @@ pub fn scroll_vertical() -> iced::widget::scrollable::Direction {
 
 /// A quiet scrollbar: no rail, a thin round scroller in a weak text colour that
 /// firms up on hover and while dragged.
-pub fn scrollbar_style(theme: &iced::Theme, status: iced::widget::scrollable::Status) -> iced::widget::scrollable::Style {
+pub fn scrollbar_style(
+    theme: &iced::Theme,
+    status: iced::widget::scrollable::Status,
+) -> iced::widget::scrollable::Style {
     use iced::widget::scrollable::Status;
     let mut style = iced::widget::scrollable::default(theme, status);
     let t = tokens();
     let firm = matches!(
         status,
-        Status::Hovered { is_vertical_scrollbar_hovered: true, .. } | Status::Dragged { is_vertical_scrollbar_dragged: true, .. }
+        Status::Hovered {
+            is_vertical_scrollbar_hovered: true,
+            ..
+        } | Status::Dragged {
+            is_vertical_scrollbar_dragged: true,
+            ..
+        }
     );
     for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
         rail.background = None;
         rail.border = Border::default();
-        rail.scroller.background = Background::Color(with_alpha(t.text_weak, if firm { 0.8 } else { 0.4 }));
+        rail.scroller.background =
+            Background::Color(with_alpha(t.text_weak, if firm { 0.8 } else { 0.4 }));
         rail.scroller.border = border(Color::TRANSPARENT, 0.0, dim::radius_pill());
     }
     style
@@ -632,7 +676,10 @@ pub fn scrollbar_style(theme: &iced::Theme, status: iced::widget::scrollable::St
 
 /// The dimming layer behind overlays.
 pub fn scrim_style(_: &iced::Theme) -> container::Style {
-    container::Style { background: Some(Background::Color(tokens().scrim)), ..container::Style::default() }
+    container::Style {
+        background: Some(Background::Color(tokens().scrim)),
+        ..container::Style::default()
+    }
 }
 
 /// Look of a pane's frame.
@@ -657,7 +704,10 @@ pub fn pane_style(kind: PaneKind) -> impl Fn(&iced::Theme) -> container::Style {
 
 /// Like the unscoped pane style, for a pane that is drawn in another scheme than the window
 /// (its profile's): the pane's own surface follows that scheme, the rest of the window does not.
-pub fn pane_style_in(kind: PaneKind, scheme: Option<Scheme>) -> impl Fn(&iced::Theme) -> container::Style {
+pub fn pane_style_in(
+    kind: PaneKind,
+    scheme: Option<Scheme>,
+) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| {
         let t = scheme.map_or_else(tokens, tokens_for);
         let (background, line, shadow) = match kind {
@@ -752,19 +802,66 @@ pub fn button_style(kind: ButtonKind) -> impl Fn(&iced::Theme, button::Status) -
 
 /// Style for a button with the given corner radius (8 standard, 9 in headers/dialogs,
 /// fully round for window buttons).
-pub fn button_style_with_radius(kind: ButtonKind, radius: f32) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+pub fn button_style_with_radius(
+    kind: ButtonKind,
+    radius: f32,
+) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_, status| {
         let t = tokens();
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let (background, text) = match (kind, status) {
             (_, button::Status::Disabled) => (Color::TRANSPARENT, t.text_weak),
-            (ButtonKind::Primary, _) => (if hovered { t.verdigris_hover } else { t.verdigris }, t.on_verdigris),
-            (ButtonKind::Copper, _) => (if hovered { t.copper_hover } else { t.copper }, t.on_copper),
-            (ButtonKind::Secondary, _) => (if hovered { t.fill_button_hover } else { t.fill_button }, t.text),
-            (ButtonKind::Ghost, _) => (if hovered { t.fill_subtle } else { Color::TRANSPARENT }, if hovered { t.text } else { t.text_tertiary }),
-            (ButtonKind::Soft, _) => (if hovered { t.verdigris_soft_strong } else { t.verdigris_soft }, t.verdigris_text),
-            (ButtonKind::SoftCopper, _) => (if hovered { t.copper_soft } else { over_alpha(t.copper_soft, 0.85) }, t.copper_text_strong),
-            (ButtonKind::Danger, _) => (if hovered { t.live_soft_strong } else { t.live_soft }, t.live_text),
+            (ButtonKind::Primary, _) => (
+                if hovered {
+                    t.verdigris_hover
+                } else {
+                    t.verdigris
+                },
+                t.on_verdigris,
+            ),
+            (ButtonKind::Copper, _) => {
+                (if hovered { t.copper_hover } else { t.copper }, t.on_copper)
+            }
+            (ButtonKind::Secondary, _) => (
+                if hovered {
+                    t.fill_button_hover
+                } else {
+                    t.fill_button
+                },
+                t.text,
+            ),
+            (ButtonKind::Ghost, _) => (
+                if hovered {
+                    t.fill_subtle
+                } else {
+                    Color::TRANSPARENT
+                },
+                if hovered { t.text } else { t.text_tertiary },
+            ),
+            (ButtonKind::Soft, _) => (
+                if hovered {
+                    t.verdigris_soft_strong
+                } else {
+                    t.verdigris_soft
+                },
+                t.verdigris_text,
+            ),
+            (ButtonKind::SoftCopper, _) => (
+                if hovered {
+                    t.copper_soft
+                } else {
+                    over_alpha(t.copper_soft, 0.85)
+                },
+                t.copper_text_strong,
+            ),
+            (ButtonKind::Danger, _) => (
+                if hovered {
+                    t.live_soft_strong
+                } else {
+                    t.live_soft
+                },
+                t.live_text,
+            ),
         };
         button::Style {
             background: (background.a > 0.0).then_some(Background::Color(background)),
@@ -777,7 +874,10 @@ pub fn button_style_with_radius(kind: ButtonKind, radius: f32) -> impl Fn(&iced:
 }
 
 fn over_alpha(color: Color, factor: f32) -> Color {
-    Color { a: color.a * factor, ..color }
+    Color {
+        a: color.a * factor,
+        ..color
+    }
 }
 
 #[cfg(test)]
@@ -794,18 +894,42 @@ mod tests {
             }
         }
         assert_eq!(dim::ui_scale(), 1.0);
-        assert_eq!((dim::header_height(), dim::pane_gap(), dim::font_ui(), dim::border_width()), (48.0, 8.0, 13.0, 1.0));
+        assert_eq!(
+            (
+                dim::header_height(),
+                dim::pane_gap(),
+                dim::font_ui(),
+                dim::border_width()
+            ),
+            (48.0, 8.0, 13.0, 1.0)
+        );
     }
 
     #[test]
     fn scale_is_proportional_at_larger_factors() {
         dim::with_ui_scale(150, || {
             assert_eq!(dim::ui_scale(), 1.5);
-            assert_eq!((dim::header_height(), dim::pane_gap(), dim::radius_pane(), dim::font_ui()), (72.0, 12.0, 18.0, 19.5));
+            assert_eq!(
+                (
+                    dim::header_height(),
+                    dim::pane_gap(),
+                    dim::radius_pane(),
+                    dim::font_ui()
+                ),
+                (72.0, 12.0, 18.0, 19.5)
+            );
             assert_eq!(dim::menu_width(), 450.0);
         });
         dim::with_ui_scale(200, || {
-            assert_eq!((dim::header_height(), dim::pane_gap(), dim::tab_height(), dim::font_heading()), (96.0, 16.0, 64.0, 32.0));
+            assert_eq!(
+                (
+                    dim::header_height(),
+                    dim::pane_gap(),
+                    dim::tab_height(),
+                    dim::font_heading()
+                ),
+                (96.0, 16.0, 64.0, 32.0)
+            );
             assert_eq!(dim::settings_width(), 1760.0);
             assert_eq!(dim::border_width(), 2.0);
         });
@@ -822,7 +946,10 @@ mod tests {
                 let scaled = dim::apply(value, factor);
                 assert_eq!(scaled * 2.0, (scaled * 2.0).round(), "{percent}% {value}");
                 assert!(scaled >= last, "monotonic at {percent}% {value}");
-                assert!((scaled - value * factor).abs() <= 0.25 + 1e-4, "{percent}% {value} -> {scaled}");
+                assert!(
+                    (scaled - value * factor).abs() <= 0.25 + 1e-4,
+                    "{percent}% {value} -> {scaled}"
+                );
                 // The same input always gives the same output.
                 assert_eq!(scaled, dim::apply(value, factor));
                 last = scaled;
@@ -869,7 +996,13 @@ mod tests {
     const SCHEMES: [(&str, &Tokens); 2] = [("dark", &DARK), ("light", &LIGHT)];
 
     fn luminance(c: Color) -> f32 {
-        let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let lin = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
         0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
     }
 
@@ -880,7 +1013,11 @@ mod tests {
     }
 
     fn rgb8(c: Color) -> (u8, u8, u8) {
-        ((c.r * 255.0).round() as u8, (c.g * 255.0).round() as u8, (c.b * 255.0).round() as u8)
+        (
+            (c.r * 255.0).round() as u8,
+            (c.g * 255.0).round() as u8,
+            (c.b * 255.0).round() as u8,
+        )
     }
 
     #[test]
@@ -919,14 +1056,27 @@ mod tests {
     #[test]
     fn tokens_for_returns_each_scheme_regardless_of_the_active_one() {
         colors::set_scheme(Scheme::PatinaLight);
-        assert_eq!(rgb8(tokens_for(Scheme::PatinaDark).window), (0x14, 0x11, 0x10));
+        assert_eq!(
+            rgb8(tokens_for(Scheme::PatinaDark).window),
+            (0x14, 0x11, 0x10)
+        );
         assert_eq!(rgb8(tokens().window), rgb8(LIGHT.window));
         colors::set_scheme(Scheme::PatinaDark);
         assert_eq!(rgb8(tokens_for(Scheme::PatinaLight).card), rgb8(LIGHT.card));
         assert_eq!(rgb8(tokens().card), rgb8(DARK.card));
         // The previews need all six key colors to differ between the schemes.
-        let (d, l) = (tokens_for(Scheme::PatinaDark), tokens_for(Scheme::PatinaLight));
-        for (a, b) in [(d.window, l.window), (d.pane, l.pane), (d.card, l.card), (d.text, l.text), (d.verdigris, l.verdigris), (d.copper, l.copper)] {
+        let (d, l) = (
+            tokens_for(Scheme::PatinaDark),
+            tokens_for(Scheme::PatinaLight),
+        );
+        for (a, b) in [
+            (d.window, l.window),
+            (d.pane, l.pane),
+            (d.card, l.card),
+            (d.text, l.text),
+            (d.verdigris, l.verdigris),
+            (d.copper, l.copper),
+        ] {
             assert_ne!(rgb8(a), rgb8(b));
         }
     }
@@ -935,9 +1085,15 @@ mod tests {
     fn terminal_text_matches_the_design() {
         // The designs draw terminal text in #E9E3D9 (dark) and #2A1F1A (light).
         let p = &colors::PATINA_DARK;
-        assert_eq!((p.foreground.r, p.foreground.g, p.foreground.b), (0xe9, 0xe3, 0xd9));
+        assert_eq!(
+            (p.foreground.r, p.foreground.g, p.foreground.b),
+            (0xe9, 0xe3, 0xd9)
+        );
         let p = &colors::PATINA_LIGHT;
-        assert_eq!((p.foreground.r, p.foreground.g, p.foreground.b), (0x2a, 0x1f, 0x1a));
+        assert_eq!(
+            (p.foreground.r, p.foreground.g, p.foreground.b),
+            (0x2a, 0x1f, 0x1a)
+        );
     }
 
     #[test]
@@ -959,7 +1115,11 @@ mod tests {
 
     #[test]
     fn terminal_background_is_the_pane_color() {
-        let rgb = |v: u32| alacritty_terminal::vte::ansi::Rgb { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 };
+        let rgb = |v: u32| alacritty_terminal::vte::ansi::Rgb {
+            r: (v >> 16) as u8,
+            g: (v >> 8) as u8,
+            b: v as u8,
+        };
         assert_eq!(colors::PATINA_DARK.background, rgb(PANE_DARK));
         assert_eq!(colors::PATINA_LIGHT.background, rgb(PANE_LIGHT));
         assert_eq!(colors::PATINA_DARK.cursor, rgb(COPPER_DARK));
@@ -970,7 +1130,12 @@ mod tests {
     #[test]
     fn text_is_readable_on_surfaces() {
         for (name, t) in SCHEMES {
-            let surfaces = [("window", t.window), ("pane", t.pane), ("card", t.card), ("pane_excluded", t.pane_excluded)];
+            let surfaces = [
+                ("window", t.window),
+                ("pane", t.pane),
+                ("card", t.card),
+                ("pane_excluded", t.pane_excluded),
+            ];
             for (sname, surface) in surfaces {
                 for (tname, text, min) in [
                     ("text", t.text, 7.0),
@@ -985,13 +1150,23 @@ mod tests {
                     ("info_text", t.info_text, 4.5),
                 ] {
                     let ratio = contrast(text, surface);
-                    assert!(ratio >= min, "{name}: {tname} on {sname}: {ratio:.2} < {min}");
+                    assert!(
+                        ratio >= min,
+                        "{name}: {tname} on {sname}: {ratio:.2} < {min}"
+                    );
                 }
                 // The design's weak text (#8A8178) is 4.32:1 on the dark card: it only
                 // carries shortcut hints there. Everywhere else it holds 4.5:1.
-                let min = if name == "dark" && sname == "card" { 4.3 } else { 4.5 };
+                let min = if name == "dark" && sname == "card" {
+                    4.3
+                } else {
+                    4.5
+                };
                 let ratio = contrast(t.text_weak, surface);
-                assert!(ratio >= min, "{name}: text_weak on {sname}: {ratio:.2} < {min}");
+                assert!(
+                    ratio >= min,
+                    "{name}: text_weak on {sname}: {ratio:.2} < {min}"
+                );
             }
         }
     }
@@ -1002,7 +1177,10 @@ mod tests {
         for (name, t) in SCHEMES {
             for (sname, surface) in [("window", t.window), ("pane", t.pane), ("card", t.card)] {
                 let ratio = contrast(t.focus_ring, surface);
-                assert!(ratio >= 3.0, "{name}: focus ring on {sname}: {ratio:.2} < 3");
+                assert!(
+                    ratio >= 3.0,
+                    "{name}: focus ring on {sname}: {ratio:.2} < 3"
+                );
             }
         }
     }
@@ -1015,7 +1193,11 @@ mod tests {
                 for (what, fill, text) in [
                     ("verdigris_soft", t.verdigris_soft, t.verdigris_text),
                     ("verdigris_soft", t.verdigris_soft, t.text),
-                    ("verdigris_soft_strong", t.verdigris_soft_strong, t.verdigris_text),
+                    (
+                        "verdigris_soft_strong",
+                        t.verdigris_soft_strong,
+                        t.verdigris_text,
+                    ),
                     ("copper_soft", t.copper_soft, t.copper_text_strong),
                     ("live_soft", t.live_soft, t.live_text),
                     ("live_soft_strong", t.live_soft_strong, t.live_text),
@@ -1027,7 +1209,10 @@ mod tests {
                     ("inset", t.inset, t.text_icon),
                 ] {
                     let ratio = contrast(text, over(fill, surface));
-                    assert!(ratio >= 4.5, "{name}: text on {what} over {sname}: {ratio:.2} < 4.5");
+                    assert!(
+                        ratio >= 4.5,
+                        "{name}: text on {what} over {sname}: {ratio:.2} < 4.5"
+                    );
                 }
             }
         }
@@ -1055,10 +1240,19 @@ mod tests {
             assert!(contrast(t.pane, t.window) > 1.03, "{name}: pane vs window");
             assert!(contrast(t.card, t.pane) > 1.03, "{name}: card vs pane");
             for (what, line) in [("line_subtle", t.line_subtle), ("line", t.line)] {
-                assert!(contrast(over(line, t.pane), t.pane) >= 1.1, "{name}: {what} on pane");
+                assert!(
+                    contrast(over(line, t.pane), t.pane) >= 1.1,
+                    "{name}: {what} on pane"
+                );
             }
-            assert!(contrast(over(t.line, t.card), t.card) >= 1.1, "{name}: card border");
-            assert!(contrast(t.verdigris, t.pane) >= 3.0, "{name}: verdigris border");
+            assert!(
+                contrast(over(t.line, t.card), t.card) >= 1.1,
+                "{name}: card border"
+            );
+            assert!(
+                contrast(t.verdigris, t.pane) >= 3.0,
+                "{name}: verdigris border"
+            );
             assert!(contrast(t.copper, t.pane) >= 3.0, "{name}: copper border");
             assert!(t.scrim.a >= 0.4, "{name}: scrim dims");
         }

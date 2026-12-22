@@ -94,7 +94,9 @@ fn match_term(term: &[char], text: &[char]) -> Option<(i32, Vec<usize>)> {
             }
         }
     }
-    let last = (0..n).filter(|&j| score[(m - 1) * n + j] > NONE).max_by_key(|&j| (score[(m - 1) * n + j], std::cmp::Reverse(j)))?;
+    let last = (0..n)
+        .filter(|&j| score[(m - 1) * n + j] > NONE)
+        .max_by_key(|&j| (score[(m - 1) * n + j], std::cmp::Reverse(j)))?;
     let best = score[(m - 1) * n + last];
     let mut positions = vec![0; m];
     let mut j = last;
@@ -124,12 +126,18 @@ pub fn fuzzy_match(query: &str, candidate: &str) -> Option<Match> {
         positions.extend(hit);
     }
     if positions.is_empty() {
-        return Some(Match { score: 0, positions });
+        return Some(Match {
+            score: 0,
+            positions,
+        });
     }
     positions.sort_unstable();
     positions.dedup();
     // Longer candidates rank a little lower than shorter ones that match equally well.
-    Some(Match { score: total - original.len() as i32 / 4, positions })
+    Some(Match {
+        score: total - original.len() as i32 / 4,
+        positions,
+    })
 }
 
 /// How much less a match in the secondary text (the other language, the hint) counts.
@@ -143,7 +151,10 @@ pub fn best_match(query: &str, primary: &str, secondary: &[&str]) -> Option<Matc
     let other = secondary
         .iter()
         .filter_map(|text| fuzzy_match(query, text))
-        .map(|found| Match { score: found.score - SECONDARY_PENALTY, positions: Vec::new() })
+        .map(|found| Match {
+            score: found.score - SECONDARY_PENALTY,
+            positions: Vec::new(),
+        })
         .max_by_key(|found| found.score);
     match (first, other) {
         (Some(first), Some(other)) if other.score > first.score => Some(other),
@@ -164,7 +175,10 @@ mod tests {
     fn subsequences_match_case_insensitively() {
         assert!(fuzzy_match("nt", "New tab").is_some());
         assert!(fuzzy_match("NEW", "new tab").is_some());
-        assert!(fuzzy_match("tbn", "New tab").is_none(), "letters must keep their order");
+        assert!(
+            fuzzy_match("tbn", "New tab").is_none(),
+            "letters must keep their order"
+        );
         assert!(fuzzy_match("x", "New tab").is_none());
         assert!(fuzzy_match("new tab and more", "New tab").is_none());
         // Umlauts and other letters.
@@ -174,9 +188,24 @@ mod tests {
 
     #[test]
     fn empty_query_matches_everything_without_highlight() {
-        assert_eq!(fuzzy_match("", "anything"), Some(Match { score: 0, positions: vec![] }));
-        assert_eq!(fuzzy_match("   ", "anything").map(|found| found.positions), Some(vec![]));
-        assert_eq!(fuzzy_match("", ""), Some(Match { score: 0, positions: vec![] }));
+        assert_eq!(
+            fuzzy_match("", "anything"),
+            Some(Match {
+                score: 0,
+                positions: vec![]
+            })
+        );
+        assert_eq!(
+            fuzzy_match("   ", "anything").map(|found| found.positions),
+            Some(vec![])
+        );
+        assert_eq!(
+            fuzzy_match("", ""),
+            Some(Match {
+                score: 0,
+                positions: vec![]
+            })
+        );
     }
 
     #[test]
@@ -184,7 +213,10 @@ mod tests {
         assert_eq!(fuzzy_match("new", "New tab").unwrap().positions, [0, 1, 2]);
         assert_eq!(fuzzy_match("nt", "New tab").unwrap().positions, [0, 4]);
         // Terms may come in any order; positions are merged and sorted.
-        assert_eq!(fuzzy_match("tab new", "New tab").unwrap().positions, [0, 1, 2, 4, 5, 6]);
+        assert_eq!(
+            fuzzy_match("tab new", "New tab").unwrap().positions,
+            [0, 1, 2, 4, 5, 6]
+        );
         // Positions count characters, not bytes.
         assert_eq!(fuzzy_match("ß", "Pane schließen").unwrap().positions, [11]);
     }
@@ -229,7 +261,10 @@ mod tests {
     #[test]
     fn secondary_texts_are_found_but_rank_behind_the_title() {
         let title = best_match("kopier", "Copy", &["Kopieren"]).unwrap();
-        assert!(title.positions.is_empty(), "a match in the other language has no highlight");
+        assert!(
+            title.positions.is_empty(),
+            "a match in the other language has no highlight"
+        );
         let direct = best_match("cop", "Copy", &["Kopieren"]).unwrap();
         assert_eq!(direct.positions, [0, 1, 2]);
         assert!(best_match("zzz", "Copy", &["Kopieren"]).is_none());

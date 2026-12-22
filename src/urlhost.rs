@@ -24,7 +24,8 @@ pub struct Parts<'a> {
 
 fn is_scheme(text: &str) -> bool {
     let mut chars = text.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
 /// Splits a URL (or a bare `host/path`) into its pieces. The authority ends at the
@@ -48,11 +49,19 @@ pub fn split(url: &str) -> Parts<'_> {
         }
     } else {
         match hostport.rfind(':') {
-            Some(colon) if hostport[colon + 1..].bytes().all(|b| b.is_ascii_digit()) => hostport.split_at(colon),
+            Some(colon) if hostport[colon + 1..].bytes().all(|b| b.is_ascii_digit()) => {
+                hostport.split_at(colon)
+            }
             _ => (hostport, ""),
         }
     };
-    Parts { prefix, userinfo, host, port, tail }
+    Parts {
+        prefix,
+        userinfo,
+        host,
+        port,
+        tail,
+    }
 }
 
 /// The host of a URL in lower case, without user information, port and trailing dot.
@@ -61,10 +70,53 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
+/// Is `host` (as [`split`] gives it) a host name a browser can reach: a bracketed IPv6
+/// literal (hex digits, `:` and `.`), or a name of ASCII letters, digits, `-`, `_` and `.`
+/// and non-ASCII characters (internationalised names; they ask before opening). `%XX`
+/// escapes are read as a browser does, decoded once; an invalid escape, or one that decodes
+/// to anything else, makes the host unusable. Characters such as `}`, `'`, `;` or `%` are
+/// not part of a host name (browsers refuse them or read them differently).
+pub fn valid_host(host: &str) -> bool {
+    if let Some(inner) = host.strip_prefix('[') {
+        return inner.strip_suffix(']').is_some_and(|inner| {
+            inner.contains(':')
+                && inner
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.'))
+        });
+    }
+    let decoded = if host.contains('%') {
+        match percent_decoded(host) {
+            Some(decoded) => decoded,
+            None => return false,
+        }
+    } else {
+        host.to_owned()
+    };
+    !decoded.is_empty()
+        && decoded.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '-' | '_' | '.')
+                || (!c.is_ascii() && !crate::cleantext::is_hidden(c) && !c.is_whitespace())
+        })
+}
+
+/// Is `port` (as [`split`] gives it) empty or `:` and digits?
+pub fn valid_port(port: &str) -> bool {
+    port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Does the host contain a non-ASCII character, an `xn--` label (an internationalised name) or a `%`
 /// (a browser decodes `%D0%B0pple.com` to the Cyrillic name)?
 pub fn is_idn(host: &str) -> bool {
-    !host.is_ascii() || host.contains('%') || host.split('.').any(|label| label.to_ascii_lowercase().starts_with("xn--"))
+    !host.is_ascii()
+        || host.contains('%')
+        || host
+            .split('.')
+            .any(|label| label.to_ascii_lowercase().starts_with("xn--"))
 }
 
 /// The host with its `%XX` escapes decoded, as a browser reads it. `None` if there is none or the
@@ -89,9 +141,21 @@ fn percent_decoded(host: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Full stops that browsers read like `.` in a host name.
+/// Full stops that browsers read like `.` in a host name (IDNA maps them): the ideographic,
+/// fullwidth and halfwidth ones (U+3002, U+FF0E, U+FF61), the one dot leader (U+2024) and
+/// the small full stop (U+FE52).
+pub fn is_browser_dot(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3002}' | '\u{ff0e}' | '\u{ff61}' | '\u{2024}' | '\u{fe52}'
+    )
+}
+
+/// The host with the [`is_browser_dot`] full stops as `.`.
 fn dots_to_ascii(host: &str) -> String {
-    host.chars().map(|c| if matches!(c, '\u{3002}' | '\u{ff0e}' | '\u{ff61}') { '.' } else { c }).collect()
+    host.chars()
+        .map(|c| if is_browser_dot(c) { '.' } else { c })
+        .collect()
 }
 
 /// The host in ASCII: every label with non-ASCII characters becomes `xn--…` (punycode).
@@ -119,7 +183,10 @@ pub fn ascii_host(host: &str) -> Option<String> {
 /// The host as it is compared: ASCII form, lower case, without a leading `www.`.
 pub fn comparable_host(host: &str) -> Option<String> {
     let ascii = ascii_host(host.trim_end_matches('.'))?;
-    let host = ascii.strip_prefix("www.").filter(|rest| !rest.is_empty()).unwrap_or(&ascii);
+    let host = ascii
+        .strip_prefix("www.")
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(&ascii);
     (!host.is_empty()).then(|| host.to_owned())
 }
 
@@ -198,11 +265,6 @@ pub fn punycode_encode(label: &str) -> Option<String> {
     Some(out)
 }
 
-/// Characters that are invisible or change the direction of text.
-fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-}
-
 /// Text made safe to show: control, invisible and direction characters become
 /// visible `\u{…}` escapes, line breaks and tabs a space.
 pub fn printable(text: &str) -> String {
@@ -210,7 +272,7 @@ pub fn printable(text: &str) -> String {
     for c in text.chars() {
         if matches!(c, '\n' | '\r' | '\t') {
             out.push(' ');
-        } else if c.is_control() || is_invisible(c) {
+        } else if crate::cleantext::is_hidden(c) {
             out.push_str(&format!("\\u{{{:x}}}", c as u32));
         } else {
             out.push(c);
@@ -219,14 +281,14 @@ pub fn printable(text: &str) -> String {
     out
 }
 
-/// `text` shortened to at most `max` characters by cutting out the middle (`…`),
+/// `text` shortened to at most `max` characters (at least 3) by cutting out the middle (`…`),
 /// keeping more of the start (where the host is) than of the end.
 pub fn truncate_middle(text: &str, max: usize) -> String {
+    let max = max.max(3);
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= max {
         return text.to_owned();
     }
-    let max = max.max(3);
     let tail = (max - 1) / 3;
     let head = max - 1 - tail;
     let mut out: String = chars[..head].iter().collect();
@@ -242,8 +304,15 @@ pub fn truncate_middle(text: &str, max: usize) -> String {
 pub fn display_url(url: &str) -> (String, bool) {
     let parts = split(url);
     let idn = is_idn(parts.host);
-    let host = if idn { ascii_host(parts.host).unwrap_or_else(|| printable_escaped(parts.host)) } else { parts.host.to_owned() };
-    let shown = format!("{}{}{}{}{}", parts.prefix, parts.userinfo, host, parts.port, parts.tail);
+    let host = if idn {
+        ascii_host(parts.host).unwrap_or_else(|| printable_escaped(parts.host))
+    } else {
+        parts.host.to_owned()
+    };
+    let shown = format!(
+        "{}{}{}{}{}",
+        parts.prefix, parts.userinfo, host, parts.port, parts.tail
+    );
     (printable(&shown), idn)
 }
 
@@ -253,8 +322,16 @@ pub fn display_url(url: &str) -> (String, bool) {
 /// start, not its end (the name that counts is at the end).
 pub fn display_url_short(url: &str, max: usize) -> String {
     let parts = split(url);
-    let host = if is_idn(parts.host) { ascii_host(parts.host).unwrap_or_else(|| printable_escaped(parts.host)) } else { parts.host.to_owned() };
-    let marker = if parts.userinfo.is_empty() { "" } else { "…@" };
+    let host = if is_idn(parts.host) {
+        ascii_host(parts.host).unwrap_or_else(|| printable_escaped(parts.host))
+    } else {
+        parts.host.to_owned()
+    };
+    let marker = if parts.userinfo.is_empty() {
+        ""
+    } else {
+        "…@"
+    };
     let prefix = printable(parts.prefix);
     let head = printable(&format!("{}{marker}{host}{}", parts.prefix, parts.port));
     let max = max.max(prefix.chars().count() + 4);
@@ -281,7 +358,15 @@ pub fn display_url_short(url: &str, max: usize) -> String {
 
 /// Every non-ASCII character as `\u{…}` (when punycode is not possible).
 fn printable_escaped(text: &str) -> String {
-    text.chars().map(|c| if c.is_ascii() { c.to_string() } else { format!("\\u{{{:x}}}", c as u32) }).collect()
+    text.chars()
+        .map(|c| {
+            if c.is_ascii() {
+                c.to_string()
+            } else {
+                format!("\\u{{{:x}}}", c as u32)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -291,7 +376,16 @@ mod tests {
     #[test]
     fn splits_urls_like_a_browser() {
         let parts = split("https://user:pw@Example.COM:8443/a?b#c");
-        assert_eq!(parts, Parts { prefix: "https://", userinfo: "user:pw@", host: "Example.COM", port: ":8443", tail: "/a?b#c" });
+        assert_eq!(
+            parts,
+            Parts {
+                prefix: "https://",
+                userinfo: "user:pw@",
+                host: "Example.COM",
+                port: ":8443",
+                tail: "/a?b#c"
+            }
+        );
         assert_eq!(split("http://[::1]:80/x").host, "[::1]");
         assert_eq!(split("http://[::1]:80/x").port, ":80");
         assert_eq!(split("www.example.com/path").host, "www.example.com");
@@ -306,8 +400,14 @@ mod tests {
     fn percent_encoded_hosts_are_decoded_like_a_browser_does() {
         assert!(is_idn("a%D0%B0pple.com") && is_idn("ex%61mple.com") && is_idn("a%zz.com"));
         assert_eq!(ascii_host("ex%61mple.com").as_deref(), Some("example.com"));
-        assert_eq!(ascii_host("a%D0%B0pple.com").as_deref(), Some("xn--apple-4ve.com"));
-        assert_eq!(comparable_host("WWW.ex%61mple.com").as_deref(), Some("example.com"));
+        assert_eq!(
+            ascii_host("a%D0%B0pple.com").as_deref(),
+            Some("xn--apple-4ve.com")
+        );
+        assert_eq!(
+            comparable_host("WWW.ex%61mple.com").as_deref(),
+            Some("example.com")
+        );
         // Not valid UTF-8 or not hex: left as it is.
         assert_eq!(ascii_host("a%FFb.com").as_deref(), Some("a%ffb.com"));
         assert_eq!(ascii_host("a%zz.com").as_deref(), Some("a%zz.com"));
@@ -316,18 +416,33 @@ mod tests {
 
     #[test]
     fn the_short_form_keeps_scheme_host_and_port_whole() {
-        assert_eq!(display_url_short("https://example.com/a/b", 80), "https://example.com/a/b");
-        assert_eq!(display_url_short("https://u:p@example.com:81/a", 80), "https://…@example.com:81/a");
-        assert_eq!(display_url_short("https://example.com/abcdefghijklmnop", 25), "https://example.com/abc…p");
+        assert_eq!(
+            display_url_short("https://example.com/a/b", 80),
+            "https://example.com/a/b"
+        );
+        assert_eq!(
+            display_url_short("https://u:p@example.com:81/a", 80),
+            "https://…@example.com:81/a"
+        );
+        assert_eq!(
+            display_url_short("https://example.com/abcdefghijklmnop", 25),
+            "https://example.com/abc…p"
+        );
         let shown = display_url_short(&format!("https://example.com/{}", "x".repeat(50)), 21);
-        assert!(shown.starts_with("https://example.com") && shown.chars().count() <= 22, "{shown}");
+        assert!(
+            shown.starts_with("https://example.com") && shown.chars().count() <= 22,
+            "{shown}"
+        );
         // Controls and direction characters in the path are made visible.
         assert!(display_url_short("https://example.com/\u{202e}x", 80).contains("\\u{202e}"));
     }
 
     #[test]
     fn host_of_is_lower_case_without_dot() {
-        assert_eq!(host_of("HTTPS://Example.COM./x").as_deref(), Some("example.com"));
+        assert_eq!(
+            host_of("HTTPS://Example.COM./x").as_deref(),
+            Some("example.com")
+        );
         assert_eq!(host_of("https://").as_deref(), None);
         assert_eq!(host_of("https://:80/").as_deref(), None);
         assert_eq!(host_of("http://[::1]/").as_deref(), Some("[::1]"));
@@ -337,7 +452,10 @@ mod tests {
     fn punycode_matches_the_known_vectors() {
         assert_eq!(punycode_encode("bücher").as_deref(), Some("bcher-kva"));
         assert_eq!(punycode_encode("münchen").as_deref(), Some("mnchen-3ya"));
-        assert_eq!(punycode_encode("ドメイン名例").as_deref(), Some("eckwd4c7cu47r2wf"));
+        assert_eq!(
+            punycode_encode("ドメイン名例").as_deref(),
+            Some("eckwd4c7cu47r2wf")
+        );
         assert_eq!(punycode_encode("аррӏе").as_deref(), Some("80ak6aa92e"));
         assert_eq!(punycode_encode("ü").as_deref(), Some("tda"));
         assert_eq!(punycode_encode("日本語").as_deref(), Some("wgv71a119e"));
@@ -345,20 +463,38 @@ mod tests {
 
     #[test]
     fn ascii_host_converts_only_the_labels_that_need_it() {
-        assert_eq!(ascii_host("bücher.example.de").as_deref(), Some("xn--bcher-kva.example.de"));
-        assert_eq!(ascii_host("аррӏе.com").as_deref(), Some("xn--80ak6aa92e.com"));
+        assert_eq!(
+            ascii_host("bücher.example.de").as_deref(),
+            Some("xn--bcher-kva.example.de")
+        );
+        assert_eq!(
+            ascii_host("аррӏе.com").as_deref(),
+            Some("xn--80ak6aa92e.com")
+        );
         assert_eq!(ascii_host("Example.COM").as_deref(), Some("example.com"));
         assert_eq!(ascii_host("BÜCHER.de").as_deref(), Some("xn--bcher-kva.de"));
-        assert_eq!(ascii_host("bücher\u{3002}de").as_deref(), Some("xn--bcher-kva.de"));
+        assert_eq!(
+            ascii_host("bücher\u{3002}de").as_deref(),
+            Some("xn--bcher-kva.de")
+        );
         assert_eq!(ascii_host("[::1]").as_deref(), Some("[::1]"));
     }
 
     #[test]
     fn comparable_hosts_ignore_case_www_and_the_dot() {
-        assert_eq!(comparable_host("WWW.Example.com.").as_deref(), Some("example.com"));
+        assert_eq!(
+            comparable_host("WWW.Example.com.").as_deref(),
+            Some("example.com")
+        );
         assert_eq!(comparable_host("www.").as_deref(), Some("www"));
-        assert_eq!(comparable_host("sub.www.example.com").as_deref(), Some("sub.www.example.com"));
-        assert_eq!(comparable_host("bücher.de"), comparable_host("xn--bcher-kva.de"));
+        assert_eq!(
+            comparable_host("sub.www.example.com").as_deref(),
+            Some("sub.www.example.com")
+        );
+        assert_eq!(
+            comparable_host("bücher.de"),
+            comparable_host("xn--bcher-kva.de")
+        );
     }
 
     #[test]
@@ -391,13 +527,28 @@ mod tests {
         assert!(cut.contains('…'));
         assert_eq!(truncate_middle("日本語日本語日本語", 5).chars().count(), 5);
         assert_eq!(truncate_middle("abcdefgh", 0).chars().count(), 3);
+        // Found by fuzzing (the link checks): a text shorter than 3 with a smaller limit.
+        assert_eq!(truncate_middle("a", 0), "a");
+        assert_eq!(truncate_middle("ab", 1), "ab");
     }
 
     #[test]
     fn display_shows_the_punycode_host() {
-        assert_eq!(display_url("https://аррӏе.com/login"), ("https://xn--80ak6aa92e.com/login".to_owned(), true));
-        assert_eq!(display_url("https://example.com:8080/a"), ("https://example.com:8080/a".to_owned(), false));
-        assert_eq!(display_url("https://xn--bcher-kva.de/"), ("https://xn--bcher-kva.de/".to_owned(), true));
-        assert_eq!(display_url("https://good.com@evil.com/"), ("https://good.com@evil.com/".to_owned(), false));
+        assert_eq!(
+            display_url("https://аррӏе.com/login"),
+            ("https://xn--80ak6aa92e.com/login".to_owned(), true)
+        );
+        assert_eq!(
+            display_url("https://example.com:8080/a"),
+            ("https://example.com:8080/a".to_owned(), false)
+        );
+        assert_eq!(
+            display_url("https://xn--bcher-kva.de/"),
+            ("https://xn--bcher-kva.de/".to_owned(), true)
+        );
+        assert_eq!(
+            display_url("https://good.com@evil.com/"),
+            ("https://good.com@evil.com/".to_owned(), false)
+        );
     }
 }

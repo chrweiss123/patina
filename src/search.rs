@@ -105,19 +105,36 @@ impl LineCell {
     }
 }
 
-/// Appends the cells of a grid row; empty cells become spaces. Spacers of wide
-/// characters are skipped, also the one at the end of a row whose wide character
-/// moved to the next row.
+/// Appends the cells of a grid row; empty cells become spaces, and so do hidden ones
+/// (SGR 8): what is not shown is not found by the search, not part of a URL and not
+/// part of a link's text. Spacers of wide characters are skipped, also the one at the
+/// end of a row whose wide character moved to the next row.
 fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
     let row = &grid[Line(line)];
     for col in 0..grid.columns() {
         let cell = &row[Column(col)];
-        if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+        if cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
             continue;
         }
-        let c = if cell.c == '\0' { ' ' } else { cell.c };
-        let width = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-        out.push(LineCell { c, line, col, width });
+        let c = if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) {
+            ' '
+        } else {
+            cell.c
+        };
+        let width = if cell.flags.contains(Flags::WIDE_CHAR) {
+            2
+        } else {
+            1
+        };
+        out.push(LineCell {
+            c,
+            line,
+            col,
+            width,
+        });
     }
 }
 
@@ -125,7 +142,10 @@ fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
 /// on the last cell of the row.
 fn wraps(grid: &Grid<Cell>, line: i32) -> bool {
     let columns = grid.columns();
-    columns > 0 && grid[Line(line)][Column(columns - 1)].flags.contains(Flags::WRAPLINE)
+    columns > 0
+        && grid[Line(line)][Column(columns - 1)]
+            .flags
+            .contains(Flags::WRAPLINE)
 }
 
 /// How many rows one piece of a logical line has at most.
@@ -183,7 +203,10 @@ fn push_joined_cells(grid: &Grid<Cell>, first: i32, last: i32, out: &mut Vec<Lin
     for line in first..=last {
         push_row_cells(grid, line, out);
     }
-    let used = out[start..].iter().rposition(|cell| cell.c != ' ').map_or(0, |i| i + 1);
+    let used = out[start..]
+        .iter()
+        .rposition(|cell| cell.c != ' ')
+        .map_or(0, |i| i + 1);
     out.truncate(start + used);
 }
 
@@ -212,8 +235,15 @@ struct Needle {
 impl Needle {
     /// `None` for an empty query (nothing to search).
     fn new(query: &str, case_sensitive: bool) -> Option<Self> {
-        let chars: Vec<char> = query.chars().take(MAX_QUERY_CHARS).map(|c| fold(c, case_sensitive)).collect();
-        (!chars.is_empty()).then_some(Self { chars, case_sensitive })
+        let chars: Vec<char> = query
+            .chars()
+            .take(MAX_QUERY_CHARS)
+            .map(|c| fold(c, case_sensitive))
+            .collect();
+        (!chars.is_empty()).then_some(Self {
+            chars,
+            case_sensitive,
+        })
     }
 }
 
@@ -243,7 +273,10 @@ fn scan(
                 if found.len() >= MAX_MATCHES {
                     return (true, scanned);
                 }
-                found.push(Match { start: cells[i].first(), end: cells[i + n - 1].last() });
+                found.push(Match {
+                    start: cells[i].first(),
+                    end: cells[i + n - 1].last(),
+                });
                 i += n;
             } else {
                 i += 1;
@@ -310,8 +343,15 @@ impl Anchor {
     fn take<T>(term: &Term<T>, found: Match) -> Self {
         let grid = term.grid();
         let first = (found.start.line - CONTEXT_ROWS).max(grid.topmost_line().0);
-        let rows = (first..=found.end.line).map(|line| row_text(grid, line)).collect();
-        Self { found, history: term.history_size(), first, rows }
+        let rows = (first..=found.end.line)
+            .map(|line| row_text(grid, line))
+            .collect();
+        Self {
+            found,
+            history: term.history_size(),
+            first,
+            rows,
+        }
     }
 
     /// Does the grid show the remembered rows `shift` lines higher up? Rows that
@@ -339,7 +379,9 @@ impl Anchor {
             .enumerate()
             .rev()
             .filter(|(_, m)| {
-                m.start.col == old.start.col && m.end.col == old.end.col && m.end.line - m.start.line == rows
+                m.start.col == old.start.col
+                    && m.end.col == old.end.col
+                    && m.end.line - m.start.line == rows
             })
             .take(MAX_CANDIDATES)
             .find(|(_, m)| self.fits(grid, old.start.line - m.start.line))
@@ -446,14 +488,20 @@ enum Plan {
     /// The old result is valid for the old history: its lines have moved up by
     /// `shift` rows. Search again from row `from`, and from the top through row
     /// `head_end` (the first logical line, which lost its beginning to the history limit).
-    Incremental { shift: i32, from: i32, head_end: Option<i32> },
+    Incremental {
+        shift: i32,
+        from: i32,
+        head_end: Option<i32>,
+    },
 }
 
 impl Mark {
     fn take<T>(term: &Term<T>) -> Self {
         let grid = term.grid();
         let history = term.history_size();
-        let mut lines: Vec<usize> = (0..PROBES).map(|i| (history * i).div_ceil(PROBES - 1).max(1)).collect();
+        let mut lines: Vec<usize> = (0..PROBES)
+            .map(|i| (history * i).div_ceil(PROBES - 1).max(1))
+            .collect();
         lines.dedup();
         let probes = if history == 0 {
             Vec::new()
@@ -463,7 +511,11 @@ impl Mark {
                 .filter(|&back| back <= history)
                 .map(|back| {
                     let line = -(back as i32);
-                    Probe { line, id: row_id(grid, line), hash: row_hash(grid, line) }
+                    Probe {
+                        line,
+                        id: row_id(grid, line),
+                        hash: row_hash(grid, line),
+                    }
                 })
                 .collect()
         };
@@ -503,7 +555,8 @@ impl Mark {
         for probe in &self.probes {
             let line = probe.line - shift;
             // Probes at the top may have left the history in the meantime.
-            if line >= top && (row_id(grid, line) != probe.id || row_hash(grid, line) != probe.hash) {
+            if line >= top && (row_id(grid, line) != probe.id || row_hash(grid, line) != probe.hash)
+            {
                 return Plan::Full;
             }
         }
@@ -512,7 +565,11 @@ impl Mark {
         let from = piece_containing(grid, -shift).0;
         match head_end {
             Some(end) if end >= from => Plan::Full,
-            _ => Plan::Incremental { shift, from, head_end },
+            _ => Plan::Incremental {
+                shift,
+                from,
+                head_end,
+            },
         }
     }
 }
@@ -573,7 +630,12 @@ impl SearchState {
             None
         } else {
             // First match from the top edge, otherwise the last (most recent) one before it.
-            Some(self.matches.iter().position(|m| m.start.line >= top).unwrap_or(self.matches.len() - 1))
+            Some(
+                self.matches
+                    .iter()
+                    .position(|m| m.start.line >= top)
+                    .unwrap_or(self.matches.len() - 1),
+            )
         };
         self.reveal_current(term);
         self.remember(term);
@@ -606,13 +668,13 @@ impl SearchState {
         self.remember(term);
     }
 
-    /// New output in the pane: the matches are updated right away after a quiet
-    /// period, otherwise by [`Self::tick`] (see [`Pacer`]).
-    pub fn output<T>(&mut self, term: &Term<T>, now: Instant) {
+    /// New output in the pane. `true` if the matches are to be updated right away
+    /// with [`Self::refresh`] (after a quiet period); otherwise a later [`Self::due`]
+    /// says when (see [`Pacer`]). Needs no terminal, so the caller locks it only for a scan.
+    #[must_use]
+    pub fn output(&mut self, now: Instant) -> bool {
         self.pacer.output();
-        if self.pacer.due(now) {
-            self.refresh(term);
-        }
+        self.pacer.due(now)
     }
 
     /// New output in a pane nobody looks at: only noted, searched when the tab is shown again.
@@ -620,13 +682,15 @@ impl SearchState {
         self.pacer.output();
     }
 
-    /// Searches pending output if it is time for it; `true` if the matches were updated.
-    pub fn tick<T>(&mut self, term: &Term<T>, now: Instant) -> bool {
-        let due = self.pacer.due(now);
-        if due {
-            self.refresh(term);
-        }
-        due
+    /// Is it time to search the pending output with [`Self::refresh`]?
+    pub fn due(&self, now: Instant) -> bool {
+        self.pacer.due(now)
+    }
+
+    /// Lets the next scan wait as if the last one had finished at `at`.
+    #[cfg(test)]
+    pub(crate) fn hold_scans_until(&mut self, at: Instant) {
+        self.pacer.scanned(at, at);
     }
 
     /// Is output waiting to be searched (a timer is needed)?
@@ -691,7 +755,14 @@ impl SearchState {
             _ => Plan::Full,
         };
         let shift = match (plan, needle) {
-            (Plan::Incremental { shift, from, head_end }, Some(needle)) => {
+            (
+                Plan::Incremental {
+                    shift,
+                    from,
+                    head_end,
+                },
+                Some(needle),
+            ) => {
                 self.scan_changes(term, &needle, shift, from, head_end);
                 Some(shift)
             }
@@ -708,13 +779,23 @@ impl SearchState {
     /// The old matches that lie in rows that cannot have changed, moved up by
     /// `shift`, plus new ones from the head (the first logical line, through row
     /// `head_end`, if any) and from row `from` down.
-    fn scan_changes<T>(&mut self, term: &Term<T>, needle: &Needle, shift: i32, from: i32, head_end: Option<i32>) {
+    fn scan_changes<T>(
+        &mut self,
+        term: &Term<T>,
+        needle: &Needle,
+        shift: i32,
+        from: i32,
+        head_end: Option<i32>,
+    ) {
         let grid = term.grid();
         let mut found = Vec::new();
         let mut truncated = false;
         let keep_after = match head_end {
             Some(end) => {
-                truncated = scan(grid, grid.topmost_line().0, needle, &mut found, |last| last >= end).0;
+                truncated = scan(grid, grid.topmost_line().0, needle, &mut found, |last| {
+                    last >= end
+                })
+                .0;
                 end
             }
             None => grid.topmost_line().0 - 1,
@@ -724,7 +805,9 @@ impl SearchState {
                 start: Pos::new(m.start.line - shift, m.start.col),
                 end: Pos::new(m.end.line - shift, m.end.col),
             };
-            let first = self.matches.partition_point(|m| m.start.line - shift <= keep_after);
+            let first = self
+                .matches
+                .partition_point(|m| m.start.line - shift <= keep_after);
             let end = self.matches.partition_point(|m| m.end.line - shift < from);
             found.extend(self.matches[first..end.max(first)].iter().map(moved));
             if found.len() > MAX_MATCHES {
@@ -740,7 +823,10 @@ impl SearchState {
 
     /// Notes the current match and the rows around it for the next [`Self::refresh`].
     fn remember<T>(&mut self, term: &Term<T>) {
-        self.anchor = self.current.and_then(|i| self.matches.get(i)).map(|&found| Anchor::take(term, found));
+        self.anchor = self
+            .current
+            .and_then(|i| self.matches.get(i))
+            .map(|&found| Anchor::take(term, found));
     }
 
     fn reveal_current<T: EventListener>(&self, term: &mut Term<T>) {
@@ -756,12 +842,20 @@ impl SearchState {
         }
         match self.current {
             None => tr("No matches").to_owned(),
-            Some(i) => format!("{}/{}{}", i + 1, self.matches.len(), if self.truncated { "+" } else { "" }),
+            Some(i) => format!(
+                "{}/{}{}",
+                i + 1,
+                self.matches.len(),
+                if self.truncated { "+" } else { "" }
+            ),
         }
     }
 
     pub fn highlight(&self) -> Highlight<'_> {
-        Highlight { matches: &self.matches, current: self.current }
+        Highlight {
+            matches: &self.matches,
+            current: self.current,
+        }
     }
 }
 
@@ -773,14 +867,25 @@ pub struct Highlight<'a> {
 }
 
 impl<'a> Highlight<'a> {
-    pub const NONE: Highlight<'static> = Highlight { matches: &[], current: None };
+    pub const NONE: Highlight<'static> = Highlight {
+        matches: &[],
+        current: None,
+    };
 
     /// Cursor over the matches that touch the visible rows `top..=bottom` (grid
     /// coordinates), also those that start above or end below them.
     pub fn visible(&self, top: i32, bottom: i32) -> MatchCursor<'a> {
         let first = self.matches.partition_point(|m| m.end.line < top);
-        let last = self.matches.partition_point(|m| m.start.line <= bottom).max(first);
-        MatchCursor { matches: &self.matches[first..last], base: first, current: self.current, next: 0 }
+        let last = self
+            .matches
+            .partition_point(|m| m.start.line <= bottom)
+            .max(first);
+        MatchCursor {
+            matches: &self.matches[first..last],
+            base: first,
+            current: self.current,
+            next: 0,
+        }
     }
 }
 
@@ -805,7 +910,11 @@ impl MatchCursor<'_> {
         }
         let m = self.matches.get(self.next)?;
         if m.start <= at {
-            Some(if self.current == Some(self.base + self.next) { MatchKind::Active } else { MatchKind::Normal })
+            Some(if self.current == Some(self.base + self.next) {
+                MatchKind::Active
+            } else {
+                MatchKind::Normal
+            })
         } else {
             None
         }
@@ -836,7 +945,10 @@ pub fn bar(state: &SearchState, anim: f32) -> Element<'_, SearchMsg> {
                 .padding(0)
                 .width(Length::Fill)
                 .style(overlay::bare_input_style),
-            text(state.counter()).size(dim::font_small()).color(t.text_tertiary).wrapping(iced::widget::text::Wrapping::None),
+            text(state.counter())
+                .size(dim::font_small())
+                .color(t.text_tertiary)
+                .wrapping(iced::widget::text::Wrapping::None),
         ]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center),
@@ -846,11 +958,21 @@ pub fn bar(state: &SearchState, anim: f32) -> Element<'_, SearchMsg> {
     .height(Length::Fixed(dim::scaled(34.0)))
     .align_y(iced::alignment::Vertical::Center)
     .style(overlay::field_frame_style(dim::radius_button(), true));
-    let case = button(container(text("Aa").size(dim::font_small()).font(fonts::UI_SEMIBOLD)).center_y(Length::Fill))
-        .padding([0.0, dim::space_m()])
-        .height(Length::Fixed(dim::scaled(30.0)))
-        .on_press(SearchMsg::ToggleCase)
-        .style(theme::button_style_with_radius(if state.case_sensitive { ButtonKind::Soft } else { ButtonKind::Ghost }, dim::scaled(7.0)));
+    let case = button(
+        container(text("Aa").size(dim::font_small()).font(fonts::UI_SEMIBOLD))
+            .center_y(Length::Fill),
+    )
+    .padding([0.0, dim::space_m()])
+    .height(Length::Fixed(dim::scaled(30.0)))
+    .on_press(SearchMsg::ToggleCase)
+    .style(theme::button_style_with_radius(
+        if state.case_sensitive {
+            ButtonKind::Soft
+        } else {
+            ButtonKind::Ghost
+        },
+        dim::scaled(7.0),
+    ));
     let content = row![
         field,
         case,
@@ -860,7 +982,10 @@ pub fn bar(state: &SearchState, anim: f32) -> Element<'_, SearchMsg> {
     ]
     .spacing(dim::space_xs())
     .align_y(iced::Alignment::Center);
-    overlay::card(content, CardKind::Floating, anim).padding(dim::space_s()).width(Length::Fixed(dim::search_width())).into()
+    overlay::card(content, CardKind::Floating, anim)
+        .padding(dim::space_s())
+        .width(Length::Fixed(dim::search_width()))
+        .into()
 }
 
 #[cfg(test)]
@@ -901,8 +1026,16 @@ pub(crate) mod tests {
     }
 
     /// Like [`term_with`] with a history of `history` lines.
-    pub(crate) fn term_with_history(lines: usize, columns: usize, history: usize, input: &str) -> Term<Quiet> {
-        let config = Config { scrolling_history: history, ..Config::default() };
+    pub(crate) fn term_with_history(
+        lines: usize,
+        columns: usize,
+        history: usize,
+        input: &str,
+    ) -> Term<Quiet> {
+        let config = Config {
+            scrolling_history: history,
+            ..Config::default()
+        };
         let mut term = Term::new(config, &Size(lines, columns), Quiet);
         feed(&mut term, input);
         term
@@ -916,13 +1049,20 @@ pub(crate) mod tests {
 
     /// A match within one row.
     fn one_row(line: i32, start: usize, end: usize) -> Match {
-        Match { start: Pos::new(line, start), end: Pos::new(line, end) }
+        Match {
+            start: Pos::new(line, start),
+            end: Pos::new(line, end),
+        }
     }
 
     /// The text of the current match's first row.
     fn current_row(state: &SearchState, term: &Term<Quiet>) -> String {
         let found = state.matches[state.current.expect("a current match")];
-        row_text(term.grid(), found.start.line).into_iter().collect::<String>().trim_end().to_owned()
+        row_text(term.grid(), found.start.line)
+            .into_iter()
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
     }
 
     #[test]
@@ -932,11 +1072,7 @@ pub(crate) mod tests {
         assert!(!truncated);
         assert_eq!(
             found,
-            vec![
-                one_row(0, 0, 4),
-                one_row(1, 0, 4),
-                one_row(1, 6, 10),
-            ]
+            vec![one_row(0, 0, 4), one_row(1, 0, 4), one_row(1, 6, 10),]
         );
         let (exact, _) = find_all(&term, "Hello", true);
         assert_eq!(exact, vec![one_row(0, 0, 4)]);
@@ -984,7 +1120,10 @@ pub(crate) mod tests {
         state.step(false, &mut term);
         assert_eq!(state.counter(), "1/2");
         let offset = term.grid().display_offset() as i32;
-        assert!((0..5).contains(&(found[0].start.line + offset)), "match visible");
+        assert!(
+            (0..5).contains(&(found[0].start.line + offset)),
+            "match visible"
+        );
 
         // Next jumps to the second one, wrapping around returns to the first.
         state.step(true, &mut term);
@@ -1014,7 +1153,10 @@ pub(crate) mod tests {
     fn cursor_marks_cells_in_order() {
         let term = term_with(3, 20, "ab ab\r\nab\r\n");
         let (matches, _) = find_all(&term, "ab", false);
-        let highlight = Highlight { matches: &matches, current: Some(1) };
+        let highlight = Highlight {
+            matches: &matches,
+            current: Some(1),
+        };
         let mut cursor = highlight.visible(0, 2);
         let mut kinds = Vec::new();
         for line in 0..3 {
@@ -1022,7 +1164,10 @@ pub(crate) mod tests {
                 kinds.push((line, col, cursor.kind_at(line, col)));
             }
         }
-        let marked: Vec<_> = kinds.into_iter().filter_map(|(l, c, k)| k.map(|k| (l, c, k))).collect();
+        let marked: Vec<_> = kinds
+            .into_iter()
+            .filter_map(|(l, c, k)| k.map(|k| (l, c, k)))
+            .collect();
         assert_eq!(
             marked,
             vec![
@@ -1049,7 +1194,13 @@ pub(crate) mod tests {
         // 10 columns: "abcdefghER" wraps, "ROR" continues on the next row.
         let term = term_with(3, 10, "abcdefghERROR\r\n");
         let (found, _) = find_all(&term, "error", false);
-        assert_eq!(found, vec![Match { start: Pos::new(0, 8), end: Pos::new(1, 2) }]);
+        assert_eq!(
+            found,
+            vec![Match {
+                start: Pos::new(0, 8),
+                end: Pos::new(1, 2)
+            }]
+        );
         // A hard line break is not joined.
         let term = term_with(3, 10, "abc\r\ndef\r\n");
         assert!(find_all(&term, "cd", false).0.is_empty());
@@ -1060,7 +1211,13 @@ pub(crate) mod tests {
         // 5 columns: the wide character does not fit after "abcd", a spacer fills column 4.
         let term = term_with(3, 5, "abcd\u{65e5}\u{672c}\r\n");
         let (found, _) = find_all(&term, "d\u{65e5}", false);
-        assert_eq!(found, vec![Match { start: Pos::new(0, 3), end: Pos::new(1, 1) }]);
+        assert_eq!(
+            found,
+            vec![Match {
+                start: Pos::new(0, 3),
+                end: Pos::new(1, 1)
+            }]
+        );
         let (found, _) = find_all(&term, "\u{672c}", false);
         assert_eq!(found, vec![one_row(1, 2, 3)]);
     }
@@ -1072,11 +1229,16 @@ pub(crate) mod tests {
         let term = term_with(60, 100, &long);
         let grid = term.grid();
         let all: Vec<_> = pieces(grid).collect();
-        assert!(all.iter().all(|(first, last)| last - first < rows_per_piece(grid)));
+        assert!(all
+            .iter()
+            .all(|(first, last)| last - first < rows_per_piece(grid)));
         assert_eq!(all[0], (0, 39));
         assert_eq!(all[1], (40, 49));
         for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-            let piece = all.iter().find(|(first, last)| (*first..=*last).contains(&line)).unwrap();
+            let piece = all
+                .iter()
+                .find(|(first, last)| (*first..=*last).contains(&line))
+                .unwrap();
             assert_eq!(piece_containing(grid, line), *piece, "line {line}");
         }
     }
@@ -1085,7 +1247,10 @@ pub(crate) mod tests {
     fn cursor_marks_matches_over_several_rows() {
         let term = term_with(3, 10, "abcdefghERROR\r\n");
         let (matches, _) = find_all(&term, "error", false);
-        let highlight = Highlight { matches: &matches, current: Some(0) };
+        let highlight = Highlight {
+            matches: &matches,
+            current: Some(0),
+        };
         let marked = |top: i32| {
             let mut cursor = highlight.visible(top, 2);
             let mut marked = Vec::new();
@@ -1130,17 +1295,24 @@ pub(crate) mod tests {
         let mut state = SearchState::new(0);
         state.set_query("error", &mut term);
         // Select the "error" below "x 7".
-        while row_text(term.grid(), state.matches[state.current.unwrap()].start.line - 1)
-            .into_iter()
-            .collect::<String>()
-            .trim_end()
+        while row_text(
+            term.grid(),
+            state.matches[state.current.unwrap()].start.line - 1,
+        )
+        .into_iter()
+        .collect::<String>()
+        .trim_end()
             != "x 7"
         {
             state.step(true, &mut term);
         }
         let above = |state: &SearchState, term: &Term<Quiet>| {
             let line = state.matches[state.current.unwrap()].start.line - 1;
-            row_text(term.grid(), line).into_iter().collect::<String>().trim_end().to_owned()
+            row_text(term.grid(), line)
+                .into_iter()
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
         };
         for n in 11..=12 {
             feed(&mut term, &block(n));
@@ -1197,21 +1369,30 @@ pub(crate) mod tests {
     /// Random text from a tiny alphabet, so that matches are frequent; sometimes with wide characters.
     fn noise(rng: &mut Rng, max: usize) -> String {
         let alphabet = ["a", "b", "a", "b", " ", "A", "\u{65e5}", "ab"];
-        (0..rng.below(max + 1)).map(|_| rng.pick(&alphabet)).collect()
+        (0..rng.below(max + 1))
+            .map(|_| rng.pick(&alphabet))
+            .collect()
     }
 
     /// One random change of the terminal content (not of its size); rarely one that
     /// clears the screen or the history or switches the screen.
     fn random_output(rng: &mut Rng) -> String {
         if rng.below(30) == 0 {
-            return rng.pick(&["\x1b[2J\x1b[H", "\x1b[3J", "\x1b[?1049h", "\x1b[?1049l"]).to_owned();
+            return rng
+                .pick(&["\x1b[2J\x1b[H", "\x1b[3J", "\x1b[?1049h", "\x1b[?1049l"])
+                .to_owned();
         }
         match rng.below(10) {
             0..=4 => format!("{}\r\n", noise(rng, 30)),
             5 => noise(rng, 10),
             6 => format!("\x1b[H{}", noise(rng, 8)),
             7 => format!("\x1b[2;5r\x1b[5;1H\r\n{}\x1b[r", noise(rng, 8)),
-            _ => format!("{}\r\n{}\r\n{}\r\n", noise(rng, 12), noise(rng, 40), noise(rng, 12)),
+            _ => format!(
+                "{}\r\n{}\r\n{}\r\n",
+                noise(rng, 12),
+                noise(rng, 40),
+                noise(rng, 12)
+            ),
         }
     }
 
@@ -1236,7 +1417,10 @@ pub(crate) mod tests {
             let mut state = SearchState::new(0);
             state.set_query(queries[rng.below(queries.len())], &mut term);
             for step in 0..120 {
-                let context = format!("seed {seed} step {step} history {history} query {:?}", state.query);
+                let context = format!(
+                    "seed {seed} step {step} history {history} query {:?}",
+                    state.query
+                );
                 match rng.below(20) {
                     // A new query is always a full search.
                     0 => state.set_query(rng.pick(&queries), &mut term),
@@ -1252,8 +1436,12 @@ pub(crate) mod tests {
                         for _ in 0..1 + rng.below(6) {
                             feed(&mut term, &random_output(&mut rng));
                         }
-                        let usable = state.mark.as_ref().is_some_and(|m| m.plan(&term) != Plan::Full);
-                        incremental += usize::from(usable && !state.query.is_empty() && !state.truncated);
+                        let usable = state
+                            .mark
+                            .as_ref()
+                            .is_some_and(|m| m.plan(&term) != Plan::Full);
+                        incremental +=
+                            usize::from(usable && !state.query.is_empty() && !state.truncated);
                         total += 1;
                         state.refresh(&term);
                     }
@@ -1262,7 +1450,10 @@ pub(crate) mod tests {
             }
         }
         // The shortcut must really be taken most of the time, or the test proves nothing.
-        assert!(incremental * 4 > total, "incremental {incremental} of {total}");
+        assert!(
+            incremental * 4 > total,
+            "incremental {incremental} of {total}"
+        );
     }
 
     #[test]
@@ -1293,10 +1484,17 @@ pub(crate) mod tests {
         feed(&mut term, "line 301 ab\r\nline 302 ab\r\n");
         let plan = state.mark.as_ref().unwrap().plan(&term);
         match plan {
-            Plan::Incremental { shift, from, head_end } => {
+            Plan::Incremental {
+                shift,
+                from,
+                head_end,
+            } => {
                 assert_eq!(shift, 2);
                 assert!(from >= -3, "searching again from row {from}");
-                assert!(head_end.is_some(), "the history limit dropped rows at the top");
+                assert!(
+                    head_end.is_some(),
+                    "the history limit dropped rows at the top"
+                );
             }
             Plan::Full => panic!("expected an incremental scan"),
         }
@@ -1313,7 +1511,10 @@ pub(crate) mod tests {
         let mark = state.mark.clone().unwrap();
         // Output moves the content: incremental.
         feed(&mut term, "more\r\n");
-        assert!(matches!(mark.plan(&term), Plan::Incremental { shift: 1, .. }));
+        assert!(matches!(
+            mark.plan(&term),
+            Plan::Incremental { shift: 1, .. }
+        ));
         // The history was cleared: everything is new.
         let mut cleared = term_with_history(5, 20, 20, &input);
         feed(&mut cleared, "\x1b[3J");
@@ -1361,7 +1562,10 @@ pub(crate) mod tests {
         let mut state = SearchState::new(0);
         state.set_query("error", &mut term);
         state.step(false, &mut term);
-        let wanted = row_text(term.grid(), state.matches[state.current.unwrap()].start.line - 1);
+        let wanted = row_text(
+            term.grid(),
+            state.matches[state.current.unwrap()].start.line - 1,
+        );
         for n in 11..=20 {
             feed(&mut term, &block(n));
             state.refresh(&term);
@@ -1428,20 +1632,21 @@ pub(crate) mod tests {
         assert_eq!(state.matches.len(), 1);
         // Right after the query there is a gap; output waits for the tick.
         feed(&mut term, "error 2\r\n");
-        state.output(&term, base);
+        assert!(!state.output(base));
         assert!(state.pending());
         assert_eq!(state.matches.len(), 1);
         feed(&mut term, "error 3\r\n");
-        state.output(&term, base + Duration::from_millis(10));
-        assert!(!state.tick(&term, base + Duration::from_millis(20)));
-        assert!(state.tick(&term, base + Duration::from_secs(1)));
+        assert!(!state.output(base + Duration::from_millis(10)));
+        assert!(!state.due(base + Duration::from_millis(20)));
+        assert!(state.due(base + Duration::from_secs(1)));
+        state.refresh(&term);
         assert!(!state.pending());
         assert_eq!(state.matches.len(), 3);
-        // Nothing pending: the tick does nothing.
-        assert!(!state.tick(&term, base + Duration::from_secs(2)));
+        // Nothing pending: nothing is due.
+        assert!(!state.due(base + Duration::from_secs(2)));
         // Stepping uses current results even if the timer has not fired yet.
         feed(&mut term, "error 4\r\n");
-        state.output(&term, Instant::now());
+        let _ = state.output(Instant::now());
         state.step(true, &mut term);
         assert_eq!(state.matches.len(), 4);
         assert!(!state.pending());

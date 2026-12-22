@@ -103,7 +103,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+O            | Split pane below                               | `split_below`   |
 | Ctrl+Shift+E            | Split pane to the right                        | `split_beside`  |
 | Ctrl+Shift+W            | Close pane (the last one: tab, then window)    | `close_pane`    |
-| Ctrl+Shift+Z            | Maximise the pane / bring the others back      | `maximize_pane` |
+| Ctrl+Shift+X            | Maximise the pane / bring the others back      | `maximize_pane` |
 | Alt+Left / Right / Up / Down | Focus neighboring pane                    | `focus_left`, `focus_right`, `focus_up`, `focus_down` |
 | Ctrl+Shift+Alt+Left / Right / Up / Down | Move the pane one place that way (swaps with its neighbour) | `move_pane_left`, `move_pane_right`, `move_pane_up`, `move_pane_down` |
 | Ctrl+Shift+C            | Copy selection                                 | `copy`          |
@@ -145,7 +145,7 @@ cancels.
   Drag a pane by its name pill to move it: drop it on the left, right, top or
   bottom quarter of another pane to place it beside that pane, or on the middle
   to swap the two. Esc cancels. Only named panes show the pill (Ctrl+Shift+R),
-  and it only moves panes within their tab. Ctrl+Shift+Z (or the command
+  and it only moves panes within their tab. Ctrl+Shift+X (or the command
   palette) shows one pane alone in its tab: the others keep running (and stay in
   a broadcast) but are hidden, with a "maximised" pill (click it to restore).
   Moving the focus, closing the pane or splitting brings the layout back; it is
@@ -163,15 +163,19 @@ cancels.
   also keeps the mouse while the view is scrolled back and in a pane whose
   process has ended. The application keypad (DECKPAM) and focus reports
   (mode 1004) are supported as well.
-- Ctrl+click on an `http`/`https` address opens it in the browser.
+- Ctrl+click on an `http`/`https` address opens it in the browser; holding Ctrl over it
+  shows its real target at the bottom edge of the pane. An address with a user name in
+  front of the host or with a non-ASCII host asks first, as program links do. Hidden text
+  (SGR 8) ends an address, so what opens is what is shown.
 - Links that programs send (OSC 8, e.g. `ls --hyperlink`, `gcc`, `ripgrep`) are underlined
   subtly. Hover one to see its real target at the bottom edge of the pane (long
   addresses shortened in the path, never in the host; non-ASCII host names in punycode) and the whole link
   underlined; Ctrl+click opens it. Only `http` and `https` targets that pass the same check
   as plain addresses count; everything else (`file:`, `javascript:`, `ssh:`, …) is plain
   text. Patina asks first ("Open anyway?", Cancel is the default) if anything in the link
-  text (any word, such as "Log in at paypal.com", also with punctuation around it, an IP
-  address or an `[IPv6]` literal) looks like an address of another host than the target,
+  text (any word, such as "Log in at paypal.com", also with punctuation around it or cut
+  into several links, an IP address or an `[IPv6]` literal; text glued to the link counts,
+  hidden text does not) looks like an address of another host than the target,
   if the target host has non-ASCII characters (or `%` escapes), or if the target has a user
   name in front of the host (`https://name@host/`). As with plain addresses, nothing is clickable while a program uses the mouse
   (hold Shift to get it back).
@@ -292,7 +296,9 @@ integration). The files come from `assets/shell-integration/` (compiled in) and 
 written on demand to `$XDG_RUNTIME_DIR/patina/shell-integration/`
 (else `$XDG_STATE_HOME/patina/…`, by default `~/.local/state/patina/…`) with
 mode 600 in directories with mode 700; an identical file is not rewritten, so
-no packaging step is needed. The scripts keep `$?`, your `PROMPT_COMMAND` /
+no packaging step is needed. Every directory on the way must be yours and not
+writable by others (the runtime directory must be private); otherwise the next
+place is tried, and without one the shell starts without integration. The scripts keep `$?`, your `PROMPT_COMMAND` /
 `PS1` / prompt functions, do nothing twice (also in nested shells) and only act
 when `TERM_PROGRAM=patina` (Patina sets it, together with
 `TERM_PROGRAM_VERSION`, in every pane). They do not use bash-preexec; the bash
@@ -382,8 +388,8 @@ cannot be changed) starts your usual shell, exactly as Patina always did.
 * **Colour scheme** (Global, System or any of the [colour schemes](#colour-schemes)) paints the terminal text area
   of that profile's panes (and the pane's own surface) in that scheme; the
   window, its bars and dialogs always follow the global scheme.
-  "System" follows the window when it follows the system, otherwise it is the
-  desktop's scheme at the time the setting was applied.
+  "System" follows the window when it follows the system, otherwise it follows
+  the desktop's scheme on its own (as "Follow system" does, see Settings).
 * **Arguments** are split on white space; `'...'` keeps everything, `"..."`
   understands `\"` and `\\`, a backslash makes the next character literal.
   Nothing is expanded (no `$VAR`, `~`, globs or commands) and nothing goes
@@ -716,7 +722,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
-| Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop) |
+| Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop). − and + step by 10; a typed value applies on Enter or when the field is left (Escape or an invalid value keeps the old one) |
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
@@ -741,16 +747,25 @@ The live host pattern and the command list are applied after a short pause
 in typing, when you switch pages or when you close the dialog. Host lists
 (`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
 (`$XDG_STATE_HOME/patina/host-history.json`) are separate files, mode 600:
-Save, Delete and Clear write them at once.
+Save, Delete and Clear write them at once. Before a save rewrites a
+`hosts.toml` with content Patina cannot keep (comments, unknown keys or
+tables, lists without a name or with a duplicate name), the file is first
+copied to `hosts.toml.bak`, as for `config.toml`.
 
-"Follow system" asks `gsettings` for `color-scheme` (`prefer-dark`,
+"Follow system" reads the desktop's `color-scheme` from the XDG desktop
+portal (`org.freedesktop.portal.Settings`, namespace `org.freedesktop.appearance`:
+dark, light or no preference) and then listens to its change signal, so a
+switch on the desktop shows at once. Both go through `gdbus` (part of GLib; a
+local process with a fixed argument list, no shell), which runs only while
+something follows the system. "No preference" (what GNOME reports for its
+light style) is decided like `default` below. Without a portal (or without
+`gdbus`) Patina asks `gsettings` for `color-scheme` (`prefer-dark`,
 `prefer-light`), then looks at `$GTK_THEME`. If `color-scheme` is `default`
 (what GNOME Settings writes for "Light"), the `gtk-theme` setting decides: a
 name containing "dark" means dark, any other name light. Without any of these
-hints it falls back to dark. While "Follow system" is selected, Patina asks
-again every 30 seconds in the background and switches the colours when the
-desktop changed (no restart needed); a failed or slow `gsettings` call changes
-nothing. With a fixed scheme nothing is checked.
+hints it falls back to dark. Without a portal Patina asks again every 30
+seconds in the background while "Follow system" is selected; a failed or slow
+call changes nothing. With a fixed scheme nothing is checked.
 
 A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
 Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
@@ -857,7 +872,8 @@ confirm_commands = [
   or duplicate shortcuts. Files larger than 1 MiB are ignored.
 - When Patina saves (zoom, settings dialog) over a file it could not fully take
   in (not UTF-8, larger than 1 MiB, lines it cannot parse, unknown settings or
-  sections, duplicates, a newer `version`), it first copies that file to
+  sections, duplicates, a newer `version`, or comments of your own: Patina
+  writes the file anew and keeps only its own header), it first copies that file to
   `config.toml.bak` (mode 600) and says so in the notice bar. A backup made
   during the current run is never overwritten: if the file needs another one,
   the save is refused with a notice until you fix the file or move the backup
@@ -930,7 +946,10 @@ when you close the window and every few seconds while something changes. At
 the next start it is restored if "Restore session" is on. A directory that no
 longer exists falls back to your home directory; an unreadable or foreign
 file is ignored and a single fresh tab opens. Closing the last pane with
-`exit` does not overwrite the saved session with an empty one. Up to 256 tabs
+`exit` does not overwrite the saved session with an empty one. Only the first
+Patina window restores and saves the session (a lock file `session.json.lock`
+next to it tells them apart); a second window started while it runs opens a
+single fresh tab and leaves the saved session alone. Up to 256 tabs
 are restored; a tab with more than 256 panes or splits nested deeper than 100
 levels is left out.
 
@@ -970,6 +989,8 @@ overridden under Settings, General, Language.
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No
   passwords, keys or tokens are stored. Teleport is only asked when `tsh` is
   installed and logged in, with a time limit.
+
+To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 
 ## Crash reports and log
 
@@ -1012,6 +1033,13 @@ whatever the setting says. They are also off when the system turns animations
 off (`gsettings get org.gnome.desktop.interface enable-animations` is `false`;
 asked at startup and at most once a minute when an animation would start).
 Nothing ticks while no animation runs.
+
+## How Patina is built
+
+Patina is developed with AI assistance (Claude Code). The maintainer plans the
+features, makes the decisions, reviews the changes and tests them. The checks in
+CI (tests, clippy, rustfmt, cargo-deny, cargo-audit, fuzzing; see
+[`SECURITY.md`](SECURITY.md)) run on every change.
 
 ## License
 

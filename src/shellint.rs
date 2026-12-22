@@ -6,7 +6,9 @@
 //! plain local shell they are written to a per-user directory
 //! (`$XDG_RUNTIME_DIR/patina/shell-integration/`, else
 //! `$XDG_STATE_HOME/patina/shell-integration/`; directories 0700, files 0600), so
-//! no packaging change is needed. Nothing else is installed and nothing in the
+//! no packaging change is needed. Every directory on the way must be a real directory
+//! of this user that others cannot write to (the runtime directory must be 0700);
+//! otherwise the next one is tried, and without one the shell starts without integration. Nothing else is installed and nothing in the
 //! user's own files is touched.
 //!
 //! # How each shell gets the integration
@@ -27,7 +29,7 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub const BASH_SCRIPT: &str = include_str!("../assets/shell-integration/patina.bash");
@@ -62,9 +64,15 @@ pub struct Files {
 impl Files {
     /// Files below `dir`; `None` if the path could not be quoted safely inside the generated files.
     pub fn in_dir(dir: &Path) -> Option<Self> {
-        let files = Self { dir: dir.to_owned() };
+        let files = Self {
+            dir: dir.to_owned(),
+        };
         // Every path that goes into a generated file or an argument must be safe.
-        files.all().iter().all(|path| safe_path(path).is_some()).then_some(files)
+        files
+            .all()
+            .iter()
+            .all(|path| safe_path(path).is_some())
+            .then_some(files)
     }
 
     fn bash_script(&self) -> PathBuf {
@@ -84,7 +92,13 @@ impl Files {
     }
 
     fn all(&self) -> [PathBuf; 5] {
-        [self.bash_script(), self.bash_rc(), self.zsh_script(), self.zsh_dir().join(".zshrc"), self.fish_script()]
+        [
+            self.bash_script(),
+            self.bash_rc(),
+            self.zsh_script(),
+            self.zsh_dir().join(".zshrc"),
+            self.fish_script(),
+        ]
     }
 
     /// Every file with its content.
@@ -94,20 +108,64 @@ impl Files {
             (self.bash_script(), BASH_SCRIPT.to_owned()),
             (self.bash_rc(), bash_rc(&quoted(self.bash_script()))),
             (self.zsh_script(), ZSH_SCRIPT.to_owned()),
-            (self.zsh_dir().join(".zshenv"), zshenv(&quoted(self.zsh_dir()))),
-            (self.zsh_dir().join(".zshrc"), zshrc(&quoted(self.zsh_script()))),
+            (
+                self.zsh_dir().join(".zshenv"),
+                zshenv(&quoted(self.zsh_dir())),
+            ),
+            (
+                self.zsh_dir().join(".zshrc"),
+                zshrc(&quoted(self.zsh_script())),
+            ),
             (self.fish_script(), FISH_SCRIPT.to_owned()),
         ]
     }
 
-    /// Writes the files (directories 0700, files 0600), leaving those that are up to date alone.
-    pub fn install(&self) -> io::Result<()> {
-        make_dir(&self.dir)?;
-        make_dir(&self.zsh_dir())?;
+    /// Writes the files below `base` (directories 0700, files 0600), leaving those that are
+    /// up to date alone. The shell runs these files, so every directory on the way must be a
+    /// real directory (not a link) of this user that nobody else can write to; otherwise
+    /// someone else could swap the scripts for their own. Fails if one is not.
+    pub fn install(&self, base: &Base) -> io::Result<()> {
+        let uid = effective_uid();
+        if !base.runtime
+            && matches!(fs::symlink_metadata(&base.path), Err(err) if err.kind() == io::ErrorKind::NotFound)
+        {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&base.path)?;
+        }
+        // The XDG spec demands a runtime directory that only its owner can enter.
+        check_dir(&base.path, uid, if base.runtime { 0o077 } else { 0o022 })?;
+        let below = self
+            .dir
+            .strip_prefix(&base.path)
+            .map_err(|_| io::Error::other("the folder is not below its base"))?;
+        let mut dir = base.path.clone();
+        for part in below.components() {
+            dir.push(part);
+            own_dir(&dir, uid)?;
+        }
+        own_dir(&self.zsh_dir(), uid)?;
         for (path, content) in self.contents() {
             write_file(&path, &content)?;
         }
         Ok(())
+    }
+}
+
+/// A folder the generated files are placed below.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Base {
+    pub path: PathBuf,
+    /// `$XDG_RUNTIME_DIR`: used only if it exists and is private (0700). Otherwise it is the
+    /// state folder, which is created when missing and must not be writable by others.
+    pub runtime: bool,
+}
+
+impl Base {
+    /// The generated files below this folder (`patina/shell-integration`).
+    pub fn files(&self) -> Option<Files> {
+        Files::in_dir(&self.path.join("patina").join("shell-integration"))
     }
 }
 
@@ -123,31 +181,84 @@ pub struct Plan {
 /// Program, arguments and environment that start `program` (a shell of `kind`) with the
 /// integration. `user_zdotdir` is the `ZDOTDIR` of our own environment, if any.
 pub fn plan(kind: Kind, program: &str, files: &Files, user_zdotdir: Option<&str>) -> Plan {
-    let path = |path: PathBuf| path.to_str().expect("paths were checked in `in_dir`").to_owned();
+    let path = |path: PathBuf| {
+        path.to_str()
+            .expect("paths were checked in `in_dir`")
+            .to_owned()
+    };
     let (args, env) = match kind {
-        Kind::Bash => (vec!["--rcfile".to_owned(), path(files.bash_rc())], Vec::new()),
+        Kind::Bash => (
+            vec!["--rcfile".to_owned(), path(files.bash_rc())],
+            Vec::new(),
+        ),
         Kind::Zsh => (
             Vec::new(),
             vec![
                 ("ZDOTDIR".to_owned(), path(files.zsh_dir())),
-                ("PATINA_USER_ZDOTDIR".to_owned(), user_zdotdir.unwrap_or_default().to_owned()),
+                (
+                    "PATINA_USER_ZDOTDIR".to_owned(),
+                    user_zdotdir.unwrap_or_default().to_owned(),
+                ),
             ],
         ),
         Kind::Fish => (
-            vec!["--init-command".to_owned(), format!("source {}", quote(&files.fish_script()).expect("checked"))],
+            vec![
+                "--init-command".to_owned(),
+                format!("source {}", quote(&files.fish_script()).expect("checked")),
+            ],
             Vec::new(),
         ),
     };
-    Plan { program: program.to_owned(), args, env }
+    Plan {
+        program: program.to_owned(),
+        args,
+        env,
+    }
 }
 
-/// Where the generated files go: the runtime directory, or the state directory without one.
-pub fn default_dir(runtime: Option<&str>, state: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
-    let absolute = |value: Option<&str>| value.filter(|v| Path::new(v).is_absolute()).map(PathBuf::from);
-    let base = absolute(runtime)
-        .or_else(|| absolute(state))
-        .or_else(|| absolute(home).map(|home| home.join(".local").join("state")))?;
-    Some(base.join("patina").join("shell-integration"))
+/// Where the generated files can go, best first: the runtime directory, then the state
+/// directory. Relative or missing values are not used.
+pub fn bases(runtime: Option<&str>, state: Option<&str>, home: Option<&str>) -> Vec<Base> {
+    let absolute = |value: Option<&str>| {
+        value
+            .filter(|v| Path::new(v).is_absolute())
+            .map(PathBuf::from)
+    };
+    let state =
+        absolute(state).or_else(|| absolute(home).map(|home| home.join(".local").join("state")));
+    let runtime = absolute(runtime).map(|path| Base {
+        path,
+        runtime: true,
+    });
+    runtime
+        .into_iter()
+        .chain(state.map(|path| Base {
+            path,
+            runtime: false,
+        }))
+        .collect()
+}
+
+/// Installs the files below the first of `bases` where that is possible and safe.
+fn install_first(bases: &[Base]) -> io::Result<Files> {
+    let mut last = io::Error::other("no folder for the shell integration");
+    for base in bases {
+        let Some(files) = base.files() else {
+            continue;
+        };
+        match files.install(base) {
+            Ok(()) => return Ok(files),
+            Err(err) => {
+                log::warn!(
+                    "shell integration files not written below the {} folder: {:?}",
+                    if base.runtime { "runtime" } else { "state" },
+                    err.kind()
+                );
+                last = err;
+            }
+        }
+    }
+    Err(last)
 }
 
 /// Everything needed to start the user's login shell (from `$SHELL`) with the integration:
@@ -167,14 +278,18 @@ pub fn prepare(shell: Option<&str>) -> Option<Plan> {
 /// the caller) and its kind are already known.
 pub fn prepare_kind(kind: Kind, program: &str) -> Option<Plan> {
     let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let dir = default_dir(env("XDG_RUNTIME_DIR").as_deref(), env("XDG_STATE_HOME").as_deref(), env("HOME").as_deref())?;
-    let files = Files::in_dir(&dir)?;
-    if let Err(err) = files.install() {
-        eprintln!("Shell integration not available: {err}");
-        log::warn!("shell integration files could not be written: {:?}", err.kind());
-        return None;
+    let bases = bases(
+        env("XDG_RUNTIME_DIR").as_deref(),
+        env("XDG_STATE_HOME").as_deref(),
+        env("HOME").as_deref(),
+    );
+    match install_first(&bases) {
+        Ok(files) => Some(plan(kind, program, &files, env("ZDOTDIR").as_deref())),
+        Err(err) => {
+            eprintln!("Shell integration not available: {err}");
+            None
+        }
     }
-    Some(plan(kind, program, &files, env("ZDOTDIR").as_deref()))
 }
 
 /// Whether a pane gets the integration: the setting is on and the pane is a plain local
@@ -185,7 +300,9 @@ pub fn wanted(enabled: bool, plain_shell: bool) -> bool {
 
 /// The shell of this user as the environment says (`$SHELL`).
 pub fn login_shell() -> Option<String> {
-    std::env::var("SHELL").ok().filter(|shell| !shell.is_empty())
+    std::env::var("SHELL")
+        .ok()
+        .filter(|shell| !shell.is_empty())
 }
 
 /// The path as text if it can be put inside single quotes in bash, zsh and fish
@@ -195,7 +312,9 @@ fn safe_path(path: &Path) -> Option<&str> {
     let text = path.to_str()?;
     let safe = path.is_absolute()
         && !text.is_empty()
-        && !text.chars().any(|c| c.is_control() || matches!(c, '\'' | '"' | '\\' | '$' | '`'));
+        && !text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\'' | '"' | '\\' | '$' | '`'));
     safe.then_some(text)
 }
 
@@ -240,8 +359,38 @@ fn zshrc(script: &str) -> String {
     )
 }
 
-fn make_dir(path: &Path) -> io::Result<()> {
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+/// The effective user id of this process.
+fn effective_uid() -> u32 {
+    // SAFETY: `geteuid` has no preconditions, touches no memory of ours and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Whether a directory (`symlink_metadata`, so a link is not followed) can be trusted: a real
+/// directory owned by `uid` without any of the `forbidden` mode bits.
+fn trusted(meta: &fs::Metadata, uid: u32, forbidden: u32) -> bool {
+    meta.file_type().is_dir() && meta.uid() == uid && meta.mode() & forbidden == 0
+}
+
+fn check_dir(path: &Path, uid: u32, forbidden: u32) -> io::Result<()> {
+    if trusted(&fs::symlink_metadata(path)?, uid, forbidden) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "a folder for the shell integration is a link, belongs to someone else or others may write to it",
+        ))
+    }
+}
+
+/// A directory of our own: created (0700) when missing, then checked and made private.
+fn own_dir(path: &Path, uid: u32) -> io::Result<()> {
+    match fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(err),
+    }
+    check_dir(path, uid, 0o022)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
 /// Writes a file (mode 0600) through a temporary file in the same directory, unless it is already right.
@@ -251,7 +400,11 @@ fn write_file(path: &Path, content: &str) -> io::Result<()> {
     }
     let temp = path.with_extension(format!("tmp{}", std::process::id()));
     let _ = fs::remove_file(&temp);
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)?;
     file.write_all(content.as_bytes())?;
     drop(file);
     fs::rename(&temp, path).inspect_err(|_| {
@@ -274,16 +427,34 @@ mod tests {
         assert_eq!(kind("/usr/bin/zsh"), Some(Kind::Zsh));
         assert_eq!(kind("/usr/local/bin/fish"), Some(Kind::Fish));
         assert_eq!(kind("bash"), Some(Kind::Bash));
-        for other in ["/bin/sh", "/bin/dash", "/bin/rbash", "/usr/bin/zsh5", "-bash", "/usr/bin/nu", "", "/", "/bin/xbash"] {
+        for other in [
+            "/bin/sh",
+            "/bin/dash",
+            "/bin/rbash",
+            "/usr/bin/zsh5",
+            "-bash",
+            "/usr/bin/nu",
+            "",
+            "/",
+            "/bin/xbash",
+        ] {
             assert_eq!(kind(other), None, "{other}");
         }
     }
 
     #[test]
     fn bash_gets_an_rcfile() {
-        let plan = plan(Kind::Bash, "/bin/bash", &files("/run/user/1000/patina/shell-integration"), None);
+        let plan = plan(
+            Kind::Bash,
+            "/bin/bash",
+            &files("/run/user/1000/patina/shell-integration"),
+            None,
+        );
         assert_eq!(plan.program, "/bin/bash");
-        assert_eq!(plan.args, ["--rcfile", "/run/user/1000/patina/shell-integration/bashrc"]);
+        assert_eq!(
+            plan.args,
+            ["--rcfile", "/run/user/1000/patina/shell-integration/bashrc"]
+        );
         assert!(plan.env.is_empty());
     }
 
@@ -295,42 +466,207 @@ mod tests {
         assert_eq!(
             plan.env,
             [
-                ("ZDOTDIR".to_owned(), "/run/user/1000/patina/shell-integration/zdotdir".to_owned()),
+                (
+                    "ZDOTDIR".to_owned(),
+                    "/run/user/1000/patina/shell-integration/zdotdir".to_owned()
+                ),
                 ("PATINA_USER_ZDOTDIR".to_owned(), String::new()),
             ]
         );
         let plan = super::plan(Kind::Zsh, "/usr/bin/zsh", &f, Some("/home/me/.config/zsh"));
-        assert_eq!(plan.env[1], ("PATINA_USER_ZDOTDIR".to_owned(), "/home/me/.config/zsh".to_owned()));
+        assert_eq!(
+            plan.env[1],
+            (
+                "PATINA_USER_ZDOTDIR".to_owned(),
+                "/home/me/.config/zsh".to_owned()
+            )
+        );
     }
 
     #[test]
     fn fish_sources_the_script_after_its_configuration() {
-        let plan = plan(Kind::Fish, "/usr/bin/fish", &files("/run/user/1000/patina/shell-integration"), None);
-        assert_eq!(plan.args, ["--init-command", "source '/run/user/1000/patina/shell-integration/patina.fish'"]);
+        let plan = plan(
+            Kind::Fish,
+            "/usr/bin/fish",
+            &files("/run/user/1000/patina/shell-integration"),
+            None,
+        );
+        assert_eq!(
+            plan.args,
+            [
+                "--init-command",
+                "source '/run/user/1000/patina/shell-integration/patina.fish'"
+            ]
+        );
         assert!(plan.env.is_empty());
     }
 
     #[test]
     fn unsafe_directories_are_refused() {
-        for bad in ["/tmp/it's", "/tmp/a\"b", "/tmp/a\\b", "/tmp/a$b", "/tmp/a`b", "/tmp/a\nb", "/tmp/a\tb", "relative/dir", ""] {
+        for bad in [
+            "/tmp/it's",
+            "/tmp/a\"b",
+            "/tmp/a\\b",
+            "/tmp/a$b",
+            "/tmp/a`b",
+            "/tmp/a\nb",
+            "/tmp/a\tb",
+            "relative/dir",
+            "",
+        ] {
             assert!(Files::in_dir(Path::new(bad)).is_none(), "{bad:?}");
         }
         // Spaces and non-ASCII letters are fine inside single quotes.
         let f = files("/home/jörg müller/state/patina");
-        let rc = &f.contents().iter().find(|(path, _)| path.ends_with("bashrc")).unwrap().1.clone();
-        assert!(rc.contains(". '/home/jörg müller/state/patina/patina.bash'\n"), "{rc}");
+        let rc = &f
+            .contents()
+            .iter()
+            .find(|(path, _)| path.ends_with("bashrc"))
+            .unwrap()
+            .1
+            .clone();
+        assert!(
+            rc.contains(". '/home/jörg müller/state/patina/patina.bash'\n"),
+            "{rc}"
+        );
     }
 
     #[test]
     fn the_directory_comes_from_the_runtime_or_state_directory() {
-        let dir = |r, s, h| default_dir(r, s, h).map(|p| p.display().to_string());
-        assert_eq!(dir(Some("/run/user/1"), Some("/s"), Some("/h")).as_deref(), Some("/run/user/1/patina/shell-integration"));
-        assert_eq!(dir(None, Some("/s"), Some("/h")).as_deref(), Some("/s/patina/shell-integration"));
-        assert_eq!(dir(None, None, Some("/h")).as_deref(), Some("/h/.local/state/patina/shell-integration"));
+        let dir = |r, s, h| {
+            bases(r, s, h)
+                .iter()
+                .map(|base| {
+                    let files = base.files().unwrap();
+                    (files.dir.display().to_string(), base.runtime)
+                })
+                .collect::<Vec<_>>()
+        };
+        let owned = |list: &[(&str, bool)]| {
+            list.iter()
+                .map(|(path, runtime)| (path.to_string(), *runtime))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            dir(Some("/run/user/1"), Some("/s"), Some("/h")),
+            owned(&[
+                ("/run/user/1/patina/shell-integration", true),
+                ("/s/patina/shell-integration", false)
+            ])
+        );
+        assert_eq!(
+            dir(None, Some("/s"), Some("/h")),
+            owned(&[("/s/patina/shell-integration", false)])
+        );
+        assert_eq!(
+            dir(None, None, Some("/h")),
+            owned(&[("/h/.local/state/patina/shell-integration", false)])
+        );
         // Relative or missing values are not used.
-        assert_eq!(dir(Some("run"), None, Some("/h")).as_deref(), Some("/h/.local/state/patina/shell-integration"));
-        assert_eq!(dir(None, None, None), None);
-        assert_eq!(dir(Some("rel"), Some("rel"), Some("rel")), None);
+        assert_eq!(
+            dir(Some("run"), None, Some("/h")),
+            owned(&[("/h/.local/state/patina/shell-integration", false)])
+        );
+        assert!(dir(None, None, None).is_empty());
+        assert!(dir(Some("rel"), Some("rel"), Some("rel")).is_empty());
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn only_private_folders_of_this_user_are_trusted() {
+        let temp = crate::test_dir::TempDir::new();
+        let uid = effective_uid();
+        let meta = |path: &Path| fs::symlink_metadata(path).unwrap();
+        assert!(trusted(&meta(temp.path()), uid, 0o077));
+        // Someone else's folder (another uid) is never trusted.
+        assert!(!trusted(&meta(temp.path()), uid.wrapping_add(1), 0o077));
+        set_mode(temp.path(), 0o755);
+        assert!(trusted(&meta(temp.path()), uid, 0o022));
+        assert!(!trusted(&meta(temp.path()), uid, 0o077));
+        set_mode(temp.path(), 0o777);
+        assert!(!trusted(&meta(temp.path()), uid, 0o022));
+        set_mode(temp.path(), 0o700);
+        // A link to a good folder and a file are not folders.
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(temp.path(), &link).unwrap();
+        assert!(!trusted(&meta(&link), uid, 0o022));
+        let file = temp.path().join("file");
+        fs::write(&file, "").unwrap();
+        set_mode(&file, 0o600);
+        assert!(!trusted(&meta(&file), uid, 0o022));
+    }
+
+    #[test]
+    fn folders_others_could_change_are_refused() {
+        let state = |path: &Path| Base {
+            path: path.to_owned(),
+            runtime: false,
+        };
+        // A folder on the way that others may write to.
+        let temp = crate::test_dir::TempDir::new();
+        fs::create_dir(temp.path().join("patina")).unwrap();
+        set_mode(&temp.path().join("patina"), 0o777);
+        let base = state(temp.path());
+        assert!(base.files().unwrap().install(&base).is_err());
+        assert!(!temp.path().join("patina/shell-integration").exists());
+        // `patina` is a link to another folder (even one of ours).
+        let temp = crate::test_dir::TempDir::new();
+        let elsewhere = crate::test_dir::TempDir::new();
+        std::os::unix::fs::symlink(elsewhere.path(), temp.path().join("patina")).unwrap();
+        let base = state(temp.path());
+        assert!(base.files().unwrap().install(&base).is_err());
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+        // The generated zsh folder is a link.
+        let temp = crate::test_dir::TempDir::new();
+        let base = state(temp.path());
+        let files = base.files().unwrap();
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&files.dir)
+            .unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), files.zsh_dir()).unwrap();
+        assert!(files.install(&base).is_err());
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_runtime_folder_that_is_not_private_falls_back_to_the_state_folder() {
+        let runtime = crate::test_dir::TempDir::new();
+        let state = crate::test_dir::TempDir::new();
+        set_mode(runtime.path(), 0o755);
+        // The state folder does not exist yet; it is created.
+        let state_path = state.path().join("state");
+        let bases = bases(
+            runtime.path().to_str(),
+            state_path.to_str(),
+            Some("/nonexistent"),
+        );
+        let files = install_first(&bases).unwrap();
+        assert_eq!(files.dir, state_path.join("patina/shell-integration"));
+        assert!(!runtime.path().join("patina").exists());
+        assert_eq!(mode(&state_path), 0o700);
+        // A private runtime folder is used.
+        set_mode(runtime.path(), 0o700);
+        let files = install_first(&bases).unwrap();
+        assert_eq!(files.dir, runtime.path().join("patina/shell-integration"));
+        // A runtime folder that does not exist is not created, and with no usable state
+        // folder either there is no integration.
+        let gone = runtime.path().join("gone");
+        let blocked = runtime.path().join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        set_mode(&blocked, 0o777);
+        let bases = super::bases(gone.to_str(), blocked.to_str(), None);
+        assert!(install_first(&bases).is_err());
+        assert!(!gone.exists());
+        set_mode(&blocked, 0o700);
     }
 
     #[test]
@@ -339,7 +675,10 @@ mod tests {
         for (path, content) in f.contents() {
             let name = path.file_name().unwrap().to_str().unwrap();
             if name.starts_with("patina.") {
-                assert!(content.contains("TERM_PROGRAM"), "{name} only runs inside Patina");
+                assert!(
+                    content.contains("TERM_PROGRAM"),
+                    "{name} only runs inside Patina"
+                );
                 continue;
             }
             // Generated files: every line has an even number of single quotes (no stray quote).
@@ -347,49 +686,93 @@ mod tests {
                 assert_eq!(line.matches('\'').count() % 2, 0, "{name}: {line}");
             }
         }
-        let by_name = |name: &str| f.contents().into_iter().find(|(path, _)| path.ends_with(name)).unwrap().1;
-        assert!(by_name("bashrc").contains("\n. '/run/user/1000/patina/shell-integration/patina.bash'\n"));
+        let by_name = |name: &str| {
+            f.contents()
+                .into_iter()
+                .find(|(path, _)| path.ends_with(name))
+                .unwrap()
+                .1
+        };
+        assert!(by_name("bashrc")
+            .contains("\n. '/run/user/1000/patina/shell-integration/patina.bash'\n"));
         assert!(by_name("bashrc").contains("/etc/bash.bashrc"));
         assert!(by_name("bashrc").contains("$HOME/.bashrc"));
-        assert!(by_name(".zshrc").contains("source '/run/user/1000/patina/shell-integration/patina.zsh'\n"));
-        assert!(by_name(".zshenv").contains("ZDOTDIR='/run/user/1000/patina/shell-integration/zdotdir'\n"));
+        assert!(by_name(".zshrc")
+            .contains("source '/run/user/1000/patina/shell-integration/patina.zsh'\n"));
+        assert!(by_name(".zshenv")
+            .contains("ZDOTDIR='/run/user/1000/patina/shell-integration/zdotdir'\n"));
     }
 
     #[test]
     fn scripts_only_print_marks_and_only_inside_patina() {
-        for (name, script) in [("bash", BASH_SCRIPT), ("zsh", ZSH_SCRIPT), ("fish", FISH_SCRIPT)] {
+        for (name, script) in [
+            ("bash", BASH_SCRIPT),
+            ("zsh", ZSH_SCRIPT),
+            ("fish", FISH_SCRIPT),
+        ] {
             assert!(script.contains("TERM_PROGRAM"), "{name}");
-            assert!(script.contains("__patina_integrated"), "{name}: not idempotent");
-            assert!(script.contains("133;A") && script.contains("133;B") && script.contains("133;C") && script.contains("133;D"), "{name}");
+            assert!(
+                script.contains("__patina_integrated"),
+                "{name}: not idempotent"
+            );
+            assert!(
+                script.contains("133;A")
+                    && script.contains("133;B")
+                    && script.contains("133;C")
+                    && script.contains("133;D"),
+                "{name}"
+            );
             // Nothing is read from the network or run through eval.
-            assert!(!script.contains("curl") && !script.contains("eval ") && !script.contains("nc "), "{name}");
+            assert!(
+                !script.contains("curl") && !script.contains("eval ") && !script.contains("nc "),
+                "{name}"
+            );
         }
     }
 
     #[test]
     fn install_writes_private_files_and_is_idempotent() {
-        let base = std::env::temp_dir().join(format!("patina-shellint-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let dir = base.join("patina").join("shell-integration");
-        let f = Files::in_dir(&dir).unwrap();
-        f.install().unwrap();
+        let temp = crate::test_dir::TempDir::new();
+        let base = Base {
+            path: temp.path().to_owned(),
+            runtime: true,
+        };
+        let f = base.files().unwrap();
+        let dir = f.dir.clone();
+        f.install(&base).unwrap();
         for (path, content) in f.contents() {
             assert_eq!(fs::read_to_string(&path).unwrap(), content);
-            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "{path:?}");
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "{path:?}"
+            );
         }
-        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(f.zsh_dir()).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(f.zsh_dir()).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         // A second time changes nothing; a damaged file is repaired.
         let stamp = fs::metadata(f.bash_script()).unwrap().modified().unwrap();
-        f.install().unwrap();
-        assert_eq!(fs::metadata(f.bash_script()).unwrap().modified().unwrap(), stamp);
+        f.install(&base).unwrap();
+        assert_eq!(
+            fs::metadata(f.bash_script()).unwrap().modified().unwrap(),
+            stamp
+        );
         fs::write(f.bash_script(), "tampered").unwrap();
-        f.install().unwrap();
+        f.install(&base).unwrap();
         assert_eq!(fs::read_to_string(f.bash_script()).unwrap(), BASH_SCRIPT);
         // No temporary files are left behind.
-        let leftovers = fs::read_dir(&dir).unwrap().filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().contains(".tmp")).count();
+        let leftovers = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .count();
         assert_eq!(leftovers, 0);
-        let _ = fs::remove_dir_all(&base);
     }
 
     // --- End to end: real shells in a pseudo terminal, with the generated files ---
@@ -408,19 +791,31 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(30));
         }
-        panic!("timed out waiting for {what}; screen:\n{}", session.visible_text());
+        panic!(
+            "timed out waiting for {what}; screen:\n{}",
+            session.visible_text()
+        );
     }
 
     fn finished_blocks(session: &Session) -> usize {
-        blocks::lock(session.blocks()).iter().filter(|block| block.state() == State::Finished).count()
+        blocks::lock(session.blocks())
+            .iter()
+            .filter(|block| block.state() == State::Finished)
+            .count()
     }
 
     /// Starts `kind` with the integration in a temporary home, runs a few commands and checks
     /// what the app model records. `rc`: the user's own startup files (path in the home, content);
     /// `status_command`: prints the exit status of the previous command in this shell's syntax.
-    fn run_commands_in(kind: Kind, program: &str, rc: &[(&str, &str)], status_command: &str, name: &str) {
-        let base = std::env::temp_dir().join(format!("patina-e2e-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+    fn run_commands_in(
+        kind: Kind,
+        program: &str,
+        rc: &[(&str, &str)],
+        status_command: &str,
+        name: &str,
+    ) {
+        let temp = crate::test_dir::TempDir::sub(name);
+        let base = temp.path();
         let home = base.join("home");
         fs::create_dir_all(&home).unwrap();
         for (path, content) in rc {
@@ -429,35 +824,74 @@ mod tests {
             fs::write(path, content).unwrap();
         }
         let files = Files::in_dir(&base.join("integration")).unwrap();
-        files.install().unwrap();
+        files
+            .install(&Base {
+                path: base.to_owned(),
+                runtime: false,
+            })
+            .unwrap();
         let plan = plan(kind, program, &files, None);
         let mut env = plan.env.clone();
         let home_text = home.to_str().unwrap().to_owned();
         env.push(("HOME".to_owned(), home_text.clone()));
         env.push(("XDG_CONFIG_HOME".to_owned(), format!("{home_text}/.config")));
-        env.push(("XDG_DATA_HOME".to_owned(), format!("{home_text}/.local/share")));
+        env.push((
+            "XDG_DATA_HOME".to_owned(),
+            format!("{home_text}/.local/share"),
+        ));
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let size = GridSize { columns: 100, lines: 30 };
+        let size = GridSize {
+            columns: 100,
+            lines: 30,
+        };
         let shell = Shell::new(plan.program.clone(), plan.args.clone());
-        let session = Session::start(1, Some(shell), Some(home.clone()), size, (8, 16), tx, TermOptions::default(), &env).unwrap();
+        let session = Session::start(
+            1,
+            Some(shell),
+            Some(home.clone()),
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+            &env,
+        )
+        .unwrap();
 
         // The first prompt: a block that waits for a command; the user's prompt is intact.
-        wait_until(&session, "the first prompt", |s| s.visible_text().contains("PROMPT>"));
-        wait_until(&session, "the first prompt mark", |s| !blocks::lock(s.blocks()).is_empty());
+        wait_until(&session, "the first prompt", |s| {
+            s.visible_text().contains("PROMPT>")
+        });
+        wait_until(&session, "the first prompt mark", |s| {
+            !blocks::lock(s.blocks()).is_empty()
+        });
 
-        for (n, command) in ["true", "false", status_command, "sleep 1"].into_iter().enumerate() {
+        for (n, command) in ["true", "false", status_command, "sleep 1"]
+            .into_iter()
+            .enumerate()
+        {
             session.write(format!("{command}\n").into_bytes());
             wait_until(&session, command, |s| finished_blocks(s) > n);
         }
         wait_until(&session, "the last prompt", |s| {
-            blocks::lock(s.blocks()).iter().last().is_some_and(|block| block.state() == State::Prompt)
+            blocks::lock(s.blocks())
+                .iter()
+                .last()
+                .is_some_and(|block| block.state() == State::Prompt)
         });
 
         let finished = session.take_finished();
-        let summary: Vec<_> = finished.iter().map(|f| (f.command.as_str(), f.exit)).collect();
+        let summary: Vec<_> = finished
+            .iter()
+            .map(|f| (f.command.as_str(), f.exit))
+            .collect();
         assert_eq!(
             summary,
-            [("true", Some(0)), ("false", Some(1)), (status_command, Some(0)), ("sleep 1", Some(0))],
+            [
+                ("true", Some(0)),
+                ("false", Some(1)),
+                (status_command, Some(0)),
+                ("sleep 1", Some(0))
+            ],
             "screen:\n{}",
             session.visible_text()
         );
@@ -466,11 +900,17 @@ mod tests {
         assert!(text.contains("status=1"), "{text}");
         // The long command took about a second; the quick ones much less.
         let durations: Vec<_> = finished.iter().map(|f| f.duration.unwrap()).collect();
-        assert!(durations[3] >= Duration::from_millis(900) && durations[3] < Duration::from_secs(10), "{durations:?}");
+        assert!(
+            durations[3] >= Duration::from_millis(900) && durations[3] < Duration::from_secs(10),
+            "{durations:?}"
+        );
         assert!(durations[0] < Duration::from_millis(900), "{durations:?}");
         // No escape sequence leaked onto the screen, and the prompts look as the user set them.
         assert!(!text.contains("133;") && !text.contains("ran="), "{text}");
-        assert!(text.contains("PROMPT> true") && text.contains("PROMPT> sleep 1"), "{text}");
+        assert!(
+            text.contains("PROMPT> true") && text.contains("PROMPT> sleep 1"),
+            "{text}"
+        );
         // Output of a command can be read back by block.
         let echo = finished[2].block.id;
         let (output, cut) = session.block_output(echo, blocks::MAX_TEXT_BYTES).unwrap();
@@ -482,19 +922,27 @@ mod tests {
             use alacritty_terminal::index::{Column, Line};
             let guard = blocks::lock(session.blocks());
             let term = session.term.lock();
-            assert_eq!(guard.iter().count(), 5, "four commands and the prompt waiting for the next");
+            assert_eq!(
+                guard.iter().count(),
+                5,
+                "four commands and the prompt waiting for the next"
+            );
             for block in guard.iter() {
                 let line = guard.grid_line(block.prompt_line) as i32;
-                let row: String = (0..8).map(|col| term.grid()[Line(line)][Column(col)].c).collect();
+                let row: String = (0..8)
+                    .map(|col| term.grid()[Line(line)][Column(col)].c)
+                    .collect();
                 assert_eq!(row, "PROMPT> ", "block {} at line {line}", block.id);
             }
         }
         drop(session);
-        let _ = fs::remove_dir_all(&base);
     }
 
     fn installed(program: &str) -> Option<String> {
-        ["/bin", "/usr/bin", "/usr/local/bin"].iter().map(|dir| format!("{dir}/{program}")).find(|path| Path::new(path).exists())
+        ["/bin", "/usr/bin", "/usr/local/bin"]
+            .iter()
+            .map(|dir| format!("{dir}/{program}"))
+            .find(|path| Path::new(path).exists())
     }
 
     #[test]
@@ -503,7 +951,10 @@ mod tests {
             return;
         };
         // The user's own prompt and PROMPT_COMMAND must keep working next to the integration.
-        let rc = [(".bashrc", "PS1='PROMPT> '\nPROMPT_COMMAND='__user_hook=1'\nHISTFILE=/dev/null\n")];
+        let rc = [(
+            ".bashrc",
+            "PS1='PROMPT> '\nPROMPT_COMMAND='__user_hook=1'\nHISTFILE=/dev/null\n",
+        )];
         run_commands_in(Kind::Bash, &bash, &rc, "echo status=$?", "bash");
     }
 
@@ -518,11 +969,26 @@ mod tests {
             ("semicolon", "PROMPT_COMMAND='history -a;'"),
             ("comment", "PROMPT_COMMAND='echo x #c'"),
             ("background", "PROMPT_COMMAND='sleep 0 &'"),
-            ("array", "PROMPT_COMMAND=('__user_hook=1' 'history -a;' 'echo y #c')"),
+            (
+                "array",
+                "PROMPT_COMMAND=('__user_hook=1' 'history -a;' 'echo y #c')",
+            ),
         ] {
-            let rc = [(".bashrc", format!("PS1='PROMPT> '\n{command}\nHISTFILE=/dev/null\n"))];
-            let rc: Vec<(&str, &str)> = rc.iter().map(|(path, text)| (*path, text.as_str())).collect();
-            run_commands_in(Kind::Bash, &bash, &rc, "echo status=$?", &format!("bash-{name}"));
+            let rc = [(
+                ".bashrc",
+                format!("PS1='PROMPT> '\n{command}\nHISTFILE=/dev/null\n"),
+            )];
+            let rc: Vec<(&str, &str)> = rc
+                .iter()
+                .map(|(path, text)| (*path, text.as_str()))
+                .collect();
+            run_commands_in(
+                Kind::Bash,
+                &bash,
+                &rc,
+                "echo status=$?",
+                &format!("bash-{name}"),
+            );
         }
     }
 
@@ -540,7 +1006,10 @@ mod tests {
         let Some(fish) = installed("fish") else {
             return;
         };
-        let rc = [(".config/fish/config.fish", "function fish_prompt\n    printf 'PROMPT> '\nend\nset -g fish_greeting\n")];
+        let rc = [(
+            ".config/fish/config.fish",
+            "function fish_prompt\n    printf 'PROMPT> '\nend\nset -g fish_greeting\n",
+        )];
         run_commands_in(Kind::Fish, &fish, &rc, "echo status=$status", "fish");
     }
 
@@ -548,7 +1017,10 @@ mod tests {
     fn only_plain_shells_get_the_integration_and_only_when_it_is_on() {
         assert!(wanted(true, true));
         assert!(!wanted(false, true), "switched off");
-        assert!(!wanted(true, false), "ssh, tsh and other programs start as they are");
+        assert!(
+            !wanted(true, false),
+            "ssh, tsh and other programs start as they are"
+        );
         assert!(!wanted(false, false));
     }
 
@@ -557,25 +1029,48 @@ mod tests {
         // 1500 commands printed as fast as the shell can, all marks in a few reads.
         let script = "i=0; while [ $i -lt 1500 ]; do printf '\\033]133;A\\007$ \\033]133;B\\007c\\r\\n\\033]133;C\\007o\\r\\n\\033]133;D;0\\007'; i=$((i+1)); done; echo burst-finished; sleep 5";
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let shell = Shell::new("/bin/sh".to_owned(), vec!["-c".to_owned(), script.to_owned()]);
-        let size = GridSize { columns: 80, lines: 24 };
-        let session = Session::new(1, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        let shell = Shell::new(
+            "/bin/sh".to_owned(),
+            vec!["-c".to_owned(), script.to_owned()],
+        );
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        let session = Session::new(
+            1,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
         let started = Instant::now();
         // The shell stays alive a little longer: marks of a shell that has ended are only
         // recorded when the terminal happens to be free (nothing is left to show anyway).
         wait_until(&session, "the end of the burst", |s| {
-            s.visible_text().contains("burst-finished") && blocks::lock(s.blocks()).iter().last().is_some_and(|b| b.id == 1500 && b.state() == State::Finished)
+            s.visible_text().contains("burst-finished")
+                && blocks::lock(s.blocks())
+                    .iter()
+                    .last()
+                    .is_some_and(|b| b.id == 1500 && b.state() == State::Finished)
         });
         let _ = started;
         let mut guard = blocks::lock(session.blocks());
         assert_eq!(guard.len(), blocks::MAX_BLOCKS, "the newest 1000 of 1500");
-        assert!(guard.iter().all(|block| block.state() == State::Finished && block.exit == Some(0)));
+        assert!(guard
+            .iter()
+            .all(|block| block.state() == State::Finished && block.exit == Some(0)));
         let term = session.term.lock();
         guard.sync(&term);
         for block in guard.iter() {
             let line = guard.grid_line(block.prompt_line) as i32;
             assert_eq!(
-                term.grid()[alacritty_terminal::index::Line(line)][alacritty_terminal::index::Column(0)].c,
+                term.grid()[alacritty_terminal::index::Line(line)]
+                    [alacritty_terminal::index::Column(0)]
+                .c,
                 '$',
                 "block {}",
                 block.id
@@ -590,11 +1085,29 @@ mod tests {
         // nothing after it: the prompt must appear without any further input.
         let script = "i=0; while [ $i -lt 3000 ]; do printf '%080d\\r\\n' 0; i=$((i+1)); done; printf '\\033]133;A\\007PROMPT-AFTER-BURST \\033]133;B\\007'; sleep 20";
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let shell = Shell::new("/bin/sh".to_owned(), vec!["-c".to_owned(), script.to_owned()]);
-        let size = GridSize { columns: 80, lines: 24 };
-        let session = Session::new(1, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        let shell = Shell::new(
+            "/bin/sh".to_owned(),
+            vec!["-c".to_owned(), script.to_owned()],
+        );
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        let session = Session::new(
+            1,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
         wait_until(&session, "the prompt after the burst", |s| {
-            s.visible_text().contains("PROMPT-AFTER-BURST") && blocks::lock(s.blocks()).iter().any(|b| b.state() == State::Prompt)
+            s.visible_text().contains("PROMPT-AFTER-BURST")
+                && blocks::lock(s.blocks())
+                    .iter()
+                    .any(|b| b.state() == State::Prompt)
         });
     }
 

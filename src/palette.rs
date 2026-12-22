@@ -10,12 +10,14 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, responsive, row, rich_text, scrollable, span, text, text_input};
+use iced::widget::{
+    button, column, container, responsive, rich_text, row, scrollable, span, text, text_input,
+};
 use iced::{Element, Length, Padding, Size};
 
 use crate::fonts;
-use crate::icons::{self, Glyph};
 use crate::i18n::tr;
+use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind, Place};
 use crate::palette_entries::PaletteEntry;
 use crate::palette_match;
@@ -120,7 +122,8 @@ pub struct Row {
 /// How many rows fit into a window of this size (3 to 9).
 pub fn visible_rows(window: Size) -> usize {
     let room = window.height - dim::scaled(TOP + CHROME);
-    ((room / picker::row_height()).floor().max(0.0) as usize).clamp(MIN_VISIBLE_ROWS, MAX_VISIBLE_ROWS)
+    ((room / picker::row_height()).floor().max(0.0) as usize)
+        .clamp(MIN_VISIBLE_ROWS, MAX_VISIBLE_ROWS)
 }
 
 /// The open palette.
@@ -160,8 +163,20 @@ impl State {
 
     /// A palette that offers only the entries of one kind (the snippets, for "Snippets…"); the
     /// search, the keys and the recent list work as always, just on this shorter list.
-    pub fn open_with_kind(entries: Vec<PaletteEntry>, mru: &Mru, visible: usize, kind: crate::palette_entries::Kind) -> Self {
-        Self::new(entries.into_iter().filter(|entry| entry.kind == kind).collect(), mru, visible)
+    pub fn open_with_kind(
+        entries: Vec<PaletteEntry>,
+        mru: &Mru,
+        visible: usize,
+        kind: crate::palette_entries::Kind,
+    ) -> Self {
+        Self::new(
+            entries
+                .into_iter()
+                .filter(|entry| entry.kind == kind)
+                .collect(),
+            mru,
+            visible,
+        )
     }
 
     #[cfg(test)]
@@ -171,7 +186,9 @@ impl State {
 
     /// The entry shown in row `index`.
     pub fn entry_at(&self, index: usize) -> Option<&PaletteEntry> {
-        self.rows.get(index).and_then(|row| self.entries.get(row.entry))
+        self.rows
+            .get(index)
+            .and_then(|row| self.entries.get(row.entry))
     }
 
     #[cfg(test)]
@@ -200,20 +217,39 @@ impl State {
     }
 
     fn refilter(&mut self) {
-        self.rows = if self.query.trim().is_empty() { self.unfiltered() } else { self.ranked() };
+        self.rows = if self.query.trim().is_empty() {
+            self.unfiltered()
+        } else {
+            self.ranked()
+        };
     }
 
     /// Without a query: the recently used entries first (newest first), then all the others in
     /// the order the entries were built (grouped by kind).
     fn unfiltered(&self) -> Vec<Row> {
-        let mut recent: Vec<(usize, usize)> =
-            self.entries.iter().enumerate().filter_map(|(index, entry)| self.mru.rank(&entry.id).map(|rank| (rank, index))).collect();
+        let mut recent: Vec<(usize, usize)> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| self.mru.rank(&entry.id).map(|rank| (rank, index)))
+            .collect();
         recent.sort_unstable();
-        let mut rows: Vec<Row> = recent.iter().map(|(_, entry)| Row { entry: *entry, highlight: Vec::new(), recent: true }).collect();
+        let mut rows: Vec<Row> = recent
+            .iter()
+            .map(|(_, entry)| Row {
+                entry: *entry,
+                highlight: Vec::new(),
+                recent: true,
+            })
+            .collect();
         rows.extend(
             (0..self.entries.len())
                 .filter(|index| !recent.iter().any(|(_, entry)| entry == index))
-                .map(|entry| Row { entry, highlight: Vec::new(), recent: false }),
+                .map(|entry| Row {
+                    entry,
+                    highlight: Vec::new(),
+                    recent: false,
+                }),
         );
         rows.truncate(MAX_ROWS);
         rows
@@ -224,15 +260,27 @@ impl State {
     fn ranked(&self) -> Vec<Row> {
         let mut found: Vec<(i32, usize, Vec<usize>)> = Vec::new();
         for (index, entry) in self.entries.iter().enumerate() {
-            let Some(found_match) = palette_match::best_match(&self.query, &entry.title, &entry.secondary_texts()) else {
+            let Some(found_match) =
+                palette_match::best_match(&self.query, &entry.title, &entry.secondary_texts())
+            else {
                 continue;
             };
-            let recent = self.mru.rank(&entry.id).map_or(0, |rank| 2 * (MRU_CAP - rank) as i32);
+            let recent = self
+                .mru
+                .rank(&entry.id)
+                .map_or(0, |rank| 2 * (MRU_CAP - rank) as i32);
             found.push((found_match.score + recent, index, found_match.positions));
         }
         found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         found.truncate(MAX_ROWS);
-        found.into_iter().map(|(_, entry, highlight)| Row { entry, highlight, recent: false }).collect()
+        found
+            .into_iter()
+            .map(|(_, entry, highlight)| Row {
+                entry,
+                highlight,
+                recent: false,
+            })
+            .collect()
     }
 
     /// Moves the selection by `delta` rows. `wrap`: past an end it continues at the
@@ -244,7 +292,11 @@ impl State {
             return;
         }
         let target = self.selected as isize + delta;
-        self.selected = if wrap { target.rem_euclid(count as isize) as usize } else { target.clamp(0, count as isize - 1) as usize };
+        self.selected = if wrap {
+            target.rem_euclid(count as isize) as usize
+        } else {
+            target.clamp(0, count as isize - 1) as usize
+        };
     }
 
     /// Carries out a navigation key; `Run` and `Close` are the app's.
@@ -270,7 +322,9 @@ impl State {
         let first_visible = (self.offset.max(0.0) / pitch).floor() as usize;
         let margin = self.visible.max(MIN_VISIBLE_ROWS);
         let first = first_visible.saturating_sub(margin).min(self.rows.len());
-        let end = (first_visible + self.visible + margin).min(self.rows.len()).max(first);
+        let end = (first_visible + self.visible + margin)
+            .min(self.rows.len())
+            .max(first);
         (first, end)
     }
 
@@ -293,7 +347,10 @@ impl State {
 }
 
 /// The title as styled runs: matched letters in verdigris and medium weight.
-fn title_spans<'a>(title: &str, highlight: &[usize]) -> Vec<iced::widget::text::Span<'a, (), iced::Font>> {
+fn title_spans<'a>(
+    title: &str,
+    highlight: &[usize],
+) -> Vec<iced::widget::text::Span<'a, (), iced::Font>> {
     let t = theme::tokens();
     let mut runs: Vec<(String, bool)> = Vec::new();
     for (index, c) in title.chars().enumerate() {
@@ -320,18 +377,35 @@ impl State {
         let Some(entry) = self.entries.get(item.entry) else {
             return container(text("")).into();
         };
-        let title = rich_text::<(), Msg, iced::Theme, iced::Renderer>(title_spans(&entry.title, &item.highlight)).size(dim::font_ui());
-        let mut line = iced::widget::row![title].spacing(dim::space_m()).align_y(iced::Alignment::Center);
+        let title = rich_text::<(), Msg, iced::Theme, iced::Renderer>(title_spans(
+            &entry.title,
+            &item.highlight,
+        ))
+        .size(dim::font_ui());
+        let mut line = iced::widget::row![title]
+            .spacing(dim::space_m())
+            .align_y(iced::Alignment::Center);
         if let Some(hint) = &entry.hint {
-            line = line.push(text(hint.as_str()).size(dim::font_small()).color(t.text_weak));
+            line = line.push(
+                text(hint.as_str())
+                    .size(dim::font_small())
+                    .color(t.text_weak),
+            );
         }
         line = line.push(iced::widget::space::horizontal());
-        let tag = if item.recent { Some(tr("Recent")) } else { entry.kind.tag() };
+        let tag = if item.recent {
+            Some(tr("Recent"))
+        } else {
+            entry.kind.tag()
+        };
         if let Some(tag) = tag {
             line = line.push(overlay::tag(tag, PillKind::Neutral));
         }
         if let Some(shortcut) = &entry.shortcut {
-            let caps = row(settings_keys::key_parts(shortcut).into_iter().map(|part| settings_keys::key_cap(part, false))).spacing(dim::space_xs());
+            let caps = row(settings_keys::key_parts(shortcut)
+                .into_iter()
+                .map(|part| settings_keys::key_cap(part, false)))
+            .spacing(dim::space_xs());
             line = line.push(caps);
         }
         let entry_button = button(container(line).center_y(Length::Fill))
@@ -339,9 +413,17 @@ impl State {
             .height(Length::Fixed(dim::list_row_height()))
             .padding([0.0, dim::scaled(10.0)])
             .on_press(Msg::Click(index))
-            .style(overlay::row_style(index == self.selected, dim::radius_button_large()));
+            .style(overlay::row_style(
+                index == self.selected,
+                dim::radius_button_large(),
+            ));
         // The pitch of the rows (`picker::row_height()`) includes the gap below each.
-        container(entry_button).padding(Padding { bottom: picker::row_gap(), ..Padding::ZERO }).into()
+        container(entry_button)
+            .padding(Padding {
+                bottom: picker::row_gap(),
+                ..Padding::ZERO
+            })
+            .into()
     }
 
     fn header(&self) -> Element<'_, Msg> {
@@ -353,51 +435,98 @@ impl State {
             .padding(0)
             .width(Length::Fill)
             .style(overlay::bare_input_style);
-        let line = row![icons::icon(Glyph::Search, t.verdigris_text, dim::scaled(18.0)), search]
-            .spacing(dim::space_l())
-            .align_y(iced::Alignment::Center);
-        container(line).padding([dim::scaled(14.0), dim::space_xl()]).width(Length::Fill).into()
+        let line = row![
+            icons::icon(Glyph::Search, t.verdigris_text, dim::scaled(18.0)),
+            search
+        ]
+        .spacing(dim::space_l())
+        .align_y(iced::Alignment::Center);
+        container(line)
+            .padding([dim::scaled(14.0), dim::space_xl()])
+            .width(Length::Fill)
+            .into()
     }
 
     fn list(&self) -> Element<'_, Msg> {
         let t = theme::tokens();
         let pitch = picker::row_height();
         if self.rows.is_empty() {
-            let empty = container(text(tr("No results")).size(dim::font_ui()).color(t.text_tertiary)).padding(dim::space_xl());
-            return container(empty).height(Length::Fixed(2.0 * pitch)).width(Length::Fill).into();
+            let empty = container(
+                text(tr("No results"))
+                    .size(dim::font_ui())
+                    .color(t.text_tertiary),
+            )
+            .padding(dim::space_xl());
+            return container(empty)
+                .height(Length::Fixed(2.0 * pitch))
+                .width(Length::Fill)
+                .into();
         }
         // Only the rows near the visible part are built; spacers of the same height stand in for the
         // rest (every redraw of the window rebuilds this list, up to 200 rows with styled titles).
         let (first, end) = self.built_rows();
-        let spacer = |rows: usize| iced::widget::space::vertical().height(Length::Fixed(rows as f32 * pitch));
+        let spacer = |rows: usize| {
+            iced::widget::space::vertical().height(Length::Fixed(rows as f32 * pitch))
+        };
         let rows = column![spacer(first)]
-            .extend(self.rows.iter().enumerate().skip(first).take(end - first).map(|(index, item)| self.row_view(index, item)))
+            .extend(
+                self.rows
+                    .iter()
+                    .enumerate()
+                    .skip(first)
+                    .take(end - first)
+                    .map(|(index, item)| self.row_view(index, item)),
+            )
             .push(spacer(self.rows.len() - end));
-        scrollable(container(rows).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
-            .direction(theme::scroll_vertical())
-            .id(self.list_id.clone())
-            .on_scroll(|viewport| Msg::Scrolled(viewport.absolute_offset().y))
-            .height(Length::Fixed(self.shown_rows() as f32 * pitch))
-            .into()
+        scrollable(
+            container(rows)
+                .padding(Padding {
+                    right: dim::space_l(),
+                    ..Padding::ZERO
+                })
+                .width(Length::Fill),
+        )
+        .direction(theme::scroll_vertical())
+        .id(self.list_id.clone())
+        .on_scroll(|viewport| Msg::Scrolled(viewport.absolute_offset().y))
+        .height(Length::Fixed(self.shown_rows() as f32 * pitch))
+        .into()
     }
 
     fn panel(&self, width: f32, anim: f32) -> Element<'_, Msg> {
-        let hints = row![overlay::key_hint("↑↓", tr("move")), overlay::key_hint("Enter", tr("run")), overlay::key_hint("Esc", tr("close"))]
-            .spacing(dim::scaled(14.0));
+        let hints = row![
+            overlay::key_hint("↑↓", tr("move")),
+            overlay::key_hint("Enter", tr("run")),
+            overlay::key_hint("Esc", tr("close"))
+        ]
+        .spacing(dim::scaled(14.0));
         let footer = container(hints)
             .padding([dim::scaled(10.0), dim::space_xl()])
             .width(Length::Fill)
             .style(overlay::footer_style(CardKind::Panel.radius()));
         let list = container(self.list()).padding([dim::space_s(), dim::space_m()]);
-        let content = column![self.header(), overlay::divider(), list, overlay::divider(), footer];
-        overlay::card(content, CardKind::Panel, anim).width(Length::Fixed(width)).into()
+        let content = column![
+            self.header(),
+            overlay::divider(),
+            list,
+            overlay::divider(),
+            footer
+        ];
+        overlay::card(content, CardKind::Panel, anim)
+            .width(Length::Fixed(width))
+            .into()
     }
 
     /// The modal palette over the whole window.
     pub fn view(&self, anim: f32) -> Element<'_, Msg> {
         responsive(move |window| {
             let width = dim::picker_width().min((window.width - 2.0 * dim::scaled(24.0)).max(0.0));
-            overlay::modal(self.panel(width, anim), Place::Top(TOP), Some(Msg::Close), anim)
+            overlay::modal(
+                self.panel(width, anim),
+                Place::Top(TOP),
+                Some(Msg::Close),
+                anim,
+            )
         })
         .into()
     }
@@ -415,10 +544,23 @@ mod tests {
         palette_entries::build(&Snapshot {
             keymap: &keymap,
             tabs: vec![
-                TabInfo { id: 1, title: "bash".into(), detail: None, active: true },
-                TabInfo { id: 2, title: "web01".into(), detail: Some("web01".into()), active: false },
+                TabInfo {
+                    id: 1,
+                    title: "bash".into(),
+                    detail: None,
+                    active: true,
+                },
+                TabInfo {
+                    id: 2,
+                    title: "web01".into(),
+                    detail: Some("web01".into()),
+                    active: false,
+                },
             ],
-            lists: vec![ListInfo { name: "DNS live".into(), hosts: 3 }],
+            lists: vec![ListInfo {
+                name: "DNS live".into(),
+                hosts: 3,
+            }],
             can_jump_prompts: true,
             has_selection: true,
             several_panes: true,
@@ -440,15 +582,23 @@ mod tests {
     }
 
     fn titles(state: &State) -> Vec<String> {
-        (0..state.rows().len()).filter_map(|index| state.entry_at(index)).map(|entry| entry.title.clone()).collect()
+        (0..state.rows().len())
+            .filter_map(|index| state.entry_at(index))
+            .map(|entry| entry.title.clone())
+            .collect()
     }
 
     #[test]
     fn without_a_query_everything_is_listed_grouped_by_kind() {
         let state = state();
         assert_eq!(state.rows().len(), entries().len());
-        assert!(state.rows().iter().all(|row| !row.recent && row.highlight.is_empty()));
-        let kinds: Vec<_> = (0..state.rows().len()).map(|index| state.entry_at(index).unwrap().kind).collect();
+        assert!(state
+            .rows()
+            .iter()
+            .all(|row| !row.recent && row.highlight.is_empty()));
+        let kinds: Vec<_> = (0..state.rows().len())
+            .map(|index| state.entry_at(index).unwrap().kind)
+            .collect();
         let mut sorted = kinds.clone();
         sorted.sort();
         assert_eq!(kinds, sorted);
@@ -464,10 +614,20 @@ mod tests {
         assert_eq!(mru.ids(), ["action:paste", "settings:Appearance"]);
         let state = State::new(entries(), &mru, MAX_VISIBLE_ROWS);
         assert_eq!(command(&state, 0), Command::Action(Action::Paste));
-        assert_eq!(command(&state, 1), Command::SettingsPage(Category::Appearance));
+        assert_eq!(
+            command(&state, 1),
+            Command::SettingsPage(Category::Appearance)
+        );
         assert!(state.rows()[0].recent && state.rows()[1].recent && !state.rows()[2].recent);
         assert_eq!(state.rows().len(), entries().len(), "no entry twice");
-        assert_eq!(state.rows().iter().filter(|row| state.entries[row.entry].id == "action:paste").count(), 1);
+        assert_eq!(
+            state
+                .rows()
+                .iter()
+                .filter(|row| state.entries[row.entry].id == "action:paste")
+                .count(),
+            1
+        );
         // Ids of entries that no longer exist are ignored.
         mru.touch("tab:99");
         let state = State::new(entries(), &mru, MAX_VISIBLE_ROWS);
@@ -494,7 +654,10 @@ mod tests {
         assert_eq!(command(&state, 0), Command::Action(Action::NewTab));
         assert_eq!(state.rows()[0].highlight, [0, 1, 2, 4, 5, 6]);
         state.set_query("appear".into());
-        assert_eq!(command(&state, 0), Command::SettingsPage(Category::Appearance));
+        assert_eq!(
+            command(&state, 0),
+            Command::SettingsPage(Category::Appearance)
+        );
         state.set_query("dns".into());
         assert_eq!(command(&state, 0), Command::OpenHostList("DNS live".into()));
         // A tab is found by its title and its host.
@@ -512,9 +675,15 @@ mod tests {
         // The titles are English here; the German ones are the alternative text.
         state.set_query("kopieren".into());
         assert_eq!(command(&state, 0), Command::Action(Action::Copy));
-        assert!(state.rows()[0].highlight.is_empty(), "a match in the other language is not highlighted");
+        assert!(
+            state.rows()[0].highlight.is_empty(),
+            "a match in the other language is not highlighted"
+        );
         state.set_query("einstellungen darstellung".into());
-        assert_eq!(command(&state, 0), Command::SettingsPage(Category::Appearance));
+        assert_eq!(
+            command(&state, 0),
+            Command::SettingsPage(Category::Appearance)
+        );
     }
 
     #[test]
@@ -540,8 +709,14 @@ mod tests {
         mru.touch("action:prev_tab");
         let mut state = State::new(entries(), &mru, MAX_VISIBLE_ROWS);
         state.set_query("tab".into());
-        let first = titles(&state).into_iter().position(|title| title == "Previous tab").unwrap();
-        let second = titles(&state).into_iter().position(|title| title == "Next tab").unwrap();
+        let first = titles(&state)
+            .into_iter()
+            .position(|title| title == "Previous tab")
+            .unwrap();
+        let second = titles(&state)
+            .into_iter()
+            .position(|title| title == "Next tab")
+            .unwrap();
         assert!(first < second);
     }
 
@@ -588,13 +763,19 @@ mod tests {
         assert_eq!(key(Named::Enter), Some(KeyCommand::Run));
         assert_eq!(key(Named::Escape), Some(KeyCommand::Close));
         assert_eq!(key(Named::Tab), Some(KeyCommand::Step(1)));
-        assert_eq!(key_command(&Key::Named(Named::Tab), Modifiers::SHIFT), Some(KeyCommand::Step(-1)));
+        assert_eq!(
+            key_command(&Key::Named(Named::Tab), Modifiers::SHIFT),
+            Some(KeyCommand::Step(-1))
+        );
         // Typing, editing keys and chords are not the palette's.
         assert_eq!(key(Named::Backspace), None);
         assert_eq!(key(Named::Space), None);
         assert_eq!(key(Named::ArrowLeft), None);
         assert_eq!(key_command(&Key::Character("a".into()), none), None);
-        assert_eq!(key_command(&Key::Named(Named::ArrowDown), Modifiers::CTRL), None);
+        assert_eq!(
+            key_command(&Key::Named(Named::ArrowDown), Modifiers::CTRL),
+            None
+        );
         assert_eq!(key_command(&Key::Named(Named::Enter), Modifiers::ALT), None);
     }
 
@@ -604,18 +785,29 @@ mod tests {
         let pitch = picker::row_height();
         assert_eq!(state.scroll_target(), None);
         state.move_selection(8, false);
-        assert_eq!(state.scroll_target(), None, "the ninth row is still visible");
+        assert_eq!(
+            state.scroll_target(),
+            None,
+            "the ninth row is still visible"
+        );
         state.move_selection(1, false);
         assert_eq!(state.scroll_target(), Some(pitch));
         state.scrolled(5.0 * pitch);
         state.selected = 2;
-        assert_eq!(state.scroll_target(), Some(2.0 * pitch), "scrolled past the selection: back up to it");
+        assert_eq!(
+            state.scroll_target(),
+            Some(2.0 * pitch),
+            "scrolled past the selection: back up to it"
+        );
         state.selected = 0;
         state.scrolled(0.0);
         // Wrapping to the end scrolls to the bottom.
         state.navigate(KeyCommand::Step(-1));
         let last = state.rows().len() as f32;
-        assert_eq!(state.scroll_target(), Some(last * pitch - MAX_VISIBLE_ROWS as f32 * pitch));
+        assert_eq!(
+            state.scroll_target(),
+            Some(last * pitch - MAX_VISIBLE_ROWS as f32 * pitch)
+        );
         // A smaller window shows fewer rows.
         state.set_visible(3);
         state.selected = 3;
@@ -640,10 +832,15 @@ mod tests {
         assert_eq!(state.rows.len(), 200);
         let (first, end) = state.built_rows();
         assert_eq!(first, 0);
-        assert!(end <= 2 * MAX_VISIBLE_ROWS + MIN_VISIBLE_ROWS && end >= MAX_VISIBLE_ROWS, "{end}");
+        assert!(
+            (MAX_VISIBLE_ROWS..=2 * MAX_VISIBLE_ROWS + MIN_VISIBLE_ROWS).contains(&end),
+            "{end}"
+        );
         // At the end the last row is built, and not everything before it.
         state.navigate(KeyCommand::Last);
-        let target = state.scroll_target().expect("the last row is below the visible part");
+        let target = state
+            .scroll_target()
+            .expect("the last row is below the visible part");
         state.scrolled(target);
         let (first, end) = state.built_rows();
         assert_eq!(end, 200);
@@ -656,7 +853,10 @@ mod tests {
                 state.scrolled(target);
             }
             let (first, end) = state.built_rows();
-            assert!(first <= step && step < end, "row {step} is built ({first}..{end})");
+            assert!(
+                first <= step && step < end,
+                "row {step} is built ({first}..{end})"
+            );
         }
         let _ = state.view(1.0);
     }
@@ -724,8 +924,16 @@ mod tests {
         let keymap = Keymap::default();
         palette_entries::build(&Snapshot {
             keymap: &keymap,
-            tabs: vec![TabInfo { id: 1, title: "bash".into(), detail: None, active: true }],
-            lists: vec![ListInfo { name: "DNS live".into(), hosts: 3 }],
+            tabs: vec![TabInfo {
+                id: 1,
+                title: "bash".into(),
+                detail: None,
+                active: true,
+            }],
+            lists: vec![ListInfo {
+                name: "DNS live".into(),
+                hosts: 3,
+            }],
             can_jump_prompts: true,
             has_selection: true,
             several_panes: true,
@@ -734,9 +942,18 @@ mod tests {
             recording: Some(false),
             profiles: Vec::new(),
             snippets: vec![
-                palette_entries::SnippetInfo { name: "Disk usage".into(), hint: "df -h".into() },
-                palette_entries::SnippetInfo { name: "Copy to host".into(), hint: "scp {{file}}".into() },
-                palette_entries::SnippetInfo { name: "Restart service".into(), hint: String::new() },
+                palette_entries::SnippetInfo {
+                    name: "Disk usage".into(),
+                    hint: "df -h".into(),
+                },
+                palette_entries::SnippetInfo {
+                    name: "Copy to host".into(),
+                    hint: "scp {{file}}".into(),
+                },
+                palette_entries::SnippetInfo {
+                    name: "Restart service".into(),
+                    hint: String::new(),
+                },
             ],
             scheme: Default::default(),
         })
@@ -745,14 +962,32 @@ mod tests {
     #[test]
     fn the_snippet_palette_offers_only_snippets_and_searches_them() {
         use crate::palette_entries::Kind;
-        let mut state = State::open_with_kind(with_snippets(), &Mru::default(), MAX_VISIBLE_ROWS, Kind::Snippet);
-        assert_eq!(titles(&state), ["Disk usage", "Copy to host", "Restart service"], "no actions, tabs or settings");
-        assert_eq!(command(&state, 0), Command::InsertSnippet("Disk usage".into()));
+        let mut state = State::open_with_kind(
+            with_snippets(),
+            &Mru::default(),
+            MAX_VISIBLE_ROWS,
+            Kind::Snippet,
+        );
+        assert_eq!(
+            titles(&state),
+            ["Disk usage", "Copy to host", "Restart service"],
+            "no actions, tabs or settings"
+        );
+        assert_eq!(
+            command(&state, 0),
+            Command::InsertSnippet("Disk usage".into())
+        );
         // The query searches within them, also by hint.
         state.set_query("copy".into());
-        assert_eq!(command(&state, 0), Command::InsertSnippet("Copy to host".into()));
+        assert_eq!(
+            command(&state, 0),
+            Command::InsertSnippet("Copy to host".into())
+        );
         state.set_query("df".into());
-        assert_eq!(command(&state, 0), Command::InsertSnippet("Disk usage".into()));
+        assert_eq!(
+            command(&state, 0),
+            Command::InsertSnippet("Disk usage".into())
+        );
         // What is no snippet is not found, however well it matches.
         state.set_query("settings".into());
         assert!(titles(&state).is_empty());
@@ -767,7 +1002,8 @@ mod tests {
         let all = State::new(with_snippets(), &Mru::default(), MAX_VISIBLE_ROWS);
         assert!(titles(&all).iter().any(|title| title == "Disk usage") && titles(&all).len() > 10);
         // No snippets: an empty list, not a crash.
-        let none = State::open_with_kind(Vec::new(), &Mru::default(), MAX_VISIBLE_ROWS, Kind::Snippet);
+        let none =
+            State::open_with_kind(Vec::new(), &Mru::default(), MAX_VISIBLE_ROWS, Kind::Snippet);
         assert!(titles(&none).is_empty());
     }
 
@@ -782,7 +1018,10 @@ mod tests {
         let built = palette_entries::build(&Snapshot {
             keymap: &keymap,
             tabs: Vec::new(),
-            lists: vec![ListInfo { name: "L".into(), hosts: 2 }],
+            lists: vec![ListInfo {
+                name: "L".into(),
+                hosts: 2,
+            }],
             can_jump_prompts: false,
             has_selection: false,
             several_panes: false,
@@ -793,10 +1032,16 @@ mod tests {
             snippets: Vec::new(),
             scheme: Default::default(),
         });
-        let page = built.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
+        let page = built
+            .iter()
+            .find(|entry| entry.command == Command::SettingsPage(Category::Appearance))
+            .unwrap();
         assert_eq!(page.title, "Einstellungen: Darstellung");
         assert_eq!(page.alt_title.as_deref(), Some("Settings: Appearance"));
-        let list = built.iter().find(|entry| entry.kind == crate::palette_entries::Kind::HostList).unwrap();
+        let list = built
+            .iter()
+            .find(|entry| entry.kind == crate::palette_entries::Kind::HostList)
+            .unwrap();
         assert_eq!(list.title, "Hostliste öffnen: L");
         set_language(Lang::En);
     }

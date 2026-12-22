@@ -9,7 +9,7 @@
 //! is not rewritten on every keystroke. A field whose text cannot be used (an unclosed
 //! quote, a bad variable name) is not applied; the page says why, below the field.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use iced::widget::{button, column, container, row, space, text, text_editor};
 use iced::{Element, Length, Subscription};
@@ -19,14 +19,12 @@ use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::profiles::{self, Profile, Profiles};
-use crate::settings_pages::{button_of, error_hint, field, page, profile_scheme_pick, section, setting};
+use crate::settings_pages::{
+    button_of, error_hint, field, page, profile_scheme_pick, section, setting, SaveTimer,
+};
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
 
-/// Pause in typing after which the text fields are applied.
-pub const SAVE_DELAY: Duration = Duration::from_millis(700);
-/// How often a pending text edit is checked while one exists.
-const TICK_INTERVAL: Duration = Duration::from_millis(250);
 const FIELD_WIDTH: f32 = 260.0;
 const ENV_HEIGHT: f32 = 110.0;
 
@@ -75,8 +73,8 @@ pub struct State {
     pub cwd: String,
     pub env: text_editor::Content,
     edited: Edited,
-    /// Time of the last text edit that is not applied yet.
-    pub pending_since: Option<Instant>,
+    /// When the text edits are applied.
+    pub save: SaveTimer,
     /// Whether the shell and the start directory exist (looked up when typed, not on every redraw).
     shell_found: bool,
     cwd_found: bool,
@@ -93,7 +91,7 @@ impl State {
             cwd: String::new(),
             env: text_editor::Content::new(),
             edited: Edited::default(),
-            pending_since: None,
+            save: SaveTimer::default(),
             shell_found: true,
             cwd_found: true,
             confirm_delete: false,
@@ -103,13 +101,18 @@ impl State {
     /// The page is shown: select the default profile (or the first one) and fill the fields.
     pub fn open(&mut self, settings: &Settings) {
         let list = &settings.profiles;
-        self.selected = list.default_profile().and_then(|profile| list.list.iter().position(|p| p.name == profile.name)).or(if list.list.is_empty() { None } else { Some(0) });
+        self.selected = list
+            .default_profile()
+            .and_then(|profile| list.list.iter().position(|p| p.name == profile.name))
+            .or(if list.list.is_empty() { None } else { Some(0) });
         self.load(settings);
     }
 
     /// Fills the fields from the selected profile.
     fn load(&mut self, settings: &Settings) {
-        let profile = self.selected.and_then(|index| settings.profiles.list.get(index));
+        let profile = self
+            .selected
+            .and_then(|index| settings.profiles.list.get(index));
         let empty = Profile::default();
         let profile = profile.unwrap_or(&empty);
         self.name = profile.name.clone();
@@ -118,23 +121,27 @@ impl State {
         self.cwd = profile.cwd.clone();
         self.env = text_editor::Content::with_text(&profiles::env_to_text(&profile.env));
         self.edited = Edited::default();
-        self.pending_since = None;
+        self.save.clear();
         self.confirm_delete = false;
         self.check_paths();
     }
 
     fn check_paths(&mut self) {
         let host = profiles::System;
-        self.shell_found = self.shell.trim().is_empty() || profiles::shell_usable(self.shell.trim(), &host);
+        self.shell_found =
+            self.shell.trim().is_empty() || profiles::shell_usable(self.shell.trim(), &host);
         self.cwd_found = self.cwd.trim().is_empty() || profiles::cwd_usable(self.cwd.trim(), &host);
     }
 
     /// The config file changed from outside: show it unless the user is typing.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
-        if self.pending_since.is_some() {
+        if self.save.pending() {
             return;
         }
-        if self.selected.is_some_and(|index| index >= settings.profiles.list.len()) {
+        if self
+            .selected
+            .is_some_and(|index| index >= settings.profiles.list.len())
+        {
             self.selected = settings.profiles.list.len().checked_sub(1);
         }
         self.load(settings);
@@ -142,9 +149,13 @@ impl State {
 
     /// The settings with the pending text edits, if there are any (and they change something).
     pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
-        self.pending_since.take()?;
+        if !self.save.take() {
+            return None;
+        }
         let edited = std::mem::take(&mut self.edited);
-        let index = self.selected.filter(|index| *index < current.profiles.list.len())?;
+        let index = self
+            .selected
+            .filter(|index| *index < current.profiles.list.len())?;
         let mut settings = current.clone();
         let list = &mut settings.profiles;
         if edited.name {
@@ -174,12 +185,12 @@ impl State {
 
     /// A timer exists only while an edit waits to be applied.
     pub fn subscription(&self) -> Subscription<Msg> {
-        if self.pending_since.is_some() { Subscription::run(ticks) } else { Subscription::none() }
+        self.save.subscription(Msg::Tick)
     }
 
     fn edit(&mut self, field: impl FnOnce(&mut Edited)) {
         field(&mut self.edited);
-        self.pending_since = Some(Instant::now());
+        self.save.touch();
     }
 
     /// The settings with the pending edits already in them (or a plain copy).
@@ -207,7 +218,10 @@ impl State {
             }
             Msg::Duplicate => {
                 let mut settings = self.base(current);
-                if let Some(copy) = self.selected.and_then(|index| settings.profiles.duplicate(index)) {
+                if let Some(copy) = self
+                    .selected
+                    .and_then(|index| settings.profiles.duplicate(index))
+                {
                     self.selected = Some(copy);
                 }
                 self.load(&settings);
@@ -227,7 +241,11 @@ impl State {
                     settings.profiles.remove(index);
                     // The profile that moved up takes its place, else the one before; none left: the built-in one.
                     let left = settings.profiles.list.len();
-                    self.selected = if left == 0 { None } else { Some(index.min(left - 1)) };
+                    self.selected = if left == 0 {
+                        None
+                    } else {
+                        Some(index.min(left - 1))
+                    };
                 }
                 self.load(&settings);
                 (settings != *current).then_some(settings)
@@ -268,10 +286,8 @@ impl State {
                 }
                 None
             }
-            Msg::Tick(now) => {
-                let due = self.pending_since.is_some_and(|since| now.duration_since(since) >= SAVE_DELAY);
-                if due { self.flush(current) } else { None }
-            }
+            Msg::Tick(now) if self.save.due(now) => self.flush(current),
+            Msg::Tick(_) => None,
         }
     }
 
@@ -280,10 +296,6 @@ impl State {
     pub fn has_pending(&self) -> bool {
         self.edited.any()
     }
-}
-
-fn ticks() -> impl iced::futures::Stream<Item = Msg> {
-    crate::ticker::every(TICK_INTERVAL, || Msg::Tick(Instant::now()))
 }
 
 /// A shell path or directory the config file can hold.
@@ -295,7 +307,10 @@ fn path_ok(text: &str) -> bool {
 pub fn parse_args(text: &str) -> Result<Vec<String>, String> {
     let args = profiles::split_args(text).map_err(|problem| problem.message().to_owned())?;
     if args.len() > profiles::MAX_ARGS {
-        return Err(fill(tr("At most {count} arguments."), &[("count", &profiles::MAX_ARGS.to_string())]));
+        return Err(fill(
+            tr("At most {count} arguments."),
+            &[("count", &profiles::MAX_ARGS.to_string())],
+        ));
     }
     if args.iter().any(|arg| !profiles::arg_ok(arg)) {
         return Err(tr("An argument is too long or contains a control character.").to_owned());
@@ -315,27 +330,44 @@ fn muted<'a>(content: String) -> Element<'a, Message> {
     overlay::hint(content)
 }
 
-fn action_button<'a>(label: &'static str, on_press: Option<Msg>, kind: ButtonKind) -> Element<'a, Message> {
+fn action_button<'a>(
+    label: &'static str,
+    on_press: Option<Msg>,
+    kind: ButtonKind,
+) -> Element<'a, Message> {
     button_of(tr(label), kind, on_press.map(msg))
 }
 
-fn editor_control<'a>(id: &'static str, editor: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+fn editor_control<'a>(
+    id: &'static str,
+    editor: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
     focus::control(editor, Spec::text(id.into()), dim::radius_button_large())
 }
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let mut sections = vec![list_section(state, settings)];
-    sections.push(match state.selected.and_then(|index| settings.profiles.list.get(index).map(|profile| (index, profile))) {
-        Some((index, profile)) => editor_section(state, &settings.profiles, index, profile),
-        None => builtin_section(state, &settings.profiles),
-    });
+    sections.push(
+        match state.selected.and_then(|index| {
+            settings
+                .profiles
+                .list
+                .get(index)
+                .map(|profile| (index, profile))
+        }) {
+            Some((index, profile)) => editor_section(state, &settings.profiles, index, profile),
+            None => builtin_section(state, &settings.profiles),
+        },
+    );
     page(sections)
 }
 
 fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let profiles = &settings.profiles;
     let default = profiles.default_name();
+    let group = focus::new_group();
     let mut rows: Vec<Element<'a, Message>> = vec![list_row(
+        group,
         None,
         profiles::builtin_label().to_owned(),
         tr("Your usual shell").to_owned(),
@@ -343,8 +375,19 @@ fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
         state.selected.is_none(),
     )];
     for (index, profile) in profiles.list.iter().enumerate() {
-        let detail = if profile.shell.is_empty() { tr("Your usual shell").to_owned() } else { profile.shell.clone() };
-        rows.push(list_row(Some(index), profile.name.clone(), detail, profile.name == default, state.selected == Some(index)));
+        let detail = if profile.shell.is_empty() {
+            tr("Your usual shell").to_owned()
+        } else {
+            profile.shell.clone()
+        };
+        rows.push(list_row(
+            group,
+            Some(index),
+            profile.name.clone(),
+            detail,
+            profile.name == default,
+            state.selected == Some(index),
+        ));
     }
     let can_edit = state.selected.is_some();
     let can_add = profiles.list.len() < profiles::MAX_PROFILES;
@@ -358,11 +401,23 @@ fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
         .align_y(iced::Alignment::Center)
         .into()
     } else {
-        action_button("Delete", can_edit.then_some(Msg::Delete), ButtonKind::Danger)
+        action_button(
+            "Delete",
+            can_edit.then_some(Msg::Delete),
+            ButtonKind::Danger,
+        )
     };
     let buttons = row![
-        action_button("New profile", can_add.then_some(Msg::Add), ButtonKind::Secondary),
-        action_button("Duplicate", (can_edit && can_add).then_some(Msg::Duplicate), ButtonKind::Secondary),
+        action_button(
+            "New profile",
+            can_add.then_some(Msg::Add),
+            ButtonKind::Secondary
+        ),
+        action_button(
+            "Duplicate",
+            (can_edit && can_add).then_some(Msg::Duplicate),
+            ButtonKind::Secondary
+        ),
         space::horizontal(),
         delete,
     ]
@@ -374,19 +429,44 @@ fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
     );
     section(
         Some(tr("Profiles")),
-        vec![column![hint, column(rows).spacing(dim::space_xs()), buttons].spacing(dim::space_m()).into()],
+        vec![
+            column![hint, column(rows).spacing(dim::space_xs()), buttons]
+                .spacing(dim::space_m())
+                .into(),
+        ],
     )
 }
 
-fn list_row<'a>(index: Option<usize>, name: String, detail: String, is_default: bool, selected: bool) -> Element<'a, Message> {
+fn list_row<'a>(
+    group: u32,
+    index: Option<usize>,
+    name: String,
+    detail: String,
+    is_default: bool,
+    selected: bool,
+) -> Element<'a, Message> {
     let t = theme::tokens();
-    let mut texts = row![text(name).size(dim::font_ui()).wrapping(text::Wrapping::None)].spacing(dim::space_m()).align_y(iced::Alignment::Center);
+    let mut texts = row![text(name)
+        .size(dim::font_ui())
+        .wrapping(text::Wrapping::None)]
+    .spacing(dim::space_m())
+    .align_y(iced::Alignment::Center);
     if is_default {
-        texts = texts.push(text(tr("default")).size(dim::font_caption()).color(t.verdigris_text));
+        texts = texts.push(
+            text(tr("default"))
+                .size(dim::font_caption())
+                .color(t.verdigris_text),
+        );
     }
     let content = row![
         container(texts).width(Length::FillPortion(1)),
-        container(text(detail).size(dim::font_caption()).color(t.text_weak).wrapping(text::Wrapping::None)).width(Length::FillPortion(1)),
+        container(
+            text(detail)
+                .size(dim::font_caption())
+                .color(t.text_weak)
+                .wrapping(text::Wrapping::None)
+        )
+        .width(Length::FillPortion(1)),
     ]
     .spacing(dim::space_l())
     .align_y(iced::Alignment::Center);
@@ -398,7 +478,7 @@ fn list_row<'a>(index: Option<usize>, name: String, detail: String, is_default: 
         .height(Length::Fixed(dim::menu_row_height()))
         .padding([0.0, dim::scaled(10.0)])
         .style(overlay::row_style(selected, radius));
-    focus::control(item, Spec::press(Some(message)), radius)
+    focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
 
 /// What to show for the built-in profile: it cannot be edited, only made the default.
@@ -414,7 +494,12 @@ fn builtin_section<'a>(state: &'a State, profiles: &'a Profiles) -> Element<'a, 
     )
 }
 
-fn editor_section<'a>(state: &'a State, profiles: &'a Profiles, index: usize, profile: &'a Profile) -> Element<'a, Message> {
+fn editor_section<'a>(
+    state: &'a State,
+    profiles: &'a Profiles,
+    index: usize,
+    profile: &'a Profile,
+) -> Element<'a, Message> {
     let width = Length::Fixed(dim::scaled(FIELD_WIDTH));
     let is_default = profiles.default == profile.name;
 
@@ -422,7 +507,13 @@ fn editor_section<'a>(state: &'a State, profiles: &'a Profiles, index: usize, pr
     let mut rows: Vec<Element<'a, Message>> = vec![setting(
         tr("Name").to_owned(),
         None,
-        field("profile-name", tr("e.g. Work"), &state.name, |text| msg(Msg::Name(text)), width),
+        field(
+            "profile-name",
+            tr("e.g. Work"),
+            &state.name,
+            |text| msg(Msg::Name(text)),
+            width,
+        ),
     )];
     if let Some(problem) = name_problem(state, profiles, index) {
         rows.push(error_hint(problem.message().to_owned()));
@@ -432,10 +523,18 @@ fn editor_section<'a>(state: &'a State, profiles: &'a Profiles, index: usize, pr
     rows.push(setting(
         tr("Shell").to_owned(),
         Some(tr("A program name or an absolute path. Empty: your usual shell.").to_owned()),
-        field("profile-shell", tr("e.g. /usr/bin/zsh"), &state.shell, |text| msg(Msg::Shell(text)), width),
+        field(
+            "profile-shell",
+            tr("e.g. /usr/bin/zsh"),
+            &state.shell,
+            |text| msg(Msg::Shell(text)),
+            width,
+        ),
     ));
     if !state.shell_found {
-        rows.push(error_hint(tr("Not found or not executable: your usual shell is started instead.").to_owned()));
+        rows.push(error_hint(
+            tr("Not found or not executable: your usual shell is started instead.").to_owned(),
+        ));
     }
     rows.push(setting(
         tr("Arguments").to_owned(),
@@ -453,10 +552,15 @@ fn editor_section<'a>(state: &'a State, profiles: &'a Profiles, index: usize, pr
         field("profile-cwd", "~/projects", &state.cwd, |text| msg(Msg::Cwd(text)), width),
     ));
     let cwd = state.cwd.trim();
-    if !cwd.is_empty() && !(cwd.starts_with('/') || cwd == "~" || cwd.starts_with("~/")) {
-        rows.push(error_hint(tr("Use an absolute path or one starting with ~/.").to_owned()));
+    let cwd_usable = cwd.is_empty() || cwd.starts_with('/') || cwd == "~" || cwd.starts_with("~/");
+    if !cwd_usable {
+        rows.push(error_hint(
+            tr("Use an absolute path or one starting with ~/.").to_owned(),
+        ));
     } else if !state.cwd_found {
-        rows.push(error_hint(tr("This directory does not exist: the usual directory is used instead.").to_owned()));
+        rows.push(error_hint(
+            tr("This directory does not exist: the usual directory is used instead.").to_owned(),
+        ));
     }
 
     // Colour scheme of the terminal area.
@@ -494,14 +598,20 @@ fn editor_section<'a>(state: &'a State, profiles: &'a Profiles, index: usize, pr
         env = env.push(error_hint(tr("…and more.").to_owned()));
     }
     if !problems.is_empty() {
-        env = env.push(muted(tr("The variables are applied once every line is valid.").to_owned()));
+        env = env.push(muted(
+            tr("The variables are applied once every line is valid.").to_owned(),
+        ));
     }
     rows.push(container(env).padding([dim::space_l(), 0.0]).into());
 
     rows.push(
         row![
             space::horizontal(),
-            action_button("Use for new tabs", (!is_default).then_some(Msg::SetDefault), ButtonKind::Primary),
+            action_button(
+                "Use for new tabs",
+                (!is_default).then_some(Msg::SetDefault),
+                ButtonKind::Primary
+            ),
         ]
         .into(),
     );
@@ -523,7 +633,9 @@ fn name_problem(state: &State, profiles: &Profiles, index: usize) -> Option<prof
     if profiles::is_reserved(&name) {
         return Some(profiles::NameProblem::Reserved);
     }
-    profiles.name_taken(&name, Some(index)).then_some(profiles::NameProblem::Taken)
+    profiles
+        .name_taken(&name, Some(index))
+        .then_some(profiles::NameProblem::Taken)
 }
 
 #[cfg(test)]
@@ -536,14 +648,21 @@ mod tests {
     fn settings_with(names: &[&str]) -> Settings {
         let mut settings = Settings::default();
         for name in names {
-            settings.profiles.list.push(Profile { name: (*name).to_owned(), ..Profile::default() });
+            settings.profiles.list.push(Profile {
+                name: (*name).to_owned(),
+                ..Profile::default()
+            });
         }
         settings
     }
 
     fn type_env(state: &mut State, text: &str, settings: &Settings) {
         use iced::widget::text_editor::{Action, Edit};
-        for action in [Action::SelectAll, Action::Edit(Edit::Delete), Action::Edit(Edit::Paste(std::sync::Arc::new(text.into())))] {
+        for action in [
+            Action::SelectAll,
+            Action::Edit(Edit::Delete),
+            Action::Edit(Edit::Paste(std::sync::Arc::new(text.into()))),
+        ] {
             assert_eq!(state.update(Msg::Env(action), settings), None);
         }
     }
@@ -595,8 +714,14 @@ mod tests {
         let mut state = State::new();
         let mut settings = settings_with(&["Work", "Play"]);
         state.open(&settings);
-        assert_eq!(state.selected, Some(0), "the first profile when the built-in one is the default");
-        settings = state.update(Msg::Select(Some(1)), &settings).map_or(settings, |s| s);
+        assert_eq!(
+            state.selected,
+            Some(0),
+            "the first profile when the built-in one is the default"
+        );
+        settings = state
+            .update(Msg::Select(Some(1)), &settings)
+            .map_or(settings, |s| s);
         settings = state.update(Msg::SetDefault, &settings).unwrap();
         assert_eq!(settings.profiles.default, "Play");
         // Setting it again changes nothing.
@@ -610,7 +735,9 @@ mod tests {
         assert_eq!(settings.profiles.default, "");
         assert_eq!(settings.profiles.default_name(), profiles::BUILTIN_NAME);
         // The built-in profile can be chosen as the default again.
-        settings = state.update(Msg::Select(Some(0)), &settings).map_or(settings, |s| s);
+        settings = state
+            .update(Msg::Select(Some(0)), &settings)
+            .map_or(settings, |s| s);
         settings = state.update(Msg::SetDefault, &settings).unwrap();
         assert_eq!(settings.profiles.default, "Work");
         let _ = state.update(Msg::Select(None), &settings);
@@ -626,7 +753,7 @@ mod tests {
         // Name: renamed, the default follows.
         settings = state.update(Msg::SetDefault, &settings).unwrap();
         assert_eq!(state.update(Msg::Name("Office".into()), &settings), None);
-        assert!(state.pending_since.is_some());
+        assert!(state.save.pending());
         settings = state.flush(&settings).unwrap();
         assert_eq!(settings.profiles.list[0].name, "Office");
         assert_eq!(settings.profiles.default, "Office");
@@ -650,7 +777,13 @@ mod tests {
         assert_eq!(profile.shell, "/bin/sh");
         assert_eq!(profile.args, ["-l", "a b"]);
         assert_eq!(profile.cwd, "/tmp");
-        assert_eq!(profile.env, [("FOO".to_owned(), "bar".to_owned()), ("BAZ".to_owned(), "1".to_owned())]);
+        assert_eq!(
+            profile.env,
+            [
+                ("FOO".to_owned(), "bar".to_owned()),
+                ("BAZ".to_owned(), "1".to_owned())
+            ]
+        );
 
         // Bad arguments or variables are not applied; the other fields still are.
         let _ = state.update(Msg::Args("-l 'unclosed".into()), &settings);
@@ -672,7 +805,9 @@ mod tests {
         let mut settings = settings_with(&["Work", "Play"]);
         state.open(&settings);
         let _ = state.update(Msg::Shell("/bin/sh".into()), &settings);
-        let flushed = state.update(Msg::Select(Some(1)), &settings).expect("the edit is handed over");
+        let flushed = state
+            .update(Msg::Select(Some(1)), &settings)
+            .expect("the edit is handed over");
         assert_eq!(flushed.profiles.list[0].shell, "/bin/sh");
         settings = flushed;
         assert_eq!(state.selected, Some(1));
@@ -717,25 +852,66 @@ mod tests {
         use crate::settings_ui::Category;
         let mut ui = state();
         let mut settings = Settings::default();
-        assert_eq!(ui.update(UiMessage::Select(Category::Profiles), &settings, &Keymap::default()), Outcome::Nothing);
+        assert_eq!(
+            ui.update(
+                UiMessage::Select(Category::Profiles),
+                &settings,
+                &Keymap::default()
+            ),
+            Outcome::Nothing
+        );
         settings = apply(&mut ui, UiMessage::Profiles(Msg::Add), &settings);
         assert_eq!(settings.profiles.list.len(), 1);
         // The scheme applies at once; pending text goes along and is not undone.
-        assert_eq!(ui.update(UiMessage::Profiles(Msg::Shell("/bin/sh".into())), &settings, &Keymap::default()), Outcome::Nothing);
-        settings = apply(&mut ui, UiMessage::Set(Change::ProfileScheme(0, Some(SchemeSetting::PatinaLight))), &settings);
-        assert_eq!(settings.profiles.list[0].scheme, Some(SchemeSetting::PatinaLight));
+        assert_eq!(
+            ui.update(
+                UiMessage::Profiles(Msg::Shell("/bin/sh".into())),
+                &settings,
+                &Keymap::default()
+            ),
+            Outcome::Nothing
+        );
+        settings = apply(
+            &mut ui,
+            UiMessage::Set(Change::ProfileScheme(0, Some(SchemeSetting::PatinaLight))),
+            &settings,
+        );
+        assert_eq!(
+            settings.profiles.list[0].scheme,
+            Some(SchemeSetting::PatinaLight)
+        );
         assert_eq!(settings.profiles.list[0].shell, "/bin/sh");
-        assert_eq!(Change::ProfileScheme(5, None).applied_to(&settings), settings, "an index that is gone changes nothing");
+        assert_eq!(
+            Change::ProfileScheme(5, None).applied_to(&settings),
+            settings,
+            "an index that is gone changes nothing"
+        );
         // A timer runs while an edit is pending; leaving the page applies it.
-        let _ = ui.update(UiMessage::Profiles(Msg::Cwd("/tmp".into())), &settings, &Keymap::default());
+        let _ = ui.update(
+            UiMessage::Profiles(Msg::Cwd("/tmp".into())),
+            &settings,
+            &Keymap::default(),
+        );
         assert_eq!(ui.subscription().units(), 1);
         settings = apply(&mut ui, UiMessage::Select(Category::General), &settings);
         assert_eq!(settings.profiles.list[0].cwd, "/tmp");
         assert_eq!(ui.subscription().units(), 0);
         // Closing hands over what is still pending.
-        let _ = ui.update(UiMessage::Select(Category::Profiles), &settings, &Keymap::default());
-        let _ = ui.update(UiMessage::Profiles(Msg::Args("-l".into())), &settings, &Keymap::default());
-        assert_eq!(ui.finish(&settings).map(|s| s.profiles.list[0].args.clone()), Some(vec!["-l".to_owned()]));
+        let _ = ui.update(
+            UiMessage::Select(Category::Profiles),
+            &settings,
+            &Keymap::default(),
+        );
+        let _ = ui.update(
+            UiMessage::Profiles(Msg::Args("-l".into())),
+            &settings,
+            &Keymap::default(),
+        );
+        assert_eq!(
+            ui.finish(&settings)
+                .map(|s| s.profiles.list[0].args.clone()),
+            Some(vec!["-l".to_owned()])
+        );
     }
 
     #[test]
@@ -793,17 +969,43 @@ mod tests {
             let slots = focus::slots(Scope::Settings);
             let steps: Vec<(usize, Option<UiMessage>, Option<UiMessage>)> = (0..slots.len())
                 .filter(|&i| slots[i].kind == focus::Kind::Adjust)
-                .map(|i| (i, focus::adjust::<UiMessage>(Scope::Settings, i, -1), focus::adjust::<UiMessage>(Scope::Settings, i, 1)))
+                .map(|i| {
+                    (
+                        i,
+                        focus::adjust::<UiMessage>(Scope::Settings, i, -1),
+                        focus::adjust::<UiMessage>(Scope::Settings, i, 1),
+                    )
+                })
                 .filter(|(_, less, more)| {
-                    [less, more].into_iter().flatten().any(|message| matches!(message, UiMessage::Set(Change::ProfileScheme(0, _))))
+                    [less, more].into_iter().flatten().any(|message| {
+                        matches!(message, UiMessage::Set(Change::ProfileScheme(0, _)))
+                    })
                 })
                 .collect();
             assert_eq!(steps.len(), 1, "one scheme list on the page");
             let (_, less, more) = &steps[0];
-            let message = |value: Option<crate::config::SchemeSetting>| Some(UiMessage::Set(Change::ProfileScheme(0, value)));
+            let message = |value: Option<crate::config::SchemeSetting>| {
+                Some(UiMessage::Set(Change::ProfileScheme(0, value)))
+            };
             let at = |i: usize| if i == 0 { None } else { Some(choices[i - 1].0) };
-            assert_eq!(*less, if position == 0 { None } else { message(at(position - 1)) }, "left from {position}");
-            assert_eq!(*more, if position == choices.len() { None } else { message(at(position + 1)) }, "right from {position}");
+            assert_eq!(
+                *less,
+                if position == 0 {
+                    None
+                } else {
+                    message(at(position - 1))
+                },
+                "left from {position}"
+            );
+            assert_eq!(
+                *more,
+                if position == choices.len() {
+                    None
+                } else {
+                    message(at(position + 1))
+                },
+                "right from {position}"
+            );
         }
     }
 
@@ -823,12 +1025,25 @@ mod tests {
             ui.profiles.load(&settings);
             ui.rebuild(&settings, &Keymap::default());
             let slots = focus::slots(Scope::Settings);
-            let stops: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].tab_stop && slots[i].enabled).collect();
+            let stops: Vec<usize> = (0..slots.len())
+                .filter(|&i| slots[i].tab_stop && slots[i].enabled)
+                .collect();
             // The sidebar's chosen category, the three profile rows... down to the close button.
-            assert!(stops.len() >= if selected.is_some() { 14 } else { 7 }, "{selected:?}: {} stops", stops.len());
+            assert!(
+                stops.len() >= if selected.is_some() { 14 } else { 7 },
+                "{selected:?}: {} stops",
+                stops.len()
+            );
             let kinds: Vec<_> = stops.iter().map(|&i| slots[i].kind).collect();
             if selected.is_some() {
-                assert_eq!(kinds.iter().filter(|kind| **kind == focus::Kind::Text).count(), 5, "name, shell, arguments, directory, variables");
+                assert_eq!(
+                    kinds
+                        .iter()
+                        .filter(|kind| **kind == focus::Kind::Text)
+                        .count(),
+                    5,
+                    "name, shell, arguments, directory, variables"
+                );
             }
             ui.focus.reset();
             let mut seen = Vec::new();
@@ -858,11 +1073,22 @@ mod tests {
         ui.rebuild(&settings, &Keymap::default());
         let slots = focus::slots(Scope::Settings);
         let rows: Vec<usize> = (0..slots.len())
-            .filter(|&i| matches!(focus::press::<UiMessage>(Scope::Settings, i), Some(UiMessage::Profiles(Msg::Select(_)))))
+            .filter(|&i| {
+                matches!(
+                    focus::press::<UiMessage>(Scope::Settings, i),
+                    Some(UiMessage::Profiles(Msg::Select(_)))
+                )
+            })
             .collect();
         assert_eq!(rows.len(), 3, "the built-in profile and two more");
         ui.focus.set(rows[2], &slots);
         let (message, _) = ui.key(&Key::Named(Named::Enter), Modifiers::empty());
         assert_eq!(message, Some(UiMessage::Profiles(Msg::Select(Some(1)))));
+        // Up and Down move within the list, like in the snippets list.
+        ui.focus.set(rows[0], &slots);
+        let _ = ui.key(&Key::Named(Named::ArrowDown), Modifiers::empty());
+        assert_eq!(ui.focus.current(), Some(rows[1]));
+        let _ = ui.key(&Key::Named(Named::ArrowUp), Modifiers::empty());
+        assert_eq!(ui.focus.current(), Some(rows[0]));
     }
 }

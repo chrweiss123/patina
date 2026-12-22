@@ -35,9 +35,15 @@ pub const DEJAVU_FAMILY: &str = "DejaVu Sans Mono";
 /// The UI font (Regular); also the application's default font.
 pub const UI_FONT: Font = Font::with_name("Inter");
 /// UI font, Medium weight (tab labels, buttons).
-pub const UI_MEDIUM: Font = Font { weight: Weight::Medium, ..UI_FONT };
+pub const UI_MEDIUM: Font = Font {
+    weight: Weight::Medium,
+    ..UI_FONT
+};
 /// UI font, SemiBold weight (headings).
-pub const UI_SEMIBOLD: Font = Font { weight: Weight::Semibold, ..UI_FONT };
+pub const UI_SEMIBOLD: Font = Font {
+    weight: Weight::Semibold,
+    ..UI_FONT
+};
 /// The default terminal font (used when no family is configured).
 pub const TERMINAL_FONT: Font = Font::with_name(TERMINAL_FAMILY);
 
@@ -62,7 +68,10 @@ fn read_families() -> Vec<String> {
 
 /// Sorts case-insensitively, drops duplicates and empty names.
 fn normalize(names: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut names: Vec<String> = names.into_iter().filter(|name| !name.trim().is_empty()).collect();
+    let mut names: Vec<String> = names
+        .into_iter()
+        .filter(|name| !name.trim().is_empty())
+        .collect();
     names.sort_by_key(|name| (name.to_lowercase(), name.clone()));
     names.dedup();
     names
@@ -78,8 +87,14 @@ mod tests {
         let _ = crate::view::measure_cell(14.0);
         let fonts = installed_monospace();
         assert!(fonts.iter().any(|name| name == DEJAVU_FAMILY), "{fonts:?}");
-        assert!(fonts.iter().any(|name| name == TERMINAL_FAMILY), "{fonts:?}");
-        assert!(!fonts.iter().any(|name| name.starts_with("Inter")), "the UI font is not monospaced: {fonts:?}");
+        assert!(
+            fonts.iter().any(|name| name == TERMINAL_FAMILY),
+            "{fonts:?}"
+        );
+        assert!(
+            !fonts.iter().any(|name| name.starts_with("Inter")),
+            "the UI font is not monospaced: {fonts:?}"
+        );
         let mut expected = fonts.clone();
         expected.sort_by_key(|name| (name.to_lowercase(), name.clone()));
         expected.dedup();
@@ -93,12 +108,16 @@ mod tests {
         let db = system.raw().db();
         let weight_of = |font: Font| {
             let query = iced::advanced::graphics::text::cosmic_text::fontdb::Query {
-                families: &[iced::advanced::graphics::text::cosmic_text::fontdb::Family::Name("Inter")],
-                weight: iced::advanced::graphics::text::cosmic_text::fontdb::Weight(match font.weight {
-                    Weight::Medium => 500,
-                    Weight::Semibold => 600,
-                    _ => 400,
-                }),
+                families: &[
+                    iced::advanced::graphics::text::cosmic_text::fontdb::Family::Name("Inter"),
+                ],
+                weight: iced::advanced::graphics::text::cosmic_text::fontdb::Weight(
+                    match font.weight {
+                        Weight::Medium => 500,
+                        Weight::Semibold => 600,
+                        _ => 400,
+                    },
+                ),
                 ..Default::default()
             };
             let id = db.query(&query).expect("Inter face");

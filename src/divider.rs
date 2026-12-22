@@ -62,7 +62,10 @@ mod tests {
     fn canvas_of(r: Rectangle) -> Rectangle {
         Rectangle::new(
             iced::Point::new(r.x + pane_padding_x(), r.y + pane_padding_y()),
-            Size::new((r.width - 2.0 * pane_padding_x()).max(0.0), (r.height - 2.0 * pane_padding_y()).max(0.0)),
+            Size::new(
+                (r.width - 2.0 * pane_padding_x()).max(0.0),
+                (r.height - 2.0 * pane_padding_y()).max(0.0),
+            ),
         )
     }
 
@@ -87,7 +90,10 @@ mod tests {
         for width in (0..60).step_by(stride).map(|i| 300.0 + i as f32 * 23.25) {
             for height in (0..12).step_by(stride).map(|i| 200.0 + i as f32 * 61.5) {
                 // The same windows in design pixels: a larger interface needs a larger window.
-                let size = Size::new(width * crate::theme::dim::ui_scale(), height * crate::theme::dim::ui_scale());
+                let size = Size::new(
+                    width * crate::theme::dim::ui_scale(),
+                    height * crate::theme::dim::ui_scale(),
+                );
                 for &a in &ratios {
                     for &b in &ratios {
                         let state = grid([a, b, 1.0 - a]);
@@ -95,12 +101,22 @@ mod tests {
                         let panes = node.pane_regions(pane_spacing(), min_pane_size(), size);
                         let splits = node.split_regions(pane_spacing(), min_pane_size(), size);
                         for (axis, region, ratio) in splits.values() {
-                            let grab = axis.split_line_bounds(*region, *ratio, pane_spacing() + split_grab_margin());
+                            let grab = axis.split_line_bounds(
+                                *region,
+                                *ratio,
+                                pane_spacing() + split_grab_margin(),
+                            );
                             let gap = axis.split_line_bounds(*region, *ratio, pane_spacing());
-                            assert!(covers(grab, gap), "the visible gap is grabbable: {grab:?} {gap:?}");
+                            assert!(
+                                covers(grab, gap),
+                                "the visible gap is grabbable: {grab:?} {gap:?}"
+                            );
                             for pane in panes.values() {
                                 let canvas = canvas_of(*pane);
-                                assert!(!overlap(grab, canvas), "{size:?} {a} {b}: {grab:?} hits {canvas:?}");
+                                assert!(
+                                    !overlap(grab, canvas),
+                                    "{size:?} {a} {b}: {grab:?} hits {canvas:?}"
+                                );
                                 checked += 1;
                             }
                         }

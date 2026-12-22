@@ -3,7 +3,10 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("Command palette", "Befehlspalette"),
-    ("Search commands, settings and tabs", "Befehle, Einstellungen und Tabs durchsuchen"),
+    (
+        "Search commands, settings and tabs",
+        "Befehle, Einstellungen und Tabs durchsuchen",
+    ),
     ("No results", "Keine Ergebnisse"),
     ("Recent", "Zuletzt"),
     ("Tab", "Tab"),

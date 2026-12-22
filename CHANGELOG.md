@@ -8,6 +8,49 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [0.6.1] - 2026-12-22
+
+### Added
+
+- Interface size can be typed: the value between − and + is a text field (70–200 %). It applies on Enter or when you leave the field; an invalid value or Esc brings back the old one.
+- `SECURITY.md`: how to report a vulnerability privately, which checks run and how to verify the signed releases. The README has a short section "How Patina is built".
+- More checks in CI: clippy and rustfmt; cargo-deny (licences compatible with GPL-3.0-or-later, crates.io as the only source, known vulnerabilities, unsound, unmaintained and yanked crates) and cargo-audit, also in a weekly run; fuzzing of the parsers for program output (including OSC 8, OSC 52, OSC 133 and titles), the config, session, hosts, snippets and theme files, the pasted host list, the link guard and shortcuts. A release is only published when all of them pass.
+
+### Changed
+
+- Maximise a pane and bring the others back is now Ctrl+Shift+X (was Ctrl+Shift+Z). Configs that kept the default switch on their own; a shortcut you set yourself stays. If you had given Ctrl+Shift+X to another action, that stays and maximising keeps Ctrl+Shift+Z.
+- Holding a shortcut down acts once. Only step-like actions repeat: switching and moving tabs and panes, word steps, zoom in and out and prompt jumps.
+- Only the first Patina window restores and saves the session (lock file `session.json.lock`). A second window opens a fresh tab and leaves the saved session alone.
+- Saving the host lists keeps a copy as `hosts.toml.bak` first when the file has content Patina cannot keep (comments, unknown keys or tables, lists without a name or with a duplicate name). Saving the settings also keeps `config.toml.bak` when the file has comments of your own.
+- Holding Ctrl over a plain address shows its real target at the bottom of the pane, as for program links. Search no longer finds text that is hidden on screen.
+- Patina no longer wakes up every 3 seconds when there is nothing to do; a terminal whose reader stops is detected right away.
+- "Follow system" asks the desktop the same way everywhere: the desktop portal first, then gsettings.
+- Search during heavy output no longer waits for the terminal when no new scan is due, and redrawing text makes fewer copies.
+- The settings pages for hosts, profiles and snippets save edits with the same short delay; the profile list can be walked with the arrow keys, and the hosts page asks before deleting with [Cancel, Delete] like the other pages.
+
+### Fixed
+
+- "Follow system" switches the colours as soon as the desktop changes its colour scheme (this took up to about 30 seconds). Patina listens to the desktop portal's change signal and only asks every 30 seconds where no portal is available. It also follows a change of the GTK theme while the desktop reports no light or dark preference. This also applies to profiles whose colour scheme is "System".
+- Esc in the interface size field throws away the typed number; after a click elsewhere a single Esc closes the dialog. Zooming no longer throws away a number typed into that field.
+- Shortcut notices (unknown action, invalid, reserved or duplicate shortcut) follow the interface language.
+- Saving snippets no longer overwrites a hand edit made since the last load; the file is reloaded and you are asked to repeat the change.
+- A recording left open by an ended connection is finished properly when the pane reconnects, and a recording's write failure can no longer affect the next recording in the same pane.
+- Shell marks (OSC 133) inside a synchronized update are ignored instead of landing on the wrong line.
+- Programs that ask for focus reports (mode 1004) get them for every focus change.
+- Window and tab titles set by programs, pane names and notices no longer keep characters that reverse or hide text (bidi controls, zero-width characters).
+- Helper programs (gdbus, gsettings, tsh) can no longer stall Patina when they print a lot; they are stopped after a time or size limit.
+- Link texts shorter than three characters no longer crash the shortening helper behind the link preview (found by fuzzing).
+
+### Security
+
+- Shell integration only uses folders that are yours and that nobody else can write to (the runtime folder must be private); otherwise it falls back to the state folder, or the shell starts without integration. Before, another local user who could create `$XDG_RUNTIME_DIR` could swap the generated scripts.
+- Self-update runs `pkexec`, `apt` and `dnf` by absolute path, so a program placed earlier in `PATH` cannot get root rights when you type the password.
+- Links from programs: a text cut into several links, text glued to a link (`paypal` + `.com`), hidden text and characters that look like a full stop no longer get past the "Open anyway?" question.
+- Plain addresses: hidden text ends an address, so an invisible prefix or suffix is not opened; an address with a user name or a non-ASCII host asks first, like program links. Links whose host contains characters that cannot be part of a host name are not clickable.
+- URLs are handed to the browser with the user name, host and port unchanged and with characters that a shell would read into path, query and fragment percent-encoded. Copy command and Copy output leave out hidden text.
+- Shells get empty `WINDOWID` and `ALACRITTY_WINDOW_ID` instead of values that pointed at the wrong window.
+- The small files Patina reads (session, host lists and history, "what's new", crash reports, recordings, config, snippets) refuse FIFOs, devices and other non-regular files without blocking, and all state files go through one atomic, private writer that also checks the state folder.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

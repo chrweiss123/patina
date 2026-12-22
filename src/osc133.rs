@@ -11,6 +11,10 @@
 //! when it consists of digits; the command's text is read from the terminal
 //! grid later, never from the sequence. Anything else (other kinds, parameters
 //! such as `aid=` or `cl=`, malformed or oversized sequences) is ignored.
+//!
+//! The scanner also follows synchronized updates (DEC mode 2026, exactly `CSI ? 2026 h` and
+//! `CSI ? 2026 l`, the forms the terminal core's parser acts on inside an update): while one is
+//! open, the core holds the bytes back, so the tap must not record a mark there (see `tap.rs`).
 
 /// Longest sequence body (after `ESC ] 133 ;`) that is looked at; longer ones are ignored.
 pub const MAX_BODY: usize = 96;
@@ -44,27 +48,57 @@ enum State {
     Body,
     /// After an ESC inside the body (a string terminator `ESC \` may follow).
     BodyEsc,
+    /// After `ESC [`: this many bytes of `?2026` matched.
+    Sync(u8),
 }
 
 /// The bytes after `ESC ]` that make an OSC 133 sequence.
 const PREFIX: &[u8; 4] = b"133;";
+
+/// The bytes after `ESC [` that make a synchronized update's begin (`h`) or end (`l`).
+const SYNC_PREFIX: &[u8; 5] = b"?2026";
 
 /// Looks for OSC 133 sequences in a stream that arrives in arbitrary pieces.
 #[derive(Debug)]
 pub struct Scanner {
     state: State,
     body: Vec<u8>,
+    /// Inside a synchronized update, as far as the bytes scanned tell.
+    sync: bool,
+    /// A `CSI ? 2026 h` was scanned since `take_sync_begun` was last called.
+    sync_begun: bool,
 }
 
 impl Default for Scanner {
     fn default() -> Self {
-        Self { state: State::Ground, body: Vec::with_capacity(MAX_BODY) }
+        Self {
+            state: State::Ground,
+            body: Vec::with_capacity(MAX_BODY),
+            sync: false,
+            sync_begun: false,
+        }
     }
 }
 
 impl Scanner {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether a synchronized update is open after the bytes scanned so far (for a mark: right
+    /// after its sequence, since `scan` stops there).
+    pub fn in_sync(&self) -> bool {
+        self.sync
+    }
+
+    /// Whether a synchronized update was begun or extended since the last call.
+    pub fn take_sync_begun(&mut self) -> bool {
+        std::mem::take(&mut self.sync_begun)
+    }
+
+    /// The terminal ended the open synchronized update on its own (after its timeout).
+    pub fn end_sync(&mut self) {
+        self.sync = false;
     }
 
     /// Scans `bytes` (the next piece of the stream) up to the end of the first
@@ -87,8 +121,33 @@ impl Scanner {
                 State::Esc => {
                     self.state = match byte {
                         b']' => State::Prefix(0),
+                        b'[' => State::Sync(0),
                         0x1b => State::Esc,
                         _ => State::Ground,
+                    }
+                }
+                State::Sync(matched) if usize::from(matched) == SYNC_PREFIX.len() => {
+                    self.state = match byte {
+                        b'h' => {
+                            self.sync = true;
+                            self.sync_begun = true;
+                            State::Ground
+                        }
+                        b'l' => {
+                            self.sync = false;
+                            State::Ground
+                        }
+                        0x1b => State::Esc,
+                        _ => State::Ground,
+                    }
+                }
+                State::Sync(matched) => {
+                    self.state = if byte == SYNC_PREFIX[usize::from(matched)] {
+                        State::Sync(matched + 1)
+                    } else if byte == 0x1b {
+                        State::Esc
+                    } else {
+                        State::Ground
                     }
                 }
                 State::Prefix(matched) => {
@@ -125,6 +184,8 @@ impl Scanner {
                         }
                     }
                     0x1b => self.state = State::Esc,
+                    // An ESC that ends the body may start a CSI sequence.
+                    b'[' => self.state = State::Sync(0),
                     _ => self.state = State::Ground,
                 },
             }
@@ -158,14 +219,23 @@ fn exit_code(param: Option<&[u8]>) -> Option<Option<i32>> {
         let mut value: i32 = 0;
         for digit in param {
             // Saturate instead of overflowing on absurdly long numbers.
-            value = value.saturating_mul(10).saturating_add(i32::from(digit - b'0')).min(MAX_EXIT);
+            value = value
+                .saturating_mul(10)
+                .saturating_add(i32::from(digit - b'0'))
+                .min(MAX_EXIT);
         }
         return Some(Some(value));
     }
     // Options such as `aid=1`: not an exit code, but not malformed either.
-    let is_option = param.iter().position(|&byte| byte == b'=').is_some_and(|eq| {
-        eq > 0 && param[..eq].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-    });
+    let is_option = param
+        .iter()
+        .position(|&byte| byte == b'=')
+        .is_some_and(|eq| {
+            eq > 0
+                && param[..eq]
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        });
     is_option.then_some(None)
 }
 
@@ -200,7 +270,12 @@ mod tests {
         let stream = b"$ \x1b]133;A\x07\x1b[32mprompt\x1b[0m\x1b]133;B\x07ls\r\n\x1b]133;C\x07file\r\n\x1b]133;D;2\x07";
         assert_eq!(
             marks(stream),
-            [Mark::PromptStart, Mark::PromptEnd, Mark::OutputStart, Mark::Finished(Some(2))]
+            [
+                Mark::PromptStart,
+                Mark::PromptEnd,
+                Mark::OutputStart,
+                Mark::Finished(Some(2))
+            ]
         );
     }
 
@@ -228,7 +303,11 @@ mod tests {
                     rest = &rest[end..];
                 }
             }
-            assert_eq!(found, [Mark::Finished(Some(42)), Mark::PromptStart], "split at {split}");
+            assert_eq!(
+                found,
+                [Mark::Finished(Some(42)), Mark::PromptStart],
+                "split at {split}"
+            );
         }
         let mut scanner = Scanner::new();
         let mut found = Vec::new();
@@ -244,10 +323,22 @@ mod tests {
     fn exit_codes_are_strict_and_clamped() {
         assert_eq!(marks(b"\x1b]133;D;255\x07"), [Mark::Finished(Some(255))]);
         assert_eq!(marks(b"\x1b]133;D;256\x07"), [Mark::Finished(Some(255))]);
-        assert_eq!(marks(b"\x1b]133;D;99999999999999999999\x07"), [Mark::Finished(Some(255))]);
+        assert_eq!(
+            marks(b"\x1b]133;D;99999999999999999999\x07"),
+            [Mark::Finished(Some(255))]
+        );
         assert_eq!(marks(b"\x1b]133;D;007\x07"), [Mark::Finished(Some(7))]);
         // Not digits: the sequence is ignored.
-        for bad in [&b"D;-1"[..], b"D;+1", b"D;1x", b"D;0x10", b"D;abc", b"D;1.5", b"D; 1", b"D;="] {
+        for bad in [
+            &b"D;-1"[..],
+            b"D;+1",
+            b"D;1x",
+            b"D;0x10",
+            b"D;abc",
+            b"D;1.5",
+            b"D; 1",
+            b"D;=",
+        ] {
             let mut stream = b"\x1b]133;".to_vec();
             stream.extend_from_slice(bad);
             stream.push(7);
@@ -286,7 +377,10 @@ mod tests {
         // A sequence that is cut short by something else does not leave the scanner confused.
         assert_eq!(marks(b"\x1b]133;A\x1b[0m\x1b]133;B\x07"), [Mark::PromptEnd]);
         assert_eq!(marks(b"\x1b]133;\x01\x1b]133;C\x07"), [Mark::OutputStart]);
-        assert_eq!(marks(b"\x1b]133;D;1\r\n\x1b]133;D;2\x07"), [Mark::Finished(Some(2))]);
+        assert_eq!(
+            marks(b"\x1b]133;D;1\r\n\x1b]133;D;2\x07"),
+            [Mark::Finished(Some(2))]
+        );
         assert_eq!(marks(b"\x1b\x1b]133;A\x07"), [Mark::PromptStart]);
     }
 
@@ -303,7 +397,10 @@ mod tests {
         let mut scanner = Scanner::new();
         assert_eq!(scanner.scan(&endless), None);
         assert!(scanner.body.len() <= MAX_BODY);
-        assert_eq!(scanner.scan(b"\r\n\x1b]133;C\x07"), Some((10, Mark::OutputStart)));
+        assert_eq!(
+            scanner.scan(b"\r\n\x1b]133;C\x07"),
+            Some((10, Mark::OutputStart))
+        );
     }
 
     #[test]
@@ -312,5 +409,81 @@ mod tests {
         stream.extend(std::iter::repeat_n(b'x', MAX_BODY - "D;5;aid=".len()));
         stream.push(7);
         assert_eq!(marks(&stream), [Mark::Finished(Some(5))]);
+    }
+
+    #[test]
+    fn synchronized_updates_are_followed() {
+        let mut scanner = Scanner::new();
+        assert!(!scanner.in_sync());
+        assert_eq!(scanner.scan(b"a\x1b[?2026hb"), None);
+        assert!(scanner.in_sync());
+        assert!(scanner.take_sync_begun());
+        assert!(!scanner.take_sync_begun());
+        // A mark inside is still found (the tap decides); the scan stops right after it.
+        assert_eq!(
+            scanner.scan(b"\x1b]133;A\x07\x1b[?2026l"),
+            Some((8, Mark::PromptStart))
+        );
+        assert!(scanner.in_sync());
+        assert_eq!(scanner.scan(b"\x1b[?2026l"), None);
+        assert!(!scanner.in_sync());
+        // An ESC that cuts a mark's body short may begin the update.
+        assert_eq!(scanner.scan(b"\x1b]133;A\x1b[?2026h"), None);
+        assert!(scanner.in_sync());
+        // The terminal's timeout ends it too.
+        scanner.end_sync();
+        assert!(!scanner.in_sync());
+        // Only the exact forms count.
+        for other in [
+            &b"\x1b[?2026;1h"[..],
+            b"\x1b[2026h",
+            b"\x1b[?20261h",
+            b"\x1b[?202h",
+            b"\x1b]?2026h",
+        ] {
+            let mut scanner = Scanner::new();
+            assert_eq!(scanner.scan(other), None);
+            assert!(!scanner.in_sync(), "{:?}", String::from_utf8_lossy(other));
+        }
+        // Split anywhere.
+        let stream: &[u8] = b"\x1b[?2026h";
+        for split in 0..=stream.len() {
+            let mut scanner = Scanner::new();
+            assert_eq!(scanner.scan(&stream[..split]), None);
+            assert_eq!(scanner.scan(&stream[split..]), None);
+            assert!(scanner.in_sync(), "split at {split}");
+        }
+    }
+
+    /// Inputs of the fuzz target `terminal` (see `fuzz/README.md`) stay here as raw bytes once
+    /// a problem they showed is fixed, without the target's three set-up bytes. The first
+    /// entries are hand-written ones of the same kind: cut-off, nested and oversized sequences.
+    const FUZZ_INPUTS: &[&[u8]] = &[
+        b"\x1b]133;D;99999999999999999999999999\x07",
+        b"\x1b]133;\x1b\x1b]133;A\x1b\\",
+        b"\x1b]\x1b]133;B\x07\x1b]133;D;=1\x07\x1b]133",
+    ];
+
+    #[test]
+    fn fuzz_inputs_scan_the_same_in_any_two_pieces() {
+        for input in FUZZ_INPUTS {
+            let whole = marks(input);
+            for cut in 0..=input.len() {
+                let mut scanner = Scanner::new();
+                let mut found = Vec::new();
+                for piece in [&input[..cut], &input[cut..]] {
+                    let mut rest = piece;
+                    while let Some((end, mark)) = scanner.scan(rest) {
+                        assert!(
+                            (1..=rest.len()).contains(&end),
+                            "offset {end} outside the piece"
+                        );
+                        found.push(mark);
+                        rest = &rest[end..];
+                    }
+                }
+                assert_eq!(found, whole, "cut at {cut} of {input:?}");
+            }
+        }
     }
 }

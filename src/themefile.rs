@@ -55,14 +55,17 @@ const MAX_REASONS: usize = 4;
 
 /// The folder of the scheme files for a config file path.
 pub fn beside(config_file: &Path) -> PathBuf {
-    config_file.parent().map_or_else(|| PathBuf::from("themes"), |dir| dir.join("themes"))
+    config_file
+        .parent()
+        .map_or_else(|| PathBuf::from("themes"), |dir| dir.join("themes"))
 }
 
 /// `true` for names that end in `.toml` (any ASCII case) and have something before it.
 /// Compares bytes: the name may hold any characters, so it must never be sliced at a fixed byte offset.
 fn theme_file_name(name: &str) -> bool {
     let bytes = name.as_bytes();
-    bytes.len() > ".toml".len() && bytes[bytes.len() - ".toml".len()..].eq_ignore_ascii_case(b".toml")
+    bytes.len() > ".toml".len()
+        && bytes[bytes.len() - ".toml".len()..].eq_ignore_ascii_case(b".toml")
 }
 
 /// A stamp of the folder's theme files (names, modification times and sizes), to see changes by polling.
@@ -76,11 +79,21 @@ pub fn dir_stamp(dir: &Path) -> Option<Stamp> {
             continue;
         }
         // Links are listed by their own data: a link that appears or changes counts as a change too.
-        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
-        items.push((name, meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len()));
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        items.push((
+            name,
+            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            meta.len(),
+        ));
     }
     items.sort();
-    let newest = items.iter().map(|item| item.1).max().unwrap_or(SystemTime::UNIX_EPOCH);
+    let newest = items
+        .iter()
+        .map(|item| item.1)
+        .max()
+        .unwrap_or(SystemTime::UNIX_EPOCH);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     items.hash(&mut hasher);
     Some((newest, hasher.finish()))
@@ -141,23 +154,38 @@ impl Kind {
             Kind::TooLarge => tr("is larger than 32 KB").to_owned(),
             Kind::NotUtf8 => tr("is not valid UTF-8 text").to_owned(),
             Kind::NotRegular => tr("is a link or not a regular file").to_owned(),
-            Kind::BadFileName => tr("has a file name with unsupported characters (use letters, digits, - and _)").to_owned(),
+            Kind::BadFileName => {
+                tr("has a file name with unsupported characters (use letters, digits, - and _)")
+                    .to_owned()
+            }
             Kind::Syntax => tr("has lines that were not understood").to_owned(),
             Kind::MissingName => tr("has no name").to_owned(),
-            Kind::BadName => tr("has an unusable name (1 to 40 characters, no control characters)").to_owned(),
-            Kind::DuplicateName => tr("uses a name that another color scheme already has").to_owned(),
+            Kind::BadName => {
+                tr("has an unusable name (1 to 40 characters, no control characters)").to_owned()
+            }
+            Kind::DuplicateName => {
+                tr("uses a name that another color scheme already has").to_owned()
+            }
             Kind::UnknownSection => tr("has an unknown section").to_owned(),
             Kind::UnknownKey(key) => fill(tr("has an unknown setting '{key}'"), &[("key", key)]),
             Kind::DuplicateKey(key) => fill(tr("has '{key}' more than once"), &[("key", key)]),
             Kind::WrongType(key) => fill(tr("'{key}' has the wrong type"), &[("key", key)]),
-            Kind::BadColor(key) => fill(tr("'{key}' is not a valid color (use #RRGGBB or #RRGGBBAA)"), &[("key", key)]),
+            Kind::BadColor(key) => fill(
+                tr("'{key}' is not a valid color (use #RRGGBB or #RRGGBBAA)"),
+                &[("key", key)],
+            ),
             Kind::BadAnsi => tr("'ansi' needs exactly 16 colors").to_owned(),
             Kind::UnknownBase => tr("'extends' names no built-in color scheme").to_owned(),
             Kind::LowContrast(what) => {
-                let what: Vec<String> = what.iter().map(|part| tr(*part).to_owned()).collect();
-                fill(tr("has low contrast (under 4.5:1): {what}"), &[("what", &what.join(", "))])
+                let what: Vec<String> = what.iter().map(|part| tr(part).to_owned()).collect();
+                fill(
+                    tr("has low contrast (under 4.5:1): {what}"),
+                    &[("what", &what.join(", "))],
+                )
             }
-            Kind::TooManyChanges => tr("changed too often in this session; restart Patina to load it").to_owned(),
+            Kind::TooManyChanges => {
+                tr("changed too often in this session; restart Patina to load it").to_owned()
+            }
         }
     }
 }
@@ -189,7 +217,11 @@ fn parse_rgb(text: &str) -> Option<Rgb> {
         return None;
     }
     let color = parse_hex(text)?;
-    Some(Rgb { r: (color.r * 255.0).round() as u8, g: (color.g * 255.0).round() as u8, b: (color.b * 255.0).round() as u8 })
+    Some(Rgb {
+        r: (color.r * 255.0).round() as u8,
+        g: (color.g * 255.0).round() as u8,
+        b: (color.b * 255.0).round() as u8,
+    })
 }
 
 macro_rules! token_keys {
@@ -298,12 +330,16 @@ enum Section {
 
 /// A usable file stem: 1..=40 of `A-Za-z0-9_-`.
 pub fn stem_ok(stem: &str) -> bool {
-    !stem.is_empty() && stem.chars().count() <= MAX_NAME_CHARS && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    !stem.is_empty()
+        && stem.chars().count() <= MAX_NAME_CHARS
+        && stem
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 fn name_ok(name: &str) -> bool {
     let count = name.chars().count();
-    (1..=MAX_NAME_CHARS).contains(&count) && !name.chars().any(|c| c.is_control() || crate::palette_entries::is_bidi_format(c))
+    (1..=MAX_NAME_CHARS).contains(&count) && !name.chars().any(crate::cleantext::is_hidden)
 }
 
 /// Reads the text of the theme file `<stem>.toml`. Pure: no files, no registry.
@@ -311,7 +347,11 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
     let mut problems: Vec<Kind> = Vec::new();
     let mut raw = Raw::default();
     let mut section = Section::Top;
-    let lines: Vec<&str> = text.strip_prefix('\u{feff}').unwrap_or(text).lines().collect();
+    let lines: Vec<&str> = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .collect();
     let mut index = 0;
     let mut syntax = false;
     let mut seen: HashSet<(u8, String)> = HashSet::new();
@@ -321,16 +361,18 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
         let line = config::parse_line(lines[index]);
         index += 1;
         let line = match line {
-            Some(Line::ArrayStart(key, first)) => match config::scan_array(first, &lines[index..]) {
-                Ok((items, used)) => {
-                    index += used;
-                    Some(Line::Pair(key, Value::Array(items)))
+            Some(Line::ArrayStart(key, first)) => {
+                match config::scan_array(first, &lines[index..]) {
+                    Ok((items, used)) => {
+                        index += used;
+                        Some(Line::Pair(key, Value::Array(items)))
+                    }
+                    Err(skip) => {
+                        index += skip;
+                        None
+                    }
                 }
-                Err(skip) => {
-                    index += skip;
-                    None
-                }
-            },
+            }
             other => other,
         };
         match line {
@@ -390,19 +432,28 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
     let name = match raw.name {
         None => {
             problems.push(Kind::MissingName);
-            return Parsed { def: None, problems };
+            return Parsed {
+                def: None,
+                problems,
+            };
         }
         Some(Value::Str(name)) if name_ok(name.trim()) => name.trim().to_owned(),
         Some(_) => {
             problems.push(Kind::BadName);
-            return Parsed { def: None, problems };
+            return Parsed {
+                def: None,
+                problems,
+            };
         }
     };
 
     let mut base_scheme: Option<Scheme> = None;
     match &raw.extends {
         None => {}
-        Some(Value::Str(id)) => match schemes::BUILT_IN.iter().find(|scheme| scheme.id().eq_ignore_ascii_case(id.trim())) {
+        Some(Value::Str(id)) => match schemes::BUILT_IN
+            .iter()
+            .find(|scheme| scheme.id().eq_ignore_ascii_case(id.trim()))
+        {
             Some(scheme) => base_scheme = Some(*scheme),
             None => problems.push(Kind::UnknownBase),
         },
@@ -416,7 +467,11 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
             base_scheme.is_some_and(Scheme::light)
         }
     };
-    let base = base_scheme.unwrap_or(if light { Scheme::PatinaLight } else { Scheme::PatinaDark });
+    let base = base_scheme.unwrap_or(if light {
+        Scheme::PatinaLight
+    } else {
+        Scheme::PatinaDark
+    });
     let mut tokens = *base.tokens();
     let mut palette = base.palette().clone();
 
@@ -441,7 +496,12 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
     // A new accent brings its translucent variants along (same alpha as the base, new colour).
     if set.contains("accent") {
         let accent = tokens.verdigris;
-        let derive = |keep: Color| Color { r: accent.r, g: accent.g, b: accent.b, a: keep.a };
+        let derive = |keep: Color| Color {
+            r: accent.r,
+            g: accent.g,
+            b: accent.b,
+            a: keep.a,
+        };
         let base_tokens = base.tokens();
         if !set.contains("accent_soft") {
             tokens.verdigris_soft = derive(base_tokens.verdigris_soft);
@@ -463,14 +523,19 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
     // Terminal colours.
     let mut terminal_set: HashSet<&str> = HashSet::new();
     // The array first, so that the named entries refine it.
-    let mut ordered: Vec<&(String, Value)> = raw.terminal.iter().filter(|(key, _)| key == "ansi").collect();
+    let mut ordered: Vec<&(String, Value)> = raw
+        .terminal
+        .iter()
+        .filter(|(key, _)| key == "ansi")
+        .collect();
     ordered.extend(raw.terminal.iter().filter(|(key, _)| key != "ansi"));
     for (key, value) in ordered {
         let key = key.as_str();
         if key == "ansi" {
             match value {
                 Value::Array(items) if items.len() == 16 => {
-                    let colors: Vec<Option<Rgb>> = items.iter().map(|item| parse_rgb(item)).collect();
+                    let colors: Vec<Option<Rgb>> =
+                        items.iter().map(|item| parse_rgb(item)).collect();
                     if colors.iter().all(Option::is_some) {
                         for (slot, color) in palette.ansi.iter_mut().zip(colors) {
                             *slot = color.unwrap_or(*slot);
@@ -492,7 +557,10 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
             "selection" => Some(&mut palette.selection),
             "search_match" => Some(&mut palette.search_match),
             "search_match_active" => Some(&mut palette.search_match_active),
-            _ => ANSI_NAMES.iter().position(|name| *name == key).map(|i| &mut palette.ansi[i]),
+            _ => ANSI_NAMES
+                .iter()
+                .position(|name| *name == key)
+                .map(|i| &mut palette.ansi[i]),
         };
         let Some(slot) = slot else {
             problems.push(Kind::UnknownKey(shown(key)));
@@ -510,7 +578,11 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
         }
     }
     // The terminal background is the pane, the text and the cursor follow the UI unless set.
-    let opaque = |c: Color| Rgb { r: (c.r * 255.0).round() as u8, g: (c.g * 255.0).round() as u8, b: (c.b * 255.0).round() as u8 };
+    let opaque = |c: Color| Rgb {
+        r: (c.r * 255.0).round() as u8,
+        g: (c.g * 255.0).round() as u8,
+        b: (c.b * 255.0).round() as u8,
+    };
     if !terminal_set.contains("background") {
         palette.background = opaque(tokens.pane);
     }
@@ -535,12 +607,24 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
         problems.push(Kind::LowContrast(low));
     }
     let id = format!("{CUSTOM_PREFIX}{}", stem.to_ascii_lowercase());
-    Parsed { def: Some(CustomDef { id, name, light, tokens, palette }), problems }
+    Parsed {
+        def: Some(CustomDef {
+            id,
+            name,
+            light,
+            tokens,
+            palette,
+        }),
+        problems,
+    }
 }
 
 /// A key name from the file for a message (bare keys only contain safe characters; the length is capped).
 fn shown(key: &str) -> String {
-    key.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect()
+    key.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME_CHARS)
+        .collect()
 }
 
 // ---- Loading the folder ----
@@ -562,7 +646,9 @@ fn read_theme(path: &Path) -> Result<String, Kind> {
         return Err(Kind::TooLarge);
     }
     let mut bytes = Vec::new();
-    fs::File::open(path).and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)).map_err(|_| Kind::Unreadable)?;
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| Kind::Unreadable)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(Kind::TooLarge);
     }
@@ -571,15 +657,28 @@ fn read_theme(path: &Path) -> Result<String, Kind> {
 
 /// A file name for a message: printable characters only.
 fn shown_file(name: &str) -> String {
-    name.chars().map(|c| if c.is_control() { '?' } else { c }).take(MAX_NAME_CHARS + 8).collect()
+    name.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .take(MAX_NAME_CHARS + 8)
+        .collect()
 }
 
 fn notice(file: &str, problems: &[Kind]) -> String {
-    let mut reasons: Vec<String> = problems.iter().take(MAX_REASONS).map(Kind::reason).collect();
+    let mut reasons: Vec<String> = problems
+        .iter()
+        .take(MAX_REASONS)
+        .map(Kind::reason)
+        .collect();
     if problems.len() > MAX_REASONS {
-        reasons.push(fill(tr("and {count} more"), &[("count", &(problems.len() - MAX_REASONS).to_string())]));
+        reasons.push(fill(
+            tr("and {count} more"),
+            &[("count", &(problems.len() - MAX_REASONS).to_string())],
+        ));
     }
-    fill(tr("Color scheme file {file}: {reasons}."), &[("file", file), ("reasons", &reasons.join("; "))])
+    fill(
+        tr("Color scheme file {file}: {reasons}."),
+        &[("file", file), ("reasons", &reasons.join("; "))],
+    )
 }
 
 /// Reads all theme files of `dir` and returns the usable schemes. Never fails; a missing folder is no problem.
@@ -587,10 +686,19 @@ pub fn load_dir(dir: &Path) -> Loaded {
     let mut loaded = Loaded::default();
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return loaded,
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return loaded
+        }
         Err(err) => {
             log::warn!("theme folder could not be read: {:?}", err.kind());
-            loaded.notices.push(tr("The folder with color scheme files could not be read.").to_owned());
+            loaded
+                .notices
+                .push(tr("The folder with color scheme files could not be read.").to_owned());
             return loaded;
         }
     };
@@ -600,7 +708,9 @@ pub fn load_dir(dir: &Path) -> Loaded {
         if !theme_file_name(&name) {
             continue;
         }
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         // Folders are not theme files; a link is reported (it is not followed).
         if kind.is_dir() {
             continue;
@@ -612,7 +722,10 @@ pub fn load_dir(dir: &Path) -> Loaded {
     files.truncate(MAX_THEMES);
 
     let mut ids: HashSet<String> = HashSet::new();
-    let mut names: HashSet<String> = schemes::BUILT_IN.iter().map(|scheme| scheme.name().to_lowercase()).collect();
+    let mut names: HashSet<String> = schemes::BUILT_IN
+        .iter()
+        .map(|scheme| scheme.name().to_lowercase())
+        .collect();
     for (name, path, regular) in files {
         let shown_name = shown_file(&name);
         let stem = &name[..name.len() - ".toml".len()];
@@ -658,7 +771,10 @@ pub fn load_dir(dir: &Path) -> Loaded {
         log::warn!("color scheme files: {skipped} over the limit ignored");
         loaded.notices.push(fill(
             tr("There are more than {limit} color scheme files; {count} of them are ignored."),
-            &[("limit", &MAX_THEMES.to_string()), ("count", &skipped.to_string())],
+            &[
+                ("limit", &MAX_THEMES.to_string()),
+                ("count", &skipped.to_string()),
+            ],
         ));
     }
     loaded
@@ -676,15 +792,16 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("patina-themes-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(name: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::sub(name)
     }
 
     fn rgb8(c: Color) -> (u8, u8, u8) {
-        ((c.r * 255.0).round() as u8, (c.g * 255.0).round() as u8, (c.b * 255.0).round() as u8)
+        (
+            (c.r * 255.0).round() as u8,
+            (c.g * 255.0).round() as u8,
+            (c.b * 255.0).round() as u8,
+        )
     }
 
     #[test]
@@ -692,11 +809,33 @@ mod tests {
         assert_eq!(parse_hex("#ff8000").map(rgb8), Some((255, 128, 0)));
         let translucent = parse_hex("#00000080").unwrap();
         assert!((translucent.a - 128.0 / 255.0).abs() < 0.001);
-        for bad in ["ff8000", "#ff80", "#ff80001", "#gg0000", "", "#", "#ff 000", "#ff8000ffff", "rgb(1,2,3)", "#ＦＦ0000"] {
+        for bad in [
+            "ff8000",
+            "#ff80",
+            "#ff80001",
+            "#gg0000",
+            "",
+            "#",
+            "#ff 000",
+            "#ff8000ffff",
+            "rgb(1,2,3)",
+            "#ＦＦ0000",
+        ] {
             assert_eq!(parse_hex(bad), None, "{bad}");
         }
-        assert_eq!(parse_rgb("#102030"), Some(Rgb { r: 0x10, g: 0x20, b: 0x30 }));
-        assert_eq!(parse_rgb("#10203040"), None, "terminal colours have no alpha");
+        assert_eq!(
+            parse_rgb("#102030"),
+            Some(Rgb {
+                r: 0x10,
+                g: 0x20,
+                b: 0x30
+            })
+        );
+        assert_eq!(
+            parse_rgb("#10203040"),
+            None,
+            "terminal colours have no alpha"
+        );
     }
 
     #[test]
@@ -704,7 +843,10 @@ mod tests {
         let parsed = parse("mini", "name = \"Mini\"\n");
         assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
         let def = parsed.def.unwrap();
-        assert_eq!((def.id.as_str(), def.name.as_str(), def.light), ("custom:mini", "Mini", false));
+        assert_eq!(
+            (def.id.as_str(), def.name.as_str(), def.light),
+            ("custom:mini", "Mini", false)
+        );
         assert_eq!(def.tokens, theme_dark());
         let light = parse("L", "name = \"L\"\nlight = true\n").def.unwrap();
         assert!(light.light);
@@ -726,17 +868,49 @@ mod tests {
         assert!(!def.light);
         assert_eq!(rgb8(def.tokens.verdigris), (0xe0, 0x56, 0x8f));
         assert_eq!(rgb8(def.tokens.text), (255, 255, 255));
-        assert_eq!(def.tokens.window, graphite.tokens().window, "the rest comes from the base");
+        assert_eq!(
+            def.tokens.window,
+            graphite.tokens().window,
+            "the rest comes from the base"
+        );
         // The accent brings its translucent variants.
         assert_eq!(rgb8(def.tokens.verdigris_soft), (0xe0, 0x56, 0x8f));
-        assert_eq!(def.tokens.verdigris_soft.a, graphite.tokens().verdigris_soft.a);
+        assert_eq!(
+            def.tokens.verdigris_soft.a,
+            graphite.tokens().verdigris_soft.a
+        );
         assert_eq!(rgb8(def.tokens.verdigris_glow), (0xe0, 0x56, 0x8f));
-        assert_eq!(def.palette.ansi[1], Rgb { r: 255, g: 0x60, b: 0x60 });
+        assert_eq!(
+            def.palette.ansi[1],
+            Rgb {
+                r: 255,
+                g: 0x60,
+                b: 0x60
+            }
+        );
         assert_eq!(def.palette.ansi[2], graphite.palette().ansi[2]);
-        assert_eq!(def.palette.foreground, Rgb { r: 255, g: 255, b: 255 }, "the terminal text follows `text`");
+        assert_eq!(
+            def.palette.foreground,
+            Rgb {
+                r: 255,
+                g: 255,
+                b: 255
+            },
+            "the terminal text follows `text`"
+        );
         // A light flag from the base.
-        assert!(parse("p", "name = \"P\"\nextends = \"paper\"\n").def.unwrap().light);
-        assert!(!parse("p", "name = \"P\"\nextends = \"paper\"\nlight = false\n").def.unwrap().light);
+        assert!(
+            parse("p", "name = \"P\"\nextends = \"paper\"\n")
+                .def
+                .unwrap()
+                .light
+        );
+        assert!(
+            !parse("p", "name = \"P\"\nextends = \"paper\"\nlight = false\n")
+                .def
+                .unwrap()
+                .light
+        );
     }
 
     #[test]
@@ -751,7 +925,12 @@ mod tests {
     fn a_full_file_sets_everything() {
         let mut text = String::from("name = \"Full\"\nlight = false\n[colors]\n");
         for (i, key) in TOKEN_KEYS.iter().enumerate() {
-            text.push_str(&format!("{key} = \"#{:02x}{:02x}{:02x}\"\n", i * 5 + 1, 200 - i, 30 + i));
+            text.push_str(&format!(
+                "{key} = \"#{:02x}{:02x}{:02x}\"\n",
+                i * 5 + 1,
+                200 - i,
+                30 + i
+            ));
         }
         text.push_str("[terminal]\nforeground = \"#101010\"\nbackground = \"#202020\"\ncursor = \"#303030\"\nselection = \"#404040\"\n");
         text.push_str("search_match = \"#505050\"\nsearch_match_active = \"#606060\"\nansi = [\n");
@@ -761,12 +940,34 @@ mod tests {
         text.push_str("]\n");
         let parsed = parse("full", &text);
         // Only the contrast warning is expected (the colours are arbitrary).
-        assert!(parsed.problems.iter().all(|p| matches!(p, Kind::LowContrast(_))), "{:?}", parsed.problems);
+        assert!(
+            parsed
+                .problems
+                .iter()
+                .all(|p| matches!(p, Kind::LowContrast(_))),
+            "{:?}",
+            parsed.problems
+        );
         let def = parsed.def.unwrap();
         assert_eq!(rgb8(def.tokens.window), (1, 200, 30));
-        assert_eq!(def.palette.background, Rgb { r: 0x20, g: 0x20, b: 0x20 }, "an explicit terminal background wins");
+        assert_eq!(
+            def.palette.background,
+            Rgb {
+                r: 0x20,
+                g: 0x20,
+                b: 0x20
+            },
+            "an explicit terminal background wins"
+        );
         assert_eq!(def.palette.ansi[15], Rgb { r: 150, g: 0, b: 0 });
-        assert_eq!(def.palette.search_match, Rgb { r: 0x50, g: 0x50, b: 0x50 });
+        assert_eq!(
+            def.palette.search_match,
+            Rgb {
+                r: 0x50,
+                g: 0x50,
+                b: 0x50
+            }
+        );
         // Every key of the table exists on the tokens (the macro would not compile otherwise) and the keys are unique.
         let unique: HashSet<_> = TOKEN_KEYS.iter().collect();
         assert_eq!(unique.len(), TOKEN_KEYS.len());
@@ -774,14 +975,29 @@ mod tests {
 
     #[test]
     fn named_ansi_keys_refine_the_array() {
-        let mut text = String::from("name = \"N\"\n[terminal]\nbright_white = \"#ffffff\"\nansi = [");
+        let mut text =
+            String::from("name = \"N\"\n[terminal]\nbright_white = \"#ffffff\"\nansi = [");
         for _ in 0..16 {
             text.push_str("\"#808080\", ");
         }
         text.push_str("]\n");
         let def = parse("n", &text).def.unwrap();
-        assert_eq!(def.palette.ansi[3], Rgb { r: 128, g: 128, b: 128 });
-        assert_eq!(def.palette.ansi[15], Rgb { r: 255, g: 255, b: 255 });
+        assert_eq!(
+            def.palette.ansi[3],
+            Rgb {
+                r: 128,
+                g: 128,
+                b: 128
+            }
+        );
+        assert_eq!(
+            def.palette.ansi[15],
+            Rgb {
+                r: 255,
+                g: 255,
+                b: 255
+            }
+        );
     }
 
     #[test]
@@ -792,20 +1008,47 @@ mod tests {
                     [mystery]\nx = 1\nthis is not toml\n";
         let parsed = parse("b", text);
         let codes: Vec<&str> = parsed.problems.iter().map(Kind::code).collect();
-        for expected in ["wrong_type", "unknown_base", "unknown_key", "bad_color", "bad_ansi", "unknown_section", "syntax"] {
+        for expected in [
+            "wrong_type",
+            "unknown_base",
+            "unknown_key",
+            "bad_color",
+            "bad_ansi",
+            "unknown_section",
+            "syntax",
+        ] {
             assert!(codes.contains(&expected), "{expected} in {codes:?}");
         }
-        let def = parsed.def.expect("a broken value does not make the file unusable");
-        assert_eq!(rgb8(def.tokens.window), (0x0a, 0x0b, 0x0c), "good values are still applied");
-        assert_eq!(def.tokens.verdigris, crate::theme::DARK.verdigris, "a bad value keeps the base");
+        let def = parsed
+            .def
+            .expect("a broken value does not make the file unusable");
+        assert_eq!(
+            rgb8(def.tokens.window),
+            (0x0a, 0x0b, 0x0c),
+            "good values are still applied"
+        );
+        assert_eq!(
+            def.tokens.verdigris,
+            crate::theme::DARK.verdigris,
+            "a bad value keeps the base"
+        );
         assert_eq!(def.palette.cursor, crate::colors::PATINA_DARK.cursor);
     }
 
     #[test]
     fn a_file_without_a_usable_name_is_dropped() {
         assert!(parse("x", "[colors]\ntext = \"#ffffff\"\n").def.is_none());
-        assert_eq!(parse("x", "light = true\n").problems, vec![Kind::MissingName]);
-        for bad in ["name = 5\n", "name = \"\"\n", "name = \"   \"\n", "name = \"a\\u0007b\"\n", "name = \"a\\u202eb\"\n"] {
+        assert_eq!(
+            parse("x", "light = true\n").problems,
+            vec![Kind::MissingName]
+        );
+        for bad in [
+            "name = 5\n",
+            "name = \"\"\n",
+            "name = \"   \"\n",
+            "name = \"a\\u0007b\"\n",
+            "name = \"a\\u202eb\"\n",
+        ] {
             let parsed = parse("x", bad);
             assert!(parsed.def.is_none(), "{bad}");
             assert!(parsed.problems.contains(&Kind::BadName), "{bad}");
@@ -818,8 +1061,13 @@ mod tests {
 
     #[test]
     fn a_second_value_of_the_same_key_is_ignored() {
-        let parsed = parse("d", "name = \"D\"\n[colors]\nwindow = \"#010203\"\nwindow = \"#ffffff\"\n");
-        assert!(parsed.problems.contains(&Kind::DuplicateKey("window".into())));
+        let parsed = parse(
+            "d",
+            "name = \"D\"\n[colors]\nwindow = \"#010203\"\nwindow = \"#ffffff\"\n",
+        );
+        assert!(parsed
+            .problems
+            .contains(&Kind::DuplicateKey("window".into())));
         assert_eq!(rgb8(parsed.def.unwrap().tokens.window), (1, 2, 3));
     }
 
@@ -827,7 +1075,10 @@ mod tests {
     fn low_contrast_is_warned_about_but_used() {
         let parsed = parse("lc", "name = \"LC\"\n[colors]\ntext = \"#202020\"\n");
         assert!(parsed.def.is_some());
-        assert!(parsed.problems.iter().any(|p| matches!(p, Kind::LowContrast(what) if what.contains(&"text on pane"))));
+        assert!(parsed
+            .problems
+            .iter()
+            .any(|p| matches!(p, Kind::LowContrast(what) if what.contains(&"text on pane"))));
         let ok = parse("ok", "name = \"OK\"\n");
         assert!(ok.problems.is_empty());
     }
@@ -851,7 +1102,10 @@ mod tests {
         write("ccc.toml", "name = \"alpha\"\n"); // same name as aaa (any case)
         write("ddd.toml", "no name here\n");
         write("eee.toml", "name = \"Patina Dark\"\n"); // a built-in's name
-        write("fff.toml", &format!("name = \"Big\"\n# {}\n", "x".repeat(40_000)));
+        write(
+            "fff.toml",
+            &format!("name = \"Big\"\n# {}\n", "x".repeat(40_000)),
+        );
         write("ggg.toml.bak", "name = \"Bak\"\n");
         write("notes.txt", "name = \"Txt\"\n");
         write("bad name.toml", "name = \"Space\"\n");
@@ -866,7 +1120,15 @@ mod tests {
         // One notice per file with problems: bbb (bad value), ccc, ddd, eee, fff, hhh, "bad name"; none for the ignored files.
         assert_eq!(loaded.notices.len(), 7, "{:#?}", loaded.notices);
         let all = loaded.notices.join("\n");
-        for needle in ["bbb.toml", "ccc.toml", "ddd.toml", "eee.toml", "fff.toml", "hhh.toml", "bad name.toml"] {
+        for needle in [
+            "bbb.toml",
+            "ccc.toml",
+            "ddd.toml",
+            "eee.toml",
+            "fff.toml",
+            "hhh.toml",
+            "bad name.toml",
+        ] {
             assert!(all.contains(needle), "{needle} in {all}");
         }
         for ignored in ["ggg", "notes", "folder"] {
@@ -879,7 +1141,11 @@ mod tests {
     fn at_most_32_files_are_used() {
         let dir = temp_dir("many");
         for i in 0..33 {
-            fs::write(dir.join(format!("t{i:02}.toml")), format!("name = \"Theme {i:02}\"\n")).unwrap();
+            fs::write(
+                dir.join(format!("t{i:02}.toml")),
+                format!("name = \"Theme {i:02}\"\n"),
+            )
+            .unwrap();
         }
         let loaded = load_dir(&dir);
         assert_eq!(loaded.schemes.len(), MAX_THEMES);
@@ -927,12 +1193,24 @@ mod tests {
         assert!(reload(Some(&dir)).is_empty());
         let first = schemes::find("custom:one").unwrap();
         assert!(reload(Some(&dir)).is_empty());
-        assert_eq!(schemes::find("custom:one"), Some(first), "equal content: the same scheme");
-        fs::write(dir.join("one.toml"), "name = \"Reload One\"\n[colors]\naccent = \"#123456\"\n").unwrap();
+        assert_eq!(
+            schemes::find("custom:one"),
+            Some(first),
+            "equal content: the same scheme"
+        );
+        fs::write(
+            dir.join("one.toml"),
+            "name = \"Reload One\"\n[colors]\naccent = \"#123456\"\n",
+        )
+        .unwrap();
         reload(Some(&dir));
         let changed = schemes::find("custom:one").unwrap();
         assert_ne!(changed, first);
-        assert_eq!(schemes::current_version(first), Some(changed), "the id leads to the new version");
+        assert_eq!(
+            schemes::current_version(first),
+            Some(changed),
+            "the id leads to the new version"
+        );
         fs::remove_file(dir.join("one.toml")).unwrap();
         reload(Some(&dir));
         assert_eq!(schemes::find("custom:one"), None);
@@ -943,11 +1221,23 @@ mod tests {
 
     #[test]
     fn notices_name_the_file_and_the_reason_but_no_values() {
-        let text = notice("x.toml", &[Kind::BadColor("accent".into()), Kind::UnknownKey("foo".into())]);
-        assert!(text.contains("x.toml") && text.contains("accent") && text.contains("foo"), "{text}");
+        let text = notice(
+            "x.toml",
+            &[
+                Kind::BadColor("accent".into()),
+                Kind::UnknownKey("foo".into()),
+            ],
+        );
+        assert!(
+            text.contains("x.toml") && text.contains("accent") && text.contains("foo"),
+            "{text}"
+        );
         let many: Vec<Kind> = (0..9).map(|i| Kind::UnknownKey(format!("k{i}"))).collect();
         let text = notice("y.toml", &many);
-        assert!(text.contains("k3") && !text.contains("k4") && text.contains("5 more"), "{text}");
+        assert!(
+            text.contains("k3") && !text.contains("k4") && text.contains("5 more"),
+            "{text}"
+        );
     }
 
     /// The example file of the README: parses without a single problem, names every key
@@ -955,23 +1245,55 @@ mod tests {
     #[test]
     fn the_readme_example_is_complete_and_valid() {
         let readme = include_str!("../README.md");
-        let start = readme.find("```toml\nname = \"Plum\"").expect("the example file") + "```toml\n".len();
+        let start = readme
+            .find("```toml\nname = \"Plum\"")
+            .expect("the example file")
+            + "```toml\n".len();
         let example = &readme[start..start + readme[start..].find("```").unwrap()];
         let parsed = parse("plum", example);
         assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
         let def = parsed.def.unwrap();
         assert_eq!(def.name, "Plum");
         for key in TOKEN_KEYS {
-            assert!(example.lines().any(|line| line.starts_with(&format!("{key} = "))), "the README example lacks `{key}`");
+            assert!(
+                example
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{key} = "))),
+                "the README example lacks `{key}`"
+            );
         }
-        for key in ["foreground", "background", "cursor", "selection", "search_match", "search_match_active", "ansi"] {
-            assert!(example.lines().any(|line| line.starts_with(&format!("{key} = "))), "the README example lacks `{key}`");
+        for key in [
+            "foreground",
+            "background",
+            "cursor",
+            "selection",
+            "search_match",
+            "search_match_active",
+            "ansi",
+        ] {
+            assert!(
+                example
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{key} = "))),
+                "the README example lacks `{key}`"
+            );
         }
         // The example is Deep Blue with a plum accent: the other colours are Deep Blue's.
-        assert_eq!(rgb8(def.tokens.window), rgb8(Scheme::DeepBlue.tokens().window));
+        assert_eq!(
+            rgb8(def.tokens.window),
+            rgb8(Scheme::DeepBlue.tokens().window)
+        );
         assert_eq!(rgb8(def.tokens.verdigris), (0xc0, 0x6a, 0xd8));
         // Every id the README names for `extends` exists.
-        for id in ["patina-dark", "patina-light", "blue-white", "deep-blue", "graphite", "paper", "high-contrast"] {
+        for id in [
+            "patina-dark",
+            "patina-light",
+            "blue-white",
+            "deep-blue",
+            "graphite",
+            "paper",
+            "high-contrast",
+        ] {
             assert!(example.contains(id), "{id}");
             assert!(schemes::BUILT_IN.iter().any(|scheme| scheme.id() == id));
         }
@@ -983,8 +1305,18 @@ mod tests {
     fn odd_file_names_are_listed_without_a_panic() {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
-        assert!(theme_file_name("a.toml") && theme_file_name("A.TOML") && theme_file_name("é.toml"));
-        for no in ["café.txt", "日本語.txt", ".toml", "é", "日本.md", "x.tom", "日.tomlé"] {
+        assert!(
+            theme_file_name("a.toml") && theme_file_name("A.TOML") && theme_file_name("é.toml")
+        );
+        for no in [
+            "café.txt",
+            "日本語.txt",
+            ".toml",
+            "é",
+            "日本.md",
+            "x.tom",
+            "日.tomlé",
+        ] {
             assert!(!theme_file_name(no), "{no}");
         }
         let dir = temp_dir("odd-names");
@@ -999,7 +1331,11 @@ mod tests {
         assert!(dir_stamp(&dir).is_some());
         let before = dir_stamp(&dir);
         fs::write(dir.join("é.toml"), "name = \"Y\"\n# changed\n").unwrap();
-        assert_ne!(before, dir_stamp(&dir), "a change to a non-ASCII file name is seen");
+        assert_ne!(
+            before,
+            dir_stamp(&dir),
+            "a change to a non-ASCII file name is seen"
+        );
         let loaded = load_dir(&dir);
         // None of them is a usable scheme (the file name must be plain ASCII), each one is reported, nothing panics.
         assert!(loaded.schemes.is_empty());
@@ -1009,12 +1345,30 @@ mod tests {
 
     #[test]
     fn keys_after_a_broken_header_are_skipped() {
-        let parsed = parse("broken", "name = \"Broken\"\n[colors.extra]\nwindow = \"#102030\"\n");
-        assert!(parsed.problems.contains(&Kind::Syntax), "{:?}", parsed.problems);
+        let parsed = parse(
+            "broken",
+            "name = \"Broken\"\n[colors.extra]\nwindow = \"#102030\"\n",
+        );
+        assert!(
+            parsed.problems.contains(&Kind::Syntax),
+            "{:?}",
+            parsed.problems
+        );
         let def = parsed.def.unwrap();
         assert_eq!(def.name, "Broken");
-        assert_eq!(rgb8(def.tokens.window), rgb8(Scheme::PatinaDark.tokens().window), "not read as [colors]");
-        assert!(!parsed.problems.iter().any(|p| matches!(p, Kind::UnknownKey(_) | Kind::BadColor(_))), "{:?}", parsed.problems);
+        assert_eq!(
+            rgb8(def.tokens.window),
+            rgb8(Scheme::PatinaDark.tokens().window),
+            "not read as [colors]"
+        );
+        assert!(
+            !parsed
+                .problems
+                .iter()
+                .any(|p| matches!(p, Kind::UnknownKey(_) | Kind::BadColor(_))),
+            "{:?}",
+            parsed.problems
+        );
     }
 
     #[test]

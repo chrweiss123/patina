@@ -31,14 +31,33 @@ pub const EDGE_SHARE: f32 = 0.25;
 /// outside the pane. The nearest edge wins in the corners, where two zones meet;
 /// everything inside the edge strips is the centre.
 pub fn zone_at(size: Size, point: Point) -> Option<Zone> {
-    if size.width <= 0.0 || size.height <= 0.0 || point.x < 0.0 || point.y < 0.0 || point.x >= size.width || point.y >= size.height {
+    if size.width <= 0.0
+        || size.height <= 0.0
+        || point.x < 0.0
+        || point.y < 0.0
+        || point.x >= size.width
+        || point.y >= size.height
+    {
         return None;
     }
     let (fx, fy) = (point.x / size.width, point.y / size.height);
-    let distances = [(fx, Side::Left), (1.0 - fx, Side::Right), (fy, Side::Top), (1.0 - fy, Side::Bottom)];
+    let distances = [
+        (fx, Side::Left),
+        (1.0 - fx, Side::Right),
+        (fy, Side::Top),
+        (1.0 - fy, Side::Bottom),
+    ];
     // The first of equal distances wins, so the result does not flicker on a diagonal.
-    let (nearest, side) = distances.into_iter().fold((f32::MAX, Side::Left), |best, d| if d.0 < best.0 { d } else { best });
-    Some(if nearest < EDGE_SHARE { Zone::Edge(side) } else { Zone::Center })
+    let (nearest, side) =
+        distances.into_iter().fold(
+            (f32::MAX, Side::Left),
+            |best, d| if d.0 < best.0 { d } else { best },
+        );
+    Some(if nearest < EDGE_SHARE {
+        Zone::Edge(side)
+    } else {
+        Zone::Center
+    })
 }
 
 /// The area a zone covers inside a pane of the given size.
@@ -46,10 +65,19 @@ pub fn zone_rect(size: Size, zone: Zone) -> Rectangle {
     let (w, h) = (size.width, size.height);
     match zone {
         Zone::Edge(Side::Left) => Rectangle::new(Point::ORIGIN, Size::new(w * EDGE_SHARE, h)),
-        Zone::Edge(Side::Right) => Rectangle::new(Point::new(w * (1.0 - EDGE_SHARE), 0.0), Size::new(w * EDGE_SHARE, h)),
+        Zone::Edge(Side::Right) => Rectangle::new(
+            Point::new(w * (1.0 - EDGE_SHARE), 0.0),
+            Size::new(w * EDGE_SHARE, h),
+        ),
         Zone::Edge(Side::Top) => Rectangle::new(Point::ORIGIN, Size::new(w, h * EDGE_SHARE)),
-        Zone::Edge(Side::Bottom) => Rectangle::new(Point::new(0.0, h * (1.0 - EDGE_SHARE)), Size::new(w, h * EDGE_SHARE)),
-        Zone::Center => Rectangle::new(Point::new(w * EDGE_SHARE, h * EDGE_SHARE), Size::new(w * (1.0 - 2.0 * EDGE_SHARE), h * (1.0 - 2.0 * EDGE_SHARE))),
+        Zone::Edge(Side::Bottom) => Rectangle::new(
+            Point::new(0.0, h * (1.0 - EDGE_SHARE)),
+            Size::new(w, h * EDGE_SHARE),
+        ),
+        Zone::Center => Rectangle::new(
+            Point::new(w * EDGE_SHARE, h * EDGE_SHARE),
+            Size::new(w * (1.0 - 2.0 * EDGE_SHARE), h * (1.0 - 2.0 * EDGE_SHARE)),
+        ),
     }
 }
 
@@ -59,7 +87,10 @@ enum Phase {
     /// Pressed, not moved far enough yet. `origin` is where the pointer was seen first.
     Pending { origin: Option<Point> },
     /// Dragging. `target` is the pane and zone under the pointer.
-    Active { position: Point, target: Option<(PaneId, Zone)> },
+    Active {
+        position: Point,
+        target: Option<(PaneId, Zone)>,
+    },
 }
 
 /// A drag of a pane name in a tab.
@@ -76,7 +107,11 @@ pub enum Outcome {
     /// Released before the threshold: a click on the name.
     Click(PaneId),
     /// Released over a zone of another pane.
-    Drop { pane: PaneId, onto: PaneId, zone: Zone },
+    Drop {
+        pane: PaneId,
+        onto: PaneId,
+        zone: Zone,
+    },
     /// Released over nothing, or over the dragged pane itself.
     Nothing,
 }
@@ -84,7 +119,11 @@ pub enum Outcome {
 impl Drag {
     /// The button went down on the name of `pane`.
     pub fn press(tab: TabId, pane: PaneId) -> Self {
-        Self { tab, pane, phase: Phase::Pending { origin: None } }
+        Self {
+            tab,
+            pane,
+            phase: Phase::Pending { origin: None },
+        }
     }
 
     pub fn is_active(&self) -> bool {
@@ -102,7 +141,10 @@ impl Drag {
                 }
                 Some(start) => {
                     if (point.x - start.x).hypot(point.y - start.y) >= threshold() {
-                        self.phase = Phase::Active { position: point, target: None };
+                        self.phase = Phase::Active {
+                            position: point,
+                            target: None,
+                        };
                         true
                     } else {
                         false
@@ -151,7 +193,14 @@ impl Drag {
     pub fn release(self) -> Outcome {
         match self.phase {
             Phase::Pending { .. } => Outcome::Click(self.pane),
-            Phase::Active { target: Some((onto, zone)), .. } if onto != self.pane => Outcome::Drop { pane: self.pane, onto, zone },
+            Phase::Active {
+                target: Some((onto, zone)),
+                ..
+            } if onto != self.pane => Outcome::Drop {
+                pane: self.pane,
+                onto,
+                zone,
+            },
             Phase::Active { .. } => Outcome::Nothing,
         }
     }
@@ -176,11 +225,23 @@ pub struct Overlay {
 impl Program<Msg> for Overlay {
     type State = Option<Zone>;
 
-    fn update(&self, state: &mut Self::State, event: &canvas::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<Msg>> {
+    fn update(
+        &self,
+        state: &mut Self::State,
+        event: &canvas::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<Action<Msg>> {
         let canvas::Event::Mouse(_) = event else {
             return None;
         };
-        let zone = if self.source { None } else { cursor.position_in(bounds).and_then(|p| zone_at(bounds.size(), p)) };
+        let zone = if self.source {
+            None
+        } else {
+            cursor
+                .position_in(bounds)
+                .and_then(|p| zone_at(bounds.size(), p))
+        };
         // Only changes are reported; the layer swallows the mouse while dragging.
         if zone != *state {
             *state = zone;
@@ -189,30 +250,51 @@ impl Program<Msg> for Overlay {
         Some(Action::capture())
     }
 
-    fn draw(&self, _state: &Self::State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
         let t = theme::tokens();
         let mut frame = Frame::new(renderer, bounds.size());
         let size = bounds.size();
         let radius = theme::dim::radius_pane();
         if self.source {
             // The pane being moved is dimmed a little.
-            frame.fill(&Path::rounded_rectangle(Point::ORIGIN, size, radius.into()), t.fill_faint);
+            frame.fill(
+                &Path::rounded_rectangle(Point::ORIGIN, size, radius.into()),
+                t.fill_faint,
+            );
             return vec![frame.into_geometry()];
         }
         let pointer = cursor.position_in(bounds);
         let zone = pointer.and_then(|p| zone_at(size, p));
         if let Some(zone) = zone {
             let area = zone_rect(size, zone);
-            let shape = Path::rounded_rectangle(area.position(), area.size(), (radius / 2.0).into());
+            let shape =
+                Path::rounded_rectangle(area.position(), area.size(), (radius / 2.0).into());
             match zone {
                 Zone::Edge(_) => {
                     frame.fill(&shape, t.verdigris_soft_strong);
-                    frame.stroke(&shape, Stroke::default().with_color(t.verdigris).with_width(theme::dim::scaled_hairline(2.0)));
+                    frame.stroke(
+                        &shape,
+                        Stroke::default()
+                            .with_color(t.verdigris)
+                            .with_width(theme::dim::scaled_hairline(2.0)),
+                    );
                 }
                 // The swap zone: an outline, so both panes stay readable.
                 Zone::Center => {
                     frame.fill(&shape, t.verdigris_soft);
-                    frame.stroke(&shape, Stroke::default().with_color(t.verdigris_border).with_width(theme::dim::scaled_hairline(2.0)));
+                    frame.stroke(
+                        &shape,
+                        Stroke::default()
+                            .with_color(t.verdigris_border)
+                            .with_width(theme::dim::scaled_hairline(2.0)),
+                    );
                 }
             }
         }
@@ -224,7 +306,11 @@ impl Program<Msg> for Overlay {
             // Beside the pointer, kept inside the pane.
             let x = (p.x + theme::dim::space_xl()).min((size.width - width).max(0.0));
             let y = (p.y + theme::dim::space_xl()).min((size.height - height).max(0.0));
-            let pill = Path::rounded_rectangle(Point::new(x, y), Size::new(width, height), theme::dim::radius_pill().min(height / 2.0).into());
+            let pill = Path::rounded_rectangle(
+                Point::new(x, y),
+                Size::new(width, height),
+                theme::dim::radius_pill().min(height / 2.0).into(),
+            );
             frame.fill(&pill, t.verdigris);
             frame.fill_text(Text {
                 content: self.label.clone(),
@@ -242,7 +328,12 @@ impl Program<Msg> for Overlay {
         vec![frame.into_geometry()]
     }
 
-    fn mouse_interaction(&self, _state: &Self::State, _bounds: Rectangle, _cursor: mouse::Cursor) -> mouse::Interaction {
+    fn mouse_interaction(
+        &self,
+        _state: &Self::State,
+        _bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
         mouse::Interaction::Grabbing
     }
 }
@@ -251,7 +342,10 @@ impl Program<Msg> for Overlay {
 mod tests {
     use super::*;
 
-    const SIZE: Size = Size { width: 400.0, height: 200.0 };
+    const SIZE: Size = Size {
+        width: 400.0,
+        height: 200.0,
+    };
 
     fn zone(x: f32, y: f32) -> Option<Zone> {
         zone_at(SIZE, Point::new(x, y))
@@ -298,17 +392,48 @@ mod tests {
 
     #[test]
     fn zones_work_at_any_size_and_scale() {
-        for size in [Size::new(60.0, 60.0), Size::new(1920.0, 1080.0), Size::new(333.3, 77.7)] {
+        for size in [
+            Size::new(60.0, 60.0),
+            Size::new(1920.0, 1080.0),
+            Size::new(333.3, 77.7),
+        ] {
             // The centre of a pane is always the swap zone, the middle of each border an edge.
-            assert_eq!(zone_at(size, Point::new(size.width / 2.0, size.height / 2.0)), Some(Zone::Center));
-            assert_eq!(zone_at(size, Point::new(1.0, size.height / 2.0)), Some(Zone::Edge(Side::Left)));
-            assert_eq!(zone_at(size, Point::new(size.width - 1.0, size.height / 2.0)), Some(Zone::Edge(Side::Right)));
-            assert_eq!(zone_at(size, Point::new(size.width / 2.0, 1.0)), Some(Zone::Edge(Side::Top)));
-            assert_eq!(zone_at(size, Point::new(size.width / 2.0, size.height - 1.0)), Some(Zone::Edge(Side::Bottom)));
+            assert_eq!(
+                zone_at(size, Point::new(size.width / 2.0, size.height / 2.0)),
+                Some(Zone::Center)
+            );
+            assert_eq!(
+                zone_at(size, Point::new(1.0, size.height / 2.0)),
+                Some(Zone::Edge(Side::Left))
+            );
+            assert_eq!(
+                zone_at(size, Point::new(size.width - 1.0, size.height / 2.0)),
+                Some(Zone::Edge(Side::Right))
+            );
+            assert_eq!(
+                zone_at(size, Point::new(size.width / 2.0, 1.0)),
+                Some(Zone::Edge(Side::Top))
+            );
+            assert_eq!(
+                zone_at(size, Point::new(size.width / 2.0, size.height - 1.0)),
+                Some(Zone::Edge(Side::Bottom))
+            );
             // The rectangles lie inside the pane and match the zone at their middle.
-            for z in [Zone::Center, Zone::Edge(Side::Left), Zone::Edge(Side::Right), Zone::Edge(Side::Top), Zone::Edge(Side::Bottom)] {
+            for z in [
+                Zone::Center,
+                Zone::Edge(Side::Left),
+                Zone::Edge(Side::Right),
+                Zone::Edge(Side::Top),
+                Zone::Edge(Side::Bottom),
+            ] {
                 let r = zone_rect(size, z);
-                assert!(r.x >= 0.0 && r.y >= 0.0 && r.x + r.width <= size.width + 0.01 && r.y + r.height <= size.height + 0.01, "{z:?} {r:?}");
+                assert!(
+                    r.x >= 0.0
+                        && r.y >= 0.0
+                        && r.x + r.width <= size.width + 0.01
+                        && r.y + r.height <= size.height + 0.01,
+                    "{z:?} {r:?}"
+                );
                 if z == Zone::Center {
                     assert_eq!(zone_at(size, r.center()), Some(z));
                 }
@@ -317,7 +442,10 @@ mod tests {
         for percent in [70, 100, 200] {
             theme::dim::with_ui_scale(percent, || {
                 let t = threshold();
-                assert!((t - 6.0 * percent as f32 / 100.0).abs() < 1.0, "{percent}: {t}");
+                assert!(
+                    (t - 6.0 * percent as f32 / 100.0).abs() < 1.0,
+                    "{percent}: {t}"
+                );
             });
         }
     }
@@ -340,7 +468,10 @@ mod tests {
         drag.moved(Point::new(100.0, 100.0));
         assert!(drag.moved(Point::new(100.0, 100.0 + threshold())));
         assert!(drag.is_active());
-        assert_eq!(drag.position(), Some(Point::new(100.0, 100.0 + threshold())));
+        assert_eq!(
+            drag.position(),
+            Some(Point::new(100.0, 100.0 + threshold()))
+        );
         // Later moves are plain position changes.
         assert!(drag.moved(Point::new(5.0, 5.0)));
         assert!(!drag.moved(Point::new(5.0, 5.0)));
@@ -386,8 +517,22 @@ mod tests {
             }
             drag
         };
-        assert_eq!(active(Some((8, Zone::Edge(Side::Top)))).release(), Outcome::Drop { pane: 7, onto: 8, zone: Zone::Edge(Side::Top) });
-        assert_eq!(active(Some((8, Zone::Center))).release(), Outcome::Drop { pane: 7, onto: 8, zone: Zone::Center });
+        assert_eq!(
+            active(Some((8, Zone::Edge(Side::Top)))).release(),
+            Outcome::Drop {
+                pane: 7,
+                onto: 8,
+                zone: Zone::Edge(Side::Top)
+            }
+        );
+        assert_eq!(
+            active(Some((8, Zone::Center))).release(),
+            Outcome::Drop {
+                pane: 7,
+                onto: 8,
+                zone: Zone::Center
+            }
+        );
         // Over nothing, or over itself: no change.
         assert_eq!(active(None).release(), Outcome::Nothing);
         assert_eq!(active(Some((7, Zone::Center))).release(), Outcome::Nothing);
@@ -395,10 +540,16 @@ mod tests {
 
     #[test]
     fn the_overlay_reports_only_changes_and_ignores_the_source() {
-        let overlay = Overlay { pane: 8, source: false, label: "x".to_owned() };
+        let overlay = Overlay {
+            pane: 8,
+            source: false,
+            label: "x".to_owned(),
+        };
         let bounds = Rectangle::new(Point::new(100.0, 100.0), SIZE);
         let mut state = None;
-        let event = canvas::Event::Mouse(mouse::Event::CursorMoved { position: Point::new(110.0, 200.0) });
+        let event = canvas::Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(110.0, 200.0),
+        });
         let over = |p: Point| mouse::Cursor::Available(p);
         let first = overlay.update(&mut state, &event, bounds, over(Point::new(110.0, 200.0)));
         assert!(first.is_some());
@@ -411,7 +562,11 @@ mod tests {
         overlay.update(&mut state, &event, bounds, over(Point::new(900.0, 900.0)));
         assert_eq!(state, None);
         // The dragged pane itself never becomes a target.
-        let source = Overlay { pane: 7, source: true, label: "x".to_owned() };
+        let source = Overlay {
+            pane: 7,
+            source: true,
+            label: "x".to_owned(),
+        };
         let mut state = None;
         source.update(&mut state, &event, bounds, over(Point::new(300.0, 200.0)));
         assert_eq!(state, None);

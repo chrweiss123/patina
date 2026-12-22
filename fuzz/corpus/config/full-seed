@@ -1,0 +1,61 @@
+# Patina settings
+version = 1
+
+[general]
+language = "de"
+check_updates = false
+restore_session = true
+animations = true
+log_level = "info"
+default_profile = "zsh"
+
+[appearance]
+scheme = "patina-dark"
+font_family = "JetBrains Mono"
+font_size = 13.5
+ui_scale = 1.1
+
+[terminal]
+cursor_shape = "beam"
+cursor_blink = true
+scrollback_lines = 20000
+copy_on_select = false
+
+[shell]
+integration = true
+
+[notifications]
+enabled = true
+finished_after_secs = 30
+
+[recording]
+folder = "~/logs"
+
+[hosts]
+ssh_config = true
+lists = true
+history = true
+teleport = false
+per_tab = 4
+layout = "distributed"
+keep_ended_connections = false
+
+[broadcast]
+groups_default = false
+live_pattern = "prod"
+confirm_commands = [
+    "rm",
+    "reboot",
+]
+
+[keys]
+new_tab = "ctrl+shift+t"
+"maximize_pane" = "ctrl+shift+x"
+
+[[profile]]
+name = "zsh"
+shell = "/usr/bin/zsh"
+args = ["-l"]
+cwd = ""
+scheme = "global"
+env = ["EDITOR=vim"]

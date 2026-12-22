@@ -66,7 +66,10 @@ impl std::fmt::Debug for Scheme {
     }
 }
 
-#[allow(non_upper_case_globals)]
+#[allow(
+    non_upper_case_globals,
+    reason = "the constants stand in for enum variants and are named like them"
+)]
 impl Scheme {
     pub const PatinaDark: Scheme = Scheme(&DARK_DEF);
     pub const PatinaLight: Scheme = Scheme(&LIGHT_DEF);
@@ -134,7 +137,11 @@ pub fn all() -> Vec<Scheme> {
 /// The scheme with this id (ASCII case-insensitive).
 pub fn find(id: &str) -> Option<Scheme> {
     let id = id.trim();
-    BUILT_IN.iter().copied().chain(custom()).find(|scheme| scheme.id().eq_ignore_ascii_case(id))
+    BUILT_IN
+        .iter()
+        .copied()
+        .chain(custom())
+        .find(|scheme| scheme.id().eq_ignore_ascii_case(id))
 }
 
 /// The scheme in the registry that has the same id as `scheme` (a custom scheme that was edited
@@ -162,7 +169,11 @@ pub fn intern(def: CustomDef) -> Option<Scheme> {
     let mut leaked = LEAKED.lock().ok()?;
     if let Some(found) = leaked.iter().find(|scheme| {
         let d = scheme.0;
-        d.id == def.id && d.name == def.name && d.light == def.light && *d.tokens == def.tokens && *d.palette == def.palette
+        d.id == def.id
+            && d.name == def.name
+            && d.light == def.light
+            && *d.tokens == def.tokens
+            && *d.palette == def.palette
     }) {
         return Some(*found);
     }
@@ -188,7 +199,8 @@ const MAX_MISSING: usize = 64;
 
 /// Whether `id` has the shape of a custom scheme id (`custom:` and a file stem).
 pub fn is_custom_id(id: &str) -> bool {
-    id.strip_prefix(CUSTOM_PREFIX).is_some_and(crate::themefile::stem_ok)
+    id.strip_prefix(CUSTOM_PREFIX)
+        .is_some_and(crate::themefile::stem_ok)
 }
 
 /// A stand-in for the custom scheme `id` that is not in the registry (its file is broken, renamed or
@@ -222,13 +234,28 @@ pub fn placeholder(id: &str) -> Option<Scheme> {
 
 /// Whether `scheme` is a stand-in made by [`placeholder`].
 pub fn is_placeholder(scheme: Scheme) -> bool {
-    MISSING.lock().map(|list| list.contains(&scheme)).unwrap_or(false)
+    MISSING
+        .lock()
+        .map(|list| list.contains(&scheme))
+        .unwrap_or(false)
 }
 
 // ---- Patina Dark and Light ----
 
-static DARK_DEF: SchemeDef = SchemeDef { id: "patina-dark", name: "Patina Dark", light: false, tokens: &theme::DARK, palette: &PATINA_DARK };
-static LIGHT_DEF: SchemeDef = SchemeDef { id: "patina-light", name: "Patina Light", light: true, tokens: &theme::LIGHT, palette: &PATINA_LIGHT };
+static DARK_DEF: SchemeDef = SchemeDef {
+    id: "patina-dark",
+    name: "Patina Dark",
+    light: false,
+    tokens: &theme::DARK,
+    palette: &PATINA_DARK,
+};
+static LIGHT_DEF: SchemeDef = SchemeDef {
+    id: "patina-light",
+    name: "Patina Light",
+    light: true,
+    tokens: &theme::LIGHT,
+    palette: &PATINA_LIGHT,
+};
 
 // ---- Building a scheme from a short description ----
 
@@ -241,7 +268,11 @@ const fn hexa(v: u32, alpha: f32) -> Color {
 }
 
 const fn rgb(v: u32) -> Rgb {
-    Rgb { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 }
+    Rgb {
+        r: (v >> 16) as u8,
+        g: (v >> 8) as u8,
+        b: v as u8,
+    }
 }
 
 /// The alpha values of the translucent tokens; one preset per kind of scheme.
@@ -520,8 +551,13 @@ static BLUE_WHITE_PALETTE: Palette = Palette {
     search_match: rgb(0xf0dc92),
     search_match_active: rgb(theme::COPPER_LIGHT),
 };
-static BLUE_WHITE_DEF: SchemeDef =
-    SchemeDef { id: "blue-white", name: "Blue White", light: true, tokens: &BLUE_WHITE_TOKENS, palette: &BLUE_WHITE_PALETTE };
+static BLUE_WHITE_DEF: SchemeDef = SchemeDef {
+    id: "blue-white",
+    name: "Blue White",
+    light: true,
+    tokens: &BLUE_WHITE_TOKENS,
+    palette: &BLUE_WHITE_PALETTE,
+};
 
 // ---- Deep Blue (dark) ----
 
@@ -585,8 +621,13 @@ static DEEP_BLUE_PALETTE: Palette = Palette {
     search_match: rgb(0x5a4a24),
     search_match_active: rgb(theme::COPPER_DARK),
 };
-static DEEP_BLUE_DEF: SchemeDef =
-    SchemeDef { id: "deep-blue", name: "Deep Blue", light: false, tokens: &DEEP_BLUE_TOKENS, palette: &DEEP_BLUE_PALETTE };
+static DEEP_BLUE_DEF: SchemeDef = SchemeDef {
+    id: "deep-blue",
+    name: "Deep Blue",
+    light: false,
+    tokens: &DEEP_BLUE_TOKENS,
+    palette: &DEEP_BLUE_PALETTE,
+};
 
 // ---- Graphite (dark, neutral grey) ----
 
@@ -650,8 +691,13 @@ static GRAPHITE_PALETTE: Palette = Palette {
     search_match: rgb(0x5a4a24),
     search_match_active: rgb(theme::COPPER_DARK),
 };
-static GRAPHITE_DEF: SchemeDef =
-    SchemeDef { id: "graphite", name: "Graphite", light: false, tokens: &GRAPHITE_TOKENS, palette: &GRAPHITE_PALETTE };
+static GRAPHITE_DEF: SchemeDef = SchemeDef {
+    id: "graphite",
+    name: "Graphite",
+    light: false,
+    tokens: &GRAPHITE_TOKENS,
+    palette: &GRAPHITE_PALETTE,
+};
 
 // ---- Paper (light, neutral) ----
 
@@ -715,7 +761,13 @@ static PAPER_PALETTE: Palette = Palette {
     search_match: rgb(0xf0dc92),
     search_match_active: rgb(theme::COPPER_LIGHT),
 };
-static PAPER_DEF: SchemeDef = SchemeDef { id: "paper", name: "Paper", light: true, tokens: &PAPER_TOKENS, palette: &PAPER_PALETTE };
+static PAPER_DEF: SchemeDef = SchemeDef {
+    id: "paper",
+    name: "Paper",
+    light: true,
+    tokens: &PAPER_TOKENS,
+    palette: &PAPER_PALETTE,
+};
 
 // ---- High Contrast (dark) ----
 
@@ -790,7 +842,11 @@ static HIGH_CONTRAST_DEF: SchemeDef = SchemeDef {
 // ---- Contrast (WCAG 2.x) ----
 
 fn channel(v: f32) -> f32 {
-    if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    if v <= 0.03928 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 /// Relative luminance of an opaque colour.
@@ -813,9 +869,18 @@ pub fn rgb_color(color: Rgb) -> Color {
 /// Which of the contrast rules a pair of colours of a scheme breaks. Used by the tests of the
 /// built-ins and for the warning about a custom scheme (names only, no values). `ansi_to_check` selects the
 /// ANSI colours to look at (a custom scheme is only held to the ones it changed).
-pub fn low_contrast(scheme_light: bool, tokens: &Tokens, palette: &Palette, ansi_to_check: &[bool; 16]) -> Vec<&'static str> {
+pub fn low_contrast(
+    scheme_light: bool,
+    tokens: &Tokens,
+    palette: &Palette,
+    ansi_to_check: &[bool; 16],
+) -> Vec<&'static str> {
     let mut low = Vec::new();
-    let surfaces = [("window", tokens.window), ("pane", tokens.pane), ("card", tokens.card)];
+    let surfaces = [
+        ("window", tokens.window),
+        ("pane", tokens.pane),
+        ("card", tokens.card),
+    ];
     for (name, surface) in surfaces {
         if contrast_ratio(tokens.text, surface) < 4.5 {
             low.push(match name {
@@ -825,13 +890,19 @@ pub fn low_contrast(scheme_light: bool, tokens: &Tokens, palette: &Palette, ansi
             });
         }
     }
-    if contrast_ratio(tokens.text_secondary, tokens.pane) < 4.5 || contrast_ratio(tokens.text_secondary, tokens.card) < 4.5 {
+    if contrast_ratio(tokens.text_secondary, tokens.pane) < 4.5
+        || contrast_ratio(tokens.text_secondary, tokens.card) < 4.5
+    {
         low.push("secondary text");
     }
-    if contrast_ratio(tokens.verdigris_text, tokens.pane) < 4.5 || contrast_ratio(tokens.verdigris_text, tokens.card) < 4.5 {
+    if contrast_ratio(tokens.verdigris_text, tokens.pane) < 4.5
+        || contrast_ratio(tokens.verdigris_text, tokens.card) < 4.5
+    {
         low.push("accent text");
     }
-    if contrast_ratio(tokens.live_text, tokens.pane) < 4.5 || contrast_ratio(tokens.live_text, tokens.card) < 4.5 {
+    if contrast_ratio(tokens.live_text, tokens.pane) < 4.5
+        || contrast_ratio(tokens.live_text, tokens.card) < 4.5
+    {
         low.push("warning text");
     }
     let background = rgb_color(palette.background);
@@ -839,9 +910,18 @@ pub fn low_contrast(scheme_light: bool, tokens: &Tokens, palette: &Palette, ansi
         low.push("terminal text");
     }
     let mut ansi_low = false;
-    for (index, color) in palette.ansi.iter().enumerate().filter(|(index, _)| ansi_to_check[*index]) {
+    for (index, color) in palette
+        .ansi
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| ansi_to_check[*index])
+    {
         // The colour that stands for the background (black on dark, white on light) only needs 3:1.
-        let background_like = if scheme_light { index == 7 || index == 15 } else { index == 0 || index == 8 };
+        let background_like = if scheme_light {
+            index == 7 || index == 15
+        } else {
+            index == 0 || index == 8
+        };
         let need = if background_like { 3.0 } else { 4.5 };
         ansi_low |= contrast_ratio(rgb_color(*color), background) < need;
     }
@@ -854,13 +934,19 @@ pub fn low_contrast(scheme_light: bool, tokens: &Tokens, palette: &Palette, ansi
 /// Every built-in scheme at the default and the two extreme interface scales (for the view-building tests).
 #[cfg(test)]
 pub fn all_cases() -> Vec<(Scheme, u32)> {
-    BUILT_IN.iter().flat_map(|scheme| [100, 70, 200].map(|percent| (*scheme, percent))).collect()
+    BUILT_IN
+        .iter()
+        .flat_map(|scheme| [100, 70, 200].map(|percent| (*scheme, percent)))
+        .collect()
 }
 
 /// Every built-in scheme at the two extreme interface scales.
 #[cfg(test)]
 pub fn scale_cases() -> Vec<(Scheme, u32)> {
-    BUILT_IN.iter().flat_map(|scheme| [70, 200].map(|percent| (*scheme, percent))).collect()
+    BUILT_IN
+        .iter()
+        .flat_map(|scheme| [70, 200].map(|percent| (*scheme, percent)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -869,7 +955,11 @@ mod tests {
     use crate::theme::over;
 
     fn rgb8(c: Color) -> (u8, u8, u8) {
-        ((c.r * 255.0).round() as u8, (c.g * 255.0).round() as u8, (c.b * 255.0).round() as u8)
+        (
+            (c.r * 255.0).round() as u8,
+            (c.g * 255.0).round() as u8,
+            (c.b * 255.0).round() as u8,
+        )
     }
 
     #[test]
@@ -889,7 +979,11 @@ mod tests {
         let mut names = std::collections::HashSet::new();
         for scheme in BUILT_IN {
             assert!(ids.insert(scheme.id()), "duplicate id {}", scheme.id());
-            assert!(names.insert(scheme.name()), "duplicate name {}", scheme.name());
+            assert!(
+                names.insert(scheme.name()),
+                "duplicate name {}",
+                scheme.name()
+            );
             assert_eq!(find(scheme.id()), Some(scheme));
             assert_eq!(find(&scheme.id().to_ascii_uppercase()), Some(scheme));
             assert!(!scheme.is_custom());
@@ -905,7 +999,12 @@ mod tests {
             let pane_is_light = luminance(t.pane) > 0.5;
             assert_eq!(scheme.light(), pane_is_light, "{}", scheme.id());
             // The terminal background is the pane colour.
-            assert_eq!(rgb8(rgb_color(scheme.palette().background)), rgb8(t.pane), "{}", scheme.id());
+            assert_eq!(
+                rgb8(rgb_color(scheme.palette().background)),
+                rgb8(t.pane),
+                "{}",
+                scheme.id()
+            );
             let text_is_light = luminance(t.text) > 0.5;
             assert_eq!(text_is_light, !scheme.light(), "{}", scheme.id());
         }
@@ -916,11 +1015,27 @@ mod tests {
         for scheme in BUILT_IN {
             let t = scheme.tokens();
             // Opaque surfaces and text have alpha 1, the translucent ones a real alpha.
-            for (name, c) in [("window", t.window), ("pane", t.pane), ("card", t.card), ("text", t.text), ("accent text", t.verdigris_text)] {
+            for (name, c) in [
+                ("window", t.window),
+                ("pane", t.pane),
+                ("card", t.card),
+                ("text", t.text),
+                ("accent text", t.verdigris_text),
+            ] {
                 assert_eq!(c.a, 1.0, "{}: {name} is opaque", scheme.id());
             }
-            for (name, c) in [("line", t.line), ("soft", t.verdigris_soft), ("shadow", t.shadow), ("scrim", t.scrim), ("live soft", t.live_soft)] {
-                assert!(c.a > 0.0 && c.a < 1.0, "{}: {name} is translucent", scheme.id());
+            for (name, c) in [
+                ("line", t.line),
+                ("soft", t.verdigris_soft),
+                ("shadow", t.shadow),
+                ("scrim", t.scrim),
+                ("live soft", t.live_soft),
+            ] {
+                assert!(
+                    c.a > 0.0 && c.a < 1.0,
+                    "{}: {name} is translucent",
+                    scheme.id()
+                );
             }
             let p = scheme.palette();
             assert_eq!(p.ansi.len(), 16);
@@ -928,16 +1043,28 @@ mod tests {
             for color in p.ansi {
                 distinct.insert((color.r, color.g, color.b));
             }
-            assert!(distinct.len() >= 15, "{}: the 16 ANSI colours are (nearly) all different", scheme.id());
-            assert_ne!((p.selection.r, p.selection.g, p.selection.b), (p.background.r, p.background.g, p.background.b));
-            assert_ne!((p.cursor.r, p.cursor.g, p.cursor.b), (p.background.r, p.background.g, p.background.b));
+            assert!(
+                distinct.len() >= 15,
+                "{}: the 16 ANSI colours are (nearly) all different",
+                scheme.id()
+            );
+            assert_ne!(
+                (p.selection.r, p.selection.g, p.selection.b),
+                (p.background.r, p.background.g, p.background.b)
+            );
+            assert_ne!(
+                (p.cursor.r, p.cursor.g, p.cursor.b),
+                (p.background.r, p.background.g, p.background.b)
+            );
         }
     }
 
     /// Schemes whose values predate the contrast rules and keep their look: the exceptions
     /// are listed per pair below, in `patina_originals_known_exceptions`.
     fn new_schemes() -> impl Iterator<Item = Scheme> {
-        BUILT_IN.into_iter().filter(|scheme| *scheme != Scheme::PatinaDark && *scheme != Scheme::PatinaLight)
+        BUILT_IN
+            .into_iter()
+            .filter(|scheme| *scheme != Scheme::PatinaDark && *scheme != Scheme::PatinaLight)
     }
 
     #[test]
@@ -949,44 +1076,114 @@ mod tests {
                 let ratio = contrast_ratio(fg, bg);
                 assert!(ratio >= need, "{id}: {name} {ratio:.2} < {need}");
             };
-            for (surface_name, surface) in [("window", t.window), ("pane", t.pane), ("card", t.card)] {
+            for (surface_name, surface) in
+                [("window", t.window), ("pane", t.pane), ("card", t.card)]
+            {
                 check(&format!("text on {surface_name}"), t.text, surface, 4.5);
             }
             for (surface_name, surface) in [("pane", t.pane), ("card", t.card)] {
-                check(&format!("secondary on {surface_name}"), t.text_secondary, surface, 4.5);
-                check(&format!("tertiary on {surface_name}"), t.text_tertiary, surface, 4.5);
-                check(&format!("weak on {surface_name}"), t.text_weak, surface, 4.5);
-                check(&format!("accent text on {surface_name}"), t.verdigris_text, surface, 4.5);
-                check(&format!("danger on {surface_name}"), t.live_text, surface, 4.5);
+                check(
+                    &format!("secondary on {surface_name}"),
+                    t.text_secondary,
+                    surface,
+                    4.5,
+                );
+                check(
+                    &format!("tertiary on {surface_name}"),
+                    t.text_tertiary,
+                    surface,
+                    4.5,
+                );
+                check(
+                    &format!("weak on {surface_name}"),
+                    t.text_weak,
+                    surface,
+                    4.5,
+                );
+                check(
+                    &format!("accent text on {surface_name}"),
+                    t.verdigris_text,
+                    surface,
+                    4.5,
+                );
+                check(
+                    &format!("danger on {surface_name}"),
+                    t.live_text,
+                    surface,
+                    4.5,
+                );
                 check(&format!("link on {surface_name}"), t.link, surface, 4.5);
-                check(&format!("copper text on {surface_name}"), t.copper_text, surface, 4.5);
-                check(&format!("info on {surface_name}"), t.info_text, surface, 4.5);
+                check(
+                    &format!("copper text on {surface_name}"),
+                    t.copper_text,
+                    surface,
+                    4.5,
+                );
+                check(
+                    &format!("info on {surface_name}"),
+                    t.info_text,
+                    surface,
+                    4.5,
+                );
             }
             check("text on accent fill", t.on_verdigris, t.verdigris, 4.5);
             check("text on copper fill", t.on_copper, t.copper, 4.5);
             let background = rgb_color(p.background);
             check("terminal text", rgb_color(p.foreground), background, 4.5);
-            check("text on the selection", rgb_color(p.foreground), rgb_color(p.selection), 4.5);
+            check(
+                "text on the selection",
+                rgb_color(p.foreground),
+                rgb_color(p.selection),
+                4.5,
+            );
             for (index, color) in p.ansi.iter().enumerate() {
                 // Black and bright black on a dark scheme (white and bright white on a light one)
                 // stand for "almost the background": they only need 3:1 to stay visible.
-                let background_like = if scheme.light() { index == 7 || index == 15 } else { index == 0 || index == 8 };
+                let background_like = if scheme.light() {
+                    index == 7 || index == 15
+                } else {
+                    index == 0 || index == 8
+                };
                 let need = if background_like { 3.0 } else { 4.5 };
-                check(&format!("ANSI {index}"), rgb_color(*color), background, need);
+                check(
+                    &format!("ANSI {index}"),
+                    rgb_color(*color),
+                    background,
+                    need,
+                );
             }
-            assert!(low_contrast(scheme.light(), t, p, &[true; 16]).is_empty(), "{id}: {:?}", low_contrast(scheme.light(), t, p, &[true; 16]));
+            assert!(
+                low_contrast(scheme.light(), t, p, &[true; 16]).is_empty(),
+                "{id}: {:?}",
+                low_contrast(scheme.light(), t, p, &[true; 16])
+            );
         }
     }
 
     #[test]
     fn high_contrast_reaches_seven_to_one_for_the_main_pairs() {
-        let (t, p) = (Scheme::HighContrast.tokens(), Scheme::HighContrast.palette());
+        let (t, p) = (
+            Scheme::HighContrast.tokens(),
+            Scheme::HighContrast.palette(),
+        );
         for surface in [t.window, t.pane, t.card] {
             assert!(contrast_ratio(t.text, surface) >= 7.0);
         }
         for surface in [t.pane, t.card] {
-            for color in [t.text_secondary, t.text_tertiary, t.text_weak, t.verdigris_text, t.live_text, t.link, t.copper_text, t.info_text] {
-                assert!(contrast_ratio(color, surface) >= 7.0, "{color:?} on {surface:?}");
+            for color in [
+                t.text_secondary,
+                t.text_tertiary,
+                t.text_weak,
+                t.verdigris_text,
+                t.live_text,
+                t.link,
+                t.copper_text,
+                t.info_text,
+            ] {
+                assert!(
+                    contrast_ratio(color, surface) >= 7.0,
+                    "{color:?} on {surface:?}"
+                );
             }
         }
         assert!(contrast_ratio(rgb_color(p.foreground), rgb_color(p.background)) >= 7.0);
@@ -994,7 +1191,10 @@ mod tests {
         // Everything but ANSI black on black reaches 7:1; the black is a dark grey that stays 4.5.
         for (index, color) in p.ansi.iter().enumerate() {
             let need = if index == 0 { 4.5 } else { 7.0 };
-            assert!(contrast_ratio(rgb_color(*color), rgb_color(p.background)) >= need, "ANSI {index}");
+            assert!(
+                contrast_ratio(rgb_color(*color), rgb_color(p.background)) >= need,
+                "ANSI {index}"
+            );
         }
         // Strong borders: lines are clearly visible on the black pane.
         assert!(over(t.line, t.card).r > 0.4);
@@ -1022,7 +1222,12 @@ mod tests {
             let (t, p) = (scheme.tokens(), scheme.palette());
             let r = |a: Color, b: Color| format!("{:.1}", contrast_ratio(a, b));
             let background = rgb_color(p.background);
-            let ansi_min = p.ansi.iter().enumerate().map(|(i, c)| (i, contrast_ratio(rgb_color(*c), background))).fold((0, f32::MAX), |m, x| if x.1 < m.1 { x } else { m });
+            let ansi_min = p
+                .ansi
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (i, contrast_ratio(rgb_color(*c), background)))
+                .fold((0, f32::MAX), |m, x| if x.1 < m.1 { x } else { m });
             println!(
                 "{:14} text {}/{}/{} sec {}/{} weak {}/{} accent {}/{} danger {}/{} term {} ansi-min {:.1} (#{})",
                 scheme.id(),

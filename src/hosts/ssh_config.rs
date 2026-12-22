@@ -54,16 +54,26 @@ impl SshConfigSource {
         let home = if cfg!(test) {
             None
         } else {
-            std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute())
         };
         let ssh_dir = home.as_ref().map(|home| home.join(".ssh"));
-        Self { config: ssh_dir.as_ref().map(|dir| dir.join("config")), ssh_dir, home }
+        Self {
+            config: ssh_dir.as_ref().map(|dir| dir.join("config")),
+            ssh_dir,
+            home,
+        }
     }
 
     /// An explicit file, base directory for relative includes and home directory.
     #[cfg(test)]
     pub fn with_paths(config: PathBuf, ssh_dir: PathBuf, home: Option<PathBuf>) -> Self {
-        Self { config: Some(config), ssh_dir: Some(ssh_dir), home }
+        Self {
+            config: Some(config),
+            ssh_dir: Some(ssh_dir),
+            home,
+        }
     }
 }
 
@@ -83,20 +93,35 @@ impl HostSource for SshConfigSource {
         let hosts = read_config(config, ssh_dir, self.home.as_deref())?;
         Ok(hosts
             .into_iter()
-            .map(|host| Host { name: host.name, user: host.user, source: SourceId::SshConfig, connect: Connect::Ssh })
+            .map(|host| Host {
+                name: host.name,
+                user: host.user,
+                source: SourceId::SshConfig,
+                connect: Connect::Ssh,
+            })
             .collect())
     }
 }
 
 /// Reads `config` and its includes. A missing main file means no hosts; an
 /// unreadable one is an error.
-pub fn read_config(config: &Path, ssh_dir: &Path, home: Option<&Path>) -> Result<Vec<SshHost>, String> {
+pub fn read_config(
+    config: &Path,
+    ssh_dir: &Path,
+    home: Option<&Path>,
+) -> Result<Vec<SshHost>, String> {
     let text = match super::files::read_bounded(config, MAX_FILE_BYTES) {
         Ok(Some(text)) => text,
         Ok(None) => return Ok(Vec::new()),
         Err(err) => return Err(super::read_error(config, err)),
     };
-    let mut reader = Reader { ssh_dir, home, hosts: Vec::new(), index: HashMap::new(), seen: HashSet::new() };
+    let mut reader = Reader {
+        ssh_dir,
+        home,
+        hosts: Vec::new(),
+        index: HashMap::new(),
+        seen: HashSet::new(),
+    };
     if let Ok(canonical) = config.canonicalize() {
         reader.seen.insert(canonical);
     }
@@ -129,9 +154,16 @@ impl Reader<'_> {
     fn parse(&mut self, text: &str, depth: usize) {
         let mut block = Block::Global;
         for line in text.lines() {
-            let Some((keyword, args)) = split_line(line) else { continue };
+            let Some((keyword, args)) = split_line(line) else {
+                continue;
+            };
             match keyword.to_ascii_lowercase().as_str() {
-                "host" => block = Block::Host { names: self.add_names(&args), user_seen: false },
+                "host" => {
+                    block = Block::Host {
+                        names: self.add_names(&args),
+                        user_seen: false,
+                    }
+                }
                 "match" => block = Block::Match,
                 "user" => {
                     if let Block::Host { names, user_seen } = &mut block {
@@ -165,7 +197,10 @@ impl Reader<'_> {
             }
             let key = pattern.to_ascii_lowercase();
             let position = *self.index.entry(key).or_insert_with(|| {
-                self.hosts.push(SshHost { name: pattern.clone(), user: None });
+                self.hosts.push(SshHost {
+                    name: pattern.clone(),
+                    user: None,
+                });
                 self.hosts.len() - 1
             });
             if !positions.contains(&position) {
@@ -179,12 +214,16 @@ impl Reader<'_> {
         if depth + 1 > MAX_DEPTH {
             return;
         }
-        let Some(path) = self.resolve(pattern) else { return };
+        let Some(path) = self.resolve(pattern) else {
+            return;
+        };
         for file in expand_glob(&path) {
             if self.seen.len() >= MAX_FILES {
                 return;
             }
-            let Ok(canonical) = file.canonicalize() else { continue };
+            let Ok(canonical) = file.canonicalize() else {
+                continue;
+            };
             if !canonical.is_file() || !self.seen.insert(canonical) {
                 continue;
             }
@@ -206,7 +245,11 @@ impl Reader<'_> {
             return None;
         }
         let path = Path::new(pattern);
-        Some(if path.is_absolute() { path.to_path_buf() } else { self.ssh_dir.join(path) })
+        Some(if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.ssh_dir.join(path)
+        })
     }
 }
 
@@ -217,7 +260,9 @@ fn split_line(line: &str) -> Option<(&str, Vec<String>)> {
     if line.is_empty() || line.starts_with('#') {
         return None;
     }
-    let end = line.find(|c: char| c == '=' || c.is_whitespace()).unwrap_or(line.len());
+    let end = line
+        .find(|c: char| c == '=' || c.is_whitespace())
+        .unwrap_or(line.len());
     let (keyword, rest) = line.split_at(end);
     let rest = rest.trim_start();
     // One optional `=` between keyword and arguments.
@@ -282,11 +327,20 @@ fn expand_glob(path: &Path) -> Vec<PathBuf> {
         };
         let mut next = Vec::new();
         for base in &current {
-            let dir = if base.as_os_str().is_empty() { Path::new(".") } else { base.as_path() };
-            let Ok(entries) = std::fs::read_dir(dir) else { continue };
+            let dir = if base.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                base.as_path()
+            };
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
             let mut names: Vec<String> = entries
                 .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-                .filter(|name| (pattern.starts_with('.') || !name.starts_with('.')) && wildcard_match(pattern, name))
+                .filter(|name| {
+                    (pattern.starts_with('.') || !name.starts_with('.'))
+                        && wildcard_match(pattern, name)
+                })
                 .collect();
             names.sort();
             for name in names {
@@ -333,7 +387,10 @@ mod tests {
     use std::fs;
 
     fn host(name: &str, user: Option<&str>) -> SshHost {
-        SshHost { name: name.to_owned(), user: user.map(str::to_owned) }
+        SshHost {
+            name: name.to_owned(),
+            user: user.map(str::to_owned),
+        }
     }
 
     /// Writes the files and reads `<dir>/.ssh/config` with `<dir>` as home.
@@ -388,7 +445,10 @@ Match host b exec \"true\"
 Host c
     User cu
 ";
-        assert_eq!(read(&[("config", config), ("inside_match", "Host hidden\n")]), [host("a", None), host("c", Some("cu"))]);
+        assert_eq!(
+            read(&[("config", config), ("inside_match", "Host hidden\n")]),
+            [host("a", None), host("c", Some("cu"))]
+        );
     }
 
     #[test]
@@ -404,7 +464,11 @@ Host c
         )
         .unwrap();
         fs::write(ssh.join("config.d").join("20-b.conf"), "Host b\n").unwrap();
-        fs::write(ssh.join("config.d").join("10-a.conf"), "User not-for-first\nHost a\n  User au\n").unwrap();
+        fs::write(
+            ssh.join("config.d").join("10-a.conf"),
+            "User not-for-first\nHost a\n  User au\n",
+        )
+        .unwrap();
         fs::write(ssh.join("config.d").join(".hidden.conf"), "Host hidden\n").unwrap();
         fs::write(ssh.join("config.d").join("x.txt"), "Host txt\n").unwrap();
         fs::write(temp.0.join("other").join("home.conf"), "Host fromhome\n").unwrap();
@@ -427,13 +491,22 @@ Host c
     fn include_cycles_and_depth_are_bounded() {
         // A includes itself and B, B includes A: every file once.
         assert_eq!(
-            read(&[("config", "Host top\nInclude a\n"), ("a", "Host ha\nInclude a b\n"), ("b", "Host hb\nInclude a config\n")]),
+            read(&[
+                ("config", "Host top\nInclude a\n"),
+                ("a", "Host ha\nInclude a b\n"),
+                ("b", "Host hb\nInclude a config\n")
+            ]),
             [host("top", None), host("ha", None), host("hb", None)]
         );
         // A chain deeper than the limit stops there.
-        let mut files: Vec<(String, String)> = (0..30).map(|i| (format!("f{i}"), format!("Host h{i}\nInclude f{}\n", i + 1))).collect();
+        let mut files: Vec<(String, String)> = (0..30)
+            .map(|i| (format!("f{i}"), format!("Host h{i}\nInclude f{}\n", i + 1)))
+            .collect();
         files.push(("config".into(), "Include f0\n".into()));
-        let borrowed: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let borrowed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
         let hosts = read(&borrowed);
         assert_eq!(hosts.len(), MAX_DEPTH);
         assert_eq!(hosts.last().unwrap().name, format!("h{}", MAX_DEPTH - 1));
@@ -442,7 +515,9 @@ Host c
     #[test]
     fn missing_files_and_bad_lines() {
         let temp = TempDir::new();
-        assert!(read_config(&temp.0.join("nope"), &temp.0, None).unwrap().is_empty());
+        assert!(read_config(&temp.0.join("nope"), &temp.0, None)
+            .unwrap()
+            .is_empty());
         assert_eq!(
             read(&[("config", "Include missing/* nothere\nHost \"open\nHost ok\nHost bad%h a;b -x ok2\n   \n\t# x\nUser\nHost\n")]),
             [host("ok", None), host("ok2", None)]
@@ -457,16 +532,28 @@ Host c
         let ssh = temp.0.join(".ssh");
         fs::create_dir_all(&ssh).unwrap();
         fs::write(ssh.join("config"), "Host web\n User u\n").unwrap();
-        let source = SshConfigSource::with_paths(ssh.join("config"), ssh.clone(), Some(temp.0.clone()));
+        let source =
+            SshConfigSource::with_paths(ssh.join("config"), ssh.clone(), Some(temp.0.clone()));
         assert_eq!(source.id(), "ssh");
         let hosts = source.load().unwrap();
-        assert_eq!(hosts, [Host { name: "web".into(), user: Some("u".into()), source: SourceId::SshConfig, connect: Connect::Ssh }]);
+        assert_eq!(
+            hosts,
+            [Host {
+                name: "web".into(),
+                user: Some("u".into()),
+                source: SourceId::SshConfig,
+                connect: Connect::Ssh
+            }]
+        );
         assert!(SshConfigSource::new().load().unwrap().is_empty());
     }
 
     #[test]
     fn argument_splitting() {
-        assert_eq!(split_args("a \"b c\" 'd e' f\\ g"), Some(vec!["a".into(), "b c".into(), "d e".into(), "f g".into()]));
+        assert_eq!(
+            split_args("a \"b c\" 'd e' f\\ g"),
+            Some(vec!["a".into(), "b c".into(), "d e".into(), "f g".into()])
+        );
         assert_eq!(split_args("a #b"), Some(vec!["a".into()]));
         assert_eq!(split_args("a#b"), Some(vec!["a#b".into()]));
         assert_eq!(split_args("\"unterminated"), None);

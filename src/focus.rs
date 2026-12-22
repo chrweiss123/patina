@@ -64,7 +64,13 @@ pub struct Slot {
 
 impl Slot {
     pub fn press() -> Self {
-        Self { kind: Kind::Press, enabled: true, tab_stop: true, group: 0, text: None }
+        Self {
+            kind: Kind::Press,
+            enabled: true,
+            tab_stop: true,
+            group: 0,
+            text: None,
+        }
     }
 }
 
@@ -81,7 +87,13 @@ pub fn next_stop(slots: &[Slot], from: Option<usize>, forward: bool) -> Option<u
         (None, false) => 0,
     };
     (1..=count)
-        .map(|step| if forward { (start + step) % count } else { (start + count - step % count) % count })
+        .map(|step| {
+            if forward {
+                (start + step) % count
+            } else {
+                (start + count - step % count) % count
+            }
+        })
         .find(|&index| slots[index].tab_stop && slots[index].enabled)
 }
 
@@ -91,7 +103,9 @@ pub fn group_step(slots: &[Slot], from: usize, delta: isize) -> Option<usize> {
     if group == 0 {
         return None;
     }
-    let members: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].group == group && slots[i].enabled).collect();
+    let members: Vec<usize> = (0..slots.len())
+        .filter(|&i| slots[i].group == group && slots[i].enabled)
+        .collect();
     let position = members.iter().position(|&i| i == from)?;
     let count = members.len() as isize;
     let target = (position as isize + delta).rem_euclid(count) as usize;
@@ -125,7 +139,11 @@ pub struct Ring {
 impl Ring {
     /// A ring that starts at slot `index` without showing it yet.
     pub fn starting_at(index: usize) -> Self {
-        Self { current: Some(index), visible: false, in_text: false }
+        Self {
+            current: Some(index),
+            visible: false,
+            in_text: false,
+        }
     }
 
     pub fn current(&self) -> Option<usize> {
@@ -176,17 +194,26 @@ impl Ring {
                 self.set(target, slots);
                 Effect::Moved
             }
-            Key::Named(Named::Enter | Named::Space) | Key::Character(_) if plain && is_activation(key) => {
+            Key::Named(Named::Enter | Named::Space) | Key::Character(_)
+                if plain && is_activation(key) =>
+            {
                 match (current, slot) {
-                    (Some(index), Some(slot)) if slot.enabled && matches!(slot.kind, Kind::Press | Kind::Radio | Kind::List) => {
+                    (Some(index), Some(slot))
+                        if slot.enabled
+                            && matches!(slot.kind, Kind::Press | Kind::Radio | Kind::List) =>
+                    {
                         self.visible = true;
                         Effect::Press(index)
                     }
                     _ => Effect::Ignored,
                 }
             }
-            Key::Named(named @ (Named::ArrowLeft | Named::ArrowRight | Named::ArrowUp | Named::ArrowDown)) if plain && !modifiers.shift() => {
-                let (Some(index), Some(slot)) = (current, slot) else { return Effect::Ignored };
+            Key::Named(
+                named @ (Named::ArrowLeft | Named::ArrowRight | Named::ArrowUp | Named::ArrowDown),
+            ) if plain && !modifiers.shift() => {
+                let (Some(index), Some(slot)) = (current, slot) else {
+                    return Effect::Ignored;
+                };
                 let delta: i32 = match named {
                     Named::ArrowLeft | Named::ArrowUp => -1,
                     _ => 1,
@@ -199,13 +226,15 @@ impl Ring {
                         }
                         None => Effect::Ignored,
                     },
-                    Kind::List if matches!(named, Named::ArrowUp | Named::ArrowDown) => match group_step(slots, index, delta as isize) {
-                        Some(target) => {
-                            self.set(target, slots);
-                            Effect::Moved
+                    Kind::List if matches!(named, Named::ArrowUp | Named::ArrowDown) => {
+                        match group_step(slots, index, delta as isize) {
+                            Some(target) => {
+                                self.set(target, slots);
+                                Effect::Moved
+                            }
+                            None => Effect::Ignored,
                         }
-                        None => Effect::Ignored,
-                    },
+                    }
                     // Left and Down make less, Right and Up more.
                     Kind::Adjust if slot.enabled => {
                         let step = match named {
@@ -225,7 +254,8 @@ impl Ring {
 
 /// Space (as a character or a named key); Enter.
 fn is_activation(key: &Key) -> bool {
-    matches!(key, Key::Named(Named::Enter | Named::Space)) || matches!(key, Key::Character(text) if text.as_str() == " ")
+    matches!(key, Key::Named(Named::Enter | Named::Space))
+        || matches!(key, Key::Character(text) if text.as_str() == " ")
 }
 
 // ---------------------------------------------------------------------------
@@ -270,7 +300,15 @@ thread_local! {
 /// Runs `build` (which creates the controls of one overlay) and keeps the slots they
 /// registered as the slots of `scope`. `shown` is where the ring is drawn.
 pub fn scoped<T>(scope: Scope, shown: Option<usize>, build: impl FnOnce() -> T) -> T {
-    let previous = BUILDING.with(|building| building.replace(Some(Frame { scope, slots: Vec::new(), actions: Vec::new(), shown, groups: 0 })));
+    let previous = BUILDING.with(|building| {
+        building.replace(Some(Frame {
+            scope,
+            slots: Vec::new(),
+            actions: Vec::new(),
+            shown,
+            groups: 0,
+        }))
+    });
     let result = build();
     let frame = BUILDING.with(|building| building.replace(previous));
     if let Some(frame) = frame {
@@ -281,7 +319,12 @@ pub fn scoped<T>(scope: Scope, shown: Option<usize>, build: impl FnOnce() -> T) 
 
 /// The slots `scope` registered when it was last built.
 pub fn slots(scope: Scope) -> Vec<Slot> {
-    LAST.with(|last| last.borrow().get(&scope).map(|frame| frame.slots.clone()).unwrap_or_default())
+    LAST.with(|last| {
+        last.borrow()
+            .get(&scope)
+            .map(|frame| frame.slots.clone())
+            .unwrap_or_default()
+    })
 }
 
 /// Forgets the slots of `scope` (its overlay closed).
@@ -296,6 +339,26 @@ pub fn press<M: Clone + 'static>(scope: Scope, index: usize) -> Option<M> {
     action(scope, index, |actions| &actions.press)
 }
 
+/// A key for the buttons of a card in `scope` whose focus is `ring`: Tab moves between them,
+/// Enter and Space press the focused one. Before the card's first frame it has no buttons yet;
+/// then the key in `early` gives its message (the card's default). The message to handle, if any.
+pub fn card_key<M: Clone + 'static>(
+    ring: &mut Ring,
+    scope: Scope,
+    key: &Key,
+    modifiers: Modifiers,
+    early: (Named, M),
+) -> Option<M> {
+    let slots = slots(scope);
+    if slots.is_empty() && matches!(key, Key::Named(named) if *named == early.0) {
+        return Some(early.1);
+    }
+    match ring.key(key, modifiers, &slots) {
+        Effect::Press(index) => press(scope, index),
+        _ => None,
+    }
+}
+
 /// The message slot `index` of `scope` sends for a step down (`delta < 0`) or up.
 pub fn adjust<M: Clone + 'static>(scope: Scope, index: usize, delta: i32) -> Option<M> {
     if delta < 0 {
@@ -305,7 +368,11 @@ pub fn adjust<M: Clone + 'static>(scope: Scope, index: usize, delta: i32) -> Opt
     }
 }
 
-fn action<M: Clone + 'static>(scope: Scope, index: usize, pick: impl Fn(&Actions) -> &Option<Box<dyn Any>>) -> Option<M> {
+fn action<M: Clone + 'static>(
+    scope: Scope,
+    index: usize,
+    pick: impl Fn(&Actions) -> &Option<Box<dyn Any>>,
+) -> Option<M> {
     LAST.with(|last| {
         let last = last.borrow();
         let actions = last.get(&scope)?.actions.get(index)?;
@@ -334,13 +401,27 @@ pub struct Spec<M> {
 impl<M: Clone + 'static> Spec<M> {
     /// A button or switch; `None` = disabled.
     pub fn press(message: Option<M>) -> Self {
-        Self { slot: Slot { enabled: message.is_some(), ..Slot::press() }, press: message, minus: None, plus: None }
+        Self {
+            slot: Slot {
+                enabled: message.is_some(),
+                ..Slot::press()
+            },
+            press: message,
+            minus: None,
+            plus: None,
+        }
     }
 
     /// One choice of a group; Tab stops only at the `chosen` one.
     pub fn radio(group: u32, chosen: bool, message: M) -> Self {
         Self {
-            slot: Slot { kind: Kind::Radio, enabled: true, tab_stop: chosen, group, text: None },
+            slot: Slot {
+                kind: Kind::Radio,
+                enabled: true,
+                tab_stop: chosen,
+                group,
+                text: None,
+            },
             press: Some(message),
             minus: None,
             plus: None,
@@ -350,7 +431,13 @@ impl<M: Clone + 'static> Spec<M> {
     /// A row of a list (all rows of the list share the group).
     pub fn list_row(group: u32, message: Option<M>) -> Self {
         Self {
-            slot: Slot { kind: Kind::List, enabled: message.is_some(), tab_stop: true, group, text: None },
+            slot: Slot {
+                kind: Kind::List,
+                enabled: message.is_some(),
+                tab_stop: true,
+                group,
+                text: None,
+            },
             press: message,
             minus: None,
             plus: None,
@@ -360,7 +447,11 @@ impl<M: Clone + 'static> Spec<M> {
     /// A value with steps down and up (`None`: at the limit).
     pub fn adjust(minus: Option<M>, plus: Option<M>) -> Self {
         Self {
-            slot: Slot { kind: Kind::Adjust, enabled: minus.is_some() || plus.is_some(), ..Slot::press() },
+            slot: Slot {
+                kind: Kind::Adjust,
+                enabled: minus.is_some() || plus.is_some(),
+                ..Slot::press()
+            },
             press: None,
             minus,
             plus,
@@ -369,7 +460,16 @@ impl<M: Clone + 'static> Spec<M> {
 
     /// A text field or editor with the given widget id.
     pub fn text(id: Id) -> Self {
-        Self { slot: Slot { kind: Kind::Text, text: Some(id), ..Slot::press() }, press: None, minus: None, plus: None }
+        Self {
+            slot: Slot {
+                kind: Kind::Text,
+                text: Some(id),
+                ..Slot::press()
+            },
+            press: None,
+            minus: None,
+            plus: None,
+        }
     }
 }
 
@@ -387,11 +487,23 @@ pub struct Registered {
 pub fn register_with_id<M: Clone + 'static>(spec: Spec<M>) -> Registered {
     BUILDING.with(|building| {
         let mut building = building.borrow_mut();
-        let Some(frame) = building.as_mut() else { return Registered { focused: false, id: None } };
+        let Some(frame) = building.as_mut() else {
+            return Registered {
+                focused: false,
+                id: None,
+            };
+        };
         let index = frame.slots.len();
         frame.slots.push(spec.slot);
-        frame.actions.push(Actions { press: boxed(spec.press), minus: boxed(spec.minus), plus: boxed(spec.plus) });
-        Registered { focused: frame.shown == Some(index), id: Some(slot_id(frame.scope, index)) }
+        frame.actions.push(Actions {
+            press: boxed(spec.press),
+            minus: boxed(spec.minus),
+            plus: boxed(spec.plus),
+        });
+        Registered {
+            focused: frame.shown == Some(index),
+            id: Some(slot_id(frame.scope, index)),
+        }
     })
 }
 
@@ -402,7 +514,11 @@ pub fn register<M: Clone + 'static>(spec: Spec<M>) -> bool {
 }
 
 /// Registers `element` as a control and draws the ring around it if it has the focus.
-pub fn control<'a, M: Clone + 'static>(element: impl Into<Element<'a, M>>, spec: Spec<M>, radius: f32) -> Element<'a, M> {
+pub fn control<'a, M: Clone + 'static>(
+    element: impl Into<Element<'a, M>>,
+    spec: Spec<M>,
+    radius: f32,
+) -> Element<'a, M> {
     let registered = register_with_id(spec);
     ring_with_id(element, registered.focused, radius, registered.id)
 }
@@ -411,15 +527,27 @@ pub fn control<'a, M: Clone + 'static>(element: impl Into<Element<'a, M>>, spec:
 /// move when the ring appears) with a 2 px outline in the ring colour while `focused`,
 /// one pixel away from the element. `radius` is the radius of the element.
 #[cfg(test)]
-pub fn ring<'a, M: 'a>(element: impl Into<Element<'a, M>>, focused: bool, radius: f32) -> Element<'a, M> {
+pub fn ring<'a, M: 'a>(
+    element: impl Into<Element<'a, M>>,
+    focused: bool,
+    radius: f32,
+) -> Element<'a, M> {
     ring_with_id(element, focused, radius, None)
 }
 
-fn ring_with_id<'a, M: 'a>(element: impl Into<Element<'a, M>>, focused: bool, radius: f32, id: Option<Id>) -> Element<'a, M> {
+fn ring_with_id<'a, M: 'a>(
+    element: impl Into<Element<'a, M>>,
+    focused: bool,
+    radius: f32,
+    id: Option<Id>,
+) -> Element<'a, M> {
     let element = element.into();
     let size = element.as_widget().size();
     let width = dim::focus_ring_width();
-    let mut frame = container(element).padding(dim::focus_ring_room()).width(size.width).height(size.height);
+    let mut frame = container(element)
+        .padding(dim::focus_ring_room())
+        .width(size.width)
+        .height(size.height);
     if let Some(id) = id {
         frame = frame.id(id);
     }
@@ -427,7 +555,11 @@ fn ring_with_id<'a, M: 'a>(element: impl Into<Element<'a, M>>, focused: bool, ra
         .style(move |_| container::Style {
             background: None::<Background>,
             border: Border {
-                color: if focused { theme::tokens().focus_ring } else { iced::Color::TRANSPARENT },
+                color: if focused {
+                    theme::tokens().focus_ring
+                } else {
+                    iced::Color::TRANSPARENT
+                },
                 width,
                 radius: (radius + dim::focus_ring_room()).into(),
             },
@@ -454,6 +586,37 @@ pub fn release_text<M: Send + 'static>() -> Task<M> {
     iced::widget::operation::focus(Id::unique())
 }
 
+/// The text field that has the iced focus, `None` if none has (iced's `find_focused` gives no
+/// answer at all then, so a field that lost the focus to a click elsewhere would go unnoticed).
+pub fn focused_text_field() -> impl iced::advanced::widget::Operation<Option<Id>> {
+    use iced::advanced::widget::operation::{Focusable, Operation, Outcome};
+
+    struct FocusedField(Option<Id>);
+
+    impl Operation<Option<Id>> for FocusedField {
+        fn focusable(
+            &mut self,
+            id: Option<&Id>,
+            _bounds: iced::Rectangle,
+            state: &mut dyn Focusable,
+        ) {
+            if state.is_focused() && id.is_some() {
+                self.0 = id.cloned();
+            }
+        }
+
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Option<Id>>)) {
+            operate(self);
+        }
+
+        fn finish(&self) -> Outcome<Option<Id>> {
+            Outcome::Some(self.0.clone())
+        }
+    }
+
+    FocusedField(None)
+}
+
 // ---------------------------------------------------------------------------
 // Scrolling the focused control into view
 // ---------------------------------------------------------------------------
@@ -465,11 +628,20 @@ pub fn slot_id(scope: Scope, index: usize) -> Id {
 
 /// Scrolls the scrollable `scroll` so that the frame `target` is fully visible.
 pub fn scroll_into_view<M: Send + 'static>(scroll: Id, target: Id) -> Task<M> {
-    let find = Find { scroll: scroll.clone(), target, viewport: None, found: None, inside: false };
+    let find = Find {
+        scroll: scroll.clone(),
+        target,
+        viewport: None,
+        found: None,
+        inside: false,
+    };
     iced::advanced::widget::operate(find).then(move |offset: f32| {
         iced::widget::operation::scroll_to(
             scroll.clone(),
-            iced::widget::operation::AbsoluteOffset { x: None, y: Some(offset) },
+            iced::widget::operation::AbsoluteOffset {
+                x: None,
+                y: Some(offset),
+            },
         )
     })
 }
@@ -501,7 +673,10 @@ struct Find {
 }
 
 impl iced::advanced::widget::Operation<f32> for Find {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<f32>)) {
+    fn traverse(
+        &mut self,
+        operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<f32>),
+    ) {
         operate(self);
     }
 
@@ -528,10 +703,12 @@ impl iced::advanced::widget::Operation<f32> for Find {
     fn finish(&self) -> iced::advanced::widget::operation::Outcome<f32> {
         use iced::advanced::widget::operation::Outcome;
         match (self.viewport, self.found) {
-            (Some((height, offset, top)), Some(found)) => match offset_for(offset, height, found.y - top, found.height) {
-                Some(new) => Outcome::Some(new),
-                None => Outcome::None,
-            },
+            (Some((height, offset, top)), Some(found)) => {
+                match offset_for(offset, height, found.y - top, found.height) {
+                    Some(new) => Outcome::Some(new),
+                    None => Outcome::None,
+                }
+            }
             _ => Outcome::None,
         }
     }
@@ -543,11 +720,20 @@ mod tests {
     use iced::Length;
 
     fn slot(kind: Kind) -> Slot {
-        Slot { kind, ..Slot::press() }
+        Slot {
+            kind,
+            ..Slot::press()
+        }
     }
 
     fn radio(group: u32, chosen: bool) -> Slot {
-        Slot { kind: Kind::Radio, enabled: true, tab_stop: chosen, group, text: None }
+        Slot {
+            kind: Kind::Radio,
+            enabled: true,
+            tab_stop: chosen,
+            group,
+            text: None,
+        }
     }
 
     fn tab() -> Key {
@@ -572,7 +758,14 @@ mod tests {
 
     #[test]
     fn disabled_controls_and_inner_group_members_are_skipped() {
-        let mut slots = vec![slot(Kind::Press), radio(1, false), radio(1, true), radio(1, false), slot(Kind::Press), slot(Kind::Press)];
+        let mut slots = vec![
+            slot(Kind::Press),
+            radio(1, false),
+            radio(1, true),
+            radio(1, false),
+            slot(Kind::Press),
+            slot(Kind::Press),
+        ];
         slots[4].enabled = false;
         // 0 -> the chosen radio (2) -> 5 (4 is disabled) -> 0
         assert_eq!(next_stop(&slots, Some(0), true), Some(2));
@@ -581,7 +774,13 @@ mod tests {
         assert_eq!(next_stop(&slots, Some(5), false), Some(2));
         assert_eq!(next_stop(&slots, Some(2), false), Some(0));
         // Nothing to stop at.
-        let none = vec![Slot { enabled: false, ..Slot::press() }; 2];
+        let none = vec![
+            Slot {
+                enabled: false,
+                ..Slot::press()
+            };
+            2
+        ];
         assert_eq!(next_stop(&none, Some(0), true), None);
     }
 
@@ -594,7 +793,13 @@ mod tests {
 
     #[test]
     fn group_steps_wrap_inside_the_group() {
-        let slots = vec![slot(Kind::Press), radio(1, true), radio(1, false), radio(1, false), slot(Kind::Press)];
+        let slots = vec![
+            slot(Kind::Press),
+            radio(1, true),
+            radio(1, false),
+            radio(1, false),
+            slot(Kind::Press),
+        ];
         assert_eq!(group_step(&slots, 1, 1), Some(2));
         assert_eq!(group_step(&slots, 3, 1), Some(1));
         assert_eq!(group_step(&slots, 1, -1), Some(3));
@@ -619,7 +824,11 @@ mod tests {
         ring.reset();
         assert_eq!(ring.current(), None);
         assert_eq!(ring.key(&tab(), Modifiers::SHIFT, &slots), Effect::Moved);
-        assert_eq!(ring.current(), Some(1), "Shift+Tab from nothing starts at the end");
+        assert_eq!(
+            ring.current(),
+            Some(1),
+            "Shift+Tab from nothing starts at the end"
+        );
     }
 
     #[test]
@@ -627,61 +836,150 @@ mod tests {
         let slots = vec![slot(Kind::Press), slot(Kind::Press)];
         let mut ring = Ring::starting_at(1);
         assert_eq!((ring.current(), ring.shown()), (Some(1), None));
-        assert_eq!(ring.key(&named(Named::Enter), Modifiers::empty(), &slots), Effect::Press(1));
+        assert_eq!(
+            ring.key(&named(Named::Enter), Modifiers::empty(), &slots),
+            Effect::Press(1)
+        );
         assert_eq!(ring.shown(), Some(1));
     }
 
     #[test]
     fn enter_and_space_press_buttons_and_radios_only() {
-        let slots = vec![slot(Kind::Press), radio(1, true), slot(Kind::Text), slot(Kind::Adjust)];
+        let slots = vec![
+            slot(Kind::Press),
+            radio(1, true),
+            slot(Kind::Text),
+            slot(Kind::Adjust),
+        ];
         let mut ring = Ring::default();
-        for (index, expected) in [(0, Effect::Press(0)), (1, Effect::Press(1)), (2, Effect::Ignored), (3, Effect::Ignored)] {
+        for (index, expected) in [
+            (0, Effect::Press(0)),
+            (1, Effect::Press(1)),
+            (2, Effect::Ignored),
+            (3, Effect::Ignored),
+        ] {
             ring.set(index, &slots);
-            assert_eq!(ring.key(&named(Named::Enter), Modifiers::empty(), &slots), expected);
-            assert_eq!(ring.key(&named(Named::Space), Modifiers::empty(), &slots), expected);
-            assert_eq!(ring.key(&Key::Character(" ".into()), Modifiers::empty(), &slots), expected);
+            assert_eq!(
+                ring.key(&named(Named::Enter), Modifiers::empty(), &slots),
+                expected
+            );
+            assert_eq!(
+                ring.key(&named(Named::Space), Modifiers::empty(), &slots),
+                expected
+            );
+            assert_eq!(
+                ring.key(&Key::Character(" ".into()), Modifiers::empty(), &slots),
+                expected
+            );
         }
         // Ctrl+Enter is not an activation.
         ring.set(0, &slots);
-        assert_eq!(ring.key(&named(Named::Enter), Modifiers::CTRL, &slots), Effect::Ignored);
+        assert_eq!(
+            ring.key(&named(Named::Enter), Modifiers::CTRL, &slots),
+            Effect::Ignored
+        );
         // A disabled control does nothing.
-        let disabled = vec![Slot { enabled: false, ..Slot::press() }];
+        let disabled = vec![Slot {
+            enabled: false,
+            ..Slot::press()
+        }];
         let mut ring = Ring::starting_at(0);
-        assert_eq!(ring.key(&named(Named::Enter), Modifiers::empty(), &disabled), Effect::Ignored);
+        assert_eq!(
+            ring.key(&named(Named::Enter), Modifiers::empty(), &disabled),
+            Effect::Ignored
+        );
     }
 
     #[test]
     fn arrows_choose_within_a_group_and_step_values() {
-        let slots = vec![radio(1, false), radio(1, true), radio(1, false), slot(Kind::Adjust)];
+        let slots = vec![
+            radio(1, false),
+            radio(1, true),
+            radio(1, false),
+            slot(Kind::Adjust),
+        ];
         let mut ring = Ring::default();
         ring.set(1, &slots);
-        assert_eq!(ring.key(&named(Named::ArrowRight), Modifiers::empty(), &slots), Effect::Choose(2));
+        assert_eq!(
+            ring.key(&named(Named::ArrowRight), Modifiers::empty(), &slots),
+            Effect::Choose(2)
+        );
         assert_eq!(ring.current(), Some(2));
-        assert_eq!(ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots), Effect::Choose(0), "wraps");
-        assert_eq!(ring.key(&named(Named::ArrowUp), Modifiers::empty(), &slots), Effect::Choose(2));
-        assert_eq!(ring.key(&named(Named::ArrowLeft), Modifiers::empty(), &slots), Effect::Choose(1));
+        assert_eq!(
+            ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots),
+            Effect::Choose(0),
+            "wraps"
+        );
+        assert_eq!(
+            ring.key(&named(Named::ArrowUp), Modifiers::empty(), &slots),
+            Effect::Choose(2)
+        );
+        assert_eq!(
+            ring.key(&named(Named::ArrowLeft), Modifiers::empty(), &slots),
+            Effect::Choose(1)
+        );
         ring.set(3, &slots);
-        assert_eq!(ring.key(&named(Named::ArrowLeft), Modifiers::empty(), &slots), Effect::Adjust(3, -1));
-        assert_eq!(ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots), Effect::Adjust(3, -1));
-        assert_eq!(ring.key(&named(Named::ArrowRight), Modifiers::empty(), &slots), Effect::Adjust(3, 1));
-        assert_eq!(ring.key(&named(Named::ArrowUp), Modifiers::empty(), &slots), Effect::Adjust(3, 1));
+        assert_eq!(
+            ring.key(&named(Named::ArrowLeft), Modifiers::empty(), &slots),
+            Effect::Adjust(3, -1)
+        );
+        assert_eq!(
+            ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots),
+            Effect::Adjust(3, -1)
+        );
+        assert_eq!(
+            ring.key(&named(Named::ArrowRight), Modifiers::empty(), &slots),
+            Effect::Adjust(3, 1)
+        );
+        assert_eq!(
+            ring.key(&named(Named::ArrowUp), Modifiers::empty(), &slots),
+            Effect::Adjust(3, 1)
+        );
     }
 
     #[test]
     fn up_and_down_walk_a_list_without_pressing() {
-        let list = |_: usize| Slot { kind: Kind::List, enabled: true, tab_stop: true, group: 2, text: None };
+        let list = |_: usize| Slot {
+            kind: Kind::List,
+            enabled: true,
+            tab_stop: true,
+            group: 2,
+            text: None,
+        };
         let slots = vec![list(0), slot(Kind::Press), list(1), list(2)];
         let mut ring = Ring::default();
         ring.set(0, &slots);
-        assert_eq!(ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots), Effect::Moved);
-        assert_eq!(ring.current(), Some(2), "the button between the rows is not part of the list");
-        assert_eq!(ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots), Effect::Moved);
-        assert_eq!(ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots), Effect::Moved);
+        assert_eq!(
+            ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots),
+            Effect::Moved
+        );
+        assert_eq!(
+            ring.current(),
+            Some(2),
+            "the button between the rows is not part of the list"
+        );
+        assert_eq!(
+            ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots),
+            Effect::Moved
+        );
+        assert_eq!(
+            ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots),
+            Effect::Moved
+        );
         assert_eq!(ring.current(), Some(0), "wraps");
-        assert_eq!(ring.key(&named(Named::ArrowUp), Modifiers::empty(), &slots), Effect::Moved);
+        assert_eq!(
+            ring.key(&named(Named::ArrowUp), Modifiers::empty(), &slots),
+            Effect::Moved
+        );
         assert_eq!(ring.current(), Some(3));
-        assert_eq!(ring.key(&named(Named::ArrowLeft), Modifiers::empty(), &slots), Effect::Ignored);
-        assert_eq!(ring.key(&named(Named::Enter), Modifiers::empty(), &slots), Effect::Press(3));
+        assert_eq!(
+            ring.key(&named(Named::ArrowLeft), Modifiers::empty(), &slots),
+            Effect::Ignored
+        );
+        assert_eq!(
+            ring.key(&named(Named::Enter), Modifiers::empty(), &slots),
+            Effect::Press(3)
+        );
     }
 
     #[test]
@@ -690,8 +988,14 @@ mod tests {
         let mut ring = Ring::default();
         for index in 0..2 {
             ring.set(index, &slots);
-            assert_eq!(ring.key(&named(Named::ArrowLeft), Modifiers::empty(), &slots), Effect::Ignored);
-            assert_eq!(ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots), Effect::Ignored);
+            assert_eq!(
+                ring.key(&named(Named::ArrowLeft), Modifiers::empty(), &slots),
+                Effect::Ignored
+            );
+            assert_eq!(
+                ring.key(&named(Named::ArrowDown), Modifiers::empty(), &slots),
+                Effect::Ignored
+            );
         }
     }
 
@@ -699,8 +1003,16 @@ mod tests {
     fn other_keys_are_ignored() {
         let slots = vec![slot(Kind::Press)];
         let mut ring = Ring::starting_at(0);
-        for key in [Key::Character("a".into()), named(Named::Escape), named(Named::Backspace)] {
-            assert_eq!(ring.key(&key, Modifiers::empty(), &slots), Effect::Ignored, "{key:?}");
+        for key in [
+            Key::Character("a".into()),
+            named(Named::Escape),
+            named(Named::Backspace),
+        ] {
+            assert_eq!(
+                ring.key(&key, Modifiers::empty(), &slots),
+                Effect::Ignored,
+                "{key:?}"
+            );
         }
         // Ctrl+Tab belongs to the tab strip, not to the dialog.
         assert_eq!(ring.key(&tab(), Modifiers::CTRL, &slots), Effect::Ignored);
@@ -712,14 +1024,24 @@ mod tests {
         let short = vec![slot(Kind::Press); 2];
         let mut ring = Ring::default();
         ring.set(4, &long);
-        assert_eq!(ring.key(&named(Named::Enter), Modifiers::empty(), &short), Effect::Ignored);
+        assert_eq!(
+            ring.key(&named(Named::Enter), Modifiers::empty(), &short),
+            Effect::Ignored
+        );
         assert_eq!(ring.key(&tab(), Modifiers::empty(), &short), Effect::Moved);
         assert_eq!(ring.current(), Some(0));
     }
 
     #[test]
     fn text_slots_remember_that_the_focus_is_in_them() {
-        let slots = vec![slot(Kind::Press), Slot { kind: Kind::Text, text: Some(Id::new("x")), ..Slot::press() }];
+        let slots = vec![
+            slot(Kind::Press),
+            Slot {
+                kind: Kind::Text,
+                text: Some(Id::new("x")),
+                ..Slot::press()
+            },
+        ];
         let mut ring = Ring::default();
         ring.set(0, &slots);
         assert!(!ring.in_text());
@@ -731,9 +1053,12 @@ mod tests {
 
     #[test]
     fn building_registers_slots_in_order_and_activations_come_back() {
-        let _ = scoped(Scope::Bars, Some(1), || {
+        scoped(Scope::Bars, Some(1), || {
             assert!(!register(Spec::press(Some(10u32))));
-            assert!(register(Spec::press(Some(11u32))), "the shown slot is told so");
+            assert!(
+                register(Spec::press(Some(11u32))),
+                "the shown slot is told so"
+            );
             assert!(!register(Spec::<u32>::press(None)));
             assert!(!register(Spec::adjust(Some(1u32), None)));
             assert!(!register(Spec::radio(1, true, 5u32)));
@@ -780,9 +1105,15 @@ mod tests {
             // Visible: nothing to do.
             assert_eq!(offset_for(0.0, 400.0, 100.0, 30.0), None);
             // Below the viewport: scrolled so that it sits at the bottom with the margin.
-            assert_eq!(offset_for(0.0, 400.0, 500.0, 30.0), Some(500.0 + 30.0 + SCROLL_MARGIN - 400.0));
+            assert_eq!(
+                offset_for(0.0, 400.0, 500.0, 30.0),
+                Some(500.0 + 30.0 + SCROLL_MARGIN - 400.0)
+            );
             // Above: scrolled so that it sits at the top with the margin.
-            assert_eq!(offset_for(300.0, 400.0, 100.0, 30.0), Some(100.0 - SCROLL_MARGIN));
+            assert_eq!(
+                offset_for(300.0, 400.0, 100.0, 30.0),
+                Some(100.0 - SCROLL_MARGIN)
+            );
             // Never negative.
             assert_eq!(offset_for(50.0, 400.0, 5.0, 30.0), Some(0.0));
         });

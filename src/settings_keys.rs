@@ -16,9 +16,9 @@ use std::collections::BTreeMap;
 use crate::focus::{self, Spec};
 use crate::fonts;
 use crate::i18n::tr;
+use crate::keymap::{Action, Chord, Keymap};
 use crate::overlay;
 use crate::theme::{self, dim, ButtonKind};
-use crate::keymap::{Action, Chord, Keymap};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, row, scrollable, space, text};
@@ -84,7 +84,11 @@ pub fn handle_key(
     modifiers: Modifiers,
 ) -> Option<BTreeMap<String, String>> {
     let action = state.capturing?;
-    if matches!(key, Key::Named(Named::Escape)) && !modifiers.control() && !modifiers.alt() && !modifiers.shift() {
+    if matches!(key, Key::Named(Named::Escape))
+        && !modifiers.control()
+        && !modifiers.alt()
+        && !modifiers.shift()
+    {
         state.capturing = None;
         state.error = None;
         return None;
@@ -112,18 +116,34 @@ pub fn key_parts(label: &str) -> Vec<&str> {
 
 /// One key cap: a small rounded plate with the key name.
 pub fn key_cap<'a, M: 'a>(label: &str, modified: bool) -> Element<'a, M> {
-    container(text(label.to_owned()).size(dim::font_small()).font(fonts::UI_MEDIUM))
-        .padding([dim::scaled(2.0), dim::scaled(7.0)])
-        .style(move |_| {
-            let t = theme::tokens();
-            container::Style {
-                background: Some(Background::Color(if modified { t.verdigris_soft } else { t.fill_button })),
-                text_color: Some(if modified { t.verdigris_text } else { t.text_icon }),
-                border: Border { color: t.line, width: dim::border_width(), radius: dim::radius_small().into() },
-                ..container::Style::default()
-            }
-        })
-        .into()
+    container(
+        text(label.to_owned())
+            .size(dim::font_small())
+            .font(fonts::UI_MEDIUM),
+    )
+    .padding([dim::scaled(2.0), dim::scaled(7.0)])
+    .style(move |_| {
+        let t = theme::tokens();
+        container::Style {
+            background: Some(Background::Color(if modified {
+                t.verdigris_soft
+            } else {
+                t.fill_button
+            })),
+            text_color: Some(if modified {
+                t.verdigris_text
+            } else {
+                t.text_icon
+            }),
+            border: Border {
+                color: t.line,
+                width: dim::border_width(),
+                radius: dim::radius_small().into(),
+            },
+            ..container::Style::default()
+        }
+    })
+    .into()
 }
 
 /// The id of the scrolled list (the keyboard focus scrolls it).
@@ -142,16 +162,27 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
     }
     let any_override = !keymap.overrides().is_empty();
     let reset_all = focus::control(
-        overlay::compact_action(tr("Reset all shortcuts"), ButtonKind::Secondary, any_override.then_some(Msg::ResetAll)),
+        overlay::compact_action(
+            tr("Reset all shortcuts"),
+            ButtonKind::Secondary,
+            any_override.then_some(Msg::ResetAll),
+        ),
         Spec::press(any_override.then_some(Msg::ResetAll)),
         dim::radius_button(),
     );
     column![
-        scrollable(container(list).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
-            .id(LIST_ID)
-            .direction(theme::scroll_vertical())
-            .height(Length::Fill)
-            .style(theme::scrollbar_style),
+        scrollable(
+            container(list)
+                .padding(Padding {
+                    right: dim::space_l(),
+                    ..Padding::ZERO
+                })
+                .width(Length::Fill)
+        )
+        .id(LIST_ID)
+        .direction(theme::scroll_vertical())
+        .height(Length::Fill)
+        .style(theme::scrollbar_style),
         row![space::horizontal(), reset_all],
     ]
     .spacing(dim::space_l())
@@ -160,28 +191,52 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
     .into()
 }
 
-fn action_row<'a>(group: u32, state: &'a State, keymap: &'a Keymap, action: Action) -> Element<'a, Msg> {
+fn action_row<'a>(
+    group: u32,
+    state: &'a State,
+    keymap: &'a Keymap,
+    action: Action,
+) -> Element<'a, Msg> {
     let t = theme::tokens();
     let waiting = state.capturing == Some(action);
     let modified = !keymap.is_default(action);
 
     let caps: Element<'a, Msg> = if waiting {
-        text(tr("Press the new shortcut…")).size(dim::font_ui()).color(t.verdigris_text).into()
+        text(tr("Press the new shortcut…"))
+            .size(dim::font_ui())
+            .color(t.verdigris_text)
+            .into()
     } else {
         // The label outlives the row's build, so the caps copy their parts.
         let label = keymap.shortcut_label(action);
-        row(key_parts(&label).into_iter().map(|part| key_cap(part, modified))).spacing(dim::space_xs()).into()
+        row(key_parts(&label)
+            .into_iter()
+            .map(|part| key_cap(part, modified)))
+        .spacing(dim::space_xs())
+        .into()
     };
-    let press = if waiting { Msg::CancelCapture } else { Msg::StartCapture(action) };
+    let press = if waiting {
+        Msg::CancelCapture
+    } else {
+        Msg::StartCapture(action)
+    };
     let chord_field = button(caps)
         .on_press(press)
         .padding([dim::space_s(), dim::space_m()])
         .style(move |_theme, status| chord_field_style(status, waiting));
-    let chord_field = focus::control(chord_field, Spec::list_row(group, Some(press)), dim::radius_button());
+    let chord_field = focus::control(
+        chord_field,
+        Spec::list_row(group, Some(press)),
+        dim::radius_button(),
+    );
 
     let reset: Element<'a, Msg> = if modified {
         focus::control(
-            overlay::compact_action(tr("Reset shortcut"), ButtonKind::Ghost, Some(Msg::Reset(action))),
+            overlay::compact_action(
+                tr("Reset shortcut"),
+                ButtonKind::Ghost,
+                Some(Msg::Reset(action)),
+            ),
             Spec::press(Some(Msg::Reset(action))),
             dim::radius_button(),
         )
@@ -190,7 +245,10 @@ fn action_row<'a>(group: u32, state: &'a State, keymap: &'a Keymap, action: Acti
     };
 
     let main = row![
-        text(action.label()).size(dim::font_ui()).color(if modified { t.verdigris_text } else { t.text }).width(Length::Fill),
+        text(action.label())
+            .size(dim::font_ui())
+            .color(if modified { t.verdigris_text } else { t.text })
+            .width(Length::Fill),
         chord_field,
         reset,
     ]
@@ -201,7 +259,10 @@ fn action_row<'a>(group: u32, state: &'a State, keymap: &'a Keymap, action: Acti
     if let Some((_, message)) = state.error.as_ref().filter(|(failed, _)| *failed == action) {
         content = content.push(overlay::hint_colored(message.clone(), t.live_text));
     }
-    container(content).padding([dim::space_s(), 0.0]).width(Length::Fill).into()
+    container(content)
+        .padding([dim::space_s(), 0.0])
+        .width(Length::Fill)
+        .into()
 }
 
 /// The button around the key caps: invisible at rest, a frame while waiting for the new keys.
@@ -216,7 +277,11 @@ fn chord_field_style(status: button::Status, waiting: bool) -> button::Style {
         },
         text_color: t.text,
         border: Border {
-            color: if waiting { t.verdigris_border_soft } else { Color::TRANSPARENT },
+            color: if waiting {
+                t.verdigris_border_soft
+            } else {
+                Color::TRANSPARENT
+            },
             width: if waiting { dim::border_width() } else { 0.0 },
             radius: dim::radius_button().into(),
         },
@@ -240,7 +305,10 @@ mod tests {
     }
     fn capturing_state(action: Action) -> State {
         let mut state = State::default();
-        assert_eq!(update(&mut state, Msg::StartCapture(action), &Keymap::default()), None);
+        assert_eq!(
+            update(&mut state, Msg::StartCapture(action), &Keymap::default()),
+            None
+        );
         state
     }
 
@@ -260,7 +328,15 @@ mod tests {
     fn escape_cancels_the_capture() {
         let keymap = Keymap::default();
         let mut state = capturing_state(Action::Copy);
-        assert_eq!(handle_key(&mut state, &keymap, &Key::Named(Named::Escape), Modifiers::empty()), None);
+        assert_eq!(
+            handle_key(
+                &mut state,
+                &keymap,
+                &Key::Named(Named::Escape),
+                Modifiers::empty()
+            ),
+            None
+        );
         assert!(!capturing(&state));
         // The explicit cancel message does the same.
         let mut state = capturing_state(Action::Copy);
@@ -273,7 +349,10 @@ mod tests {
         let keymap = Keymap::default();
         let mut state = capturing_state(Action::Copy);
         for named in [Named::Control, Named::Shift, Named::Alt, Named::Super] {
-            assert_eq!(handle_key(&mut state, &keymap, &Key::Named(named), Modifiers::CTRL), None);
+            assert_eq!(
+                handle_key(&mut state, &keymap, &Key::Named(named), Modifiers::CTRL),
+                None
+            );
             assert!(capturing(&state));
             assert_eq!(state.error, None);
         }
@@ -284,7 +363,15 @@ mod tests {
         let keymap = Keymap::default();
         let mut state = capturing_state(Action::Copy);
         // Ctrl+Shift+O belongs to "Split below".
-        assert_eq!(handle_key(&mut state, &keymap, &key("o"), Modifiers::CTRL | Modifiers::SHIFT), None);
+        assert_eq!(
+            handle_key(
+                &mut state,
+                &keymap,
+                &key("o"),
+                Modifiers::CTRL | Modifiers::SHIFT
+            ),
+            None
+        );
         assert!(capturing(&state));
         let (failed, message) = state.error.clone().expect("error text");
         assert_eq!(failed, Action::Copy);
@@ -300,21 +387,47 @@ mod tests {
         let keymap = Keymap::default();
         let mut state = capturing_state(Action::Copy);
         // No modifier.
-        assert_eq!(handle_key(&mut state, &keymap, &key("x"), Modifiers::empty()), None);
-        assert_eq!(state.error.as_ref().map(|(_, m)| m.as_str()), Some("Shortcuts need Ctrl or Alt."));
+        assert_eq!(
+            handle_key(&mut state, &keymap, &key("x"), Modifiers::empty()),
+            None
+        );
+        assert_eq!(
+            state.error.as_ref().map(|(_, m)| m.as_str()),
+            Some("Shortcuts need Ctrl or Alt.")
+        );
         // Ctrl+letter is a terminal control code.
-        assert_eq!(handle_key(&mut state, &keymap, &key("x"), Modifiers::CTRL), None);
-        assert!(state.error.as_ref().is_some_and(|(_, m)| m.contains("control code")));
+        assert_eq!(
+            handle_key(&mut state, &keymap, &key("x"), Modifiers::CTRL),
+            None
+        );
+        assert!(state
+            .error
+            .as_ref()
+            .is_some_and(|(_, m)| m.contains("control code")));
         // Enter is a fixed key.
-        assert_eq!(handle_key(&mut state, &keymap, &Key::Named(Named::Enter), Modifiers::CTRL), None);
-        assert!(state.error.as_ref().is_some_and(|(_, m)| m.contains("reserved")));
+        assert_eq!(
+            handle_key(
+                &mut state,
+                &keymap,
+                &Key::Named(Named::Enter),
+                Modifiers::CTRL
+            ),
+            None
+        );
+        assert!(state
+            .error
+            .as_ref()
+            .is_some_and(|(_, m)| m.contains("reserved")));
         assert!(capturing(&state));
     }
 
     #[test]
     fn keys_are_ignored_when_not_capturing() {
         let mut state = State::default();
-        assert_eq!(handle_key(&mut state, &Keymap::default(), &key("k"), ctrl_alt()), None);
+        assert_eq!(
+            handle_key(&mut state, &Keymap::default(), &key("k"), ctrl_alt()),
+            None
+        );
         assert_eq!(state, State::default());
     }
 
@@ -322,7 +435,15 @@ mod tests {
     fn assigning_the_current_chord_changes_nothing() {
         let keymap = Keymap::default();
         let mut state = capturing_state(Action::Copy);
-        assert_eq!(handle_key(&mut state, &keymap, &key("c"), Modifiers::CTRL | Modifiers::SHIFT), None);
+        assert_eq!(
+            handle_key(
+                &mut state,
+                &keymap,
+                &key("c"),
+                Modifiers::CTRL | Modifiers::SHIFT
+            ),
+            None
+        );
         assert!(!capturing(&state));
     }
 
@@ -338,15 +459,24 @@ mod tests {
         let keymap = customized();
         let mut state = State::default();
         let map = update(&mut state, Msg::Reset(Action::Copy), &keymap).expect("override map");
-        assert_eq!(map.keys().map(String::as_str).collect::<Vec<_>>(), ["paste"]);
+        assert_eq!(
+            map.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["paste"]
+        );
         // Resetting a default entry changes nothing.
-        assert_eq!(update(&mut state, Msg::Reset(Action::Search), &keymap), None);
+        assert_eq!(
+            update(&mut state, Msg::Reset(Action::Search), &keymap),
+            None
+        );
     }
 
     #[test]
     fn reset_all_returns_an_empty_map() {
         let mut state = State::default();
-        assert_eq!(update(&mut state, Msg::ResetAll, &customized()), Some(BTreeMap::new()));
+        assert_eq!(
+            update(&mut state, Msg::ResetAll, &customized()),
+            Some(BTreeMap::new())
+        );
         assert_eq!(update(&mut state, Msg::ResetAll, &Keymap::default()), None);
     }
 
@@ -368,7 +498,10 @@ mod tests {
         for lang in [Lang::En, Lang::De] {
             set_language(lang);
             for action in Action::ALL {
-                assert!(!key_parts(&Keymap::default().shortcut_label(action)).is_empty(), "{action:?}");
+                assert!(
+                    !key_parts(&Keymap::default().shortcut_label(action)).is_empty(),
+                    "{action:?}"
+                );
             }
         }
         set_language(Lang::En);

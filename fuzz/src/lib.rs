@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The entry points of the fuzz targets (`fuzz_targets/*.rs`), one function per parser.
+//!
+//! Patina is a binary crate, so its modules are compiled into this crate a second time,
+//! straight from `../src`: `#[path]` on the inline module below names that folder, and the
+//! files are read as they are (nothing is copied or changed). The re-export puts every
+//! module at the root of this crate, so `crate::config` and the like inside them resolve
+//! exactly as in the program.
+//!
+//! Left out: `main.rs` and `terminal_settings.rs`, the only module that needs items of
+//! `main.rs` (`App`, `Message`). A new module in `../src/main.rs` that one of the modules
+//! below refers to must be added here too (the fuzz job in CI fails to build otherwise).
+//!
+//! Most of the program is not used here, hence the lints that are off.
+
+#![allow(dead_code, unused_imports, unused_macros, unused_variables, unused_mut, unreachable_code)]
+#![allow(clippy::all)]
+
+#[path = "../../src"]
+mod patina {
+    pub mod anim;
+    pub mod blocks;
+    pub mod boxdraw;
+    pub mod broadcast;
+    pub mod changelog;
+    pub mod cleantext;
+    pub mod colors;
+    pub mod config;
+    pub mod connection;
+    pub mod crashlog;
+    pub mod divider;
+    pub mod envpath;
+    pub mod focus;
+    pub mod fonts;
+    pub mod group;
+    pub mod guard;
+    pub mod hostdialog;
+    pub mod hosts;
+    pub mod hyperlinks;
+    pub mod i18n;
+    pub mod icons;
+    pub mod keymap;
+    pub mod keys;
+    pub mod linkcard;
+    pub mod links;
+    pub mod logging;
+    pub mod menu;
+    pub mod mouse_report;
+    pub mod notify;
+    pub mod osc133;
+    pub mod overlay;
+    pub mod palette;
+    pub mod palette_entries;
+    pub mod palette_match;
+    pub mod panedrag;
+    pub mod panelayout;
+    pub mod panename;
+    pub mod picker;
+    pub mod portal;
+    pub mod profile_menu;
+    pub mod profiles;
+    pub mod recorder;
+    pub mod schemes;
+    pub mod search;
+    pub mod session;
+    pub mod session_state;
+    pub mod settings_hosts;
+    pub mod settings_keys;
+    pub mod settings_pages;
+    pub mod settings_profiles;
+    pub mod settings_snippets;
+    pub mod settings_ui;
+    pub mod shellint;
+    pub mod snippet_card;
+    pub mod snippets;
+    pub mod startup;
+    pub mod subprocess;
+    pub mod tap;
+    pub mod theme;
+    pub mod themefile;
+    pub mod ticker;
+    pub mod titlebar;
+    pub mod updater;
+    pub mod urlhost;
+    pub mod view;
+    pub mod whatsnew;
+}
+
+pub(crate) use patina::*;
+
+mod files;
+mod input;
+mod stream;
+
+pub use files::{config_toml, hosts_toml, session_json, snippets_toml, theme_file};
+pub use input::{chord, host_list, link_guard};
+pub use stream::terminal;

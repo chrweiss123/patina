@@ -136,7 +136,11 @@ mod tests {
         let mut handles = vec![first];
         for i in 1..n {
             let target = handles[(i * 7) % handles.len()];
-            let axis = if i % 2 == 0 { Axis::Horizontal } else { Axis::Vertical };
+            let axis = if i % 2 == 0 {
+                Axis::Horizontal
+            } else {
+                Axis::Vertical
+            };
             let (pane, _) = state.split(axis, target, i).unwrap();
             handles.push(pane);
         }
@@ -168,14 +172,20 @@ mod tests {
             }
         }
         ratios(state.layout());
-        assert_eq!(contents(state), (0..expected).collect::<Vec<_>>(), "contents changed");
+        assert_eq!(
+            contents(state),
+            (0..expected).collect::<Vec<_>>(),
+            "contents changed"
+        );
     }
 
     /// The split that holds `pane` as a direct child: (axis, ratio, pane is the first child, the other child).
     fn parent(node: &Node, pane: Pane) -> Option<(Axis, f32, bool, Node)> {
         match node {
             Node::Pane(_) => None,
-            Node::Split { axis, ratio, a, b, .. } => {
+            Node::Split {
+                axis, ratio, a, b, ..
+            } => {
                 if matches!(**a, Node::Pane(p) if p == pane) {
                     return Some((*axis, *ratio, true, (**b).clone()));
                 }
@@ -193,8 +203,16 @@ mod tests {
         let (mut state, first) = State::new(0usize);
         let (second, _) = state.split(Axis::Vertical, first, 1).unwrap();
         assert!(swap_with_neighbour(&mut state, first, Direction::Right));
-        assert_eq!(state.adjacent(first, Direction::Left), Some(second), "the first pane is on the right now");
-        assert_eq!(state.get(first), Some(&0), "the pane keeps its content, so the focus follows it");
+        assert_eq!(
+            state.adjacent(first, Direction::Left),
+            Some(second),
+            "the first pane is on the right now"
+        );
+        assert_eq!(
+            state.get(first),
+            Some(&0),
+            "the pane keeps its content, so the focus follows it"
+        );
         // At the edge nothing happens.
         assert!(!swap_with_neighbour(&mut state, first, Direction::Right));
         assert!(!swap_with_neighbour(&mut state, first, Direction::Up));
@@ -208,7 +226,12 @@ mod tests {
     #[test]
     fn moving_with_a_single_pane_does_nothing() {
         let (mut state, only) = State::new(0usize);
-        for direction in [Direction::Left, Direction::Right, Direction::Up, Direction::Down] {
+        for direction in [
+            Direction::Left,
+            Direction::Right,
+            Direction::Up,
+            Direction::Down,
+        ] {
             assert!(!swap_with_neighbour(&mut state, only, direction));
         }
         check_tree(&state, 1);
@@ -218,19 +241,35 @@ mod tests {
     fn moving_in_a_larger_layout_swaps_with_the_pane_focus_would_go_to() {
         let (mut state, handles) = tab(5);
         for &pane in &handles {
-            for direction in [Direction::Left, Direction::Right, Direction::Up, Direction::Down] {
+            for direction in [
+                Direction::Left,
+                Direction::Right,
+                Direction::Up,
+                Direction::Down,
+            ] {
                 let neighbour = state.adjacent(pane, direction);
                 let content = *state.get(pane).unwrap();
                 let before = leaves(state.layout());
                 let moved = swap_with_neighbour(&mut state, pane, direction);
                 assert_eq!(moved, neighbour.is_some());
-                assert_eq!(*state.get(pane).unwrap(), content, "no content changes hands");
+                assert_eq!(
+                    *state.get(pane).unwrap(),
+                    content,
+                    "no content changes hands"
+                );
                 let mut expected = before.clone();
                 if let Some(neighbour) = neighbour {
-                    let (a, b) = (before.iter().position(|p| *p == pane).unwrap(), before.iter().position(|p| *p == neighbour).unwrap());
+                    let (a, b) = (
+                        before.iter().position(|p| *p == pane).unwrap(),
+                        before.iter().position(|p| *p == neighbour).unwrap(),
+                    );
                     expected.swap(a, b);
                 }
-                assert_eq!(leaves(state.layout()), expected, "exactly the two places were exchanged");
+                assert_eq!(
+                    leaves(state.layout()),
+                    expected,
+                    "exactly the two places were exchanged"
+                );
                 check_tree(&state, 5);
             }
         }
@@ -248,11 +287,15 @@ mod tests {
             let (src, dst) = (handles[3], handles[0]);
             assert!(move_pane(&mut state, src, dst, side));
             check_tree(&state, 4);
-            let (found_axis, ratio, src_first, other) = parent(state.layout(), src).expect("src has a parent");
+            let (found_axis, ratio, src_first, other) =
+                parent(state.layout(), src).expect("src has a parent");
             assert_eq!(found_axis, axis, "{side:?}");
             assert_eq!(src_first, first, "{side:?}");
             assert_eq!(ratio, 0.5);
-            assert!(matches!(other, Node::Pane(p) if p == dst), "{side:?}: the sibling is the target");
+            assert!(
+                matches!(other, Node::Pane(p) if p == dst),
+                "{side:?}: the sibling is the target"
+            );
             // The contents still belong to the same handles.
             assert_eq!(*state.get(src).unwrap(), 3);
             assert_eq!(*state.get(dst).unwrap(), 0);
@@ -303,7 +346,10 @@ mod tests {
         check_tree(&state, 4);
         let after = leaves(state.layout());
         let mut expected = before.clone();
-        let (i, j) = (before.iter().position(|p| *p == h[1]).unwrap(), before.iter().position(|p| *p == h[3]).unwrap());
+        let (i, j) = (
+            before.iter().position(|p| *p == h[1]).unwrap(),
+            before.iter().position(|p| *p == h[3]).unwrap(),
+        );
         expected.swap(i, j);
         assert_eq!(after, expected);
         // Swapping back restores the layout.
@@ -372,7 +418,10 @@ mod tests {
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self, bound: usize) -> usize {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((self.0 >> 33) as usize) % bound
         }
     }

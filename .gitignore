@@ -1,1 +1,9 @@
 /target
+# Fuzzing (fuzz/): build output, crashes, coverage and the corpus a run grows.
+# Only the hand-written seeds in fuzz/corpus are kept; runs write new inputs elsewhere
+# (see fuzz/README.md), and anything else that lands there stays out of the repository.
+/fuzz/target
+/fuzz/artifacts
+/fuzz/coverage
+/fuzz/corpus/*/*
+!/fuzz/corpus/*/*-seed

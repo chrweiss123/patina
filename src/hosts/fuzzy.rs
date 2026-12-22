@@ -28,7 +28,10 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
         return None;
     }
     // Lower-case per character, so that positions stay aligned.
-    let text: Vec<char> = original.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let text: Vec<char> = original
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
     let length_penalty = text.len() as i32 / 4;
     if query.is_empty() {
         return Some(-length_penalty);
@@ -47,7 +50,13 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
     // best[j]: best score with the current query character matched at `j`.
     const NONE: i32 = i32::MIN / 2;
     let mut previous: Vec<i32> = (0..text.len())
-        .map(|j| if text[j] == query[0] { bonus(j) + if j == 0 { PREFIX } else { 0 } } else { NONE })
+        .map(|j| {
+            if text[j] == query[0] {
+                bonus(j) + if j == 0 { PREFIX } else { 0 }
+            } else {
+                NONE
+            }
+        })
         .collect();
     for &q in &query[1..] {
         let mut current = vec![NONE; text.len()];
@@ -93,7 +102,11 @@ pub fn search<'a>(query: &str, hosts: &'a [Host]) -> Vec<&'a Host> {
             let mut total = 0;
             for term in &terms {
                 let name = fuzzy_score(term, &host.name);
-                let user = host.user.as_deref().and_then(|user| fuzzy_score(term, user)).map(|s| s - USER_PENALTY);
+                let user = host
+                    .user
+                    .as_deref()
+                    .and_then(|user| fuzzy_score(term, user))
+                    .map(|s| s - USER_PENALTY);
                 let source = fuzzy_score(term, &label).map(|s| s - LABEL_PENALTY);
                 total += [name, user, source].into_iter().flatten().max()?;
             }
@@ -110,7 +123,12 @@ mod tests {
     use super::*;
 
     fn host(name: &str, user: Option<&str>, source: SourceId) -> Host {
-        Host { name: name.to_owned(), user: user.map(str::to_owned), source, connect: Connect::Ssh }
+        Host {
+            name: name.to_owned(),
+            user: user.map(str::to_owned),
+            source,
+            connect: Connect::Ssh,
+        }
     }
 
     #[test]
@@ -154,11 +172,20 @@ mod tests {
     fn search_over_name_user_and_label() {
         let hosts = vec![
             host("web01", None, SourceId::History),
-            host("dns-live-01", Some("root"), SourceId::List("DNS live".into())),
+            host(
+                "dns-live-01",
+                Some("root"),
+                SourceId::List("DNS live".into()),
+            ),
             host("dns-test-01", None, SourceId::SshConfig),
             host("mail", Some("admin"), SourceId::Teleport),
         ];
-        let names = |q: &str| search(q, &hosts).into_iter().map(|h| h.name.as_str()).collect::<Vec<_>>();
+        let names = |q: &str| {
+            search(q, &hosts)
+                .into_iter()
+                .map(|h| h.name.as_str())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(names(""), ["web01", "dns-live-01", "dns-test-01", "mail"]);
         assert_eq!(names("dns"), ["dns-live-01", "dns-test-01"]);
         assert_eq!(names("live"), ["dns-live-01"]);
