@@ -2,6 +2,7 @@
 //! Patina - a lean terminal with split panes.
 
 mod anim;
+mod blocks;
 mod boxdraw;
 mod broadcast;
 mod colors;
@@ -20,6 +21,7 @@ mod keys;
 mod links;
 mod menu;
 mod mouse_report;
+mod osc133;
 mod overlay;
 mod panename;
 mod picker;
@@ -31,7 +33,9 @@ mod settings_keys;
 mod terminal_settings;
 mod settings_pages;
 mod settings_ui;
+mod shellint;
 mod startup;
+mod tap;
 mod theme;
 mod titlebar;
 mod updater;
@@ -402,6 +406,10 @@ enum Message {
     SchemeDetected(Option<colors::Scheme>),
     /// The system's animation setting (`None`: no answer).
     SystemAnimations(Option<bool>),
+    /// A command finished in a pane (needs the shell integration): what ran, how it ended
+    /// and how long it took. Nothing uses this yet; notifications will.
+    #[allow(dead_code)]
+    CommandFinished { pane: PaneId, info: blocks::FinishedBlock },
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -788,7 +796,12 @@ impl App {
     /// is executed directly, never through a shell.
     fn spawn_pane_with(&mut self, size: GridSize, cwd: Option<std::path::PathBuf>, program: Option<Shell>) -> Option<Pane> {
         let id = self.next_id;
-        match Session::new(id, program, cwd, size, cell_pixels(self.metrics), self.tx.clone(), self.fx.options) {
+        // A plain local shell may get the shell integration; anything else starts as asked.
+        let (program, env) = match self.shell_integration(program.is_none()) {
+            Some(plan) => (Some(Shell::new(plan.program, plan.args)), plan.env),
+            None => (program, Vec::new()),
+        };
+        match Session::start(id, program, cwd, size, cell_pixels(self.metrics), self.tx.clone(), self.fx.options, &env) {
             Ok(session) => {
                 self.next_id += 1;
                 Some(Pane::new(id, session))
@@ -798,6 +811,16 @@ impl App {
                 None
             }
         }
+    }
+
+    /// How to start the user's shell with the shell integration, if the setting is on and
+    /// the pane is a plain local shell (`plain`) of a supported kind. Never for panes of
+    /// hosts or other programs. Tests start fixed shells and leave this off.
+    fn shell_integration(&self, plain: bool) -> Option<shellint::Plan> {
+        if cfg!(test) || !shellint::wanted(self.settings.shell.integration, plain) {
+            return None;
+        }
+        shellint::prepare(shellint::login_shell().as_deref())
     }
 
     /// Splits the focused pane; the new shell starts in the same directory.
@@ -1198,6 +1221,17 @@ impl App {
                             search.output(&pane.session.term.lock(), Instant::now());
                         }
                         pane.cache.clear();
+                        // Commands the shell integration saw finish.
+                        let pane_id = pane.id;
+                        let finished: Vec<_> = pane
+                            .session
+                            .take_finished()
+                            .into_iter()
+                            .map(|info| Task::done(Message::CommandFinished { pane: pane_id, info }))
+                            .collect();
+                        if !finished.is_empty() {
+                            return Task::batch(finished);
+                        }
                     }
                     // Titles are accepted as plain text only, sanitised and truncated.
                     TermEvent::Title(title) => pane.title = sanitize_title(&title),
@@ -1302,6 +1336,7 @@ impl App {
                 }
             }
             Message::SearchKey(_) => {}
+            Message::CommandFinished { .. } => {}
             Message::CloseRequested => return self.quit(),
             Message::Housekeeping => {
                 self.save_session();
@@ -1361,7 +1396,50 @@ impl App {
                 self.toggle_excluded(id);
                 Task::none()
             }
+            menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::Close => Task::none(),
+        }
+    }
+
+    /// Copies the command or the output of a command block, or selects its output.
+    fn block_action(&mut self, op: menu::BlockOp, target: menu::BlockRef) -> Task<Message> {
+        let copy_on_select = self.settings.terminal.copy_on_select;
+        let Some(pane) = self.pane_by_id(target.pane) else {
+            return Task::none();
+        };
+        match op {
+            menu::BlockOp::CopyCommand => match pane.session.block_command(target.block) {
+                Some(text) if !text.is_empty() => iced::clipboard::write(text),
+                _ => Task::none(),
+            },
+            menu::BlockOp::CopyOutput => match pane.session.block_output(target.block, blocks::MAX_TEXT_BYTES) {
+                Some((text, cut)) => {
+                    if cut {
+                        self.add_notice(tr("The output is larger than 10 MB; only the first 10 MB were copied.").to_owned());
+                    }
+                    iced::clipboard::write(text)
+                }
+                None => Task::none(),
+            },
+            menu::BlockOp::SelectOutput => {
+                if !pane.session.select_block_output(target.block) {
+                    return Task::none();
+                }
+                pane.cache.clear();
+                // Like a mouse selection: into the primary selection, Ctrl+Shift+C copies it.
+                match pane.session.selection_text() {
+                    Some(text) => terminal_settings::publish_selection(text, copy_on_select),
+                    None => Task::none(),
+                }
+            }
+        }
+    }
+
+    /// Scrolls the focused pane to the previous or next prompt.
+    fn jump_prompt(&mut self, forward: bool) {
+        let pane = self.focused();
+        if pane.session.jump_prompt(forward) {
+            pane.cache.clear();
         }
     }
 
@@ -1393,6 +1471,8 @@ impl App {
             Action::ToggleBroadcast => self.toggle_broadcast(self.active),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ConnectToHost => return self.toggle_picker(),
+            Action::PrevPrompt => self.jump_prompt(false),
+            Action::NextPrompt => self.jump_prompt(true),
             Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight => {
                 return self.type_word_action(action);
             }
@@ -1419,8 +1499,14 @@ impl App {
     /// Word editing shortcuts are for the shell's line editor. Full-screen
     /// programs (alternate screen: vim, less, mc) get the key's normal xterm
     /// encoding instead, e.g. `CSI 1;5D` for Ctrl+Left.
+    ///
+    /// Jumping between prompts needs marks from the shell integration and a pane that
+    /// is not in a full-screen program; otherwise the keys go to the program as usual.
     fn shortcut_applies(&self, action: Action) -> bool {
-        action.shell_bytes().is_none() || !self.focused().session.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+        match action {
+            Action::PrevPrompt | Action::NextPrompt => self.focused().session.can_jump_prompts(),
+            _ => action.shell_bytes().is_none() || !self.focused().session.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN),
+        }
     }
 
     /// Moves the focus to the neighboring pane in the visible tab, if there is one.
@@ -1826,6 +1912,7 @@ impl App {
                 ViewEvent::Select(Selecting::Start { .. })
                     | ViewEvent::PastePrimary
                     | ViewEvent::ContextMenu { .. }
+                    | ViewEvent::BlockMenu { .. }
                     | ViewEvent::OpenLink(_)
                     | ViewEvent::Press(_)
             )
@@ -1903,10 +1990,16 @@ impl App {
                     eprintln!("Could not open link: {err}");
                 }
             }
-            ViewEvent::ContextMenu { position } => {
+            ViewEvent::ContextMenu { position, block } => {
                 let can_copy = pane.session.selection_text().is_some();
                 let broadcast = broadcasting.then_some((id, pane.broadcast_excluded));
-                self.menu = Some(menu::State { position, can_copy, broadcast });
+                let block = block.map(|block| menu::BlockRef { pane: id, block });
+                self.menu = Some(menu::State { position, can_copy, broadcast, block, block_only: false });
+            }
+            // A click on the exit marker of a command block: a menu with its entries only.
+            ViewEvent::BlockMenu { block, position } => {
+                let block = Some(menu::BlockRef { pane: id, block });
+                self.menu = Some(menu::State { position, can_copy: false, broadcast: None, block, block_only: true });
             }
         }
         Task::none()
@@ -1932,6 +2025,7 @@ impl App {
                 highlight: pane.search.as_ref().map_or(search::Highlight::NONE, SearchState::highlight),
                 excluded: tab.broadcast && pane.broadcast_excluded,
                 running: pane.status.is_running(),
+                blocks: pane.session.blocks(),
             };
             let id = pane.id;
             let canvas = Element::from(Canvas::new(terminal).width(Length::Fill).height(Length::Fill))
@@ -3928,7 +4022,7 @@ mod tests {
                 _ => app.anim_env_off = true,
             }
             app.picker = Some(picker::Picker::new());
-            app.menu = Some(menu::State { position: iced::Point::new(1.0, 1.0), can_copy: false, broadcast: None });
+            app.menu = Some(menu::State { position: iced::Point::new(1.0, 1.0), can_copy: false, broadcast: None, block: None, block_only: false });
             let _ = app.update(Message::AnimTick);
             assert!(!app.anims.is_active(), "case {case}");
             assert_eq!(app.anims.value(anim::Key::Picker, Instant::now(), 1.0), 1.0);
@@ -3963,7 +4057,7 @@ mod tests {
             let mut app = app();
             theme::dim::set_ui_scale(percent);
             let id = app.focused().id;
-            app.menu = Some(menu::State { position: iced::Point::new(10.0, 20.0), can_copy: true, broadcast: Some((id, false)) });
+            app.menu = Some(menu::State { position: iced::Point::new(10.0, 20.0), can_copy: true, broadcast: Some((id, false)), block: None, block_only: false });
             app.pending_paste = Some(broadcast::PendingPaste { source: id, text: "a\nb".into(), panes: 3 });
             app.pending_run = Some(guard::PendingRun {
                 origin: Origin::InputLine(app.tab().id),
@@ -3989,6 +4083,99 @@ mod tests {
         theme::dim::set_ui_scale(100);
     }
 
+    /// An app whose pane runs a program that prints nothing, so the test alone decides what is on the screen.
+    fn quiet_app() -> App {
+        let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        App::with_shell(Some(shell)).0
+    }
+
+    fn feed_commands(app: &App, count: usize) {
+        for n in 0..count {
+            let text = blocks::tests::command_output(&format!("c{n}"), &format!("out{n}\r\n"), 0);
+            blocks::tests::feed_session(&app.focused().session, &text);
+        }
+        blocks::tests::feed_session(&app.focused().session, "\x1b]133;A\x07$ \x1b]133;B\x07");
+    }
+
+    fn scrolled_back(app: &App) -> usize {
+        app.focused().session.term.lock().grid().display_offset()
+    }
+
+    #[test]
+    fn prompt_keys_jump_only_with_marks_and_leave_other_keys_alone() {
+        let mut app = quiet_app();
+        // Without marks the keys are no shortcuts: they would reach the program.
+        for action in [Action::PrevPrompt, Action::NextPrompt] {
+            assert!(!app.shortcut_applies(action));
+        }
+        let up = || press(Key::Named(Named::ArrowUp), Modifiers::CTRL | Modifiers::SHIFT, None);
+        let down = || press(Key::Named(Named::ArrowDown), Modifiers::CTRL | Modifiers::SHIFT, None);
+        let _ = app.update(up());
+        assert_eq!(scrolled_back(&app), 0);
+
+        feed_commands(&app, 40);
+        for action in [Action::PrevPrompt, Action::NextPrompt] {
+            assert!(app.shortcut_applies(action));
+        }
+        let _ = app.update(up());
+        let first = scrolled_back(&app);
+        assert!(first > 0, "scrolled to an earlier prompt");
+        let _ = app.update(up());
+        assert!(scrolled_back(&app) > first);
+        let _ = app.update(down());
+        assert_eq!(scrolled_back(&app), first);
+        // The shortcuts are listed with the others and can be changed like them.
+        assert_eq!(app.keymap.shortcut_label(Action::PrevPrompt), "Ctrl+Shift+Up");
+        assert_eq!(app.keymap.shortcut_label(Action::NextPrompt), "Ctrl+Shift+Down");
+        // A full-screen program keeps the keys.
+        blocks::tests::feed_session(&app.focused().session, "\x1b[?1049h");
+        assert!(!app.shortcut_applies(Action::PrevPrompt));
+    }
+
+    #[test]
+    fn the_exit_marker_menu_copies_and_selects() {
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        feed_commands(&app, 3);
+        let finished = app.focused().session.take_finished();
+        assert_eq!(finished.len(), 3);
+        let block = finished[0].block.id;
+        let target = menu::BlockRef { pane: id, block };
+
+        // A click on the marker opens a menu with the block's entries only.
+        let position = iced::Point::new(5.0, 6.0);
+        let _ = app.update(Message::View(id, ViewEvent::BlockMenu { block, position }));
+        assert_eq!(
+            app.menu,
+            Some(menu::State { position, can_copy: false, broadcast: None, block: Some(target), block_only: true })
+        );
+        let _ = app.view();
+        // A right click inside the block adds them to the usual menu.
+        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position, block: Some(block) }));
+        assert_eq!(app.menu.map(|m| (m.block, m.block_only)), Some((Some(target), false)));
+        let _ = app.view();
+
+        // Copying hands text to the clipboard; unknown blocks do nothing.
+        for op in [menu::BlockOp::CopyCommand, menu::BlockOp::CopyOutput] {
+            let task = app.update(Message::Menu(menu::Message::Block(op, target)));
+            assert!(task.units() > 0, "{op:?}");
+            assert!(app.menu.is_none(), "the menu closes");
+        }
+        let gone = menu::BlockRef { pane: id, block: 9999 };
+        for op in [menu::BlockOp::CopyCommand, menu::BlockOp::CopyOutput, menu::BlockOp::SelectOutput] {
+            assert_eq!(app.update(Message::Menu(menu::Message::Block(op, gone))).units(), 0, "{op:?}");
+        }
+        let gone = menu::BlockRef { pane: 4711, block };
+        assert_eq!(app.update(Message::Menu(menu::Message::Block(menu::BlockOp::CopyOutput, gone))).units(), 0);
+
+        // "Select output" selects exactly the output, so Ctrl+Shift+C copies it.
+        assert!(app.focused().session.selection_text().is_none());
+        let _ = app.update(Message::Menu(menu::Message::Block(menu::BlockOp::SelectOutput, target)));
+        assert_eq!(app.focused().session.selection_text().as_deref(), Some("out0"));
+        // Menus of finished commands and the finished-command messages are harmless.
+        let _ = app.update(Message::CommandFinished { pane: id, info: finished[0].clone() });
+    }
+
     #[test]
     fn context_menu_opens_focuses_and_dispatches() {
         let mut app = app();
@@ -3999,21 +4186,21 @@ mod tests {
 
         // A right click focuses the pane below it and opens the menu; without a selection, Copy is disabled.
         let position = iced::Point::new(10.0, 20.0);
-        let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
+        let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position, block: None }));
         assert_eq!(app.tab().focus, first);
-        assert_eq!(app.menu, Some(menu::State { position, can_copy: false, broadcast: None }));
+        assert_eq!(app.menu, Some(menu::State { position, can_copy: false, broadcast: None, block: None, block_only: false }));
 
         // "Select all" closes the menu and selects; afterwards Copy is available.
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::SelectAll)));
         assert!(app.menu.is_none());
         assert!(app.focused().session.selection_text().is_some());
-        let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
+        let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position, block: None }));
         assert_eq!(app.menu.map(|m| m.can_copy), Some(true));
 
         // Escape only closes the menu; so does a click outside it.
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
         assert!(app.menu.is_none());
-        let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position }));
+        let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position, block: None }));
         let _ = app.update(Message::Menu(menu::Message::Close));
         assert!(app.menu.is_none());
 
@@ -4129,7 +4316,7 @@ mod tests {
         // Context menu entry: closes the menu, opens the dialog.
         let id = app.focused().id;
         let position = iced::Point::new(10.0, 20.0);
-        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position }));
+        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position, block: None }));
         assert!(app.menu.is_some());
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::OpenSettings)));
         assert!(app.menu.is_none());
@@ -4205,7 +4392,7 @@ mod tests {
         assert!(app.host_dialog.is_none());
         // Context menu entry: closes the menu, opens the dialog.
         let id = app.focused().id;
-        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 20.0) }));
+        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 20.0), block: None }));
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::OpenHostList)));
         assert!(app.menu.is_none());
         assert!(app.host_dialog.is_some());
@@ -4953,7 +5140,7 @@ mod tests {
         assert!(app.focused().search.is_some());
 
         // Escape closes the context menu first; only the second one closes the search bar.
-        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 10.0) }));
+        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 10.0), block: None }));
         assert!(app.menu.is_some());
         let _ = app.update(Message::SearchKey(keyboard::Event::KeyPressed {
             key: Key::Named(Named::Escape),
@@ -5513,18 +5700,18 @@ mod tests {
         assert_eq!(app.input_targets(Origin::Typed(source)).len(), 13);
         // Excluding via the context menu, which offers the matching entry.
         let other = tab_panes(&app, 1)[3];
-        let _ = app.update(Message::View(other, ViewEvent::ContextMenu { position: iced::Point::ORIGIN }));
+        let _ = app.update(Message::View(other, ViewEvent::ContextMenu { position: iced::Point::ORIGIN, block: None }));
         assert_eq!(app.menu.and_then(|m| m.broadcast), Some((other, false)));
         let _ = app.update(Message::Menu(menu::Message::ToggleBroadcastPane(other)));
         assert!(app.menu.is_none());
         assert_eq!(app.input_targets(Origin::Typed(source)).len(), 12);
-        let _ = app.update(Message::View(other, ViewEvent::ContextMenu { position: iced::Point::ORIGIN }));
+        let _ = app.update(Message::View(other, ViewEvent::ContextMenu { position: iced::Point::ORIGIN, block: None }));
         assert_eq!(app.menu.and_then(|m| m.broadcast), Some((other, true)));
         // The header bar button switches the group off again, from its second tab too.
         app.select_tab(2);
         let _ = app.update(Message::Title(titlebar::Event::ToggleBroadcast));
         assert!(!app.tabs[1].broadcast && !app.tabs[2].broadcast);
-        let _ = app.update(Message::View(other, ViewEvent::ContextMenu { position: iced::Point::ORIGIN }));
+        let _ = app.update(Message::View(other, ViewEvent::ContextMenu { position: iced::Point::ORIGIN, block: None }));
         assert_eq!(app.menu.and_then(|m| m.broadcast), None);
         // A plain tab broadcasts on its own.
         app.select_tab(0);

@@ -85,6 +85,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+V            | Paste                                          | `paste`         |
 | Ctrl+Shift+A            | Select all (including scrollback)              | `select_all`    |
 | Ctrl+Shift+F            | Search bar (also: context menu, magnifier button) | `search`     |
+| Ctrl+Shift+Up / Down    | Jump to the previous / next prompt (needs [command blocks](#command-blocks)) | `prev_prompt`, `next_prompt` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |
@@ -126,6 +127,9 @@ cancels.
   process has ended. The application keypad (DECKPAM) and focus reports
   (mode 1004) are supported as well.
 - Ctrl+click on an `http`/`https` address opens it in the browser.
+- A click on the thin exit marker at the left edge of a finished command block
+  opens a small menu (see [Command blocks](#command-blocks)); the context menu
+  inside a block has the same entries.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
   over the tab bar to scroll when there are many tabs. A dot in front of each
   tab title shows its state: green for an ordinary tab, copper for a host
@@ -134,6 +138,69 @@ cancels.
   shown as a small pill at the top of the pane and replaces the tab title
   that the shell would set.
 - `exit` in the shell closes the pane.
+
+## Command blocks
+
+With shell integration the shell tells Patina where each prompt, command and
+output starts and ends, and how the command ended (OSC 133 `A`, `B`, `C`,
+`D;<exit>`). Patina then draws, quietly and only in panes that received such
+marks:
+
+- a hairline above every prompt,
+- a thin marker at the left edge of each finished command: verdigris for
+  exit status 0, red otherwise,
+- the duration at the right end of the prompt line for commands that took two
+  seconds or more ("3.4 s", "2 m 05 s"), in weak text and only where the line
+  is empty.
+
+Ctrl+Shift+Up / Down jump to the previous / next prompt. Without marks, or in
+a full-screen program (alternate screen), these keys go to the program as
+before. A click on the marker (not while a program owns the mouse; hold Shift
+to bypass) or a right click inside a block offers **Copy command**, **Copy
+output** and **Select output**. The output is the plain screen text between
+the start of the output and the end of the command, without trailing blanks;
+more than 10 MB is cut with a note.
+
+The marks are read from the byte stream and only ever *record* positions,
+times and an exit status clamped to 0 to 255; text in the sequence is never
+used and nothing is ever executed because of it. Everything else, split
+reads, either terminator (BEL or ESC \), malformed or oversized sequences, is
+ignored or tolerated, and the terminal receives exactly the bytes the program
+wrote. Marks follow the text when the screen scrolls; they are dropped when
+the position can no longer be determined (clear screen, `clear`, Ctrl+L,
+window width change/reflow, reset, more output than the scrollback holds,
+scrollback 0). At most 1000 blocks per pane are kept, nothing is stored in
+saved sessions, and no marks are made or drawn on the alternate screen.
+
+### Shell integration
+
+Setting **Terminal, Shell, Shell integration** (`[shell] integration`, on by
+default). When it is on and a pane runs a plain local `bash`, `zsh` or `fish`
+(decided by the file name of `$SHELL`; never `ssh`, `tsh`, host groups or other
+programs), Patina starts the shell with a small generated start-up file that
+first loads your own configuration and then the integration:
+
+| Shell | How                                                                                       |
+|-------|-------------------------------------------------------------------------------------------|
+| bash  | `bash --rcfile <generated>`; the file sources `/etc/bash.bashrc` and `~/.bashrc` first    |
+| zsh   | `ZDOTDIR=<generated dir>`; its `.zshenv` / `.zshrc` run yours, then hand `ZDOTDIR` back   |
+| fish  | `fish --init-command 'source <script>'`                                                   |
+
+Patina starts the shell as an ordinary (non-login) shell, so `--rcfile` loses
+nothing: login files are not read in a terminal tab anyway. Nothing is passed
+through `sh -c`, no untrusted value is put into a command line (the
+generated paths must be absolute and free of quotes, `$`, backslashes,
+backticks and control characters, otherwise the shell simply starts without
+integration). The files come from `assets/shell-integration/` (compiled in) and are
+written on demand to `$XDG_RUNTIME_DIR/patina/shell-integration/`
+(else `$XDG_STATE_HOME/patina/…`, by default `~/.local/state/patina/…`) with
+mode 600 in directories with mode 700; an identical file is not rewritten, so
+no packaging step is needed. The scripts keep `$?`, your `PROMPT_COMMAND` /
+`PS1` / prompt functions, do nothing twice (also in nested shells) and only act
+when `TERM_PROGRAM=patina` (Patina sets it, together with
+`TERM_PROGRAM_VERSION`, in every pane). They do not use bash-preexec; the bash
+script needs bash 4.4 or newer. Over ssh nothing is installed on the remote
+side; a remote shell that prints the same sequences is recognised as well.
 
 ## Groups and broadcast
 
@@ -227,6 +294,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
+| Terminal           | Shell integration      | on / off (command blocks; takes effect for new panes) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
 | Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
@@ -288,6 +356,9 @@ cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
+
+[shell]
+integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 
 [keys]                     # only overrides; chord = ctrl/shift/alt + key
 new_tab = "ctrl+shift+t"
