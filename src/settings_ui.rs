@@ -337,7 +337,13 @@ impl State {
                     .flatten();
                 left.map_or(Outcome::Nothing, Outcome::Apply)
             }
-            Message::FieldBlurred | Message::UiScaleSubmit => self
+            Message::FieldBlurred => {
+                // The click left the field: the keys belong to the dialog again.
+                self.focus.leave_text();
+                self.commit_ui_scale(current)
+                    .map_or(Outcome::Nothing, Outcome::Apply)
+            }
+            Message::UiScaleSubmit => self
                 .commit_ui_scale(current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::UiScaleInput(text) => {
@@ -420,10 +426,23 @@ impl State {
         }
     }
 
-    /// Forgets typed text, e.g. after the value changed from outside (zoom, config file).
+    /// Forgets typed text, e.g. after the value changed from outside (config file).
     pub fn clear_edits(&mut self) {
         self.edits = Edits::default();
         self.hosts.clear_edits();
+    }
+
+    /// Zoom changed the font size: the text typed into the font size field is obsolete. Other
+    /// typed values (the interface size) stay.
+    pub fn font_size_changed(&mut self) {
+        self.edits.font_size = None;
+    }
+
+    /// Escape left a text field (the field took the key itself): the keys belong to the dialog
+    /// again, and a number typed into the interface size field is given up.
+    pub fn leave_field(&mut self) {
+        self.focus.leave_text();
+        self.edits.ui_scale = None;
     }
 
     /// The config file was reloaded: forget typed numbers and show the new
@@ -698,9 +717,7 @@ impl State {
             return false;
         }
         if self.focus.in_text() {
-            self.focus.leave_text();
-            // Escape gives up a number typed into the interface size field.
-            self.edits.ui_scale = None;
+            self.leave_field();
             return true;
         }
         false

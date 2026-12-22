@@ -12,6 +12,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The text must not be empty.", "Der Text darf nicht leer sein."),
     ("The text is too long (at most 8 KB).", "Der Text ist zu lang (höchstens 8 KB)."),
     ("Too many different placeholders (at most 12).", "Zu viele verschiedene Platzhalter (höchstens 12)."),
+    (
+        "The snippets file was changed on disk and has been reloaded. Please repeat your change.",
+        "Die Snippet-Datei wurde auf der Platte geändert und neu geladen. Bitte wiederhole deine Änderung.",
+    ),
     // Problems in the file
     ("name missing, empty or too long", "Name fehlt, ist leer oder zu lang"),
     ("name used twice", "Name doppelt vergeben"),

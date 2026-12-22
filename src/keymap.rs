@@ -43,7 +43,7 @@ use std::fmt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 
-use crate::i18n::tr;
+use crate::i18n::{fill, tr};
 
 /// Every fixed application shortcut, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -304,6 +304,36 @@ impl Action {
             _ => None,
         }
     }
+
+    /// Does a held shortcut repeat the action (key auto-repeat)? Only for steps where
+    /// repeating is the point: moving the focus, a tab or a pane, the word keys, zooming and
+    /// jumping between prompts. Everything else acts once per press, so a held Ctrl+Shift+W
+    /// closes one pane, not every pane and then the window.
+    pub fn repeats(self) -> bool {
+        matches!(
+            self,
+            Action::NextTab
+                | Action::PrevTab
+                | Action::MoveTabLeft
+                | Action::MoveTabRight
+                | Action::FocusLeft
+                | Action::FocusRight
+                | Action::FocusUp
+                | Action::FocusDown
+                | Action::DeleteWordLeft
+                | Action::DeleteWordRight
+                | Action::WordLeft
+                | Action::WordRight
+                | Action::ZoomIn
+                | Action::ZoomOut
+                | Action::PrevPrompt
+                | Action::NextPrompt
+                | Action::MovePaneLeft
+                | Action::MovePaneRight
+                | Action::MovePaneUp
+                | Action::MovePaneDown
+        )
+    }
 }
 
 /// Keys that are not a single character.
@@ -469,14 +499,19 @@ pub enum ParseError {
     DuplicateModifier(String),
 }
 
+/// In the UI language: the text ends up in a notice about the config file.
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ParseError::Empty => write!(f, "empty shortcut"),
-            ParseError::ModifierOnly => write!(f, "shortcut has no key"),
-            ParseError::UnknownKey(key) => write!(f, "unknown key \"{key}\""),
-            ParseError::DuplicateModifier(m) => write!(f, "modifier \"{m}\" given twice"),
-        }
+        let text = match self {
+            ParseError::Empty => tr("empty shortcut").to_owned(),
+            ParseError::ModifierOnly => tr("shortcut has no key").to_owned(),
+            ParseError::UnknownKey(key) => fill(tr("unknown key \"{key}\""), &[("key", key)]),
+            ParseError::DuplicateModifier(modifier) => fill(
+                tr("modifier \"{modifier}\" given twice"),
+                &[("modifier", modifier)],
+            ),
+        };
+        f.write_str(&text)
     }
 }
 
@@ -736,21 +771,25 @@ impl Keymap {
         let mut notices = Vec::new();
         let mut keymap = Keymap::default();
         for id in overrides.keys().filter(|id| Action::from_id(id).is_none()) {
-            notices.push(format!("Unknown shortcut action \"{id}\" ignored."));
+            notices.push(fill(
+                tr("Unknown shortcut action \"{id}\" ignored."),
+                &[("id", id)],
+            ));
         }
         for action in Action::ALL {
             let Some(text) = overrides.get(action.id()) else {
                 continue;
             };
             match Chord::parse(text) {
-                Err(err) => notices.push(format!(
-                    "Invalid shortcut for \"{}\" ({err}); using the default.",
-                    action.id()
+                Err(err) => notices.push(fill(
+                    tr("Invalid shortcut for \"{id}\" ({error}); using the default."),
+                    &[("id", action.id()), ("error", &err.to_string())],
                 )),
                 Ok(chord) => match chord.check_assignable() {
-                    Err(_) => notices.push(format!(
-                        "Shortcut \"{text}\" for \"{}\" is reserved; using the default.",
-                        action.id()
+                    // The user's text last: a "{id}" in it stays as it is.
+                    Err(_) => notices.push(fill(
+                        tr("Shortcut \"{shortcut}\" for \"{id}\" is reserved; using the default."),
+                        &[("id", action.id()), ("shortcut", text)],
                     )),
                     Ok(()) => keymap.chords[index(action)] = chord,
                 },
@@ -771,10 +810,12 @@ impl Keymap {
                     } else {
                         *second
                     };
-                    notices.push(format!(
-                        "Shortcut \"{}\" is used twice; \"{}\" uses its default again.",
-                        keymap.chord(victim),
-                        victim.id()
+                    notices.push(fill(
+                        tr("Shortcut \"{shortcut}\" is used twice; \"{id}\" uses its default again."),
+                        &[
+                            ("id", victim.id()),
+                            ("shortcut", &keymap.chord(victim).display_localized()),
+                        ],
                     ));
                     keymap.reset(victim);
                     continue 'repair;
@@ -1556,6 +1597,35 @@ mod tests {
         assert!(keymap.is_default(Action::Paste));
         assert!(keymap.is_default(Action::Search));
         assert_eq!(keymap.chord(Action::NewTab), chord("ctrl+alt+n"));
+    }
+
+    #[test]
+    fn notices_about_shortcuts_follow_the_ui_language() {
+        use crate::i18n::{set_language, Lang};
+        let overrides = BTreeMap::from([
+            ("bogus".to_owned(), "ctrl+alt+q".to_owned()),
+            ("copy".to_owned(), "ctrl+banana".to_owned()),
+            ("paste".to_owned(), "escape".to_owned()),
+            ("search".to_owned(), "ctrl+alt+x".to_owned()),
+            ("new_tab".to_owned(), "ctrl+alt+x".to_owned()),
+        ]);
+        let (_, english) = Keymap::from_overrides(&overrides);
+        set_language(Lang::De);
+        let (_, german) = Keymap::from_overrides(&overrides);
+        set_language(Lang::En);
+        assert_eq!(english.len(), 4, "{english:?}");
+        assert_eq!(german.len(), 4, "{german:?}");
+        for (english, german) in english.iter().zip(&german) {
+            assert_ne!(english, german);
+        }
+        assert!(
+            german.iter().any(|notice| notice.contains("unbekannte Taste \"banana\"")),
+            "{german:?}"
+        );
+        assert!(
+            german.iter().any(|notice| notice.contains("Strg+Alt+X")),
+            "{german:?}"
+        );
     }
 
     #[test]
