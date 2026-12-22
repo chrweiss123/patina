@@ -38,6 +38,9 @@ pub struct Drag {
     pub from: usize,
     /// Number of tabs when it was pressed (a tab opened or closed meanwhile ends the drag).
     pub count: usize,
+    /// Number of pinned tabs when it was pressed (a tab pinned or unpinned meanwhile ends
+    /// the drag: its area changed).
+    pub pinned_tabs: usize,
     /// The area the tab may move in: `start..end` indices (pinned or unpinned tabs).
     start: usize,
     end: usize,
@@ -71,6 +74,7 @@ impl Drag {
             tab,
             from,
             count,
+            pinned_tabs: pinned,
             start,
             end: end.max(start + 1),
             pinned: is_pinned,

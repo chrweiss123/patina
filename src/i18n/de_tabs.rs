@@ -53,4 +53,13 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Keeping the tab starts a new shell in it.",
         "Wenn du den Tab behältst, startet darin eine neue Shell.",
     ),
+    (
+        "The shells in {n} protected tabs ended. Close the tabs?",
+        "Die Shells in {n} geschützten Tabs wurden beendet. Tabs schließen?",
+    ),
+    ("Keep tabs", "Tabs behalten"),
+    (
+        "Keeping the tabs starts a new shell in each of them.",
+        "Wenn du die Tabs behältst, startet in jedem eine neue Shell.",
+    ),
 ];

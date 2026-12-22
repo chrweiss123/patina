@@ -107,6 +107,8 @@ const LOGO_CURSOR: Color = Color::from_rgb(
 pub enum Event {
     /// Tab clicked (also the start of a drag).
     SelectTab(TabId),
+    /// The button was let go over a tab (the end of a click or a drag).
+    TabRelease,
     CloseTab(TabId),
     /// Pointer enters a tab or leaves all of them.
     HoverTab(Option<TabId>),
@@ -740,6 +742,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     };
     let area = mouse_area(body)
         .on_press(Event::SelectTab(tab.id))
+        .on_release(Event::TabRelease)
         .on_double_click(Event::RenameTab(tab.id))
         .on_right_press(Event::TabMenu(tab.id))
         .on_enter(Event::HoverTab(Some(tab.id)))

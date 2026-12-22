@@ -399,6 +399,19 @@ pub struct PendingClose {
     /// The tabs that close on "Close" (protected or not).
     pub tabs: Vec<TabId>,
     pub why: CloseWhy,
+    /// Protected tabs whose shell ended: they get a new shell unless "Close" closes them.
+    /// A question that comes while one about them is open takes them along.
+    pub ended: Vec<TabId>,
+}
+
+impl PendingClose {
+    pub fn new(tabs: Vec<TabId>, why: CloseWhy) -> Self {
+        Self {
+            tabs,
+            why,
+            ended: Vec::new(),
+        }
+    }
 }
 
 /// What asked to close.
@@ -413,6 +426,8 @@ pub enum CloseWhy {
     /// The shell in the last pane of the protected tab of this name ended; "Keep" starts a
     /// new one.
     Ended(String),
+    /// The same for this many protected tabs at once.
+    EndedMany(usize),
 }
 
 /// The answer to the question.
@@ -448,6 +463,10 @@ pub fn question(why: &CloseWhy) -> String {
             tr("The shell in the protected tab “{name}” ended. Close the tab?"),
             &[("name", name)],
         ),
+        CloseWhy::EndedMany(count) => fill(
+            tr("The shells in {n} protected tabs ended. Close the tabs?"),
+            &[("n", &count.to_string())],
+        ),
     }
 }
 
@@ -455,6 +474,7 @@ pub fn question(why: &CloseWhy) -> String {
 pub fn buttons(why: &CloseWhy) -> (&'static str, &'static str) {
     match why {
         CloseWhy::Ended(_) => (tr("Keep tab"), tr("Close tab")),
+        CloseWhy::EndedMany(_) => (tr("Keep tabs"), tr("Close tabs")),
         CloseWhy::Window { .. } => (tr("Cancel"), tr("Close window")),
         CloseWhy::Tab(_) => (tr("Cancel"), tr("Close tab")),
         CloseWhy::Tabs { .. } => (tr("Cancel"), tr("Close tabs")),
@@ -477,10 +497,18 @@ pub fn confirm_dialog(
     .spacing(dim::space_l())
     .align_y(iced::Alignment::Center);
     let mut content = column![header].spacing(dim::space_xxl());
-    if let CloseWhy::Ended(_) = pending.why {
-        content = content.push(overlay::hint(tr(
-            "Keeping the tab starts a new shell in it.",
-        )));
+    match pending.why {
+        CloseWhy::Ended(_) => {
+            content = content.push(overlay::hint(tr(
+                "Keeping the tab starts a new shell in it.",
+            )));
+        }
+        CloseWhy::EndedMany(_) => {
+            content = content.push(overlay::hint(tr(
+                "Keeping the tabs starts a new shell in each of them.",
+            )));
+        }
+        _ => {}
     }
     let (keep, close) = buttons(&pending.why);
     let radius = dim::radius_button_large();
@@ -581,6 +609,8 @@ mod tests {
         assert!(question(&CloseWhy::Tabs { protected: 3 }).contains('3'));
         assert!(question(&CloseWhy::Window { protected: 2 }).contains('2'));
         assert!(question(&CloseWhy::Ended("db".into())).contains("db"));
+        assert!(question(&CloseWhy::EndedMany(2)).contains('2'));
+        assert_eq!(buttons(&CloseWhy::EndedMany(2)).0, "Keep tabs");
         assert_eq!(buttons(&CloseWhy::Ended(String::new())).0, "Keep tab");
         assert_eq!(buttons(&CloseWhy::Tab(String::new())).0, "Cancel");
     }
@@ -605,8 +635,9 @@ mod tests {
                         CloseWhy::Tabs { protected: 2 },
                         CloseWhy::Window { protected: 1 },
                         CloseWhy::Ended("b".into()),
+                        CloseWhy::EndedMany(3),
                     ] {
-                        let pending = PendingClose { tabs: vec![1], why };
+                        let pending = PendingClose::new(vec![1], why);
                         let _ = confirm_dialog(&pending, 1.0, Some(0));
                     }
                     for color in TabColor::ALL {
