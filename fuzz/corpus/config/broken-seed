@@ -1,0 +1,10 @@
+﻿[general
+language = de
+font_size = "x"
+[unknown]
+a = [1,
+[appearance]
+font_size = 1e9
+ui_scale = nan
+[[profile]]
+name = ""

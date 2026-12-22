@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The files Patina reads: `config.toml`, `session.json`, `hosts.toml`, `snippets.toml`
+//! and custom colour scheme files. Like the program, the targets only take UTF-8 text
+//! (anything else is refused before parsing). Where Patina also writes the file, what
+//! it writes must read back to the same value.
+
+use iced::widget::pane_grid;
+
+use crate::config;
+use crate::hosts::lists;
+use crate::keymap::Keymap;
+use crate::schemes::CUSTOM_PREFIX;
+use crate::session_state::{self, Layout, Snapshot};
+use crate::snippets;
+use crate::themefile;
+
+fn utf8(data: &[u8]) -> Option<&str> {
+    std::str::from_utf8(data).ok()
+}
+
+/// `config.toml`: parse, write, parse again.
+pub fn config_toml(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let settings = config::parse(text).settings;
+    let written = config::serialize(&settings);
+    let again = config::parse(&written).settings;
+    assert_eq!(again, settings, "the written config does not read back:\n{written}");
+    assert_eq!(config::serialize(&again), written, "writing the config is not stable");
+    // The `[keys]` table becomes the keymap.
+    let _ = Keymap::from_overrides(&settings.keys);
+}
+
+/// `session.json`: read and validate as at start-up, restore the pane layouts the way the
+/// GUI does, and save again.
+pub fn session_json(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let Ok(snapshot) = serde_json::from_str::<Snapshot>(text) else {
+        return;
+    };
+    let Some(clean) = session_state::sanitize(snapshot) else {
+        return;
+    };
+    assert!(!clean.tabs.is_empty(), "a usable session without tabs");
+    assert!(clean.active < clean.tabs.len(), "the active tab is out of range");
+
+    // Saving and loading again changes nothing.
+    let saved = serde_json::to_string(&clean).expect("a snapshot can be written");
+    let reread = serde_json::from_str::<Snapshot>(&saved).expect("a written snapshot reads back");
+    assert_eq!(session_state::sanitize(reread).as_ref(), Some(&clean), "the saved session reads back differently");
+
+    let _ = session_state::groups(&clean);
+    for tab in &clean.tabs {
+        let mut leaves = 0;
+        let configuration = tab
+            .layout
+            .to_configuration(&mut |leaf| {
+                let _ = leaf.valid_launch();
+                leaves += 1;
+                Some(leaf)
+            })
+            .expect("a tab with panes gives a layout");
+        let panes = pane_grid::State::with_configuration(configuration);
+        let handles = session_state::leaf_handles(panes.layout());
+        assert_eq!(handles.len(), leaves, "panes lost on restore");
+        let origins: Vec<usize> = (0..leaves).collect();
+        assert!(session_state::restored_focus(&origins, tab.focus) < leaves);
+        let back = Layout::from_node(panes.layout(), &|pane| panes.get(pane).cloned().unwrap_or_default());
+        assert_eq!(back, tab.layout, "restoring and saving changes the layout");
+    }
+}
+
+/// `hosts.toml` (the host lists): parse, write, parse again.
+pub fn hosts_toml(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let Ok(parsed) = lists::parse(text) else {
+        return;
+    };
+    let written = lists::serialize(&parsed);
+    assert_eq!(lists::parse(&written).as_ref(), Ok(&parsed), "the written host lists do not read back:\n{written}");
+}
+
+/// `snippets.toml`: parse, write, parse again.
+pub fn snippets_toml(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let parsed = snippets::parse(text);
+    let _ = parsed.notices();
+    let _ = parsed.log_line();
+    for snippet in &parsed.snippets.list {
+        let _ = snippets::segments(&snippet.text);
+        let _ = snippets::placeholders(&snippet.text);
+        let _ = snippets::hint_of(snippet);
+    }
+    let (written, omitted) = snippets::serialize_capped(&parsed.snippets);
+    if omitted == 0 {
+        assert_eq!(snippets::parse(&written).snippets, parsed.snippets, "the written snippets do not read back:\n{written}");
+    }
+}
+
+/// A custom colour scheme file: input is the file name stem up to the first line break,
+/// then the content.
+pub fn theme_file(data: &[u8]) {
+    let Some(input) = utf8(data) else {
+        return;
+    };
+    let (stem, text) = input.split_once('\n').unwrap_or(("fuzz", input));
+    // The folder loader never parses a file whose name fails this.
+    if !themefile::stem_ok(stem) {
+        return;
+    }
+    let parsed = themefile::parse(stem, text);
+    if let Some(def) = parsed.def {
+        assert_eq!(def.id, format!("{CUSTOM_PREFIX}{}", stem.to_ascii_lowercase()));
+        assert!(!def.name.is_empty() && !def.name.chars().any(char::is_control), "unusable scheme name {:?}", def.name);
+    }
+}

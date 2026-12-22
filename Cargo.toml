@@ -42,6 +42,10 @@ png = "0.18.1"
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
+[lints.rust]
+# `cargo fuzz` sets `--cfg fuzzing` when it compiles the modules for the fuzz targets (fuzz/).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 [profile.dev]
 # Less debug info saves build time and memory
 debug = 1

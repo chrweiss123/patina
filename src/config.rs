@@ -479,8 +479,9 @@ fn path_from(xdg_config_home: Option<std::ffi::OsString>, home: Option<std::ffi:
 // Reading
 // ---------------------------------------------------------------------------
 
-/// Parses file content; invalid values fall back to the defaults.
-#[cfg(test)]
+/// Parses file content; invalid values fall back to the defaults. (Also the entry point
+/// of the fuzz target, see `fuzz/`.)
+#[cfg(any(test, fuzzing))]
 pub fn parse(text: &str) -> LoadReport {
     parse_onto(text, &Settings::default()).report
 }

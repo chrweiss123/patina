@@ -1,0 +1,1 @@
+tsh --proxy=p ssh --login=root node-1 ls

@@ -1,0 +1,7 @@
+[[list]]
+name = 'x'
+hosts = ["a",
+[other]
+key = 1
+[[list]]
+hosts = []

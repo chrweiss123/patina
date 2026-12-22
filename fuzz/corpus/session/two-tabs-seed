@@ -1,0 +1,6 @@
+{"version":1,"active":1,"tabs":[
+{"focus":0,"layout":{"type":"pane","cwd":"/tmp","name":"build"}},
+{"title":"web (1/2)","focus":1,"layout":{"type":"split","axis":"vertical","ratio":0.5,
+ "a":{"type":"pane","launch":{"host":"web01","user":"admin","connect":"ssh"}},
+ "b":{"type":"split","axis":"horizontal","ratio":0.95,"a":{"type":"pane","excluded":true,"profile":"zsh"},"b":{"type":"pane","launch":{"host":"-oProxyCommand=x"}}}}},
+ "group":{"key":7,"name":"web","index":0,"count":2}}]}
