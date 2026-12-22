@@ -159,13 +159,16 @@ pub fn system_scheme(ask: Ask) -> Option<Scheme> {
         ask,
         crate::portal::read_color_scheme,
         crate::portal::scheme_now,
-        || {
-            scheme_from_known_hints(
-                gsettings_get("color-scheme").as_deref(),
-                std::env::var("GTK_THEME").ok().as_deref(),
-                || gsettings_get("gtk-theme"),
-            )
-        },
+        scheme_from_gsettings,
+    )
+}
+
+/// The scheme from `gsettings` and `$GTK_THEME` (see [`scheme_from_known_hints`]).
+fn scheme_from_gsettings() -> Option<Scheme> {
+    scheme_from_known_hints(
+        gsettings_get("color-scheme").as_deref(),
+        std::env::var("GTK_THEME").ok().as_deref(),
+        || gsettings_get("gtk-theme"),
     )
 }
 
