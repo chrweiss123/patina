@@ -111,6 +111,17 @@ pub(crate) fn check_link(text: &str, uri: &str) {
             is_web(uri),
             "the link check let a non-web URL through: {uri:?}"
         );
+        // What the opener gets is still a valid link to the same host.
+        let escaped = links::for_opener(uri);
+        assert!(
+            links::validate_link(&escaped).is_ok(),
+            "the escaped link is refused: {uri:?} -> {escaped:?}"
+        );
+        assert_eq!(
+            urlhost::comparable_host(urlhost::split(&escaped).host),
+            urlhost::comparable_host(urlhost::split(uri).host),
+            "escaping changed the host: {uri:?} -> {escaped:?}"
+        );
     }
     let host = urlhost::split(uri).host;
     if verdict == Verdict::Open {

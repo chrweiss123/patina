@@ -263,12 +263,40 @@ fn command(url: &str) -> Command {
     command
 }
 
+/// The URL as it is handed to the opener: the characters that RFC 3986 does not allow and
+/// the ones a shell reads something into (`"` `'` `$` `` ` `` `<` `>` `\` `^` `{` `|` `}` and
+/// white space) percent-encoded, so nothing on the way to the browser (`xdg-open`, a
+/// `$BROWSER` command line) can make more of it than an address. The URL stays the same
+/// address: browsers and servers decode these escapes, and a backslash before the query or
+/// fragment is a `/` in http(s) URLs (WHATWG), so it is written as one there.
+pub fn for_opener(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    let mut in_query = false;
+    for c in url.chars() {
+        in_query |= matches!(c, '?' | '#');
+        match c {
+            '\\' if !in_query => out.push('/'),
+            '"' | '\'' | '$' | '`' | '<' | '>' | '\\' | '^' | '{' | '|' | '}' => {
+                out.push_str(&format!("%{:02X}", c as u32));
+            }
+            c if c.is_whitespace() || c.is_control() => {
+                let mut bytes = [0; 4];
+                for byte in c.encode_utf8(&mut bytes).bytes() {
+                    out.push_str(&format!("%{byte:02X}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Opens the URL in the default browser; the process keeps running detached.
 pub fn open(url: &str) -> Result<(), String> {
     let url = validate_link(url)
         .map_err(|_| "URL rejected (only http and https)".to_owned())?
         .as_str();
-    let mut child = command(url)
+    let mut child = command(&for_opener(url))
         .spawn()
         .map_err(|err| format!("could not start xdg-open: {err}"))?;
     // The thread reaps the finished process (no zombie).
@@ -385,6 +413,36 @@ mod tests {
         assert!(open("javascript:alert(1)").is_err());
         assert!(open("file:///etc/passwd").is_err());
         assert!(open("https://example.org/\n--help").is_err());
+    }
+
+    #[test]
+    fn characters_with_a_meaning_to_a_shell_are_escaped_for_the_opener() {
+        assert_eq!(
+            for_opener("https://example.org/a'b$c`d\"e<f>g^h{i|j}k?q='x'&y=$z#f`g"),
+            "https://example.org/a%27b%24c%60d%22e%3Cf%3Eg%5Eh%7Bi%7Cj%7Dk?q=%27x%27&y=%24z#f%60g"
+        );
+        // Nothing else changes: reserved characters, escapes, IPv6 hosts, other scripts.
+        for same in [
+            "https://example.org/a;b,c!d*e(f)g+h=i&j@k:l/m?n=o&p#q",
+            "https://[::1]:8080/%20x?y=%41",
+            "https://bücher.de/größe",
+        ] {
+            assert_eq!(for_opener(same), same);
+        }
+        // A backslash is a slash before the query (as the browser reads it), so the host
+        // stays the one the link guard saw; in the query it is an escape.
+        assert_eq!(
+            for_opener("https://good.com\\@evil.com/?a\\b"),
+            "https://good.com/@evil.com/?a%5Cb"
+        );
+        assert_eq!(
+            crate::urlhost::split(&for_opener("https://good.com\\@evil.com/")).host,
+            crate::urlhost::split("https://good.com\\@evil.com/").host
+        );
+        // Every link that passes the check stays one that passes it.
+        for url in ["https://a.example/x'y", "http://a.example/$HOME"] {
+            assert!(validate_link(&for_opener(url)).is_ok(), "{url}");
+        }
     }
 
     #[test]
