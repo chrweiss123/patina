@@ -8,6 +8,30 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [0.7.0] - 2026-12-22
+
+### Added
+
+- Tabs can be renamed inline by double click, from the tab menu or with Ctrl+F2; Enter or leaving the field saves, Esc cancels and an empty name brings the automatic title back.
+- Right click on a tab opens a tab menu: rename, colour, pin, protect, duplicate, close others, close to the right and close, with their shortcuts. The same actions are in the command palette.
+- Pinned tabs stay narrow at the left (status dot and name), have no close button and only move among each other.
+- Protected tabs show a lock and ask before they close: from the menu, by shortcut, when their last shell exits (Keep starts a new shell in the same folder) and when the window closes.
+- Duplicating a tab copies its layout, folders, profiles and names; host panes start disconnected.
+- Saved layouts: save the current tab or the whole window under a name ("Save tab as layout…", "Save window as layout…" in the command palette) and open it again from the palette or the menu at "+". A layout keeps tabs, splits with their ratios, working folders, profiles, pane names and the tab's name, colour, pinned and protected state; host panes keep only host, user and ssh/tsh and open disconnected, nothing connects by itself. Pinned tabs of a layout join the pinned tabs at the left.
+- Settings › Layouts: rename and delete layouts, choose a start layout and what the first window opens at start: the last session (default), the start layout, or both (the start layout, then the rest of the session). Layouts live in `layouts.toml` next to the config (mode 600, written atomically, size-capped, backed up as `layouts.toml.bak` before a rewrite that would lose something).
+- The `user@host` of the newest prompt gets a pill behind it in the terminal (verdigris; copper for root, red for live hosts) and is shown in the pane's header next to its name. It follows `sudo -i`, `su`, ssh hops and `exit`. With shell integration the prompt is known exactly; elsewhere only the cursor's line is read, left of the cursor, when it ends there like a prompt (`[user@host dir]$`, `user@host:dir$`, `user@host dir #`), so output never matches. Output can only colour it, never trigger anything. Switch it off under Settings › Terminal (`[terminal] highlight_user_host`).
+- New rebindable shortcuts: `rename_tab` (Ctrl+F2) and `close_tab` (Ctrl+F4).
+- New fuzz targets for `layouts.toml` and the prompt detection.
+
+### Changed
+
+- Dragging a tab shows it: the tab lifts and follows the pointer, a mark shows where it lands and the other tabs slide aside. Esc cancels.
+- Tab name, colour, pinned and protected state are saved with the session.
+
+### Fixed
+
+- Switching to another app no longer animates anything in Patina: tab hover changes are instant while the window has no focus and right after a focus change.
+
 ## [0.6.1] - 2026-12-22
 
 ### Added
