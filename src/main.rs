@@ -14407,7 +14407,9 @@ mod tests {
         let id = app.focused().id;
         let area = Size::new(800.0, 400.0);
         let _ = app.update(Message::View(id, ViewEvent::Resized(area)));
-        app.focused().origin.set(Some(iced::Point::new(100.0, 50.0)));
+        app.focused()
+            .origin
+            .set(Some(iced::Point::new(100.0, 50.0)));
         blocks::tests::feed_session(&app.focused().session, "first\r\n$ ab");
         let (width, height) = (app.metrics.width, app.metrics.height);
         named_key(&mut app, Named::ContextMenu, Modifiers::empty());

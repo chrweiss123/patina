@@ -526,6 +526,7 @@ impl Session {
 
     /// Whether something is selected (the range is not empty). Cheap: unlike
     /// `selection_text` it does not build the text, which for a large selection is megabytes.
+    #[cfg(test)]
     pub fn has_selection(&self) -> bool {
         let term = self.term.lock();
         term.selection

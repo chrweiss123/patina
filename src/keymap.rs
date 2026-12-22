@@ -313,9 +313,7 @@ impl Action {
             Action::CloseTab => ctrl(ChordKey::Named(NamedKey::F(4))),
             // The usual key for a context menu besides the Menu key; plain F10 stays with
             // the programs in the terminal (mc, htop quit with it).
-            Action::ContextMenu => {
-                Chord::new(false, true, false, ChordKey::Named(NamedKey::F(10)))
-            }
+            Action::ContextMenu => Chord::new(false, true, false, ChordKey::Named(NamedKey::F(10))),
         }
     }
 
