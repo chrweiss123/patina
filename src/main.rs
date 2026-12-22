@@ -2418,6 +2418,14 @@ impl App {
         let Some(path) = self.config_path.clone() else {
             return;
         };
+        // A hand edit that the poll has not seen yet (it looks every 2 s) must not be overwritten unseen: load it
+        // now and let the user repeat the change. A file that is gone (no stamp) is simply written again.
+        if config::stamp_of(&path).is_some_and(|now| Some(now) != self.config_stamp) {
+            log::info!("the config file changed on disk before a save; it is reloaded and the save is skipped");
+            self.reload_settings();
+            self.add_notice(tr("The config file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            return;
+        }
         // A file Patina could not fully take in is backed up first (see `config::save`).
         match config::save(&path, &self.settings, &mut self.config_backups) {
             Ok(saved) => {
@@ -6636,6 +6644,37 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(app.metrics.font_size, 22.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A save never overwrites a hand edit that the poll has not seen yet: the file is loaded instead and
+    /// the user is asked to repeat the change.
+    #[test]
+    fn a_save_does_not_overwrite_an_unseen_hand_edit() {
+        let dir = temp_dir("save-edit");
+        let path = dir.join("patina").join("config.toml");
+        let mut app = app_with_config(&dir);
+        ctrl(&mut app, "+", false);
+        let zoomed = app.settings.appearance.font_size;
+        assert!(path.exists());
+        // An edit by hand, before the next poll; then a change in the program.
+        std::fs::write(&path, "[general]\ncheck_updates = false\n[terminal]\nscrollback_lines = 321\n").unwrap();
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.settings.appearance.font_size, 14.0, "the edit is applied, not the change (its file has no font size)");
+        assert_eq!(zoomed, 15.0);
+        assert!(!app.settings.general.check_updates && app.settings.terminal.scrollback_lines == 321, "the edit is in use");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("scrollback_lines = 321"));
+        assert!(app.notices.iter().any(|notice| notice.contains("reloaded")), "{:?}", app.notices);
+        // The user repeats the change: it is saved now, with the edit kept.
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.settings.appearance.font_size, 15.0);
+        let saved = config::load_from(&path).settings;
+        assert_eq!(saved.appearance.font_size, 15.0);
+        assert_eq!(saved.terminal.scrollback_lines, 321);
+        // A deleted file is written again without any fuss.
+        std::fs::remove_file(&path).unwrap();
+        ctrl(&mut app, "+", false);
+        assert!(path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

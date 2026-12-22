@@ -51,6 +51,7 @@ nothing is fetched from the network.
 - Reloading the config file no longer removes notices about colour scheme files, snippets or saving problems.
 - Keys under a section header that Patina does not understand (such as `[general.extra]`) are skipped instead of being applied to the section before it.
 - A literal tab inside a quoted text in `config.toml`, `snippets.toml` or a scheme file is accepted.
+- Changing a setting within two seconds of editing the config file by hand no longer overwrites the edit: Patina loads the file first and asks you to repeat the change.
 - A snippets file with many large snippets (over 1 MiB) was rejected as too large and all snippets disappeared; the limit is now 2 MiB, and Patina never writes a bigger file.
 
 ### Security
