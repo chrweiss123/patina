@@ -69,6 +69,7 @@ mod test_dir;
 mod theme;
 mod themefile;
 mod ticker;
+mod tip;
 mod titlebar;
 mod updater;
 mod urlhost;
@@ -319,6 +320,9 @@ struct Pane {
     /// terminal was busy, or the grid was resized): looked at when the tab is shown, and in
     /// the visible tab by a short timer that only runs while a pane is due (`PromptTick`).
     prompt_due: bool,
+    /// Window position of the drawing area's top-left corner, set when it is drawn (`None`:
+    /// not drawn yet). The keyboard opens the context menu at the text cursor from it.
+    origin: std::cell::Cell<Option<iced::Point>>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -2332,8 +2336,7 @@ impl App {
                 // The repeats are dropped, not typed: the first press did not reach the shell either.
                 if repeat
                     && self
-                        .keymap
-                        .action_for(&key, modifiers, text.as_deref())
+                        .key_action(&key, modifiers, text.as_deref())
                         .is_some_and(|action| !action.repeats())
                 {
                     return Task::none();
@@ -2341,7 +2344,7 @@ impl App {
                 if debug_keys() {
                     eprintln!(
                         "patina: key {key:?} -> {:?}",
-                        self.keymap.action_for(&key, modifiers, text.as_deref())
+                        self.key_action(&key, modifiers, text.as_deref())
                     );
                 }
                 let keypad = keys::keypad_final(physical_key, location, &key);
@@ -2539,11 +2542,12 @@ impl App {
         Task::none()
     }
 
-    /// Copies the focused pane's selection to the clipboard (no selection: nothing).
+    /// Copies the focused pane's selection to the clipboard (no selection, or one of blank
+    /// cells only: nothing, the clipboard keeps what it has, as the greyed-out "Copy" says).
     fn copy_selection(&self) -> Task<Message> {
         match self.focused().session.selection_text() {
-            Some(text) => iced::clipboard::write(text),
-            None => Task::none(),
+            Some(text) if !text.trim().is_empty() => iced::clipboard::write(text),
+            _ => Task::none(),
         }
     }
 
@@ -2660,6 +2664,7 @@ impl App {
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
+            Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_prompt(false),
             Action::NextPrompt => self.jump_prompt(true),
             Action::DeleteWordLeft
@@ -2672,6 +2677,103 @@ impl App {
         Task::none()
     }
 
+    /// Opens the context menu of the focused pane from the keyboard (the Menu key, Shift+F10)
+    /// with its first entry highlighted: below the text cursor, or in the middle of the pane
+    /// while the cursor is hidden or scrolled out of view. While a name field, the search bar
+    /// or the broadcast input line is open, the key only puts the focus back into it.
+    fn open_menu_from_keyboard(&mut self) -> Task<Message> {
+        if let Some(task) = self.refocus_open_field() {
+            return task;
+        }
+        let mut state = Self::pane_menu(
+            self.focused(),
+            self.tab().broadcast,
+            iced::Point::ORIGIN,
+            None,
+        );
+        state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
+        self.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
+        self.menu = Some(state);
+        self.profile_menu = None;
+        self.tab_menu = None;
+        Task::none()
+    }
+
+    /// The context menu of `pane` (in a tab that is `broadcasting` or not) at `position`,
+    /// with the entries of the command `block` under the pointer, if any.
+    fn pane_menu(
+        pane: &Pane,
+        broadcasting: bool,
+        position: iced::Point,
+        block: Option<menu::BlockRef>,
+    ) -> menu::State {
+        let id = pane.id;
+        menu::State {
+            position,
+            can_copy: pane.session.has_copyable_selection(),
+            broadcast: broadcasting.then_some((id, pane.broadcast_excluded)),
+            recording: Self::can_record(pane).then_some((id, pane.session.is_recording())),
+            block,
+            block_only: false,
+        }
+    }
+
+    /// Where the keyboard opens a context menu of size `menu` for the focused pane (window
+    /// coordinates): at the left edge of the text cursor, just below its line, or just above
+    /// it where the menu does not fit below (the prompt on the last row stays visible);
+    /// without a cursor on screen in the middle of the pane; before the pane was ever drawn
+    /// in the middle of the window.
+    fn keyboard_menu_position(&self, menu: Size) -> iced::Point {
+        let pane = self.focused();
+        let Some(origin) = pane.origin.get() else {
+            return iced::Point::new(self.window_width / 2.0, self.window_height / 2.0);
+        };
+        match pane.session.cursor_on_screen() {
+            Some((row, column)) => {
+                let top = origin.y + row as f32 * self.metrics.height;
+                let below = top + self.metrics.height;
+                let y = if below + menu.height > self.window_height && top >= menu.height {
+                    top - menu.height
+                } else {
+                    below
+                };
+                iced::Point::new(origin.x + column as f32 * self.metrics.width, y)
+            }
+            None => iced::Point::new(
+                origin.x + pane.area.width / 2.0,
+                origin.y + pane.area.height / 2.0,
+            ),
+        }
+    }
+
+    /// The action of a key press: the Menu key always opens the context menu (it is no chord
+    /// of the keymap), any other key does what the keymap gives it.
+    fn key_action(&self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Option<Action> {
+        if matches!(key, Key::Named(Named::ContextMenu)) {
+            return Some(Action::ContextMenu);
+        }
+        self.keymap.action_for(key, modifiers, text)
+    }
+
+    /// While an input field is open (the name field of a tab or of the focused pane, its
+    /// search bar, the broadcast input line that has the keys), the task that gives it the
+    /// keyboard focus back; `None` without one.
+    fn refocus_open_field(&self) -> Option<Task<Message>> {
+        let pane = self.focused();
+        let line = self
+            .input_line_focused
+            .then(|| self.tab().input_line.as_ref().map(|line| &line.id))
+            .flatten();
+        let id = self
+            .tab_rename
+            .as_ref()
+            .map(|(_, rename)| &rename.id)
+            .or(pane.rename.as_ref().map(|rename| &rename.id))
+            .or(pane.search.as_ref().map(|search| &search.id))
+            .or(line)?;
+        Some(iced::widget::operation::focus(id.clone()))
+    }
+
     /// Types the readline sequence of a word editing action into the focused
     /// pane, exactly like a key press. While an input field is open nothing
     /// reaches the shell; the key puts the focus back into the field.
@@ -2679,14 +2781,8 @@ impl App {
         let Some(bytes) = action.shell_bytes() else {
             return Task::none();
         };
-        if let Some((_, rename)) = self.tab_rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
-        }
-        if let Some(rename) = self.focused().rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
-        }
-        if let Some(search) = self.focused().search.as_ref() {
-            return iced::widget::operation::focus(search.id.clone());
+        if let Some(task) = self.refocus_open_field() {
+            return task;
         }
         self.write_input(bytes.to_vec())
     }
@@ -3033,7 +3129,12 @@ impl App {
             key,
             Key::Named(Named::Shift | Named::Control | Named::Alt | Named::AltGraph | Named::Super)
         );
-        if !is_modifier && self.menu.take().is_some() && matches!(key, Key::Named(Named::Escape)) {
+        // The keys that open the menu close it again.
+        if !is_modifier
+            && self.menu.take().is_some()
+            && (matches!(key, Key::Named(Named::Escape))
+                || self.key_action(key, modifiers, text) == Some(Action::ContextMenu))
+        {
             return Task::none();
         }
         if !is_modifier && (self.profile_menu.take().is_some() || self.tab_menu.take().is_some()) {
@@ -3057,8 +3158,7 @@ impl App {
         }
         // A paste while an input field is open is dropped in `Message::Paste`.
         if let Some(action) = self
-            .keymap
-            .action_for(key, modifiers, text)
+            .key_action(key, modifiers, text)
             .filter(|a| self.shortcut_applies(*a))
         {
             return self.run_action(action);
@@ -3066,20 +3166,8 @@ impl App {
         // While an input field is open, nothing reaches the shell. If the field lost
         // the focus (a click on the title bar or a search button, another pane), the
         // key puts it back. Keys a field does not take (Ctrl+D, Tab, Up) end here too.
-        if let Some((_, rename)) = self.tab_rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
-        }
-        if let Some(rename) = self.focused().rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
-        }
-        if let Some(search) = self.focused().search.as_ref() {
-            return iced::widget::operation::focus(search.id.clone());
-        }
-        // Keys the broadcast input line does not take (Tab, Up, ...) do not reach a shell either.
-        if self.input_line_focused {
-            if let Some(line) = self.tab().input_line.as_ref() {
-                return iced::widget::operation::focus(line.id.clone());
-            }
+        if let Some(task) = self.refocus_open_field() {
+            return task;
         }
         // A pane whose connection ended (or was not made yet) has no process for
         // the keys: R, Enter and Escape act on the connection, nothing else counts.
@@ -3728,8 +3816,7 @@ impl App {
                         usize::from(current.num_lines),
                     )
                 {
-                    pane.session.resize(grid, cell_pixels(metrics));
-                    pane.search_after_reflow();
+                    pane.resize_grid(grid, metrics);
                 }
                 pane.cache.clear();
             }
@@ -3769,10 +3856,12 @@ impl App {
                     pane.cache.clear();
                 }
                 Selecting::End => match pane.session.selection_text() {
-                    // Selected text lands in the primary selection as usual.
-                    Some(text) => {
+                    // Selected text lands in the primary selection as usual. Blank cells only
+                    // replace nothing there (as "Copy" is greyed out for them).
+                    Some(text) if !text.trim().is_empty() => {
                         return terminal_settings::publish_selection(text, copy_on_select)
                     }
+                    Some(_) => {}
                     // Plain click without dragging: clear the selection.
                     None => {
                         pane.session.clear_selection();
@@ -3785,18 +3874,8 @@ impl App {
             ViewEvent::OpenLink(url) => self.open_hyperlink(&url, &url, &url),
             ViewEvent::OpenHyperlink { uri, text, word } => self.open_hyperlink(&text, &word, &uri),
             ViewEvent::ContextMenu { position, block } => {
-                let can_copy = pane.session.has_selection();
-                let broadcast = broadcasting.then_some((id, pane.broadcast_excluded));
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
-                let recording = Self::can_record(pane).then_some((id, pane.session.is_recording()));
-                self.menu = Some(menu::State {
-                    position,
-                    can_copy,
-                    broadcast,
-                    recording,
-                    block,
-                    block_only: false,
-                });
+                self.menu = Some(Self::pane_menu(pane, broadcasting, position, block));
                 self.profile_menu = None;
                 self.menu_highlight = None;
             }
@@ -3862,6 +3941,7 @@ impl App {
                 prompt: show_user_host.then_some(&pane.prompt),
                 live_pattern: &self.settings.broadcast.live_pattern,
                 live: pane.live,
+                origin: &pane.origin,
             };
             let id = pane.id;
             let canvas = Element::from(
@@ -4106,6 +4186,7 @@ impl App {
                         id: &rename.id,
                         value: &rename.value,
                     }),
+                keymap: &self.keymap,
             },
             &self.logo,
         )
@@ -4708,7 +4789,11 @@ impl App {
     }
 
     /// Handles a message of the dialog; "Open" saves the list if asked to and opens the hosts.
+    /// Nothing while the question before closing covers it (its text stays as it was).
     fn host_dialog_message(&mut self, message: hostdialog::Msg) -> Task<Message> {
+        if self.pending_close.is_some() {
+            return Task::none();
+        }
         let Some(dialog) = &mut self.host_dialog else {
             return Task::none();
         };
@@ -5003,7 +5088,10 @@ impl App {
 
     /// Opens the question before closing (Cancel has the focus). It comes over everything:
     /// menus, the tab's name field and the dialogs that take typing close first (the settings
-    /// apply what is typed in them). A question already open gives way, but protected tabs
+    /// apply what is typed in them). The "Open hosts" dialog, a pane's name field and search
+    /// bar and the broadcast input line stay under the question with their text, but without
+    /// the keyboard focus, so nothing typed now lands in them (and the Enter that answers
+    /// does not send the input line); the answer gives the focus back. A question already open gives way, but protected tabs
     /// whose shell ended stay in the new one: with a shell that ended in a tab too it asks
     /// about all of them at once, else they get their new shell on its answer.
     fn ask_close(&mut self, mut pending: tabmenu::PendingClose) -> Task<Message> {
@@ -5015,7 +5103,6 @@ impl App {
         self.palette = None;
         self.picker = None;
         self.snippet_card = None;
-        self.host_dialog = None;
         let settings = self.close_settings();
         let mut ended = self
             .pending_close
@@ -5044,7 +5131,7 @@ impl App {
         // Cancel (the first button) has the focus; Enter keeps everything.
         self.confirm_focus = focus::Ring::starting_at(0);
         focus::clear(focus::Scope::CloseConfirm);
-        settings
+        Task::batch([focus::release_text(), settings])
     }
 
     /// The window is to close: with protected tabs open, ask first.
@@ -5076,6 +5163,13 @@ impl App {
             .map(|id| self.restart_shell(*id))
             .collect();
         tasks.push(self.close_tabs_now(closing));
+        // What had the keys before the question gets them back: the control of the "Open
+        // hosts" dialog its focus ring is on, or an open name field, search bar or input line.
+        if let Some(dialog) = &self.host_dialog {
+            tasks.push(dialog.refocus().map(Message::HostDialog));
+        } else if let Some(task) = self.refocus_open_field() {
+            tasks.push(task);
+        }
         Task::batch(tasks)
     }
 
@@ -5719,8 +5813,8 @@ impl App {
 
     /// Follows the setting for the prompt's `user@host`: switched off, every pane forgets what
     /// its prompts showed (and loses the header row if nothing else needs it); on, every pane
-    /// looks at its prompt right away. The pills are drawn again either way (the live pattern
-    /// decides their colour).
+    /// looks at its prompt right away. The prompts' names are drawn again either way (the live
+    /// pattern decides their colour).
     fn apply_user_host(&mut self) {
         let enabled = self.settings.terminal.highlight_user_host;
         let metrics = self.metrics;
@@ -5728,7 +5822,7 @@ impl App {
             let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
             for (handle, pane) in tab.panes.iter_mut() {
                 let broadcasting = broadcast || maximised == Some(*handle);
-                if pane.prompt.has_pills() {
+                if pane.prompt.has_tints() {
                     pane.cache.clear();
                 }
                 if enabled {
@@ -5862,8 +5956,10 @@ impl App {
     fn broadcast_message(&mut self, message: broadcast::Msg) -> Task<Message> {
         match message {
             broadcast::Msg::TogglePane(id) => self.toggle_excluded(id),
-            // The field keeps its text while the live host confirmation is open.
-            broadcast::Msg::Input(_) | broadcast::Msg::Submit if self.pending_run.is_some() => {}
+            // The field keeps its text while the live host confirmation or the question before
+            // closing tabs is open (the Enter that answers the question never sends the line).
+            broadcast::Msg::Input(_) | broadcast::Msg::Submit
+                if self.pending_run.is_some() || self.pending_close.is_some() => {}
             broadcast::Msg::Input(value) => {
                 self.input_line_focused = true;
                 if let Some(line) = self.tab_mut().input_line.as_mut() {
@@ -6333,7 +6429,7 @@ impl App {
             tabs,
             lists,
             can_jump_prompts: self.focused().session.can_jump_prompts(),
-            has_selection: self.focused().session.has_selection(),
+            has_selection: self.focused().session.has_copyable_selection(),
             several_panes: self.tab().panes.len() > 1,
             maximised: self.tab().panes.maximized().is_some(),
             bars: self.bars_present(),
@@ -7311,6 +7407,7 @@ impl Pane {
             profile: None,
             prompt: userhost::Tracker::default(),
             prompt_due: false,
+            origin: std::cell::Cell::new(None),
         }
     }
 
@@ -7338,7 +7435,8 @@ impl Pane {
         }
         if had_strip != self.has_strip(broadcasting) {
             self.strip_changed(had_strip, broadcasting, metrics);
-            // The new row resized the grid (see `search_after_reflow`): look again now.
+            // The new row resized the grid (see `resize_grid`); a look the busy terminal
+            // put off is made now.
             if self.prompt_due {
                 self.look_at_prompt();
             }
@@ -7381,8 +7479,7 @@ impl Pane {
                 usize::from(current.num_lines),
             )
         {
-            self.session.resize(grid, cell_pixels(metrics));
-            self.search_after_reflow();
+            self.resize_grid(grid, metrics);
         }
     }
 
@@ -7398,20 +7495,37 @@ impl Pane {
                 f32::from(current.num_lines) * old.height,
             )
         };
-        self.session.resize(grid_size(area, new), cell_pixels(new));
-        self.search_after_reflow();
+        self.resize_grid(grid_size(area, new), new);
         self.cache.clear();
     }
 
-    /// A resize rewraps the lines and renumbers them; an open search must find its
-    /// matches again right away, not only with the next output. The prompt is looked at
-    /// again too (a wider grid moves the rows its pills are on; `userhost::Tracker::refresh`).
-    fn search_after_reflow(&mut self) {
+    /// Gives the grid a new size and reports it to the shell. A resize rewraps the lines and
+    /// renumbers them; an open search must find its matches again right away, not only with
+    /// the next output. The prompt is looked at right before and right after it, with the
+    /// terminal locked throughout (`userhost::Tracker::before_resize`): a prompt of several
+    /// rows keeps its coloured `user@host`, and no output can come in between.
+    fn resize_grid(&mut self, grid: GridSize, metrics: CellMetrics) {
+        if self.prompt.header_row() {
+            let blocks = Arc::clone(self.session.blocks());
+            let prompt = &mut self.prompt;
+            let mut changed = false;
+            self.session
+                .resize_watched(grid, cell_pixels(metrics), |term, resized| {
+                    changed |= if resized {
+                        prompt.refresh(term, &blocks)
+                    } else {
+                        prompt.before_resize(term, &blocks)
+                    };
+                });
+            self.prompt_due = false;
+            if changed {
+                self.cache.clear();
+            }
+        } else {
+            self.session.resize(grid, cell_pixels(metrics));
+        }
         if let Some(search) = &mut self.search {
             search.reflowed(&self.session.term.lock());
-        }
-        if self.prompt.header_row() {
-            self.prompt_due = true;
         }
     }
 }
@@ -8803,6 +8917,7 @@ mod tests {
         );
 
         // "Select all" closes the menu and selects; afterwards Copy is available.
+        blocks::tests::feed_session(&app.focused().session, "text\r\n");
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::SelectAll)));
         assert!(app.menu.is_none());
         assert!(app.focused().session.selection_text().is_some());
@@ -9099,6 +9214,70 @@ mod tests {
             Some(2)
         );
         let _ = app.view();
+    }
+
+    #[test]
+    fn the_host_dialog_keeps_its_text_under_a_close_question() {
+        let mut app = app();
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::ToggleProtect);
+        ctrl(&mut app, "l", true);
+        let edit = |app: &mut App, text: &str| {
+            let paste = iced::widget::text_editor::Edit::Paste(Arc::new(text.to_owned()));
+            let _ = app.update(Message::HostDialog(hostdialog::Msg::Edit(
+                iced::widget::text_editor::Action::Edit(paste),
+            )));
+        };
+        edit(&mut app, "web01 web02");
+        let _ = app.update(Message::HostDialog(hostdialog::Msg::User(
+            "deploy".to_owned(),
+        )));
+        let typed = |app: &App| {
+            app.host_dialog
+                .as_ref()
+                .map(|dialog| (dialog.form.parsed().valid.len(), dialog.form.user.clone()))
+        };
+        let before = Some((2, "deploy".to_owned()));
+        assert_eq!(typed(&app), before);
+        let ring = |app: &App| app.host_dialog.as_ref().map(|dialog| dialog.focus.clone());
+        let ring_before = ring(&app);
+        // The window is to close: the question comes over the dialog, which keeps its text.
+        let _ = app.update(Message::CloseRequested);
+        assert!(matches!(
+            app.pending_close.as_ref().map(|pending| &pending.why),
+            Some(tabmenu::CloseWhy::Window { .. })
+        ));
+        assert_eq!(typed(&app), before);
+        let _ = app.view();
+        // The covered dialog takes nothing meanwhile; Escape answers the question only.
+        edit(&mut app, " web03");
+        escape(&mut app);
+        assert!(app.pending_close.is_none());
+        assert_eq!(typed(&app), before);
+        // The focus goes back to where the dialog's ring is (`State::refocus`).
+        assert_eq!(ring(&app), ring_before);
+        // The shell of the protected tab ends: the question again; closing the tab keeps the
+        // dialog, which belongs to no tab.
+        let old = app.tabs[1]
+            .panes
+            .iter()
+            .next()
+            .map(|(_, pane)| pane.id)
+            .unwrap();
+        let _ = app.update(Message::Term(old, TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::Term(old, TermEvent::Exit(None)));
+        assert!(matches!(
+            app.pending_close.as_ref().map(|pending| &pending.why),
+            Some(tabmenu::CloseWhy::Ended(_))
+        ));
+        assert_eq!(typed(&app), before);
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Confirm));
+        assert_eq!(tab_ids(&app), vec![ids[0]]);
+        assert_eq!(typed(&app), before);
+        // Typing goes on in it afterwards.
+        edit(&mut app, " web03");
+        assert_eq!(typed(&app), Some((3, "deploy".to_owned())));
     }
 
     #[test]
@@ -11368,6 +11547,44 @@ mod tests {
     }
 
     #[test]
+    fn the_enter_that_answers_a_close_question_does_not_send_the_input_line() {
+        let mut app = app_with_group(2, false);
+        let ids = tab_panes(&app, 1);
+        let tab = app.tab().id;
+        tab_choice(&mut app, tab, tabmenu::Choice::ToggleProtect);
+        chord(&mut app, "I");
+        let typed = "echo pc-$((2*3))";
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(typed.to_owned())));
+        let line = |app: &App| {
+            app.tabs[1]
+                .input_line
+                .as_ref()
+                .map(|line| line.value.clone())
+        };
+        // The question comes while the line has the keys: what reaches the field meanwhile
+        // (Enter included) changes and sends nothing.
+        let _ = app.update(Message::CloseRequested);
+        assert!(app.pending_close.is_some());
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(format!(
+            "{typed}x"
+        ))));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert_eq!(line(&app).as_deref(), Some(typed));
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.pending_close.is_none());
+        assert_eq!(line(&app).as_deref(), Some(typed));
+        // Afterwards the line has the keys again and its Enter sends it.
+        assert!(app.input_line_focused);
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(
+            wait_for_all(&app, &ids, "pc-6"),
+            "{}",
+            pane_screen(&app, ids[1])
+        );
+        assert_eq!(line(&app).as_deref(), Some(""));
+    }
+
+    #[test]
     fn input_line_sends_the_line_and_enter_to_all_participants() {
         let mut app = app_with_group(2, false);
         let ids = tab_panes(&app, 1);
@@ -13594,6 +13811,8 @@ mod tests {
     fn the_copy_entries_know_about_a_selection_without_building_its_text() {
         let mut app = app();
         assert!(!app.palette_snapshot().has_selection);
+        // Something to copy, whatever the shell printed so far.
+        blocks::tests::feed_session(&app.focused().session, "text\r\n");
         app.focused().session.select_all();
         assert!(app.palette_snapshot().has_selection);
         let id = app.focused().id;
@@ -14224,6 +14443,179 @@ mod tests {
         open(&mut app);
         named_key(&mut app, Named::Tab, Modifiers::empty());
         assert!(app.menu.is_none());
+    }
+
+    #[test]
+    fn the_keyboard_menu_opens_above_a_cursor_on_the_last_row() {
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        let _ = app.update(Message::View(
+            id,
+            ViewEvent::Resized(Size::new(800.0, 700.0)),
+        ));
+        app.window_height = 760.0;
+        app.focused()
+            .origin
+            .set(Some(iced::Point::new(100.0, 50.0)));
+        blocks::tests::feed_session(&app.focused().session, &"line\r\n".repeat(40));
+        let (row, _) = app
+            .focused()
+            .session
+            .cursor_on_screen()
+            .expect("cursor on screen");
+        let lines = usize::from(app.focused().session.window_size().num_lines);
+        assert_eq!(row, lines - 1, "the cursor is on the last row");
+        named_key(&mut app, Named::F10, Modifiers::SHIFT);
+        let state = app.menu.expect("Shift+F10 opens the menu");
+        let size = menu::size(&state, &app.keymap);
+        let line_top = 50.0 + row as f32 * app.metrics.height;
+        // It ends just above the cursor line, which stays visible.
+        assert!(
+            (state.position.y + size.height - line_top).abs() < 0.01,
+            "{state:?} {size:?} {line_top}"
+        );
+        assert!(state.position.y >= 0.0);
+    }
+
+    #[test]
+    fn copy_on_select_leaves_the_clipboard_alone_for_blank_cells() {
+        let mut app = quiet_app();
+        app.settings.terminal.copy_on_select = true;
+        let id = app.focused().id;
+        blocks::tests::feed_session(&app.focused().session, "ab      cd\r\n");
+        let select = |app: &mut App, last: usize| {
+            let point = |column| alacritty_terminal::index::Point::new(Line(0), Column(column));
+            let start = Selecting::Start {
+                kind: SelectionType::Simple,
+                point: point(3),
+                side: Side::Left,
+            };
+            let _ = app.update(Message::View(id, ViewEvent::Select(start)));
+            let update = Selecting::Update {
+                point: point(last),
+                side: Side::Right,
+            };
+            let _ = app.update(Message::View(id, ViewEvent::Select(update)));
+            app.update(Message::View(id, ViewEvent::Select(Selecting::End)))
+                .units()
+        };
+        // Blanks only: nothing is published, the selection stays.
+        assert_eq!(select(&mut app, 6), 0);
+        assert!(app.focused().session.selection_text().is_some());
+        // With text in it, it is published as before.
+        assert!(select(&mut app, 8) > 0);
+    }
+
+    #[test]
+    fn the_context_menu_opens_from_the_keyboard_at_the_text_cursor() {
+        let mut app = quiet_app();
+        let shift_f10 = |app: &mut App| named_key(app, Named::F10, Modifiers::SHIFT);
+        // Before the pane was ever drawn: in the middle of the window.
+        shift_f10(&mut app);
+        let state = app.menu.expect("Shift+F10 opens the menu");
+        assert_eq!(
+            state.position,
+            iced::Point::new(app.window_width / 2.0, app.window_height / 2.0)
+        );
+        assert!(!state.can_copy);
+        assert!(!state.block_only);
+        // The first entry that can be chosen is highlighted: "Paste" ("Copy" needs a selection).
+        assert_eq!(app.menu_highlight, Some(1));
+        // The key that opened it closes it again.
+        shift_f10(&mut app);
+        assert!(app.menu.is_none());
+        // Drawn at (100, 50): just below the cell of the text cursor, at its left edge.
+        let id = app.focused().id;
+        let area = Size::new(800.0, 400.0);
+        let _ = app.update(Message::View(id, ViewEvent::Resized(area)));
+        app.focused()
+            .origin
+            .set(Some(iced::Point::new(100.0, 50.0)));
+        blocks::tests::feed_session(&app.focused().session, "first\r\n$ ab");
+        let (width, height) = (app.metrics.width, app.metrics.height);
+        named_key(&mut app, Named::ContextMenu, Modifiers::empty());
+        assert_eq!(
+            app.menu.map(|state| state.position),
+            Some(iced::Point::new(100.0 + 4.0 * width, 50.0 + 2.0 * height))
+        );
+        // Arrow keys, Enter and Escape work as in a menu opened with the mouse.
+        named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(app.menu_highlight, Some(2));
+        escape(&mut app);
+        assert!(app.menu.is_none());
+        named_key(&mut app, Named::ContextMenu, Modifiers::empty());
+        for _ in 0..2 {
+            named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        }
+        assert_eq!(app.menu_highlight, Some(3));
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.menu.is_none());
+        assert!(app.focused().search.is_some(), "\"Search\" ran");
+        // While the search bar (or a name field) is open the keys only go back to it.
+        named_key(&mut app, Named::ContextMenu, Modifiers::empty());
+        shift_f10(&mut app);
+        assert!(app.menu.is_none());
+        escape(&mut app);
+        assert!(app.focused().search.is_none());
+        let _ = app.run_action(Action::RenameTab);
+        shift_f10(&mut app);
+        assert!(app.menu.is_none());
+        escape(&mut app);
+        assert!(app.tab_rename.is_none());
+        // A hidden cursor (or one scrolled out of view): in the middle of the pane.
+        blocks::tests::feed_session(&app.focused().session, "\x1b[?25l");
+        shift_f10(&mut app);
+        assert_eq!(
+            app.menu.map(|state| state.position),
+            Some(iced::Point::new(100.0 + 400.0, 50.0 + 200.0))
+        );
+        // A selection of text makes "Copy" available, also from the keyboard.
+        shift_f10(&mut app);
+        app.focused().session.select_all();
+        shift_f10(&mut app);
+        assert!(app.menu.is_some_and(|state| state.can_copy));
+        assert_eq!(app.menu_highlight, Some(0));
+    }
+
+    #[test]
+    fn copy_is_greyed_out_for_a_selection_of_blank_cells() {
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        blocks::tests::feed_session(&app.focused().session, "ab      cd\r\n");
+        let select = |app: &App, from: usize, to: usize| {
+            let session = &app.focused().session;
+            session.start_selection(
+                SelectionType::Simple,
+                Point::new(Line(0), Column(from)),
+                Side::Left,
+            );
+            session.update_selection(Point::new(Line(0), Column(to)), Side::Right);
+        };
+        let menu_copy = |app: &mut App| {
+            let _ = app.update(Message::View(
+                id,
+                ViewEvent::ContextMenu {
+                    position: iced::Point::new(10.0, 20.0),
+                    block: None,
+                },
+            ));
+            app.menu.take().expect("menu").can_copy
+        };
+        // Only the spaces between "ab" and "cd": selected, but nothing to copy.
+        select(&app, 3, 6);
+        assert!(app.focused().session.has_selection());
+        assert!(!menu_copy(&mut app));
+        assert!(!app.palette_snapshot().has_selection);
+        let copy_offered = |app: &App| {
+            palette_entries::build(&app.palette_snapshot())
+                .iter()
+                .any(|entry| entry.command == palette_entries::Command::Action(Action::Copy))
+        };
+        assert!(!copy_offered(&app));
+        // One letter in it is enough.
+        select(&app, 3, 8);
+        assert!(menu_copy(&mut app));
+        assert!(copy_offered(&app));
     }
 
     #[test]

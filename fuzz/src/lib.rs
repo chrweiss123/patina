@@ -83,6 +83,7 @@ mod patina {
     pub mod theme;
     pub mod themefile;
     pub mod ticker;
+    pub mod tip;
     pub mod titlebar;
     pub mod updater;
     pub mod urlhost;

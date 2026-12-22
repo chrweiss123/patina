@@ -209,11 +209,18 @@ fn action_row<'a>(
     } else {
         // The label outlives the row's build, so the caps copy their parts.
         let label = keymap.shortcut_label(action);
-        row(key_parts(&label)
-            .into_iter()
-            .map(|part| key_cap(part, modified)))
-        .spacing(dim::space_xs())
-        .into()
+        if label.is_empty() {
+            text(tr("No shortcut"))
+                .size(dim::font_ui())
+                .color(t.text_weak)
+                .into()
+        } else {
+            row(key_parts(&label)
+                .into_iter()
+                .map(|part| key_cap(part, modified)))
+            .spacing(dim::space_xs())
+            .into()
+        }
     };
     let press = if waiting {
         Msg::CancelCapture

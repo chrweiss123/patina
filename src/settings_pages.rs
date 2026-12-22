@@ -22,6 +22,7 @@ use crate::settings_ui::{
     parse_font_size, parse_scrollback, parse_ui_scale, Change, Edits, Message, UI_SCALE_FIELD,
 };
 use crate::theme::{self, dim, ButtonKind};
+use crate::tip;
 
 /// Width of the font size / scrollback value between the stepper buttons.
 const VALUE_WIDTH: f32 = 54.0;
@@ -249,8 +250,12 @@ pub(crate) fn step_targets(
     (down, up)
 }
 
-fn step_button<'a>(label: &'static str, message: Option<Message>) -> Element<'a, Message> {
-    button(container(text(label).size(dim::scaled(16.0))).center(Length::Fill))
+fn step_button<'a>(
+    label: &'static str,
+    help: &'static str,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    let step = button(container(text(label).size(dim::scaled(16.0))).center(Length::Fill))
         .width(Length::Fixed(dim::scaled(40.0)))
         .height(Length::Fixed(
             dim::field_height() - 2.0 * dim::border_width(),
@@ -273,8 +278,8 @@ fn step_button<'a>(label: &'static str, message: Option<Message>) -> Element<'a,
                 },
                 ..button::Style::default()
             }
-        })
-        .into()
+        });
+    tip::tip(step, help, tip::Position::Top)
 }
 
 /// A number field with "−" and "+" buttons; `input` is the (typable) value,
@@ -296,9 +301,9 @@ pub(crate) fn stepper<'a>(
     }
     let keys = Spec::adjust(minus.clone(), plus.clone());
     let frame = row![
-        step_button("−", minus),
+        step_button("−", tr("Decrease"), minus),
         middle.spacing(dim::space_xs()),
-        step_button("+", plus)
+        step_button("+", tr("Increase"), plus)
     ]
     .align_y(Alignment::Center);
     let frame = container(frame)
@@ -1145,9 +1150,9 @@ pub fn terminal<'a>(
                     switch(settings.shell.integration, Change::ShellIntegration),
                 ),
                 setting(
-                    tr("Highlight user@host").to_owned(),
+                    tr("Highlight user@host in the prompt").to_owned(),
                     Some(
-                        tr("Marks user@host in the prompt (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts.")
+                        tr("Colours user@host in the prompt in bold (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts.")
                             .to_owned(),
                     ),
                     switch(

@@ -34,9 +34,10 @@ mod de_settings;
 mod de_snippets;
 mod de_tabs;
 mod de_terminal;
+mod de_tips;
 mod de_whatsnew;
 
-const TABLES: [&[(&str, &str)]; 25] = [
+const TABLES: [&[(&str, &str)]; 26] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -62,6 +63,7 @@ const TABLES: [&[(&str, &str)]; 25] = [
     de_layouts::ENTRIES,
     de_schemes::ENTRIES,
     de_tabs::ENTRIES,
+    de_tips::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,11 +168,15 @@ const GERMAN_KEYS: &[(&str, &str)] = &[
     ("End", "Ende"),
     ("Escape", "Esc"),
     ("Space", "Leertaste"),
+    ("Comma", "Komma"),
+    ("Period", "Punkt"),
+    ("Semicolon", "Semikolon"),
+    ("Slash", "Schrägstrich"),
 ];
 
 /// Translates the key names of an English chord label such as
 /// "Ctrl+Shift+PageUp" ("Strg+Umschalt+Bild↑" in German). Unknown parts
-/// (letters, "Alt", "Comma", …) stay unchanged.
+/// (letters, "Alt", "Minus", …) stay unchanged.
 pub fn tr_chord(label: &str) -> String {
     if language() == Lang::En {
         return label.to_owned();
@@ -256,7 +262,8 @@ pub(crate) mod tests {
         assert_eq!(tr_chord("Ctrl+Shift+C"), "Strg+Umschalt+C");
         assert_eq!(tr_chord("Ctrl+Shift+PageUp"), "Strg+Umschalt+Bild↑");
         assert_eq!(tr_chord("Ctrl+PageDown"), "Strg+Bild↓");
-        assert_eq!(tr_chord("Alt+Comma"), "Alt+Comma");
+        assert_eq!(tr_chord("Ctrl+Comma"), "Strg+Komma");
+        assert_eq!(tr_chord("Alt+Minus"), "Alt+Minus");
         assert_eq!(tr_chord("F11"), "F11");
     }
 
@@ -268,7 +275,7 @@ pub(crate) mod tests {
         );
     }
 
-    fn has_german(text: &str) -> bool {
+    pub(crate) fn has_german(text: &str) -> bool {
         TABLES
             .iter()
             .flat_map(|table| table.iter())

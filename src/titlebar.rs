@@ -10,8 +10,10 @@ use crate::anim;
 use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{glyph_canvas, Glyph};
+use crate::keymap::{Action, Keymap};
 use crate::notify::TabMark;
 use crate::theme::{self, dim, ButtonKind};
+use crate::tip;
 use iced::mouse::Interaction;
 use iced::mouse::ScrollDelta;
 use iced::widget::canvas::{Cache, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
@@ -228,6 +230,8 @@ pub struct Bar<'a> {
     pub search_open: bool,
     /// A tab is being renamed.
     pub rename: Option<TabRename<'a>>,
+    /// The shortcuts shown in the buttons' help.
+    pub keymap: &'a Keymap,
 }
 
 /// Rough advance of a character in Inter, in em. Slightly generous, so a
@@ -465,7 +469,7 @@ impl<M> Program<M> for Logo {
     }
 }
 
-/// Square button with a drawn icon; `radius` is half the size for round ones.
+/// Square button with a drawn icon and its hover `help`; `radius` is half the size for round ones.
 fn icon_button(
     glyph: Glyph,
     size: f32,
@@ -473,19 +477,20 @@ fn icon_button(
     radius: f32,
     color: Color,
     event: Event,
+    help: impl Into<String>,
 ) -> Element<'static, Event> {
-    button(glyph_canvas(glyph, color, None, size, size))
+    let button = button(glyph_canvas(glyph, color, None, size, size))
         .padding(0)
         .width(size)
         .height(size)
         .on_press(event)
-        .style(theme::button_style_with_radius(kind, radius))
-        .into()
+        .style(theme::button_style_with_radius(kind, radius));
+    tip::tip(button, help, tip::Position::Bottom)
 }
 
 /// The broadcast switch. Off: a plain icon button. On: a wide copper pill
 /// "Broadcast · 3 of 4" (receiving panes of those in scope).
-fn broadcast_button(info: Option<BroadcastInfo>) -> Element<'static, Event> {
+fn broadcast_button(info: Option<BroadcastInfo>, keymap: &Keymap) -> Element<'static, Event> {
     let t = theme::tokens();
     let radius = dim::radius_button_large();
     let Some(info) = info else {
@@ -496,6 +501,7 @@ fn broadcast_button(info: Option<BroadcastInfo>) -> Element<'static, Event> {
             radius,
             t.text_tertiary,
             Event::ToggleBroadcast,
+            tip::for_action("Toggle broadcast", keymap, Action::ToggleBroadcast),
         );
     };
     let label = fill(
@@ -680,6 +686,12 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     });
     let close_size = dim::tab_close_button();
     let close: Element<'static, Event> = if show_close {
+        // The shortcut closes the visible tab: only its button names it.
+        let help = if active {
+            tip::for_action("Close tab", bar.keymap, Action::CloseTab)
+        } else {
+            tr("Close tab").to_owned()
+        };
         icon_button(
             Glyph::TabClose,
             close_size,
@@ -687,6 +699,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
             dim::radius_small(),
             t.text_tertiary,
             Event::CloseTab(tab.id),
+            help,
         )
     } else if let Some(mark) = tab.finished.filter(|_| !active) {
         finished_mark(mark, close_size)
@@ -885,6 +898,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         dim::radius_button(),
         t.text_tertiary,
         Event::NewTab,
+        tip::for_action("New tab", bar.keymap, Action::NewTab),
     );
     // A right click on "+" opens the menu of profiles as well.
     let plus = mouse_area(plus).on_right_press(Event::NewTabMenu);
@@ -904,6 +918,11 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         ButtonKind::Ghost,
         dim::radius_button(),
     ));
+    let profiles = tip::tip(
+        profiles,
+        tr("New tab from a profile or layout"),
+        tip::Position::Bottom,
+    );
     // "+" and its arrow touch: one button in two parts.
     let plus = row![plus, profiles];
     let tabs = row![strip, plus, Space::new().width(Length::Fill)]
@@ -915,25 +934,20 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .align_y(iced::Alignment::Center);
     let header_button = dim::header_button();
     let radius = dim::radius_button_large();
-    let search = if bar.search_open {
-        icon_button(
-            Glyph::Search,
-            header_button,
-            ButtonKind::Soft,
-            radius,
-            t.verdigris_text,
-            Event::OpenSearch,
-        )
+    let (search_kind, search_color) = if bar.search_open {
+        (ButtonKind::Soft, t.verdigris_text)
     } else {
-        icon_button(
-            Glyph::Search,
-            header_button,
-            ButtonKind::Ghost,
-            radius,
-            t.text_tertiary,
-            Event::OpenSearch,
-        )
+        (ButtonKind::Ghost, t.text_tertiary)
     };
+    let search = icon_button(
+        Glyph::Search,
+        header_button,
+        search_kind,
+        radius,
+        search_color,
+        Event::OpenSearch,
+        tip::for_action("Search", bar.keymap, Action::Search),
+    );
     let settings = icon_button(
         Glyph::Gear,
         header_button,
@@ -941,6 +955,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         radius,
         t.text_tertiary,
         Event::OpenSettings,
+        tip::for_action("Settings", bar.keymap, Action::OpenSettings),
     );
     let divider = container(
         container(Space::new())
@@ -953,7 +968,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     )
     .padding([0.0, dim::bar_divider_margin()]);
     let round = dim::radius_pill();
-    let window_button = |glyph: Glyph, event: Event| {
+    let window_button = |glyph: Glyph, event: Event, help: &'static str| {
         icon_button(
             glyph,
             dim::window_button(),
@@ -961,21 +976,22 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
             round,
             t.text_icon,
             event,
+            help,
         )
     };
-    let maximize = if bar.maximized {
-        Glyph::Restore
+    let (maximize, maximize_help) = if bar.maximized {
+        (Glyph::Restore, tr("Restore"))
     } else {
-        Glyph::Maximize
+        (Glyph::Maximize, tr("Maximise"))
     };
     let controls = row![
         search,
-        broadcast_button(bar.broadcast),
+        broadcast_button(bar.broadcast, bar.keymap),
         settings,
         divider,
-        window_button(Glyph::Minimize, Event::Minimize),
-        window_button(maximize, Event::ToggleMaximize),
-        window_button(Glyph::Close, Event::CloseWindow),
+        window_button(Glyph::Minimize, Event::Minimize, tr("Minimise")),
+        window_button(maximize, Event::ToggleMaximize, maximize_help),
+        window_button(Glyph::Close, Event::CloseWindow, tr("Close window")),
     ]
     .spacing(dim::bar_gap())
     .align_y(iced::Alignment::Center);

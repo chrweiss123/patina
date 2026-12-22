@@ -224,12 +224,15 @@ pub struct TerminalView<'a> {
     pub blocks: &'a blocks::Shared,
     /// The colours of the text area: the window's scheme, or the scheme of the pane's profile.
     pub palette: &'static colors::Palette,
-    /// The `user@host` of the pane's prompts, drawn as pills (`None`: switched off).
+    /// The `user@host` of the pane's prompts, drawn in bold colours (`None`: switched off).
     pub prompt: Option<&'a userhost::Tracker>,
-    /// The live host pattern (red pills).
+    /// The live host pattern (red names).
     pub live_pattern: &'a str,
-    /// The pane was opened as a live host: all its pills are red.
+    /// The pane was opened as a live host: all its prompts' names are red.
     pub live: bool,
+    /// Set when drawn: the window position of the drawing area's top-left corner (the
+    /// keyboard opens the context menu at the text cursor from it).
+    pub origin: &'a std::cell::Cell<Option<Point>>,
 }
 
 #[derive(Default)]
@@ -488,11 +491,12 @@ impl Program<ViewEvent> for TerminalView<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
+        self.origin.set(Some(bounds.position()));
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.lock_term();
             let plan = blocks::lock(self.blocks).plan_for(&term);
-            let pills = self.prompt.map_or_else(Vec::new, |prompt| {
-                prompt.pills(&term, self.live_pattern, self.live)
+            let tints = self.prompt.map_or_else(Vec::new, |prompt| {
+                prompt.tints(&term, self.live_pattern, self.live)
             });
             paint(
                 frame,
@@ -503,7 +507,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.highlight,
                 self.excluded,
                 &plan,
-                &pills,
+                &tints,
                 self.palette,
             );
         });
@@ -1083,24 +1087,29 @@ fn paint_block_lines(frame: &mut Frame, plan: &blocks::Plan, metrics: CellMetric
     }
 }
 
-/// The pills behind the `user@host` of prompts (see `userhost.rs`). Like the block lines they
-/// are drawn before the cells, so the text and its own backgrounds lie above them.
-fn paint_prompt_pills(frame: &mut Frame, pills: &[userhost::Pill], metrics: CellMetrics) {
-    let inset = (metrics.height * 0.08).max(1.0);
-    let pad = metrics.width * 0.35;
-    for pill in pills {
-        let (background, _) = theme::pill_colors(userhost::pill_kind(pill.tone));
-        let size = Size::new(
-            (pill.last - pill.first) as f32 * metrics.width + 2.0 * pad,
-            (metrics.height - 2.0 * inset).max(1.0),
-        );
-        let origin = Point::new(
-            pill.first as f32 * metrics.width - pad,
-            pill.row as f32 * metrics.height + inset,
-        );
-        let path = canvas::Path::rounded_rectangle(origin, size, (size.height / 2.0).into());
-        frame.fill(&path, background);
+/// The colour of each viewport row's `user@host` (see `userhost.rs`): first column, column
+/// after the last, and the text colour, readable on the `background` the text is drawn on
+/// (grey for the label's prompt while its command runs; `scheme_background` as for
+/// `userhost::text_color`).
+fn tint_rows(
+    tints: &[userhost::Tint],
+    lines: usize,
+    background: Rgb,
+    scheme_background: Rgb,
+) -> Vec<Option<(usize, usize, Rgb)>> {
+    let mut rows = vec![None; lines];
+    if tints.is_empty() {
+        return rows;
     }
+    let t = theme::tokens();
+    for tint in tints {
+        if let Some(row) = rows.get_mut(tint.row) {
+            let color =
+                userhost::text_color(tint.tone, tint.muted, t, background, scheme_background);
+            *row = Some((tint.first, tint.last, color));
+        }
+    }
+    rows
 }
 
 /// Width of a text in the interface font.
@@ -1177,7 +1186,7 @@ fn paint(
     highlight: Highlight<'_>,
     excluded: bool,
     plan: &blocks::Plan,
-    pills: &[userhost::Pill],
+    tints: &[userhost::Tint],
     palette: &colors::Palette,
 ) {
     let content = term.renderable_content();
@@ -1205,9 +1214,12 @@ fn paint(
     if !plan.is_empty() {
         paint_block_lines(frame, plan, metrics, term.columns());
     }
-    if !pills.is_empty() {
-        paint_prompt_pills(frame, pills, metrics);
-    }
+    let tinted = tint_rows(
+        tints,
+        term.screen_lines(),
+        colors::from_iced(base),
+        palette.background,
+    );
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
     let mut painter = RowPainter::new(metrics, default_bg);
@@ -1230,13 +1242,26 @@ fn paint(
         if flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
         }
-        if flags.contains(Flags::DIM) || excluded {
+        let selected = content.selection.is_some_and(|s| s.contains(indexed.point));
+        let mark = marks.kind_at(indexed.point.line.0, col);
+        // A prompt's `user@host`: bold in its colour, where it stands on the pane's own
+        // background (its colour only holds its contrast there, so it is not dimmed either).
+        // A selection and a search match keep their own colours.
+        let tint = tinted
+            .get(row as usize)
+            .copied()
+            .flatten()
+            .filter(|(first, last, _)| (*first..*last).contains(&col))
+            .filter(|_| bg == default_bg && !selected && mark.is_none());
+        if let Some((_, _, color)) = tint {
+            fg = color;
+        } else if flags.contains(Flags::DIM) || excluded {
             fg = dimmed(fg);
         }
-        if content.selection.is_some_and(|s| s.contains(indexed.point)) {
+        if selected {
             bg = palette.selection;
         }
-        if let Some(kind) = marks.kind_at(indexed.point.line.0, col) {
+        if let Some(kind) = mark {
             (fg, bg) = search::match_colors(palette, kind, fg);
         }
         if block_cursor && cursor_covers((cursor_row, cursor_col), cursor_wide, row, col) {
@@ -1254,7 +1279,7 @@ fn paint(
         }
         let style = TextStyle {
             fg,
-            bold: flags.intersects(Flags::BOLD),
+            bold: flags.intersects(Flags::BOLD) || tint.is_some(),
             italic: flags.contains(Flags::ITALIC),
         };
         let extra = cell.zerowidth();
@@ -1727,6 +1752,7 @@ mod tests {
         cursor: mouse::Cursor,
     ) -> Option<(Option<ViewEvent>, bool)> {
         let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
         let view = TerminalView {
             pane: 1,
             term: &session.term,
@@ -1742,6 +1768,7 @@ mod tests {
             prompt: None,
             live_pattern: "",
             live: false,
+            origin: &origin,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -1949,6 +1976,7 @@ mod tests {
     fn a_pane_far_from_the_pointer_costs_no_lock_in_draw_decisions() {
         let session = pane_with("plain");
         let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
         let view = TerminalView {
             pane: 1,
             term: &session.term,
@@ -1964,6 +1992,7 @@ mod tests {
             prompt: None,
             live_pattern: "",
             live: false,
+            origin: &origin,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2028,6 +2057,7 @@ mod tests {
         cursor: mouse::Cursor,
     ) -> Option<(Option<ViewEvent>, bool, bool)> {
         let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
         let view = TerminalView {
             pane: 1,
             term: &session.term,
@@ -2043,6 +2073,7 @@ mod tests {
             prompt: None,
             live_pattern: "",
             live: false,
+            origin: &origin,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();

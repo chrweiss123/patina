@@ -128,10 +128,12 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 | Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
+| Shift+F10 (also: Menu key) | Context menu at the text cursor             | `context_menu`  |
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
-their normal terminal encoding.
+their normal terminal encoding. Shift+F10 never reaches programs; if one needs
+it (mc), move the context menu to another key in the settings (Keyboard shortcuts).
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the
@@ -153,10 +155,10 @@ cancels.
   Moving the focus, closing the pane or splitting brings the layout back; it is
   not saved. The mouse
   wheel scrolls the history.
-- Right click opens the context menu (copy, paste, select all, search, split,
-  rename pane, close pane, open host list, snippets, settings; while broadcasting also
-  exclude / include the pane, and with a recording option, see
-  [Recording output](#recording-output)).
+- Right click (or Shift+F10, the Menu key) opens the context menu (copy,
+  paste, select all, search, split, rename pane, close pane, open host list,
+  snippets, settings; while broadcasting also exclude / include the pane, and
+  with a recording option, see [Recording output](#recording-output)).
 - Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
   get clicks, drags, motion and the wheel (xterm modes 1000/1002/1003 with the
   1005/1006 encodings); a click into another pane also focuses it. **Hold
@@ -312,8 +314,9 @@ place is tried, and without one the shell starts without integration. The script
 `PS1` / prompt functions, do nothing twice (also in nested shells) and only act
 when `TERM_PROGRAM=patina` (Patina sets it, together with
 `TERM_PROGRAM_VERSION`, in every pane). They do not use bash-preexec; the bash
-script needs bash 4.4 or newer. Over ssh nothing is installed on the remote
-side; a remote shell that prints the same sequences is recognised as well.
+script needs bash 4.4 or newer, and with bash 5.1 or newer its marks survive a
+`source ~/.bashrc` that sets `PS1`, `PS0` and `PROMPT_COMMAND` anew. Over ssh
+nothing is installed on the remote side; a remote shell that prints the same sequences is recognised as well.
 
 ### Notifications
 
@@ -341,10 +344,11 @@ notification per pane every 5 seconds and five per minute are sent.
 
 ### user@host in the prompt
 
-Setting **Terminal, Shell, Highlight user@host** (`[terminal]
+Setting **Terminal, Shell, Highlight user@host in the prompt** (`[terminal]
 highlight_user_host`, on by default). The `user@host` of the newest prompt
-gets a pill behind it in the terminal and is shown in the pane's header row
-next to its name: verdigris, copper for root (user `root` or a `#` prompt),
+is drawn in bold colour in the terminal (no background; at least 4.5:1 on
+every scheme) and is shown in the pane's header row next to its name:
+verdigris, copper for root (user `root` or a `#` prompt),
 red for a live host (the same `live_pattern` as the LIVE mark, matched
 against the host name the prompt shows, often the short one). In a pane
 opened as a live host every prompt is red. It follows `sudo -i`, `su`, `ssh`
@@ -355,17 +359,23 @@ and `exit`: the newest prompt decides.
 - Elsewhere (ssh, tsh, root shells) only the line the cursor is on counts,
   only left of the cursor, and only if it ends there like a prompt:
   `[user@host dir]$ `, `user@host:dir$ `, `user@host dir # ` (also `%`, `>`;
-  a `(venv) ` in front is fine). Text in the middle of the output never matches.
+  a `(venv) ` in front is fine). Text in the middle of the output never matches,
+  nor does a prompt after text that output left on the row (`chris@laptop:~`
+  before a bare `$ `). This is best effort: when such output and the prompt
+  arrive at once (often over ssh), Patina cannot tell them apart.
+- Resizing the window keeps the highlight, also for prompts of several rows
+  and long typed commands.
 - While a command runs, or once the prompt is not recognised, the label may be
   out of date: verdigris turns grey until the next recognised prompt (copper
   and red stay).
 
 Output can only colour: nothing is clickable, nothing runs, nothing connects.
 User and host must pass the same checks as hosts Patina connects to, and are
-length-limited. A program can print something that looks like a prompt, so
-the label is a hint, not a proof. Red after a typed `ssh` is a colour only:
-the confirmation before dangerous commands applies only to panes opened as
-live hosts (from the host list).
+length-limited. A program can print something that looks like a prompt, or
+set a mid-grey terminal background on which the colours fade, so the label
+is a hint, not a proof; the header row keeps its colours. Red after a typed
+`ssh` is a colour only: the confirmation before dangerous commands applies
+only to panes opened as live hosts (from the host list).
 
 ## Recording output
 
@@ -894,7 +904,7 @@ cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
-highlight_user_host = true # pill behind the prompt's user@host, label in the pane header
+highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
 
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
@@ -1076,7 +1086,7 @@ overridden under Settings, General, Language.
   line break or control character, they are stored in plain text (keep
   secrets out) and never logged (see [Snippets](#snippets)).
 - The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
-  is read from the screen text only; it colours a pill and the header label and
+  is read from the screen text only; it colours the text and the header label and
   never triggers anything.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked

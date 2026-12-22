@@ -22,6 +22,7 @@ use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
+use crate::tip;
 
 /// Invalid entries listed by name; the rest are summed up with "…".
 pub const MAX_INVALID_SHOWN: usize = 6;
@@ -333,6 +334,22 @@ impl State {
         }
     }
 
+    /// Gives the iced focus back to the control the focus ring is on (after the question
+    /// before closing covered the dialog): its text field, or no text field for a button.
+    pub fn refocus(&self) -> Task<Msg> {
+        self.refocus_field()
+            .map_or_else(focus::release_text, iced::widget::operation::focus)
+    }
+
+    /// The text field `refocus` focuses; the list editor before the dialog's first frame.
+    fn refocus_field(&self) -> Option<iced::widget::Id> {
+        let slots = focus::slots(Scope::HostDialog);
+        match self.focus.current().and_then(|index| slots.get(index)) {
+            Some(slot) => slot.text.clone(),
+            None => Some(self.editor_id.clone()),
+        }
+    }
+
     /// Builds the panel once, so the controls register for the keyboard focus (tests).
     #[cfg(test)]
     pub fn rebuild(&self) {
@@ -398,6 +415,11 @@ impl State {
         .on_press(Msg::Cancel)
         .style(theme::button_style(ButtonKind::Secondary));
         let close = focus::control(close, Spec::press(Some(Msg::Cancel)), dim::radius_button());
+        let close = tip::tip(
+            close,
+            tip::with_key("Close", "Escape"),
+            tip::Position::Bottom,
+        );
         container(
             row![heading, close]
                 .spacing(dim::space_l())
@@ -606,6 +628,34 @@ mod tests {
         let mut form = Form::new(vec!["DNS live".to_owned()]);
         form.set_text(text.to_owned());
         form
+    }
+
+    #[test]
+    fn the_focus_goes_back_to_the_control_the_ring_is_on() {
+        let mut state = State::new(Vec::new());
+        focus::clear(Scope::HostDialog);
+        // Before the first frame: the list editor.
+        assert_eq!(state.refocus_field(), Some(state.editor_id.clone()));
+        state.rebuild();
+        let slots = focus::slots(Scope::HostDialog);
+        let at = |id: &iced::widget::Id| {
+            slots
+                .iter()
+                .position(|slot| slot.text.as_ref() == Some(id))
+                .expect("a slot for the field")
+        };
+        assert_eq!(state.refocus_field(), Some(state.editor_id.clone()));
+        let user: iced::widget::Id = USER_ID.into();
+        state.focus = focus::Ring::starting_at(at(&user));
+        assert_eq!(state.refocus_field(), Some(user));
+        // On a button no text field gets the keys.
+        let button = slots
+            .iter()
+            .position(|slot| slot.text.is_none())
+            .expect("a button");
+        state.focus = focus::Ring::starting_at(button);
+        assert_eq!(state.refocus_field(), None);
+        focus::clear(Scope::HostDialog);
     }
 
     #[test]

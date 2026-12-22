@@ -34,6 +34,12 @@
 //!   function keys F1..F12 are exempt, so a lone Tab or Shift+letter is refused),
 //! * is Ctrl without Shift or Alt plus a letter, Space, a digit 2..8 or one of
 //!   `@ [ \ ] ^ / ?` (those are terminal control codes such as Ctrl+C).
+//!
+//! The Menu key is no chord: it always opens the context menu, like the
+//! changeable [`Action::ContextMenu`] (Shift+F10).
+//!
+//! An action new in a release whose default chord the user's own shortcuts already give
+//! to another action has no chord at all (see `Keymap::release_added_defaults`).
 
 // The editing API (set/reset/conflict/overrides/...) is used by the settings page, which lands separately.
 
@@ -99,11 +105,14 @@ pub enum Action {
     RenameTab,
     /// Close the visible tab with all its panes (a protected tab asks first).
     CloseTab,
+    /// Open the context menu of the focused pane at its text cursor. The Menu key does
+    /// the same; it is fixed and no chord.
+    ContextMenu,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 41] = [
+    pub const ALL: [Action; 42] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -145,6 +154,7 @@ impl Action {
         Action::OpenSnippets,
         Action::RenameTab,
         Action::CloseTab,
+        Action::ContextMenu,
     ];
 
     /// Stable id used as key in the config map.
@@ -191,6 +201,7 @@ impl Action {
             Action::OpenSnippets => "open_snippets",
             Action::RenameTab => "rename_tab",
             Action::CloseTab => "close_tab",
+            Action::ContextMenu => "context_menu",
         }
     }
 
@@ -242,6 +253,7 @@ impl Action {
             Action::OpenSnippets => "Snippets…",
             Action::RenameTab => "Rename tab",
             Action::CloseTab => "Close tab",
+            Action::ContextMenu => "Open context menu",
         }
     }
 
@@ -302,6 +314,9 @@ impl Action {
             // stay with the programs in the terminal.
             Action::RenameTab => ctrl(ChordKey::Named(NamedKey::F(2))),
             Action::CloseTab => ctrl(ChordKey::Named(NamedKey::F(4))),
+            // The usual key for a context menu besides the Menu key; plain F10 stays with
+            // the programs in the terminal (mc, htop quit with it).
+            Action::ContextMenu => Chord::new(false, true, false, ChordKey::Named(NamedKey::F(10))),
         }
     }
 
@@ -756,17 +771,24 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
     (Action::MaximizePane, "ctrl+shift+z"),
 ];
 
+/// Actions that came with a release, with a default chord a config of an earlier release
+/// may already give to another action (see `Keymap::release_added_defaults`).
+const ADDED_DEFAULTS: [Action; 1] = [
+    // 0.7.1: Shift+F10 opens the context menu.
+    Action::ContextMenu,
+];
+
 /// The current assignment of chords to actions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keymap {
-    /// Indexed like `Action::ALL`.
-    chords: [Chord; Action::ALL.len()],
+    /// Indexed like `Action::ALL`; `None`: the action has no chord.
+    chords: [Option<Chord>; Action::ALL.len()],
 }
 
 impl Default for Keymap {
     fn default() -> Self {
         Keymap {
-            chords: Action::ALL.map(Action::default_chord),
+            chords: Action::ALL.map(|action| Some(action.default_chord())),
         }
     }
 }
@@ -805,18 +827,21 @@ impl Keymap {
                         tr("Shortcut \"{shortcut}\" for \"{id}\" is reserved; using the default."),
                         &[("id", action.id()), ("shortcut", text)],
                     )),
-                    Ok(()) => keymap.chords[index(action)] = chord,
+                    Ok(()) => keymap.chords[index(action)] = Some(chord),
                 },
             }
         }
         keymap.keep_moved_defaults(overrides);
+        keymap.release_added_defaults(overrides);
         // Resolve duplicates: the later action in order falls back to its default.
         // Defaults are pairwise unique, so every duplicate involves a non-default
         // chord; each round resets one, hence this terminates.
         'repair: loop {
             for (i, first) in Action::ALL.iter().enumerate() {
                 for second in &Action::ALL[i + 1..] {
-                    if keymap.chord(*first) != keymap.chord(*second) {
+                    if keymap.chord(*first).is_none()
+                        || keymap.chord(*first) != keymap.chord(*second)
+                    {
                         continue;
                     }
                     let victim = if keymap.is_default(*second) {
@@ -828,7 +853,7 @@ impl Keymap {
                         tr("Shortcut \"{shortcut}\" is used twice; \"{id}\" uses its default again."),
                         &[
                             ("id", victim.id()),
-                            ("shortcut", &keymap.chord(victim).display_localized()),
+                            ("shortcut", &keymap.shortcut_label(victim)),
                         ],
                     ));
                     keymap.reset(victim);
@@ -840,7 +865,8 @@ impl Keymap {
         (keymap, notices)
     }
 
-    pub fn chord(&self, action: Action) -> Chord {
+    /// The action's chord; `None` if it has none.
+    pub fn chord(&self, action: Action) -> Option<Chord> {
         self.chords[index(action)]
     }
 
@@ -854,33 +880,44 @@ impl Keymap {
                 continue;
             }
             let new = action.default_chord();
-            let taken = |chord: Chord| {
-                Action::ALL
-                    .into_iter()
-                    .any(|other| other != action && self.chord(other) == chord)
-            };
             if let Ok(old) = Chord::parse(old) {
-                if taken(new) && !taken(old) {
-                    self.chords[index(action)] = old;
+                if self.conflict(action, &new).is_some() && self.conflict(action, &old).is_none() {
+                    self.chords[index(action)] = Some(old);
                 }
             }
         }
     }
 
-    pub fn is_default(&self, action: Action) -> bool {
-        self.chord(action) == action.default_chord()
+    /// An action new in a release has no chord when the user's own shortcuts already give its
+    /// default to another action: that override stays as it is (nothing is "used twice", and
+    /// saving keeps it). Without an entry of its own the action is not written to the config,
+    /// so it gets its default as soon as the chord is free again.
+    fn release_added_defaults(&mut self, overrides: &BTreeMap<String, String>) {
+        for action in ADDED_DEFAULTS {
+            if !overrides.contains_key(action.id())
+                && self.conflict(action, &action.default_chord()).is_some()
+            {
+                self.chords[index(action)] = None;
+            }
+        }
     }
 
-    /// Localized display text of the action's chord (menus, settings list).
+    pub fn is_default(&self, action: Action) -> bool {
+        self.chord(action) == Some(action.default_chord())
+    }
+
+    /// Localized display text of the action's chord (menus, settings list); empty without one.
     pub fn shortcut_label(&self, action: Action) -> String {
-        self.chord(action).display_localized()
+        self.chord(action)
+            .map(|chord| chord.display_localized())
+            .unwrap_or_default()
     }
 
     /// The other action that already uses `chord`, if any.
     pub fn conflict(&self, action: Action, chord: &Chord) -> Option<Action> {
         Action::ALL
             .into_iter()
-            .find(|other| *other != action && self.chord(*other) == *chord)
+            .find(|other| *other != action && self.chord(*other) == Some(*chord))
     }
 
     /// Assigns a chord; refuses reserved chords and chords used by another action.
@@ -889,7 +926,7 @@ impl Keymap {
         if let Some(other) = self.conflict(action, &chord) {
             return Err(Conflict::Taken(other));
         }
-        self.chords[index(action)] = chord;
+        self.chords[index(action)] = Some(chord);
         Ok(())
     }
 
@@ -900,23 +937,22 @@ impl Keymap {
         if let Some(holder) = self.conflict(action, &default) {
             self.reset(holder);
         }
-        self.chords[index(action)] = default;
+        self.chords[index(action)] = Some(default);
     }
 
     pub fn reset_all(&mut self) {
         *self = Keymap::default();
     }
 
-    /// Only the non-default entries, as stored in the config.
+    /// Only the non-default entries, as stored in the config (an action without a chord has
+    /// none).
     pub fn overrides(&self) -> BTreeMap<String, String> {
         Action::ALL
             .into_iter()
             .filter(|action| !self.is_default(*action))
-            .map(|action| {
-                (
-                    action.id().to_owned(),
-                    self.chord(action).to_config_string(),
-                )
+            .filter_map(|action| {
+                let chord = self.chord(action)?;
+                Some((action.id().to_owned(), chord.to_config_string()))
             })
             .collect()
     }
@@ -941,7 +977,7 @@ impl Keymap {
         }
         Action::ALL
             .into_iter()
-            .find(|action| self.chord(*action) == chord)
+            .find(|action| self.chord(*action) == Some(chord))
     }
 }
 
@@ -1481,7 +1517,7 @@ mod tests {
 
         let free = chord("ctrl+shift+k");
         assert_eq!(keymap.set(Action::Copy, free), Ok(()));
-        assert_eq!(keymap.chord(Action::Copy), free);
+        assert_eq!(keymap.chord(Action::Copy), Some(free));
         assert_eq!(pressed(&keymap, character("k"), CS), Some(Action::Copy));
         assert_eq!(
             pressed(&keymap, character("c"), CS),
@@ -1542,7 +1578,10 @@ mod tests {
         // A config written by an earlier release has no entry for the old default: the new one applies.
         let (keymap, notices) = Keymap::from_overrides(&BTreeMap::new());
         assert!(notices.is_empty());
-        assert_eq!(keymap.chord(Action::MaximizePane), chord("ctrl+shift+x"));
+        assert_eq!(
+            keymap.chord(Action::MaximizePane),
+            Some(chord("ctrl+shift+x"))
+        );
         assert_eq!(
             pressed(&keymap, character("x"), CS),
             Some(Action::MaximizePane)
@@ -1553,7 +1592,10 @@ mod tests {
             "ctrl+alt+t".to_owned(),
         )]));
         assert!(notices.is_empty());
-        assert_eq!(keymap.chord(Action::MaximizePane), chord("ctrl+shift+x"));
+        assert_eq!(
+            keymap.chord(Action::MaximizePane),
+            Some(chord("ctrl+shift+x"))
+        );
         // A shortcut of the user's own for this action stays, whatever it is (even the old default).
         for own in ["ctrl+alt+m", "ctrl+shift+z"] {
             let (keymap, notices) = Keymap::from_overrides(&BTreeMap::from([(
@@ -1561,15 +1603,21 @@ mod tests {
                 own.to_owned(),
             )]));
             assert!(notices.is_empty(), "{notices:?}");
-            assert_eq!(keymap.chord(Action::MaximizePane), chord(own));
+            assert_eq!(keymap.chord(Action::MaximizePane), Some(chord(own)));
         }
         // The user gave Ctrl+Shift+X to another action: that stays, and maximising keeps
         // Ctrl+Shift+Z; saving writes that down as an override.
         let overrides = BTreeMap::from([("split_below".to_owned(), "ctrl+shift+x".to_owned())]);
         let (keymap, notices) = Keymap::from_overrides(&overrides);
         assert!(notices.is_empty(), "{notices:?}");
-        assert_eq!(keymap.chord(Action::SplitBelow), chord("ctrl+shift+x"));
-        assert_eq!(keymap.chord(Action::MaximizePane), chord("ctrl+shift+z"));
+        assert_eq!(
+            keymap.chord(Action::SplitBelow),
+            Some(chord("ctrl+shift+x"))
+        );
+        assert_eq!(
+            keymap.chord(Action::MaximizePane),
+            Some(chord("ctrl+shift+z"))
+        );
         let saved = keymap.overrides();
         assert_eq!(
             saved.get("maximize_pane").map(String::as_str),
@@ -1610,7 +1658,7 @@ mod tests {
         assert!(keymap.is_default(Action::Copy));
         assert!(keymap.is_default(Action::Paste));
         assert!(keymap.is_default(Action::Search));
-        assert_eq!(keymap.chord(Action::NewTab), chord("ctrl+alt+n"));
+        assert_eq!(keymap.chord(Action::NewTab), Some(chord("ctrl+alt+n")));
     }
 
     #[test]
@@ -1653,7 +1701,7 @@ mod tests {
         ]);
         let (keymap, notices) = Keymap::from_overrides(&overrides);
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert_eq!(keymap.chord(Action::Copy), chord("ctrl+alt+x"));
+        assert_eq!(keymap.chord(Action::Copy), Some(chord("ctrl+alt+x")));
         assert!(keymap.is_default(Action::Paste));
 
         // An override that takes the default of a later action (still default): the
@@ -1742,5 +1790,62 @@ mod tests {
             assert!(!action.label().is_empty());
             assert!(!Keymap::default().shortcut_label(action).is_empty());
         }
+    }
+
+    #[test]
+    fn the_new_context_menu_chord_leaves_an_own_shift_f10_alone() {
+        // A config of 0.7.0 gave Shift+F10 to another action: it keeps it, without a notice,
+        // and the context menu has no chord (the Menu key still opens it).
+        let overrides = BTreeMap::from([("split_below".to_owned(), "shift+f10".to_owned())]);
+        let (keymap, notices) = Keymap::from_overrides(&overrides);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(keymap.chord(Action::SplitBelow), Some(chord("shift+f10")));
+        assert_eq!(keymap.chord(Action::ContextMenu), None);
+        assert_eq!(keymap.shortcut_label(Action::ContextMenu), "");
+        assert_eq!(
+            pressed(&keymap, Key::Named(Named::F10), Modifiers::SHIFT),
+            Some(Action::SplitBelow)
+        );
+        // Saving keeps the user's entry and writes nothing for the context menu.
+        assert_eq!(keymap.overrides(), overrides);
+        let (again, notices) = Keymap::from_overrides(&keymap.overrides());
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(again, keymap);
+        // Once Shift+F10 is free again, the context menu gets it.
+        let (keymap, _) = Keymap::from_overrides(&BTreeMap::new());
+        assert_eq!(keymap.chord(Action::ContextMenu), Some(chord("shift+f10")));
+        // An entry of its own for the context menu stays as it is.
+        let both = BTreeMap::from([
+            ("split_below".to_owned(), "shift+f10".to_owned()),
+            ("context_menu".to_owned(), "ctrl+alt+m".to_owned()),
+        ]);
+        let (keymap, notices) = Keymap::from_overrides(&both);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(keymap.chord(Action::ContextMenu), Some(chord("ctrl+alt+m")));
+    }
+
+    #[test]
+    fn shift_f10_opens_the_context_menu_and_plain_f10_stays_with_the_terminal() {
+        let keymap = Keymap::default();
+        let f10 = || Key::Named(Named::F10);
+        assert_eq!(
+            pressed(&keymap, f10(), Modifiers::SHIFT),
+            Some(Action::ContextMenu)
+        );
+        assert_eq!(pressed(&keymap, f10(), Modifiers::empty()), None);
+        assert_eq!(pressed(&keymap, f10(), CS), None);
+        let default = Action::ContextMenu.default_chord();
+        assert_eq!(default.to_config_string(), "shift+f10");
+        assert_eq!(default.check_assignable(), Ok(()));
+        assert_eq!(Action::from_id("context_menu"), Some(Action::ContextMenu));
+        // The Menu key is no chord: it can neither be assigned nor matched.
+        assert_eq!(
+            Chord::from_event(&Key::Named(Named::ContextMenu), Modifiers::empty()),
+            None
+        );
+        assert_eq!(
+            pressed(&keymap, Key::Named(Named::ContextMenu), Modifiers::empty()),
+            None
+        );
     }
 }

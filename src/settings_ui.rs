@@ -37,6 +37,7 @@ use crate::settings_pages;
 use crate::settings_profiles;
 use crate::settings_snippets;
 use crate::theme::{self, dim, ButtonKind};
+use crate::tip;
 
 /// Id of the scrollable around a page.
 const PAGE_SCROLL: &str = "settings-page";
@@ -128,7 +129,7 @@ pub enum Change {
     CursorBlink(bool),
     ScrollbackLines(u32),
     CopyOnSelect(bool),
-    /// The prompt's `user@host` as a pill and in the pane's header row.
+    /// The prompt's `user@host` in bold colour and in the pane's header row.
     HighlightUserHost(bool),
     ShellIntegration(bool),
     NotifyEnabled(bool),
@@ -641,6 +642,11 @@ impl State {
                 close,
                 Spec::press(Some(Message::Close)),
                 dim::radius_button(),
+            );
+            let close = tip::tip(
+                close,
+                tip::with_key("Close", "Escape"),
+                tip::Position::Bottom,
             );
             let title = row![
                 overlay::title_sized(self.category.label(), dim::font_title()),

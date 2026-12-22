@@ -21,6 +21,7 @@ use crate::menu::{menu_padding as padding, separator_height};
 use crate::overlay::{self, CardKind, Place};
 use crate::session_state::TabColor;
 use crate::theme::{self, dim, ButtonKind, PillKind};
+use crate::tip;
 use crate::titlebar::TabId;
 
 /// The colour a tab mark is drawn in.
@@ -173,9 +174,11 @@ pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Mess
             })
             .width(Length::Fill)
             .height(Length::Fill);
+        // Not `None` outside the card: no tooltip of the window below opens over the menu.
         mouse_area(positioned)
             .on_press(Message::Dismiss)
             .on_right_press(Message::Dismiss)
+            .interaction(iced::mouse::Interaction::Idle)
             .into()
     })
     .into()
@@ -317,7 +320,8 @@ fn swatch<'a>(
             dim::scaled(10.0),
         ),
     };
-    button(container(inner).center(Length::Fill))
+    let help = color.map_or(tr("No colour"), |color| tr(color.english_label()));
+    let swatch = button(container(inner).center(Length::Fill))
         .on_press(message)
         .padding(0)
         .width(size)
@@ -340,8 +344,8 @@ fn swatch<'a>(
                 },
                 ..button::Style::default()
             }
-        })
-        .into()
+        });
+    tip::tip(swatch, help, tip::Position::Bottom)
 }
 
 /// Closing that has to be confirmed because protected tabs would be closed.

@@ -298,6 +298,37 @@ pub fn to_iced(color: Rgb) -> Rgba {
     Rgba::from_rgb8(color.r, color.g, color.b)
 }
 
+/// Converts an (opaque) iced color to a terminal color.
+pub fn from_iced(color: Rgba) -> Rgb {
+    let f = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    rgb(f(color.r), f(color.g), f(color.b))
+}
+
+/// `color`, mixed step by step toward white (on a dark `background`) or black (on a light
+/// one) until it holds the WCAG contrast `min` on `background`. Up to 4.5:1 the end of
+/// the way always gets there: white or black holds at least that much on any colour.
+pub fn readable_on(color: Rgba, background: Rgb, min: f32) -> Rgb {
+    use crate::schemes::contrast_ratio;
+    const STEPS: u8 = 20;
+    let bg = to_iced(background);
+    let toward = if contrast_ratio(Rgba::WHITE, bg) >= contrast_ratio(Rgba::BLACK, bg) {
+        Rgba::WHITE
+    } else {
+        Rgba::BLACK
+    };
+    // Measured as drawn: after rounding to a terminal colour.
+    (0..=STEPS)
+        .map(|step| {
+            from_iced(crate::anim::mix(
+                color,
+                toward,
+                f32::from(step) / f32::from(STEPS),
+            ))
+        })
+        .find(|mixed| contrast_ratio(to_iced(*mixed), bg) >= min)
+        .unwrap_or_else(|| from_iced(toward))
+}
+
 /// Dimmed variant (2/3 brightness), e.g. for the "dim" attribute.
 pub fn dimmed(color: Rgb) -> Rgb {
     let f = |v: u8| (u16::from(v) * 2 / 3) as u8;

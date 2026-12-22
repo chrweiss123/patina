@@ -185,7 +185,7 @@ pub struct Snapshot<'a> {
     pub lists: Vec<ListInfo>,
     /// The focused pane has command marks to jump between.
     pub can_jump_prompts: bool,
-    /// The focused pane has a selection to copy.
+    /// The focused pane has a selection to copy (not only blank cells).
     pub has_selection: bool,
     /// The visible tab has more than one pane.
     pub several_panes: bool,
@@ -234,8 +234,8 @@ pub fn plain(raw: &str) -> String {
 /// dead line in a list that is searched by typing only gets in the way.
 /// * word editing (`Ctrl+Backspace`, ...) are key presses for the shell's line editor,
 ///   not commands: never offered;
-/// * the palette itself: never offered (it is open);
-/// * prompt jumps need command marks; Copy needs a selection;
+/// * the palette itself: never offered (it is open); neither is the context menu;
+/// * prompt jumps need command marks; Copy needs a selection that is not only blank;
 /// * next/previous/move tab need a second tab; focus moves need a second pane;
 /// * maximising needs a second pane (or a maximised one, to bring the others back);
 /// * moving a pane needs a second pane that is not hidden by a maximised one;
@@ -249,6 +249,8 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
         | Action::CommandPalette => false,
         // The snippets are listed themselves; "Snippets…" is the shortcut and menu way to this list.
         Action::OpenSnippets => false,
+        // The palette is a menu itself: the context menu is for the keyboard at the cursor.
+        Action::ContextMenu => false,
         Action::PrevPrompt | Action::NextPrompt => snapshot.can_jump_prompts,
         Action::Copy => snapshot.has_selection,
         Action::NextTab | Action::PrevTab | Action::MoveTabLeft | Action::MoveTabRight => {
@@ -296,7 +298,7 @@ fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             title: action.label().to_owned(),
             alt_title: Some(tr_in(other, action.english_label()).to_owned()),
             hint: None,
-            shortcut: Some(snapshot.keymap.shortcut_label(action)),
+            shortcut: Some(snapshot.keymap.shortcut_label(action)).filter(|key| !key.is_empty()),
             command: Command::Action(action),
         });
     }
@@ -760,6 +762,7 @@ mod tests {
                     | Action::WordRight
                     | Action::CommandPalette
                     | Action::OpenSnippets
+                    | Action::ContextMenu
             );
             assert_eq!(offered, expected, "{action:?}");
         }
@@ -768,7 +771,7 @@ mod tests {
             .iter()
             .filter(|entry| matches!(entry.command, Command::Action(_)))
             .count();
-        assert_eq!(actions, Action::ALL.len() - 6);
+        assert_eq!(actions, Action::ALL.len() - 7);
     }
 
     #[test]

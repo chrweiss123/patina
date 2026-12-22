@@ -711,10 +711,14 @@ mod tests {
             ("fish", FISH_SCRIPT),
         ] {
             assert!(script.contains("TERM_PROGRAM"), "{name}");
-            assert!(
-                script.contains("__patina_integrated"),
-                "{name}: not idempotent"
-            );
+            // zsh and fish run once per shell; bash takes an earlier run's hooks out and puts
+            // them in again (see the tests that source it twice).
+            if name != "bash" {
+                assert!(
+                    script.contains("__patina_integrated"),
+                    "{name}: not idempotent"
+                );
+            }
             assert!(
                 script.contains("133;A")
                     && script.contains("133;B")
@@ -804,16 +808,14 @@ mod tests {
             .count()
     }
 
-    /// Starts `kind` with the integration in a temporary home, runs a few commands and checks
-    /// what the app model records. `rc`: the user's own startup files (path in the home, content);
-    /// `status_command`: prints the exit status of the previous command in this shell's syntax.
-    fn run_commands_in(
+    /// Starts `kind` with the integration in a temporary home and waits for its first
+    /// prompt. `rc`: the user's own startup files (path in the home, content).
+    fn start_in(
         kind: Kind,
         program: &str,
         rc: &[(&str, &str)],
-        status_command: &str,
         name: &str,
-    ) {
+    ) -> (crate::test_dir::TempDir, Files, Session) {
         let temp = crate::test_dir::TempDir::sub(name);
         let base = temp.path();
         let home = base.join("home");
@@ -864,7 +866,20 @@ mod tests {
         wait_until(&session, "the first prompt mark", |s| {
             !blocks::lock(s.blocks()).is_empty()
         });
+        (temp, files, session)
+    }
 
+    /// Starts `kind` with the integration in a temporary home, runs a few commands and checks
+    /// what the app model records. `rc`: the user's own startup files (path in the home, content);
+    /// `status_command`: prints the exit status of the previous command in this shell's syntax.
+    fn run_commands_in(
+        kind: Kind,
+        program: &str,
+        rc: &[(&str, &str)],
+        status_command: &str,
+        name: &str,
+    ) {
+        let (_temp, _files, session) = start_in(kind, program, rc, name);
         for (n, command) in ["true", "false", status_command, "sleep 1"]
             .into_iter()
             .enumerate()
@@ -990,6 +1005,127 @@ mod tests {
                 &format!("bash-{name}"),
             );
         }
+    }
+
+    /// Bash's version as `major * 100 + minor` (`None`: it could not be asked).
+    fn bash_version(bash: &str) -> Option<u32> {
+        let output = std::process::Command::new(bash)
+            .args(["-c", "echo $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1]))"])
+            .env_clear()
+            .output()
+            .ok()?;
+        String::from_utf8(output.stdout).ok()?.trim().parse().ok()
+    }
+
+    #[test]
+    fn bash_before_5_1_takes_its_hooks_out_of_a_string_prompt_command_again() {
+        let Some(bash) = installed("bash") else {
+            return;
+        };
+        // The part of the script that bash before 5.1 runs, on any bash.
+        let from = BASH_SCRIPT.find("__patina_pc=${PROMPT_COMMAND-}").unwrap();
+        let to = BASH_SCRIPT.find("unset __patina_pc").unwrap() + "unset __patina_pc".len();
+        let string_mode = &BASH_SCRIPT[from..to];
+        let run = |setup: &str, rounds: &[&str]| {
+            let mut script = format!("{setup}\n");
+            for round in rounds {
+                script.push_str(&format!("{round}\n{string_mode}\n"));
+            }
+            script.push_str("declare -p PROMPT_COMMAND");
+            let output = std::process::Command::new(&bash)
+                .args(["--norc", "--noprofile", "-c", &script])
+                .env_clear()
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .trim_end()
+                .to_owned()
+        };
+        let joined = |middle: &str| {
+            format!("declare -- PROMPT_COMMAND=$'__patina_pre\\n{middle}__patina_post'")
+        };
+        // Sourced twice, and after a ~/.bashrc set the user's value anew.
+        let user = "PROMPT_COMMAND='user_hook'";
+        assert_eq!(run(user, &["", ""]), joined("user_hook\\n"));
+        assert_eq!(run(user, &["", user]), joined("user_hook\\n"));
+        // A value of the user's that ends in `;` or a comment stays as it is.
+        let comment = "PROMPT_COMMAND='a; # c'";
+        assert_eq!(run(comment, &["", ""]), joined("a; # c\\n"));
+        // Empty and unset.
+        assert_eq!(run("PROMPT_COMMAND=", &["", ""]), joined(""));
+        assert_eq!(run("unset PROMPT_COMMAND", &["", ""]), joined(""));
+        // An array: bash before 5.1 reads only its first element, which gets the hooks.
+        assert_eq!(
+            run("PROMPT_COMMAND=(user_hook)", &["", ""]),
+            "declare -a PROMPT_COMMAND=([0]=$'__patina_pre\\nuser_hook\\n__patina_post')"
+        );
+    }
+
+    #[test]
+    fn bash_keeps_its_marks_when_the_bashrc_or_the_integration_is_sourced_again() {
+        let Some(bash) = installed("bash") else {
+            return;
+        };
+        // Older versions run only one string PROMPT_COMMAND, which a ~/.bashrc replaces.
+        if bash_version(&bash).is_none_or(|version| version < 501) {
+            return;
+        }
+        // A ~/.bashrc that sets the prompts (PS1, PS0) and PROMPT_COMMAND anew each time it
+        // runs.
+        let rc = [(
+            ".bashrc",
+            "PS1='PROMPT> '\nPS0='ran\\n'\nPROMPT_COMMAND='__user_hook=1'\nHISTFILE=/dev/null\n",
+        )];
+        let (_temp, files, session) = start_in(Kind::Bash, &bash, &rc, "bash-sourced-again");
+        let script = files.bash_script();
+        let script = format!(". '{}'", script.to_str().unwrap());
+        let commands = [
+            "source ~/.bashrc",
+            "false",
+            script.as_str(),
+            script.as_str(),
+            "source ~/.bashrc",
+            "false",
+            "echo status=$? hooks=$(declare -p PROMPT_COMMAND | grep -o __patina_post | wc -l)",
+        ];
+        for (n, command) in commands.into_iter().enumerate() {
+            session.write(format!("{command}\n").into_bytes());
+            wait_until(&session, command, |s| finished_blocks(s) > n);
+        }
+        wait_until(&session, "the last prompt", |s| {
+            blocks::lock(s.blocks())
+                .iter()
+                .last()
+                .is_some_and(|block| block.state() == State::Prompt)
+        });
+        let exits: Vec<_> = session.take_finished().iter().map(|f| f.exit).collect();
+        assert_eq!(
+            exits,
+            [0, 1, 0, 0, 0, 1, 0].map(Some),
+            "screen:\n{}",
+            session.visible_text()
+        );
+        // The status of `false` reached the command, and the hook is there once.
+        let text = session.visible_text();
+        assert!(text.contains("status=1 hooks=1"), "{text}");
+        assert!(!text.contains("133;") && !text.contains("ran="), "{text}");
+        // Every prompt still starts where the marks say, with the user's prompt.
+        {
+            use alacritty_terminal::index::{Column, Line};
+            let guard = blocks::lock(session.blocks());
+            let term = session.term.lock();
+            assert_eq!(guard.iter().count(), commands.len() + 1);
+            for block in guard.iter() {
+                let line = guard.grid_line(block.prompt_line) as i32;
+                let row: String = (0..8)
+                    .map(|col| term.grid()[Line(line)][Column(col)].c)
+                    .collect();
+                assert_eq!(row, "PROMPT> ", "block {} at line {line}", block.id);
+            }
+        }
+        drop(session);
     }
 
     #[test]
