@@ -136,12 +136,6 @@ pub fn palette_of(scheme: Scheme) -> &'static Palette {
     scheme.palette()
 }
 
-/// Resolves a configured scheme: `None` means "follow the system" and is
-/// detected anew on every call (nothing is cached).
-pub fn resolve_scheme(setting: Option<Scheme>) -> Scheme {
-    setting.unwrap_or_else(detect_system_scheme)
-}
-
 /// Color scheme preferred by the desktop. Asks `gsettings` for `color-scheme`
 /// (local process, bounded wait), falls back to `$GTK_THEME`, then to the
 /// `gtk-theme` setting when `color-scheme` is `'default'`, and defaults to dark.
@@ -558,12 +552,6 @@ mod tests {
         let started = Instant::now();
         let _ = detect_system_scheme();
         assert!(started.elapsed() < Duration::from_secs(2));
-    }
-
-    #[test]
-    fn explicit_setting_skips_detection() {
-        assert_eq!(resolve_scheme(Some(Scheme::PatinaLight)), Scheme::PatinaLight);
-        assert_eq!(resolve_scheme(Some(Scheme::PatinaDark)), Scheme::PatinaDark);
     }
 
     #[test]

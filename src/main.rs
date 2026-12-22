@@ -407,6 +407,10 @@ struct App {
     /// "Follow system": when the desktop was last asked for its scheme, and whether that question is still out.
     scheme_asked: Option<Instant>,
     scheme_in_flight: bool,
+    /// Applying the settings wants the desktop asked (in the background) at the end of this update.
+    scheme_request: bool,
+    /// The window is up: slow questions to the desktop are no longer asked on the UI thread.
+    booted: bool,
     /// Shortcut overrides the current keymap was built from (`None`: nothing applied yet).
     applied_keys: Option<std::collections::BTreeMap<String, String>>,
     next_group_id: group::GroupId,
@@ -769,6 +773,8 @@ impl App {
             applied_scheme: None,
             scheme_asked: None,
             scheme_in_flight: false,
+            scheme_request: false,
+            booted: false,
             applied_keys: None,
             next_group_id: 1,
             pending_paste: None,
@@ -823,6 +829,7 @@ impl App {
         app.anims.set_enabled(app.animations_wanted());
         // Tests have no state folder (they open the card themselves).
         app.check_whats_new(logging::state_dir().as_deref(), used_before, env!("CARGO_PKG_VERSION"));
+        app.booted = true;
         (app, Task::stream(events))
     }
 
@@ -1507,7 +1514,12 @@ impl App {
         let task = self.update_message(message);
         self.check_pane_drag();
         self.commit_stale_renames();
-        let task = Task::batch([task, self.sync_animations(animations_before), self.sync_window_limits(scale_before)]);
+        let task = Task::batch([
+            task,
+            self.sync_animations(animations_before),
+            self.sync_window_limits(scale_before),
+            self.ask_system_scheme_if_wanted(),
+        ]);
         let after = self.tab_view_state();
         if before == after {
             return task;
@@ -1604,11 +1616,20 @@ impl App {
             }
             Message::SchemeDetected(detected) => {
                 self.scheme_in_flight = false;
-                // The setting may have been changed while the question was out.
-                if self.scheme_watch_wanted() {
-                    if let Some(scheme) = colors::scheme_change(colors::scheme(), detected) {
+                // Nothing known yet and no usable answer: dark, as the detection itself falls back.
+                let detected = detected.or_else(|| self.system_scheme.is_none().then_some(colors::Scheme::PatinaDark));
+                let Some(scheme) = detected else {
+                    return Task::none();
+                };
+                let moved = self.system_scheme.replace(scheme) != Some(scheme);
+                if self.settings.appearance.scheme == config::SchemeSetting::System {
+                    // The setting may have been changed while the question was out: only then is the answer used.
+                    if let Some(scheme) = colors::scheme_change(colors::scheme(), Some(scheme)) {
                         self.apply_scheme(scheme);
                     }
+                } else if moved {
+                    // Panes whose profile follows the desktop are drawn from a cache.
+                    self.clear_profile_pane_caches();
                 }
                 return Task::none();
             }
@@ -2474,7 +2495,27 @@ impl App {
         let scheme = self.settings.appearance.scheme;
         if self.applied_scheme != Some(scheme) {
             self.applied_scheme = Some(scheme);
-            self.apply_scheme(colors::resolve_scheme(scheme.scheme()));
+            match scheme.scheme() {
+                Some(fixed) => self.apply_scheme(fixed),
+                // Before the window is up the desktop is asked right here (bounded wait); later the
+                // question goes to a background thread, and what was known (or what is shown) stays until it answers.
+                None if !self.booted => {
+                    let detected = colors::detect_system_scheme();
+                    self.system_scheme = Some(detected);
+                    self.apply_scheme(detected);
+                }
+                None => {
+                    self.scheme_request = true;
+                    // The desktop's scheme as last known; else the shown one if it is a Patina one
+                    // (no flash), else Patina Dark.
+                    let shown = colors::scheme();
+                    let until_answered = self
+                        .system_scheme
+                        .or_else(|| (shown == colors::Scheme::PatinaDark || shown == colors::Scheme::PatinaLight).then_some(shown))
+                        .unwrap_or(colors::Scheme::PatinaDark);
+                    self.apply_scheme(until_answered);
+                }
+            }
         }
         // Rebuilding only for changed overrides keeps dismissed notices from coming back.
         if self.applied_keys.as_ref() != Some(&self.settings.keys) {
@@ -2489,6 +2530,10 @@ impl App {
         self.reevaluate_live();
         // A profile may have got another scheme (its panes are drawn from a cache).
         self.note_system_scheme();
+        self.clear_profile_pane_caches();
+    }
+
+    fn clear_profile_pane_caches(&self) {
         for tab in &self.tabs {
             for (_, pane) in tab.panes.iter() {
                 if pane.profile.is_some() {
@@ -3383,18 +3428,46 @@ impl App {
         }
     }
 
-    /// Asks the desktop for its scheme once, when a profile wants "follow the system" while the
-    /// window does not (the window itself re-checks it regularly, see `scheme_ticks`).
+    /// Asks the desktop for its scheme, when a profile wants "follow the system" while the window
+    /// does not and nothing is known yet. (While the window follows the system itself,
+    /// `apply_settings` asks.) Before the window is up this happens right here; later in the
+    /// background (`ask_system_scheme_if_wanted`). Afterwards the 30 second check keeps it fresh
+    /// (`scheme_watch_wanted`).
     fn note_system_scheme(&mut self) {
         let wanted = self.settings.appearance.scheme != config::SchemeSetting::System
             && self.settings.profiles.list.iter().any(|profile| profile.scheme == Some(config::SchemeSetting::System));
-        if wanted && self.system_scheme.is_none() && !cfg!(test) {
-            self.system_scheme = Some(colors::detect_system_scheme());
+        if wanted && self.system_scheme.is_none() {
+            if self.booted {
+                self.scheme_request = true;
+            } else if !cfg!(test) {
+                self.system_scheme = Some(colors::detect_system_scheme());
+            }
         }
     }
 
+    /// Does anything in the window follow the desktop's scheme: the window itself, or an open
+    /// pane whose profile says so?
     fn scheme_watch_wanted(&self) -> bool {
         self.settings.appearance.scheme == config::SchemeSetting::System
+            || self.tabs.iter().flat_map(|tab| tab.panes.iter()).any(|(_, pane)| {
+                pane.profile
+                    .as_deref()
+                    .and_then(|name| self.settings.profiles.get(name))
+                    .is_some_and(|profile| profile.scheme == Some(config::SchemeSetting::System))
+            })
+    }
+
+    /// Starts the background question that `apply_settings` asked for. The UI thread never waits
+    /// for `gsettings`; the answer comes as `Message::SchemeDetected`.
+    fn ask_system_scheme_if_wanted(&mut self) -> Task<Message> {
+        if !std::mem::take(&mut self.scheme_request) || self.scheme_in_flight {
+            // A question that is out already brings the answer for this request too.
+            return Task::none();
+        }
+        self.scheme_asked = Some(Instant::now());
+        self.scheme_in_flight = true;
+        // The unchecked detection always has an answer (dark if the desktop says nothing).
+        Task::perform(updater::blocking(colors::detect_system_scheme), |answer| Message::SchemeDetected(answer.ok()))
     }
 
     /// Does any open search have output it has not looked at yet?
@@ -6601,6 +6674,78 @@ mod tests {
         change(&mut app, config::SchemeSetting::PatinaDark);
         let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaLight)));
         assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn choosing_follow_the_system_after_start_asks_in_the_background_and_shows_what_is_known() {
+        let _reset = ResetScheme;
+        let mut app = app();
+        ctrl_comma(&mut app);
+        let change = |app: &mut App, value| {
+            let _ = app.update(Message::Settings(settings_ui::Message::Set(settings_ui::Change::Scheme(value))));
+        };
+        change(&mut app, config::SchemeSetting::PatinaLight);
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
+        // Nothing known about the desktop: the shown scheme stays until the answer arrives, and
+        // the question is out (a background task, not a wait on the UI thread).
+        change(&mut app, config::SchemeSetting::System);
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
+        assert!(app.scheme_in_flight && !app.scheme_request);
+        let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaDark)));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+        assert_eq!(app.system_scheme, Some(colors::Scheme::PatinaDark));
+        // The desktop is known now: choosing it again shows it at once.
+        change(&mut app, config::SchemeSetting::PatinaLight);
+        change(&mut app, config::SchemeSetting::System);
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+        // An answer that says nothing, with nothing known, means dark.
+        app.system_scheme = None;
+        colors::set_scheme(colors::Scheme::PatinaLight);
+        let _ = app.update(Message::SchemeDetected(None));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn a_profile_that_follows_the_system_follows_it_under_a_fixed_window_scheme() {
+        let _reset = ResetScheme;
+        let mut app = app();
+        let mut system = profile("Sys");
+        system.scheme = Some(config::SchemeSetting::System);
+        app.settings.profiles.list.extend([system, profile("Plain")]);
+        app.settings.appearance.scheme = config::SchemeSetting::PatinaDark;
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        // No pane uses the profile yet: nothing to watch.
+        assert!(!app.scheme_watch_wanted());
+        app.new_tab_with(Some("Sys"));
+        assert!(app.scheme_watch_wanted(), "an open pane with a profile that follows the desktop");
+        // The 30 second check asks; its answer moves the pane, not the window.
+        let _ = app.update(Message::SchemeTick);
+        assert!(app.scheme_in_flight);
+        let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaLight)));
+        assert_eq!(app.pane_scheme(app.focused()), Some(colors::Scheme::PatinaLight));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark, "the window keeps its fixed scheme");
+        // The desktop switches back later.
+        let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaDark)));
+        assert_eq!(app.pane_scheme(app.focused()), Some(colors::Scheme::PatinaDark));
+        // Closing that pane (and tab) ends the watching.
+        let tab = app.active;
+        let _ = app.close_tab(tab);
+        assert!(!app.scheme_watch_wanted());
+    }
+
+    #[test]
+    fn the_subscription_ticks_for_the_scheme_while_a_profile_pane_follows_the_system() {
+        let _reset = ResetScheme;
+        let mut app = app();
+        let mut system = profile("Sys");
+        system.scheme = Some(config::SchemeSetting::System);
+        app.settings.profiles.list.push(system);
+        app.settings.appearance.scheme = config::SchemeSetting::PatinaLight;
+        assert!(!app.scheme_watch_wanted());
+        app.new_tab_with(Some("Sys"));
+        assert!(app.scheme_watch_wanted());
+        app.settings.appearance.scheme = config::SchemeSetting::System;
+        assert!(app.scheme_watch_wanted());
     }
 
     #[test]
