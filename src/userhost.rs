@@ -819,7 +819,10 @@ mod tests {
         };
         let normal = id("chris", "laptop", false);
         assert_eq!(tone(&normal, "-live-", false), Tone::Normal);
-        assert_eq!(tone(&id("root", "laptop", true), "-live-", false), Tone::Root);
+        assert_eq!(
+            tone(&id("root", "laptop", true), "-live-", false),
+            Tone::Root
+        );
         assert_eq!(
             tone(&id("chris", "web-live-01", false), "-live-", false),
             Tone::Live

@@ -491,9 +491,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.lock_term();
             let plan = blocks::lock(self.blocks).plan_for(&term);
-            let pills = self
-                .prompt
-                .map_or_else(Vec::new, |prompt| prompt.pills(&term, self.live_pattern, self.live));
+            let pills = self.prompt.map_or_else(Vec::new, |prompt| {
+                prompt.pills(&term, self.live_pattern, self.live)
+            });
             paint(
                 frame,
                 &term,
