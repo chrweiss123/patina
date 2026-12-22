@@ -24,12 +24,13 @@ mod de_keymap;
 mod de_palette;
 mod de_panes;
 mod de_picker;
+mod de_recording;
 mod de_settings;
 mod de_keysui;
 mod de_terminal;
 mod de_whatsnew;
 
-const TABLES: [&[(&str, &str)]; 18] = [
+const TABLES: [&[(&str, &str)]; 19] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -48,6 +49,7 @@ const TABLES: [&[(&str, &str)]; 18] = [
     de_blocks::ENTRIES,
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
+    de_recording::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

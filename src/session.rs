@@ -19,6 +19,7 @@ use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use iced::futures::channel::mpsc::UnboundedSender;
 
 use crate::blocks::{self, BlockId, FinishedBlock};
+use crate::recorder;
 use crate::tap::TapPty;
 
 /// Identifier of a pane; routes events to the right session.
@@ -140,6 +141,10 @@ pub struct Session {
     exit: Arc<Mutex<Option<Option<i32>>>>,
     /// The command blocks the shell integration reports (see `blocks.rs`).
     blocks: blocks::Shared,
+    /// Where the PTY reader hands its bytes while the output is recorded (see `recorder.rs`).
+    recorder_slot: Arc<recorder::Slot>,
+    /// The recording of this session's output, while one runs (or has ended by itself).
+    recording: Option<recorder::Recording>,
 }
 
 /// The process side of a session.
@@ -192,7 +197,9 @@ impl Session {
 
         let blocks = blocks::shared();
         blocks::lock(&blocks).set_scrollback(options.scrollback_lines);
-        let tap = TapPty::new(pty, term.clone(), blocks.clone(), listener.clone())?;
+        let wake = listener.clone();
+        let recorder_slot = recorder::Slot::new(move || wake.send_event(Event::Wakeup));
+        let tap = TapPty::new(pty, term.clone(), blocks.clone(), listener.clone(), recorder_slot.clone())?;
         // Draining on exit keeps the last output of a program that ends (such as
         // ssh's "Connection closed") for a pane that stays open afterwards.
         let event_loop = EventLoop::new(term.clone(), listener, tap, true, false)?;
@@ -200,7 +207,7 @@ impl Session {
         // The thread ends with Msg::Shutdown (see Drop) or when the shell exits.
         event_loop.spawn();
 
-        Ok(Self { term, io: Some(Io { notifier, child_pid }), wakeup_pending, window_size, exit, blocks })
+        Ok(Self { term, io: Some(Io { notifier, child_pid }), wakeup_pending, window_size, exit, blocks, recorder_slot, recording: None })
     }
 
     /// A terminal of the given size without a process or PTY: it shows an empty
@@ -208,7 +215,16 @@ impl Session {
     /// Used for panes that wait to be connected.
     pub fn idle(id: PaneId, size: GridSize, cell: (u16, u16), tx: UnboundedSender<(PaneId, Event)>, options: TermOptions) -> Self {
         let (term, _listener, wakeup_pending, exit) = new_term(id, size, tx, options);
-        Self { term, io: None, wakeup_pending, window_size: window_size(size, cell), exit, blocks: blocks::shared() }
+        Self {
+            term,
+            io: None,
+            wakeup_pending,
+            window_size: window_size(size, cell),
+            exit,
+            blocks: blocks::shared(),
+            recorder_slot: recorder::Slot::new(|| {}),
+            recording: None,
+        }
     }
 
     /// Whether a process runs (or ran) in this session; `false` for an idle one.
@@ -230,6 +246,37 @@ impl Session {
         let mut term = self.term.lock();
         term.set_options(options.config());
         blocks::lock(&self.blocks).set_scrollback(options.scrollback_lines);
+    }
+
+    /// Whether this session's output can be recorded (it has a process).
+    pub fn can_record(&self) -> bool {
+        self.io.is_some()
+    }
+
+    /// Whether the output is being recorded (a recording that has failed counts until it is stopped).
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Starts recording the output into `out`, beginning with `header`. Fails for an idle
+    /// session or while a recording exists.
+    pub fn start_recording(&mut self, out: Box<dyn std::io::Write + Send>, header: String) -> io::Result<()> {
+        if self.io.is_none() || self.recording.is_some() {
+            return Err(io::Error::other("cannot record"));
+        }
+        let alt_screen = self.term.lock().mode().contains(TermMode::ALT_SCREEN);
+        self.recording = Some(recorder::start(&self.recorder_slot, out, header, alt_screen)?);
+        Ok(())
+    }
+
+    /// The recording ended by itself (disk full, too slow): why. The recording is still to be stopped.
+    pub fn recording_failure(&self) -> Option<String> {
+        self.recording.as_ref().and_then(recorder::Recording::failure)
+    }
+
+    /// Ends the recording and finishes its file. `Some(reason)` inside if it had failed.
+    pub fn stop_recording(&mut self) -> Option<Option<String>> {
+        self.recording.take().map(recorder::Recording::stop)
     }
 
     /// The command blocks of this session.

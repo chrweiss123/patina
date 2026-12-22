@@ -37,6 +37,8 @@ pub enum Message {
     Choose(Action),
     /// Exclude the pane from broadcast or include it again.
     ToggleBroadcastPane(PaneId),
+    /// Start or stop recording the output of the pane.
+    ToggleRecording(PaneId),
     /// Something to do with a command block.
     Block(BlockOp, BlockRef),
 }
@@ -80,6 +82,8 @@ pub struct State {
     pub can_copy: bool,
     /// The clicked pane and whether it is excluded, while its tab broadcasts.
     pub broadcast: Option<(PaneId, bool)>,
+    /// The clicked pane, if it can be recorded, and whether it is being recorded.
+    pub recording: Option<(PaneId, bool)>,
     /// The finished command block under the pointer.
     pub block: Option<BlockRef>,
     /// Only the block's entries (the menu of its exit marker), not the usual ones.
@@ -112,6 +116,13 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: if excluded { "Include in broadcast" } else { "Exclude from broadcast" },
             glyph: Glyph::Broadcast,
             message: Message::ToggleBroadcastPane(pane),
+        });
+    }
+    if let (Some((pane, active)), false) = (state.recording, state.block_only) {
+        extras.push(Extra {
+            label: if active { "Stop recording" } else { "Record output" },
+            glyph: Glyph::List,
+            message: Message::ToggleRecording(pane),
         });
     }
     extras
@@ -328,7 +339,7 @@ mod tests {
     }
 
     fn state(can_copy: bool) -> State {
-        State { position: Point::new(0.0, 0.0), can_copy, broadcast: None, block: None, block_only: false }
+        State { position: Point::new(0.0, 0.0), can_copy, broadcast: None, recording: None, block: None, block_only: false }
     }
 
     #[test]
@@ -440,7 +451,7 @@ mod tests {
 
     #[test]
     fn broadcast_entry_follows_the_pane_state() {
-        let state = |broadcast| State { position: Point::ORIGIN, can_copy: false, broadcast, block: None, block_only: false };
+        let state = |broadcast| State { position: Point::ORIGIN, can_copy: false, broadcast, recording: None, block: None, block_only: false };
         assert!(extras(&state(None)).is_empty());
         let exclude = extras(&state(Some((7, false))));
         assert_eq!(
@@ -454,9 +465,29 @@ mod tests {
     }
 
     #[test]
+    fn recording_entry_starts_or_stops_and_comes_last() {
+        let state = |recording, broadcast| State { position: Point::ORIGIN, can_copy: false, broadcast, recording, block: None, block_only: false };
+        assert!(extras(&state(None, None)).is_empty(), "a pane without a process cannot be recorded");
+        let start = extras(&state(Some((4, false)), None));
+        assert_eq!(start, [Extra { label: "Record output", glyph: Glyph::List, message: Message::ToggleRecording(4) }]);
+        let stop = extras(&state(Some((4, true)), Some((4, false))));
+        let labels: Vec<_> = stop.iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["Exclude from broadcast", "Stop recording"]);
+        assert_eq!(stop[1].message, Message::ToggleRecording(4));
+        // The marker menu of a command block has no recording entry.
+        let target = BlockRef { pane: 4, block: 1 };
+        let block_menu = State { block: Some(target), block_only: true, ..state(Some((4, false)), None) };
+        assert!(extras(&block_menu).iter().all(|extra| !extra.label.contains("ecord")));
+        // Both labels are translated.
+        for label in ["Record output", "Stop recording"] {
+            assert_ne!(crate::i18n::tr_in(crate::i18n::Lang::De, label), label);
+        }
+    }
+
+    #[test]
     fn block_entries_come_before_the_broadcast_entry() {
         let target = BlockRef { pane: 3, block: 11 };
-        let state = State { position: Point::ORIGIN, can_copy: false, broadcast: Some((3, false)), block: Some(target), block_only: false };
+        let state = State { position: Point::ORIGIN, can_copy: false, broadcast: Some((3, false)), recording: None, block: Some(target), block_only: false };
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
         assert_eq!(labels, ["Copy command", "Copy output", "Select output", "Exclude from broadcast"]);
         assert_eq!(extras(&state)[1].message, Message::Block(BlockOp::CopyOutput, target));
@@ -467,7 +498,7 @@ mod tests {
     #[test]
     fn the_exit_marker_menu_has_only_the_block_entries() {
         let target = BlockRef { pane: 3, block: 11 };
-        let state = State { position: Point::ORIGIN, can_copy: true, broadcast: Some((3, false)), block: Some(target), block_only: true };
+        let state = State { position: Point::ORIGIN, can_copy: true, broadcast: Some((3, false)), recording: None, block: Some(target), block_only: true };
         assert!(state_items(&state, &Keymap::default()).is_empty());
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
         assert_eq!(labels, ["Copy command", "Copy output", "Select output"]);

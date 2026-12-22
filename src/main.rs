@@ -35,6 +35,7 @@ mod panedrag;
 mod panelayout;
 mod panename;
 mod picker;
+mod recorder;
 mod search;
 mod session;
 mod session_state;
@@ -218,6 +219,16 @@ struct Pane {
     /// The ssh/tsh connection last seen in the foreground (recorded in the host
     /// history once per connection).
     connection: Option<picker::Seen>,
+    /// The file and the start hint of the recording of this pane's output, while one runs
+    /// (the recording itself lives in the session).
+    recording: Option<RecordingInfo>,
+}
+
+/// What the app remembers of a recording: where it goes and the hint shown at its start.
+struct RecordingInfo {
+    path: PathBuf,
+    /// The notice shown when it started (taken away again when it ends).
+    started_notice: String,
 }
 
 /// A tab with its own split panes.
@@ -276,6 +287,8 @@ struct App {
     dragging_tab: Option<TabId>,
     /// A pane being moved by its name (pressed, or dragged past the threshold).
     pane_drag: Option<panedrag::Drag>,
+    /// What recording folders are resolved from (the process environment; tests: temporary folders).
+    recording_env: recorder::Env,
     window_width: f32,
     window_height: f32,
     maximized: bool,
@@ -420,6 +433,8 @@ enum Message {
     PaneDrop(panedrag::Msg),
     /// The "maximised" pill was clicked: bring the other panes back.
     PaneRestore,
+    /// The "REC" pill of a pane was clicked: stop recording its output.
+    RecordingStop(PaneId),
     /// New window size.
     WindowResized(Size),
     /// Is the window maximised?
@@ -593,6 +608,8 @@ impl App {
             hovered_tab: None,
             dragging_tab: None,
             pane_drag: None,
+            // Tests must never write into the real documents folder: they set their own.
+            recording_env: if cfg!(test) { recorder::Env::default() } else { recorder::Env::from_process() },
             window_width: scaled_size(INITIAL_SIZE).width,
             window_height: scaled_size(INITIAL_SIZE).height,
             maximized: false,
@@ -805,6 +822,7 @@ impl App {
     /// Saves the layout and ends the app.
     fn quit(&mut self) -> Task<Message> {
         self.save_session();
+        self.stop_all_recordings();
         iced::exit()
     }
 
@@ -964,6 +982,9 @@ impl App {
     /// Closes a pane in any tab. Closing the last pane closes the tab,
     /// closing the last tab closes the window.
     fn close_pane_at(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        if let Some(id) = self.tabs[index].panes.get(handle).filter(|pane| pane.session.is_recording()).map(|pane| pane.id) {
+            let _ = self.stop_recording(id);
+        }
         let tab = &mut self.tabs[index];
         if tab.panes.len() <= 1 {
             return self.close_tab(index);
@@ -1154,6 +1175,7 @@ impl App {
 
     /// Closes a tab together with its shells; closing the last tab closes the window.
     fn close_tab(&mut self, index: usize) -> Task<Message> {
+        self.stop_recordings_in_tab(index);
         if self.tabs.len() <= 1 {
             return iced::exit();
         }
@@ -1447,6 +1469,19 @@ impl App {
                 if let TermEvent::Exit(code) = event {
                     return self.pane_exited(index, handle, code);
                 }
+                // A recording that ended by itself (disk full): finish it and say so. The wake-up
+                // counts as handled first, so a failure that comes later asks again.
+                if matches!(event, TermEvent::Wakeup) {
+                    let failed = self.tabs[index].panes.get(handle).is_some_and(|pane| {
+                        pane.session.is_recording() && {
+                            pane.session.wakeup_handled();
+                            pane.session.recording_failure().is_some()
+                        }
+                    });
+                    if failed {
+                        let _ = self.stop_recording(id);
+                    }
+                }
                 // Output in the focused pane restarts the cursor blink.
                 if matches!(event, TermEvent::Wakeup) && index == self.active && handle == self.tabs[index].focus {
                     self.restart_blink();
@@ -1625,6 +1660,7 @@ impl App {
                 }
             }
             Message::PaneRestore => self.toggle_maximise(),
+            Message::RecordingStop(id) => return self.stop_recording(id),
             Message::WindowResized(size) => {
                 self.window_width = size.width;
                 self.window_height = size.height;
@@ -1668,6 +1704,7 @@ impl App {
                 self.toggle_excluded(id);
                 Task::none()
             }
+            menu::Message::ToggleRecording(id) => self.toggle_recording(id),
             menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::Close => Task::none(),
         }
@@ -2402,13 +2439,14 @@ impl App {
                 let can_copy = pane.session.selection_text().is_some();
                 let broadcast = broadcasting.then_some((id, pane.broadcast_excluded));
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
-                self.menu = Some(menu::State { position, can_copy, broadcast, block, block_only: false });
+                let recording = Self::can_record(pane).then_some((id, pane.session.is_recording()));
+                self.menu = Some(menu::State { position, can_copy, broadcast, recording, block, block_only: false });
                 self.menu_highlight = None;
             }
             // A click on the exit marker of a command block: a menu with its entries only.
             ViewEvent::BlockMenu { block, position } => {
                 let block = Some(menu::BlockRef { pane: id, block });
-                self.menu = Some(menu::State { position, can_copy: false, broadcast: None, block, block_only: true });
+                self.menu = Some(menu::State { position, can_copy: false, broadcast: None, recording: None, block, block_only: true });
                 self.menu_highlight = None;
             }
         }
@@ -2457,6 +2495,7 @@ impl App {
                         live: pane.live,
                         focused,
                         broadcast,
+                        recording: pane.session.is_recording().then_some(Message::RecordingStop(id)),
                         maximised: maximized.then_some(Message::PaneRestore),
                         // Only a pane of a tab with others can be moved, and not while one is maximised.
                         drag: (several && tab.panes.maximized().is_none()).then_some(Message::PaneDragPress(id)),
@@ -3507,7 +3546,9 @@ impl App {
                 pane.status = connection::Status::Ended { code: code.or(recorded) };
                 pane.line.reset();
                 pane.cache.clear();
-                return Task::none();
+                // What the process printed last is in the file now; the recording ends with it.
+                let id = pane.id;
+                return self.stop_recording(id);
             }
         }
         self.close_pane_at(index, handle)
@@ -3801,6 +3842,7 @@ impl App {
             several_panes: self.tab().panes.len() > 1,
             maximised: self.tab().panes.maximized().is_some(),
             bars: self.bars_present(),
+            recording: Self::can_record(self.focused()).then(|| self.focused().session.is_recording()),
         }
     }
 
@@ -3909,6 +3951,10 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            Command::ToggleRecording => {
+                let id = self.focused().id;
+                self.toggle_recording(id)
+            }
             Command::SwitchTab(id) => {
                 if let Some(index) = self.tab_index(id) {
                     self.select_tab(index);
@@ -3917,6 +3963,157 @@ impl App {
             }
         }
     }
+}
+
+/// Recording the output of panes (see `recorder.rs`).
+impl App {
+    /// Whether the pane's output can be recorded: its process runs.
+    fn can_record(pane: &Pane) -> bool {
+        pane.session.can_record() && pane.status.is_running()
+    }
+
+    /// Changes something about a pane that may add or remove its header row (the REC pill),
+    /// and adapts the terminal's size to it.
+    fn with_strip_update<R>(&mut self, id: PaneId, change: impl FnOnce(&mut Pane) -> R) -> Option<R> {
+        let metrics = self.metrics;
+        let (index, handle) = self.locate(id)?;
+        let broadcasting = self.tabs[index].pills_for(handle);
+        let pane = self.tabs[index].panes.get_mut(handle)?;
+        let had_strip = pane.has_strip(broadcasting);
+        let result = change(pane);
+        pane.strip_changed(had_strip, broadcasting, metrics);
+        Some(result)
+    }
+
+    fn toggle_recording(&mut self, id: PaneId) -> Task<Message> {
+        if self.pane_by_id(id).is_some_and(|pane| pane.session.is_recording()) { self.stop_recording(id) } else { self.start_recording(id) }
+    }
+
+    /// Starts recording the output of pane `id` into a new file (never overwriting one).
+    /// Problems become notices; the pane is never affected by them.
+    fn start_recording(&mut self, id: PaneId) -> Task<Message> {
+        let Some(pane) = self.pane_by_id(id).filter(|pane| Self::can_record(pane) && !pane.session.is_recording()) else {
+            return Task::none();
+        };
+        let label = pane.name.clone().or_else(|| pane.host.clone()).unwrap_or_default();
+        let (folder, problem) = recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env);
+        if let Some(recorder::FolderProblem::NotAbsolute(setting)) = problem {
+            self.add_notice(i18n::fill(
+                tr("The recording folder {folder} is not an absolute path; the default folder is used."),
+                &[("folder", &printable(&setting))],
+            ));
+        }
+        let Some(folder) = folder else {
+            self.add_notice(tr("No folder for recordings could be found (no home folder).").to_owned());
+            return Task::none();
+        };
+        let now = logging::now_secs();
+        let (file, path) = match recorder::create_file(&folder, &recorder::file_name(&label, now)) {
+            Ok(created) => created,
+            Err(err) => {
+                self.recording_start_failed(&err);
+                return Task::none();
+            }
+        };
+        let shown = printable(&recorder::display_path(&path, self.recording_env.home.as_deref()));
+        let started_notice = i18n::fill(
+            tr("Recording to {path} — the log may contain sensitive data (e.g. typed commands, secrets shown on screen)."),
+            &[("path", &shown)],
+        );
+        let started = self.with_strip_update(id, |pane| {
+            let header = recorder::header(pane.name.as_deref(), pane.host.as_deref(), now);
+            let result = pane.session.start_recording(Box::new(file), header);
+            if result.is_ok() {
+                pane.recording = Some(RecordingInfo { path: path.clone(), started_notice: started_notice.clone() });
+            }
+            result
+        });
+        match started {
+            Some(Ok(())) => {
+                self.add_notice(started_notice);
+                log::info!("recording started: {}", path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()));
+            }
+            Some(Err(err)) => {
+                // The empty file is of no use.
+                let _ = std::fs::remove_file(&path);
+                self.recording_start_failed(&err);
+            }
+            None => {}
+        }
+        Task::none()
+    }
+
+    fn recording_start_failed(&mut self, err: &std::io::Error) {
+        log::warn!("could not start a recording: {}", err.kind());
+        let reason = reason_text(&recorder::reason_of(err));
+        self.add_notice(i18n::fill(tr("Could not start the recording: {reason}."), &[("reason", &reason)]));
+    }
+
+    /// Stops recording pane `id` (also called when the recording ended by itself): the file is
+    /// finished and a notice says where it is.
+    fn stop_recording(&mut self, id: PaneId) -> Task<Message> {
+        let ended = self
+            .with_strip_update(id, |pane| {
+                let reason = pane.session.stop_recording()?;
+                Some((reason, pane.recording.take()))
+            })
+            .flatten();
+        let Some((reason, info)) = ended else {
+            return Task::none();
+        };
+        let Some(info) = info else {
+            return Task::none();
+        };
+        self.notices.retain(|notice| *notice != info.started_notice);
+        let shown = printable(&recorder::display_path(&info.path, self.recording_env.home.as_deref()));
+        let name = info.path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        match reason {
+            None => {
+                log::info!("recording saved: {name}");
+                self.add_notice(i18n::fill(tr("Recording saved: {path}"), &[("path", &shown)]));
+            }
+            Some(reason) => {
+                log::warn!("recording stopped early: {name}: {reason}");
+                self.add_notice(i18n::fill(
+                    tr("Recording stopped: {reason}. Saved so far: {path}"),
+                    &[("reason", &reason_text(&reason)), ("path", &shown)],
+                ));
+            }
+        }
+        Task::none()
+    }
+
+    /// Finishes the recordings of the panes of tab `index` (the tab closes).
+    fn stop_recordings_in_tab(&mut self, index: usize) {
+        let ids: Vec<PaneId> = self.tabs[index].panes.iter().filter(|(_, pane)| pane.session.is_recording()).map(|(_, pane)| pane.id).collect();
+        for id in ids {
+            let _ = self.stop_recording(id);
+        }
+    }
+
+    /// Finishes every recording (the window closes).
+    fn stop_all_recordings(&mut self) {
+        for index in 0..self.tabs.len() {
+            self.stop_recordings_in_tab(index);
+        }
+    }
+}
+
+/// Text for a notice: control characters removed.
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// The reasons the recorder gives, in the current language (others as they are).
+fn reason_text(reason: &str) -> String {
+    match reason {
+        "the disk is full" => tr("the disk is full"),
+        "permission denied" => tr("permission denied"),
+        "the quota is used up" => tr("the quota is used up"),
+        "the disk is too slow for the output" => tr("the disk is too slow for the output"),
+        other => return other.to_owned(),
+    }
+    .to_owned()
 }
 
 /// The "What's new" card.
@@ -4132,14 +4329,15 @@ impl Pane {
             line: guard::LineBuffer::new(),
             broadcast_excluded: false,
             connection: None,
+            recording: None,
         }
     }
 
     /// Whether the header row above the canvas is shown: with a name or while
-    /// renaming, for a live pane (its mark) and while its tab `broadcasting`
-    /// (the broadcast pill).
+    /// renaming, for a live pane (its mark), while its output is recorded (the "REC"
+    /// pill) and while its tab `broadcasting` (the broadcast pill).
     fn has_strip(&self, broadcasting: bool) -> bool {
-        self.name.is_some() || self.rename.is_some() || self.live || broadcasting
+        self.name.is_some() || self.rename.is_some() || self.live || self.session.is_recording() || broadcasting
     }
 
     /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(broadcasting)`
@@ -4817,7 +5015,7 @@ mod tests {
                 _ => app.anim_env_off = true,
             }
             app.picker = Some(picker::Picker::new());
-            app.menu = Some(menu::State { position: iced::Point::new(1.0, 1.0), can_copy: false, broadcast: None, block: None, block_only: false });
+            app.menu = Some(menu::State { position: iced::Point::new(1.0, 1.0), can_copy: false, broadcast: None, recording: None, block: None, block_only: false });
             let _ = app.update(Message::AnimTick);
             assert!(!app.anims.is_active(), "case {case}");
             assert_eq!(app.anims.value(anim::Key::Picker, Instant::now(), 1.0), 1.0);
@@ -4852,7 +5050,7 @@ mod tests {
             let mut app = app();
             theme::dim::set_ui_scale(percent);
             let id = app.focused().id;
-            app.menu = Some(menu::State { position: iced::Point::new(10.0, 20.0), can_copy: true, broadcast: Some((id, false)), block: None, block_only: false });
+            app.menu = Some(menu::State { position: iced::Point::new(10.0, 20.0), can_copy: true, broadcast: Some((id, false)), recording: None, block: None, block_only: false });
             app.pending_paste = Some(broadcast::PendingPaste { source: id, text: "a\nb".into(), panes: 3 });
             app.pending_run = Some(guard::PendingRun {
                 origin: Origin::InputLine(app.tab().id),
@@ -4949,7 +5147,7 @@ mod tests {
         let _ = app.update(Message::View(id, ViewEvent::BlockMenu { block, position }));
         assert_eq!(
             app.menu,
-            Some(menu::State { position, can_copy: false, broadcast: None, block: Some(target), block_only: true })
+            Some(menu::State { position, can_copy: false, broadcast: None, recording: None, block: Some(target), block_only: true })
         );
         let _ = app.view();
         // A right click inside the block adds them to the usual menu.
@@ -4990,7 +5188,7 @@ mod tests {
         let position = iced::Point::new(10.0, 20.0);
         let _ = app.update(Message::View(first_id, ViewEvent::ContextMenu { position, block: None }));
         assert_eq!(app.tab().focus, first);
-        assert_eq!(app.menu, Some(menu::State { position, can_copy: false, broadcast: None, block: None, block_only: false }));
+        assert_eq!(app.menu, Some(menu::State { position, can_copy: false, broadcast: None, recording: Some((first_id, false)), block: None, block_only: false }));
 
         // "Select all" closes the menu and selects; afterwards Copy is available.
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::SelectAll)));
@@ -8150,15 +8348,15 @@ mod tests {
         };
         open(&mut app);
         assert_eq!(app.menu_highlight, None);
-        // Down skips "Copy" (no selection) and lands on "Paste"; Up from there wraps to the last row.
+        // Down skips "Copy" (no selection) and lands on "Paste"; Up from there wraps to the last row (the recording entry).
         named_key(&mut app, Named::ArrowDown, Modifiers::empty());
         assert_eq!(app.menu_highlight, Some(1));
         named_key(&mut app, Named::ArrowUp, Modifiers::empty());
-        assert_eq!(app.menu_highlight, Some(9));
+        assert_eq!(app.menu_highlight, Some(10));
         named_key(&mut app, Named::Home, Modifiers::empty());
         assert_eq!(app.menu_highlight, Some(1));
         named_key(&mut app, Named::End, Modifiers::empty());
-        assert_eq!(app.menu_highlight, Some(9));
+        assert_eq!(app.menu_highlight, Some(10));
         assert!(app.menu.is_some());
         // Escape only closes the menu.
         escape(&mut app);
@@ -8389,5 +8587,383 @@ mod tests {
         }
         colors::set_scheme(colors::Scheme::PatinaDark);
         theme::dim::set_ui_scale(100);
+    }
+
+    // ---- Recording output ----
+
+    fn recording_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("patina-app-rec-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// An app whose recordings go below `dir` (never into the real documents folder).
+    fn recording_app(dir: &Path) -> App {
+        let mut app = app();
+        set_recording_dir(&mut app, dir);
+        app
+    }
+
+    fn set_recording_dir(app: &mut App, dir: &Path) {
+        app.recording_env =
+            recorder::Env { home: Some(dir.join("home")), xdg_config_home: Some(dir.join("config")), xdg_documents_dir: Some(dir.join("docs")) };
+    }
+
+    fn recording_path(app: &App, id: PaneId) -> PathBuf {
+        app.pane_by_id(id).and_then(|pane| pane.recording.as_ref()).expect("the pane records").path.clone()
+    }
+
+    fn log_files(dir: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("docs").join("patina-protokolle"))
+            .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+            .unwrap_or_default();
+        files.sort();
+        files
+    }
+
+    fn lines_of(app: &App, id: PaneId) -> usize {
+        usize::from(app.pane_by_id(id).unwrap().session.window_size().num_lines)
+    }
+
+    #[test]
+    fn recording_from_the_menu_shows_the_pill_and_notices_and_writes_plain_text() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = recording_dir("menu");
+        let mut app = recording_app(&dir);
+        let id = app.focused().id;
+        let area = Size::new(800.0, 400.0);
+        let _ = app.update(Message::View(id, ViewEvent::Resized(area)));
+        let before = lines_of(&app, id);
+        assert!(!app.focused().has_strip(false));
+
+        // The right-click menu offers to start.
+        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 20.0), block: None }));
+        let state = app.menu.expect("menu");
+        assert_eq!(state.recording, Some((id, false)));
+        assert_eq!(menu::extras(&state).last().map(|extra| extra.label), Some("Record output"));
+        let _ = app.update(Message::Menu(menu::Message::ToggleRecording(id)));
+        assert!(app.menu.is_none());
+
+        // The pane records: pill row, a hint with the path, a private file in the default folder.
+        assert!(app.focused().session.is_recording());
+        assert!(app.focused().has_strip(false), "the REC pill needs the header row");
+        let path = recording_path(&app, id);
+        assert_eq!(path.parent(), Some(dir.join("docs").join("patina-protokolle").as_path()));
+        assert!(path.file_name().unwrap().to_string_lossy().starts_with("pane-"));
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        let hint = app.notices.iter().find(|notice| notice.starts_with("Recording to ")).expect("start hint").clone();
+        assert!(hint.contains(&path.display().to_string()) && hint.contains("may contain sensitive data"), "{hint}");
+        // The header row cost the shell one row of its size.
+        let shrunk = Size::new(area.width, area.height - panename::strip_height());
+        assert_eq!(lines_of(&app, id), grid_size(shrunk, app.metrics).lines);
+        assert!(lines_of(&app, id) < before);
+        let _ = app.view();
+
+        // While recording the menu offers to stop.
+        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 20.0), block: None }));
+        assert_eq!(menu::extras(&app.menu.unwrap()).last().map(|extra| extra.label), Some("Stop recording"));
+        app.menu = None;
+
+        type_text(&mut app, "echo recorded-$((6*7))");
+        enter(&mut app);
+        assert!(wait_for(&app, "recorded-42"), "{}", screen(&app));
+        // The pill stops it.
+        let _ = app.update(Message::RecordingStop(id));
+        assert!(!app.focused().session.is_recording() && app.focused().recording.is_none());
+        assert!(!app.focused().has_strip(false));
+        assert_eq!(lines_of(&app, id), before, "the row is given back");
+        assert!(!app.notices.iter().any(|notice| notice.starts_with("Recording to ")), "{:?}", app.notices);
+        assert!(app.notices.iter().any(|notice| *notice == format!("Recording saved: {}", path.display())), "{:?}", app.notices);
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# Patina output log\n# Pane: (unnamed)\n# Started: 20"), "{text}");
+        assert!(text.contains(&format!("# Patina {}\n\n", env!("CARGO_PKG_VERSION"))));
+        assert!(text.lines().any(|line| line == "recorded-42"), "{text}");
+        assert!(text.contains("echo recorded-$((6*7))"), "the shell's echo of the typed command is in it");
+        assert!(text.trim_end().lines().last().unwrap().starts_with("# Recording ended 20"), "{text}");
+        assert!(!text.contains('\u{1b}') && !text.contains('\r'), "plain text only: {text:?}");
+        // Nothing is written after the stop, and a second stop does nothing.
+        let _ = app.update(Message::RecordingStop(id));
+        assert_eq!(log_files(&dir).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_palette_offers_start_or_stop_for_the_focused_pane() {
+        let dir = recording_dir("palette");
+        let mut app = recording_app(&dir);
+        let find = |app: &App| {
+            palette_entries::build(&app.palette_snapshot())
+                .into_iter()
+                .filter(|entry| entry.command == palette_entries::Command::ToggleRecording)
+                .map(|entry| entry.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(find(&app), ["Record output"]);
+        let _ = app.run_command(palette_entries::Command::ToggleRecording);
+        assert!(app.focused().session.is_recording());
+        assert_eq!(find(&app), ["Stop recording"]);
+        let _ = app.run_command(palette_entries::Command::ToggleRecording);
+        assert!(!app.focused().session.is_recording());
+        assert_eq!(find(&app), ["Record output"]);
+        // Through the palette's own list, in German too.
+        i18n::set_language(i18n::Lang::De);
+        let entries = palette_entries::build(&app.palette_snapshot());
+        let entry = entries.iter().find(|entry| entry.command == palette_entries::Command::ToggleRecording).unwrap();
+        assert_eq!(entry.title, "Ausgabe aufzeichnen");
+        i18n::set_language(i18n::Lang::En);
+        // An ended pane cannot be recorded.
+        let id = app.focused().id;
+        app.focused_mut().status = connection::Status::Ended { code: Some(0) };
+        assert!(find(&app).is_empty());
+        let _ = app.update(Message::Menu(menu::Message::ToggleRecording(id)));
+        assert!(!app.focused().session.is_recording());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn panes_record_independently_and_broadcast_does_not_record() {
+        let dir = recording_dir("two");
+        let mut app = recording_app(&dir);
+        let first = app.focused().id;
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBeside)));
+        let second = app.focused().id;
+        assert_ne!(first, second);
+        let _ = app.start_recording(first);
+        assert!(app.pane_by_id(first).unwrap().session.is_recording());
+        assert!(!app.pane_by_id(second).unwrap().session.is_recording(), "recording is per pane");
+        // Broadcast to both panes records only the one that was started.
+        app.set_broadcast(0, true);
+        assert!(!app.pane_by_id(second).unwrap().session.is_recording());
+        app.set_broadcast(0, false);
+        assert_eq!(log_files(&dir).len(), 1);
+        // The second one gets its own file (same second: a numbered name).
+        let _ = app.start_recording(second);
+        let files = log_files(&dir);
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert_ne!(recording_path(&app, first), recording_path(&app, second));
+        // Stopping one leaves the other running.
+        let _ = app.stop_recording(first);
+        assert!(!app.pane_by_id(first).unwrap().session.is_recording());
+        assert!(app.pane_by_id(second).unwrap().session.is_recording());
+        let _ = app.stop_recording(second);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closing_a_pane_or_tab_finishes_the_file() {
+        let dir = recording_dir("close");
+        let mut app = recording_app(&dir);
+        let first = app.focused().id;
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBeside)));
+        let second = app.focused().id;
+        let _ = app.start_recording(second);
+        let path = recording_path(&app, second);
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::ClosePane)));
+        assert!(app.pane_by_id(second).is_none());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.trim_end().lines().last().unwrap().starts_with("# Recording ended "), "{text}");
+        assert!(app.notices.iter().any(|notice| notice.starts_with("Recording saved: ")), "{:?}", app.notices);
+
+        // The shell of a pane ends: the pane closes and the file is complete.
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBeside)));
+        let third = app.focused().id;
+        let _ = app.start_recording(third);
+        let path = recording_path(&app, third);
+        let _ = app.update(Message::Term(third, TermEvent::Exit(Some(0))));
+        assert!(app.pane_by_id(third).is_none());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("# Recording ended "));
+
+        // A whole tab.
+        app.new_tab();
+        let in_tab = app.focused().id;
+        let _ = app.start_recording(in_tab);
+        let path = recording_path(&app, in_tab);
+        let _ = app.close_tab(1);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("# Recording ended "));
+        assert!(app.pane_by_id(first).is_some());
+        // Quitting finishes what still runs.
+        let _ = app.start_recording(first);
+        let path = recording_path(&app, first);
+        let _ = app.update(Message::CloseRequested);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("# Recording ended "));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_ended_connection_finishes_its_recording_with_the_last_output() {
+        let dir = recording_dir("ended");
+        let mut app = app();
+        set_recording_dir(&mut app, &dir);
+        launch_script(&mut app, "read line; echo got-$line; exit 4");
+        let id = open_host(&mut app, "web01");
+        let _ = app.start_recording(id);
+        assert_eq!(app.pane_by_id(id).unwrap().name.as_deref(), Some("admin@web01"));
+        let path = recording_path(&app, id);
+        assert!(path.file_name().unwrap().to_string_lossy().starts_with("admin_web01-"), "{path:?}");
+        app.pane_by_id(id).unwrap().session.write(b"x\n".to_vec());
+        finish(&mut app, id);
+        assert_eq!(status_of(&app, id), connection::Status::Ended { code: Some(4) });
+        assert!(!app.pane_by_id(id).unwrap().session.is_recording(), "the recording ended with the process");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# Patina output log\n# Pane: admin@web01\n"), "{text}");
+        assert!(text.lines().any(|line| line == "got-x"), "{text}");
+        assert!(text.trim_end().lines().last().unwrap().starts_with("# Recording ended "));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A writer that fails at once, like a full disk.
+    struct FullDisk;
+
+    impl std::io::Write for FullDisk {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::StorageFull.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::StorageFull.into())
+        }
+    }
+
+    #[test]
+    fn a_full_disk_ends_the_recording_with_a_notice_and_the_pane_keeps_working() {
+        let dir = recording_dir("full");
+        let mut app = recording_app(&dir);
+        let id = app.focused().id;
+        let path = dir.join("never-created.log");
+        let started = app.with_strip_update(id, |pane| {
+            pane.recording = Some(RecordingInfo { path: path.clone(), started_notice: String::new() });
+            pane.session.start_recording(Box::new(FullDisk), "header\n".into())
+        });
+        assert!(matches!(started, Some(Ok(()))));
+        type_text(&mut app, "echo still-works-$((6*7))");
+        enter(&mut app);
+        assert!(wait_for(&app, "still-works-42"), "{}", screen(&app));
+        // The writer has noticed; the next wake-up of the pane ends the recording.
+        let end = Instant::now() + Duration::from_secs(5);
+        while app.focused().session.recording_failure().is_none() {
+            assert!(Instant::now() < end, "the failure was not reported");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        assert!(!app.focused().session.is_recording() && !app.focused().has_strip(false));
+        let notice = app.notices.iter().find(|notice| notice.starts_with("Recording stopped:")).expect("notice").clone();
+        assert!(notice.contains("the disk is full") && notice.contains("Saved so far:"), "{notice}");
+        // The terminal is unharmed.
+        type_text(&mut app, "echo after-$((6*7))");
+        enter(&mut app);
+        assert!(wait_for(&app, "after-42"), "{}", screen(&app));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_problems_become_notices_and_never_a_crash() {
+        let dir = recording_dir("problems");
+        let mut app = recording_app(&dir);
+        let id = app.focused().id;
+        // A relative folder: refused, the default is used.
+        app.settings.recording.folder = "relative/dir".into();
+        let _ = app.start_recording(id);
+        assert!(app.focused().session.is_recording());
+        assert!(app.notices.iter().any(|notice| notice.contains("relative/dir") && notice.contains("not an absolute path")), "{:?}", app.notices);
+        assert!(recording_path(&app, id).starts_with(dir.join("docs").join("patina-protokolle")));
+        assert!(!Path::new("relative/dir").exists());
+        let _ = app.stop_recording(id);
+        // The folder of the setting is used when it is fine (created on demand).
+        app.settings.recording.folder = dir.join("mine").join("logs").display().to_string();
+        let _ = app.start_recording(id);
+        assert!(recording_path(&app, id).starts_with(dir.join("mine").join("logs")));
+        let _ = app.stop_recording(id);
+        // A file where the folder should be.
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        app.settings.recording.folder = blocker.display().to_string();
+        app.notices.clear();
+        let _ = app.start_recording(id);
+        assert!(!app.focused().session.is_recording() && !app.focused().has_strip(false));
+        assert!(app.notices.iter().any(|notice| notice.starts_with("Could not start the recording:")), "{:?}", app.notices);
+        // No home and no folder at all.
+        app.settings.recording.folder.clear();
+        app.recording_env = recorder::Env::default();
+        app.notices.clear();
+        let _ = app.start_recording(id);
+        assert!(!app.focused().session.is_recording());
+        assert!(app.notices.iter().any(|notice| notice.contains("No folder for recordings")), "{:?}", app.notices);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_restored_session_never_records() {
+        let dir = recording_dir("restore");
+        let file = dir.join("state").join("patina").join("session.json");
+        let (mut app, _task) = App::with_state(sh(), Some(file.clone()), true);
+        set_recording_dir(&mut app, &dir);
+        let id = app.focused().id;
+        let _ = app.start_recording(id);
+        assert!(app.focused().session.is_recording());
+        let _ = app.update(Message::Housekeeping);
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(!saved.to_lowercase().contains("record"), "{saved}");
+        let (restored, _task) = App::with_state(sh(), Some(file), true);
+        assert!(restored.tabs.iter().all(|tab| tab.panes.iter().all(|(_, pane)| !pane.session.is_recording() && pane.recording.is_none())));
+        let _ = app.stop_recording(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_rec_pill_builds_in_both_schemes_and_scales() {
+        let dir = recording_dir("view");
+        let cases = [(colors::Scheme::PatinaDark, 100), (colors::Scheme::PatinaLight, 100), (colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)];
+        for (scheme, percent) in cases {
+            colors::set_scheme(scheme);
+            theme::dim::set_ui_scale(percent);
+            let mut app = recording_app(&dir);
+            let id = app.focused().id;
+            let _ = app.update(Message::View(id, ViewEvent::Resized(Size::new(800.0, 400.0))));
+            let _ = app.start_recording(id);
+            assert!(app.focused().has_strip(false));
+            let _ = app.view();
+            // Together with the other pills.
+            app.set_broadcast(0, true);
+            let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBeside)));
+            let _ = app.update(Message::Menu(menu::Message::Choose(Action::MaximizePane)));
+            let _ = app.view();
+            let _ = app.stop_recording(id);
+        }
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        theme::dim::set_ui_scale(100);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_recording_folder_setting_is_edited_and_applied_like_the_other_texts() {
+        let mut state = settings_ui::State::with_hosts(settings_hosts::State::with_paths(None, None));
+        let settings = config::Settings::default();
+        let keymap = Keymap::default();
+        // Typing is applied once the typing pauses (or the page is left), not on every key.
+        let outcome = state.update(settings_ui::Message::Hosts(settings_hosts::Msg::FolderInput("/data/logs".into())), &settings, &keymap);
+        assert_eq!(outcome, settings_ui::Outcome::Nothing);
+        // Other text fields that were never shown are not touched by it.
+        match state.finish(&settings) {
+            Some(new) => {
+                assert_eq!(new.recording.folder, "/data/logs");
+                assert_eq!(new.broadcast, settings.broadcast);
+            }
+            None => panic!("the typed folder is handed over when the dialog closes"),
+        }
+        // A relative path is kept as typed (the page warns, starting a recording refuses it).
+        let _ = state.update(settings_ui::Message::Hosts(settings_hosts::Msg::FolderInput(" rel/x ".into())), &settings, &keymap);
+        assert_eq!(state.finish(&settings).map(|new| new.recording.folder), Some("rel/x".to_owned()));
+        // The page builds with the placeholder, the hint and the warnings.
+        for typed in ["", "rel/x", &"y".repeat(300)] {
+            let mut dialog = settings_ui::State::with_hosts(settings_hosts::State::with_paths(None, None));
+            dialog.category = settings_ui::Category::Terminal;
+            dialog.hosts.default_folder = "~/Documents/patina-protokolle".into();
+            let _ = dialog.update(settings_ui::Message::Hosts(settings_hosts::Msg::FolderInput(typed.into())), &settings, &keymap);
+            let mut app = app();
+            app.settings_dialog = Some(dialog);
+            let _ = app.view();
+        }
     }
 }

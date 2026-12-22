@@ -27,6 +27,8 @@ pub const MAX_TABS: usize = 200;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Action,
+    /// Start or stop recording the output of the focused pane.
+    Recording,
     Tab,
     Settings,
     HostList,
@@ -38,7 +40,7 @@ impl Kind {
     /// The small tag at the end of a row; actions need none.
     pub fn tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action => None,
+            Kind::Action | Kind::Recording => None,
             Kind::Tab => Some(tr("Tab")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
@@ -49,7 +51,7 @@ impl Kind {
     /// The tag's English text (the other language is searched too).
     fn english_tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action => None,
+            Kind::Action | Kind::Recording => None,
             Kind::Tab => Some("Tab"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
@@ -71,6 +73,8 @@ pub enum Command {
     SwitchTab(TabId),
     /// The "What's new" card (the latest releases).
     WhatsNew,
+    /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
+    ToggleRecording,
 }
 
 /// One line of the palette.
@@ -125,6 +129,8 @@ pub struct Snapshot<'a> {
     pub maximised: bool,
     /// A notice, crash or update bar with buttons is shown.
     pub bars: bool,
+    /// The focused pane can be recorded: `Some(true)` while it is being recorded.
+    pub recording: Option<bool>,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -178,6 +184,7 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
 pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
     actions(snapshot, &mut entries);
+    recording(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     settings_pages(&mut entries);
     host_lists(snapshot, &mut entries);
@@ -198,6 +205,24 @@ fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             command: Command::Action(action),
         });
     }
+}
+
+/// "Record output" or "Stop recording", depending on the focused pane.
+fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let Some(active) = snapshot.recording else {
+        return;
+    };
+    let english = if active { "Stop recording" } else { "Record output" };
+    let other = i18n::other_language();
+    out.push(PaletteEntry {
+        id: "recording:toggle".to_owned(),
+        kind: Kind::Recording,
+        title: tr(english).to_owned(),
+        alt_title: Some(tr_in(other, english).to_owned()),
+        hint: None,
+        shortcut: None,
+        command: Command::ToggleRecording,
+    });
 }
 
 fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
@@ -307,6 +332,7 @@ mod tests {
             several_panes: true,
             maximised: false,
             bars: true,
+            recording: Some(false),
         }
     }
 
@@ -441,6 +467,26 @@ mod tests {
         let tab = entries.iter().find(|entry| entry.kind == Kind::Tab).unwrap();
         assert_eq!(tab.title, "xy");
         assert_eq!(tab.hint.as_deref(), Some("host"));
+    }
+
+    #[test]
+    fn recording_is_offered_as_start_or_stop_depending_on_the_pane() {
+        let keymap = Keymap::default();
+        let find = |recording: Option<bool>| {
+            let entries = build(&Snapshot { recording, ..snapshot(&keymap) });
+            entries.into_iter().filter(|entry| entry.command == Command::ToggleRecording).collect::<Vec<_>>()
+        };
+        let start = find(Some(false));
+        assert_eq!(start.len(), 1, "exactly one entry, never a second one for the same thing");
+        assert_eq!((start[0].title.as_str(), start[0].alt_title.as_deref()), ("Record output", Some("Ausgabe aufzeichnen")));
+        let stop = find(Some(true));
+        assert_eq!(stop.len(), 1);
+        assert_eq!((stop[0].title.as_str(), stop[0].alt_title.as_deref()), ("Stop recording", Some("Aufzeichnung beenden")));
+        assert_eq!(start[0].id, stop[0].id, "one id for the recent list");
+        // A pane that cannot be recorded (no process) offers nothing.
+        assert!(find(None).is_empty());
+        // It is not an action of the keymap: no shortcut, no duplicate in the action list.
+        assert!(start[0].shortcut.is_none());
     }
 
     #[test]

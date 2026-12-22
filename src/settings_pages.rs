@@ -614,7 +614,7 @@ pub(crate) fn range_hint(min: u32, max: u32, whole: bool) -> String {
 // Terminal
 // ---------------------------------------------------------------------------
 
-pub fn terminal<'a>(settings: &'a Settings, edits: &'a Edits) -> Element<'a, Message> {
+pub fn terminal<'a>(settings: &'a Settings, edits: &'a Edits, hosts: &'a crate::settings_hosts::State) -> Element<'a, Message> {
     let shapes = vec![
         (CursorShapeSetting::Block, tr("Block").to_owned()),
         (CursorShapeSetting::Beam, tr("Beam").to_owned()),
@@ -662,6 +662,7 @@ pub fn terminal<'a>(settings: &'a Settings, edits: &'a Edits) -> Element<'a, Mes
             )],
         ),
         section(Some(tr("Notifications")), notification_rows(settings)),
+        section(Some(tr("Recording")), crate::settings_hosts::recording_rows(hosts, settings)),
     ])
 }
 

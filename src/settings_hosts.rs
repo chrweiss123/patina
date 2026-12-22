@@ -45,6 +45,8 @@ const SAMPLE_HOST: &str = "dns-live-01";
 pub enum Msg {
     PerTabInput(String),
     PatternInput(String),
+    /// Text typed into the folder field of the recording section (Terminal page).
+    FolderInput(String),
     SampleInput(String),
     Commands(text_editor::Action),
     ResetCommands,
@@ -139,6 +141,13 @@ pub struct State {
     /// Typed hosts-per-tab text that has not (yet) become the value.
     pub per_tab_edit: Option<String>,
     pub pattern: String,
+    /// Typed folder for recordings that is not applied yet (`None`: the setting is shown).
+    pub folder: Option<String>,
+    /// The folder recordings go to when the setting is empty, as shown (`~` for the home folder).
+    pub default_folder: String,
+    /// Which of the pending texts were edited (the others are not read: their fields may never have been shown).
+    pattern_edited: bool,
+    commands_edited: bool,
     pub sample: String,
     pub commands: text_editor::Content,
     /// Time of the last pattern or command edit that is not applied yet.
@@ -157,7 +166,11 @@ pub struct State {
 impl State {
     /// State with the real files (`None` in tests).
     pub fn new() -> Self {
-        Self::with_paths(lists::default_path(), history::default_path())
+        let mut state = Self::with_paths(lists::default_path(), history::default_path());
+        let env = crate::recorder::Env::from_process();
+        state.default_folder =
+            crate::recorder::default_folder(&env).map(|path| crate::recorder::display_path(&path, env.home.as_deref())).unwrap_or_default();
+        state
     }
 
     pub fn with_paths(lists_path: Option<PathBuf>, history_path: Option<PathBuf>) -> Self {
@@ -166,6 +179,10 @@ impl State {
             history_path,
             per_tab_edit: None,
             pattern: String::new(),
+            folder: None,
+            default_folder: String::new(),
+            pattern_edited: false,
+            commands_edited: false,
             sample: SAMPLE_HOST.to_owned(),
             commands: text_editor::Content::new(),
             pending_since: None,
@@ -184,6 +201,8 @@ impl State {
     pub fn open(&mut self, settings: &Settings) {
         self.per_tab_edit = None;
         self.pending_since = None;
+        self.pattern_edited = false;
+        self.commands_edited = false;
         self.pattern = settings.broadcast.live_pattern.clone();
         self.commands = text_editor::Content::with_text(&commands_text(&settings.broadcast.confirm_commands));
         self.confirm_clear = false;
@@ -205,6 +224,7 @@ impl State {
         if self.pending_since.is_some() {
             return;
         }
+        self.folder = None;
         self.pattern = settings.broadcast.live_pattern.clone();
         if commands_from_text(&self.commands.text()).0 != settings.broadcast.confirm_commands {
             self.commands = text_editor::Content::with_text(&commands_text(&settings.broadcast.confirm_commands));
@@ -219,14 +239,20 @@ impl State {
     /// (and they change something). Afterwards nothing is pending.
     pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
         self.pending_since.take()?;
+        let mut settings = current.clone();
         let pattern = self.pattern.trim();
         // A pattern the config file would reject is not applied (the page shows why).
-        let settings = if config::usable_text(pattern) {
-            Change::LivePattern(pattern.to_owned()).applied_to(current)
-        } else {
-            current.clone()
-        };
-        let settings = Change::ConfirmCommands(commands_from_text(&self.commands.text()).0).applied_to(&settings);
+        if self.pattern_edited && config::usable_text(pattern) {
+            settings = Change::LivePattern(pattern.to_owned()).applied_to(&settings);
+        }
+        if self.commands_edited {
+            settings = Change::ConfirmCommands(commands_from_text(&self.commands.text()).0).applied_to(&settings);
+        }
+        if let Some(folder) = self.folder.as_deref().map(str::trim).filter(|folder| config::usable_text(folder)) {
+            settings = Change::RecordingFolder(folder.to_owned()).applied_to(&settings);
+        }
+        self.pattern_edited = false;
+        self.commands_edited = false;
         (settings != *current).then_some(settings)
     }
 
@@ -249,6 +275,12 @@ impl State {
             }
             Msg::PatternInput(text) => {
                 self.pattern = text;
+                self.pattern_edited = true;
+                self.pending_since = Some(Instant::now());
+                None
+            }
+            Msg::FolderInput(text) => {
+                self.folder = Some(text);
                 self.pending_since = Some(Instant::now());
                 None
             }
@@ -260,12 +292,14 @@ impl State {
                 let edit = action.is_edit();
                 self.commands.perform(action);
                 if edit {
+                    self.commands_edited = true;
                     self.pending_since = Some(Instant::now());
                 }
                 None
             }
             Msg::ResetCommands => {
                 self.commands = text_editor::Content::with_text(&commands_text(&config::default_confirm_commands()));
+                self.commands_edited = true;
                 self.pending_since = Some(Instant::now());
                 self.flush(current)
             }
@@ -533,6 +567,28 @@ fn groups<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> 
         switch(settings.hosts.keep_ended_connections, Change::HostsKeepEnded),
     ));
     section(Some(tr("Groups")), rows)
+}
+
+/// The rows of the recording section on the Terminal page: the folder field with the
+/// default as its placeholder, and what to know about the files.
+pub(crate) fn recording_rows<'a>(state: &'a State, settings: &'a Settings) -> Vec<Element<'a, Message>> {
+    let shown = state.folder.as_deref().unwrap_or(&settings.recording.folder);
+    let placeholder = if state.default_folder.is_empty() { tr("Folder for recordings") } else { state.default_folder.as_str() };
+    let mut rows = vec![setting(
+        tr("Recording folder").to_owned(),
+        Some(
+            tr("Where Record output saves its text files (plain text, readable only by you). Empty: the default shown in grey. The recordings can contain sensitive data.")
+                .to_owned(),
+        ),
+        field("recording-folder", placeholder, shown, |text| msg(Msg::FolderInput(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH))),
+    )];
+    let trimmed = shown.trim();
+    if !config::usable_text(trimmed) {
+        rows.push(error_hint(tr("The folder is too long (at most 200 characters).").to_owned()));
+    } else if !crate::recorder::folder_setting_is_absolute(trimmed) {
+        rows.push(error_hint(tr("Use an absolute path (or one starting with ~/); otherwise the default folder is used.").to_owned()));
+    }
+    rows
 }
 
 fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {

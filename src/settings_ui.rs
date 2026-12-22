@@ -112,6 +112,8 @@ pub enum Change {
     NotifyEnabled(bool),
     /// Seconds a command must run to notify.
     NotifyAfterSecs(u32),
+    /// Folder for recordings (empty: the default).
+    RecordingFolder(String),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -147,6 +149,7 @@ impl Change {
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
+            Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,
@@ -356,7 +359,7 @@ impl State {
             let page: Element<'a, Message> = match self.category {
                 Category::General => settings_pages::general(settings),
                 Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
-                Category::Terminal => settings_pages::terminal(settings, &self.edits),
+                Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
                 Category::Hosts => settings_hosts::view(&self.hosts, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             };
@@ -541,6 +544,7 @@ mod tests {
             (Change::ShellIntegration(false), Box::new(|s| s.shell.integration = false)),
             (Change::NotifyEnabled(false), Box::new(|s| s.notifications.enabled = false)),
             (Change::NotifyAfterSecs(90), Box::new(|s| s.notifications.finished_after_secs = 90)),
+            (Change::RecordingFolder("/tmp/x".into()), Box::new(|s| s.recording.folder = "/tmp/x".into())),
             (Change::HostsSshConfig(false), Box::new(|s| s.hosts.ssh_config = false)),
             (Change::HostsLists(false), Box::new(|s| s.hosts.lists = false)),
             (Change::HostsHistory(false), Box::new(|s| s.hosts.history = false)),

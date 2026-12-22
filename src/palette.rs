@@ -401,6 +401,7 @@ mod tests {
             several_panes: true,
             maximised: false,
             bars: false,
+            recording: Some(false),
         })
     }
 
@@ -672,6 +673,7 @@ mod tests {
             several_panes: false,
             maximised: false,
             bars: false,
+            recording: Some(false),
         });
         let page = built.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
         assert_eq!(page.title, "Einstellungen: Darstellung");

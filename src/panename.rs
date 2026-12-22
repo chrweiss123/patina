@@ -57,6 +57,9 @@ pub struct Strip<'a, M> {
     pub focused: bool,
     /// The broadcast pill, while the tab broadcasts.
     pub broadcast: Option<Element<'a, M>>,
+    /// The pane's output is being recorded: its "REC" pill, which stops the recording
+    /// when clicked, sends this message.
+    pub recording: Option<M>,
     /// The pane is shown alone in its tab: its "maximised" pill, which restores the
     /// layout when clicked, sends this message.
     pub maximised: Option<M>,
@@ -65,13 +68,13 @@ pub struct Strip<'a, M> {
     pub drag: Option<M>,
 }
 
-/// The header row above the terminal: pills first (broadcast, live, maximised), then the
+/// The header row above the terminal: pills first (broadcast, live, recording, maximised), then the
 /// name. Without pills the name itself is a pill (verdigris when focused);
 /// next to pills it is plain text, as in the drafts. While renaming, the input
 /// field takes the name's place. The row keeps its height either way.
 pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMsg) -> M + 'a) -> Element<'a, M> {
-    let Strip { name, rename, live, focused, broadcast, maximised, drag } = strip;
-    let with_pills = live || broadcast.is_some() || maximised.is_some();
+    let Strip { name, rename, live, focused, broadcast, recording, maximised, drag } = strip;
+    let with_pills = live || broadcast.is_some() || recording.is_some() || maximised.is_some();
     let size = theme::dim::font_small();
     let name_element: Option<Element<'a, M>> = match rename {
         Some(state) => Some(
@@ -108,6 +111,9 @@ pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMs
     if live {
         items.push(crate::guard::live_tag());
     }
+    if let Some(stop) = recording {
+        items.push(recording_pill(stop));
+    }
     if let Some(restore) = maximised {
         items.push(maximised_pill(restore));
     }
@@ -117,6 +123,14 @@ pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMs
         .height(Length::Fixed(theme::dim::pane_strip_row()))
         .align_y(iced::alignment::Vertical::Center)
         .into()
+}
+
+/// The "REC" pill (live tone, like the LIVE mark); a click stops the recording.
+fn recording_pill<'a, M: Clone + 'a>(stop: M) -> Element<'a, M> {
+    let pill = container(text("REC").size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))
+        .padding(theme::pill_padding())
+        .style(theme::pill_style(theme::PillKind::Live));
+    mouse_area(pill).on_press(stop).interaction(iced::mouse::Interaction::Pointer).into()
 }
 
 /// The "maximised" pill; a click on it brings the other panes back.

@@ -293,6 +293,43 @@ fixed options and `--` before the texts, on its own thread and stopped after 3
 seconds; if it is not installed or fails, nothing happens. At most one
 notification per pane every 5 seconds and five per minute are sent.
 
+## Recording output
+
+Right-click a pane and choose **Record output** (or run "Record output" from
+the [command palette](#command-palette)) to write what the pane shows to a text
+file. A red **REC** pill appears on the pane; click it, or choose **Stop
+recording**, to end the recording. Recording is per pane, never starts by
+itself, is not part of broadcast and is not restored with the session.
+
+* The file is plain text: colours, cursor movement, window titles, links and
+  other escape sequences are removed. A lone carriage return restarts the line
+  (a progress bar leaves its last state), backspace deletes, tabs stay, other
+  control characters and text-direction controls are dropped.
+* It is a transcript of the **output**. What you type appears where the shell
+  echoes it; a password typed at a prompt that does not echo is not recorded.
+  The log can still contain sensitive data (typed commands, secrets shown on
+  screen). Patina says so when a recording starts. Keep the files private, as
+  they are by default.
+* While a full-screen program (vim, htop, ...) has the screen, nothing is
+  recorded; one line, `[full-screen program: output not recorded]`, marks each
+  switch.
+* The file starts with `# Patina output log`, the pane name or host as shown,
+  the start time (UTC) and the Patina version, and ends with
+  `# Recording ended <time>`. Names look like `<pane or host>-<YYYYmmdd-HHMMSS>.log`
+  (UTC; the name is reduced to letters, digits, `.`, `_` and `-`). A file is
+  never overwritten and a symbolic link in its place is never followed: a
+  taken name gets a number.
+* Folder: `$XDG_DOCUMENTS_DIR/patina-protokolle` (from the environment, else
+  `user-dirs.dirs`, else `~/Documents`); change it under **Settings, Terminal,
+  Recording** or with `[recording] folder = "/path"` (an absolute path or one
+  starting with `~/`; a relative one is refused and the default is used). The
+  folder is created with mode 700, files have mode 600.
+* The output is written by a separate thread, so a slow disk never stalls the
+  terminal. If the disk fills up or cannot keep up, the recording stops with a
+  notice; the pane is not affected. Files are finished when you stop, when the
+  pane or tab closes, when the process ends and when Patina quits.
+* Nothing recorded is written to `patina.log` or sent anywhere.
+
 ## Groups and broadcast
 
 A host group opens one pane per host, each running its own program (such as
@@ -406,6 +443,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Shell integration      | on / off (command blocks; takes effect for new panes) |
 | Terminal           | Notify when long commands finish | on / off, and the minimum duration in seconds (10; 1 to 3600) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
+| Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](#recording-output)) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
 | Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
 | Hosts & Broadcast  | Layout                 | Grid, spread over tabs; All in one tab              |
@@ -474,6 +512,9 @@ integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 [notifications]
 enabled = true             # desktop notification when a long command ends out of sight
 finished_after_secs = 10   # 1 to 3600
+
+[recording]
+folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
 
 [keys]                     # only overrides; chord = ctrl/shift/alt + key
 new_tab = "ctrl+shift+t"
@@ -624,6 +665,9 @@ overridden under Settings, General, Language.
 - The configuration, session, host list and history files have mode 600 in
   directories with mode 700 and are written atomically. They are read
   defensively (size limits, no code is ever executed from them).
+- Recording output is started only by you, per pane, and writes private files
+  (mode 600) that never overwrite or follow links; the log can contain
+  sensitive data (see [Recording output](#recording-output)).
 - Notifications send the program name, exit code and duration of a finished
   command (never arguments or output) to `notify-send`, started without a shell
   (see [Notifications](#notifications)).

@@ -14,6 +14,9 @@
 //! The bytes the terminal gets are the bytes the PTY delivered, in order, nothing
 //! added, removed or changed; only the way they are cut into reads differs.
 //! Without marks in the stream the reader just scans each read for them.
+//!
+//! While a pane's output is recorded (see `recorder.rs`), every chunk handed out is also
+//! copied to the recorder's slot; without a recording that costs one atomic load.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -29,6 +32,7 @@ use polling::{Event as PollEvent, PollMode, Poller};
 
 use crate::blocks;
 use crate::osc133::{Mark, Scanner};
+use crate::recorder;
 use crate::session::Listener;
 
 /// The poll key the event loop uses for reading the PTY (`PTY_READ_WRITE_TOKEN` in the core).
@@ -73,6 +77,8 @@ pub struct TapReader<R, S> {
     mark: Option<(Mark, Instant)>,
     /// The child has ended: the loop reads what is left in one last pass.
     exited: bool,
+    /// Where the bytes handed out are copied to while the pane is recorded (see `recorder.rs`).
+    recorder: Option<Arc<recorder::Slot>>,
 }
 
 impl<R: Read, S: Sink> TapReader<R, S> {
@@ -87,7 +93,14 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             gate: Gate::Open,
             mark: None,
             exited: false,
+            recorder: None,
         }
+    }
+
+    /// Copies everything this reader hands out into `slot` while a recording runs.
+    pub fn with_recorder(mut self, slot: Arc<recorder::Slot>) -> Self {
+        self.recorder = Some(slot);
+        self
     }
 
     /// The child process has ended. The event loop now reads what is left in a single
@@ -108,6 +121,17 @@ impl<R: Read, S: Sink> TapReader<R, S> {
 
 impl<R: Read, S: Sink> Read for TapReader<R, S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let result = self.read_tapped(buf);
+        if let (Ok(len), Some(slot)) = (&result, &self.recorder) {
+            // Exactly the bytes the terminal gets, in order.
+            slot.feed(&buf[..*len]);
+        }
+        result
+    }
+}
+
+impl<R: Read, S: Sink> TapReader<R, S> {
+    fn read_tapped(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
         }
@@ -236,6 +260,7 @@ impl TapPty {
         term: Arc<FairMutex<Term<Listener>>>,
         blocks: blocks::Shared,
         listener: Listener,
+        recorder: Arc<recorder::Slot>,
     ) -> io::Result<Self> {
         let (wake_tx, wake_rx) = UnixStream::pair()?;
         wake_tx.set_nonblocking(true)?;
@@ -243,7 +268,7 @@ impl TapPty {
         let wake = wake_rx.try_clone()?;
         let file = pty.file().try_clone()?;
         let sink = PtySink { term, blocks, listener, wake_tx, wake_rx };
-        Ok(Self { pty, reader: TapReader::new(file, sink), wake })
+        Ok(Self { pty, reader: TapReader::new(file, sink).with_recorder(recorder), wake })
     }
 }
 
@@ -508,5 +533,57 @@ mod tests {
     fn a_pass_without_marks_does_not_ask_for_another_one() {
         let world = run(&[b"hello \x1b[1mworld\x1b[0m"], 0);
         assert!(!world.wake_requested);
+    }
+
+    /// A writer into memory that the test can look into.
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_recorder_gets_exactly_what_the_terminal_gets_and_nothing_changes() {
+        let stream: &[u8] = b"plain \x1b[1mbold\x1b[0m\x1b]133;A\x07$ \x1b]133;B\x07ls\r\nout\r\n\x1b]133;D;0\x07tail\r\n";
+        for chunk in [1, 5, stream.len()] {
+            let world = Rc::new(RefCell::new(World::default()));
+            let slot = recorder::Slot::new(|| {});
+            let buffer = Buffer::default();
+            let recording = recorder::start(&slot, Box::new(buffer.clone()), String::new(), false).unwrap();
+            let pipe = Pipe(stream.chunks(chunk).map(<[u8]>::to_vec).collect());
+            let mut reader = TapReader::new(pipe, TestSink(world.clone())).with_recorder(slot.clone());
+            for _ in 0..10_000 {
+                if reader.inner.0.is_empty() && !world.borrow().wake_requested {
+                    break;
+                }
+                pass(&mut reader, &world, 1);
+            }
+            // The terminal got the stream unchanged, the marks were found as before ...
+            assert_eq!(world.borrow().parsed, stream, "chunk {chunk}");
+            assert_eq!(world.borrow().marks.len(), 3);
+            // ... and the recording is its plain text.
+            assert_eq!(recording.stop(), None);
+            let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+            assert!(text.starts_with("plain bold$ ls\nout\ntail\n# Recording ended "), "chunk {chunk}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn without_a_recording_the_reader_is_unchanged() {
+        let world = Rc::new(RefCell::new(World::default()));
+        let slot = recorder::Slot::new(|| {});
+        let pipe = Pipe(VecDeque::from([b"abc\x1b]133;A\x07def".to_vec()]));
+        let mut reader = TapReader::new(pipe, TestSink(world.clone())).with_recorder(slot);
+        for _ in 0..10 {
+            pass(&mut reader, &world, 0);
+        }
+        assert_eq!(world.borrow().parsed, b"abc\x1b]133;A\x07def");
     }
 }

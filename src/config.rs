@@ -71,6 +71,15 @@ pub struct Settings {
     pub broadcast: Broadcast,
     pub shell: ShellSettings,
     pub notifications: Notifications,
+    pub recording: RecordingSettings,
+}
+
+/// Recording the output of a pane to a file (see `recorder.rs`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecordingSettings {
+    /// Where the files go; empty: `<documents folder>/patina-protokolle`. An absolute path
+    /// (or one starting with `~/`); anything else is refused when a recording starts.
+    pub folder: String,
 }
 
 /// Desktop notifications for long commands that finish out of sight (see `notify.rs`).
@@ -691,7 +700,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
             Some(Line::Blank | Line::ArrayStart(..)) => {}
             Some(Line::Table(name)) => {
                 skipping =
-                    !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys" | "hosts" | "broadcast" | "shell" | "notifications");
+                    !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys" | "hosts" | "broadcast" | "shell" | "notifications" | "recording");
                 if skipping {
                     reader.dropped += 1;
                     reader.notice(tr("Unknown section [{name}] ignored.").replace("{name}", &name));
@@ -894,6 +903,16 @@ impl Reader<'_> {
                 };
                 true
             }
+            ("recording", "folder") => {
+                self.out.recording.folder = match &value {
+                    Value::Str(folder) if usable_text(folder) => folder.trim().to_owned(),
+                    _ => {
+                        self.invalid(&name);
+                        base.recording.folder.clone()
+                    }
+                };
+                true
+            }
             ("hosts", "ssh_config") => {
                 self.out.hosts.ssh_config = self.boolean(&name, &value, base.hosts.ssh_config);
                 true
@@ -1068,6 +1087,9 @@ pub fn serialize(settings: &Settings) -> String {
         "finished_after_secs = {}\n\n",
         notifications.finished_after_secs.clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS)
     ));
+
+    out.push_str("[recording]\n");
+    out.push_str(&format!("folder = {}\n\n", quote(&settings.recording.folder)));
 
     let hosts = &settings.hosts;
     out.push_str("[hosts]\n");
@@ -1379,6 +1401,7 @@ mod tests {
         settings.terminal.scrollback_lines = 123;
         settings.terminal.copy_on_select = true;
         settings.notifications = Notifications { enabled: false, finished_after_secs: 75 };
+        settings.recording.folder = "/home/me/Logs \"term\"".to_owned();
         settings.keys.insert("new-tab".to_owned(), "ctrl+alt+t".to_owned());
         settings.keys.insert("weird id \"stuff\"".to_owned(), "ctrl+shift+\\".to_owned());
         settings.hosts = Hosts {
@@ -1608,6 +1631,30 @@ mod tests {
         let report = parse(&text);
         assert_eq!(report.settings, settings);
         assert!(report.notices.is_empty(), "{:?}", report.notices);
+    }
+
+    #[test]
+    fn recording_folder_is_read_checked_and_written() {
+        assert_eq!(parse("").settings.recording.folder, "");
+        let report = parse("[recording]\nfolder = \"  /var/term logs \"\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.recording.folder, "/var/term logs");
+        let report = parse("[recording]\nfolder = \"~/logs\"\n");
+        assert_eq!(report.settings.recording.folder, "~/logs");
+        // Wrong types and control characters fall back to the default (empty) with a hint.
+        let report = parse("[recording]\nfolder = 5\n");
+        assert_eq!(report.settings.recording.folder, "");
+        assert_eq!(report.notices.len(), 1);
+        assert!(report.notices[0].contains("recording.folder"), "{:?}", report.notices);
+        let report = parse("[recording]\nfolder = \"a\\u0007b\"\n");
+        assert_eq!(report.settings.recording.folder, "");
+        assert_eq!(report.notices.len(), 1);
+        let mut settings = Settings::default();
+        settings.recording.folder = "/data/\"x\"".to_owned();
+        let text = serialize(&settings);
+        assert!(text.contains("[recording]\nfolder = \"/data/\\\"x\\\"\"\n"), "{text}");
+        assert_eq!(parse(&text).settings.recording.folder, "/data/\"x\"");
+        assert!(serialize(&Settings::default()).contains("[recording]\nfolder = \"\"\n"));
     }
 
     #[test]
