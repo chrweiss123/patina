@@ -198,6 +198,14 @@ pub fn menu_size(items: &[Item]) -> Size {
     Size::new(menu_width(), content + 2.0 * menu_padding())
 }
 
+/// Size of the menu for `state`: its entries and the extra entries after them.
+pub fn size(state: &State, keymap: &Keymap) -> Size {
+    let items = state_items(state, keymap);
+    let mut size = menu_size(&items);
+    size.height += extras_height(&extras(state), !items.is_empty());
+    size
+}
+
 /// Top-left corner of the menu: at the mouse position, but shifted so it lies
 /// fully inside the window (if the window is too small: 0 at the edge).
 pub fn place(position: Point, menu: Size, window: Size) -> Point {
@@ -262,9 +270,8 @@ pub fn overlay<'a>(
 ) -> Element<'a, Message> {
     let items = state_items(&state, keymap);
     let extras = extras(&state);
+    let size = size(&state, keymap);
     responsive(move |window| {
-        let mut size = menu_size(&items);
-        size.height += extras_height(&extras, !items.is_empty());
         let origin = place(state.position, size, window);
         let positioned = container(opaque(menu_widget(&items, &extras, anim, highlight)))
             .padding(Padding {
@@ -275,9 +282,12 @@ pub fn overlay<'a>(
             })
             .width(Length::Fill)
             .height(Length::Fill);
+        // Not `None` outside the card: the window below sees no pointer, so no tooltip of
+        // its buttons opens over the menu.
         mouse_area(positioned)
             .on_press(Message::Close)
             .on_right_press(Message::Close)
+            .interaction(iced::mouse::Interaction::Idle)
             .into()
     })
     .into()

@@ -2335,18 +2335,16 @@ impl App {
                 // zooming, the word keys): a held Ctrl+Shift+W must not close pane after pane.
                 // The repeats are dropped, not typed: the first press did not reach the shell either.
                 if repeat
-                    && (matches!(key, Key::Named(Named::ContextMenu))
-                        || self
-                            .keymap
-                            .action_for(&key, modifiers, text.as_deref())
-                            .is_some_and(|action| !action.repeats()))
+                    && self
+                        .key_action(&key, modifiers, text.as_deref())
+                        .is_some_and(|action| !action.repeats())
                 {
                     return Task::none();
                 }
                 if debug_keys() {
                     eprintln!(
                         "patina: key {key:?} -> {:?}",
-                        self.keymap.action_for(&key, modifiers, text.as_deref())
+                        self.key_action(&key, modifiers, text.as_deref())
                     );
                 }
                 let keypad = keys::keypad_final(physical_key, location, &key);
@@ -2684,32 +2682,16 @@ impl App {
     /// while the cursor is hidden or scrolled out of view. While a name field, the search bar
     /// or the broadcast input line is open, the key only puts the focus back into it.
     fn open_menu_from_keyboard(&mut self) -> Task<Message> {
-        if let Some((_, rename)) = self.tab_rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
+        if let Some(task) = self.refocus_open_field() {
+            return task;
         }
-        if let Some(rename) = self.focused().rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
-        }
-        if let Some(search) = self.focused().search.as_ref() {
-            return iced::widget::operation::focus(search.id.clone());
-        }
-        if self.input_line_focused {
-            if let Some(line) = self.tab().input_line.as_ref() {
-                return iced::widget::operation::focus(line.id.clone());
-            }
-        }
-        let broadcasting = self.tab().broadcast;
-        let position = self.keyboard_menu_position();
-        let pane = self.focused();
-        let id = pane.id;
-        let state = menu::State {
-            position,
-            can_copy: pane.session.has_copyable_selection(),
-            broadcast: broadcasting.then_some((id, pane.broadcast_excluded)),
-            recording: Self::can_record(pane).then_some((id, pane.session.is_recording())),
-            block: None,
-            block_only: false,
-        };
+        let mut state = Self::pane_menu(
+            self.focused(),
+            self.tab().broadcast,
+            iced::Point::ORIGIN,
+            None,
+        );
+        state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
         self.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
         self.menu = Some(state);
         self.profile_menu = None;
@@ -2717,19 +2699,46 @@ impl App {
         Task::none()
     }
 
-    /// Where the keyboard opens the context menu of the focused pane (window coordinates):
-    /// at the left edge of the text cursor, just below its line; without a cursor on screen
-    /// in the middle of the pane; before the pane was ever drawn in the middle of the window.
-    fn keyboard_menu_position(&self) -> iced::Point {
+    /// The context menu of `pane` (in a tab that is `broadcasting` or not) at `position`,
+    /// with the entries of the command `block` under the pointer, if any.
+    fn pane_menu(
+        pane: &Pane,
+        broadcasting: bool,
+        position: iced::Point,
+        block: Option<menu::BlockRef>,
+    ) -> menu::State {
+        let id = pane.id;
+        menu::State {
+            position,
+            can_copy: pane.session.has_copyable_selection(),
+            broadcast: broadcasting.then_some((id, pane.broadcast_excluded)),
+            recording: Self::can_record(pane).then_some((id, pane.session.is_recording())),
+            block,
+            block_only: false,
+        }
+    }
+
+    /// Where the keyboard opens a context menu of size `menu` for the focused pane (window
+    /// coordinates): at the left edge of the text cursor, just below its line, or just above
+    /// it where the menu does not fit below (the prompt on the last row stays visible);
+    /// without a cursor on screen in the middle of the pane; before the pane was ever drawn
+    /// in the middle of the window.
+    fn keyboard_menu_position(&self, menu: Size) -> iced::Point {
         let pane = self.focused();
         let Some(origin) = pane.origin.get() else {
             return iced::Point::new(self.window_width / 2.0, self.window_height / 2.0);
         };
         match pane.session.cursor_on_screen() {
-            Some((row, column)) => iced::Point::new(
-                origin.x + column as f32 * self.metrics.width,
-                origin.y + (row + 1) as f32 * self.metrics.height,
-            ),
+            Some((row, column)) => {
+                let top = origin.y + row as f32 * self.metrics.height;
+                let below = top + self.metrics.height;
+                let y = if below + menu.height > self.window_height && top >= menu.height {
+                    top - menu.height
+                } else {
+                    below
+                };
+                iced::Point::new(origin.x + column as f32 * self.metrics.width, y)
+            }
             None => iced::Point::new(
                 origin.x + pane.area.width / 2.0,
                 origin.y + pane.area.height / 2.0,
@@ -2737,10 +2746,32 @@ impl App {
         }
     }
 
-    /// Whether a key opens the context menu: the Menu key, or the shortcut (Shift+F10).
-    fn is_menu_key(&self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> bool {
-        matches!(key, Key::Named(Named::ContextMenu))
-            || self.keymap.action_for(key, modifiers, text) == Some(Action::ContextMenu)
+    /// The action of a key press: the Menu key always opens the context menu (it is no chord
+    /// of the keymap), any other key does what the keymap gives it.
+    fn key_action(&self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Option<Action> {
+        if matches!(key, Key::Named(Named::ContextMenu)) {
+            return Some(Action::ContextMenu);
+        }
+        self.keymap.action_for(key, modifiers, text)
+    }
+
+    /// While an input field is open (the name field of a tab or of the focused pane, its
+    /// search bar, the broadcast input line that has the keys), the task that gives it the
+    /// keyboard focus back; `None` without one.
+    fn refocus_open_field(&self) -> Option<Task<Message>> {
+        let pane = self.focused();
+        let line = self
+            .input_line_focused
+            .then(|| self.tab().input_line.as_ref().map(|line| &line.id))
+            .flatten();
+        let id = self
+            .tab_rename
+            .as_ref()
+            .map(|(_, rename)| &rename.id)
+            .or(pane.rename.as_ref().map(|rename| &rename.id))
+            .or(pane.search.as_ref().map(|search| &search.id))
+            .or(line)?;
+        Some(iced::widget::operation::focus(id.clone()))
     }
 
     /// Types the readline sequence of a word editing action into the focused
@@ -2750,14 +2781,8 @@ impl App {
         let Some(bytes) = action.shell_bytes() else {
             return Task::none();
         };
-        if let Some((_, rename)) = self.tab_rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
-        }
-        if let Some(rename) = self.focused().rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
-        }
-        if let Some(search) = self.focused().search.as_ref() {
-            return iced::widget::operation::focus(search.id.clone());
+        if let Some(task) = self.refocus_open_field() {
+            return task;
         }
         self.write_input(bytes.to_vec())
     }
@@ -3107,7 +3132,8 @@ impl App {
         // The keys that open the menu close it again.
         if !is_modifier
             && self.menu.take().is_some()
-            && (matches!(key, Key::Named(Named::Escape)) || self.is_menu_key(key, modifiers, text))
+            && (matches!(key, Key::Named(Named::Escape))
+                || self.key_action(key, modifiers, text) == Some(Action::ContextMenu))
         {
             return Task::none();
         }
@@ -3130,14 +3156,9 @@ impl App {
                 return task;
             }
         }
-        // The Menu key opens the context menu like its shortcut; it is no chord of the keymap.
-        if matches!(key, Key::Named(Named::ContextMenu)) {
-            return self.run_action(Action::ContextMenu);
-        }
         // A paste while an input field is open is dropped in `Message::Paste`.
         if let Some(action) = self
-            .keymap
-            .action_for(key, modifiers, text)
+            .key_action(key, modifiers, text)
             .filter(|a| self.shortcut_applies(*a))
         {
             return self.run_action(action);
@@ -3145,20 +3166,8 @@ impl App {
         // While an input field is open, nothing reaches the shell. If the field lost
         // the focus (a click on the title bar or a search button, another pane), the
         // key puts it back. Keys a field does not take (Ctrl+D, Tab, Up) end here too.
-        if let Some((_, rename)) = self.tab_rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
-        }
-        if let Some(rename) = self.focused().rename.as_ref() {
-            return iced::widget::operation::focus(rename.id.clone());
-        }
-        if let Some(search) = self.focused().search.as_ref() {
-            return iced::widget::operation::focus(search.id.clone());
-        }
-        // Keys the broadcast input line does not take (Tab, Up, ...) do not reach a shell either.
-        if self.input_line_focused {
-            if let Some(line) = self.tab().input_line.as_ref() {
-                return iced::widget::operation::focus(line.id.clone());
-            }
+        if let Some(task) = self.refocus_open_field() {
+            return task;
         }
         // A pane whose connection ended (or was not made yet) has no process for
         // the keys: R, Enter and Escape act on the connection, nothing else counts.
@@ -3847,10 +3856,12 @@ impl App {
                     pane.cache.clear();
                 }
                 Selecting::End => match pane.session.selection_text() {
-                    // Selected text lands in the primary selection as usual.
-                    Some(text) => {
+                    // Selected text lands in the primary selection as usual. Blank cells only
+                    // replace nothing there (as "Copy" is greyed out for them).
+                    Some(text) if !text.trim().is_empty() => {
                         return terminal_settings::publish_selection(text, copy_on_select)
                     }
+                    Some(_) => {}
                     // Plain click without dragging: clear the selection.
                     None => {
                         pane.session.clear_selection();
@@ -3863,18 +3874,8 @@ impl App {
             ViewEvent::OpenLink(url) => self.open_hyperlink(&url, &url, &url),
             ViewEvent::OpenHyperlink { uri, text, word } => self.open_hyperlink(&text, &word, &uri),
             ViewEvent::ContextMenu { position, block } => {
-                let can_copy = pane.session.has_copyable_selection();
-                let broadcast = broadcasting.then_some((id, pane.broadcast_excluded));
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
-                let recording = Self::can_record(pane).then_some((id, pane.session.is_recording()));
-                self.menu = Some(menu::State {
-                    position,
-                    can_copy,
-                    broadcast,
-                    recording,
-                    block,
-                    block_only: false,
-                });
+                self.menu = Some(Self::pane_menu(pane, broadcasting, position, block));
                 self.profile_menu = None;
                 self.menu_highlight = None;
             }
@@ -5087,9 +5088,10 @@ impl App {
 
     /// Opens the question before closing (Cancel has the focus). It comes over everything:
     /// menus, the tab's name field and the dialogs that take typing close first (the settings
-    /// apply what is typed in them). The "Open hosts" dialog stays under the question with
-    /// its text, but without the keyboard focus, so nothing typed now lands in it; the answer
-    /// gives the focus back. A question already open gives way, but protected tabs
+    /// apply what is typed in them). The "Open hosts" dialog, a pane's name field and search
+    /// bar and the broadcast input line stay under the question with their text, but without
+    /// the keyboard focus, so nothing typed now lands in them (and the Enter that answers
+    /// does not send the input line); the answer gives the focus back. A question already open gives way, but protected tabs
     /// whose shell ended stay in the new one: with a shell that ended in a tab too it asks
     /// about all of them at once, else they get their new shell on its answer.
     fn ask_close(&mut self, mut pending: tabmenu::PendingClose) -> Task<Message> {
@@ -5101,11 +5103,6 @@ impl App {
         self.palette = None;
         self.picker = None;
         self.snippet_card = None;
-        let release: Task<Message> = if self.host_dialog.is_some() {
-            focus::release_text()
-        } else {
-            Task::none()
-        };
         let settings = self.close_settings();
         let mut ended = self
             .pending_close
@@ -5134,7 +5131,7 @@ impl App {
         // Cancel (the first button) has the focus; Enter keeps everything.
         self.confirm_focus = focus::Ring::starting_at(0);
         focus::clear(focus::Scope::CloseConfirm);
-        Task::batch([release, settings])
+        Task::batch([focus::release_text(), settings])
     }
 
     /// The window is to close: with protected tabs open, ask first.
@@ -5166,9 +5163,12 @@ impl App {
             .map(|id| self.restart_shell(*id))
             .collect();
         tasks.push(self.close_tabs_now(closing));
-        // The "Open hosts" dialog waited under the question: typing goes on in it.
+        // What had the keys before the question gets them back: the control of the "Open
+        // hosts" dialog its focus ring is on, or an open name field, search bar or input line.
         if let Some(dialog) = &self.host_dialog {
-            tasks.push(iced::widget::operation::focus(dialog.editor_id.clone()));
+            tasks.push(dialog.refocus().map(Message::HostDialog));
+        } else if let Some(task) = self.refocus_open_field() {
+            tasks.push(task);
         }
         Task::batch(tasks)
     }
@@ -5956,8 +5956,10 @@ impl App {
     fn broadcast_message(&mut self, message: broadcast::Msg) -> Task<Message> {
         match message {
             broadcast::Msg::TogglePane(id) => self.toggle_excluded(id),
-            // The field keeps its text while the live host confirmation is open.
-            broadcast::Msg::Input(_) | broadcast::Msg::Submit if self.pending_run.is_some() => {}
+            // The field keeps its text while the live host confirmation or the question before
+            // closing tabs is open (the Enter that answers the question never sends the line).
+            broadcast::Msg::Input(_) | broadcast::Msg::Submit
+                if self.pending_run.is_some() || self.pending_close.is_some() => {}
             broadcast::Msg::Input(value) => {
                 self.input_line_focused = true;
                 if let Some(line) = self.tab_mut().input_line.as_mut() {
@@ -9238,6 +9240,8 @@ mod tests {
         };
         let before = Some((2, "deploy".to_owned()));
         assert_eq!(typed(&app), before);
+        let ring = |app: &App| app.host_dialog.as_ref().map(|dialog| dialog.focus.clone());
+        let ring_before = ring(&app);
         // The window is to close: the question comes over the dialog, which keeps its text.
         let _ = app.update(Message::CloseRequested);
         assert!(matches!(
@@ -9251,6 +9255,8 @@ mod tests {
         escape(&mut app);
         assert!(app.pending_close.is_none());
         assert_eq!(typed(&app), before);
+        // The focus goes back to where the dialog's ring is (`State::refocus`).
+        assert_eq!(ring(&app), ring_before);
         // The shell of the protected tab ends: the question again; closing the tab keeps the
         // dialog, which belongs to no tab.
         let old = app.tabs[1]
@@ -11538,6 +11544,44 @@ mod tests {
         let _ = app.update(Message::Paste(Some("echo np-$((4+5))\n".to_owned())));
         assert!(app.pending_paste.is_none());
         assert!(wait_for_all(&app, &[ids[0]], "np-9"));
+    }
+
+    #[test]
+    fn the_enter_that_answers_a_close_question_does_not_send_the_input_line() {
+        let mut app = app_with_group(2, false);
+        let ids = tab_panes(&app, 1);
+        let tab = app.tab().id;
+        tab_choice(&mut app, tab, tabmenu::Choice::ToggleProtect);
+        chord(&mut app, "I");
+        let typed = "echo pc-$((2*3))";
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(typed.to_owned())));
+        let line = |app: &App| {
+            app.tabs[1]
+                .input_line
+                .as_ref()
+                .map(|line| line.value.clone())
+        };
+        // The question comes while the line has the keys: what reaches the field meanwhile
+        // (Enter included) changes and sends nothing.
+        let _ = app.update(Message::CloseRequested);
+        assert!(app.pending_close.is_some());
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(format!(
+            "{typed}x"
+        ))));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert_eq!(line(&app).as_deref(), Some(typed));
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.pending_close.is_none());
+        assert_eq!(line(&app).as_deref(), Some(typed));
+        // Afterwards the line has the keys again and its Enter sends it.
+        assert!(app.input_line_focused);
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(
+            wait_for_all(&app, &ids, "pc-6"),
+            "{}",
+            pane_screen(&app, ids[1])
+        );
+        assert_eq!(line(&app).as_deref(), Some(""));
     }
 
     #[test]
@@ -14399,6 +14443,67 @@ mod tests {
         open(&mut app);
         named_key(&mut app, Named::Tab, Modifiers::empty());
         assert!(app.menu.is_none());
+    }
+
+    #[test]
+    fn the_keyboard_menu_opens_above_a_cursor_on_the_last_row() {
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        let _ = app.update(Message::View(
+            id,
+            ViewEvent::Resized(Size::new(800.0, 700.0)),
+        ));
+        app.window_height = 760.0;
+        app.focused()
+            .origin
+            .set(Some(iced::Point::new(100.0, 50.0)));
+        blocks::tests::feed_session(&app.focused().session, &"line\r\n".repeat(40));
+        let (row, _) = app
+            .focused()
+            .session
+            .cursor_on_screen()
+            .expect("cursor on screen");
+        let lines = usize::from(app.focused().session.window_size().num_lines);
+        assert_eq!(row, lines - 1, "the cursor is on the last row");
+        named_key(&mut app, Named::F10, Modifiers::SHIFT);
+        let state = app.menu.expect("Shift+F10 opens the menu");
+        let size = menu::size(&state, &app.keymap);
+        let line_top = 50.0 + row as f32 * app.metrics.height;
+        // It ends just above the cursor line, which stays visible.
+        assert!(
+            (state.position.y + size.height - line_top).abs() < 0.01,
+            "{state:?} {size:?} {line_top}"
+        );
+        assert!(state.position.y >= 0.0);
+    }
+
+    #[test]
+    fn copy_on_select_leaves_the_clipboard_alone_for_blank_cells() {
+        let mut app = quiet_app();
+        app.settings.terminal.copy_on_select = true;
+        let id = app.focused().id;
+        blocks::tests::feed_session(&app.focused().session, "ab      cd\r\n");
+        let select = |app: &mut App, last: usize| {
+            let point = |column| alacritty_terminal::index::Point::new(Line(0), Column(column));
+            let start = Selecting::Start {
+                kind: SelectionType::Simple,
+                point: point(3),
+                side: Side::Left,
+            };
+            let _ = app.update(Message::View(id, ViewEvent::Select(start)));
+            let update = Selecting::Update {
+                point: point(last),
+                side: Side::Right,
+            };
+            let _ = app.update(Message::View(id, ViewEvent::Select(update)));
+            app.update(Message::View(id, ViewEvent::Select(Selecting::End)))
+                .units()
+        };
+        // Blanks only: nothing is published, the selection stays.
+        assert_eq!(select(&mut app, 6), 0);
+        assert!(app.focused().session.selection_text().is_some());
+        // With text in it, it is published as before.
+        assert!(select(&mut app, 8) > 0);
     }
 
     #[test]
