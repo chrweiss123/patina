@@ -128,6 +128,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 | Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
+| Shift+F10 (also: Menu key) | Context menu at the text cursor             | `context_menu`  |
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep

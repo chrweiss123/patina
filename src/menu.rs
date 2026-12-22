@@ -76,9 +76,9 @@ pub enum Item {
 /// State of the open menu.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct State {
-    /// Mouse position when opened (window coordinates).
+    /// Where it was opened (window coordinates): the mouse, or the text cursor for the keyboard.
     pub position: Point,
-    /// "Copy" is only possible with a selection (state when opened).
+    /// "Copy" is only possible with a selection that is not only blank (state when opened).
     pub can_copy: bool,
     /// The clicked pane and whether it is excluded, while its tab broadcasts.
     pub broadcast: Option<(PaneId, bool)>,

@@ -34,6 +34,9 @@
 //!   function keys F1..F12 are exempt, so a lone Tab or Shift+letter is refused),
 //! * is Ctrl without Shift or Alt plus a letter, Space, a digit 2..8 or one of
 //!   `@ [ \ ] ^ / ?` (those are terminal control codes such as Ctrl+C).
+//!
+//! The Menu key is no chord: it always opens the context menu, like the
+//! changeable [`Action::ContextMenu`] (Shift+F10).
 
 // The editing API (set/reset/conflict/overrides/...) is used by the settings page, which lands separately.
 
@@ -99,11 +102,14 @@ pub enum Action {
     RenameTab,
     /// Close the visible tab with all its panes (a protected tab asks first).
     CloseTab,
+    /// Open the context menu of the focused pane at its text cursor. The Menu key does
+    /// the same; it is fixed and no chord.
+    ContextMenu,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 41] = [
+    pub const ALL: [Action; 42] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -145,6 +151,7 @@ impl Action {
         Action::OpenSnippets,
         Action::RenameTab,
         Action::CloseTab,
+        Action::ContextMenu,
     ];
 
     /// Stable id used as key in the config map.
@@ -191,6 +198,7 @@ impl Action {
             Action::OpenSnippets => "open_snippets",
             Action::RenameTab => "rename_tab",
             Action::CloseTab => "close_tab",
+            Action::ContextMenu => "context_menu",
         }
     }
 
@@ -242,6 +250,7 @@ impl Action {
             Action::OpenSnippets => "Snippets…",
             Action::RenameTab => "Rename tab",
             Action::CloseTab => "Close tab",
+            Action::ContextMenu => "Open context menu",
         }
     }
 
@@ -302,6 +311,11 @@ impl Action {
             // stay with the programs in the terminal.
             Action::RenameTab => ctrl(ChordKey::Named(NamedKey::F(2))),
             Action::CloseTab => ctrl(ChordKey::Named(NamedKey::F(4))),
+            // The usual key for a context menu besides the Menu key; plain F10 stays with
+            // the programs in the terminal (mc, htop quit with it).
+            Action::ContextMenu => {
+                Chord::new(false, true, false, ChordKey::Named(NamedKey::F(10)))
+            }
         }
     }
 
@@ -1742,5 +1756,30 @@ mod tests {
             assert!(!action.label().is_empty());
             assert!(!Keymap::default().shortcut_label(action).is_empty());
         }
+    }
+
+    #[test]
+    fn shift_f10_opens_the_context_menu_and_plain_f10_stays_with_the_terminal() {
+        let keymap = Keymap::default();
+        let f10 = || Key::Named(Named::F10);
+        assert_eq!(
+            pressed(&keymap, f10(), Modifiers::SHIFT),
+            Some(Action::ContextMenu)
+        );
+        assert_eq!(pressed(&keymap, f10(), Modifiers::empty()), None);
+        assert_eq!(pressed(&keymap, f10(), CS), None);
+        let default = Action::ContextMenu.default_chord();
+        assert_eq!(default.to_config_string(), "shift+f10");
+        assert_eq!(default.check_assignable(), Ok(()));
+        assert_eq!(Action::from_id("context_menu"), Some(Action::ContextMenu));
+        // The Menu key is no chord: it can neither be assigned nor matched.
+        assert_eq!(
+            Chord::from_event(&Key::Named(Named::ContextMenu), Modifiers::empty()),
+            None
+        );
+        assert_eq!(
+            pressed(&keymap, Key::Named(Named::ContextMenu), Modifiers::empty()),
+            None
+        );
     }
 }

@@ -23,6 +23,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Delete word right", "Wort rechts löschen"),
     ("Word left", "Ein Wort nach links"),
     ("Word right", "Ein Wort nach rechts"),
+    ("Open context menu", "Kontextmenü öffnen"),
     (
         "This key is reserved and cannot be used.",
         "Diese Taste ist reserviert und kann nicht verwendet werden.",
