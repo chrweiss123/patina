@@ -474,7 +474,8 @@ mod tests {
         // Output of a command can be read back by block.
         let echo = finished[2].block.id;
         let (output, cut) = session.block_output(echo, blocks::MAX_TEXT_BYTES).unwrap();
-        assert_eq!((output.as_str(), cut), ("status=1", false));
+        // What a PROMPT_COMMAND of the user prints comes before the end mark, so it is part of the output.
+        assert_eq!((output.lines().next(), cut), (Some("status=1"), false));
         assert_eq!(session.block_command(echo).as_deref(), Some(status_command));
         // Positions are consistent with the screen: every prompt line starts with the user's prompt.
         {
@@ -504,6 +505,25 @@ mod tests {
         // The user's own prompt and PROMPT_COMMAND must keep working next to the integration.
         let rc = [(".bashrc", "PS1='PROMPT> '\nPROMPT_COMMAND='__user_hook=1'\nHISTFILE=/dev/null\n")];
         run_commands_in(Kind::Bash, &bash, &rc, "echo status=$?", "bash");
+    }
+
+    #[test]
+    fn bash_keeps_working_with_awkward_prompt_commands() {
+        let Some(bash) = installed("bash") else {
+            return;
+        };
+        // A value that ends in `;`, one that ends in a comment, one that runs in the background,
+        // and the array form (bash 5.1 and newer; older ones only read its first element).
+        for (name, command) in [
+            ("semicolon", "PROMPT_COMMAND='history -a;'"),
+            ("comment", "PROMPT_COMMAND='echo x #c'"),
+            ("background", "PROMPT_COMMAND='sleep 0 &'"),
+            ("array", "PROMPT_COMMAND=('__user_hook=1' 'history -a;' 'echo y #c')"),
+        ] {
+            let rc = [(".bashrc", format!("PS1='PROMPT> '\n{command}\nHISTFILE=/dev/null\n"))];
+            let rc: Vec<(&str, &str)> = rc.iter().map(|(path, text)| (*path, text.as_str())).collect();
+            run_commands_in(Kind::Bash, &bash, &rc, "echo status=$?", &format!("bash-{name}"));
+        }
     }
 
     #[test]
@@ -562,6 +582,20 @@ mod tests {
             );
         }
         assert_eq!(guard.iter().last().unwrap().id, 1500);
+    }
+
+    #[test]
+    fn a_prompt_right_behind_a_large_output_is_not_held_back() {
+        // More than one locked read (65535 bytes) of output, then a mark and a prompt with
+        // nothing after it: the prompt must appear without any further input.
+        let script = "i=0; while [ $i -lt 3000 ]; do printf '%080d\\r\\n' 0; i=$((i+1)); done; printf '\\033]133;A\\007PROMPT-AFTER-BURST \\033]133;B\\007'; sleep 20";
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let shell = Shell::new("/bin/sh".to_owned(), vec!["-c".to_owned(), script.to_owned()]);
+        let size = GridSize { columns: 80, lines: 24 };
+        let session = Session::new(1, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
+        wait_until(&session, "the prompt after the burst", |s| {
+            s.visible_text().contains("PROMPT-AFTER-BURST") && blocks::lock(s.blocks()).iter().any(|b| b.state() == State::Prompt)
+        });
     }
 
     #[test]

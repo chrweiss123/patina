@@ -106,6 +106,10 @@ impl<R: Read, S: Sink> TapReader<R, S> {
     /// The child process has ended. The event loop now reads what is left in a single
     /// last pass (so everything must come out of it): the reader stops ending passes,
     /// and marks are only recorded where the terminal happens to be free.
+    /// In that last pass the loop holds the terminal while it reads, so the marks of the
+    /// final output are usually not recorded (their position cannot be told afterwards,
+    /// and a wrong one is worse than none): a command that was still running when the
+    /// shell ended stays unfinished and gives no notification.
     pub fn finish(&mut self) {
         self.exited = true;
     }
@@ -115,6 +119,13 @@ impl<R: Read, S: Sink> TapReader<R, S> {
         if let Some(mark) = mark {
             self.mark = Some((mark, Instant::now()));
             self.gate = Gate::Delivered;
+            // The loop may end its pass right after parsing this read (it does so after a
+            // large amount of data) without asking again: make sure there is another pass
+            // that records the mark and brings what is held back. (After the exit there
+            // is no other pass.)
+            if !self.exited {
+                self.sink.request_pass();
+            }
         }
     }
 }
@@ -527,6 +538,29 @@ mod tests {
         let world = run(&[&stream], 1);
         assert_eq!(world.parsed, stream);
         assert!(world.marks.is_empty());
+    }
+
+    #[test]
+    fn a_pass_that_ends_right_after_a_mark_still_gets_another_one() {
+        // The core's loop stops after a large read without asking for more: the bytes
+        // behind the mark are held back and nothing else would wake it.
+        let mut stream = vec![b'z'; 40];
+        stream.extend_from_slice(b"\x1b]133;A\x07$ \x1b]133;B\x07after the mark");
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = Pipe(VecDeque::from([stream.clone()]));
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()));
+        let mut buf = [0u8; FULL];
+        let got = reader.read(&mut buf).unwrap();
+        world.borrow_mut().parsed.extend_from_slice(&buf[..got]);
+        assert!(got < stream.len(), "the read was cut at the mark");
+        assert!(world.borrow().wake_requested, "a wake-up was requested together with the mark");
+        // The next passes bring the mark and the rest.
+        for _ in 0..10 {
+            pass(&mut reader, &world, 0);
+        }
+        assert_eq!(world.borrow().parsed, stream);
+        assert_eq!(world.borrow().marks.len(), 2);
+        assert!(!world.borrow().wake_requested);
     }
 
     #[test]

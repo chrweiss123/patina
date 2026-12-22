@@ -2,6 +2,8 @@
 # (OSC 133) so the terminal can draw command blocks. It only prints escape
 # sequences; it changes neither $? nor the look of your prompt.
 # Safe to source more than once. Active only inside Patina (TERM_PROGRAM=patina).
+# If you source your ~/.bashrc again later and it sets PROMPT_COMMAND, the marks stop
+# until you open a new tab (or source this file again after unsetting __patina_integrated).
 
 [ -n "${BASH_VERSION-}" ] || return 0
 [ "${TERM_PROGRAM-}" = patina ] || return 0
@@ -45,8 +47,15 @@ case $PS0 in
     *) PS0='\e]133;C;ran=${__patina_ran:=1}\a'"$PS0" ;;
 esac
 
+# Our entries go first and last. In the string form they are joined by line breaks,
+# not semicolons: a value of yours that ends in `;`, `&` or a `# comment` stays valid.
+# (Bash before 5.1 only reads the first element of an array PROMPT_COMMAND.)
 if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
-    PROMPT_COMMAND=(__patina_pre "${PROMPT_COMMAND[@]}" __patina_post)
+    if [ "${BASH_VERSINFO[0]}" -gt 5 ] || { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]}" -ge 1 ]; }; then
+        PROMPT_COMMAND=(__patina_pre "${PROMPT_COMMAND[@]}" __patina_post)
+    else
+        PROMPT_COMMAND=("__patina_pre"$'\n'"${PROMPT_COMMAND[0]}"$'\n'"__patina_post")
+    fi
 else
-    PROMPT_COMMAND="__patina_pre${PROMPT_COMMAND:+;$PROMPT_COMMAND};__patina_post"
+    PROMPT_COMMAND="__patina_pre"$'\n'"${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}__patina_post"
 fi

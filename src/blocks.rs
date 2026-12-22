@@ -245,11 +245,29 @@ impl Blocks {
         }
         self.sync(term);
         let cursor = term.grid().cursor.point;
-        let line = self.tracker.scrolled + i64::from(cursor.line.0);
+        let mut line = self.tracker.scrolled + i64::from(cursor.line.0);
         let col = cursor.column.0;
-        // A mark above what the blocks already cover means the screen was cleared or
-        // redrawn behind our back: what is known can no longer be trusted.
-        if self.contradicts(mark, line) {
+        if mark == Mark::PromptStart {
+            // A prompt that is redrawn (resize, a multi-line prompt repainted, clear-screen)
+            // replaces the one still waiting for a command, and only the blocks it lies
+            // above are given up: the screen was cleared or redrawn under them.
+            let before = self.list.len();
+            if self.list.back().is_some_and(|block| block.state() == State::Prompt) {
+                self.list.pop_back();
+            }
+            while self.list.back().is_some_and(|block| block.prompt_line >= line || block.last_line() > line) {
+                self.list.pop_back();
+            }
+            if self.list.is_empty() {
+                self.tracker.reset();
+                line = i64::from(cursor.line.0);
+            } else if self.list.len() != before {
+                // The rows the snapshot remembers may belong to what was dropped.
+                self.tracker.snapshot = None;
+            }
+        } else if self.contradicts(mark, line) {
+            // Any other mark above what the newest block covers cannot be explained:
+            // what is known can no longer be trusted.
             self.list.clear();
             self.tracker.reset();
             return self.record(term, mark, at);
@@ -292,9 +310,9 @@ impl Blocks {
             return false;
         };
         match (mark, block.state()) {
-            (Mark::PromptStart, _) => line < block.last_line(),
             (Mark::PromptEnd | Mark::OutputStart, State::Prompt) => line < block.prompt_line,
             (Mark::Finished(_), State::Running) => line < block.output_start.unwrap_or(0),
+            // A new prompt is dealt with in `record`.
             _ => false,
         }
     }
@@ -1046,6 +1064,43 @@ pub(crate) mod tests {
         assert_eq!(h.blocks.len(), MAX_BLOCKS);
         // The oldest were dropped.
         assert_eq!(h.blocks.iter().next().unwrap().id, 51);
+    }
+
+    #[test]
+    fn redrawing_a_two_line_prompt_keeps_the_earlier_blocks() {
+        let mut h = Harness::new(10, 40, 100);
+        h.run("a", "o\r\n", 0, 10);
+        h.run("b", "o\r\n", 0, 10);
+        let before = ids(&h.blocks);
+        // A prompt over two lines: the mark, a line of text, the prompt text, the end mark.
+        h.feed("\x1b]133;A\x07~/src main\r\n$ \x1b]133;B\x07");
+        let prompt_line = h.blocks.iter().last().unwrap().prompt_line;
+        assert_eq!(h.blocks.len(), 3);
+        // The prompt is repainted from its first line (window size change, reset-prompt).
+        for _ in 0..3 {
+            h.feed("\x1b[1A\r\x1b]133;A\x07~/src main\r\n$ \x1b]133;B\x07");
+        }
+        assert_eq!(h.blocks.len(), 3, "earlier blocks survive");
+        assert_eq!(&ids(&h.blocks)[..2], &before[..]);
+        let last = h.blocks.iter().last().unwrap();
+        assert_eq!((last.prompt_line, last.state()), (prompt_line, State::Prompt));
+        // And the next command still becomes a block of its own.
+        h.feed("c\r\n\x1b]133;C\x07o\r\n\x1b]133;D;0\x07");
+        assert_eq!(h.blocks.iter().last().unwrap().state(), State::Finished);
+    }
+
+    #[test]
+    fn a_prompt_above_older_blocks_drops_only_the_blocks_it_covers() {
+        let mut h = Harness::new(12, 20, 100);
+        for n in 0..3 {
+            h.run(&format!("c{n}"), "o\r\n", 0, 10);
+        }
+        h.prompt();
+        assert_eq!(h.blocks.len(), 4);
+        // The cursor is put back to the third line of the screen (nothing went to the history).
+        h.feed("\x1b[3;1H\x1b]133;A\x07$ \x1b]133;B\x07");
+        let lines: Vec<i64> = h.blocks.iter().map(|block| block.prompt_line).collect();
+        assert_eq!(lines, vec![0, 2], "the first block stays, the new prompt takes the place of the others");
     }
 
     #[test]
