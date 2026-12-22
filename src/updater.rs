@@ -645,18 +645,17 @@ fn private_cache_dir_in(base: &Path) -> Result<PathBuf, String> {
 mod tests {
     #[test]
     fn the_cache_folder_is_private_and_emptied() {
-        let base = std::env::temp_dir().join(format!("patina-cache-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let dir = private_cache_dir_in(&base).unwrap();
+        let temp = crate::test_dir::TempDir::new();
+        let base = temp.path();
+        let dir = private_cache_dir_in(base).unwrap();
         assert_eq!(dir, base.join("patina").join("update"));
         assert_eq!(
             fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
             0o700
         );
         fs::write(dir.join("old"), "x").unwrap();
-        let again = private_cache_dir_in(&base).unwrap();
+        let again = private_cache_dir_in(base).unwrap();
         assert!(!again.join("old").exists());
-        let _ = fs::remove_dir_all(&base);
     }
 
     use super::*;
@@ -908,9 +907,10 @@ mod tests {
 
     #[test]
     fn appimage_is_only_detected_when_running_from_it() {
-        let dir = std::env::temp_dir().join(format!("patina-appdir-{}", std::process::id()));
+        let temp = crate::test_dir::TempDir::new();
+        let dir = temp.path();
         fs::create_dir_all(dir.join("usr/bin")).unwrap();
-        let dir = fs::canonicalize(&dir).unwrap();
+        let dir = fs::canonicalize(dir).unwrap();
         let exe = dir.join("usr/bin/patina");
         let image = OsStr::new("/home/u/Patina.AppImage");
         let appdir = dir.as_os_str();
@@ -947,7 +947,6 @@ mod tests {
             appimage_path(Some(image), Some(appdir), Path::new(&sibling)),
             None
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -993,8 +992,8 @@ mod tests {
 
     #[test]
     fn replace_file_swaps_atomically_and_keeps_mode() {
-        let dir = std::env::temp_dir().join(format!("patina-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let temp = crate::test_dir::TempDir::new();
+        let dir = temp.path();
         let target = dir.join("Patina.AppImage");
         fs::write(&target, b"old").unwrap();
         replace_file(&target, b"new").unwrap();
@@ -1007,7 +1006,6 @@ mod tests {
         // Unwritable target: error, and the original stays untouched.
         let missing = dir.join("missing").join("P.AppImage");
         assert!(replace_file(&missing, b"x").is_err());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Small HTTP server that serves a fixed response per connection.

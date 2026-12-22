@@ -1157,11 +1157,8 @@ mod tests {
         assert_eq!(parse(""), None);
     }
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("patina-rec-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(tag: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::sub(tag)
     }
 
     #[test]

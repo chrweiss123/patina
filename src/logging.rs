@@ -521,10 +521,8 @@ pub fn error_no_wait(target: &str, message: &str) {
 mod tests {
     use super::*;
 
-    fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("patina-log-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        dir
+    fn temp(tag: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::missing(tag)
     }
 
     fn mode(path: &Path) -> u32 {

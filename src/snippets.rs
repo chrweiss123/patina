@@ -804,23 +804,7 @@ mod tests {
         Segment::Placeholder(name.to_owned())
     }
 
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("patina-snippets-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_dir::TempDir;
 
     // --- placeholders ---
 
@@ -1286,7 +1270,7 @@ mod tests {
 
     #[test]
     fn saving_writes_a_private_file_atomically_and_reading_it_back_works() {
-        let temp = TempDir::new("save");
+        let temp = TempDir::new();
         let path = temp.0.join("patina").join("snippets.toml");
         let list = Snippets {
             list: vec![
@@ -1326,7 +1310,7 @@ mod tests {
 
     #[test]
     fn a_file_with_content_that_cannot_be_kept_is_backed_up_first() {
-        let temp = TempDir::new("backup");
+        let temp = TempDir::new();
         let path = temp.0.join("snippets.toml");
         std::fs::write(&path, "[[snippet]]\nname = \"a\"\ntext = \"x\"\n[[snippet]]\nname = \"a\"\ntext = \"dup\"\n# my note\nbroken line\n").unwrap();
         let mut backups = config::Backups::default();
@@ -1362,7 +1346,7 @@ mod tests {
 
     #[test]
     fn reading_a_broken_file_gives_notices_and_keeps_good_entries() {
-        let temp = TempDir::new("broken");
+        let temp = TempDir::new();
         let path = temp.0.join("snippets.toml");
         assert_eq!(reload_from(&path), Reload::Missing);
         std::fs::write(
@@ -1400,7 +1384,7 @@ mod tests {
     /// the limit: the writer leaves out what does not fit, so a file it wrote is always read back.
     #[test]
     fn large_lists_fit_and_the_writer_never_exceeds_the_limit() {
-        let temp = TempDir::new("large");
+        let temp = TempDir::new();
         let path = temp.0.join("snippets.toml");
         let big = Snippets {
             list: (0..150)

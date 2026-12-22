@@ -370,10 +370,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("patina-crash-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        dir
+    fn temp(tag: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::missing(tag)
     }
 
     fn mode(path: &Path) -> u32 {
@@ -552,9 +550,7 @@ mod tests {
             0o600
         );
         // A link in the place of the folder: nothing is written.
-        let linked =
-            std::env::temp_dir().join(format!("patina-crash-linked-{}", std::process::id()));
-        let _ = fs::remove_file(&linked);
+        let linked = temp("linked");
         std::os::unix::fs::symlink(&dir, &linked).unwrap();
         assert!(write_report(&linked, 1_700_000_001, "y").is_err());
         let _ = fs::remove_file(&linked);

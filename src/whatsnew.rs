@@ -404,11 +404,8 @@ mod tests {
             .collect()
     }
 
-    fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("patina-whatsnew-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn temp_dir(tag: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::missing(tag)
     }
 
     #[test]

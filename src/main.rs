@@ -58,6 +58,8 @@ mod snippets;
 mod startup;
 mod tap;
 mod terminal_settings;
+#[cfg(test)]
+mod test_dir;
 mod theme;
 mod themefile;
 mod ticker;
@@ -6329,8 +6331,7 @@ mod tests {
 
     #[test]
     fn crash_hint_shows_the_report_and_closing_it_is_remembered() {
-        let dir = std::env::temp_dir().join(format!("patina-crash-hint-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::TempDir::missing("crash-hint");
         let report = crashlog::write_report(&dir, 1_797_909_300, "report").unwrap();
         let mut app = app();
         // Tests never look into the real state directory.
@@ -7268,12 +7269,8 @@ mod tests {
         App::build(Some(shell), Some(path), report, None, true).0
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("patina-main-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(name: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::sub(name)
     }
 
     #[test]
@@ -9227,12 +9224,8 @@ mod tests {
         );
     }
 
-    fn state_dir(tag: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("patina-app-state-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn state_dir(tag: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::sub(tag)
     }
 
     fn waits_for_cwd(app: &App, tab: usize, handle: pane_grid::Pane, expected: &str) -> bool {
@@ -12285,11 +12278,8 @@ mod tests {
 
     // ---- "What's new" ----
 
-    fn whats_new_dir(tag: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("patina-app-whatsnew-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn whats_new_dir(tag: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::missing(tag)
     }
 
     const THIS_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -12458,11 +12448,8 @@ mod tests {
 
     // ---- Recording output ----
 
-    fn recording_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("patina-app-rec-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn recording_dir(tag: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::sub(tag)
     }
 
     /// An app whose recordings go below `dir` (never into the real documents folder).

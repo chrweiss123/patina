@@ -419,9 +419,7 @@ mod tests {
 
     #[test]
     fn scrollback_is_applied_at_startup() {
-        let dir =
-            std::env::temp_dir().join(format!("patina-fx-test-{}-startup", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::TempDir::missing("startup");
         let path = dir.join("patina").join("config.toml");
         let mut settings = Settings::default();
         settings.terminal.scrollback_lines = 12;

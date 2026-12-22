@@ -2056,27 +2056,7 @@ pub(crate) fn write_atomic(
 mod tests {
     use super::*;
 
-    /// A fresh directory below the system temp dir, removed on drop.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            static COUNTER: AtomicU32 = AtomicU32::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "patina-config-test-{}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_dir::TempDir;
 
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & 0o777
@@ -3890,9 +3870,7 @@ env = [
 
     #[test]
     fn saving_a_file_with_profiles_keeps_the_profiles_and_needs_no_backup() {
-        let dir =
-            std::env::temp_dir().join(format!("patina-config-profiles-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = TempDir::missing("profiles");
         let path = dir.join("config.toml");
         let mut settings = Settings::default();
         settings.profiles.list.push(Profile {

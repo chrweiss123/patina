@@ -795,11 +795,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("patina-themes-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(name: &str) -> crate::test_dir::TempDir {
+        crate::test_dir::TempDir::sub(name)
     }
 
     fn rgb8(c: Color) -> (u8, u8, u8) {
