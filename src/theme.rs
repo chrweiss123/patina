@@ -439,6 +439,8 @@ pub mod dim {
         tab_max_width = 200.0;
         /// Minimum width of a tab; with more tabs than fit, the strip scrolls.
         tab_min_width = 120.0;
+        /// Width of a pinned tab (status dot and a short name).
+        tab_pinned_width = 104.0;
         /// Pixels scrolled per wheel notch.
         wheel_step = 60.0;
         /// Room above and below the tabs inside the strip, so the active tab's shadow
@@ -550,6 +552,15 @@ pub fn shadow_tab() -> Shadow {
         with_alpha(tokens().shadow, tokens().shadow.a * 0.45),
         2.0,
         8.0,
+    )
+}
+
+/// A tab lifted while it is dragged: `0 8px 20px`.
+pub fn shadow_tab_lifted() -> Shadow {
+    shadow(
+        with_alpha(tokens().shadow, tokens().shadow.a * 0.8),
+        8.0,
+        20.0,
     )
 }
 

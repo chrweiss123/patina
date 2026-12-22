@@ -121,6 +121,8 @@ pub enum Key {
     TabHover(u64),
     /// How much a tab is the active one (0..1).
     TabSelect(u64),
+    /// How far (pixels) a tab still has to slide to its slot in the strip.
+    TabShift(u64),
 }
 
 /// The transitions in flight.
@@ -153,6 +155,22 @@ impl<K: Hash + Eq + Copy> Anims<K> {
             return;
         }
         let from = self.value(key, now, resting);
+        self.running.insert(
+            key,
+            Transition {
+                start: now,
+                duration,
+                from,
+                to,
+            },
+        );
+    }
+
+    /// Moves `key` from `from` to `to` (whatever it was before). Does nothing while disabled.
+    pub fn animate_from(&mut self, key: K, now: Instant, duration: Duration, from: f32, to: f32) {
+        if !self.enabled {
+            return;
+        }
         self.running.insert(
             key,
             Transition {

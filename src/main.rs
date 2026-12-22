@@ -58,6 +58,7 @@ mod snippet_card;
 mod snippets;
 mod startup;
 mod subprocess;
+mod tabdrag;
 mod tap;
 mod terminal_settings;
 #[cfg(test)]
@@ -328,6 +329,8 @@ struct Tab {
     input_line: Option<broadcast::InputLine>,
     /// A long command ended here while the tab was in the background (cleared when it is shown).
     finished: Option<notify::TabMark>,
+    /// Pinned: narrow, among the pinned tabs at the left of the strip.
+    pinned: bool,
 }
 
 impl Tab {
@@ -347,6 +350,7 @@ impl Tab {
             broadcast: false,
             input_line: None,
             finished: None,
+            pinned: false,
         }
     }
 }
@@ -379,8 +383,8 @@ struct App {
     system_scheme: Option<colors::Scheme>,
     /// Tab under the mouse pointer.
     hovered_tab: Option<TabId>,
-    /// Tab that is currently being dragged with the mouse.
-    dragging_tab: Option<TabId>,
+    /// A tab pressed or dragged with the mouse.
+    tab_drag: Option<tabdrag::Drag>,
     /// A pane being moved by its name (pressed, or dragged past the threshold).
     pane_drag: Option<panedrag::Drag>,
     /// What recording folders are resolved from (the process environment; tests: temporary folders).
@@ -508,6 +512,10 @@ struct AnimSeen {
     overlays: Vec<anim::Key>,
     hovered: Option<TabId>,
     active: TabId,
+    /// Where the tabs were drawn last (strip coordinates), and whether a tab was dragged:
+    /// the tabs slide to new places while a tab is dragged and when it is dropped.
+    slots: Vec<(TabId, f32)>,
+    dragging: bool,
     /// Until then a tab's hover changes without a fade: the window's focus or the pointer
     /// just left or came back (switching to another app animates nothing).
     hover_settles_until: Option<Instant>,
@@ -555,6 +563,8 @@ enum Message {
     ProfileMenu(profile_menu::Message),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
+    /// The pointer moved while a tab is pressed (window coordinates).
+    TabDragMove(iced::Point),
     /// The button went down on a pane's name: a click or the start of a drag.
     PaneDragPress(PaneId),
     /// The pointer moved (window coordinates) while a pane name is pressed.
@@ -827,7 +837,7 @@ impl App {
             profile_menu: None,
             system_scheme: None,
             hovered_tab: None,
-            dragging_tab: None,
+            tab_drag: None,
             pane_drag: None,
             // Tests must never write into the real documents folder: they set their own.
             recording_env: if cfg!(test) {
@@ -1598,8 +1608,35 @@ impl App {
 
     /// Moves the active tab by `delta` positions (no wrap-around at the edges).
     fn move_active_tab(&mut self, delta: isize) {
-        if let Some(target) = self.active.checked_add_signed(delta) {
+        let pinned = self.pinned_count();
+        if let Some(target) = tabdrag::keyboard_target(self.active, delta, self.tabs.len(), pinned)
+        {
             self.move_tab(self.active, target);
+        }
+    }
+
+    /// The number of pinned tabs (they come first).
+    fn pinned_count(&self) -> usize {
+        self.tabs.iter().take_while(|tab| tab.pinned).count()
+    }
+
+    /// The geometry of the tab strip now.
+    fn strip(&self) -> titlebar::StripLayout {
+        titlebar::strip_layout(self.window_width, self.tabs.len(), self.pinned_count())
+    }
+
+    /// A tab drag ends when the tabs changed under it (one was opened, closed or moved by a
+    /// shortcut meanwhile).
+    fn check_tab_drag(&mut self) {
+        if let Some(drag) = self.tab_drag {
+            let still = drag.count == self.tabs.len()
+                && self
+                    .tabs
+                    .get(drag.from)
+                    .is_some_and(|tab| tab.id == drag.tab);
+            if !still {
+                self.tab_drag = None;
+            }
         }
     }
 
@@ -1613,9 +1650,7 @@ impl App {
         if self.hovered_tab == Some(closed.id) {
             self.hovered_tab = None;
         }
-        if self.dragging_tab == Some(closed.id) {
-            self.dragging_tab = None;
-        }
+        self.tab_drag = None;
         if index < self.active {
             self.active -= 1;
         } else {
@@ -1645,7 +1680,12 @@ impl App {
             Bar::SelectTab(id) => {
                 if let Some(index) = self.tab_index(id) {
                     self.select_tab(index);
-                    self.dragging_tab = Some(id);
+                    self.tab_drag = Some(tabdrag::Drag::press(
+                        id,
+                        index,
+                        self.tabs.len(),
+                        self.pinned_count(),
+                    ));
                 }
             }
             Bar::CloseTab(id) => {
@@ -1653,16 +1693,7 @@ impl App {
                     return self.close_tab(index);
                 }
             }
-            Bar::HoverTab(hovered) => {
-                self.hovered_tab = hovered;
-                // While dragging, the tab jumps to the position it is dragged over.
-                if let (Some(dragged), Some(over)) = (self.dragging_tab, hovered) {
-                    if let (Some(from), Some(to)) = (self.tab_index(dragged), self.tab_index(over))
-                    {
-                        self.move_tab(from, to);
-                    }
-                }
-            }
+            Bar::HoverTab(hovered) => self.hovered_tab = hovered,
             Bar::NewTab => self.new_tab(),
             Bar::NewTabMenu => self.open_profile_menu(),
             Bar::OpenSettings => self.open_settings(),
@@ -1689,7 +1720,7 @@ impl App {
                 return Self::window_task(move |id| iced::window::drag_resize(id, direction))
             }
             Bar::Wheel(delta) => {
-                let layout = titlebar::strip_layout(self.window_width, self.tabs.len());
+                let layout = self.strip();
                 self.tab_scroll = layout.clamp(self.tab_scroll + titlebar::wheel_delta(delta));
                 return titlebar::scroll_strip(self.tab_scroll);
             }
@@ -1712,6 +1743,7 @@ impl App {
             self.tab_shown();
         }
         self.check_pane_drag();
+        self.check_tab_drag();
         self.commit_stale_renames();
         self.sync_focus_reports();
         let task = Task::batch([
@@ -1743,11 +1775,12 @@ impl App {
 
     /// What decides the tab strip position and the search focus: the active
     /// tab and its place, the tab count and the width available to the strip.
-    fn tab_view_state(&self) -> (TabId, usize, usize, u32, u32) {
+    fn tab_view_state(&self) -> (TabId, usize, usize, usize, u32, u32) {
         (
             self.tab().id,
             self.active,
             self.tabs.len(),
+            self.pinned_count(),
             self.window_width.to_bits(),
             theme::dim::ui_scale().to_bits(),
         )
@@ -1755,7 +1788,7 @@ impl App {
 
     /// Scrolls the tab strip so that the active tab is fully visible.
     fn scroll_active_tab_into_view(&mut self) -> Task<Message> {
-        let layout = titlebar::strip_layout(self.window_width, self.tabs.len());
+        let layout = self.strip();
         self.tab_scroll = layout.ensure_visible(self.tab_scroll, self.active);
         titlebar::scroll_strip(self.tab_scroll)
     }
@@ -1866,8 +1899,12 @@ impl App {
             }
             Message::WindowFocus(focused) => {
                 self.set_window_focus(focused);
-                // Switching to another app leaves everything as it is, without a fade.
+                // Switching to another app leaves everything as it is, without a fade; a tab
+                // being dragged goes back (its release may never arrive).
                 self.settle_hover(!focused);
+                if !focused {
+                    self.tab_drag = None;
+                }
                 return Task::none();
             }
             Message::PointerLeft => {
@@ -2130,9 +2167,12 @@ impl App {
             }) => {
                 self.modifiers = modifiers;
                 let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
-                // Escape drops a pane that is being moved (nothing changes).
-                if self.pane_drag.is_some() && matches!(key, Key::Named(Named::Escape)) {
+                // Escape drops a pane that is being moved or a dragged tab (nothing changes).
+                if (self.pane_drag.is_some() || self.tab_drag.is_some_and(|drag| drag.is_active()))
+                    && matches!(key, Key::Named(Named::Escape))
+                {
                     self.pane_drag = None;
+                    self.tab_drag = None;
                     return Task::none();
                 }
                 // Input of the settings dialog's own fields (including the Escape that
@@ -2239,7 +2279,21 @@ impl App {
             Message::Paste(None) => {}
             Message::GridResized(event) => self.tab_mut().panes.resize(event.split, event.ratio),
             Message::Title(event) => return self.update_title(event),
-            Message::TabDragEnd => self.dragging_tab = None,
+            Message::TabDragMove(position) => {
+                let layout = self.strip();
+                let x = titlebar::strip_x(position.x, self.tab_scroll);
+                if let Some(drag) = &mut self.tab_drag {
+                    drag.moved(x, &layout);
+                }
+            }
+            Message::TabDragEnd => {
+                let layout = self.strip();
+                if let Some(drag) = self.tab_drag.take() {
+                    if let tabdrag::Outcome::Move { from, to } = drag.release(&layout) {
+                        self.move_tab(from, to);
+                    }
+                }
+            }
             Message::PaneDragPress(id) => self.press_pane_name(id),
             Message::PaneDragMove(point) => {
                 if let Some(drag) = &mut self.pane_drag {
@@ -2498,7 +2552,7 @@ impl App {
     fn open_profile_menu(&mut self) {
         self.menu = None;
         self.input_line_focused = false;
-        let origin = titlebar::profile_menu_origin(self.window_width, self.tabs.len());
+        let origin = titlebar::profile_menu_origin(&self.strip());
         self.profile_menu = Some(profile_menu::State::new(origin, &self.settings.profiles));
     }
 
@@ -2682,9 +2736,12 @@ impl App {
         text: Option<&str>,
         keypad: Option<u8>,
     ) -> Task<Message> {
-        // Escape drops a pane that is being moved by its name (nothing changes).
-        if self.pane_drag.is_some() && matches!(key, Key::Named(Named::Escape)) {
+        // Escape drops a pane that is being moved by its name, or a dragged tab (nothing changes).
+        if (self.pane_drag.is_some() || self.tab_drag.is_some_and(|drag| drag.is_active()))
+            && matches!(key, Key::Named(Named::Escape))
+        {
             self.pane_drag = None;
+            self.tab_drag = None;
             return Task::none();
         }
         if self.settings_dialog.is_some() {
@@ -3626,10 +3683,13 @@ impl App {
             Some(notices) => column![notices, body].into(),
             None => body,
         };
-        let labels: Vec<TabLabel> = self
-            .tabs
+        let slots = self.tab_slots();
+        let layout = self.strip();
+        let labels: Vec<TabLabel> = slots
             .iter()
-            .map(|tab| TabLabel {
+            .enumerate()
+            .map(|(slot, &(index, left))| (slot, &self.tabs[index], left))
+            .map(|(slot, tab, left)| TabLabel {
                 id: tab.id,
                 title: Self::tab_label(tab),
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
@@ -3646,6 +3706,12 @@ impl App {
                     f32::from(tab.id == self.tab().id),
                 ),
                 finished: tab.finished,
+                pinned: tab.pinned,
+                shift: left - layout.slot_left(slot)
+                    + self.anims.value(anim::Key::TabShift(tab.id), now, 0.0),
+                lifted: self
+                    .tab_drag
+                    .is_some_and(|drag| drag.is_active() && drag.tab == tab.id),
             })
             .collect();
         let broadcast = tab.broadcast.then(|| {
@@ -3660,7 +3726,7 @@ impl App {
                 tabs: &labels,
                 active: tab.id,
                 hovered: self.hovered_tab,
-                dragging: self.dragging_tab,
+                dragging: self.tab_drag.map(|drag| drag.tab),
                 window_width: self.window_width,
                 maximized: self.maximized,
                 broadcast,
@@ -3910,17 +3976,19 @@ impl App {
         if self.housekeeping_wanted() {
             subscriptions.push(Subscription::run(housekeeping_ticks));
         }
-        // The release can happen anywhere in the window, not only over the tab.
-        if self.dragging_tab.is_some() {
-            subscriptions.push(iced::event::listen_with(|event, _status, _window| {
-                matches!(
-                    event,
+        // A pressed tab follows the pointer; the release can happen anywhere in the window.
+        if self.tab_drag.is_some() {
+            subscriptions.push(iced::event::listen_with(
+                |event, _status, _window| match event {
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                        Some(Message::TabDragMove(position))
+                    }
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                        iced::mouse::Button::Left
-                    ))
-                )
-                .then_some(Message::TabDragEnd)
-            }));
+                        iced::mouse::Button::Left,
+                    )) => Some(Message::TabDragEnd),
+                    _ => None,
+                },
+            ));
         }
         // A pane name is pressed: follow the pointer and the release anywhere in the window.
         if self.pane_drag.is_some() {
@@ -6113,6 +6181,7 @@ impl App {
             );
             begins = true;
         }
+        begins |= self.sync_tab_slides(now);
         // Turning the setting on is the moment to find out whether the system agrees.
         let switched_on = self.settings.general.animations && !animations_before;
         if begins || switched_on {
@@ -6120,6 +6189,65 @@ impl App {
         } else {
             Task::none()
         }
+    }
+
+    /// The tabs in the order the strip shows them, with where each is drawn (strip
+    /// coordinates): their slots, except while a tab is dragged: then the strip shows the
+    /// order of the drop and the dragged tab under the pointer.
+    fn tab_slots(&self) -> Vec<(usize, f32)> {
+        let layout = self.strip();
+        let drag = self.tab_drag.filter(|drag| drag.is_active());
+        let order = match drag.and_then(|drag| Some((drag, drag.target(&layout)?))) {
+            Some((drag, to)) => tabdrag::display_order(self.tabs.len(), drag.from, to),
+            None => (0..self.tabs.len()).collect(),
+        };
+        order
+            .into_iter()
+            .enumerate()
+            .map(|(slot, index)| {
+                let left = match drag {
+                    Some(drag) if drag.from == index => {
+                        drag.left(&layout).unwrap_or(layout.slot_left(slot))
+                    }
+                    _ => layout.slot_left(slot),
+                };
+                (index, left)
+            })
+            .collect()
+    }
+
+    /// While a tab is dragged (and when it is dropped), the tabs that change their place
+    /// slide there instead of jumping; the dragged one follows the pointer directly.
+    fn sync_tab_slides(&mut self, now: Instant) -> bool {
+        let dragging = self.tab_drag.is_some_and(|drag| drag.is_active());
+        let lifted = self
+            .tab_drag
+            .filter(|drag| drag.is_active())
+            .map(|drag| drag.tab);
+        let slots: Vec<(TabId, f32)> = self
+            .tab_slots()
+            .into_iter()
+            .map(|(index, left)| (self.tabs[index].id, left))
+            .collect();
+        let before = std::mem::replace(&mut self.anim_seen.slots, slots);
+        let was_dragging = std::mem::replace(&mut self.anim_seen.dragging, dragging);
+        if !dragging && !was_dragging {
+            return false;
+        }
+        let mut begins = false;
+        for &(id, left) in &self.anim_seen.slots {
+            let Some(&(_, old)) = before.iter().find(|(other, _)| *other == id) else {
+                continue;
+            };
+            if old == left || lifted == Some(id) {
+                continue;
+            }
+            let from = self.anims.value(anim::Key::TabShift(id), now, 0.0) + old - left;
+            self.anims
+                .animate_from(anim::Key::TabShift(id), now, anim::TAB_DURATION, from, 0.0);
+            begins = true;
+        }
+        begins
     }
 
     /// The window's focus or the pointer left or came back: the tab hover ends (`clear`) or
@@ -6764,7 +6892,7 @@ mod tests {
         for _ in 0..9 {
             chord(&mut app, "T");
         }
-        let layout = titlebar::strip_layout(app.window_width, app.tabs.len());
+        let layout = app.strip();
         assert!(layout.content > layout.viewport, "the tabs no longer fit");
         // The newly created last tab was scrolled into view.
         assert_eq!(app.tab_scroll, layout.content - layout.viewport);
@@ -6785,26 +6913,97 @@ mod tests {
         assert_eq!(app.tab_scroll, 0.0);
     }
 
+    /// Window x of a position in the tab strip (the strip is not scrolled).
+    fn strip_window_x(strip: f32) -> f32 {
+        strip - titlebar::strip_x(0.0, 0.0)
+    }
+
+    fn drag_pointer(app: &mut App, strip: f32) {
+        let _ = app.update(Message::TabDragMove(iced::Point::new(
+            strip_window_x(strip),
+            20.0,
+        )));
+    }
+
     #[test]
     fn tabs_can_be_reordered_with_the_mouse() {
-        let mut app = app();
+        let mut app = animated_app();
+        app.window_width = 1400.0;
         chord(&mut app, "T");
         chord(&mut app, "T");
         let ids = tab_ids(&app);
+        let layout = app.strip();
+        let step = layout.tab_width + theme::dim::tab_gap();
 
-        // Grab tab 0 and drag it over tab 2: it moves to that position.
+        // Grab tab 0 and drag it over tab 2: the strip shows the drop, the tabs stay put.
         let _ = app.update(Message::Title(titlebar::Event::SelectTab(ids[0])));
         assert_eq!(app.active, 0);
-        let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(ids[1]))));
-        assert_eq!(tab_ids(&app), vec![ids[1], ids[0], ids[2]]);
-        let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(ids[2]))));
+        let grab = layout.slot_left(0) + 20.0;
+        drag_pointer(&mut app, grab);
+        drag_pointer(&mut app, grab + 0.6 * step);
+        assert!(app.tab_drag.is_some_and(|drag| drag.is_active()));
+        assert_eq!(tab_ids(&app), ids, "nothing moves before the release");
+        let shown: Vec<usize> = app.tab_slots().iter().map(|(index, _)| *index).collect();
+        assert_eq!(shown, vec![1, 0, 2], "the strip shows where it lands");
+        assert!(
+            app.anims
+                .value(anim::Key::TabShift(ids[1]), Instant::now(), 0.0)
+                > 0.0,
+            "the tab that makes room slides"
+        );
+        let _ = app.view();
+        drag_pointer(&mut app, grab + 2.0 * step);
+        let _ = app.update(Message::TabDragEnd);
         assert_eq!(tab_ids(&app), vec![ids[1], ids[2], ids[0]]);
         assert_eq!(app.tab().id, ids[0]);
+        assert!(app.tab_drag.is_none());
 
         // After the release, the pointer over other tabs has no effect any more.
-        let _ = app.update(Message::TabDragEnd);
+        drag_pointer(&mut app, 0.0);
         let _ = app.update(Message::Title(titlebar::Event::HoverTab(Some(ids[1]))));
         assert_eq!(tab_ids(&app), vec![ids[1], ids[2], ids[0]]);
+
+        // A click is no drag.
+        let _ = app.update(Message::Title(titlebar::Event::SelectTab(ids[2])));
+        drag_pointer(&mut app, layout.slot_left(1) + 5.0);
+        drag_pointer(&mut app, layout.slot_left(1) + 6.0);
+        let _ = app.update(Message::TabDragEnd);
+        assert_eq!(tab_ids(&app), vec![ids[1], ids[2], ids[0]]);
+        assert_eq!(app.tab().id, ids[2]);
+    }
+
+    #[test]
+    fn escape_or_losing_the_focus_cancels_a_tab_drag() {
+        for how in 0..2 {
+            let mut app = app();
+            app.window_width = 1400.0;
+            chord(&mut app, "T");
+            let ids = tab_ids(&app);
+            let layout = app.strip();
+            let _ = app.update(Message::Title(titlebar::Event::SelectTab(ids[0])));
+            drag_pointer(&mut app, 10.0);
+            drag_pointer(&mut app, 10.0 + layout.slot_left(1));
+            assert!(app.tab_drag.is_some_and(|drag| drag.is_active()));
+            if how == 0 {
+                named_key(&mut app, Named::Escape, Modifiers::empty());
+            } else {
+                let _ = app.update(Message::WindowFocus(false));
+            }
+            assert!(app.tab_drag.is_none(), "case {how}");
+            let _ = app.update(Message::TabDragEnd);
+            assert_eq!(tab_ids(&app), ids, "case {how}: nothing moved");
+        }
+    }
+
+    #[test]
+    fn a_tab_opened_during_a_drag_ends_it() {
+        let mut app = app();
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        let _ = app.update(Message::Title(titlebar::Event::SelectTab(ids[0])));
+        assert!(app.tab_drag.is_some());
+        chord(&mut app, "T");
+        assert!(app.tab_drag.is_none());
     }
 
     #[test]
