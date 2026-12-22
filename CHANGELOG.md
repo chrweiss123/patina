@@ -21,9 +21,9 @@ nothing is fetched from the network.
 
 ### Fixed
 
-- A prompt of several rows keeps its highlighted `user@host` when the window is resized, instead of only at the next prompt.
-- Without shell integration, text left on the row before a bare `$` prompt no longer counts as `user@host`.
-- bash: the shell integration's marks survive `source ~/.bashrc` (bash 5.1 or newer), and sourcing the integration again no longer adds its hooks twice.
+- A prompt of several rows, or one with a long typed command, keeps its highlighted `user@host` when the window is resized, instead of only at the next prompt.
+- Without shell integration, text left on the row before a bare `$` prompt no longer counts as `user@host` (best effort: output and a prompt that arrive at once still read as one prompt).
+- bash: the shell integration's marks survive `source ~/.bashrc` (bash 5.1 or newer), also when it sets `PS0`, and sourcing the integration again no longer adds its hooks twice.
 - The "Open hosts" dialog keeps what you typed when a close question (window, protected tab) comes up in the meantime.
 - "Copy" is greyed out, and the copy shortcut does nothing, when the selection holds only empty cells or spaces.
 
