@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# cargo-deny configuration (written for cargo-deny 0.22). Run: cargo deny --locked check
+# Every exception below names the crate it applies to and the reason.
+
+[graph]
+# Patina is built and shipped for this target only; crates used only on Windows or
+# macOS (for example by wgpu) are not part of any build and are not checked.
+targets = ["x86_64-unknown-linux-gnu"]
+
+[advisories]
+# Every vulnerability advisory is an error (cargo-deny no longer has a switch for that).
+# Unmaintained and unsound crates fail the check wherever they sit in the tree, not
+# only as direct dependencies, so problems deep in the GUI stack are noticed too.
+unmaintained = "all"
+unsound = "all"
+# A version that was pulled from crates.io is usually broken; `cargo update` fixes it.
+yanked = "deny"
+ignore = [
+    # lru 0.16: LruCache::pop() is not panic safe when a key's Drop panics. Only
+    # cryoglyph (the text renderer of iced_wgpu 0.14) uses lru; its key is
+    # cosmic_text::CacheKey, a Copy type, which cannot have a Drop implementation,
+    # and it never calls pop(). cryoglyph 0.1.0 pins lru ^0.16 and has no newer
+    # release; drop this entry once iced ships a cryoglyph with lru >= 0.18.2.
+    { id = "RUSTSEC-2026-0253", allow = ["cryoglyph"], reason = "key type has no Drop; no fixed cryoglyph release yet" },
+    # ttf-parser is unmaintained. It reads the bundled fonts and the system's font
+    # files (local files, not program output) through fontdb/cosmic-text and
+    # ab_glyph, all pulled in by iced 0.14 and winit; there is no release of them
+    # without it yet.
+    { id = "RUSTSEC-2026-0192", allow = ["fontdb", "owned_ttf_parser"], reason = "font parser of the iced/winit text stack; no replacement released yet" },
+]
+
+[licenses]
+# Licences that are compatible with GPL-3.0-or-later and actually occur in
+# Cargo.lock. Crates offering several licences ("A OR B") pass if one of them is
+# listed. GPL-3.0-or-later is Patina's own licence.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "GPL-3.0-or-later",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+exceptions = [
+    # The Mozilla root certificate data used for the update check. CDLA-Permissive-2.0
+    # is a permissive data licence (keep the licence text when sharing the data) and
+    # adds no restriction that conflicts with the GPL. Allowed for this crate only.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
+
+[bans]
+# iced, wgpu and winit pull in several versions of some crates (rustix, hashbrown,
+# calloop, smithay-client-toolkit, thiserror, syn, ...). Patina cannot change that
+# without forking them, so duplicates are reported as warnings only: they show up in
+# the CI log without breaking the build. Listing every pair in `skip` would need an
+# edit on each dependency update without adding any protection.
+multiple-versions = "warn"
+# Version requirements of `*` are never wanted. Path dependencies of unpublished
+# crates (such as a fuzz crate depending on patina) do not count as wildcards.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+# Only crates.io (the default for allow-registry); no git dependencies, no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
