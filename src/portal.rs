@@ -4,6 +4,8 @@
 //!
 //! "Follow the system" reads the value once (`ReadOne`, `Read` on portals older than version 2)
 //! and then listens to the `SettingChanged` signal, so a switch on the desktop shows at once.
+//! While the value is 0 ("no preference") the GTK theme decides, so a change of GNOME's
+//! `gtk-theme` setting (which the portal reports as well) is followed too.
 //! Both go through `gdbus` (part of GLib, on every desktop that has a portal): a local process
 //! with a fixed argument list, started without a shell, whose output is read by the pure parsers
 //! below. Patina links no D-Bus library for this one value. Without a portal (or without `gdbus`)
@@ -25,9 +27,12 @@ use crate::colors::{self, Scheme};
 
 const DEST: &str = "org.freedesktop.portal.Desktop";
 const OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
-/// What `gdbus monitor` prints before the arguments of the one signal that matters.
+/// What `gdbus monitor` prints before the arguments of the signal that matters.
 const CHANGED_PREFIX: &str =
     "/org/freedesktop/portal/desktop: org.freedesktop.portal.Settings.SettingChanged ('org.freedesktop.appearance', 'color-scheme', ";
+/// The same for GNOME's `gtk-theme` setting, which decides while `color-scheme` is 0.
+const GTK_THEME_PREFIX: &str =
+    "/org/freedesktop/portal/desktop: org.freedesktop.portal.Settings.SettingChanged ('org.gnome.desktop.interface', 'gtk-theme', ";
 /// Longest monitor line that is looked at; longer ones (other settings with big values) are skipped.
 const MAX_LINE: u64 = 64 * 1024;
 /// How long the first read may take (the portal may have to be started for it).
@@ -56,6 +61,41 @@ fn variant_uint32(text: &str) -> Option<u32> {
 pub fn parse_setting_changed(line: &str) -> Option<u32> {
     let rest = line.trim_end().strip_prefix(CHANGED_PREFIX)?;
     variant_uint32(rest.strip_suffix(')')?)
+}
+
+/// The new theme name in a line of `gdbus monitor` about GNOME's `gtk-theme` setting, quoted as
+/// `gsettings` prints it (`'Adwaita-dark'`). `None` for every other line and for anything but a
+/// plain quoted string.
+pub fn parse_gtk_theme_changed(line: &str) -> Option<String> {
+    let mut value = line
+        .trim_end()
+        .strip_prefix(GTK_THEME_PREFIX)?
+        .strip_suffix(')')?
+        .trim();
+    while let Some(inner) = value
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+    {
+        value = inner.trim();
+    }
+    let name = value.strip_prefix('\'')?.strip_suffix('\'')?;
+    (!name.contains(['\'', '\\'])).then(|| value.to_owned())
+}
+
+/// A change the portal reported.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// The `color-scheme` value.
+    ColorScheme(u32),
+    /// GNOME's `gtk-theme` setting (quoted, see [`parse_gtk_theme_changed`]).
+    GtkTheme(String),
+}
+
+/// The change in a line of `gdbus monitor`, if it is one that matters.
+fn parse_change(line: &str) -> Option<Change> {
+    parse_setting_changed(line)
+        .map(Change::ColorScheme)
+        .or_else(|| parse_gtk_theme_changed(line).map(Change::GtkTheme))
 }
 
 /// The value in the reply of `ReadOne` (`(<uint32 1>,)`) or of the older `Read`
@@ -89,10 +129,25 @@ fn scheme_now(code: u32) -> Option<Scheme> {
     })
 }
 
-/// Feeds the lines of `gdbus monitor` to `on_value` for every `color-scheme` change; lines longer
+/// The scheme after `change`, given the last `color-scheme` value (`last`, updated): a new value
+/// decides as in [`scheme_now`]; a new GTK theme only counts while the value is 0.
+fn scheme_after(last: &mut u32, change: Change) -> Option<Scheme> {
+    match change {
+        Change::ColorScheme(code) => {
+            *last = code;
+            scheme_now(code)
+        }
+        Change::GtkTheme(theme) if *last == 0 => {
+            scheme_for(0, std::env::var("GTK_THEME").ok().as_deref(), || Some(theme))
+        }
+        Change::GtkTheme(_) => None,
+    }
+}
+
+/// Feeds the lines of `gdbus monitor` to `on_change` for every change that matters; lines longer
 /// than `MAX_LINE` are skipped whole. Ends at the end of the output, on a read error, or when
-/// `on_value` returns false (true is returned then: the receiver is gone).
-pub fn read_changes(mut reader: impl BufRead, mut on_value: impl FnMut(u32) -> bool) -> bool {
+/// `on_change` returns false (true is returned then: the receiver is gone).
+pub fn read_changes(mut reader: impl BufRead, mut on_change: impl FnMut(Change) -> bool) -> bool {
     let mut line = Vec::new();
     let mut skipping = false;
     loop {
@@ -107,11 +162,8 @@ pub fn read_changes(mut reader: impl BufRead, mut on_value: impl FnMut(u32) -> b
             skipping = !complete;
             continue;
         }
-        if let Some(code) = std::str::from_utf8(&line)
-            .ok()
-            .and_then(parse_setting_changed)
-        {
-            if !on_value(code) {
+        if let Some(change) = std::str::from_utf8(&line).ok().and_then(parse_change) {
+            if !on_change(change) {
                 return true;
             }
         }
@@ -305,13 +357,16 @@ fn follow_portal(events: &mpsc::UnboundedSender<Event>, slot: &Mutex<Slot>) -> b
         slot.child = Some(child);
         output
     };
-    let send = |code: u32| {
-        scheme_now(code).is_none_or(|scheme| events.unbounded_send(Event::Scheme(scheme)).is_ok())
+    let send = |scheme: Option<Scheme>| {
+        scheme.is_none_or(|scheme| events.unbounded_send(Event::Scheme(scheme)).is_ok())
     };
     let followed = match (output, read_color_scheme()) {
         (Some(output), Some(code)) => {
-            if send(code) {
-                read_changes(BufReader::new(output), send);
+            let mut last = code;
+            if send(scheme_now(code)) {
+                read_changes(BufReader::new(output), |change| {
+                    send(scheme_after(&mut last, change))
+                });
             }
             true
         }
@@ -444,18 +499,79 @@ mod tests {
         .join("\n")
             + "\n";
         let mut seen = Vec::new();
-        assert!(!read_changes(Cursor::new(output.clone()), |code| {
-            seen.push(code);
+        assert!(!read_changes(Cursor::new(output.clone()), |change| {
+            seen.push(change);
             true
         }));
-        assert_eq!(seen, [1, 2, 0]);
+        assert_eq!(
+            seen,
+            [
+                Change::ColorScheme(1),
+                Change::GtkTheme("'Adwaita'".into()),
+                Change::ColorScheme(2),
+                Change::ColorScheme(0)
+            ]
+        );
         // The receiver is gone after the first value: reading stops there.
         let mut seen = Vec::new();
-        assert!(read_changes(Cursor::new(output), |code| {
-            seen.push(code);
+        assert!(read_changes(Cursor::new(output), |change| {
+            seen.push(change);
             false
         }));
-        assert_eq!(seen, [1]);
+        assert_eq!(seen, [Change::ColorScheme(1)]);
+    }
+
+    fn theme_changed(value: &str) -> String {
+        format!("{GTK_THEME_PREFIX}{value})")
+    }
+
+    #[test]
+    fn gtk_theme_lines_give_the_quoted_name() {
+        assert_eq!(
+            parse_gtk_theme_changed(&theme_changed("<'Adwaita-dark'>")),
+            Some("'Adwaita-dark'".into())
+        );
+        assert_eq!(
+            parse_gtk_theme_changed(&format!("{}\n", theme_changed("<<'Yaru'>>"))),
+            Some("'Yaru'".into())
+        );
+        for bad in [
+            theme_changed("<uint32 1>"),
+            theme_changed("<'it\\'s'>"),
+            theme_changed("<'a'b'>"),
+            theme_changed("<'open>"),
+            changed("<'Adwaita-dark'>"),
+            "/org/freedesktop/portal/desktop: org.freedesktop.portal.Settings.SettingChanged ('org.gnome.desktop.interface', 'icon-theme', <'Adwaita-dark'>)".to_owned(),
+        ] {
+            assert_eq!(parse_gtk_theme_changed(&bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_gtk_theme_counts_only_while_the_value_is_no_preference() {
+        let theme = |name: &str| Change::GtkTheme(format!("'{name}'"));
+        let mut last = 1;
+        // Dark is chosen explicitly: the theme does not matter.
+        assert_eq!(scheme_after(&mut last, theme("Adwaita")), None);
+        assert_eq!(
+            scheme_after(&mut last, Change::ColorScheme(2)),
+            Some(Scheme::PatinaLight)
+        );
+        assert_eq!(last, 2);
+        assert_eq!(scheme_after(&mut last, theme("Adwaita-dark")), None);
+        // No preference: the theme decides, and every switch of it is followed.
+        last = 0;
+        if std::env::var_os("GTK_THEME").is_none() {
+            assert_eq!(
+                scheme_after(&mut last, theme("Adwaita-dark")),
+                Some(Scheme::PatinaDark)
+            );
+            assert_eq!(
+                scheme_after(&mut last, theme("Adwaita")),
+                Some(Scheme::PatinaLight)
+            );
+        }
+        assert_eq!(last, 0);
     }
 
     #[test]
