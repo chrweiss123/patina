@@ -1,0 +1,7 @@
+Bad_Name
+name = "\u001b"
+[terminal]
+red = "#12345"
+red = "#123456"
+[ui]
+text = 3

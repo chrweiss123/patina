@@ -48,6 +48,8 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # Each unsafe operation needs its own `unsafe` block, also inside an `unsafe fn` (the
 # default from edition 2024 on).
 unsafe_op_in_unsafe_fn = "warn"
+# `cargo fuzz` sets `--cfg fuzzing` when it compiles the modules for the fuzz targets (fuzz/).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [lints.clippy]
 # Every `unsafe` block states why it is sound in a `// SAFETY:` comment.

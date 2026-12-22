@@ -1,0 +1,6 @@
+# inventory
+10.0.0.1 web01 # main
+["db1", 'db2']
+(x y)
+[::1] fe80::1%eth0 [2001:db8::1]
+root@web01, admin@WEB01; -oProxyCommand=x a@b@c

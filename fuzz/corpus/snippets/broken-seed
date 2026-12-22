@@ -1,0 +1,9 @@
+[[snippet]]
+name = ""
+text = "\u0007"
+[[snippet]]
+name = "dup"
+text = "a"
+[[snippet]]
+name = "DUP"
+text = "b {{"

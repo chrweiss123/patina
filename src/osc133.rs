@@ -313,4 +313,33 @@ mod tests {
         stream.push(7);
         assert_eq!(marks(&stream), [Mark::Finished(Some(5))]);
     }
+
+    /// Inputs of the fuzz target `terminal` (see `fuzz/README.md`) stay here as raw bytes once
+    /// a problem they showed is fixed, without the target's three set-up bytes. The first
+    /// entries are hand-written ones of the same kind: cut-off, nested and oversized sequences.
+    const FUZZ_INPUTS: &[&[u8]] = &[
+        b"\x1b]133;D;99999999999999999999999999\x07",
+        b"\x1b]133;\x1b\x1b]133;A\x1b\\",
+        b"\x1b]\x1b]133;B\x07\x1b]133;D;=1\x07\x1b]133",
+    ];
+
+    #[test]
+    fn fuzz_inputs_scan_the_same_in_any_two_pieces() {
+        for input in FUZZ_INPUTS {
+            let whole = marks(input);
+            for cut in 0..=input.len() {
+                let mut scanner = Scanner::new();
+                let mut found = Vec::new();
+                for piece in [&input[..cut], &input[cut..]] {
+                    let mut rest = piece;
+                    while let Some((end, mark)) = scanner.scan(rest) {
+                        assert!((1..=rest.len()).contains(&end), "offset {end} outside the piece");
+                        found.push(mark);
+                        rest = &rest[end..];
+                    }
+                }
+                assert_eq!(found, whole, "cut at {cut} of {input:?}");
+            }
+        }
+    }
 }
