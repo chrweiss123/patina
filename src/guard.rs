@@ -767,11 +767,13 @@ pub fn question(pending: &PendingRun) -> String {
 /// For a paste into several panes: the line the multi-line paste confirmation
 /// would have shown, so one dialog covers both questions.
 pub fn paste_note(pending: &PendingRun) -> Option<String> {
-    let Origin::Paste(source) = pending.origin else {
-        return None;
+    let (source, snippet) = match pending.origin {
+        Origin::Paste(source) => (source, None),
+        Origin::Snippet(source, enter) => (source, Some(enter)),
+        _ => return None,
     };
     let text = String::from_utf8_lossy(&pending.bytes).into_owned();
-    let paste = crate::broadcast::PendingPaste { source, text, panes: pending.targets.len() };
+    let paste = crate::broadcast::PendingPaste { source, text, panes: pending.targets.len(), snippet };
     (paste.panes > 1).then(|| crate::broadcast::question(&paste))
 }
 
@@ -799,7 +801,8 @@ pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
 /// `shown`: the control the keyboard focus ring is drawn on (Cancel, Run).
 pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
     let t = theme::tokens();
-    let run = if matches!(pending.origin, Origin::Paste(_)) { "Paste" } else { "Run" };
+    // A paste (or a snippet without Enter) only inserts text; the rest runs something.
+    let run = if matches!(pending.origin, Origin::Paste(_) | Origin::Snippet(_, false)) { "Paste" } else { "Run" };
     let header = row![overlay::icon_tile(Glyph::Warning, PillKind::Live), text(question(pending)).size(theme::dim::font_heading()).font(crate::fonts::UI_SEMIBOLD).width(Length::Fill)]
         .spacing(theme::dim::space_l())
         .align_y(iced::Alignment::Center);

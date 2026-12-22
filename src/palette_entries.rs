@@ -24,6 +24,8 @@ pub const MAX_LISTS: usize = 200;
 pub const MAX_TABS: usize = 200;
 /// Profiles offered (the list in the config file is capped far lower).
 const MAX_PROFILES: usize = 100;
+/// Snippets offered (the file is capped at the same number).
+const MAX_SNIPPETS: usize = crate::snippets::MAX_SNIPPETS;
 
 /// The kinds of entries, in the order the palette lists them without a query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -33,6 +35,8 @@ pub enum Kind {
     Recording,
     /// Open a new tab with a profile.
     Profile,
+    /// Insert a snippet into the focused pane.
+    Snippet,
     Tab,
     Settings,
     HostList,
@@ -45,6 +49,7 @@ impl Kind {
     pub fn tag(self) -> Option<&'static str> {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile => None,
+            Kind::Snippet => Some(tr("Snippet")),
             Kind::Tab => Some(tr("Tab")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
@@ -56,6 +61,7 @@ impl Kind {
     fn english_tag(self) -> Option<&'static str> {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile => None,
+            Kind::Snippet => Some("Snippet"),
             Kind::Tab => Some("Tab"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
@@ -81,6 +87,9 @@ pub enum Command {
     ToggleRecording,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
+    /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
+    /// the text then takes the path of a paste: broadcast, confirmations, the live host guard).
+    InsertSnippet(String),
 }
 
 /// One line of the palette.
@@ -122,6 +131,14 @@ pub struct ProfileInfo {
     pub is_default: bool,
 }
 
+/// A snippet as the palette sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnippetInfo {
+    pub name: String,
+    /// Its description, or the first line of its text.
+    pub hint: String,
+}
+
 /// A saved host list as the palette sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListInfo {
@@ -150,6 +167,8 @@ pub struct Snapshot<'a> {
     pub recording: Option<bool>,
     /// The profiles, the built-in one first.
     pub profiles: Vec<ProfileInfo>,
+    /// The snippets, in the user's order.
+    pub snippets: Vec<SnippetInfo>,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -188,6 +207,8 @@ pub(crate) fn is_bidi_format(c: char) -> bool {
 pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
     match action {
         Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight | Action::CommandPalette => false,
+        // The snippets are listed themselves; "Snippets…" is the shortcut and menu way to this list.
+        Action::OpenSnippets => false,
         Action::PrevPrompt | Action::NextPrompt => snapshot.can_jump_prompts,
         Action::Copy => snapshot.has_selection,
         Action::NextTab | Action::PrevTab | Action::MoveTabLeft | Action::MoveTabRight => snapshot.tabs.len() > 1,
@@ -205,6 +226,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     actions(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
+    snippets(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     settings_pages(&mut entries);
     host_lists(snapshot, &mut entries);
@@ -259,6 +281,25 @@ fn profiles(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             hint: profile.is_default.then(|| tr("default profile").to_owned()),
             shortcut: None,
             command: Command::NewTabWithProfile(profile.name.clone()),
+        });
+    }
+}
+
+/// One entry per snippet: its name, with the description or the first line as the hint.
+fn snippets(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    for snippet in snapshot.snippets.iter().take(MAX_SNIPPETS) {
+        let title = plain(&snippet.name);
+        if title.is_empty() {
+            continue;
+        }
+        out.push(PaletteEntry {
+            id: format!("snippet:{}", snippet.name),
+            kind: Kind::Snippet,
+            title,
+            alt_title: None,
+            hint: Some(plain(&snippet.hint)).filter(|hint| !hint.is_empty()),
+            shortcut: None,
+            command: Command::InsertSnippet(snippet.name.clone()),
         });
     }
 }
@@ -375,6 +416,10 @@ mod tests {
                 ProfileInfo { name: "Default".into(), label: "Default".into(), is_default: true },
                 ProfileInfo { name: "Work".into(), label: "Work".into(), is_default: false },
             ],
+            snippets: vec![
+                SnippetInfo { name: "Disk usage".into(), hint: "df -h".into() },
+                SnippetInfo { name: "Copy to host".into(), hint: "Copies a file".into() },
+            ],
         }
     }
 
@@ -390,13 +435,13 @@ mod tests {
             let offered = entries.iter().any(|entry| entry.command == Command::Action(action));
             let expected = !matches!(
                 action,
-                Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight | Action::CommandPalette
+                Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight | Action::CommandPalette | Action::OpenSnippets
             );
             assert_eq!(offered, expected, "{action:?}");
         }
         // New actions appear without touching the palette: the list is driven by `Action::ALL`.
         let actions = entries.iter().filter(|entry| entry.kind == Kind::Action).count();
-        assert_eq!(actions, Action::ALL.len() - 5);
+        assert_eq!(actions, Action::ALL.len() - 6);
     }
 
     #[test]
@@ -532,6 +577,38 @@ mod tests {
     }
 
     #[test]
+    fn every_snippet_gets_an_entry_with_its_hint_and_runs_by_name() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        let found: Vec<_> = entries.iter().filter(|entry| entry.kind == Kind::Snippet).collect();
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].title.as_str(), found[0].hint.as_deref()), ("Disk usage", Some("df -h")));
+        assert_eq!(found[0].command, Command::InsertSnippet("Disk usage".into()));
+        assert_eq!(found[1].hint.as_deref(), Some("Copies a file"));
+        assert_eq!(found[0].id, "snippet:Disk usage");
+        // The kind's tag finds them (in both languages).
+        assert!(found[0].secondary_texts().contains(&"Snippet"));
+        // Names and hints with control characters are cleaned for the list; the command keeps the real name.
+        let odd = Snapshot { snippets: vec![SnippetInfo { name: "a\u{1b}[31m\nb".into(), hint: "x\u{7}\u{202e}y".into() }], ..snapshot(&keymap) };
+        let entry = build(&odd).into_iter().find(|entry| entry.kind == Kind::Snippet).unwrap();
+        assert!(!entry.title.contains('\u{1b}') && !entry.title.contains('\n'), "{:?}", entry.title);
+        assert_eq!(entry.hint.as_deref(), Some("xy"));
+        assert_eq!(entry.command, Command::InsertSnippet("a\u{1b}[31m\nb".into()));
+        // A name that is nothing but control characters is not offered; none at all: nothing.
+        let blank = Snapshot { snippets: vec![SnippetInfo { name: "\u{1b}".into(), hint: String::new() }], ..snapshot(&keymap) };
+        assert!(!build(&blank).iter().any(|entry| entry.kind == Kind::Snippet));
+        let none = Snapshot { snippets: vec![], ..snapshot(&keymap) };
+        assert!(!build(&none).iter().any(|entry| entry.kind == Kind::Snippet));
+        // They come after the profiles and before the tabs.
+        let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
+        let first = order.iter().position(|kind| *kind == Kind::Snippet).unwrap();
+        assert!(order[..first].iter().all(|kind| *kind <= Kind::Profile));
+        assert!(order[first + 2..].iter().all(|kind| *kind > Kind::Snippet));
+        // "Snippets…" itself is not listed as an action (the snippets are).
+        assert!(!entries.iter().any(|entry| entry.command == Command::Action(Action::OpenSnippets)));
+    }
+
+    #[test]
     fn counts_are_capped() {
         let keymap = Keymap::default();
         let state = Snapshot {
@@ -542,6 +619,11 @@ mod tests {
         let entries = build(&state);
         assert_eq!(entries.iter().filter(|entry| entry.kind == Kind::Tab).count(), MAX_TABS);
         assert_eq!(entries.iter().filter(|entry| entry.kind == Kind::HostList).count(), MAX_LISTS);
+        let many = Snapshot {
+            snippets: (0..500).map(|n| SnippetInfo { name: format!("s{n}"), hint: String::new() }).collect(),
+            ..snapshot(&keymap)
+        };
+        assert_eq!(build(&many).iter().filter(|entry| entry.kind == Kind::Snippet).count(), MAX_SNIPPETS);
     }
 
     #[test]

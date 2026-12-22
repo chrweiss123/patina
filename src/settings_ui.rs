@@ -35,6 +35,7 @@ use crate::settings_hosts;
 use crate::settings_keys;
 use crate::settings_pages;
 use crate::settings_profiles;
+use crate::settings_snippets;
 
 /// Id of the scrollable around a page.
 const PAGE_SCROLL: &str = "settings-page";
@@ -57,13 +58,21 @@ pub enum Category {
     Appearance,
     Terminal,
     Profiles,
+    Snippets,
     Hosts,
     Keys,
 }
 
 impl Category {
-    pub const ALL: [Category; 6] =
-        [Category::General, Category::Appearance, Category::Terminal, Category::Profiles, Category::Hosts, Category::Keys];
+    pub const ALL: [Category; 7] = [
+        Category::General,
+        Category::Appearance,
+        Category::Terminal,
+        Category::Profiles,
+        Category::Snippets,
+        Category::Hosts,
+        Category::Keys,
+    ];
 
     /// English name of the page (the translation key).
     pub fn english_label(self) -> &'static str {
@@ -72,6 +81,7 @@ impl Category {
             Category::Appearance => "Appearance",
             Category::Terminal => "Terminal",
             Category::Profiles => "Profiles",
+            Category::Snippets => "Snippets",
             Category::Hosts => "Hosts & Broadcast",
             Category::Keys => "Keyboard shortcuts",
         }
@@ -89,6 +99,7 @@ impl Category {
             Category::Appearance => Glyph::Palette,
             Category::Terminal => Glyph::Prompt,
             Category::Profiles => Glyph::List,
+            Category::Snippets => Glyph::Snippet,
             Category::Hosts => Glyph::Server,
             Category::Keys => Glyph::Keyboard,
         }
@@ -132,6 +143,8 @@ pub enum Change {
     Keys(std::collections::BTreeMap<String, String>),
     /// The colour scheme of the profile at this index of the list (`None`: the global one).
     ProfileScheme(usize, Option<SchemeSetting>),
+    /// "Send Enter" of the snippet at this index of the list.
+    SnippetEnter(usize, bool),
 }
 
 impl Change {
@@ -172,6 +185,11 @@ impl Change {
                     profile.scheme = value;
                 }
             }
+            Change::SnippetEnter(index, value) => {
+                if let Some(snippet) = settings.snippets.list.get_mut(index) {
+                    snippet.enter = value;
+                }
+            }
         }
         settings.clamped()
     }
@@ -194,6 +212,8 @@ pub enum Message {
     Hosts(settings_hosts::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
+    /// A message of the "Snippets" page.
+    Snippets(settings_snippets::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -225,6 +245,8 @@ pub struct State {
     pub hosts: settings_hosts::State,
     /// State of the "Profiles" page (the selected profile, text being edited).
     pub profiles: settings_profiles::State,
+    /// State of the "Snippets" page (the selected snippet, text being edited).
+    pub snippets: settings_snippets::State,
 }
 
 impl State {
@@ -243,15 +265,18 @@ impl State {
             keys: settings_keys::State::default(),
             hosts,
             profiles: settings_profiles::State::new(),
+            snippets: settings_snippets::State::new(),
         }
     }
 
     /// The settings with the text edits of the pages that are still pending (the hosts page's,
-    /// then the profiles page's), if any.
+    /// then the profiles page's, then the snippets page's), if any.
     fn flush_pending(&mut self, current: &Settings) -> Option<Settings> {
         let hosts = self.hosts.flush(current);
         let profiles = self.profiles.flush(hosts.as_ref().unwrap_or(current));
-        profiles.or(hosts)
+        let base = profiles.as_ref().or(hosts.as_ref()).unwrap_or(current);
+        let snippets = self.snippets.flush(base);
+        snippets.or(profiles).or(hosts)
     }
 
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
@@ -273,6 +298,9 @@ impl State {
                 if category == Category::Profiles {
                     self.profiles.open(flushed.as_ref().unwrap_or(current));
                 }
+                if category == Category::Snippets {
+                    self.snippets.open(flushed.as_ref().unwrap_or(current));
+                }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }
             Message::Set(change) => {
@@ -289,6 +317,7 @@ impl State {
             }
             Message::Hosts(msg) => self.hosts.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
             Message::Profiles(msg) => self.profiles.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Snippets(msg) => self.snippets.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -318,6 +347,7 @@ impl State {
         self.clear_edits();
         self.hosts.settings_reloaded(settings);
         self.profiles.settings_reloaded(settings);
+        self.snippets.settings_reloaded(settings);
     }
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
@@ -330,6 +360,7 @@ impl State {
         Subscription::batch([
             self.hosts.subscription().map(Message::Hosts),
             self.profiles.subscription().map(Message::Profiles),
+            self.snippets.subscription().map(Message::Snippets),
         ])
     }
 
@@ -393,6 +424,7 @@ impl State {
                 Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
                 Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
                 Category::Profiles => settings_profiles::view(&self.profiles, settings),
+                Category::Snippets => settings_snippets::view(&self.snippets, settings),
                 Category::Hosts => settings_hosts::view(&self.hosts, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             };
@@ -835,7 +867,7 @@ mod tests {
     #[test]
     fn categories_come_in_the_specified_order() {
         let labels: Vec<_> = Category::ALL.iter().map(|c| c.label()).collect();
-        assert_eq!(labels, ["General", "Appearance", "Terminal", "Profiles", "Hosts & Broadcast", "Keyboard shortcuts"]);
+        assert_eq!(labels, ["General", "Appearance", "Terminal", "Profiles", "Snippets", "Hosts & Broadcast", "Keyboard shortcuts"]);
     }
 
     #[test]

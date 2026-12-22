@@ -160,6 +160,7 @@ pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
         entry(Action::ClosePane, "Close pane", true),
         Item::Separator,
         entry(Action::OpenHostList, "Open host list…", true),
+        entry(Action::OpenSnippets, "Snippets…", true),
         entry(Action::OpenSettings, "Settings", true),
     ]
 }
@@ -281,6 +282,7 @@ fn glyph(action: Action) -> Glyph {
         Action::RenamePane => Glyph::Pencil,
         Action::ClosePane => Glyph::Close,
         Action::OpenHostList => Glyph::List,
+        Action::OpenSnippets => Glyph::Snippet,
         Action::OpenSettings => Glyph::Gear,
         _ => Glyph::Broadcast,
     }
@@ -346,16 +348,16 @@ mod tests {
     fn the_highlight_walks_the_enabled_rows_and_wraps() {
         let keymap = Keymap::default();
         let choices = choices(&state(false), &keymap);
-        assert_eq!(choices.len(), 10, "all entries, separators do not count");
+        assert_eq!(choices.len(), 11, "all entries, separators do not count");
         assert!(choices[0].is_none(), "Copy is disabled without a selection");
         // Down from nothing: the first row that can be chosen; up from nothing: the last.
         assert_eq!(step_highlight(&choices, None, 1), Some(1));
-        assert_eq!(step_highlight(&choices, None, -1), Some(9));
-        assert_eq!(step_highlight(&choices, Some(9), 1), Some(1), "wraps past the disabled first row");
-        assert_eq!(step_highlight(&choices, Some(1), -1), Some(9));
+        assert_eq!(step_highlight(&choices, None, -1), Some(10));
+        assert_eq!(step_highlight(&choices, Some(10), 1), Some(1), "wraps past the disabled first row");
+        assert_eq!(step_highlight(&choices, Some(1), -1), Some(10));
         assert_eq!(step_highlight(&choices, Some(3), 1), Some(4));
         assert_eq!(edge_highlight(&choices, false), Some(1));
-        assert_eq!(edge_highlight(&choices, true), Some(9));
+        assert_eq!(edge_highlight(&choices, true), Some(10));
         // With a selection Copy is the first row.
         let with_copy = super::choices(&state(true), &keymap);
         assert_eq!(step_highlight(&with_copy, None, 1), Some(0));
@@ -370,8 +372,8 @@ mod tests {
         let mut state = state(true);
         state.broadcast = Some((7, false));
         let choices = choices(&state, &keymap);
-        assert_eq!(choices.len(), 11);
-        assert_eq!(choices[10], Some(Message::ToggleBroadcastPane(7)));
+        assert_eq!(choices.len(), 12);
+        assert_eq!(choices[11], Some(Message::ToggleBroadcastPane(7)));
         state.block_only = true;
         assert_eq!(super::choices(&state, &keymap).len(), 0, "the marker menu has only its block entries");
     }
@@ -399,6 +401,7 @@ mod tests {
             Action::RenamePane,
             Action::ClosePane,
             Action::OpenHostList,
+            Action::OpenSnippets,
             Action::OpenSettings,
         ] {
             assert!(entry(&items(false, &Keymap::default()), action).enabled);
@@ -429,6 +432,7 @@ mod tests {
                 "Close pane [Ctrl+Shift+W]",
                 "-",
                 "Open host list… [Ctrl+Shift+L]",
+                "Snippets… [Ctrl+Shift+S]",
                 "Settings [Ctrl+Comma]",
             ]
         );
@@ -446,7 +450,7 @@ mod tests {
     fn menu_size_adds_items_separators_and_padding() {
         let size = menu_size(&items(true, &Keymap::default()));
         assert_eq!(size.width, menu_width());
-        assert_eq!(size.height, 10.0 * item_height() + 3.0 * separator_height() + 2.0 * menu_padding());
+        assert_eq!(size.height, 11.0 * item_height() + 3.0 * separator_height() + 2.0 * menu_padding());
     }
 
     #[test]

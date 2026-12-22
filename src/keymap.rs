@@ -93,11 +93,13 @@ pub enum Action {
     MovePaneDown,
     /// Put the keyboard focus on the buttons of the notice, crash and update bars.
     FocusBars,
+    /// Choose a snippet to insert (the command palette, showing only snippets).
+    OpenSnippets,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 38] = [
+    pub const ALL: [Action; 39] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -136,6 +138,7 @@ impl Action {
         Action::MovePaneUp,
         Action::MovePaneDown,
         Action::FocusBars,
+        Action::OpenSnippets,
     ];
 
     /// Stable id used as key in the config map.
@@ -179,6 +182,7 @@ impl Action {
             Action::MovePaneUp => "move_pane_up",
             Action::MovePaneDown => "move_pane_down",
             Action::FocusBars => "focus_bars",
+            Action::OpenSnippets => "open_snippets",
         }
     }
 
@@ -227,6 +231,7 @@ impl Action {
             Action::MovePaneUp => "Move pane up",
             Action::MovePaneDown => "Move pane down",
             Action::FocusBars => "Focus the notice bar",
+            Action::OpenSnippets => "Snippets…",
         }
     }
 
@@ -280,6 +285,7 @@ impl Action {
             Action::MovePaneUp => ctrl_shift_alt(NamedKey::Up),
             Action::MovePaneDown => ctrl_shift_alt(NamedKey::Down),
             Action::FocusBars => ctrl_shift('n'),
+            Action::OpenSnippets => ctrl_shift('s'),
         }
     }
 

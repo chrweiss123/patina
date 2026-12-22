@@ -113,6 +113,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 | Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
+| Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
@@ -393,6 +394,67 @@ env = ["EDITOR=vim", "AWS_PROFILE=staging"]   # NAME=value; no secrets, plain te
 A broken `[[profile]]` entry (no name, duplicate name, wrong type, bad
 variable) is reported in the notice bar and costs only that entry or value.
 
+## Snippets
+
+A snippet is a piece of text for the shell with a name: a command you type
+often. Insert one with Ctrl+Shift+S or the context menu entry "Snippets…" (the
+[command palette](#command-palette) with only the snippets in it), or find it
+in the normal palette by its name or description. The text goes to the focused
+pane.
+
+* **Placeholders**: `{{name}}` (a letter or `_`, then up to 30 letters, digits,
+  `_`, `-` or spaces) asks for a value before the text is inserted. One small
+  field for each different placeholder, in the order they appear; the same
+  name twice is asked once. A live preview line shows the result (`↵` marks a
+  line break). Tab moves between the fields, Enter inserts, Esc cancels. The
+  values are remembered for the next use while Patina runs (never saved).
+  `{{` that does not form a placeholder stays as it is.
+* **Values are inserted as typed**, no quoting for the shell is added. But a
+  value can never carry a line break or another control character (they are
+  removed as you type, with a hint), so a value cannot add a second command.
+  The line breaks you wrote into the snippet itself are kept.
+* **Send Enter** presses Enter after the text. Without it the text is only
+  inserted, and you press Enter yourself.
+* **It goes the way pasted text goes**, nothing shorter: with broadcast on it
+  reaches every participating pane; a text with a line break (or with Enter) into
+  several panes asks first, like a multi-line paste; in a live pane a dangerous
+  command asks as it does when typed or pasted (the question shows the text
+  including the Enter). The text uses bracketed paste if the program asked for
+  it, Enter follows outside of it.
+* Manage them under **Settings, Snippets**: add, duplicate, move up or down,
+  delete (asks first), name, optional description, text (several lines),
+  "Send Enter". The page lists the placeholders it found. A name must be
+  unique, a text must not be empty (at most 8 KB, at most 12 different
+  placeholders, 200 snippets); what cannot be applied is explained below the
+  field and not applied. **Do not put secrets into snippets: they are stored
+  in plain text.**
+* They live in `$XDG_CONFIG_HOME/patina/snippets.toml` (mode 600, written
+  atomically), separate from `config.toml`. Hand-edits are picked up within
+  about two seconds. Entries that cannot be used (no or too long name, empty or
+  too long text, control characters, duplicate names, too many placeholders)
+  are left out with one notice (counts only; nothing of a snippet is ever
+  logged). Before Patina rewrites a file that had such entries it keeps a copy
+  as `snippets.toml.bak`.
+* Snippets are not part of the session and need no network.
+
+Example (`\n` is a line break; write the text on one line, in quotes):
+
+```toml
+[[snippet]]
+name = "Disk usage"
+description = "Largest folders here"       # optional
+text = "du -h --max-depth=1 | sort -h | tail"
+enter = true                               # press Enter after the text (default false)
+
+[[snippet]]
+name = "Copy to host"
+text = "scp {{file}} {{user}}@{{host}}:~/"
+
+[[snippet]]
+name = "Two steps"
+text = "cd {{folder}}\nls -la\n"
+```
+
 ## Groups and broadcast
 
 A host group opens one pane per host, each running its own program (such as
@@ -455,7 +517,7 @@ settings). Type to filter (fuzzy); each row shows its source.
 
 Ctrl+Shift+P opens one search over everything Patina can do: all actions
 (with their current shortcuts, also rebound ones), the settings pages, your
-open tabs and your saved host lists. Type to filter: a fuzzy match on the
+open tabs, your saved host lists, your [snippets](#snippets) and the profiles. Type to filter: a fuzzy match on the
 title in English and German alike, matched letters are highlighted. Without a
 query the entries you ran last come first.
 
@@ -508,6 +570,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
 | Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](#recording-output)) |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](#profiles)) |
+| Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter (see [Snippets](#snippets)) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
 | Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
 | Hosts & Broadcast  | Layout                 | Grid, spread over tabs; All in one tab              |
@@ -741,6 +804,10 @@ overridden under Settings, General, Language.
 - Profiles never go through a shell, expand nothing and refuse environment
   variables that load code or disturb the shell integration; they are stored
   in plain text, so keep secrets out of them (see [Profiles](#profiles)).
+- Snippets are text you wrote; they take the path of a paste (broadcast
+  question, live host guard, bracketed paste), a typed value can never add a
+  line break or control character, they are stored in plain text (keep
+  secrets out) and never logged (see [Snippets](#snippets)).
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No

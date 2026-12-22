@@ -241,6 +241,7 @@ pub enum Scope {
     RunConfirm,
     WhatsNew,
     Bars,
+    SnippetCard,
 }
 
 /// What a control sends when it is activated or adjusted.

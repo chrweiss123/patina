@@ -32,6 +32,7 @@ use crate::theme::dim::{UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN};
 
 use crate::i18n::{fill, tr};
 use crate::profiles::{self, Profile, Profiles};
+use crate::snippets::Snippets;
 
 /// Schema version written to and expected in the file.
 pub const SCHEMA_VERSION: i64 = 1;
@@ -50,7 +51,7 @@ pub const DEFAULT_LIVE_PATTERN: &str = "-live-";
 /// Most entries kept from `broadcast.confirm_commands`.
 pub const MAX_CONFIRM_COMMANDS: usize = 100;
 /// Larger files are not read at all.
-const MAX_FILE_BYTES: u64 = 1 << 20;
+pub(crate) const MAX_FILE_BYTES: u64 = 1 << 20;
 /// Limits that keep a hostile or broken file from blowing up memory or the notice bar.
 const MAX_KEY_ENTRIES: usize = 256;
 pub(crate) const MAX_TEXT_LEN: usize = 200;
@@ -76,6 +77,11 @@ pub struct Settings {
     pub recording: RecordingSettings,
     /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
     pub profiles: Profiles,
+    /// The command snippets. They live in their own file (`snippets.toml`, see
+    /// `snippets.rs`), never in `config.toml`: this field is neither read from nor
+    /// written to the config file; it only travels with the settings so that the
+    /// settings dialog can edit them like everything else.
+    pub snippets: Snippets,
 }
 
 /// Recording the output of a pane to a file (see `recorder.rs`).
@@ -322,6 +328,7 @@ impl Settings {
             self.notifications.finished_after_secs.clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
         self.broadcast.confirm_commands.truncate(MAX_CONFIRM_COMMANDS);
         self.profiles.limited();
+        self.snippets.limited();
         self
     }
 }
@@ -448,23 +455,25 @@ pub fn stamp_of(path: &Path) -> Option<Stamp> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// Emits a unit value when the file at `path` has changed (or appeared or vanished),
-/// checked every two seconds in the subscription's own thread; the app then compares
-/// the stamp itself. Staying silent while nothing changes matters: every message
-/// makes the window rebuild and redraw. The first check always reports once.
-pub fn poll(path: PathBuf) -> Subscription<()> {
-    Subscription::run_with(path, ticks)
+/// Emits a unit value when one of the files at `paths` has changed (or appeared or
+/// vanished), checked every two seconds in the subscription's own thread; the app then
+/// compares the stamps itself. One timer serves all files (the config file and the
+/// snippets). Staying silent while nothing changes matters: every message makes the
+/// window rebuild and redraw. The first check always reports once.
+pub fn poll(paths: Vec<PathBuf>) -> Subscription<()> {
+    Subscription::run_with(paths, ticks)
 }
 
-fn ticks(path: &PathBuf) -> impl Stream<Item = ()> {
+fn ticks(paths: &Vec<PathBuf>) -> impl Stream<Item = ()> {
     let (tx, rx) = mpsc::unbounded();
-    let path = path.clone();
+    let paths = paths.clone();
     // One idle thread; it ends once the subscription (the receiver) is gone.
     std::thread::spawn(move || {
         let mut seen = None;
         loop {
             std::thread::sleep(POLL_INTERVAL);
-            if changed(&mut seen, stamp_of(&path)) && tx.unbounded_send(()).is_err() || tx.is_closed() {
+            let now: Vec<Option<Stamp>> = paths.iter().map(|path| stamp_of(path)).collect();
+            if changed(&mut seen, now) && tx.unbounded_send(()).is_err() || tx.is_closed() {
                 break;
             }
         }
@@ -474,14 +483,14 @@ fn ticks(path: &PathBuf) -> impl Stream<Item = ()> {
 
 /// Remembers `now` in `seen` and tells whether it differs from what was seen
 /// before (the first time always counts as a change).
-fn changed(seen: &mut Option<Option<Stamp>>, now: Option<Stamp>) -> bool {
+fn changed(seen: &mut Option<Vec<Option<Stamp>>>, now: Vec<Option<Stamp>>) -> bool {
     let different = seen.as_ref() != Some(&now);
     *seen = Some(now);
     different
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Value {
+pub(crate) enum Value {
     Str(String),
     Bool(bool),
     Int(i64),
@@ -490,7 +499,7 @@ enum Value {
     Array(Vec<String>),
 }
 
-enum Line<'a> {
+pub(crate) enum Line<'a> {
     Blank,
     Table(String),
     /// `[[name]]`: starts a new entry of an array of tables.
@@ -501,7 +510,7 @@ enum Line<'a> {
 }
 
 /// Parses one line; `None` if it is not valid in the supported subset.
-fn parse_line(line: &str) -> Option<Line<'_>> {
+pub(crate) fn parse_line(line: &str) -> Option<Line<'_>> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
         return Some(Line::Blank);
@@ -1399,7 +1408,7 @@ fn float(value: f32) -> String {
     if text.contains(['.', 'e', 'E']) { text } else { format!("{text}.0") }
 }
 
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -1500,8 +1509,19 @@ pub fn backup_path(path: &Path) -> PathBuf {
 
 /// Saves the settings; first backs up a file that would lose content (see above).
 pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
+    save_protected(path, backups, |text| parse_onto(text, &Settings::default()).dropped > 0, |file| file.write_all(serialize(settings).as_bytes()))
+}
+
+/// The protected save of every file Patina rewrites (see above): `loses` says whether a file's
+/// text has content that the rewrite `write` would drop.
+pub(crate) fn save_protected(
+    path: &Path,
+    backups: &mut Backups,
+    loses: impl Fn(&str) -> bool,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> Result<Saved, SaveError> {
     let mut saved = Saved::Written;
-    if would_lose_content(path)? {
+    if would_lose_content(path, loses)? {
         let backup = backup_path(path);
         let identical = same_content(path, &backup)?;
         if !identical {
@@ -1515,12 +1535,12 @@ pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<S
         }
         saved = Saved::BackedUp(backup);
     }
-    save_to(path, settings)?;
+    write_atomic(path, write)?;
     Ok(saved)
 }
 
 /// True if rewriting the file at `path` would drop content (a missing file has none).
-fn would_lose_content(path: &Path) -> io::Result<bool> {
+fn would_lose_content(path: &Path, loses: impl Fn(&str) -> bool) -> io::Result<bool> {
     let bytes = match read_capped(path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
         other => other?,
@@ -1531,11 +1551,11 @@ fn would_lose_content(path: &Path) -> io::Result<bool> {
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(true);
     };
-    Ok(parse_onto(&text, &Settings::default()).dropped > 0)
+    Ok(loses(&text))
 }
 
 /// Reads at most `MAX_FILE_BYTES + 1` bytes (one more than allowed, to detect oversized files).
-fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     fs::File::open(path)?.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
@@ -1568,6 +1588,7 @@ fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
 }
 
 /// Atomic write of the settings: see `write_atomic`. Does not look at what it replaces.
+#[cfg(test)]
 pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
     write_atomic(path, |file| file.write_all(serialize(settings).as_bytes()))
 }
@@ -1578,7 +1599,7 @@ static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
 /// Atomic write: temp file (mode 600) in the same directory, then rename. A
 /// symbolic link at `path` is replaced, never followed. The directory gets mode
 /// 700, also when it already existed.
-fn write_atomic(path: &Path, write: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, write: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     if let Some(dir) = dir {
         // `mode` only applies to directories this call creates.
@@ -2427,22 +2448,33 @@ mod tests {
     fn the_poll_only_reports_changes() {
         let t = SystemTime::UNIX_EPOCH;
         let at = |secs: u64, len: u64| Some((t + Duration::from_secs(secs), len));
+        // One watched file; `two` adds a second one (the snippets) to the same timer.
+        let one = |stamp| vec![stamp];
+        let two = |first, second| vec![first, second];
         let mut seen = None;
         // The first look always reports, so a change since startup is not missed.
-        assert!(changed(&mut seen, at(1, 10)));
+        assert!(changed(&mut seen, one(at(1, 10))));
         // Quiet while the file stays as it is.
-        assert!(!changed(&mut seen, at(1, 10)));
-        assert!(!changed(&mut seen, at(1, 10)));
+        assert!(!changed(&mut seen, one(at(1, 10))));
+        assert!(!changed(&mut seen, one(at(1, 10))));
         // Edited, replaced by a file of the same size, deleted, created again.
-        assert!(changed(&mut seen, at(2, 10)));
-        assert!(changed(&mut seen, at(2, 11)));
-        assert!(changed(&mut seen, None));
-        assert!(!changed(&mut seen, None));
-        assert!(changed(&mut seen, at(3, 5)));
+        assert!(changed(&mut seen, one(at(2, 10))));
+        assert!(changed(&mut seen, one(at(2, 11))));
+        assert!(changed(&mut seen, one(None)));
+        assert!(!changed(&mut seen, one(None)));
+        assert!(changed(&mut seen, one(at(3, 5))));
         // A missing file at the first look is reported once as well.
         let mut seen = None;
-        assert!(changed(&mut seen, None));
-        assert!(!changed(&mut seen, None));
+        assert!(changed(&mut seen, one(None)));
+        assert!(!changed(&mut seen, one(None)));
+        // Two files share the timer: a change of either one reports, quiet otherwise.
+        let mut seen = None;
+        assert!(changed(&mut seen, two(at(1, 1), None)));
+        assert!(!changed(&mut seen, two(at(1, 1), None)));
+        assert!(changed(&mut seen, two(at(1, 1), at(5, 3))), "the second file appeared");
+        assert!(!changed(&mut seen, two(at(1, 1), at(5, 3))));
+        assert!(changed(&mut seen, two(at(1, 1), at(6, 3))), "the second file was edited");
+        assert!(changed(&mut seen, two(at(2, 1), at(6, 3))), "the first file was edited");
     }
 
     #[test]

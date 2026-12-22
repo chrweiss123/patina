@@ -38,6 +38,8 @@ pub enum Glyph {
     Prompt,
     Keyboard,
     Server,
+    /// Snippets: angle brackets with a slash.
+    Snippet,
 }
 
 impl Glyph {
@@ -52,7 +54,7 @@ impl Glyph {
             Glyph::ChevronUp | Glyph::ChevronDown => (15.0, 2.2),
             Glyph::Check => (12.0, 3.0),
             Glyph::Warning => (20.0, 2.0),
-            Glyph::Clock | Glyph::Palette | Glyph::Prompt | Glyph::Keyboard | Glyph::Server => (16.0, 2.0),
+            Glyph::Clock | Glyph::Palette | Glyph::Prompt | Glyph::Keyboard | Glyph::Server | Glyph::Snippet => (16.0, 2.0),
         }
     }
 }
@@ -246,6 +248,13 @@ impl<M> Program<M> for GlyphProgram {
                     frame.fill(&Path::circle(p(x, 10.0), 1.0 * k), self.color);
                 }
                 line(&mut frame, (7.0, 14.0), (17.0, 14.0));
+            }
+            Glyph::Snippet => {
+                line(&mut frame, (9.0, 7.0), (4.0, 12.0));
+                line(&mut frame, (4.0, 12.0), (9.0, 17.0));
+                line(&mut frame, (15.0, 7.0), (20.0, 12.0));
+                line(&mut frame, (20.0, 12.0), (15.0, 17.0));
+                line(&mut frame, (13.5, 6.0), (10.5, 18.0));
             }
             Glyph::Server => {
                 for top in [4.0, 13.0] {

@@ -158,6 +158,12 @@ impl State {
         state
     }
 
+    /// A palette that offers only the entries of one kind (the snippets, for "Snippets…"); the
+    /// search, the keys and the recent list work as always, just on this shorter list.
+    pub fn open_with_kind(entries: Vec<PaletteEntry>, mru: &Mru, visible: usize, kind: crate::palette_entries::Kind) -> Self {
+        Self::new(entries.into_iter().filter(|entry| entry.kind == kind).collect(), mru, visible)
+    }
+
     #[cfg(test)]
     pub fn rows(&self) -> &[Row] {
         &self.rows
@@ -403,6 +409,7 @@ mod tests {
             bars: false,
             recording: Some(false),
             profiles: Vec::new(),
+            snippets: Vec::new(),
         })
     }
 
@@ -657,6 +664,56 @@ mod tests {
         theme::dim::set_ui_scale(100);
     }
 
+    fn with_snippets() -> Vec<PaletteEntry> {
+        let keymap = Keymap::default();
+        palette_entries::build(&Snapshot {
+            keymap: &keymap,
+            tabs: vec![TabInfo { id: 1, title: "bash".into(), detail: None, active: true }],
+            lists: vec![ListInfo { name: "DNS live".into(), hosts: 3 }],
+            can_jump_prompts: true,
+            has_selection: true,
+            several_panes: true,
+            maximised: false,
+            bars: false,
+            recording: Some(false),
+            profiles: Vec::new(),
+            snippets: vec![
+                palette_entries::SnippetInfo { name: "Disk usage".into(), hint: "df -h".into() },
+                palette_entries::SnippetInfo { name: "Copy to host".into(), hint: "scp {{file}}".into() },
+                palette_entries::SnippetInfo { name: "Restart service".into(), hint: String::new() },
+            ],
+        })
+    }
+
+    #[test]
+    fn the_snippet_palette_offers_only_snippets_and_searches_them() {
+        use crate::palette_entries::Kind;
+        let mut state = State::open_with_kind(with_snippets(), &Mru::default(), MAX_VISIBLE_ROWS, Kind::Snippet);
+        assert_eq!(titles(&state), ["Disk usage", "Copy to host", "Restart service"], "no actions, tabs or settings");
+        assert_eq!(command(&state, 0), Command::InsertSnippet("Disk usage".into()));
+        // The query searches within them, also by hint.
+        state.set_query("copy".into());
+        assert_eq!(command(&state, 0), Command::InsertSnippet("Copy to host".into()));
+        state.set_query("df".into());
+        assert_eq!(command(&state, 0), Command::InsertSnippet("Disk usage".into()));
+        // What is no snippet is not found, however well it matches.
+        state.set_query("settings".into());
+        assert!(titles(&state).is_empty());
+        state.set_query("tab".into());
+        assert!(titles(&state).iter().all(|title| !title.contains("bash")));
+        // Recently used snippets come first without a query.
+        let mut mru = Mru::default();
+        mru.touch("snippet:Restart service");
+        let state = State::open_with_kind(with_snippets(), &mru, MAX_VISIBLE_ROWS, Kind::Snippet);
+        assert_eq!(titles(&state)[0], "Restart service");
+        // The normal palette lists them among everything else.
+        let all = State::new(with_snippets(), &Mru::default(), MAX_VISIBLE_ROWS);
+        assert!(titles(&all).iter().any(|title| title == "Disk usage") && titles(&all).len() > 10);
+        // No snippets: an empty list, not a crash.
+        let none = State::open_with_kind(Vec::new(), &Mru::default(), MAX_VISIBLE_ROWS, Kind::Snippet);
+        assert!(titles(&none).is_empty());
+    }
+
     #[test]
     fn german_entries_exist() {
         use crate::i18n::{set_language, Lang};
@@ -676,6 +733,7 @@ mod tests {
             bars: false,
             recording: Some(false),
             profiles: Vec::new(),
+            snippets: Vec::new(),
         });
         let page = built.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
         assert_eq!(page.title, "Einstellungen: Darstellung");

@@ -46,8 +46,11 @@ mod settings_keys;
 mod terminal_settings;
 mod settings_pages;
 mod settings_profiles;
+mod settings_snippets;
 mod settings_ui;
 mod shellint;
+mod snippet_card;
+mod snippets;
 mod startup;
 mod tap;
 mod theme;
@@ -56,6 +59,7 @@ mod updater;
 mod whatsnew;
 mod view;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -95,6 +99,13 @@ const MIN_SIZE: Size = Size::new(640.0, 360.0);
 
 /// A window size in design pixels at the current interface scale. The window
 /// system's scale factor is not involved: sizes are logical pixels.
+/// Whether the settings are the same as far as `config.toml` is concerned (the snippets are not in it).
+fn same_config(a: &config::Settings, b: &config::Settings) -> bool {
+    let mut a = a.clone();
+    a.snippets = b.snippets.clone();
+    a == *b
+}
+
 fn scaled_size(size: Size) -> Size {
     Size::new(theme::dim::scaled(size.width), theme::dim::scaled(size.height))
 }
@@ -325,6 +336,17 @@ struct App {
     config_stamp: Option<config::Stamp>,
     /// Backups of the config file written by this process (see `config::save`).
     config_backups: config::Backups,
+    /// `snippets.toml` (next to the config file) to save to and watch; `None` disables both (tests).
+    snippets_path: Option<PathBuf>,
+    /// State of the snippets file after our last read or write (to spot outside changes).
+    snippets_stamp: Option<config::Stamp>,
+    /// Backups of the snippets file written by this process.
+    snippet_backups: config::Backups,
+    /// The open card asking for the values of a snippet's placeholders, otherwise `None`.
+    snippet_card: Option<snippet_card::State>,
+    /// The values typed for each snippet's placeholders, for the next use (kept in memory only:
+    /// never saved, never logged).
+    snippet_values: HashMap<String, HashMap<String, String>>,
     /// Hints for the user (config problems, save errors) shown in the notice bar.
     notices: Vec<String>,
     /// The crash report of the last run that has not been dismissed yet (see `crashlog.rs`).
@@ -485,6 +507,8 @@ enum Message {
     Picker(picker::Msg),
     /// Message from the command palette.
     Palette(palette::Msg),
+    /// Message from the snippet card (the placeholder values).
+    SnippetCard(snippet_card::Msg),
     /// Message from the "What's new" card.
     WhatsNew(whatsnew::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
@@ -586,7 +610,23 @@ impl App {
     ) -> (Self, Task<Message>) {
         // Whether Patina has run before (a config or session file exists): decides the "What's new" card.
         let used_before = state_file.as_deref().is_some_and(Path::exists) || config_path.as_deref().is_some_and(Path::exists);
-        let config::LoadReport { settings, notices } = report;
+        let config::LoadReport { mut settings, mut notices } = report;
+        // The snippets live in their own file next to the config file (none without one: tests).
+        let snippets_path = config_path.as_deref().map(snippets::path_beside);
+        if let Some(path) = &snippets_path {
+            match snippets::reload_from(path) {
+                snippets::Reload::Loaded(loaded) => {
+                    if let Some(line) = &loaded.log {
+                        log::warn!("{line}");
+                    }
+                    settings.snippets = loaded.snippets;
+                    notices.extend(loaded.notices);
+                }
+                snippets::Reload::Unusable(notice) => notices.push(notice),
+                snippets::Reload::Missing => {}
+            }
+            notices.truncate(MAX_NOTICES);
+        }
         apply_language(settings.general.language);
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
         let metrics = measure_cell(settings.appearance.font_size);
@@ -637,6 +677,11 @@ impl App {
             keymap: Keymap::default(),
             config_stamp: config_path.as_deref().and_then(config::stamp_of),
             config_backups: config::Backups::default(),
+            snippets_stamp: snippets_path.as_deref().and_then(config::stamp_of),
+            snippets_path,
+            snippet_backups: config::Backups::default(),
+            snippet_card: None,
+            snippet_values: HashMap::new(),
             settings,
             config_path,
             notices,
@@ -1416,8 +1461,16 @@ impl App {
             Message::SettingsChanged(settings) => {
                 let settings = settings.clamped();
                 if settings != self.settings {
+                    let snippets_changed = settings.snippets != self.settings.snippets;
+                    // The config file is only rewritten when something in it changed.
+                    let config_changed = !same_config(&settings, &self.settings);
                     self.settings = settings;
-                    self.save_settings();
+                    if config_changed {
+                        self.save_settings();
+                    }
+                    if snippets_changed {
+                        self.save_snippets();
+                    }
                     self.apply_settings();
                 }
                 return Task::none();
@@ -1479,11 +1532,13 @@ impl App {
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
             Message::Palette(message) => return self.palette_message(message),
+            Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Guard(message) => return self.guard_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::ConfigPoll => {
                 self.reload_settings();
+                self.reload_snippets();
                 return Task::none();
             }
             Message::NoticesDismiss => {
@@ -1684,6 +1739,13 @@ impl App {
                     }
                     return Task::none();
                 }
+                // The snippet card's fields too: Escape cancels, Enter was theirs (it inserts).
+                if self.snippet_card.is_some() {
+                    if matches!(key, Key::Named(Named::Escape)) {
+                        self.snippet_card = None;
+                    }
+                    return Task::none();
+                }
                 // Keys the picker's fields took (typing, Escape) never reach a shell.
                 if self.picker.is_some() {
                     return self.picker_key(&key, modifiers, text.as_deref(), true);
@@ -1739,7 +1801,7 @@ impl App {
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
-                if self.picker.is_some() || self.palette.is_some() || self.whats_new.is_some() || self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() {
+                if self.picker.is_some() || self.palette.is_some() || self.whats_new.is_some() || self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() || self.snippet_card.is_some() {
                     return Task::none();
                 }
                 let source = self.focused().id;
@@ -1887,6 +1949,7 @@ impl App {
             Action::MoveTabRight => self.move_active_tab(1),
             Action::OpenSettings => self.open_settings(),
             Action::OpenHostList => return self.open_host_dialog(),
+            Action::OpenSnippets => return self.open_snippets(),
             Action::ToggleBroadcast => self.toggle_broadcast(self.active),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ConnectToHost => return self.toggle_picker(),
@@ -2133,6 +2196,10 @@ impl App {
         if self.host_dialog.is_some() {
             return self.host_dialog_key(key, modifiers);
         }
+        // The snippet card is modal too: Enter or Ctrl+Enter inserts, Escape cancels.
+        if self.snippet_card.is_some() {
+            return self.snippet_card_key(key, modifiers);
+        }
         // The host picker is modal as well: nothing reaches a shell.
         if self.picker.is_some() {
             return self.picker_key(key, modifiers, text, false);
@@ -2284,6 +2351,7 @@ impl App {
             self.applied_keys = Some(keys);
         }
         self.apply_terminal_settings();
+        self.snippets_changed();
         self.reevaluate_live();
         // A profile may have got another scheme (its panes are drawn from a cache).
         self.note_system_scheme();
@@ -2341,11 +2409,91 @@ impl App {
                     log::warn!("{} problem(s) in the changed config file; the affected values use their defaults", report.notices.len());
                 }
                 self.notices = report.notices;
+                // The snippets are not in this file: they stay as they are.
+                let snippets = std::mem::take(&mut self.settings.snippets);
                 self.settings = report.settings;
+                self.settings.snippets = snippets;
                 self.apply_settings();
                 if let Some(dialog) = &mut self.settings_dialog {
                     dialog.settings_reloaded(&self.settings);
                 }
+            }
+        }
+    }
+
+    /// Writes `snippets.toml`; a file that had content Patina could not keep is backed up
+    /// first, a failure becomes a notice.
+    fn save_snippets(&mut self) {
+        let Some(path) = self.snippets_path.clone() else {
+            return;
+        };
+        match snippets::save(&path, &self.settings.snippets, &mut self.snippet_backups) {
+            Ok(saved) => {
+                self.snippets_stamp = config::stamp_of(&path);
+                if let config::Saved::BackedUp(backup) = saved {
+                    self.add_notice(i18n::fill(
+                        tr("The snippets file had content Patina could not keep; the previous version was saved as {path}."),
+                        &[("path", &backup.display().to_string())],
+                    ));
+                }
+            }
+            Err(err) => {
+                log::warn!("snippets could not be saved: {}", match &err {
+                    config::SaveError::Io(io) => format!("{:?}", io.kind()),
+                    config::SaveError::BackupInUse(_) => "an earlier backup is in the way".to_owned(),
+                });
+                let notice = match &err {
+                    config::SaveError::Io(io) => i18n::fill(tr("Snippets could not be saved: {error}"), &[("error", &io.to_string())]),
+                    config::SaveError::BackupInUse(backup) => i18n::fill(
+                        tr("Snippets were not saved: the snippets file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
+                        &[("path", &backup.display().to_string())],
+                    ),
+                };
+                self.add_notice(notice);
+            }
+        }
+    }
+
+    /// Re-reads `snippets.toml` if it was changed by someone else (hand edits).
+    fn reload_snippets(&mut self) {
+        let Some(path) = self.snippets_path.clone() else {
+            return;
+        };
+        let stamp = config::stamp_of(&path);
+        if stamp == self.snippets_stamp {
+            return;
+        }
+        self.snippets_stamp = stamp;
+        match snippets::reload_from(&path) {
+            // Deleted: the running snippets stay until the next save recreates the file.
+            snippets::Reload::Missing => {}
+            snippets::Reload::Unusable(notice) => self.add_notice(notice),
+            snippets::Reload::Loaded(loaded) => {
+                if let Some(line) = &loaded.log {
+                    log::warn!("{line}");
+                }
+                for notice in loaded.notices {
+                    self.add_notice(notice);
+                }
+                if loaded.snippets != self.settings.snippets {
+                    self.settings.snippets = loaded.snippets;
+                    self.snippets_changed();
+                    if let Some(dialog) = &mut self.settings_dialog {
+                        dialog.settings_reloaded(&self.settings);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The snippets changed (edited, reloaded): forgets values of snippets that are gone and
+    /// closes a card whose snippet is gone or has other placeholders now.
+    fn snippets_changed(&mut self) {
+        let snippets = &self.settings.snippets;
+        self.snippet_values.retain(|name, _| snippets.get(name).is_some());
+        if let Some(card) = &self.snippet_card {
+            if snippets.get(&card.snippet.name).is_none_or(|snippet| *snippet != card.snippet) {
+                self.snippet_card = None;
             }
         }
     }
@@ -2810,6 +2958,9 @@ impl App {
         if let Some(dialog) = &self.host_dialog {
             layers.push(dialog.view(appear(anim::Key::HostDialog)).map(Message::HostDialog));
         }
+        if let Some(card) = &self.snippet_card {
+            layers.push(card.view(appear(anim::Key::SnippetCard)).map(Message::SnippetCard));
+        }
         if let Some(picker) = &self.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
         }
@@ -2963,8 +3114,10 @@ impl App {
         if let Some(dialog) = &self.settings_dialog {
             subscriptions.push(dialog.subscription().map(Message::Settings));
         }
-        if let Some(path) = &self.config_path {
-            subscriptions.push(config::poll(path.clone()).map(|()| Message::ConfigPoll));
+        // One timer watches the config file and the snippets file.
+        let watched: Vec<PathBuf> = self.config_path.iter().chain(self.snippets_path.iter()).cloned().collect();
+        if !watched.is_empty() {
+            subscriptions.push(config::poll(watched).map(|()| Message::ConfigPoll));
         }
         Subscription::batch(subscriptions)
     }
@@ -3335,7 +3488,7 @@ impl App {
     /// The panes input from `origin` goes to (see `broadcast::targets`).
     fn input_targets(&self, origin: Origin) -> Vec<PaneId> {
         let (index, source) = match origin {
-            Origin::Typed(id) | Origin::Paste(id) => match self.locate(id) {
+            Origin::Typed(id) | Origin::Paste(id) | Origin::Snippet(id, _) => match self.locate(id) {
                 Some((index, _)) => (index, Some(id)),
                 None => return Vec::new(),
             },
@@ -3389,6 +3542,14 @@ impl App {
             };
             let data = match origin {
                 Origin::Paste(_) => keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode()),
+                // The text is pasted (bracketed if the program asked for it); Enter follows outside of it.
+                Origin::Snippet(_, enter) => {
+                    let mut data = keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode());
+                    if enter {
+                        data.push(b'\r');
+                    }
+                    data
+                }
                 Origin::Typed(_) => {
                     pane.session.clear_selection();
                     bytes.to_vec()
@@ -3452,6 +3613,14 @@ impl App {
                 }
                 Origin::Paste(_) => {
                     let complete = guard::pasted_complete_lines(&text);
+                    if !complete.is_empty() {
+                        candidates.push(format!("{}{complete}", pane.line.line()));
+                    }
+                }
+                // A snippet counts like a paste that ends with a line break when it sends Enter.
+                Origin::Snippet(_, enter) => {
+                    let full = if enter { format!("{text}\n") } else { text.to_string() };
+                    let complete = guard::pasted_complete_lines(&full);
                     if !complete.is_empty() {
                         candidates.push(format!("{}{complete}", pane.line.line()));
                     }
@@ -3564,24 +3733,34 @@ impl App {
     /// A dangerous command for a live host asks instead, in one dialog that also
     /// names the panes (see `guard::confirm_dialog`).
     fn paste(&mut self, source: PaneId, text: String) -> Task<Message> {
+        self.paste_with(source, text, None)
+    }
+
+    /// The path of a paste, also for a snippet (`snippet`: `Some(send_enter)`): the targets
+    /// (broadcast), the live host guard, the multi-line question, then the delivery.
+    fn paste_with(&mut self, source: PaneId, text: String, snippet: Option<bool>) -> Task<Message> {
         if self.pending_run.is_some() {
             return Task::none();
         }
-        let targets = self.input_targets(Origin::Paste(source));
-        if self.guard_hold(&targets, text.as_bytes(), Origin::Paste(source)) {
+        let origin = match snippet {
+            Some(enter) => Origin::Snippet(source, enter),
+            None => Origin::Paste(source),
+        };
+        let targets = self.input_targets(origin);
+        if self.guard_hold(&targets, text.as_bytes(), origin) {
             return Task::none();
         }
-        let panes = targets.len();
-        if broadcast::needs_confirmation(&text, panes) {
+        let pending = broadcast::PendingPaste { source, text, panes: targets.len(), snippet };
+        if broadcast::needs_confirmation(&pending.effective_text(), pending.panes) {
             self.menu = None;
             self.profile_menu = None;
-            self.pending_paste = Some(broadcast::PendingPaste { source, text, panes });
+            self.pending_paste = Some(pending);
             // Paste (the second button) has the focus; Enter keeps pasting.
             self.confirm_focus = focus::Ring::starting_at(1);
             focus::clear(focus::Scope::PasteConfirm);
             return Task::none();
         }
-        self.broadcast_send(text.into_bytes(), Origin::Paste(source))
+        self.broadcast_send(pending.text.into_bytes(), origin)
     }
 
     /// Keys while the paste confirmation is open: Enter pastes, Escape cancels.
@@ -3692,7 +3871,11 @@ impl App {
             }
             broadcast::Msg::ConfirmPaste => {
                 if let Some(pending) = self.pending_paste.take() {
-                    return self.broadcast_send(pending.text.into_bytes(), Origin::Paste(pending.source));
+                    let origin = match pending.snippet {
+                        Some(enter) => Origin::Snippet(pending.source, enter),
+                        None => Origin::Paste(pending.source),
+                    };
+                    return self.broadcast_send(pending.text.into_bytes(), origin);
                 }
             }
             broadcast::Msg::CancelPaste => self.pending_paste = None,
@@ -4036,6 +4219,13 @@ impl App {
             bars: self.bars_present(),
             recording: Self::can_record(self.focused()).then(|| self.focused().session.is_recording()),
             profiles: self.profile_choices(),
+            snippets: self
+                .settings
+                .snippets
+                .list
+                .iter()
+                .map(|snippet| palette_entries::SnippetInfo { name: snippet.name.clone(), hint: snippets::hint_of(snippet) })
+                .collect(),
         }
     }
 
@@ -4052,12 +4242,20 @@ impl App {
         if self.palette.take().is_some() {
             return Task::none();
         }
+        self.open_palette(None)
+    }
+
+    /// Opens the palette; `only`: with the entries of this kind alone (see `palette::State::open_with_kind`).
+    fn open_palette(&mut self, only: Option<palette_entries::Kind>) -> Task<Message> {
         self.menu = None;
         self.profile_menu = None;
         self.input_line_focused = false;
         let entries = palette_entries::build(&self.palette_snapshot());
         let visible = palette::visible_rows(Size::new(self.window_width, self.window_height));
-        let state = palette::State::new(entries, &self.palette_mru, visible);
+        let state = match only {
+            Some(kind) => palette::State::open_with_kind(entries, &self.palette_mru, visible, kind),
+            None => palette::State::new(entries, &self.palette_mru, visible),
+        };
         let focus = iced::widget::operation::focus(state.input_id.clone());
         self.palette = Some(state);
         focus
@@ -4153,6 +4351,7 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            Command::InsertSnippet(name) => self.insert_snippet(&name),
             Command::NewTabWithProfile(name) => {
                 self.new_tab_with(Some(&name));
                 Task::none()
@@ -4167,6 +4366,96 @@ impl App {
                 }
                 Task::none()
             }
+        }
+    }
+}
+
+/// Snippets (see `snippets.rs`): opening the list, asking for placeholder values, inserting.
+impl App {
+    /// "Snippets…": the palette with the snippets alone. Without any snippet there is nothing to
+    /// choose, so the settings page where the first one is made opens instead.
+    fn open_snippets(&mut self) -> Task<Message> {
+        if self.settings.snippets.list.is_empty() {
+            self.menu = None;
+            self.open_settings();
+            return self.settings_message(settings_ui::Message::Select(settings_ui::Category::Snippets));
+        }
+        self.open_palette(Some(palette_entries::Kind::Snippet))
+    }
+
+    /// Inserts the snippet `name` into the focused pane. With placeholders the card asks for their
+    /// values first; the text then goes the way a paste goes (`snippet_send`).
+    fn insert_snippet(&mut self, name: &str) -> Task<Message> {
+        // Another question is open: one at a time.
+        if self.pending_run.is_some() || self.pending_paste.is_some() {
+            return Task::none();
+        }
+        let Some(snippet) = self.settings.snippets.get(name).cloned() else {
+            return Task::none();
+        };
+        if snippets::placeholders(&snippet.text).is_empty() {
+            return self.snippet_send(snippet.text, snippet.enter);
+        }
+        self.menu = None;
+        self.profile_menu = None;
+        self.input_line_focused = false;
+        focus::clear(focus::Scope::SnippetCard);
+        let card = snippet_card::State::new(snippet, self.snippet_values.get(name));
+        let focus = card.focus_first().map(Message::SnippetCard);
+        self.snippet_card = Some(card);
+        focus
+    }
+
+    /// Sends the final text of a snippet, with Enter after it if `enter`. This is the path of a
+    /// paste into the focused pane, and nothing shorter: with broadcast on it reaches every
+    /// participating pane, a multi-line text into several panes asks first, and a dangerous
+    /// command that a live pane would run asks too (see `paste_with`, `live_warning`).
+    fn snippet_send(&mut self, text: String, enter: bool) -> Task<Message> {
+        // Whatever the text is made of, control characters other than line breaks and tabs never get through.
+        let text = snippets::clean_text(&text);
+        if text.is_empty() && !enter {
+            return Task::none();
+        }
+        let source = self.focused().id;
+        self.paste_with(source, text, Some(enter))
+    }
+
+    fn snippet_card_message(&mut self, message: snippet_card::Msg) -> Task<Message> {
+        let Some(card) = &mut self.snippet_card else {
+            return Task::none();
+        };
+        match card.update(message) {
+            snippet_card::Outcome::Nothing => Task::none(),
+            snippet_card::Outcome::Cancel => {
+                self.snippet_card = None;
+                Task::none()
+            }
+            snippet_card::Outcome::Insert { insertion, values } => {
+                let name = card.snippet.name.clone();
+                self.snippet_card = None;
+                self.snippet_values.insert(name, values);
+                self.snippet_send(insertion.text, insertion.enter)
+            }
+        }
+    }
+
+    /// Keys the card's fields left unhandled: nothing reaches the shell. Escape cancels,
+    /// Ctrl+Enter inserts; Tab, Enter and Space operate the buttons.
+    fn snippet_card_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        if matches!(key, Key::Named(Named::Escape)) {
+            return self.snippet_card_message(snippet_card::Msg::Cancel);
+        }
+        if snippet_card::is_insert_chord(key, modifiers) {
+            return self.snippet_card_message(snippet_card::Msg::Insert);
+        }
+        let Some(card) = self.snippet_card.as_mut() else {
+            return Task::none();
+        };
+        let (message, task) = card.key(key, modifiers);
+        let task = task.map(Message::SnippetCard);
+        match message {
+            Some(message) => Task::batch([task, self.snippet_card_message(message)]),
+            None => task,
         }
     }
 }
@@ -4443,6 +4732,7 @@ impl App {
             (self.pending_paste.is_some(), Key::PasteConfirm),
             (self.pending_run.is_some(), Key::RunConfirm),
             (self.host_dialog.is_some(), Key::HostDialog),
+            (self.snippet_card.is_some(), Key::SnippetCard),
             (self.picker.is_some(), Key::Picker),
             (self.palette.is_some(), Key::Palette),
             (self.whats_new.is_some(), Key::WhatsNew),
@@ -5260,7 +5550,7 @@ mod tests {
             theme::dim::set_ui_scale(percent);
             let id = app.focused().id;
             app.menu = Some(menu::State { position: iced::Point::new(10.0, 20.0), can_copy: true, broadcast: Some((id, false)), recording: None, block: None, block_only: false });
-            app.pending_paste = Some(broadcast::PendingPaste { source: id, text: "a\nb".into(), panes: 3 });
+            app.pending_paste = Some(broadcast::PendingPaste { source: id, text: "a\nb".into(), panes: 3, snippet: None });
             app.pending_run = Some(guard::PendingRun {
                 origin: Origin::InputLine(app.tab().id),
                 bytes: b"reboot\r".to_vec(),
@@ -8510,7 +8800,7 @@ mod tests {
     #[test]
     fn the_paste_confirmation_pastes_by_default_and_cancels_on_the_focused_cancel_button() {
         let open = |app: &mut App| {
-            let pending = broadcast::PendingPaste { source: app.focused().id, text: "echo pasted-$((6*7))\n".into(), panes: 2 };
+            let pending = broadcast::PendingPaste { source: app.focused().id, text: "echo pasted-$((6*7))\n".into(), panes: 2, snippet: None };
             let _ = broadcast::confirm_dialog(&pending, 1.0, None);
             app.pending_paste = Some(pending);
             app.confirm_focus = focus::Ring::starting_at(1);
@@ -8540,7 +8830,7 @@ mod tests {
             for shown in [None, Some(0), Some(1)] {
                 let run = pending_run_for(&app, "reboot\n");
                 let _ = guard::confirm_dialog(&run, 1.0, shown);
-                let paste = broadcast::PendingPaste { source: app.focused().id, text: "a\nb".into(), panes: 3 };
+                let paste = broadcast::PendingPaste { source: app.focused().id, text: "a\nb".into(), panes: 3, snippet: None };
                 let _ = broadcast::confirm_dialog(&paste, 1.0, shown);
             }
         }
@@ -8561,11 +8851,11 @@ mod tests {
         named_key(&mut app, Named::ArrowDown, Modifiers::empty());
         assert_eq!(app.menu_highlight, Some(1));
         named_key(&mut app, Named::ArrowUp, Modifiers::empty());
-        assert_eq!(app.menu_highlight, Some(10));
+        assert_eq!(app.menu_highlight, Some(11));
         named_key(&mut app, Named::Home, Modifiers::empty());
         assert_eq!(app.menu_highlight, Some(1));
         named_key(&mut app, Named::End, Modifiers::empty());
-        assert_eq!(app.menu_highlight, Some(10));
+        assert_eq!(app.menu_highlight, Some(11));
         assert!(app.menu.is_some());
         // Escape only closes the menu.
         escape(&mut app);
@@ -9461,5 +9751,433 @@ mod tests {
         enter(&mut app);
         assert!(shows(&app, "[two]"), "{}", screen(&app));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ----- Snippets -----
+
+    fn snip(app: &mut App, name: &str, text: &str, enter: bool) {
+        app.settings.snippets.list.push(snippets::Snippet { name: name.into(), description: String::new(), text: text.into(), enter });
+    }
+
+    fn insert(app: &mut App, name: &str) -> Task<Message> {
+        app.run_command(palette_entries::Command::InsertSnippet(name.to_owned()))
+    }
+
+    #[test]
+    fn a_snippet_is_inserted_like_a_paste_and_runs_only_with_enter() {
+        let mut app = app();
+        let id = app.focused().id;
+        snip(&mut app, "Calc", "echo sn-$((6*7))", true);
+        let _ = insert(&mut app, "Calc");
+        assert!(app.snippet_card.is_none(), "no placeholders: no card");
+        assert!(wait_for(&app, "sn-42"), "{}", screen(&app));
+        // Without "send Enter" the text only lands on the shell's line.
+        snip(&mut app, "Typed", "echo ty-$((5*5))", false);
+        let _ = insert(&mut app, "Typed");
+        assert!(stays_silent(&app, &[id], "ty-25"));
+        assert_eq!(app.focused().line.line(), "echo ty-$((5*5))");
+        enter(&mut app);
+        assert!(wait_for(&app, "ty-25"), "{}", screen(&app));
+        // A name that is gone (or never was) inserts nothing and does not crash.
+        let _ = insert(&mut app, "No such snippet");
+        assert!(app.snippet_card.is_none() && app.pending_run.is_none() && app.pending_paste.is_none());
+    }
+
+    #[test]
+    fn the_exact_bytes_of_a_snippet_reach_the_program() {
+        use alacritty_terminal::term::TermMode;
+        let wait_mode = |app: &App, on: bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < end {
+                if app.focused().session.mode().contains(TermMode::BRACKETED_PASTE) == on {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            false
+        };
+        // Without bracketed paste: line breaks become carriage returns, Enter follows.
+        let mut app = app();
+        type_text(&mut app, "stty -icanon -echo -icrnl; cat -v");
+        enter(&mut app);
+        std::thread::sleep(Duration::from_millis(300));
+        snip(&mut app, "Multi", "one\ntwo", true);
+        let _ = insert(&mut app, "Multi");
+        assert!(wait_for(&app, "one^Mtwo^M"), "{}", screen(&app));
+
+        // With bracketed paste: the text is wrapped, Enter follows outside of the markers.
+        let mut app = crate::tests::app();
+        type_text(&mut app, "printf '\\033[?2004h'; stty -icanon -echo -icrnl; cat -v");
+        enter(&mut app);
+        assert!(wait_mode(&app, true), "{}", screen(&app));
+        std::thread::sleep(Duration::from_millis(200));
+        snip(&mut app, "Multi", "one\ntwo", true);
+        let _ = insert(&mut app, "Multi");
+        assert!(wait_for(&app, "two^[[201~^M"), "{}", screen(&app));
+        assert!(screen(&app).contains("^[[200~one"), "{}", screen(&app));
+        // Escape characters in the text never get through (they cannot end the paste early).
+        snip(&mut app, "Sneaky", "a\u{1b}[201~b", false);
+        // A snippet's text is cleaned again when it is sent, whatever it holds.
+        let _ = app.snippet_send(app.settings.snippets.get("Sneaky").unwrap().text.clone(), false);
+        assert!(wait_for(&app, "^[[200~a[201~b^[[201~"), "{}", screen(&app));
+        assert!(!screen(&app).contains("^[[201~b"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn a_snippet_into_a_live_pane_asks_like_typed_commands_and_cancel_writes_nothing() {
+        let mut app = app();
+        let id = app.focused().id;
+        make_live(&mut app, id, "web-live-1");
+        snip(&mut app, "Danger", "echo lv-$((3*9)); rm -rf /tmp/patina-guard-none", true);
+        let _ = insert(&mut app, "Danger");
+        let pending = app.pending_run.clone().expect("asks first");
+        assert_eq!(pending.origin, Origin::Snippet(id, true));
+        assert_eq!(pending.warning.rule, "rm -rf");
+        assert_eq!(pending.warning.hosts, ["web-live-1"]);
+        assert_eq!(pending.bytes, b"echo lv-$((3*9)); rm -rf /tmp/patina-guard-none");
+        assert_eq!(guard::paste_note(&pending), None, "a single pane needs no paste question");
+        // Nothing reached the shell: not the text, not the Enter, nothing in the line buffer.
+        assert!(stays_silent(&app, &[id], "lv-27"));
+        assert_eq!(app.focused().line.line(), "");
+        // Cancel (the default) drops all of it.
+        enter(&mut app);
+        assert!(app.pending_run.is_none());
+        assert!(stays_silent(&app, &[id], "lv-27"));
+        assert_eq!(app.focused().line.line(), "");
+        // Asked again; Ctrl+Enter confirms and exactly the final text runs.
+        let _ = insert(&mut app, "Danger");
+        assert!(app.pending_run.is_some());
+        ctrl_enter(&mut app);
+        assert!(app.pending_run.is_none());
+        assert!(wait_for(&app, "lv-27"), "{}", screen(&app));
+
+        // Only inserted (no Enter, one line): nothing runs, so nothing asks; the Enter you press later does.
+        snip(&mut app, "Later", "rm -rf /tmp/patina-guard-none", false);
+        let _ = insert(&mut app, "Later");
+        assert!(app.pending_run.is_none());
+        assert_eq!(app.focused().line.line(), "rm -rf /tmp/patina-guard-none");
+        enter(&mut app);
+        assert!(app.pending_run.is_some(), "the Enter that runs it is held back as always");
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        ctrl_c(&mut app);
+        // A line break in the text runs what comes before it: that asks.
+        snip(&mut app, "Lines", "rm -rf /tmp/patina-guard-none\necho z", false);
+        let _ = insert(&mut app, "Lines");
+        assert!(app.pending_run.is_some());
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        assert_eq!(app.focused().line.line(), "");
+        // A pane that is not live never asks; a harmless snippet never asks.
+        snip(&mut app, "Fine", "echo fine-$((4*4))", true);
+        let _ = insert(&mut app, "Fine");
+        assert!(app.pending_run.is_none());
+        assert!(wait_for(&app, "fine-16"), "{}", screen(&app));
+        app.focused_mut().live = false;
+        let _ = insert(&mut app, "Danger");
+        assert!(app.pending_run.is_none());
+        assert!(wait_for(&app, "lv-27"));
+        // An empty rule list never asks either.
+        make_live(&mut app, id, "web-live-1");
+        app.settings.broadcast.confirm_commands.clear();
+        let _ = insert(&mut app, "Danger");
+        assert!(app.pending_run.is_none());
+    }
+
+    #[test]
+    fn a_snippet_through_broadcast_reaches_all_members_only_after_the_confirmation() {
+        let mut app = app_with_group(3, true);
+        let ids = tab_panes(&app, 1);
+        // Several lines into several panes: the paste question, nothing written meanwhile.
+        snip(&mut app, "Two", "echo b1-$((2*2))\necho b2-$((3*3))\n", false);
+        let _ = insert(&mut app, "Two");
+        let pending = app.pending_paste.clone().expect("asks first");
+        assert_eq!((pending.panes, pending.snippet), (3, Some(false)));
+        assert_eq!(broadcast::question(&pending), "Paste 2 lines into 3 panes?");
+        assert!(stays_silent(&app, &ids, "b2-9"));
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.pending_paste.is_none());
+        assert!(stays_silent(&app, &ids, "b2-9"), "cancelled: nothing was written");
+        assert!(ids.iter().all(|id| app.pane_by_id(*id).unwrap().line.line().is_empty()));
+        // Asked again; Enter confirms: every member gets it.
+        let _ = insert(&mut app, "Two");
+        assert!(app.pending_paste.is_some());
+        enter(&mut app);
+        assert!(app.pending_paste.is_none());
+        assert!(wait_for_all(&app, &ids, "b2-9"), "{}", pane_screen(&app, ids[0]));
+        assert!(ids.iter().all(|id| pane_has_output(&app, *id, "b1-4")));
+
+        // One line with "send Enter" runs in all panes: it asks like a multi-line paste.
+        snip(&mut app, "Run", "echo b3-$((7*7))", true);
+        let _ = insert(&mut app, "Run");
+        let pending = app.pending_paste.clone().expect("asks first");
+        assert_eq!(broadcast::question(&pending), "Paste 1 line into 3 panes?");
+        assert!(stays_silent(&app, &ids, "b3-49"));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::CancelPaste));
+        assert!(stays_silent(&app, &ids, "b3-49"));
+        let _ = insert(&mut app, "Run");
+        let _ = app.update(Message::Broadcast(broadcast::Msg::ConfirmPaste));
+        assert!(wait_for_all(&app, &ids, "b3-49"));
+
+        // One line without Enter is only inserted everywhere, without a question.
+        snip(&mut app, "Plain", "echo b4-$((8*8))", false);
+        let _ = insert(&mut app, "Plain");
+        assert!(app.pending_paste.is_none());
+        assert!(ids.iter().all(|id| app.pane_by_id(*id).unwrap().line.line() == "echo b4-$((8*8))"));
+        ctrl_c(&mut app);
+
+        // A dangerous command with a live member: one dialog covers both questions.
+        make_live(&mut app, ids[1], "db-live-2");
+        snip(&mut app, "Danger", "rm -rf /tmp/patina-guard-none", true);
+        let _ = insert(&mut app, "Danger");
+        assert!(app.pending_paste.is_none(), "one dialog, not two");
+        let pending = app.pending_run.clone().expect("asks first");
+        assert_eq!(pending.warning.hosts, ["db-live-2"]);
+        assert_eq!(pending.targets, ids);
+        assert_eq!(guard::paste_note(&pending).as_deref(), Some("Paste 1 line into 3 panes?"));
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        assert!(app.pane_by_id(ids[0]).unwrap().line.line().is_empty());
+    }
+
+    #[test]
+    fn a_snippet_without_broadcast_reaches_only_the_focused_pane() {
+        let mut app = app_with_group(3, false);
+        let ids = tab_panes(&app, 1);
+        snip(&mut app, "Run", "echo nb-$((9*9))\necho nb2", true);
+        let _ = insert(&mut app, "Run");
+        assert!(app.pending_paste.is_none(), "one target: a plain paste");
+        assert!(wait_for_all(&app, &ids[..1], "nb2"));
+        assert!(stays_silent(&app, &ids[1..], "nb2"));
+        // An excluded pane in a broadcasting tab talks to itself only.
+        chord(&mut app, "B");
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[0])));
+        snip(&mut app, "Solo", "echo ex-$((1+1))", true);
+        let _ = insert(&mut app, "Solo");
+        assert!(app.pending_paste.is_none());
+        assert!(wait_for_all(&app, &ids[..1], "ex-2"));
+        assert!(stays_silent(&app, &ids[1..], "ex-2"));
+    }
+
+    #[test]
+    fn placeholders_are_asked_for_in_a_card_that_is_modal_and_remembers_values() {
+        let mut app = app();
+        let id = app.focused().id;
+        snip(&mut app, "Say", "echo {{what}}-{{what}}-{{n}}", true);
+        let _ = insert(&mut app, "Say");
+        let card = app.snippet_card.as_ref().expect("the card asks first");
+        assert_eq!(card.fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(), ["what", "n"]);
+        // Nothing reaches the shell while it is open: not typed text, not a paste.
+        type_text(&mut app, "zz");
+        let _ = app.update(Message::Paste(Some("echo pasted-$((1+1))\n".into())));
+        assert_eq!(app.focused().line.line(), "");
+        // Escape cancels and writes nothing; values typed but not inserted are not remembered.
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Input(0, "gone".into())));
+        escape(&mut app);
+        assert!(app.snippet_card.is_none() && app.snippet_values.is_empty());
+        assert!(stays_silent(&app, &[id], "gone-gone-1"));
+        // Fill in, insert with Ctrl+Enter.
+        let _ = insert(&mut app, "Say");
+        assert!(app.snippet_card.as_ref().unwrap().fields.iter().all(|field| field.value.is_empty()));
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Input(0, "a".into())));
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Input(1, "7".into())));
+        let _ = app.update(press(Key::Named(Named::Enter), Modifiers::CTRL, None));
+        assert!(app.snippet_card.is_none());
+        assert!(wait_for(&app, "a-a-7"), "{}", screen(&app));
+        // The values are remembered (in memory) for the next use.
+        let _ = insert(&mut app, "Say");
+        let values: Vec<&str> = app.snippet_card.as_ref().unwrap().fields.iter().map(|field| field.value.as_str()).collect();
+        assert_eq!(values, ["a", "7"]);
+        // Enter from a field (the field reports it as a message) inserts as well.
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Input(0, "b".into())));
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Insert));
+        assert!(wait_for(&app, "b-b-7"), "{}", screen(&app));
+        // A snippet that is deleted or renamed in the settings forgets its values.
+        app.settings.snippets.list.clear();
+        app.snippets_changed();
+        assert!(app.snippet_values.is_empty());
+    }
+
+    #[test]
+    fn a_placeholder_value_cannot_add_a_command_not_even_into_a_live_pane() {
+        let mut app = app();
+        let id = app.focused().id;
+        make_live(&mut app, id, "web-live-1");
+        snip(&mut app, "Say", "echo {{v}}", true);
+        let _ = insert(&mut app, "Say");
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Input(0, "x\nrm -rf /tmp/patina-guard-none\r\u{1b}[2J".into())));
+        assert!(app.snippet_card.as_ref().unwrap().fields[0].cleaned);
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Insert));
+        // One line, one command (echo): nothing to ask about, and it ran once.
+        assert!(app.pending_run.is_none());
+        assert!(wait_for(&app, "xrm -rf /tmp/patina-guard-none[2J"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn the_snippet_list_opens_from_the_menu_and_the_shortcut_and_needs_snippets() {
+        let mut app = app();
+        // No snippets yet: the page where the first one is made.
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::OpenSnippets)));
+        assert_eq!(app.settings_dialog.as_ref().map(|dialog| dialog.category), Some(settings_ui::Category::Snippets));
+        app.settings_dialog = None;
+        // With snippets: the palette with the snippets alone.
+        snip(&mut app, "Disk usage", "df -h", false);
+        snip(&mut app, "Copy", "scp {{f}} x:", false);
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::OpenSnippets)));
+        let titles = |app: &App| {
+            let palette = app.palette.as_ref().expect("open");
+            (0..palette.rows().len()).filter_map(|index| palette.entry_at(index)).map(|entry| entry.title.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&app), ["Disk usage", "Copy"]);
+        // Escape closes; the shortcut opens it again.
+        escape(&mut app);
+        assert!(app.palette.is_none());
+        chord(&mut app, "S");
+        assert_eq!(titles(&app), ["Disk usage", "Copy"]);
+        // Down, Enter: the second snippet has a placeholder, so its card opens.
+        named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        enter(&mut app);
+        assert!(app.palette.is_none());
+        assert_eq!(app.snippet_card.as_ref().map(|card| card.snippet.name.as_str()), Some("Copy"));
+        // It is the palette's recent list that remembers it.
+        escape(&mut app);
+        chord(&mut app, "P");
+        let first = app.palette.as_ref().unwrap().entry_at(0).unwrap().command.clone();
+        assert_eq!(first, palette_entries::Command::InsertSnippet("Copy".into()));
+        escape(&mut app);
+        // The ordinary palette lists the snippets among the rest.
+        chord(&mut app, "P");
+        let _ = app.update(Message::Palette(palette::Msg::Query("disk".into())));
+        assert_eq!(app.palette.as_ref().unwrap().entry_at(0).unwrap().command, palette_entries::Command::InsertSnippet("Disk usage".into()));
+    }
+
+    #[test]
+    fn the_snippet_overlays_build_in_both_schemes_scales_and_languages() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        for language in [i18n::Lang::En, i18n::Lang::De] {
+            i18n::set_language(language);
+            for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+                colors::set_scheme(scheme);
+                for scale in [70, 200] {
+                    theme::dim::with_ui_scale(scale, || {
+                        let mut app = app();
+                        snip(&mut app, "Say", "echo {{a}} {{b}}\nsecond", true);
+                        let _ = insert(&mut app, "Say");
+                        let _ = app.view();
+                        app.snippet_card = None;
+                        let _ = app.open_snippets();
+                        let _ = app.view();
+                    });
+                }
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
+        i18n::set_language(i18n::Lang::En);
+    }
+
+    const TWO_SNIPPETS: &str = "[[snippet]]\nname = \"Disk\"\ntext = \"df -h\"\n\n[[snippet]]\nname = \"Say\"\ntext = \"echo {{x}}\"\nenter = true\n";
+
+    #[cfg(unix)]
+    fn mode_of(path: &std::path::Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn snippets_are_read_at_start_saved_privately_and_hand_edits_are_picked_up() {
+        let dir = temp_dir("snippets-files");
+        let folder = dir.join("patina");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("snippets.toml");
+        // A file with a broken entry at start: the good one is there, one notice, no crash.
+        std::fs::write(&file, format!("{TWO_SNIPPETS}\n[[snippet]]\nname = \"\"\ntext = \"x\"\n")).unwrap();
+        let mut app = app_with_config(&dir);
+        assert_eq!(app.snippets_path.as_deref(), Some(file.as_path()));
+        assert_eq!(app.settings.snippets.list.len(), 2);
+        assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
+        assert!(!app.notices[0].contains("df -h"), "a notice never shows a snippet");
+        let _ = app.update(Message::NoticesDismiss);
+
+        // Editing in the settings writes snippets.toml (0600), not config.toml.
+        let mut changed = app.settings.clone();
+        changed.snippets.list.push(snippets::Snippet { name: "New".into(), description: "d".into(), text: "ls".into(), enter: false });
+        let _ = app.update(Message::SettingsChanged(changed));
+        assert!(!folder.join("config.toml").exists(), "only the snippets changed: the config file is left alone");
+        assert_eq!(mode_of(&file), 0o600);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("name = \"New\""));
+        assert!(folder.join("snippets.toml.bak").exists(), "the file had an entry Patina could not keep: backed up first");
+        assert_eq!(mode_of(&folder.join("snippets.toml.bak")), 0o600);
+        // Our own write is not reloaded as an outside change.
+        let _ = app.update(Message::NoticesDismiss);
+        let before = app.settings.clone();
+        app.reload_snippets();
+        assert_eq!(app.settings, before);
+        assert!(app.notices.iter().all(|notice| !notice.contains("snippets")), "{:?}", app.notices);
+
+        // A hand edit is picked up by the poll (the stamp differs), with the settings page showing it.
+        let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
+        let _ = app.settings_message(settings_ui::Message::Select(settings_ui::Category::Snippets));
+        std::fs::write(&file, "[[snippet]]\nname = \"By hand\"\ntext = \"echo hand-{{x}}\"\n\n[[snippet]]\nname = \"by HAND\"\ntext = \"dup\"\n").unwrap();
+        app.snippets_stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        let names: Vec<&str> = app.settings.snippets.list.iter().map(|snippet| snippet.name.as_str()).collect();
+        assert_eq!(names, ["By hand"]);
+        assert_eq!(app.notices.len(), 1, "the duplicate name is reported");
+        assert_eq!(app.settings_dialog.as_ref().unwrap().snippets.name, "By hand");
+        // A file that cannot be understood keeps what is there and says so.
+        std::fs::write(&file, "not a toml file\nat all\n").unwrap();
+        app.snippets_stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.settings.snippets.list.len(), 1);
+        assert!(app.notices.len() >= 2);
+        // Deleted: the snippets stay until the next save.
+        std::fs::remove_file(&file).unwrap();
+        app.snippets_stamp = None;
+        app.reload_snippets();
+        assert_eq!(app.settings.snippets.list.len(), 1);
+
+        // A reload of config.toml leaves the snippets alone.
+        std::fs::write(folder.join("config.toml"), "[appearance]\nfont_size = 16.0\n").unwrap();
+        app.config_stamp = None;
+        app.reload_settings();
+        assert_eq!(app.settings.appearance.font_size, 16.0);
+        assert_eq!(app.settings.snippets.list.len(), 1, "the snippets are not in config.toml");
+        // And config.toml never holds a snippet.
+        let _ = app.update(Message::SettingsChanged({
+            let mut settings = app.settings.clone();
+            settings.appearance.font_size = 17.0;
+            settings
+        }));
+        assert!(!std::fs::read_to_string(folder.join("config.toml")).unwrap().contains("snippet"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_snippets_file_at_start_never_crashes() {
+        for (name, bytes) in [
+            ("garbage", b"\x00\x01[[[\n=\n".to_vec()),
+            ("binary", vec![0xff, 0xfe, 0x00, 0x41]),
+            ("empty", Vec::new()),
+            ("huge", vec![b'#'; (config::MAX_FILE_BYTES + 5) as usize]),
+        ] {
+            let dir = temp_dir(&format!("snippets-broken-{name}"));
+            std::fs::create_dir_all(dir.join("patina")).unwrap();
+            std::fs::write(dir.join("patina").join("snippets.toml"), bytes).unwrap();
+            let app = app_with_config(&dir);
+            assert!(app.settings.snippets.list.is_empty(), "{name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // A directory in place of the file.
+        let dir = temp_dir("snippets-dir");
+        std::fs::create_dir_all(dir.join("patina").join("snippets.toml")).unwrap();
+        assert!(app_with_config(&dir).settings.snippets.list.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_snippet_shortcut_is_free_and_rebindable() {
+        let keymap = Keymap::default();
+        assert_eq!(keymap.shortcut_label(Action::OpenSnippets), "Ctrl+Shift+S");
+        let owners: Vec<Action> = Action::ALL.into_iter().filter(|action| keymap.shortcut_label(*action) == "Ctrl+Shift+S").collect();
+        assert_eq!(owners, [Action::OpenSnippets], "no other action has the chord");
+        assert_eq!(Action::from_id("open_snippets"), Some(Action::OpenSnippets));
     }
 }

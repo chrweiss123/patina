@@ -28,6 +28,9 @@ pub enum Origin {
     /// Text pasted into this pane (clipboard, primary selection). The bytes are
     /// the UTF-8 text; each target prepares it for its own terminal mode.
     Paste(PaneId),
+    /// A snippet inserted into this pane (see `snippets.rs`): its text is sent like a paste, and
+    /// with the flag set Enter follows, outside of the bracketed paste.
+    Snippet(PaneId, bool),
     /// The broadcast input line of this tab.
     InputLine(TabId),
 }
@@ -68,6 +71,16 @@ pub struct PendingPaste {
     pub text: String,
     /// Number of panes that would receive it.
     pub panes: usize,
+    /// `Some(send_enter)` for a snippet: the text is sent as the snippet's, with Enter after it if set.
+    pub snippet: Option<bool>,
+}
+
+impl PendingPaste {
+    /// The text as the panes will see it: for a snippet with "send Enter" a line break follows
+    /// (so the question counts the line that runs).
+    pub fn effective_text(&self) -> std::borrow::Cow<'_, str> {
+        if self.snippet == Some(true) { format!("{}\n", self.text).into() } else { self.text.as_str().into() }
+    }
 }
 
 /// The panes that receive input. `scope` lists every pane of the tab (or of all
@@ -98,7 +111,7 @@ pub fn needs_confirmation(text: &str, targets: usize) -> bool {
 
 /// The question of the paste confirmation.
 pub fn question(pending: &PendingPaste) -> String {
-    let lines = pasted_lines(&pending.text);
+    let lines = pasted_lines(&pending.effective_text());
     let template = if lines == 1 { tr("Paste 1 line into {panes} panes?") } else { tr("Paste {lines} lines into {panes} panes?") };
     crate::i18n::fill(template, &[("lines", &lines.to_string()), ("panes", &pending.panes.to_string())])
 }
@@ -227,7 +240,7 @@ mod tests {
 
     #[test]
     fn question_names_lines_and_panes() {
-        let pending = |text: &str| PendingPaste { source: 1, text: text.to_owned(), panes: 4 };
+        let pending = |text: &str| PendingPaste { source: 1, text: text.to_owned(), panes: 4, snippet: None };
         assert_eq!(question(&pending("a\nb\nc")), "Paste 3 lines into 4 panes?");
         assert_eq!(question(&pending("reboot\n")), "Paste 1 line into 4 panes?");
     }
