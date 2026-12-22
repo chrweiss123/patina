@@ -3181,7 +3181,10 @@ mod tests {
         );
         assert!(err.notice(SavedFile::Config).contains("config.toml.bak"));
         assert!(err.notice(SavedFile::Snippets).contains("config.toml.bak"));
-        assert_ne!(err.notice(SavedFile::Config), err.notice(SavedFile::Snippets));
+        assert_ne!(
+            err.notice(SavedFile::Config),
+            err.notice(SavedFile::Snippets)
+        );
         assert_eq!(err.log_reason(), "an earlier backup is in the way");
         assert_eq!(fs::read_to_string(&path).unwrap(), "second = broken\n");
         assert_eq!(fs::read_to_string(&backup).unwrap(), "first = broken\n");

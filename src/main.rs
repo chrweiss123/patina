@@ -7985,7 +7985,10 @@ mod tests {
         let _ = app.update(Message::SchemeChanged(colors::Scheme::PatinaLight));
         assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
         assert_eq!(app.system_scheme, Some(colors::Scheme::PatinaLight));
-        assert!(app.scheme_in_flight, "the answer to the question still comes");
+        assert!(
+            app.scheme_in_flight,
+            "the answer to the question still comes"
+        );
         // So no second question is started meanwhile.
         let _ = app.update(Message::SchemeTick);
         assert_eq!(app.scheme_asked, asked);
@@ -10730,14 +10733,18 @@ mod tests {
         chord(&mut app, "E");
         let second = app.focused().id;
         assert_ne!(second, first);
-        alt_arrow(&mut app, Named::Left);
+        alt_arrow(&mut app, Named::ArrowLeft);
         assert_eq!(app.focused().id, first);
         let _ = app.update(Message::WindowFocus(true));
         assert!(wait_for_text(&app, first, "^[[O^[[I"), "{}", screen(&app));
         // Within the window: the pane that is left loses it.
-        alt_arrow(&mut app, Named::Right);
+        alt_arrow(&mut app, Named::ArrowRight);
         assert_eq!(app.focused().id, second);
-        assert!(wait_for_text(&app, first, "^[[O^[[I^[[O"), "{}", screen(&app));
+        assert!(
+            wait_for_text(&app, first, "^[[O^[[I^[[O"),
+            "{}",
+            screen(&app)
+        );
     }
 
     #[test]

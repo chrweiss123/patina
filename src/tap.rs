@@ -873,7 +873,10 @@ mod tests {
         let counter = wakes.clone();
         let flag = ended.clone();
         let end = LoopEnd::new(ended.clone(), move || {
-            assert!(flag.load(Ordering::Acquire), "the flag is set before the wake-up");
+            assert!(
+                flag.load(Ordering::Acquire),
+                "the flag is set before the wake-up"
+            );
             counter.fetch_add(1, Ordering::Relaxed);
         });
         assert!(!ended.load(Ordering::Acquire));
