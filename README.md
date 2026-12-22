@@ -249,7 +249,10 @@ Save, Delete and Clear write them at once.
 `prefer-light`), then looks at `$GTK_THEME`. If `color-scheme` is `default`
 (what GNOME Settings writes for "Light"), the `gtk-theme` setting decides: a
 name containing "dark" means dark, any other name light. Without any of these
-hints it falls back to dark.
+hints it falls back to dark. While "Follow system" is selected, Patina asks
+again every 30 seconds in the background and switches the colours when the
+desktop changed (no restart needed); a failed or slow `gsettings` call changes
+nothing. With a fixed scheme nothing is checked.
 
 A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
 Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,

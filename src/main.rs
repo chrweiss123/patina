@@ -275,6 +275,9 @@ struct App {
     settings_dialog: Option<settings_ui::State>,
     /// Color scheme setting that is currently in effect (`None`: nothing applied yet).
     applied_scheme: Option<config::SchemeSetting>,
+    /// "Follow system": when the desktop was last asked for its scheme, and whether that question is still out.
+    scheme_asked: Option<Instant>,
+    scheme_in_flight: bool,
     /// Shortcut overrides the current keymap was built from (`None`: nothing applied yet).
     applied_keys: Option<std::collections::BTreeMap<String, String>>,
     next_group_id: group::GroupId,
@@ -365,8 +368,8 @@ enum Message {
     Rename(PaneId, RenameMsg),
     /// The window manager asked to close the window.
     CloseRequested,
-    /// Periodic check whether the remembered layout needs to be written.
-    SessionTick,
+    /// Regular chores: write the remembered layout if it changed, look for new ssh/tsh connections.
+    Housekeeping,
     /// New settings (from the settings dialog): stored, saved and applied.
     SettingsChanged(config::Settings),
     /// Time to check whether the config file was changed from outside.
@@ -385,14 +388,18 @@ enum Message {
     HostDialog(hostdialog::Msg),
     /// Message from the host quick picker.
     Picker(picker::Msg),
-    /// Time to look for ssh/tsh connections started in a pane (host history).
-    ConnectionTick,
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
     /// Frame tick while a transition is in flight.
     AnimTick,
+    /// Time to look at output that open searches have not covered yet.
+    SearchTick,
+    /// "Follow system" is active: time to ask the desktop for its scheme again.
+    SchemeTick,
+    /// The desktop's answer (`None`: no answer).
+    SchemeDetected(Option<colors::Scheme>),
     /// The system's animation setting (`None`: no answer).
     SystemAnimations(Option<bool>),
 }
@@ -515,6 +522,8 @@ impl App {
             fx: terminal_settings::Effects::default(),
             settings_dialog: None,
             applied_scheme: None,
+            scheme_asked: None,
+            scheme_in_flight: false,
             applied_keys: None,
             next_group_id: 1,
             pending_paste: None,
@@ -1058,6 +1067,42 @@ impl App {
                 self.anims.prune(Instant::now());
                 return Task::none();
             }
+            Message::SchemeTick => {
+                let now = Instant::now();
+                if !self.scheme_watch_wanted() || !colors::recheck_due(self.scheme_asked, self.scheme_in_flight, now) {
+                    return Task::none();
+                }
+                self.scheme_asked = Some(now);
+                self.scheme_in_flight = true;
+                // `gsettings` runs on its own thread; the UI never waits for it.
+                return Task::perform(updater::blocking(colors::detect_system_scheme_checked), |answer| {
+                    Message::SchemeDetected(answer.ok().flatten())
+                });
+            }
+            Message::SchemeDetected(detected) => {
+                self.scheme_in_flight = false;
+                // The setting may have been changed while the question was out.
+                if self.scheme_watch_wanted() {
+                    if let Some(scheme) = colors::scheme_change(colors::scheme(), detected) {
+                        self.apply_scheme(scheme);
+                    }
+                }
+                return Task::none();
+            }
+            Message::SearchTick => {
+                let now = Instant::now();
+                for tab in &mut self.tabs {
+                    for (_, pane) in tab.panes.iter_mut() {
+                        if let Some(search) = &mut pane.search {
+                            // Highlights are part of the cached drawing.
+                            if search.tick(&pane.session.term.lock(), now) {
+                                pane.cache.clear();
+                            }
+                        }
+                    }
+                }
+                return Task::none();
+            }
             Message::SystemAnimations(answer) => {
                 self.system_animations = answer;
                 return Task::none();
@@ -1070,7 +1115,6 @@ impl App {
             Message::Broadcast(message) => return self.broadcast_message(message),
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
-            Message::ConnectionTick => return self.watch_connections(),
             Message::Guard(message) => return self.guard_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::ConfigPoll => {
@@ -1149,9 +1193,9 @@ impl App {
                 match event {
                     TermEvent::Wakeup => {
                         pane.session.wakeup_handled();
-                        // New output: update the matches of the open search.
+                        // New output: update the matches of the open search (paced, see `search::Pacer`).
                         if let Some(search) = &mut pane.search {
-                            search.refresh(&pane.session.term.lock());
+                            search.output(&pane.session.term.lock(), Instant::now());
                         }
                         pane.cache.clear();
                     }
@@ -1259,7 +1303,10 @@ impl App {
             }
             Message::SearchKey(_) => {}
             Message::CloseRequested => return self.quit(),
-            Message::SessionTick => self.save_session(),
+            Message::Housekeeping => {
+                self.save_session();
+                return self.watch_connections();
+            }
             Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Rename(id, msg) => return self.update_rename(id, msg),
             Message::Paste(Some(text)) => {
@@ -1553,7 +1600,8 @@ impl App {
         if size != self.metrics.font_size {
             self.apply_font_size(size);
         }
-        // "Follow system" is detected when the scheme setting is applied, not continuously.
+        // "Follow system" is detected when the scheme setting is applied and then
+        // re-checked every `SYSTEM_RECHECK_INTERVAL` in the background (`scheme_ticks`).
         let scheme = self.settings.appearance.scheme;
         if self.applied_scheme != Some(scheme) {
             self.applied_scheme = Some(scheme);
@@ -2121,9 +2169,11 @@ impl App {
             iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
             iced::window::close_requests().map(|_| Message::CloseRequested),
         ];
-        // Nothing to compare when the session is not remembered.
-        if self.state_file.is_some() && self.settings.general.restore_session {
-            subscriptions.push(Subscription::run(session_ticks));
+        // One timer for both chores (each message makes the window redraw); it only
+        // exists while a chore has something to do: the layout is remembered, or
+        // connections are recorded for the host history.
+        if self.housekeeping_wanted() {
+            subscriptions.push(Subscription::run(housekeeping_ticks));
         }
         // The release can happen anywhere in the window, not only over the tab.
         if self.dragging_tab.is_some() {
@@ -2137,17 +2187,38 @@ impl App {
         if self.anims.is_active() {
             subscriptions.push(Subscription::run(anim_ticks));
         }
+        // Checking the desktop's scheme only makes sense while the scheme follows it.
+        if self.scheme_watch_wanted() {
+            subscriptions.push(Subscription::run(scheme_ticks));
+        }
+        // The search timer exists only while output waits to be searched.
+        if self.search_pending() {
+            subscriptions.push(Subscription::run(search_ticks));
+        }
         if let Some(dialog) = &self.settings_dialog {
             subscriptions.push(dialog.subscription().map(Message::Settings));
         }
-        if self.config_path.is_some() {
-            subscriptions.push(config::poll().map(|()| Message::ConfigPoll));
-        }
-        // Connections made with ssh/tsh in a pane only matter for the history.
-        if self.settings.hosts.history {
-            subscriptions.push(Subscription::run(connection_ticks));
+        if let Some(path) = &self.config_path {
+            subscriptions.push(config::poll(path.clone()).map(|()| Message::ConfigPoll));
         }
         Subscription::batch(subscriptions)
+    }
+
+    /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
+    fn housekeeping_wanted(&self) -> bool {
+        (self.state_file.is_some() && self.settings.general.restore_session) || self.settings.hosts.history
+    }
+
+    /// The scheme follows the desktop, so it is asked again from time to time.
+    fn scheme_watch_wanted(&self) -> bool {
+        self.settings.appearance.scheme == config::SchemeSetting::System
+    }
+
+    /// Does any open search have output it has not looked at yet?
+    fn search_pending(&self) -> bool {
+        self.tabs.iter().any(|tab| {
+            tab.panes.iter().any(|(_, pane)| pane.search.as_ref().is_some_and(SearchState::pending))
+        })
     }
 
     /// Window title: title of the active tab (the shell's title in the focused pane).
@@ -3062,6 +3133,23 @@ impl App {
     }
 }
 
+/// Ticks for `Message::SchemeTick`; the first one comes after one interval (the
+/// scheme was detected when the setting was applied).
+fn scheme_ticks() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(1, async |mut out| loop {
+        let _ = updater::blocking(|| std::thread::sleep(colors::SYSTEM_RECHECK_INTERVAL)).await;
+        let _ = iced::futures::SinkExt::send(&mut out, Message::SchemeTick).await;
+    })
+}
+
+/// Ticks for `Message::SearchTick`; the first one comes after one interval.
+fn search_ticks() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(1, async |mut out| loop {
+        let _ = updater::blocking(|| std::thread::sleep(search::TICK)).await;
+        let _ = iced::futures::SinkExt::send(&mut out, Message::SearchTick).await;
+    })
+}
+
 /// Frame ticks for `Message::AnimTick`; the first one comes after one interval.
 fn anim_ticks() -> impl iced::futures::Stream<Item = Message> {
     iced::stream::channel(1, async |mut out| loop {
@@ -3147,25 +3235,15 @@ impl App {
     }
 }
 
-/// How often the remembered layout is compared with the live one.
-const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(3);
+/// How often the remembered layout is compared with the live one and the panes'
+/// foreground processes are checked for ssh/tsh connections.
+const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(3);
 
-/// Ticks for `Message::SessionTick`; the first one comes after one interval.
-fn session_ticks() -> impl iced::futures::Stream<Item = Message> {
+/// Ticks for `Message::Housekeeping`; the first one comes after one interval.
+fn housekeeping_ticks() -> impl iced::futures::Stream<Item = Message> {
     iced::stream::channel(1, async |mut out| loop {
-        let _ = updater::blocking(|| std::thread::sleep(SESSION_SAVE_INTERVAL)).await;
-        let _ = iced::futures::SinkExt::send(&mut out, Message::SessionTick).await;
-    })
-}
-
-/// How often the panes' foreground processes are checked for ssh/tsh connections.
-const CONNECTION_WATCH_INTERVAL: Duration = Duration::from_secs(3);
-
-/// Ticks for `Message::ConnectionTick`; the first one comes after one interval.
-fn connection_ticks() -> impl iced::futures::Stream<Item = Message> {
-    iced::stream::channel(1, async |mut out| loop {
-        let _ = updater::blocking(|| std::thread::sleep(CONNECTION_WATCH_INTERVAL)).await;
-        let _ = iced::futures::SinkExt::send(&mut out, Message::ConnectionTick).await;
+        let _ = updater::blocking(|| std::thread::sleep(HOUSEKEEPING_INTERVAL)).await;
+        let _ = iced::futures::SinkExt::send(&mut out, Message::Housekeeping).await;
     })
 }
 
@@ -4248,7 +4326,7 @@ mod tests {
     fn connection_watch_skips_plain_shells() {
         let mut app = app();
         assert!(app.settings.hosts.history);
-        let _ = app.update(Message::ConnectionTick);
+        let _ = app.update(Message::Housekeeping);
         assert!(app.focused().connection.is_none());
     }
 
@@ -4350,6 +4428,77 @@ mod tests {
         ))));
         assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
         assert_eq!(colors::palette().background, dark_background);
+    }
+
+    #[test]
+    fn following_the_system_is_checked_again_in_the_background() {
+        let _reset = ResetScheme;
+        let mut app = app();
+        ctrl_comma(&mut app);
+        let change = |app: &mut App, value| {
+            let _ = app.update(Message::Settings(settings_ui::Message::Set(settings_ui::Change::Scheme(value))));
+        };
+        // A fixed scheme needs no timer and no question.
+        change(&mut app, config::SchemeSetting::PatinaDark);
+        assert!(!app.scheme_watch_wanted());
+        let _ = app.update(Message::SchemeTick);
+        assert!(!app.scheme_in_flight && app.scheme_asked.is_none());
+        // Following the system: a tick asks once; while the question is out, no second one.
+        change(&mut app, config::SchemeSetting::System);
+        assert!(app.scheme_watch_wanted());
+        let _ = app.update(Message::SchemeTick);
+        assert!(app.scheme_in_flight);
+        let asked = app.scheme_asked;
+        assert!(asked.is_some());
+        let _ = app.update(Message::SchemeTick);
+        assert_eq!(app.scheme_asked, asked);
+        // The answer is applied like a settings change; a missing answer changes nothing.
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        let _ = app.update(Message::SchemeDetected(None));
+        assert!(!app.scheme_in_flight);
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+        let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaLight)));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
+        let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaDark)));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+        // An answer that arrives after the user chose a fixed scheme is ignored.
+        change(&mut app, config::SchemeSetting::PatinaDark);
+        let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaLight)));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn housekeeping_timer_exists_only_with_a_chore() {
+        let mut app = app();
+        app.state_file = None;
+        app.settings.hosts.history = true;
+        assert!(app.housekeeping_wanted(), "host history");
+        app.settings.hosts.history = false;
+        assert!(!app.housekeeping_wanted(), "nothing to remember, nothing to record");
+        app.state_file = Some(PathBuf::from("/nonexistent/session.json"));
+        assert!(app.housekeeping_wanted(), "remembered layout");
+        app.settings.general.restore_session = false;
+        assert!(!app.housekeeping_wanted());
+    }
+
+    #[test]
+    fn search_timer_exists_only_while_output_waits() {
+        let mut app = app();
+        assert!(!app.search_pending());
+        chord(&mut app, "F");
+        let id = app.focused().id;
+        let _ = app.update(Message::Search(id, SearchMsg::Input("zzz-no-such-text".into())));
+        assert!(!app.search_pending(), "an open search alone needs no timer");
+        // Output right after a scan waits for the pause.
+        {
+            let pane = app.focused_mut();
+            let term = pane.session.term.lock();
+            pane.search.as_mut().unwrap().output(&term, Instant::now() - Duration::from_secs(1));
+        }
+        assert!(app.search_pending());
+        std::thread::sleep(Duration::from_millis(150));
+        let _ = app.update(Message::SearchTick);
+        assert!(!app.search_pending());
     }
 
     #[test]
@@ -5909,11 +6058,11 @@ mod tests {
         std::fs::write(&blocker, "x").unwrap();
         let file = blocker.join("patina").join("session.json");
         let (mut app, _task) = App::with_state(sh(), Some(file.clone()), true);
-        let _ = app.update(Message::SessionTick);
+        let _ = app.update(Message::Housekeeping);
         assert!(app.last_saved.is_none(), "a failed write does not count as saved");
         let error = app.session_error.clone();
         assert!(error.is_some());
-        let _ = app.update(Message::SessionTick);
+        let _ = app.update(Message::Housekeeping);
         assert_eq!(app.session_error, error, "the same error is remembered, not logged again");
         // The problem goes away: quitting writes the session.
         std::fs::remove_file(&blocker).unwrap();
@@ -5949,7 +6098,7 @@ mod tests {
         let (mut app, _task) = App::with_state(sh(), Some(file.clone()), true);
         assert!(!file.exists(), "nothing is written before the first save");
         app.split_focused(Axis::Vertical);
-        let _ = app.update(Message::SessionTick);
+        let _ = app.update(Message::Housekeeping);
         let saved = session_state::load(&file).unwrap();
         assert_eq!((saved.tabs.len(), saved.tabs[0].layout.leaf_count()), (1, 2));
 

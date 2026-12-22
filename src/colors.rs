@@ -193,18 +193,58 @@ pub fn scheme_from_hints(
     gtk_theme_env: Option<&str>,
     gtk_theme_setting: impl FnOnce() -> Option<String>,
 ) -> Scheme {
+    scheme_from_known_hints(color_scheme, gtk_theme_env, gtk_theme_setting).unwrap_or(Scheme::PatinaDark)
+}
+
+/// Like [`scheme_from_hints`], but `None` when the answer depends on a `gsettings`
+/// query that gave no answer at all (missing tool, error, timeout). Dark is only
+/// the decision when the desktop was asked and has no preference.
+fn scheme_from_known_hints(
+    color_scheme: Option<&str>,
+    gtk_theme_env: Option<&str>,
+    gtk_theme_setting: impl FnOnce() -> Option<String>,
+) -> Option<Scheme> {
     if let Some(scheme) = color_scheme.and_then(parse_gsettings_color_scheme) {
-        return scheme;
+        return Some(scheme);
     }
     if let Some(scheme) = gtk_theme_env.and_then(scheme_from_gtk_theme) {
-        return scheme;
+        return Some(scheme);
     }
-    if color_scheme.map(gsettings_value) == Some("default") {
-        if let Some(scheme) = gtk_theme_setting().as_deref().and_then(scheme_from_gtk_theme) {
-            return scheme;
-        }
+    match color_scheme.map(gsettings_value) {
+        None => None,
+        Some("default") => match gtk_theme_setting() {
+            None => None,
+            Some(name) => Some(scheme_from_gtk_theme(&name).unwrap_or(Scheme::PatinaDark)),
+        },
+        Some(_) => Some(Scheme::PatinaDark),
     }
-    Scheme::PatinaDark
+}
+
+/// How often "follow system" asks the desktop again.
+pub const SYSTEM_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
+/// Two questions are never closer than this, whatever triggers them.
+const SYSTEM_RECHECK_MIN_SPACING: Duration = Duration::from_secs(20);
+
+/// Asks the desktop again (as [`detect_system_scheme`], to be called from a
+/// background thread); `None` if it did not answer, so that a slow or failing
+/// `gsettings` never flips the scheme.
+pub fn detect_system_scheme_checked() -> Option<Scheme> {
+    scheme_from_known_hints(
+        gsettings_get("color-scheme").as_deref(),
+        std::env::var("GTK_THEME").ok().as_deref(),
+        || gsettings_get("gtk-theme"),
+    )
+}
+
+/// May the desktop be asked now? Not while a question is still out, and not
+/// sooner than [`SYSTEM_RECHECK_MIN_SPACING`] after the last one.
+pub fn recheck_due(last_asked: Option<Instant>, in_flight: bool, now: Instant) -> bool {
+    !in_flight && last_asked.is_none_or(|last| now.saturating_duration_since(last) >= SYSTEM_RECHECK_MIN_SPACING)
+}
+
+/// The scheme to switch to after an answer, if it differs from the active one.
+pub fn scheme_change(active: Scheme, detected: Option<Scheme>) -> Option<Scheme> {
+    detected.filter(|&scheme| scheme != active)
 }
 
 /// Output of `gsettings get org.gnome.desktop.interface <key>`; `None` if the
@@ -456,6 +496,51 @@ mod tests {
         assert_eq!(scheme_from_hints(None, Some(""), unused), D);
         // gsettings failed or gave an unknown answer: gtk-theme is not asked.
         assert_eq!(scheme_from_hints(Some("No such schema"), None, unused), D);
+    }
+
+    #[test]
+    fn recheck_decision_tells_no_answer_from_no_preference() {
+        use Scheme::{PatinaDark as D, PatinaLight as L};
+        let unused = || -> Option<String> { panic!("gtk-theme must not be queried") };
+        let theme = |name: &'static str| move || Some(name.to_owned());
+        // Answers.
+        assert_eq!(scheme_from_known_hints(Some("'prefer-light'"), None, unused), Some(L));
+        assert_eq!(scheme_from_known_hints(Some("'prefer-dark'"), None, unused), Some(D));
+        assert_eq!(scheme_from_known_hints(Some("'default'"), None, theme("'Adwaita'")), Some(L));
+        assert_eq!(scheme_from_known_hints(Some("'default'"), None, theme("''")), Some(D));
+        assert_eq!(scheme_from_known_hints(Some("something else"), None, unused), Some(D));
+        assert_eq!(scheme_from_known_hints(None, Some("Adwaita"), unused), Some(L));
+        // The tool gave no answer: unknown, not dark.
+        assert_eq!(scheme_from_known_hints(None, None, unused), None);
+        assert_eq!(scheme_from_known_hints(None, Some(""), unused), None);
+        assert_eq!(scheme_from_known_hints(Some("'default'"), None, || None), None);
+        // The startup detection still falls back to dark.
+        assert_eq!(scheme_from_hints(None, None, unused), D);
+        assert_eq!(scheme_from_hints(Some("'default'"), None, || None), D);
+    }
+
+    #[test]
+    fn scheme_changes_are_detected() {
+        use Scheme::{PatinaDark as D, PatinaLight as L};
+        assert_eq!(scheme_change(D, Some(L)), Some(L));
+        assert_eq!(scheme_change(L, Some(D)), Some(D));
+        assert_eq!(scheme_change(D, Some(D)), None);
+        assert_eq!(scheme_change(L, None), None);
+    }
+
+    #[test]
+    fn rechecks_are_rate_limited() {
+        let base = Instant::now();
+        let at = |secs: u64| base + Duration::from_secs(secs);
+        assert!(recheck_due(None, false, base));
+        // A question that is still out blocks the next one.
+        assert!(!recheck_due(None, true, base));
+        assert!(!recheck_due(Some(base), true, at(300)));
+        // Too soon after the last one; allowed once the spacing has passed.
+        assert!(!recheck_due(Some(base), false, at(19)));
+        assert!(recheck_due(Some(base), false, at(20)));
+        // The regular interval is longer than the spacing, so every tick is let through.
+        assert!(recheck_due(Some(base), false, base + SYSTEM_RECHECK_INTERVAL));
     }
 
     #[test]

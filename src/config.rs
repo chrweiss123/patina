@@ -384,21 +384,36 @@ pub fn stamp_of(path: &Path) -> Option<Stamp> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// Emits a unit value every two seconds (the app then checks the file's stamp).
-pub fn poll() -> Subscription<()> {
-    Subscription::run(ticks)
+/// Emits a unit value when the file at `path` has changed (or appeared or vanished),
+/// checked every two seconds in the subscription's own thread; the app then compares
+/// the stamp itself. Staying silent while nothing changes matters: every message
+/// makes the window rebuild and redraw. The first check always reports once.
+pub fn poll(path: PathBuf) -> Subscription<()> {
+    Subscription::run_with(path, ticks)
 }
 
-fn ticks() -> impl Stream<Item = ()> {
+fn ticks(path: &PathBuf) -> impl Stream<Item = ()> {
     let (tx, rx) = mpsc::unbounded();
+    let path = path.clone();
     // One idle thread; it ends once the subscription (the receiver) is gone.
-    std::thread::spawn(move || loop {
-        std::thread::sleep(POLL_INTERVAL);
-        if tx.unbounded_send(()).is_err() {
-            break;
+    std::thread::spawn(move || {
+        let mut seen = None;
+        loop {
+            std::thread::sleep(POLL_INTERVAL);
+            if changed(&mut seen, stamp_of(&path)) && tx.unbounded_send(()).is_err() || tx.is_closed() {
+                break;
+            }
         }
     });
     rx
+}
+
+/// Remembers `now` in `seen` and tells whether it differs from what was seen
+/// before (the first time always counts as a change).
+fn changed(seen: &mut Option<Option<Stamp>>, now: Option<Stamp>) -> bool {
+    let different = seen.as_ref() != Some(&now);
+    *seen = Some(now);
+    different
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1937,6 +1952,28 @@ mod tests {
         let first = stamp_of(&path).unwrap();
         save_to(&path, &custom()).unwrap();
         assert_ne!(stamp_of(&path).unwrap(), first, "size differs at least");
+    }
+
+    #[test]
+    fn the_poll_only_reports_changes() {
+        let t = SystemTime::UNIX_EPOCH;
+        let at = |secs: u64, len: u64| Some((t + Duration::from_secs(secs), len));
+        let mut seen = None;
+        // The first look always reports, so a change since startup is not missed.
+        assert!(changed(&mut seen, at(1, 10)));
+        // Quiet while the file stays as it is.
+        assert!(!changed(&mut seen, at(1, 10)));
+        assert!(!changed(&mut seen, at(1, 10)));
+        // Edited, replaced by a file of the same size, deleted, created again.
+        assert!(changed(&mut seen, at(2, 10)));
+        assert!(changed(&mut seen, at(2, 11)));
+        assert!(changed(&mut seen, None));
+        assert!(!changed(&mut seen, None));
+        assert!(changed(&mut seen, at(3, 5)));
+        // A missing file at the first look is reported once as well.
+        let mut seen = None;
+        assert!(changed(&mut seen, None));
+        assert!(!changed(&mut seen, None));
     }
 
     #[test]
