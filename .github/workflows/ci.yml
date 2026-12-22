@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# On every push: test, build, create packages and check them on target systems,
+# On every push: test, check formatting and clippy, build, create packages and check them on target systems,
 # and check the dependencies (licences, sources, known advisories).
 # On a v* tag: additionally sign and publish as a GitHub release.
 # Every Monday: only the cheap checks, so new advisories show up without a push.
@@ -48,6 +48,26 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: cargo test --locked -- --test-threads=1
+
+  lint:
+    name: Formatting and clippy
+    # The lint level lives in Cargo.toml ([lints]); here every warning is an error.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: lint-${{ hashFiles('Cargo.lock') }}
+      - name: Set up Rust
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy && rustup default "$RUST_TOOLCHAIN"
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
 
   deny:
     name: Dependencies (cargo-deny)
@@ -216,7 +236,7 @@ jobs:
   release:
     name: Sign and publish
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
-    needs: [test, deny, audit, package, smoke]
+    needs: [test, lint, deny, audit, package, smoke]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write.
     # The environment requires manual approval and only applies to v* tags.

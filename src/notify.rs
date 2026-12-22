@@ -24,12 +24,12 @@ use crate::i18n::{fill, tr};
 use crate::session::PaneId;
 
 /// The program that shows the notification.
-#[cfg_attr(test, allow(dead_code))] // tests never start the real program
+#[cfg_attr(test, allow(dead_code, reason = "tests never start the real program"))]
 const PROGRAM: &str = "notify-send";
 /// The icon is a name from the icon theme.
 const ICON: &str = "utilities-terminal";
 /// `notify-send` is stopped after this long.
-#[cfg_attr(test, allow(dead_code))] // tests never start the real program
+#[cfg_attr(test, allow(dead_code, reason = "tests never start the real program"))]
 const RUN_LIMIT: Duration = Duration::from_secs(3);
 /// Longest text (characters) of a part of the notification.
 const MAX_PART_CHARS: usize = 60;
@@ -265,7 +265,7 @@ pub trait Runner: Send + Sync {
 }
 
 /// Starts `notify-send` on a thread of its own.
-#[cfg_attr(test, allow(dead_code))] // tests never start the real program
+#[cfg_attr(test, allow(dead_code, reason = "tests never start the real program"))]
 pub struct SystemRunner;
 
 impl Runner for SystemRunner {
@@ -507,7 +507,7 @@ pub(crate) mod tests {
         let command = format!("--{} arg", "c".repeat(300));
         let ctx = Context { pane_name: Some(&name), ..away(1, now) };
         let n = should_notify(&settings(), &finished(&command, Some(1), Some(99)), &ctx, &mut RateState::default()).unwrap();
-        assert!(!n.body.chars().any(|c| is_dropped(c)), "{:?}", n.body);
+        assert!(!n.body.chars().any(is_dropped), "{:?}", n.body);
         assert!(n.body.chars().count() <= 2 * MAX_PART_CHARS + 30, "{}", n.body.chars().count());
         assert!(n.body.contains("-ccc") || n.body.contains("--c"), "a leading dash stays plain text");
     }

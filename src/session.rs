@@ -172,7 +172,7 @@ impl Session {
 
     /// Like [`Session::new`], with more environment variables for the program (the
     /// shell integration passes its settings this way, see `shellint.rs`).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "few call sites that pass the values straight through; a parameter struct would only repeat the names")]
     pub fn start(
         id: PaneId,
         shell: Option<Shell>,

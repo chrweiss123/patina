@@ -66,7 +66,7 @@ impl std::fmt::Debug for Scheme {
     }
 }
 
-#[allow(non_upper_case_globals)]
+#[allow(non_upper_case_globals, reason = "the constants stand in for enum variants and are named like them")]
 impl Scheme {
     pub const PatinaDark: Scheme = Scheme(&DARK_DEF);
     pub const PatinaLight: Scheme = Scheme(&LIGHT_DEF);

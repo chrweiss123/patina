@@ -911,7 +911,7 @@ fn paint_durations(frame: &mut Frame, term: &Term<Listener>, plan: &blocks::Plan
 }
 
 /// Draws the visible terminal content.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "the drawing inputs of one frame; called from a single place")]
 fn paint(
     frame: &mut Frame,
     term: &Term<Listener>,

@@ -42,6 +42,23 @@ png = "0.18.1"
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
+# Lint level, the same for local runs and CI (where warnings are errors): clippy's default
+# groups plus a few cheap extra checks. Exceptions only on the smallest item, with a reason.
+[lints.rust]
+# Each unsafe operation needs its own `unsafe` block, also inside an `unsafe fn` (the
+# default from edition 2024 on).
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+# Every `unsafe` block states why it is sound in a `// SAFETY:` comment.
+undocumented_unsafe_blocks = "warn"
+# An exception (`#[allow]`) says why: `#[allow(clippy::xyz, reason = "...")]`.
+allow_attributes_without_reason = "warn"
+# Debugging leftovers and placeholders do not get into a release.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
 [profile.dev]
 # Less debug info saves build time and memory
 debug = 1

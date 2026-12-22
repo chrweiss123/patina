@@ -339,7 +339,7 @@ struct Timeouts {
 
 fn agent(https_only: bool, timeouts: Timeouts) -> Result<ureq::Agent, String> {
     // ring offers no post-quantum algorithms; classic TLS 1.3/1.2 is enough for the update query.
-    #[allow(deprecated)]
+    #[allow(deprecated, reason = "rustls deprecates ring for lacking post-quantum key exchange; see above")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
