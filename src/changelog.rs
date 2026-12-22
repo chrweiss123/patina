@@ -60,15 +60,10 @@ pub fn core_version(text: &str) -> Option<(u64, u64, u64)> {
     crate::updater::parse_version(&text[..end])
 }
 
-/// Text made harmless: control characters and bidirectional formatting removed,
+/// Text made harmless: control characters and those that reorder or hide text removed,
 /// white space collapsed, at most `max` characters.
 fn clean(raw: &str, max: usize) -> String {
-    let filtered: String = raw
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| !c.is_control() && !crate::palette_entries::is_bidi_format(*c))
-        .collect();
-    let joined = filtered.split_whitespace().collect::<Vec<_>>().join(" ");
+    let joined = crate::cleantext::one_line(raw);
     if joined.chars().count() <= max {
         return joined;
     }
@@ -485,7 +480,7 @@ This version also contains 0.5.0.
 
     #[test]
     fn unicode_and_control_characters() {
-        let releases = parse("## [1.0.0] - 2020-01-01\n### Hinzugefügt\n- Größe ändern – 日本語 😀\n- a\u{0007}b\u{202e}c\u{200b}d\n");
+        let releases = parse("## [1.0.0] - 2020-01-01\n### Hinzugefügt\n- Größe ändern – 日本語 😀\n- a\u{0007}b\u{202e}c\u{200b}d\u{061c}\n");
         let section = &releases[0].sections[0];
         assert_eq!(section.kind, "Hinzugefügt");
         assert_eq!(

@@ -644,11 +644,11 @@ fn window_size(size: GridSize, cell: (u16, u16)) -> WindowSize {
     }
 }
 
-/// Makes a title set by a program harmless:
-/// control characters are removed and the length is limited.
+/// Makes a title set by a program harmless: control characters and those that reorder or
+/// hide text are removed and the length is limited.
 pub fn sanitize_title(raw: &str) -> String {
     raw.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !crate::cleantext::is_hidden(*c))
         .take(MAX_TITLE_CHARS)
         .collect()
 }
@@ -661,6 +661,11 @@ mod tests {
     #[test]
     fn title_without_control_characters() {
         assert_eq!(sanitize_title("a\x1b[31mb\nc\u{7}d"), "a[31mbcd");
+        // Characters that reorder or hide text are removed too.
+        assert_eq!(
+            sanitize_title("a\u{202e}b\u{200b}c\u{2066}d\u{061c}e"),
+            "abcde"
+        );
     }
 
     #[test]

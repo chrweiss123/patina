@@ -244,15 +244,26 @@ impl Registry {
 }
 
 /// Makes text from files or other programs safe for a one-line notice:
-/// control characters become `?`, and it is cut to 80 characters.
+/// control characters and those that reorder or hide text become `?`, and it is cut to
+/// 80 characters.
 pub(crate) fn printable(text: &str) -> String {
-    const MAX: usize = 80;
+    printable_max(text, 80)
+}
+
+/// [`printable`], cut to `max` characters.
+pub(crate) fn printable_max(text: &str, max: usize) -> String {
     let mut out: String = text
         .chars()
-        .take(MAX)
-        .map(|c| if c.is_control() { '?' } else { c })
+        .take(max)
+        .map(|c| {
+            if crate::cleantext::is_hidden(c) {
+                '?'
+            } else {
+                c
+            }
+        })
         .collect();
-    if text.chars().count() > MAX {
+    if text.chars().count() > max {
         out.push('…');
     }
     out

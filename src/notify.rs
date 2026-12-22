@@ -192,13 +192,10 @@ pub fn notify_argv(notification: &Notification) -> Vec<OsString> {
 // Texts
 // ---------------------------------------------------------------------------
 
-/// Characters that never reach a notification: format characters that reorder or hide
-/// text (bidi controls, zero-width characters, joiners, the byte order mark) and the
-/// markup characters of notification bodies.
+/// Characters that never reach a notification: control and format characters that reorder
+/// or hide text (`cleantext::is_hidden`) and the markup characters of notification bodies.
 fn is_dropped(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '<' | '>' | '&')
-        || matches!(c, '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+    crate::cleantext::is_hidden(c) || matches!(c, '<' | '>' | '&')
 }
 
 /// Plain one-line text of at most `max` characters: no control or format characters

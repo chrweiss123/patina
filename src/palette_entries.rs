@@ -181,22 +181,12 @@ pub struct Snapshot<'a> {
 /// Text made harmless for a single line: control and bidirectional formatting
 /// characters removed, white space collapsed, at most 80 characters.
 pub fn plain(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| !c.is_control() && !is_bidi_format(*c))
-        .collect();
-    let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let joined = crate::cleantext::one_line(raw);
     let mut shown: String = joined.chars().take(MAX_SHOWN_CHARS).collect();
     if joined.chars().count() > MAX_SHOWN_CHARS {
         shown.push('…');
     }
     shown
-}
-
-/// Characters that reorder or hide text (embeddings, overrides, isolates, marks).
-pub(crate) fn is_bidi_format(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
 /// Why an action is not offered right now, as a rule on the snapshot.

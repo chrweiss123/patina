@@ -113,11 +113,6 @@ fn opening_bracket(close: char) -> Option<char> {
     })
 }
 
-/// Invisible formatting characters (text direction etc.) that do not belong in URLs.
-fn is_invisible_format(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-}
-
 /// Trims trailing punctuation and unbalanced closing brackets.
 fn trim_end(chars: &[char], start: usize, mut end: usize) -> usize {
     while end > start {
@@ -154,7 +149,7 @@ pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
         while end < chars.len()
             && end - i < MAX_URL_CHARS
             && !ends_url(chars[end])
-            && !is_invisible_format(chars[end])
+            && !crate::cleantext::is_invisible_format(chars[end])
         {
             end += 1;
         }
@@ -233,7 +228,7 @@ pub fn validate_link(url: &str) -> Result<SafeUrl<'_>, Reject> {
     }
     if url
         .chars()
-        .any(|c| c.is_control() || c.is_whitespace() || is_invisible_format(c))
+        .any(|c| c.is_control() || c.is_whitespace() || crate::cleantext::is_invisible_format(c))
     {
         return Err(Reject::Characters);
     }

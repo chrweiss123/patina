@@ -339,10 +339,7 @@ pub fn stem_ok(stem: &str) -> bool {
 
 fn name_ok(name: &str) -> bool {
     let count = name.chars().count();
-    (1..=MAX_NAME_CHARS).contains(&count)
-        && !name
-            .chars()
-            .any(|c| c.is_control() || crate::palette_entries::is_bidi_format(c))
+    (1..=MAX_NAME_CHARS).contains(&count) && !name.chars().any(crate::cleantext::is_hidden)
 }
 
 /// Reads the text of the theme file `<stem>.toml`. Pure: no files, no registry.

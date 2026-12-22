@@ -248,15 +248,7 @@ impl Form {
 
 /// An invalid entry made safe and short for the hint line.
 fn shown_token(token: &str) -> String {
-    let mut shown: String = token
-        .chars()
-        .take(MAX_TOKEN_CHARS)
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect();
-    if token.chars().count() > MAX_TOKEN_CHARS {
-        shown.push('…');
-    }
-    shown
+    crate::hosts::printable_max(token, MAX_TOKEN_CHARS)
 }
 
 /// Ctrl+Enter opens the hosts (plain Enter is a new line in the list).

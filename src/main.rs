@@ -6,6 +6,7 @@ mod blocks;
 mod boxdraw;
 mod broadcast;
 mod changelog;
+mod cleantext;
 mod colors;
 mod config;
 mod connection;
@@ -5858,9 +5859,11 @@ impl App {
     }
 }
 
-/// Text for a notice: control characters removed.
+/// Text for a notice: control characters and those that reorder or hide text removed.
 fn printable(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
+    text.chars()
+        .filter(|c| !crate::cleantext::is_hidden(*c))
+        .collect()
 }
 
 /// The reasons the recorder gives, in the current language (others as they are).

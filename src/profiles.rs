@@ -212,15 +212,7 @@ impl NameProblem {
 /// A name made harmless for one line: control and bidirectional formatting characters
 /// removed, white space collapsed, at most [`MAX_NAME_CHARS`] characters. `None` if nothing is left.
 pub fn sanitize_name(raw: &str) -> Option<String> {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| !c.is_control() && !crate::palette_entries::is_bidi_format(*c))
-        .collect();
-    let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    let shortened: String = joined.chars().take(MAX_NAME_CHARS).collect();
-    let shortened = shortened.trim_end().to_owned();
-    (!shortened.is_empty()).then_some(shortened)
+    crate::cleantext::name(raw, MAX_NAME_CHARS)
 }
 
 /// The sanitised name, or why it cannot be used at all (uniqueness is checked against the list).

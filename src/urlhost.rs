@@ -222,11 +222,6 @@ pub fn punycode_encode(label: &str) -> Option<String> {
     Some(out)
 }
 
-/// Characters that are invisible or change the direction of text.
-fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-}
-
 /// Text made safe to show: control, invisible and direction characters become
 /// visible `\u{…}` escapes, line breaks and tabs a space.
 pub fn printable(text: &str) -> String {
@@ -234,7 +229,7 @@ pub fn printable(text: &str) -> String {
     for c in text.chars() {
         if matches!(c, '\n' | '\r' | '\t') {
             out.push(' ');
-        } else if c.is_control() || is_invisible(c) {
+        } else if crate::cleantext::is_hidden(c) {
             out.push_str(&format!("\\u{{{:x}}}", c as u32));
         } else {
             out.push(c);

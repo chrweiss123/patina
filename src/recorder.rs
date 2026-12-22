@@ -356,9 +356,10 @@ impl Stripper {
     }
 }
 
-/// Characters that are not written: C1 controls and the ones that reorder text.
+/// Characters that are not written: C1 controls and the ones that reorder text. Zero-width
+/// joiners and the like stay: some scripts and emoji need them, and they cannot reorder.
 fn is_dropped(c: char) -> bool {
-    matches!(c, '\u{80}'..='\u{9f}' | '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    matches!(c, '\u{80}'..='\u{9f}') || crate::cleantext::is_bidi_control(c)
 }
 
 /// The text a chunk sequence turns into (convenience for callers that have it all).
@@ -630,7 +631,7 @@ pub fn footer(ended: u64) -> String {
 /// A name or host as one safe line of the header.
 fn one_line(text: &str) -> String {
     text.chars()
-        .filter(|c| !c.is_control() && !is_dropped(*c))
+        .filter(|c| !crate::cleantext::is_hidden(*c))
         .take(120)
         .collect()
 }
@@ -1376,7 +1377,7 @@ mod tests {
         assert!(header(None, None, 0).contains("# Pane: (unnamed)\n"));
         assert!(!header(None, Some("h"), 0).contains("Pane:"));
         // Control characters of a name never break the header apart.
-        let odd = header(Some("a\nb\u{1b}[31m\u{202e}c"), None, 0);
+        let odd = header(Some("a\nb\u{1b}[31m\u{202e}c\u{200b}"), None, 0);
         assert_eq!(odd.lines().nth(1), Some("# Pane: ab[31mc"));
         assert_eq!(
             footer(1_798_000_000),

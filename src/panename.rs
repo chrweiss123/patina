@@ -12,10 +12,13 @@ use crate::theme;
 pub const MAX_NAME_CHARS: usize = 64;
 
 /// Makes a name entered by the user harmless: control characters (including
-/// newlines) are removed, surrounding whitespace is trimmed and the length is
-/// limited. An empty result means "no name".
+/// newlines) and those that reorder or hide text are removed, surrounding whitespace is
+/// trimmed and the length is limited. An empty result means "no name".
 pub fn sanitize_name(raw: &str) -> Option<String> {
-    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !crate::cleantext::is_hidden(*c))
+        .collect();
     let name: String = cleaned.trim().chars().take(MAX_NAME_CHARS).collect();
     let name = name.trim_end().to_owned();
     (!name.is_empty()).then_some(name)

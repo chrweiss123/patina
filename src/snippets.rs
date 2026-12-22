@@ -188,13 +188,7 @@ fn same_name(a: &str, b: &str) -> bool {
 /// A line of plain text: control and bidirectional formatting characters removed, white
 /// space collapsed, at most `max` characters.
 fn one_line(raw: &str, max: usize) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| !c.is_control() && !crate::palette_entries::is_bidi_format(*c))
-        .collect();
-    let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    joined
+    crate::cleantext::one_line(raw)
         .chars()
         .take(max)
         .collect::<String>()
@@ -204,7 +198,7 @@ fn one_line(raw: &str, max: usize) -> String {
 
 /// A name made harmless for one line (see [`one_line`]); `None` if nothing is left.
 pub fn sanitize_name(raw: &str) -> Option<String> {
-    Some(one_line(raw, MAX_NAME_CHARS)).filter(|name| !name.is_empty())
+    crate::cleantext::name(raw, MAX_NAME_CHARS)
 }
 
 /// A description made harmless for one line; may be empty.
@@ -218,9 +212,7 @@ fn name_ok(name: &str) -> bool {
     let trimmed = name.trim();
     !trimmed.is_empty()
         && trimmed.chars().count() <= MAX_NAME_CHARS
-        && !trimmed
-            .chars()
-            .any(|c| c.is_control() || crate::palette_entries::is_bidi_format(c))
+        && !trimmed.chars().any(crate::cleantext::is_hidden)
 }
 
 /// The text of the editor as it is stored: `\r\n` and `\r` become `\n`, control characters
@@ -349,7 +341,7 @@ pub fn sanitize_value(raw: &str) -> (String, bool) {
     let mut out = String::new();
     let mut kept = 0;
     for c in raw.chars() {
-        if (c.is_control() && c != '\t') || crate::palette_entries::is_bidi_format(c) {
+        if (c.is_control() && c != '\t') || crate::cleantext::is_invisible_format(c) {
             changed = true;
         } else if kept >= MAX_VALUE_CHARS {
             // Everything after the limit is dropped; no need to look at it (a paste can be megabytes).
@@ -404,7 +396,7 @@ pub fn preview_line(insertion: &Insertion, max: usize) -> String {
         .filter_map(|c| match c {
             '\n' | '\r' => Some('↵'),
             '\t' => Some('⇥'),
-            c if c.is_control() || crate::palette_entries::is_bidi_format(c) => None,
+            c if crate::cleantext::is_hidden(c) => None,
             c => Some(c),
         })
         .collect();

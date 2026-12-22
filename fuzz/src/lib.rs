@@ -23,6 +23,7 @@ mod patina {
     pub mod boxdraw;
     pub mod broadcast;
     pub mod changelog;
+    pub mod cleantext;
     pub mod colors;
     pub mod config;
     pub mod connection;
