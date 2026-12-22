@@ -109,6 +109,8 @@ pub struct Tokens {
     pub verdigris_glow: Color,
     /// Text on a verdigris fill.
     pub on_verdigris: Color,
+    /// The keyboard focus ring around a control.
+    pub focus_ring: Color,
 
     // Copper (broadcast)
     pub copper: Color,
@@ -171,6 +173,7 @@ pub static DARK: Tokens = Tokens {
     verdigris_border_soft: hexa(0x4fa28e, 0.5),
     verdigris_glow: hexa(0x4fa28e, 0.12),
     on_verdigris: hex(0x141110),
+    focus_ring: hex(0x6fbfaa),
 
     copper: hex(COPPER_DARK),
     copper_hover: hex(0xc98a4b),
@@ -230,6 +233,7 @@ pub static LIGHT: Tokens = Tokens {
     verdigris_border_soft: hexa(0x2a7a66, 0.55),
     verdigris_glow: hexa(0x2a7a66, 0.16),
     on_verdigris: hex(0xffffff),
+    focus_ring: hex(0x17604f),
 
     copper: hex(COPPER_LIGHT),
     copper_hover: hex(0x764415),
@@ -489,6 +493,19 @@ pub mod dim {
     #[inline]
     pub fn border_width() -> f32 {
         scaled_hairline(1.0)
+    }
+
+    /// Width of the keyboard focus ring.
+    #[inline]
+    pub fn focus_ring_width() -> f32 {
+        scaled_hairline(2.0)
+    }
+
+    /// The room the ring takes around a control: its width and a gap of one pixel, so
+    /// that the ring does not melt into a control of the same colour (a switch).
+    #[inline]
+    pub fn focus_ring_room() -> f32 {
+        focus_ring_width() + scaled_hairline(1.0)
     }
 }
 
@@ -977,6 +994,17 @@ mod tests {
                 let min = if name == "dark" && sname == "card" { 4.3 } else { 4.5 };
                 let ratio = contrast(t.text_weak, surface);
                 assert!(ratio >= min, "{name}: text_weak on {sname}: {ratio:.2} < {min}");
+            }
+        }
+    }
+
+    /// The focus ring is a graphic that must stand out (3:1) on every surface it can sit on.
+    #[test]
+    fn focus_ring_stands_out_on_surfaces() {
+        for (name, t) in SCHEMES {
+            for (sname, surface) in [("window", t.window), ("pane", t.pane), ("card", t.card)] {
+                let ratio = contrast(t.focus_ring, surface);
+                assert!(ratio >= 3.0, "{name}: focus ring on {sname}: {ratio:.2} < 3");
             }
         }
     }

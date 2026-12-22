@@ -82,6 +82,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+W            | Close pane (the last one: tab, then window)    | `close_pane`    |
 | Ctrl+Shift+Z            | Maximise the pane / bring the others back      | `maximize_pane` |
 | Alt+Left / Right / Up / Down | Focus neighboring pane                    | `focus_left`, `focus_right`, `focus_up`, `focus_down` |
+| Ctrl+Shift+Alt+Left / Right / Up / Down | Move the pane one place that way (swaps with its neighbour) | `move_pane_left`, `move_pane_right`, `move_pane_up`, `move_pane_down` |
 | Ctrl+Shift+C            | Copy selection                                 | `copy`          |
 | Ctrl+Shift+V            | Paste                                          | `paste`         |
 | Ctrl+Shift+A            | Select all (including scrollback)              | `select_all`    |
@@ -100,6 +101,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+P            | Command palette                                | `command_palette` |
 | Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
+| Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
@@ -148,6 +150,53 @@ cancels.
   shown as a small pill at the top of the pane and replaces the tab title
   that the shell would set.
 - `exit` in the shell closes the pane.
+
+## Keyboard operation
+
+Every dialog and overlay can be used without the mouse. While one is open the
+keys stay in it and never reach the shell; closing it puts the focus back on the
+terminal.
+
+- **Tab / Shift+Tab** move through all controls of the dialog (and wrap around);
+  a verdigris ring shows where the focus is. It appears with the first key press
+  and scales with the interface size.
+- **Enter or Space** presses a button or flips a switch.
+- **Arrow keys** change the choice in a segmented control or the colour scheme
+  cards, step a number field (Left/Down: less, Right/Up: more; also the font
+  list), move between the categories of the settings sidebar and between the
+  rows of the shortcut list. Typing in a text field works as usual.
+- **Esc** closes the dialog. With a text field being edited or a shortcut being
+  captured, the first Esc only ends that. In the shortcut list, Enter or Space on
+  a row starts capturing; while capturing, Tab and the arrow keys are captured
+  as the new shortcut and Esc cancels. The host dialog is the exception: Esc
+  cancels it directly.
+- **Confirmations** (paste with several lines, running on live hosts): Enter
+  presses the safe default (Cancel when running on live hosts, Paste for a
+  paste), Tab moves to the other button, Space presses the focused one,
+  Ctrl+Enter still runs a live command at once.
+- **Context menu**: Up / Down / Home / End choose an entry, Enter or Space
+  applies it, any other key closes the menu. The menu itself opens with the
+  mouse only; every one of its actions is also in the command palette
+  (Ctrl+Shift+P).
+- **Notice, crash and update bars**: Ctrl+Shift+N puts the focus on their
+  buttons (Tab moves, Enter or Space presses, Esc leaves).
+- **Panes**: Alt+Arrows focus a neighbouring pane, Ctrl+Shift+Alt+Arrows move
+  the pane (see the table above). Tabs: Ctrl+PageUp / PageDown and
+  Ctrl+Shift+PageUp / PageDown; there is no Ctrl+Tab, because programs in the
+  terminal need it.
+
+Clicking into a text field does not move the focus ring; Tab continues from
+where the ring was.
+
+### Accessibility
+
+Patina is built on iced 0.14, which has no accessibility tree yet. Screen
+readers therefore cannot read its windows, and the icon-only buttons (tab
+close, settings, search, ...) carry no spoken labels. What is there instead:
+everything can be reached with the keyboard (see above), every action is in the
+command palette with its full name, colours meet a contrast of at least 4.5:1
+for text and 3:1 for the focus ring, and the interface scales (Settings,
+Appearance). Terminal contents are not exposed to assistive technology.
 
 ## Command blocks
 

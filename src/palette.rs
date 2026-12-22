@@ -400,6 +400,7 @@ mod tests {
             has_selection: true,
             several_panes: true,
             maximised: false,
+            bars: false,
         })
     }
 
@@ -670,6 +671,7 @@ mod tests {
             has_selection: false,
             several_panes: false,
             maximised: false,
+            bars: false,
         });
         let page = built.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
         assert_eq!(page.title, "Einstellungen: Darstellung");

@@ -15,6 +15,7 @@ use iced::widget::{column, container, row, text};
 use iced::{Element, Length};
 
 use crate::broadcast::Origin;
+use crate::focus::{self, Scope, Spec};
 use crate::icons::Glyph;
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, ButtonKind, PillKind};
@@ -795,7 +796,8 @@ pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
 /// The modal confirmation before a dangerous command reaches live hosts.
 /// Cancel is the default: Enter and Escape cancel, as does a click beside the
 /// panel; only the button or Ctrl+Enter runs the command.
-pub fn confirm_dialog(pending: &PendingRun, anim: f32) -> Element<'_, Msg> {
+/// `shown`: the control the keyboard focus ring is drawn on (Cancel, Run).
+pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
     let t = theme::tokens();
     let run = if matches!(pending.origin, Origin::Paste(_)) { "Paste" } else { "Run" };
     let header = row![overlay::icon_tile(Glyph::Warning, PillKind::Live), text(question(pending)).size(theme::dim::font_heading()).font(crate::fonts::UI_SEMIBOLD).width(Length::Fill)]
@@ -819,12 +821,15 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32) -> Element<'_, Msg> {
     }
     content = content.push(overlay::hint(tr("Enter cancels, Ctrl+Enter confirms.")));
     // Cancel is the default (Enter, Escape, a click beside the card); only this button or Ctrl+Enter runs.
-    let buttons = row![
-        iced::widget::space::horizontal(),
-        overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
-        overlay::action(tr(run), ButtonKind::Danger, Some(Msg::Run)),
-    ]
-    .spacing(theme::dim::space_m());
+    let radius = theme::dim::radius_button_large();
+    let buttons = focus::scoped(Scope::RunConfirm, shown, || {
+        row![
+            iced::widget::space::horizontal(),
+            focus::control(overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)), Spec::press(Some(Msg::Cancel)), radius),
+            focus::control(overlay::action(tr(run), ButtonKind::Danger, Some(Msg::Run)), Spec::press(Some(Msg::Run)), radius),
+        ]
+        .spacing(theme::dim::space_m())
+    });
     let card = overlay::card(content.push(buttons), CardKind::Panel, anim).padding(theme::dim::scaled(22.0)).width(Length::Fixed(theme::dim::confirm_width()));
     overlay::modal(card, Place::Center, Some(Msg::Cancel), anim)
 }

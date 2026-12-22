@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use iced::widget::{column, container, row, space, text, text_editor};
 use iced::{Background, Border, Element, Length, Subscription};
 
+use crate::focus::{self, Spec};
 use crate::overlay;
 use crate::theme::{self, dim, ButtonKind};
 use crate::config::{self, GroupLayout, Settings, MAX_CONFIRM_COMMANDS, MAX_HOSTS_PER_TAB, MIN_HOSTS_PER_TAB};
@@ -456,6 +457,11 @@ fn action_button<'a>(label: &'static str, on_press: Option<Msg>, kind: ButtonKin
     button_of(tr(label), kind, on_press.map(msg))
 }
 
+/// A multi-line editor as a control of the keyboard focus (Tab moves on, it never inserts a tab).
+fn editor_control<'a>(id: &'static str, editor: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    focus::control(editor, Spec::text(id.into()), dim::radius_button_large())
+}
+
 fn count_text(count: usize, one: &'static str, many: &'static str) -> String {
     if count == 1 { tr(one).to_owned() } else { fill(tr(many), &[("count", &count.to_string())]) }
 }
@@ -502,7 +508,7 @@ fn groups<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> 
     let (down, up) = step_targets(count as f32, 1.0, MIN_HOSTS_PER_TAB as f32, MAX_HOSTS_PER_TAB as f32);
     let to_message = |value: f32| Message::Set(Change::HostsPerTab(value.round() as u32));
     let per_tab = stepper(
-        value_input(&shown, |text| msg(Msg::PerTabInput(text)), 40.0),
+        value_input("per-tab", &shown, |text| msg(Msg::PerTabInput(text)), 40.0),
         None,
         down.map(to_message),
         up.map(to_message),
@@ -534,7 +540,7 @@ fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
     let mut rows = vec![setting(
         tr("Live host pattern").to_owned(),
         Some(tr("Comma-separated, e.g. -live-, *-prod-*").to_owned()),
-        field("-live-", &state.pattern, |text| msg(Msg::PatternInput(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH))),
+        field("live-pattern", "-live-", &state.pattern, |text| msg(Msg::PatternInput(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH))),
     )];
     if !config::usable_text(state.pattern.trim()) {
         rows.push(error_hint(tr("The pattern is too long (at most 200 characters).").to_owned()));
@@ -544,7 +550,7 @@ fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
     let verdict_color = if live { t.copper_text } else { t.text_tertiary };
     let verdict = text(format!("→ {verdict}")).size(dim::font_ui()).color(verdict_color);
     let tester = row![
-        field(SAMPLE_HOST, &state.sample, |text| msg(Msg::SampleInput(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH - 70.0))),
+        field("live-sample", SAMPLE_HOST, &state.sample, |text| msg(Msg::SampleInput(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH - 70.0))),
         container(verdict).width(Length::Fixed(dim::scaled(VERDICT_WIDTH))),
     ]
     .spacing(dim::space_s())
@@ -561,12 +567,16 @@ fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
     let mut list = column![
         text(tr("Commands that need confirmation on live hosts")).size(dim::font_ui()),
         muted(tr("One per line. Options may come in any order; sudo and the like are ignored.").to_owned()),
-        text_editor(&state.commands)
-            .on_action(|action| msg(Msg::Commands(action)))
-            .size(dim::font_ui())
-            .padding(dim::space_m() + dim::space_xxs())
-            .height(Length::Fixed(dim::scaled(COMMANDS_HEIGHT)))
-            .style(overlay::editor_style(dim::radius_button_large())),
+        editor_control(
+            "commands",
+            text_editor(&state.commands)
+                .id("commands")
+                .on_action(|action| msg(Msg::Commands(action)))
+                .size(dim::font_ui())
+                .padding(dim::space_m() + dim::space_xxs())
+                .height(Length::Fixed(dim::scaled(COMMANDS_HEIGHT)))
+                .style(overlay::editor_style(dim::radius_button_large())),
+        ),
         row![
             muted(status),
             space::horizontal(),
@@ -681,20 +691,24 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
 
 fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
     let t = theme::tokens();
-    let input = |placeholder: &'static str, value: &str, on_input: fn(String) -> Msg| {
-        field(tr(placeholder), value, move |text| msg(on_input(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH)))
+    let input = |placeholder: &'static str, id: &'static str, value: &str, on_input: fn(String) -> Msg| {
+        field(id, tr(placeholder), value, move |text| msg(on_input(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH)))
     };
     let mut content = column![
-        setting(tr("Name").to_owned(), None, input("e.g. DNS live", &editor.name, Msg::EditorName)),
-        setting(tr("User name").to_owned(), Some(tr("Empty: the ssh default.").to_owned()), input("", &editor.user, Msg::EditorUser)),
+        setting(tr("Name").to_owned(), None, input("e.g. DNS live", "list-name", &editor.name, Msg::EditorName)),
+        setting(tr("User name").to_owned(), Some(tr("Empty: the ssh default.").to_owned()), input("", "list-user", &editor.user, Msg::EditorUser)),
         text(tr("Hosts")).size(dim::font_ui()),
-        text_editor(&editor.hosts)
-            .placeholder(tr("One per line, or separated by spaces or commas"))
-            .on_action(|action| msg(Msg::EditorHosts(action)))
-            .size(dim::font_ui())
-            .padding(dim::space_m() + dim::space_xxs())
-            .height(Length::Fixed(dim::scaled(LIST_HOSTS_HEIGHT)))
-            .style(overlay::editor_style(dim::radius_button_large())),
+        editor_control(
+            "list-hosts",
+            text_editor(&editor.hosts)
+                .id("list-hosts")
+                .placeholder(tr("One per line, or separated by spaces or commas"))
+                .on_action(|action| msg(Msg::EditorHosts(action)))
+                .size(dim::font_ui())
+                .padding(dim::space_m() + dim::space_xxs())
+                .height(Length::Fixed(dim::scaled(LIST_HOSTS_HEIGHT)))
+                .style(overlay::editor_style(dim::radius_button_large())),
+        ),
         muted(fill(tr("Valid hosts: {count}"), &[("count", &editor.parsed.valid.len().to_string())])),
     ]
     .spacing(dim::space_m());
@@ -1039,7 +1053,7 @@ mod tests {
         let source = include_str!("settings_hosts.rs");
         let view_part = &source[..source.find("#[cfg(test)]").expect("tests")];
         let mut keys = Vec::new();
-        for call in ["action_button(\"", "input(\""] {
+        for call in ["action_button(\"", " input(\""] {
             for part in view_part.split(call).skip(1) {
                 keys.push(&part[..part.find('"').expect("closing quote")]);
             }

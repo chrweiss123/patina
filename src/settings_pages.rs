@@ -10,6 +10,7 @@ use crate::colors::Scheme;
 use crate::config::{
     CursorShapeSetting, LanguageSetting, LogLevelSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
 };
+use crate::focus::{self, Spec};
 use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
@@ -66,7 +67,10 @@ pub(crate) fn error_hint<'a>(message: String) -> Element<'a, Message> {
 }
 
 pub(crate) fn switch<'a>(on: bool, change: impl Fn(bool) -> Change + 'a) -> Element<'a, Message> {
-    overlay::switch_bare(on, move |value| Message::Set(change(value)))
+    // Enter and Space flip the switch like a click does.
+    let flipped = Message::Set(change(!on));
+    let toggler = overlay::switch_bare(on, move |value| Message::Set(change(value)));
+    focus::control(toggler, Spec::press(Some(flipped)), dim::scaled(10.0))
 }
 
 /// Which of the options is the selected one (exactly one at most).
@@ -81,16 +85,21 @@ pub(crate) fn segmented<'a, T: Copy + PartialEq + 'a>(
     change: impl Fn(T) -> Change + 'a,
 ) -> Element<'a, Message> {
     let states = segment_states(&options, &selected);
+    let group = focus::new_group();
     let buttons = options.into_iter().zip(states).map(|((value, label), is_selected)| {
         let font = if is_selected { fonts::UI_MEDIUM } else { fonts::UI_FONT };
-        button(text(label).size(dim::font_ui()).font(font))
+        let message = Message::Set(change(value));
+        let segment = button(text(label).size(dim::font_ui()).font(font))
             .padding([dim::scaled(5.0), dim::space_l()])
-            .on_press(Message::Set(change(value)))
-            .style(move |_, status| segment_style(is_selected, status))
-            .into()
+            .on_press(message.clone())
+            .style(move |_, status| segment_style(is_selected, status));
+        // The arrow keys move between the segments and choose; Tab stops at the chosen one.
+        focus::control(segment, Spec::radio(group, is_selected, message), dim::radius_button())
     });
-    container(row(buttons).spacing(dim::space_xxs()))
-        .padding(dim::scaled(3.0))
+    // The focus ring of a segment takes the room the gaps and the track padding had.
+    let ring = dim::focus_ring_room();
+    container(row(buttons))
+        .padding((dim::scaled(3.0) - ring).max(0.0))
         .style(|_| {
             let t = theme::tokens();
             container::Style {
@@ -164,8 +173,9 @@ pub(crate) fn stepper<'a>(
     if let Some(unit) = unit {
         middle = middle.push(text(unit).size(dim::font_ui()).color(theme::tokens().text_tertiary));
     }
+    let keys = Spec::adjust(minus.clone(), plus.clone());
     let frame = row![step_button("−", minus), middle.spacing(dim::space_xs()), step_button("+", plus)].align_y(Alignment::Center);
-    container(frame)
+    let frame = container(frame)
         .height(Length::Fixed(dim::field_height()))
         .align_y(iced::alignment::Vertical::Center)
         .style(move |_| {
@@ -179,36 +189,46 @@ pub(crate) fn stepper<'a>(
                 },
                 ..container::Style::default()
             }
-        })
-        .into()
+        });
+    // Left and Down make less, Right and Up more.
+    focus::control(frame, keys, dim::radius_button_large())
 }
 
-/// The typable value of a stepper: centred, without a frame of its own.
-pub(crate) fn value_input<'a>(shown: &str, on_input: impl Fn(String) -> Message + 'a, width: f32) -> Element<'a, Message> {
-    text_input("", shown)
+/// The typable value of a stepper: centred, without a frame of its own. `id` names the field
+/// for the keyboard focus.
+pub(crate) fn value_input<'a>(id: &'static str, shown: &str, on_input: impl Fn(String) -> Message + 'a, width: f32) -> Element<'a, Message> {
+    let input = text_input("", shown)
+        .id(id)
         .on_input(on_input)
         .size(dim::font_ui())
         .padding([dim::space_s(), 0.0])
         .align_x(Alignment::Center)
         .width(Length::Fixed(dim::scaled(width)))
-        .style(overlay::bare_input_style)
-        .into()
+        .style(overlay::bare_input_style);
+    focus::control(input, Spec::text(id.into()), dim::radius_small())
 }
 
-/// A boxed text field of the given width.
-pub(crate) fn field<'a>(placeholder: &str, value: &str, on_input: impl Fn(String) -> Message + 'a, width: Length) -> Element<'a, Message> {
-    text_input(placeholder, value)
+/// A boxed text field of the given width; `id` names it for the keyboard focus.
+pub(crate) fn field<'a>(
+    id: &'static str,
+    placeholder: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+    width: Length,
+) -> Element<'a, Message> {
+    let input = text_input(placeholder, value)
+        .id(id)
         .on_input(on_input)
         .size(dim::font_ui())
         .padding([dim::scaled(10.0), dim::space_l()])
         .width(width)
-        .style(overlay::input_style(dim::radius_button_large()))
-        .into()
+        .style(overlay::input_style(dim::radius_button_large()));
+    focus::control(input, Spec::text(id.into()), dim::radius_button_large())
 }
 
 /// A dialog-sized button for settings rows.
 pub(crate) fn button_of<'a>(label: &str, kind: ButtonKind, on_press: Option<Message>) -> Element<'a, Message> {
-    overlay::compact_action(label.to_owned(), kind, on_press)
+    focus::control(overlay::compact_action(label.to_owned(), kind, on_press.clone()), Spec::press(on_press), dim::radius_button())
 }
 
 /// An entry of a pick list: the value and the text shown for it.
@@ -352,6 +372,15 @@ fn selected_font(choices: &[Choice<Option<String>>], configured: Option<&str>) -
     choices.iter().find(|choice| choice.value.as_deref() == configured).cloned()
 }
 
+/// The messages that choose the font before and after the selected one (`None` at the ends).
+fn font_neighbors(choices: &[Choice<Option<String>>], selected: Option<&Choice<Option<String>>>) -> (Option<Message>, Option<Message>) {
+    let Some(index) = selected.and_then(|selected| choices.iter().position(|choice| choice == selected)) else {
+        return (None, choices.first().map(|choice| Message::Set(Change::FontFamily(choice.value.clone()))));
+    };
+    let choose = |choice: &Choice<Option<String>>| Message::Set(Change::FontFamily(choice.value.clone()));
+    (index.checked_sub(1).map(|i| choose(&choices[i])), choices.get(index + 1).map(choose))
+}
+
 /// Colours of the mock terminal in a scheme card, all from the tokens of that scheme.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PreviewColors {
@@ -432,7 +461,7 @@ fn split_preview<'a>(left: PreviewColors, right: PreviewColors) -> Element<'a, M
 }
 
 /// One scheme card: preview, name and (when selected) a check; a click selects.
-fn scheme_card<'a>(setting: SchemeSetting, label: &'static str, selected: bool) -> Element<'a, Message> {
+fn scheme_card<'a>(group: u32, setting: SchemeSetting, label: &'static str, selected: bool) -> Element<'a, Message> {
     let t = theme::tokens();
     let (first, second) = card_schemes(setting);
     let preview = match second {
@@ -445,10 +474,11 @@ fn scheme_card<'a>(setting: SchemeSetting, label: &'static str, selected: bool) 
     if selected {
         name = name.push(space::horizontal()).push(icons::icon(Glyph::Check, t.verdigris_text, dim::scaled(14.0)));
     }
-    button(column![preview, container(name).padding([dim::space_m(), dim::space_xxs()])].spacing(0))
+    let message = Message::Set(Change::Scheme(setting));
+    let card = button(column![preview, container(name).padding([dim::space_m(), dim::space_xxs()])].spacing(0))
         .width(Length::Fill)
         .padding(dim::scaled(10.0))
-        .on_press(Message::Set(Change::Scheme(setting)))
+        .on_press(message.clone())
         .style(move |_, status| {
             let t = theme::tokens();
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -466,21 +496,25 @@ fn scheme_card<'a>(setting: SchemeSetting, label: &'static str, selected: bool) 
                 },
                 ..button::Style::default()
             }
-        })
-        .into()
+        });
+    // The arrow keys move between the cards and choose; Tab stops at the chosen one.
+    focus::control(card, Spec::radio(group, selected, message), dim::radius_card())
 }
 
 pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [String]) -> Element<'a, Message> {
     let current = settings.appearance.scheme;
+    let group = focus::new_group();
     let cards = row![
-        scheme_card(SchemeSetting::PatinaDark, "Patina Dark", current == SchemeSetting::PatinaDark),
-        scheme_card(SchemeSetting::PatinaLight, "Patina Light", current == SchemeSetting::PatinaLight),
-        scheme_card(SchemeSetting::System, "Follow system", current == SchemeSetting::System),
+        scheme_card(group, SchemeSetting::PatinaDark, "Patina Dark", current == SchemeSetting::PatinaDark),
+        scheme_card(group, SchemeSetting::PatinaLight, "Patina Light", current == SchemeSetting::PatinaLight),
+        scheme_card(group, SchemeSetting::System, "Follow system", current == SchemeSetting::System),
     ]
     .spacing(dim::space_l());
 
     let choices = font_choices(fonts, settings.appearance.font_family.as_deref());
     let selected = selected_font(&choices, settings.appearance.font_family.as_deref());
+    // The drop-down list needs the mouse; with the keyboard the arrow keys step through the fonts.
+    let (previous, next) = font_neighbors(&choices, selected.as_ref());
     let font_list = pick_list(choices, selected, |choice: Choice<Option<String>>| {
         Message::Set(Change::FontFamily(choice.value))
     })
@@ -490,13 +524,14 @@ pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [Stri
     .padding([dim::scaled(10.0), dim::space_l()])
     .style(pick_style)
     .menu_style(pick_menu_style);
+    let font_list = focus::control(font_list, Spec::adjust(previous, next), dim::radius_button_large());
 
     let size = settings.appearance.font_size;
     let shown = font_size_text(edits.font_size.as_deref(), size);
     let invalid = parse_font_size(&shown).is_none();
     let (down, up) = step_targets(size, 1.0, MIN_FONT_SIZE, MAX_FONT_SIZE);
     let size_stepper = stepper(
-        value_input(&shown, Message::FontSizeInput, VALUE_WIDTH - 20.0),
+        value_input("font-size", &shown, Message::FontSizeInput, VALUE_WIDTH - 20.0),
         Some("pt"),
         down.map(|value| Message::Set(Change::FontSize(value))),
         up.map(|value| Message::Set(Change::FontSize(value))),
@@ -591,7 +626,7 @@ pub fn terminal<'a>(settings: &'a Settings, edits: &'a Edits) -> Element<'a, Mes
     let (down, up) = step_targets(lines as f32, SCROLLBACK_STEP, 0.0, MAX_SCROLLBACK_LINES as f32);
     let to_message = |value: f32| Message::Set(Change::ScrollbackLines(value.round() as u32));
     let scrollback = stepper(
-        value_input(&shown, Message::ScrollbackInput, 72.0),
+        value_input("scrollback", &shown, Message::ScrollbackInput, 72.0),
         None,
         down.map(to_message),
         up.map(to_message),

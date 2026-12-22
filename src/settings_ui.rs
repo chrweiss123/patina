@@ -16,14 +16,16 @@
 
 use std::path::Path;
 
+use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, responsive, row, scrollable, space, text};
-use iced::{Alignment, Background, Border, Element, Length, Size, Subscription};
+use iced::{Alignment, Background, Border, Element, Length, Size, Subscription, Task};
 
 use crate::theme::{self, dim, ButtonKind};
 use crate::config::{
     CursorShapeSetting, GroupLayout, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES,
     MIN_FONT_SIZE,
 };
+use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
@@ -32,6 +34,9 @@ use crate::overlay::{self, CardKind, Place};
 use crate::settings_hosts;
 use crate::settings_keys;
 use crate::settings_pages;
+
+/// Id of the scrollable around a page.
+const PAGE_SCROLL: &str = "settings-page";
 
 /// Preferred height of the panel (design 5); the width is `dim::settings_width`.
 /// The panel shrinks with the window.
@@ -193,6 +198,8 @@ pub struct Edits {
 
 pub struct State {
     pub category: Category,
+    /// The keyboard focus (which control the ring is on).
+    pub focus: focus::Ring,
     pub edits: Edits,
     /// Installed monospace fonts (read when the dialog opens).
     pub fonts: Vec<String>,
@@ -211,6 +218,8 @@ impl State {
     pub fn with_hosts(hosts: settings_hosts::State) -> Self {
         Self {
             category: Category::General,
+            // The category list has the focus first; the ring shows after the first key.
+            focus: focus::Ring::starting_at(0),
             edits: Edits::default(),
             fonts: crate::fonts::installed_monospace(),
             keys: settings_keys::State::default(),
@@ -224,6 +233,10 @@ impl State {
             Message::Select(category) => {
                 // Leaving a page applies its pending text edits.
                 let flushed = self.hosts.flush(current);
+                // The controls of the new page are others; only a move within the category list keeps the ring.
+                if category != self.category && self.focus.current().is_none_or(|index| index >= Category::ALL.len()) {
+                    self.focus.reset();
+                }
                 self.category = category;
                 // Leaving the shortcut page ends a running key capture.
                 self.keys = settings_keys::State::default();
@@ -297,6 +310,8 @@ impl State {
 
     fn sidebar(&self) -> Element<'_, Message> {
         let t = theme::tokens();
+        // Up and Down move between the categories and show their pages; Tab stops at the shown one.
+        let group = focus::new_group();
         let items = Category::ALL.map(|category| {
             let selected = category == self.category;
             let icon_color = if selected { t.verdigris_text } else { t.text_secondary };
@@ -304,18 +319,19 @@ impl State {
             let content = row![icons::icon(category.glyph(), icon_color, dim::scaled(16.0)), label]
                 .spacing(dim::space_m() + dim::space_xxs())
                 .align_y(Alignment::Center);
-            button(container(content).center_y(Length::Fill))
+            let item = button(container(content).center_y(Length::Fill))
                 .width(Length::Fill)
                 .height(Length::Fixed(dim::scaled(36.0)))
                 .padding([0.0, dim::scaled(10.0)])
                 .on_press(Message::Select(category))
-                .style(move |_theme, status| category_style(selected, status))
+                .style(move |_theme, status| category_style(selected, status));
+            focus::control(item, Spec::radio(group, selected, Message::Select(category)), dim::radius_button_large())
         });
         let radius = dim::radius_card_large() - dim::border_width();
         container(
             column![
                 container(overlay::title(tr("Settings"))).padding(iced::Padding { bottom: dim::scaled(14.0), left: dim::scaled(10.0), right: dim::scaled(10.0), top: 0.0 }),
-                column(items.into_iter().map(Element::from)).spacing(dim::space_xxs()),
+                column(items).spacing(dim::space_xxs()),
             ],
         )
         .padding([dim::scaled(18.0), dim::scaled(10.0)])
@@ -333,45 +349,111 @@ impl State {
     }
 
     fn panel<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, size: Size, anim: f32) -> Element<'a, Message> {
-        let close = button(container(icons::icon(Glyph::Close, theme::tokens().text_tertiary, dim::scaled(30.0))).center(Length::Fill))
-            .padding(0)
-            .width(Length::Fixed(dim::scaled(30.0)))
-            .height(Length::Fixed(dim::scaled(30.0)))
-            .on_press(Message::Close)
-            .style(theme::button_style_with_radius(ButtonKind::Secondary, dim::radius_button()));
-        let title = row![overlay::title_sized(self.category.label(), dim::font_title()), space::horizontal(), close]
-            .align_y(Alignment::Center);
-        let page: Element<'a, Message> = match self.category {
-            Category::General => settings_pages::general(settings),
-            Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
-            Category::Terminal => settings_pages::terminal(settings, &self.edits),
-            Category::Hosts => settings_hosts::view(&self.hosts, settings),
-            Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
-        };
-        // The shortcut page scrolls its own list and keeps its buttons in view.
-        let body: Element<'a, Message> = if self.category == Category::Keys {
-            page
-        } else {
-            scrollable(container(page).padding(iced::Padding { right: dim::space_l(), ..iced::Padding::ZERO }).width(Length::Fill))
-                .direction(theme::scroll_vertical())
-                .height(Length::Fill)
-                .style(theme::scrollbar_style)
+        // The controls register for the keyboard focus in the order they are built:
+        // the category list, the page, then the close button.
+        focus::scoped(Scope::Settings, self.focus.shown(), || {
+            let sidebar = self.sidebar();
+            let page: Element<'a, Message> = match self.category {
+                Category::General => settings_pages::general(settings),
+                Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
+                Category::Terminal => settings_pages::terminal(settings, &self.edits),
+                Category::Hosts => settings_hosts::view(&self.hosts, settings),
+                Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
+            };
+            // The shortcut page scrolls its own list and keeps its buttons in view.
+            let body: Element<'a, Message> = if self.category == Category::Keys {
+                page
+            } else {
+                scrollable(container(page).padding(iced::Padding { right: dim::space_l(), ..iced::Padding::ZERO }).width(Length::Fill))
+                    .id(PAGE_SCROLL)
+                    .direction(theme::scroll_vertical())
+                    .height(Length::Fill)
+                    .style(theme::scrollbar_style)
+                    .into()
+            };
+            let close = button(container(icons::icon(Glyph::Close, theme::tokens().text_tertiary, dim::scaled(30.0))).center(Length::Fill))
+                .padding(0)
+                .width(Length::Fixed(dim::scaled(30.0)))
+                .height(Length::Fixed(dim::scaled(30.0)))
+                .on_press(Message::Close)
+                .style(theme::button_style_with_radius(ButtonKind::Secondary, dim::radius_button()));
+            let close = focus::control(close, Spec::press(Some(Message::Close)), dim::radius_button());
+            let title = row![overlay::title_sized(self.category.label(), dim::font_title()), space::horizontal(), close]
+                .align_y(Alignment::Center);
+            let footer = overlay::hint(fill(
+                tr("Changes apply immediately and are saved to {path}"),
+                &[("path", &config_location(crate::config::config_path().as_deref(), std::env::var_os("HOME").as_deref().map(Path::new)))],
+            ));
+            let content = column![title, body, footer]
+                .spacing(dim::space_xxl())
+                .padding([dim::scaled(22.0), dim::scaled(28.0)])
+                .width(Length::Fill)
+                .height(Length::Fill);
+            overlay::card(row![sidebar, content], CardKind::Dialog, anim)
+                .padding(dim::border_width())
+                .width(Length::Fixed(size.width))
+                .height(Length::Fixed(size.height))
                 .into()
+        })
+    }
+
+    /// Builds the panel once, so the controls register for the keyboard focus (tests: the
+    /// view builds lazily inside `responsive`, which the tests do not lay out).
+    #[cfg(test)]
+    pub fn rebuild(&self, settings: &Settings, keymap: &Keymap) {
+        let _ = self.panel(settings, keymap, preferred_size(), 1.0);
+    }
+
+    /// The id of the scrollable that holds the current page.
+    fn scroll_id(&self) -> iced::widget::Id {
+        if self.category == Category::Keys {
+            settings_keys::LIST_ID.into()
+        } else {
+            PAGE_SCROLL.into()
+        }
+    }
+
+    /// Feeds a key to the keyboard focus (Tab, Shift+Tab, arrows, Enter, Space). Returns the
+    /// message of the activated control, if any, and what to do with the iced focus and scrolling.
+    pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> (Option<Message>, Task<Message>) {
+        let slots = focus::slots(Scope::Settings);
+        let effect = self.focus.key(key, modifiers, &slots);
+        let moved = |this: &Self, index: usize| {
+            Task::batch([
+                focus::move_task(&slots, index),
+                focus::scroll_into_view(this.scroll_id(), focus::slot_id(Scope::Settings, index)),
+            ])
         };
-        let footer = overlay::hint(fill(
-            tr("Changes apply immediately and are saved to {path}"),
-            &[("path", &config_location(crate::config::config_path().as_deref(), std::env::var_os("HOME").as_deref().map(Path::new)))],
-        ));
-        let content = column![title, body, footer]
-            .spacing(dim::space_xxl())
-            .padding([dim::scaled(22.0), dim::scaled(28.0)])
-            .width(Length::Fill)
-            .height(Length::Fill);
-        overlay::card(row![self.sidebar(), content], CardKind::Dialog, anim)
-            .padding(dim::border_width())
-            .width(Length::Fixed(size.width))
-            .height(Length::Fixed(size.height))
-            .into()
+        match effect {
+            Effect::Ignored => (None, Task::none()),
+            Effect::Moved => (None, self.focus.current().map_or_else(Task::none, |index| moved(self, index))),
+            Effect::Press(index) => (self.activation(index), Task::none()),
+            Effect::Choose(index) => (self.activation(index), moved(self, index)),
+            Effect::Adjust(index, delta) => (self.adjustment(index, delta), Task::none()),
+        }
+    }
+
+    /// The message slot `index` sends when pressed. The shortcut page's controls speak
+    /// their own message type.
+    fn activation(&self, index: usize) -> Option<Message> {
+        focus::press::<Message>(Scope::Settings, index).or_else(|| focus::press::<settings_keys::Msg>(Scope::Settings, index).map(Message::Keys))
+    }
+
+    fn adjustment(&self, index: usize, delta: i32) -> Option<Message> {
+        focus::adjust::<Message>(Scope::Settings, index, delta)
+    }
+
+    /// Escape is pressed. True if it only ended an inline edit (text field, key capture) and
+    /// the dialog stays open.
+    pub fn escape_consumed(&mut self) -> bool {
+        if settings_keys::capturing(&self.keys) {
+            return false;
+        }
+        if self.focus.in_text() {
+            self.focus.leave_text();
+            return true;
+        }
+        false
     }
 }
 
@@ -569,6 +651,148 @@ mod tests {
         assert_eq!(state.update(Message::Select(Category::Terminal), &Settings::default(), &Keymap::default()), Outcome::Nothing);
         assert_eq!(state.category, Category::Terminal);
         assert_eq!(state.update(Message::Close, &Settings::default(), &Keymap::default()), Outcome::Close);
+    }
+
+    /// The registered slots after building the page of `category`.
+    fn slots_of(state: &mut State, category: Category, settings: &Settings) -> Vec<focus::Slot> {
+        state.category = category;
+        state.rebuild(settings, &Keymap::default());
+        focus::slots(Scope::Settings)
+    }
+
+    fn state() -> State {
+        State::with_hosts(settings_hosts::State::with_paths(None, None))
+    }
+
+    #[test]
+    fn the_sidebar_comes_first_then_the_page_then_the_close_button() {
+        let settings = Settings::default();
+        for category in Category::ALL {
+            let mut state = state();
+            let slots = slots_of(&mut state, category, &settings);
+            let n = Category::ALL.len();
+            assert!(slots[..n].iter().all(|slot| slot.kind == focus::Kind::Radio && slot.group == slots[0].group), "{category:?}");
+            let chosen: Vec<_> = slots[..n].iter().enumerate().filter(|(_, slot)| slot.tab_stop).map(|(i, _)| i).collect();
+            assert_eq!(chosen, [Category::ALL.iter().position(|c| *c == category).unwrap()], "one tab stop: the shown category");
+            let last = slots.last().unwrap();
+            assert_eq!(last.kind, focus::Kind::Press, "{category:?}: the close button is last");
+            assert_eq!(focus::press::<Message>(Scope::Settings, slots.len() - 1), Some(Message::Close));
+            assert!(slots.len() > n + 1, "{category:?} has controls");
+        }
+    }
+
+    #[test]
+    fn tab_visits_every_tab_stop_of_every_page_in_order_and_wraps() {
+        let settings = Settings::default();
+        for category in Category::ALL {
+            let mut state = state();
+            let slots = slots_of(&mut state, category, &settings);
+            let stops: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].tab_stop && slots[i].enabled).collect();
+            state.focus.reset();
+            let mut seen = Vec::new();
+            for _ in 0..stops.len() {
+                let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::empty());
+                seen.push(state.focus.current().unwrap());
+                state.rebuild(&settings, &Keymap::default());
+            }
+            assert_eq!(seen, stops, "{category:?}");
+            assert_eq!(state.focus.shown(), stops.last().copied(), "the ring is shown on the focused control");
+            // One more Tab wraps to the first; Shift+Tab goes back to the last.
+            let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::empty());
+            assert_eq!(state.focus.current(), Some(stops[0]), "{category:?}");
+            let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::SHIFT);
+            assert_eq!(state.focus.current(), stops.last().copied(), "{category:?}");
+            let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::SHIFT);
+            assert_eq!(state.focus.current(), Some(stops[stops.len() - 2]), "{category:?}");
+        }
+    }
+
+    #[test]
+    fn every_page_has_the_kinds_of_controls_the_design_shows() {
+        let settings = Settings::default();
+        let mut state = state();
+        let count = |slots: &[focus::Slot], kind: focus::Kind| slots.iter().filter(|slot| slot.kind == kind).count();
+        let general = slots_of(&mut state, Category::General, &settings);
+        // Language (3) and log level (5) segments, three switches.
+        assert_eq!(count(&general, focus::Kind::Radio) - Category::ALL.len(), 3 + 5);
+        assert_eq!(count(&general, focus::Kind::Press), 3 + 1, "three switches and the close button");
+        let appearance = slots_of(&mut state, Category::Appearance, &settings);
+        assert_eq!(count(&appearance, focus::Kind::Radio) - Category::ALL.len(), 3, "three scheme cards");
+        assert_eq!(count(&appearance, focus::Kind::Text), 1, "the font size");
+        assert_eq!(count(&appearance, focus::Kind::Adjust), 3, "font choice, font size, interface size");
+        let terminal = slots_of(&mut state, Category::Terminal, &settings);
+        assert_eq!(count(&terminal, focus::Kind::Adjust), 2, "scrollback and notification delay");
+        let keys = slots_of(&mut state, Category::Keys, &settings);
+        assert_eq!(count(&keys, focus::Kind::List), crate::keymap::Action::ALL.len(), "one chord field per action");
+    }
+
+    #[test]
+    fn arrows_choose_segments_and_step_values_and_the_sidebar_shows_pages() {
+        let settings = Settings::default();
+        let mut state = state();
+        let slots = slots_of(&mut state, Category::General, &settings);
+        // Language: the chosen segment is the tab stop; Right chooses the next one.
+        let language: Vec<usize> = (0..slots.len())
+            .filter(|&i| matches!(focus::press::<Message>(Scope::Settings, i), Some(Message::Set(Change::Language(_)))))
+            .collect();
+        assert_eq!(language.len(), 3);
+        state.focus.set(language[0], &slots);
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowRight), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Language(LanguageSetting::English))));
+        assert_eq!(state.focus.current(), Some(language[1]));
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Language(LanguageSetting::Auto))));
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowLeft), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Language(LanguageSetting::German))), "wraps");
+
+        // The sidebar: Down shows the next page and keeps the ring in the sidebar.
+        state.focus.set(0, &slots);
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowDown), Modifiers::empty());
+        assert_eq!(message, Some(Message::Select(Category::Appearance)));
+        assert_eq!(state.update(Message::Select(Category::Appearance), &settings, &Keymap::default()), Outcome::Nothing);
+        assert_eq!(state.focus.current(), Some(1), "the ring stays on the category list");
+        // A page change by the mouse forgets a ring that was inside the old page.
+        state.focus.set(8, &slots);
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &Keymap::default());
+        assert_eq!(state.focus.current(), None);
+
+        // Steppers: Left and Down make less, Right and Up more.
+        let terminal = slots_of(&mut state, Category::Terminal, &settings);
+        let scrollback = terminal.iter().position(|slot| slot.kind == focus::Kind::Adjust).unwrap();
+        state.focus.set(scrollback, &terminal);
+        let (more, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowRight), Modifiers::empty());
+        assert_eq!(more, Some(Message::Set(Change::ScrollbackLines(settings.terminal.scrollback_lines + 1000))));
+        let (less, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowDown), Modifiers::empty());
+        assert_eq!(less, Some(Message::Set(Change::ScrollbackLines(settings.terminal.scrollback_lines - 1000))));
+        let (up, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
+        assert_eq!(up, more);
+        // Enter on a stepper does nothing.
+        let (none, _) = state.key(&Key::Named(iced::keyboard::key::Named::Enter), Modifiers::empty());
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn every_page_builds_with_the_ring_on_any_control_in_both_schemes_and_scales() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        let settings = Settings::default();
+        for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+            colors::set_scheme(scheme);
+            for scale in [70, 200] {
+                theme::dim::with_ui_scale(scale, || {
+                    for category in Category::ALL {
+                        let mut state = state();
+                        let slots = slots_of(&mut state, category, &settings);
+                        for index in [0, slots.len() / 2, slots.len() - 1] {
+                            state.focus.set(index, &slots);
+                            state.rebuild(&settings, &Keymap::default());
+                            let _ = state.view(&settings, &Keymap::default(), 1.0);
+                        }
+                    }
+                });
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
     }
 
     #[test]

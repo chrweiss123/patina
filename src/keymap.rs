@@ -85,11 +85,19 @@ pub enum Action {
     CommandPalette,
     /// Show only the focused pane in its tab, or bring the others back.
     MaximizePane,
+    /// Swap the focused pane with its neighbour in that direction (the keyboard
+    /// way to drag a pane by its name).
+    MovePaneLeft,
+    MovePaneRight,
+    MovePaneUp,
+    MovePaneDown,
+    /// Put the keyboard focus on the buttons of the notice, crash and update bars.
+    FocusBars,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 33] = [
+    pub const ALL: [Action; 38] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -123,6 +131,11 @@ impl Action {
         Action::NextPrompt,
         Action::CommandPalette,
         Action::MaximizePane,
+        Action::MovePaneLeft,
+        Action::MovePaneRight,
+        Action::MovePaneUp,
+        Action::MovePaneDown,
+        Action::FocusBars,
     ];
 
     /// Stable id used as key in the config map.
@@ -161,6 +174,11 @@ impl Action {
             Action::NextPrompt => "next_prompt",
             Action::CommandPalette => "command_palette",
             Action::MaximizePane => "maximize_pane",
+            Action::MovePaneLeft => "move_pane_left",
+            Action::MovePaneRight => "move_pane_right",
+            Action::MovePaneUp => "move_pane_up",
+            Action::MovePaneDown => "move_pane_down",
+            Action::FocusBars => "focus_bars",
         }
     }
 
@@ -204,6 +222,11 @@ impl Action {
             Action::NextPrompt => "Next prompt",
             Action::CommandPalette => "Command palette",
             Action::MaximizePane => "Maximise pane",
+            Action::MovePaneLeft => "Move pane left",
+            Action::MovePaneRight => "Move pane right",
+            Action::MovePaneUp => "Move pane up",
+            Action::MovePaneDown => "Move pane down",
+            Action::FocusBars => "Focus the notice bar",
         }
     }
 
@@ -217,6 +240,7 @@ impl Action {
         let ctrl_shift = |c: char| Chord::new(true, true, false, ChordKey::Char(c));
         let alt = |key: NamedKey| Chord::new(false, false, true, ChordKey::Named(key));
         let ctrl = |key: ChordKey| Chord::new(true, false, false, key);
+        let ctrl_shift_alt = |key: NamedKey| Chord::new(true, true, true, ChordKey::Named(key));
         match self {
             Action::NewTab => ctrl_shift('t'),
             Action::NextTab => ctrl(ChordKey::Named(NamedKey::PageDown)),
@@ -251,6 +275,11 @@ impl Action {
             Action::NextPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Down)),
             Action::CommandPalette => ctrl_shift('p'),
             Action::MaximizePane => ctrl_shift('z'),
+            Action::MovePaneLeft => ctrl_shift_alt(NamedKey::Left),
+            Action::MovePaneRight => ctrl_shift_alt(NamedKey::Right),
+            Action::MovePaneUp => ctrl_shift_alt(NamedKey::Up),
+            Action::MovePaneDown => ctrl_shift_alt(NamedKey::Down),
+            Action::FocusBars => ctrl_shift('n'),
         }
     }
 

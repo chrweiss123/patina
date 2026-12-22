@@ -117,6 +117,8 @@ pub struct Snapshot<'a> {
     pub several_panes: bool,
     /// A pane of the visible tab is maximised.
     pub maximised: bool,
+    /// A notice, crash or update bar with buttons is shown.
+    pub bars: bool,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -149,7 +151,9 @@ fn is_bidi_format(c: char) -> bool {
 /// * the palette itself: never offered (it is open);
 /// * prompt jumps need command marks; Copy needs a selection;
 /// * next/previous/move tab need a second tab; focus moves need a second pane;
-/// * maximising needs a second pane (or a maximised one, to bring the others back).
+/// * maximising needs a second pane (or a maximised one, to bring the others back);
+/// * moving a pane needs a second pane that is not hidden by a maximised one;
+/// * focusing the bars needs a bar.
 pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
     match action {
         Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight | Action::CommandPalette => false,
@@ -158,6 +162,8 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
         Action::NextTab | Action::PrevTab | Action::MoveTabLeft | Action::MoveTabRight => snapshot.tabs.len() > 1,
         Action::FocusLeft | Action::FocusRight | Action::FocusUp | Action::FocusDown => snapshot.several_panes,
         Action::MaximizePane => snapshot.several_panes || snapshot.maximised,
+        Action::MovePaneLeft | Action::MovePaneRight | Action::MovePaneUp | Action::MovePaneDown => snapshot.several_panes && !snapshot.maximised,
+        Action::FocusBars => snapshot.bars,
         _ => true,
     }
 }
@@ -280,6 +286,7 @@ mod tests {
             has_selection: true,
             several_panes: true,
             maximised: false,
+            bars: true,
         }
     }
 

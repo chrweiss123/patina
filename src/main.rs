@@ -10,6 +10,7 @@ mod config;
 mod connection;
 mod crashlog;
 mod divider;
+mod focus;
 mod fonts;
 mod group;
 mod guard;
@@ -324,6 +325,13 @@ struct App {
     input_line_focused: bool,
     /// The open "Open hosts" dialog, otherwise `None`.
     host_dialog: Option<hostdialog::State>,
+    /// The keyboard focus on the buttons of the notice, crash and update bars (`FocusBars`).
+    bar_focus: Option<focus::Ring>,
+    /// The row of the context menu the keyboard is on (an index into `menu::choices`).
+    menu_highlight: Option<usize>,
+    /// The keyboard focus of the open confirmation (live host or paste): Cancel or the
+    /// default button, until Tab moves it.
+    confirm_focus: focus::Ring,
     /// The open host quick picker, otherwise `None`.
     picker: Option<picker::Picker>,
     /// The open command palette, otherwise `None`.
@@ -605,6 +613,9 @@ impl App {
             pending_run: None,
             input_line_focused: false,
             host_dialog: None,
+            menu_highlight: None,
+            bar_focus: None,
+            confirm_focus: focus::Ring::default(),
             picker: None,
             palette: None,
             palette_mru: palette::Mru::default(),
@@ -1504,7 +1515,10 @@ impl App {
                 }
                 // Input of the settings dialog's own fields (including the Escape that
                 // only leaves a field); nothing for the terminal behind it.
-                if self.settings_dialog.is_some() {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    if matches!(key, Key::Named(Named::Escape)) {
+                        dialog.focus.leave_text();
+                    }
                     return Task::none();
                 }
                 if self.pending_run.is_some() {
@@ -1526,7 +1540,7 @@ impl App {
                     return self.palette_key(&key, modifiers, text.as_deref(), true);
                 }
                 if self.pending_paste.is_some() {
-                    return self.paste_confirmation_key(&key);
+                    return self.paste_confirmation_key(&key, modifiers);
                 }
                 // An open context menu closes first (Escape only closes the menu).
                 if self.menu.take().is_some() {
@@ -1705,6 +1719,11 @@ impl App {
             Action::FocusRight => self.focus_neighbor(Direction::Right),
             Action::FocusUp => self.focus_neighbor(Direction::Up),
             Action::FocusDown => self.focus_neighbor(Direction::Down),
+            Action::MovePaneLeft => self.move_focused_pane(Direction::Left),
+            Action::MovePaneRight => self.move_focused_pane(Direction::Right),
+            Action::MovePaneUp => self.move_focused_pane(Direction::Up),
+            Action::MovePaneDown => self.move_focused_pane(Direction::Down),
+            Action::FocusBars => self.focus_bars(),
             Action::NewTab => self.new_tab(),
             Action::NextTab => self.step_tab(1),
             Action::PrevTab => self.step_tab(-1),
@@ -1763,10 +1782,61 @@ impl App {
         }
     }
 
+    /// Swaps the focused pane with its neighbour in `direction` (the keyboard way to drag a pane
+    /// by its name). The focus stays with the pane. Nothing happens at the edge, with a single
+    /// pane or while a pane is maximised.
+    fn move_focused_pane(&mut self, direction: Direction) {
+        let tab = self.tab_mut();
+        if tab.panes.maximized().is_some() {
+            return;
+        }
+        if panelayout::swap_with_neighbour(&mut tab.panes, tab.focus, direction) {
+            tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
+        }
+    }
+
+    /// Puts the keyboard focus on the buttons of the notice, crash and update bars: Tab and
+    /// Shift+Tab move, Enter and Space press, Escape (or any other key) leaves. Nothing if
+    /// there is no bar.
+    fn focus_bars(&mut self) {
+        let slots = focus::slots(focus::Scope::Bars);
+        let mut ring = focus::Ring::default();
+        if ring.key(&Key::Named(Named::Tab), Modifiers::empty(), &slots) == focus::Effect::Moved {
+            self.bar_focus = Some(ring);
+        }
+    }
+
+    /// Keys while the bars have the keyboard focus. `None`: the key leaves the focus mode
+    /// and goes on as usual.
+    fn bar_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let mut ring = self.bar_focus.take()?;
+        let slots = focus::slots(focus::Scope::Bars);
+        match ring.key(key, modifiers, &slots) {
+            focus::Effect::Moved => {
+                self.bar_focus = Some(ring);
+                Some(Task::none())
+            }
+            focus::Effect::Press(index) | focus::Effect::Choose(index) => {
+                // One press, then the focus goes back to the terminal.
+                let message = focus::press::<Message>(focus::Scope::Bars, index)?;
+                Some(self.update_message(message))
+            }
+            focus::Effect::Adjust(..) => None,
+            focus::Effect::Ignored if matches!(key, Key::Named(Named::Escape)) => Some(Task::none()),
+            focus::Effect::Ignored => None,
+        }
+    }
+
+    /// Is there a bar with buttons (notices, crash hint, update offer)?
+    fn bars_present(&self) -> bool {
+        !self.notices.is_empty() || self.crash_hint.is_some() || !matches!(self.update, UpdateState::Idle | UpdateState::Installing(_))
+    }
+
     /// Opens the settings dialog (one at a time) above everything else.
     fn open_settings(&mut self) {
         self.menu = None;
         if self.settings_dialog.is_none() {
+            focus::clear(focus::Scope::Settings);
             self.settings_dialog = Some(settings_ui::State::new());
         }
     }
@@ -1801,7 +1871,24 @@ impl App {
             return Task::none();
         }
         if matches!(key, Key::Named(Named::Escape)) {
+            // The first Escape only leaves a text field the keyboard focus moved into.
+            if self.settings_dialog.as_mut().is_some_and(settings_ui::State::escape_consumed) {
+                return Task::none();
+            }
             return self.close_settings();
+        }
+        // Tab, Shift+Tab, the arrow keys, Enter and Space operate the controls.
+        if let Some(dialog) = self.settings_dialog.as_mut() {
+            let (message, task) = dialog.key(key, modifiers);
+            let task = task.map(Message::Settings);
+            if let Some(message) = message {
+                return Task::batch([task, self.settings_message(message)]);
+            }
+            if modifiers.is_empty() || modifiers == Modifiers::SHIFT {
+                if matches!(key, Key::Named(Named::Tab | Named::Enter | Named::Space | Named::ArrowLeft | Named::ArrowRight | Named::ArrowUp | Named::ArrowDown)) {
+                    return task;
+                }
+            }
         }
         match self.keymap.action_for(key, modifiers, text) {
             Some(Action::OpenSettings) => return self.close_settings(),
@@ -1809,6 +1896,30 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+
+    /// Keys of the open context menu: the arrow keys move the highlight (wrapping, skipping
+    /// disabled rows), Home and End jump, Enter and Space choose the highlighted row. `None`
+    /// if the key is not one of those (or Enter and Space with nothing highlighted), so the
+    /// caller closes the menu as for any other key.
+    fn menu_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let state = self.menu?;
+        if modifiers.control() || modifiers.alt() || modifiers.logo() {
+            return None;
+        }
+        let choices = menu::choices(&state, &self.keymap);
+        match key {
+            Key::Named(Named::ArrowDown) => self.menu_highlight = menu::step_highlight(&choices, self.menu_highlight, 1),
+            Key::Named(Named::ArrowUp) => self.menu_highlight = menu::step_highlight(&choices, self.menu_highlight, -1),
+            Key::Named(Named::Home) => self.menu_highlight = menu::edge_highlight(&choices, false),
+            Key::Named(Named::End) => self.menu_highlight = menu::edge_highlight(&choices, true),
+            Key::Named(Named::Enter | Named::Space) => {
+                let message = self.menu_highlight.and_then(|index| choices.get(index).copied().flatten())?;
+                return Some(self.menu_message(message));
+            }
+            _ => return None,
+        }
+        Some(Task::none())
     }
 
     /// `keypad`: the application keypad final byte if the key is a keypad key (`keys::keypad_final`).
@@ -1838,9 +1949,19 @@ impl App {
         }
         // The paste confirmation is modal: Enter pastes, Escape cancels, nothing else counts.
         if self.pending_paste.is_some() {
-            return self.paste_confirmation_key(key);
+            return self.paste_confirmation_key(key, modifiers);
         }
-        // Any key closes the open context menu (Escape only the menu); pure modifier keys do not.
+        // The bars have the keyboard focus (Ctrl+Shift+N): Tab moves, Enter presses, Escape leaves.
+        if self.bar_focus.is_some() {
+            if let Some(task) = self.bar_key(key, modifiers) {
+                return task;
+            }
+        }
+        // The context menu: Up, Down, Home and End move the highlight, Enter and Space choose it.
+        if let Some(task) = self.menu_key(key, modifiers) {
+            return task;
+        }
+        // Any other key closes the open context menu (Escape only the menu); pure modifier keys do not.
         let is_modifier = matches!(
             key,
             Key::Named(Named::Shift | Named::Control | Named::Alt | Named::AltGraph | Named::Super)
@@ -2263,11 +2384,13 @@ impl App {
                 let broadcast = broadcasting.then_some((id, pane.broadcast_excluded));
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
                 self.menu = Some(menu::State { position, can_copy, broadcast, block, block_only: false });
+                self.menu_highlight = None;
             }
             // A click on the exit marker of a command block: a menu with its entries only.
             ViewEvent::BlockMenu { block, position } => {
                 let block = Some(menu::BlockRef { pane: id, block });
                 self.menu = Some(menu::State { position, can_copy: false, broadcast: None, block, block_only: true });
+                self.menu_highlight = None;
             }
         }
         Task::none()
@@ -2407,15 +2530,19 @@ impl App {
             }
             None => grid.into(),
         };
-        let body: Element<'_, Message> = match self.update_banner() {
+        // The bars' buttons register for the keyboard focus from the top down.
+        let (notices, crash, update) = focus::scoped(focus::Scope::Bars, self.bar_focus.as_ref().and_then(focus::Ring::shown), || {
+            (self.notice_bar(), self.crash_banner(), self.update_banner())
+        });
+        let body: Element<'_, Message> = match update {
             Some(banner) => column![banner, grid].into(),
             None => grid.into(),
         };
-        let body: Element<'_, Message> = match self.crash_banner() {
+        let body: Element<'_, Message> = match crash {
             Some(banner) => column![banner, body].into(),
             None => body,
         };
-        let body: Element<'_, Message> = match self.notice_bar() {
+        let body: Element<'_, Message> = match notices {
             Some(notices) => column![notices, body].into(),
             None => body,
         };
@@ -2452,13 +2579,13 @@ impl App {
         let mut layers: Vec<Element<'_, Message>> = vec![column![bar, body].into(), edges];
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = self.menu {
-            layers.push(menu::overlay(state, &self.keymap, appear(anim::Key::Menu)).map(Message::Menu));
+            layers.push(menu::overlay(state, &self.keymap, appear(anim::Key::Menu), self.menu_highlight).map(Message::Menu));
         }
         if let Some(pending) = &self.pending_paste {
-            layers.push(Element::from(broadcast::confirm_dialog(pending, appear(anim::Key::PasteConfirm))).map(Message::Broadcast));
+            layers.push(Element::from(broadcast::confirm_dialog(pending, appear(anim::Key::PasteConfirm), self.confirm_focus.shown())).map(Message::Broadcast));
         }
         if let Some(pending) = &self.pending_run {
-            layers.push(Element::from(guard::confirm_dialog(pending, appear(anim::Key::RunConfirm))).map(Message::Guard));
+            layers.push(Element::from(guard::confirm_dialog(pending, appear(anim::Key::RunConfirm), self.confirm_focus.shown())).map(Message::Guard));
         }
         if let Some(dialog) = &self.host_dialog {
             layers.push(dialog.view(appear(anim::Key::HostDialog)).map(Message::HostDialog));
@@ -2486,8 +2613,17 @@ impl App {
         )
         .spacing(theme::dim::space_xxs())
         .width(Length::Fill);
-        let close = overlay::compact_action(tr("Close"), theme::ButtonKind::Secondary, Some(Message::NoticesDismiss));
+        let close = Self::bar_button("Close", theme::ButtonKind::Secondary, Message::NoticesDismiss);
         Some(Self::banner(overlay::bar_row(lines.into(), vec![close])))
+    }
+
+    /// A button of a banner; it takes part in the keyboard focus of the bars.
+    fn bar_button(label: &'static str, kind: theme::ButtonKind, message: Message) -> Element<'static, Message> {
+        focus::control(
+            overlay::compact_action(tr(label), kind, Some(message.clone())),
+            focus::Spec::press(Some(message)),
+            theme::dim::radius_button(),
+        )
     }
 
     /// A banner under the title bar: a soft strip with the same gap to the window edge as the panes.
@@ -2507,40 +2643,38 @@ impl App {
             .size(theme::dim::font_ui())
             .width(Length::Fill);
         let buttons = vec![
-            overlay::compact_action(tr("Copy path"), theme::ButtonKind::Secondary, Some(Message::CrashHintCopy)),
-            overlay::compact_action(tr("Close"), theme::ButtonKind::Secondary, Some(Message::CrashHintDismiss)),
+            Self::bar_button("Copy path", theme::ButtonKind::Secondary, Message::CrashHintCopy),
+            Self::bar_button("Close", theme::ButtonKind::Secondary, Message::CrashHintDismiss),
         ];
         Some(Self::banner(overlay::bar_row(message.into(), buttons)))
     }
 
     /// Subtle notice at the top of the window while there is something to say about updates.
     fn update_banner(&self) -> Option<Element<'_, Message>> {
-        let action = |label: &'static str, message: Message| {
-            overlay::compact_action(tr(label), theme::ButtonKind::Secondary, Some(message))
-        };
+        let action = |label: &'static str, message: Message| Self::bar_button(label, theme::ButtonKind::Secondary, message);
         let (message, buttons): (String, Vec<Element<'_, Message>>) = match &self.update {
             UpdateState::Idle => return None,
             UpdateState::Available(a) if a.installable() => (
                 tr("Patina {version} is available.").replace("{version}", &a.version),
                 vec![
-                    overlay::compact_action(tr("Update now"), theme::ButtonKind::Primary, Some(Message::UpdateAccept)),
-                    action("Later", Message::UpdateDismiss).into(),
+                    Self::bar_button("Update now", theme::ButtonKind::Primary, Message::UpdateAccept),
+                    action("Later", Message::UpdateDismiss),
                 ],
             ),
             UpdateState::Available(a) => (
                 tr("Patina {version} is available. {hint}")
                     .replace("{version}", &a.version)
                     .replace("{hint}", &a.manual_hint()),
-                vec![action("Later", Message::UpdateDismiss).into()],
+                vec![action("Later", Message::UpdateDismiss)],
             ),
             UpdateState::Installing(a) => (tr("Downloading and verifying Patina {version}…").replace("{version}", &a.version), vec![]),
             UpdateState::Installed(version) => (
                 tr("Patina {version} is installed. Restart Patina to use it.").replace("{version}", version),
-                vec![action("Close", Message::UpdateDismiss).into()],
+                vec![action("Close", Message::UpdateDismiss)],
             ),
             UpdateState::Failed(error) => (
                 tr("Update failed: {error}").replace("{error}", error),
-                vec![action("Close", Message::UpdateDismiss).into()],
+                vec![action("Close", Message::UpdateDismiss)],
             ),
         };
         let message = text(message).size(theme::dim::font_ui()).width(Length::Fill);
@@ -2680,6 +2814,9 @@ impl App {
     fn open_host_dialog(&mut self) -> Task<Message> {
         self.menu = None;
         self.input_line_focused = false;
+        if self.host_dialog.is_none() {
+            focus::clear(focus::Scope::HostDialog);
+        }
         let dialog = self.host_dialog.get_or_insert_with(|| hostdialog::State::new(saved_list_names()));
         iced::widget::operation::focus(dialog.editor_id.clone())
     }
@@ -2696,6 +2833,7 @@ impl App {
         };
         self.menu = None;
         self.input_line_focused = false;
+        focus::clear(focus::Scope::HostDialog);
         let dialog = hostdialog::State::with_list(saved_list_names(), &list);
         let focus = iced::widget::operation::focus(dialog.editor_id.clone());
         self.host_dialog = Some(dialog);
@@ -2736,7 +2874,16 @@ impl App {
         if hostdialog::is_open_chord(key, modifiers) {
             return self.host_dialog_message(hostdialog::Msg::Open);
         }
-        Task::none()
+        // Tab, Shift+Tab, Enter and Space operate the controls.
+        let Some(dialog) = self.host_dialog.as_mut() else {
+            return Task::none();
+        };
+        let (message, task) = dialog.key(key, modifiers);
+        let task = task.map(Message::HostDialog);
+        match message {
+            Some(message) => Task::batch([task, self.host_dialog_message(message)]),
+            None => task,
+        }
     }
 }
 
@@ -3080,6 +3227,9 @@ impl App {
         };
         self.menu = None;
         self.pending_run = Some(guard::PendingRun { origin, bytes: bytes.to_vec(), targets: targets.to_vec(), warning });
+        // Cancel (the first button) has the focus; Enter keeps cancelling.
+        self.confirm_focus = focus::Ring::starting_at(0);
+        focus::clear(focus::Scope::RunConfirm);
         true
     }
 
@@ -3088,8 +3238,23 @@ impl App {
     fn run_confirmation_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
         match key {
             Key::Named(Named::Enter) if modifiers.control() => self.guard_message(guard::Msg::Run),
-            Key::Named(Named::Enter | Named::Escape) => self.guard_message(guard::Msg::Cancel),
-            _ => Task::none(),
+            Key::Named(Named::Escape) => self.guard_message(guard::Msg::Cancel),
+            // Tab moves between the buttons; Enter and Space press the one with the focus
+            // (Cancel until Tab moves it).
+            _ => {
+                let slots = focus::slots(focus::Scope::RunConfirm);
+                // Before the first frame there are no buttons to focus: Enter takes the default.
+                if slots.is_empty() && matches!(key, Key::Named(Named::Enter)) {
+                    return self.guard_message(guard::Msg::Cancel);
+                }
+                match self.confirm_focus.key(key, modifiers, &slots) {
+                    focus::Effect::Press(index) => match focus::press::<guard::Msg>(focus::Scope::RunConfirm, index) {
+                        Some(message) => self.guard_message(message),
+                        None => Task::none(),
+                    },
+                    _ => Task::none(),
+                }
+            }
         }
     }
 
@@ -3159,17 +3324,33 @@ impl App {
         if broadcast::needs_confirmation(&text, panes) {
             self.menu = None;
             self.pending_paste = Some(broadcast::PendingPaste { source, text, panes });
+            // Paste (the second button) has the focus; Enter keeps pasting.
+            self.confirm_focus = focus::Ring::starting_at(1);
+            focus::clear(focus::Scope::PasteConfirm);
             return Task::none();
         }
         self.broadcast_send(text.into_bytes(), Origin::Paste(source))
     }
 
     /// Keys while the paste confirmation is open: Enter pastes, Escape cancels.
-    fn paste_confirmation_key(&mut self, key: &Key) -> Task<Message> {
+    fn paste_confirmation_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
         match key {
-            Key::Named(Named::Enter) => self.broadcast_message(broadcast::Msg::ConfirmPaste),
             Key::Named(Named::Escape) => self.broadcast_message(broadcast::Msg::CancelPaste),
-            _ => Task::none(),
+            // Tab moves between the buttons; Enter and Space press the one with the focus
+            // (Paste until Tab moves it).
+            _ => {
+                let slots = focus::slots(focus::Scope::PasteConfirm);
+                if slots.is_empty() && matches!(key, Key::Named(Named::Enter)) {
+                    return self.broadcast_message(broadcast::Msg::ConfirmPaste);
+                }
+                match self.confirm_focus.key(key, modifiers, &slots) {
+                    focus::Effect::Press(index) => match focus::press::<broadcast::Msg>(focus::Scope::PasteConfirm, index) {
+                        Some(message) => self.broadcast_message(message),
+                        None => Task::none(),
+                    },
+                    _ => Task::none(),
+                }
+            }
         }
     }
 
@@ -3597,6 +3778,7 @@ impl App {
             has_selection: self.focused().session.selection_text().is_some(),
             several_panes: self.tab().panes.len() > 1,
             maximised: self.tab().panes.maximized().is_some(),
+            bars: self.bars_present(),
         }
     }
 
@@ -7530,5 +7712,450 @@ mod tests {
         }
         colors::set_scheme(colors::Scheme::PatinaDark);
         theme::dim::set_ui_scale(100);
+    }
+
+    // ---- Keyboard operation of the dialogs and overlays ----
+
+    fn settings_app() -> App {
+        let mut app = app();
+        app.settings_dialog = Some(settings_ui::State::with_hosts(settings_hosts::State::with_paths(None, None)));
+        rebuild_settings(&app);
+        app
+    }
+
+    /// The views build lazily inside `responsive`; the tests build the panel by hand so the
+    /// controls register for the keyboard focus, like a frame of the running app does.
+    fn rebuild_settings(app: &App) {
+        if let Some(dialog) = &app.settings_dialog {
+            dialog.rebuild(&app.settings, &app.keymap);
+        }
+    }
+
+    fn dialog_key(app: &mut App, key: Named, modifiers: Modifiers) {
+        named_key(app, key, modifiers);
+        rebuild_settings(app);
+    }
+
+    fn select_page(app: &mut App, category: settings_ui::Category) {
+        let _ = app.update(Message::Settings(settings_ui::Message::Select(category)));
+        rebuild_settings(app);
+    }
+
+    fn ring_index(app: &App) -> Option<usize> {
+        app.settings_dialog.as_ref().and_then(|dialog| dialog.focus.current())
+    }
+
+    fn focus_slot(app: &mut App, index: usize) {
+        let slots = focus::slots(focus::Scope::Settings);
+        app.settings_dialog.as_mut().unwrap().focus.set(index, &slots);
+        rebuild_settings(app);
+    }
+
+    #[test]
+    fn enter_and_space_flip_exactly_the_switch_with_the_focus() {
+        use settings_ui::{Category, Change};
+        let mut flipped = 0;
+        for category in [Category::General, Category::Terminal, Category::Hosts] {
+            let mut app = settings_app();
+            select_page(&mut app, category);
+            let count = focus::slots(focus::Scope::Settings).len();
+            for index in Category::ALL.len()..count {
+                let Some(settings_ui::Message::Set(change)) = focus::press::<settings_ui::Message>(focus::Scope::Settings, index) else {
+                    continue;
+                };
+                if !matches!(change, Change::CheckUpdates(_) | Change::RestoreSession(_) | Change::Animations(_) | Change::CopyOnSelect(_)
+                    | Change::CursorBlink(_) | Change::ShellIntegration(_) | Change::NotifyEnabled(_) | Change::HostsSshConfig(_)
+                    | Change::HostsLists(_) | Change::HostsHistory(_) | Change::HostsTeleport(_) | Change::HostsKeepEnded(_)
+                    | Change::BroadcastGroupsDefault(_))
+                {
+                    continue;
+                }
+                for key in [Named::Space, Named::Enter] {
+                    let before = app.settings.clone();
+                    focus_slot(&mut app, index);
+                    dialog_key(&mut app, key, Modifiers::empty());
+                    assert_eq!(app.settings, change.clone().applied_to(&before), "{category:?} slot {index} {key:?}");
+                    assert_ne!(app.settings, before);
+                    // The same key flips it back; nothing else changed on the way.
+                    dialog_key(&mut app, key, Modifiers::empty());
+                    assert_eq!(app.settings, before, "{category:?} slot {index} {key:?}");
+                }
+                flipped += 1;
+            }
+        }
+        assert_eq!(flipped, 3 + 4 + 6, "every switch of the General, Terminal and Hosts pages");
+    }
+
+    #[test]
+    fn tab_and_arrows_operate_the_pages_of_the_open_dialog() {
+        use settings_ui::Category;
+        let mut app = settings_app();
+        // Down in the category list shows the next page and keeps the ring there.
+        dialog_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(app.settings_dialog.as_ref().map(|d| d.category), Some(Category::Appearance));
+        assert_eq!(ring_index(&app), Some(1));
+        dialog_key(&mut app, Named::ArrowUp, Modifiers::empty());
+        assert_eq!(app.settings_dialog.as_ref().map(|d| d.category), Some(Category::General));
+        // Tab leaves the list for the first control of the page: the language segment that is chosen.
+        dialog_key(&mut app, Named::Tab, Modifiers::empty());
+        let first = ring_index(&app).unwrap();
+        assert!(first >= Category::ALL.len());
+        assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
+        // Right chooses the next segment and applies it at once; Left chooses back.
+        dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
+        assert_eq!(app.settings.general.language, config::LanguageSetting::English);
+        assert_eq!(ring_index(&app), Some(first + 1));
+        dialog_key(&mut app, Named::ArrowLeft, Modifiers::empty());
+        assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
+        i18n::set_language(i18n::Lang::En);
+        // Shift+Tab goes back to the category list.
+        dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
+        assert_eq!(ring_index(&app), Some(0));
+        // A stepper: Right and Up make more, Left and Down less.
+        select_page(&mut app, Category::Terminal);
+        let slots = focus::slots(focus::Scope::Settings);
+        let stepper = slots.iter().position(|slot| slot.kind == focus::Kind::Adjust).unwrap();
+        focus_slot(&mut app, stepper);
+        let lines = app.settings.terminal.scrollback_lines;
+        dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
+        assert_eq!(app.settings.terminal.scrollback_lines, lines + 1000);
+        dialog_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(app.settings.terminal.scrollback_lines, lines);
+        // A segmented control of another page: the cursor shape, in the order Block, Beam, Underline.
+        let shape = (0..slots.len())
+            .find(|&i| matches!(focus::press::<settings_ui::Message>(focus::Scope::Settings, i), Some(settings_ui::Message::Set(settings_ui::Change::CursorShape(_)))))
+            .unwrap();
+        focus_slot(&mut app, shape);
+        dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
+        assert_eq!(app.settings.terminal.cursor_shape, config::CursorShapeSetting::Beam);
+        dialog_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(app.settings.terminal.cursor_shape, config::CursorShapeSetting::Underline);
+    }
+
+    #[test]
+    fn the_close_button_closes_the_dialog_from_the_keyboard() {
+        let mut app = settings_app();
+        dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
+        assert_eq!(ring_index(&app), Some(focus::slots(focus::Scope::Settings).len() - 1), "Shift+Tab from the start reaches the close button");
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.settings_dialog.is_none());
+    }
+
+    #[test]
+    fn escape_ends_an_inline_edit_before_it_closes_the_dialog() {
+        use settings_ui::Category;
+        // A text field the focus moved into: the first Escape leaves it, the second closes.
+        let mut app = settings_app();
+        select_page(&mut app, Category::Appearance);
+        let slots = focus::slots(focus::Scope::Settings);
+        let text = slots.iter().position(|slot| slot.kind == focus::Kind::Text).unwrap();
+        focus_slot(&mut app, text);
+        assert!(app.settings_dialog.as_ref().unwrap().focus.in_text());
+        escape(&mut app);
+        assert!(app.settings_dialog.is_some(), "the first Escape only leaves the field");
+        assert!(!app.settings_dialog.as_ref().unwrap().focus.in_text());
+        escape(&mut app);
+        assert!(app.settings_dialog.is_none());
+
+        // The same when the field itself took the Escape (it arrives as a captured key).
+        let mut app = settings_app();
+        select_page(&mut app, Category::Appearance);
+        focus_slot(&mut app, text);
+        let _ = app.update(Message::SearchKey(escape_event()));
+        assert!(!app.settings_dialog.as_ref().unwrap().focus.in_text());
+        escape(&mut app);
+        assert!(app.settings_dialog.is_none(), "one Escape after the field gave up the focus");
+
+        // Capturing a shortcut: Tab and Escape belong to the capture; Escape cancels it only.
+        let mut app = settings_app();
+        select_page(&mut app, Category::Keys);
+        let slots = focus::slots(focus::Scope::Settings);
+        let row = slots.iter().position(|slot| slot.kind == focus::Kind::List).unwrap();
+        focus_slot(&mut app, row);
+        dialog_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(settings_keys::capturing(&app.settings_dialog.as_ref().unwrap().keys));
+        dialog_key(&mut app, Named::Tab, Modifiers::empty());
+        assert!(settings_keys::capturing(&app.settings_dialog.as_ref().unwrap().keys), "Tab is no shortcut: still waiting");
+        assert_eq!(ring_index(&app), Some(row), "and the ring did not move");
+        escape(&mut app);
+        assert!(app.settings_dialog.is_some());
+        assert!(!settings_keys::capturing(&app.settings_dialog.as_ref().unwrap().keys), "Escape cancels the capture");
+        escape(&mut app);
+        assert!(app.settings_dialog.is_none());
+    }
+
+    #[test]
+    fn up_and_down_walk_the_shortcut_list_and_enter_starts_a_capture() {
+        let mut app = settings_app();
+        select_page(&mut app, settings_ui::Category::Keys);
+        let slots = focus::slots(focus::Scope::Settings);
+        let rows: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].kind == focus::Kind::List).collect();
+        focus_slot(&mut app, rows[0]);
+        dialog_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(ring_index(&app), Some(rows[1]));
+        dialog_key(&mut app, Named::ArrowUp, Modifiers::empty());
+        dialog_key(&mut app, Named::ArrowUp, Modifiers::empty());
+        assert_eq!(ring_index(&app), Some(*rows.last().unwrap()), "wraps");
+        // The key capture works on the row with the focus: a free chord is stored.
+        dialog_key(&mut app, Named::Enter, Modifiers::empty());
+        let _ = app.update(press(Key::Character("k".into()), Modifiers::CTRL | Modifiers::ALT, None));
+        assert!(!settings_keys::capturing(&app.settings_dialog.as_ref().unwrap().keys));
+        assert_eq!(app.settings.keys.len(), 1);
+    }
+
+    /// Keys typed while an overlay is open must not reach the shell behind it.
+    fn nothing_reaches_the_shell(app: &mut App, close: impl Fn(&mut App)) {
+        type_text(app, "echo hidden-$((6*7))");
+        for named in [Named::Tab, Named::Space, Named::ArrowDown, Named::ArrowUp, Named::ArrowLeft, Named::ArrowRight, Named::Home, Named::Backspace] {
+            named_key(app, named, Modifiers::empty());
+        }
+        named_key(app, Named::Tab, Modifiers::SHIFT);
+        close(app);
+        enter(app);
+        assert!(wait_for(app, "$"), "{}", screen(app));
+        assert!(!has_output(app, "hidden-42"), "{}", screen(app));
+        assert!(!screen(app).contains("echo"), "{}", screen(app));
+    }
+
+    #[test]
+    fn keys_of_the_dialogs_never_reach_the_terminal() {
+        // The settings dialog on a page with text fields, switches and a stepper.
+        let mut app = settings_app();
+        select_page(&mut app, settings_ui::Category::Terminal);
+        nothing_reaches_the_shell(&mut app, |app| {
+            let _ = app.update(Message::Settings(settings_ui::Message::Close));
+        });
+        // The "Open hosts" dialog.
+        let mut app = self::app();
+        ctrl(&mut app, "l", true);
+        nothing_reaches_the_shell(&mut app, escape);
+        assert!(app.host_dialog.is_none());
+    }
+
+    #[test]
+    fn host_dialog_buttons_work_from_the_keyboard() {
+        let mut app = app();
+        ctrl(&mut app, "l", true);
+        app.host_dialog.as_ref().unwrap().rebuild();
+        // Editor -> user field -> switch -> Cancel (Open and the list name are off without hosts).
+        for expected in [1, 3, 4] {
+            named_key(&mut app, Named::Tab, Modifiers::empty());
+            app.host_dialog.as_ref().unwrap().rebuild();
+            assert_eq!(app.host_dialog.as_ref().unwrap().focus.current(), Some(expected));
+        }
+        // The focus is on Cancel now; Enter cancels.
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.host_dialog.is_none());
+        // Back at the terminal: keys type into the pane again.
+        type_text(&mut app, "echo typed-$((6*7))");
+        enter(&mut app);
+        assert!(wait_for(&app, "typed-42"), "{}", screen(&app));
+    }
+
+    fn pending_run_for(app: &App, line: &str) -> guard::PendingRun {
+        guard::PendingRun {
+            origin: broadcast::Origin::Typed(app.focused().id),
+            bytes: line.as_bytes().to_vec(),
+            targets: vec![app.focused().id],
+            warning: guard::LiveWarning { line: line.trim().to_owned(), rule: "echo".to_owned(), hosts: vec!["db-live-01".to_owned()], uncertain: false },
+        }
+    }
+
+    fn open_run_confirmation(app: &mut App) {
+        let pending = pending_run_for(app, "echo ran-$((6*7))\n");
+        let _ = guard::confirm_dialog(&pending, 1.0, None);
+        app.pending_run = Some(pending);
+        app.confirm_focus = focus::Ring::starting_at(0);
+    }
+
+    #[test]
+    fn the_live_confirmation_cancels_by_default_and_runs_only_on_the_focused_run_button() {
+        // Enter without moving the focus cancels, like before.
+        let mut app = app();
+        open_run_confirmation(&mut app);
+        enter(&mut app);
+        assert!(app.pending_run.is_none());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!has_output(&app, "ran-42"), "{}", screen(&app));
+
+        // Tab moves to "Run"; Space then runs it.
+        let mut app = self::app();
+        open_run_confirmation(&mut app);
+        named_key(&mut app, Named::Tab, Modifiers::empty());
+        assert_eq!(app.confirm_focus.shown(), Some(1));
+        assert!(app.pending_run.is_some(), "Tab alone decides nothing");
+        named_key(&mut app, Named::Space, Modifiers::empty());
+        assert!(app.pending_run.is_none());
+        assert!(wait_for(&app, "ran-42"), "{}", screen(&app));
+
+        // Escape cancels, whatever has the focus.
+        let mut app = self::app();
+        open_run_confirmation(&mut app);
+        named_key(&mut app, Named::Tab, Modifiers::empty());
+        escape(&mut app);
+        assert!(app.pending_run.is_none());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!has_output(&app, "ran-42"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn the_paste_confirmation_pastes_by_default_and_cancels_on_the_focused_cancel_button() {
+        let open = |app: &mut App| {
+            let pending = broadcast::PendingPaste { source: app.focused().id, text: "echo pasted-$((6*7))\n".into(), panes: 2 };
+            let _ = broadcast::confirm_dialog(&pending, 1.0, None);
+            app.pending_paste = Some(pending);
+            app.confirm_focus = focus::Ring::starting_at(1);
+        };
+        let mut app = app();
+        open(&mut app);
+        enter(&mut app);
+        assert!(app.pending_paste.is_none());
+        assert!(wait_for(&app, "pasted-42"), "{}", screen(&app));
+
+        let mut app = self::app();
+        open(&mut app);
+        named_key(&mut app, Named::Tab, Modifiers::empty());
+        assert_eq!(app.confirm_focus.shown(), Some(0), "Tab wraps to Cancel");
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.pending_paste.is_none());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!has_output(&app, "pasted-42"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn the_confirmations_build_with_the_ring_in_both_schemes_and_scales() {
+        let app = app();
+        for (scheme, percent) in [(colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)] {
+            colors::set_scheme(scheme);
+            theme::dim::set_ui_scale(percent);
+            for shown in [None, Some(0), Some(1)] {
+                let run = pending_run_for(&app, "reboot\n");
+                let _ = guard::confirm_dialog(&run, 1.0, shown);
+                let paste = broadcast::PendingPaste { source: app.focused().id, text: "a\nb".into(), panes: 3 };
+                let _ = broadcast::confirm_dialog(&paste, 1.0, shown);
+            }
+        }
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        theme::dim::set_ui_scale(100);
+    }
+
+    #[test]
+    fn the_context_menu_is_operated_with_the_arrow_keys() {
+        let mut app = app();
+        let id = app.focused().id;
+        let open = |app: &mut App| {
+            let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 20.0), block: None }));
+        };
+        open(&mut app);
+        assert_eq!(app.menu_highlight, None);
+        // Down skips "Copy" (no selection) and lands on "Paste"; Up from there wraps to the last row.
+        named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(app.menu_highlight, Some(1));
+        named_key(&mut app, Named::ArrowUp, Modifiers::empty());
+        assert_eq!(app.menu_highlight, Some(9));
+        named_key(&mut app, Named::Home, Modifiers::empty());
+        assert_eq!(app.menu_highlight, Some(1));
+        named_key(&mut app, Named::End, Modifiers::empty());
+        assert_eq!(app.menu_highlight, Some(9));
+        assert!(app.menu.is_some());
+        // Escape only closes the menu.
+        escape(&mut app);
+        assert!(app.menu.is_none());
+        // Down three times: Search. Enter chooses it and closes the menu.
+        open(&mut app);
+        assert_eq!(app.menu_highlight, None, "a new menu starts without a highlight");
+        for _ in 0..3 {
+            named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        }
+        assert_eq!(app.menu_highlight, Some(3));
+        assert!(app.focused().search.is_none());
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.menu.is_none());
+        assert!(app.focused().search.is_some(), "the highlighted entry ran");
+        // With no highlight Enter and Space just close the menu (and go on as keys).
+        let _ = app.update(Message::Menu(menu::Message::Close));
+        open(&mut app);
+        named_key(&mut app, Named::Space, Modifiers::empty());
+        assert!(app.menu.is_none());
+        // Any other key closes the menu, as before.
+        open(&mut app);
+        named_key(&mut app, Named::Tab, Modifiers::empty());
+        assert!(app.menu.is_none());
+    }
+
+    #[test]
+    fn the_bars_can_be_focused_and_pressed_from_the_keyboard() {
+        let mut app = app();
+        let offered = |app: &App| {
+            palette_entries::build(&app.palette_snapshot()).iter().any(|e| e.command == palette_entries::Command::Action(Action::FocusBars))
+        };
+        // No bar: the shortcut does nothing, and the palette does not offer it.
+        let _ = app.view();
+        chord(&mut app, "n");
+        assert!(app.bar_focus.is_none());
+        assert!(!offered(&app));
+        app.add_notice("The config file has a problem.".to_owned());
+        assert!(offered(&app));
+        let _ = app.view();
+        chord(&mut app, "n");
+        assert_eq!(app.bar_focus.as_ref().and_then(focus::Ring::shown), Some(0));
+        // The view with the ring on the notice bar's button.
+        let _ = app.view();
+        // Enter presses it (the notices go away) and the focus is back with the terminal.
+        enter(&mut app);
+        assert!(app.notices.is_empty());
+        assert!(app.bar_focus.is_none());
+        // Escape leaves the mode without pressing anything.
+        app.add_notice("Again.".to_owned());
+        let _ = app.view();
+        chord(&mut app, "n");
+        assert!(app.bar_focus.is_some());
+        escape(&mut app);
+        assert!(app.bar_focus.is_none());
+        assert_eq!(app.notices.len(), 1);
+    }
+
+    #[test]
+    fn panes_are_moved_with_the_keyboard_and_the_focus_follows() {
+        let mut app = app_with_panes(3);
+        let at_edge = tab_panes(&app, 0);
+        let focused = app.focused().id;
+        let position = |app: &App| tab_panes(app, 0).iter().position(|id| *id == focused).unwrap();
+        let start = position(&app);
+        assert_eq!(start, 2, "the newest pane is last and has the focus");
+        // Right of the last pane there is nothing: no change.
+        let _ = app.run_action(Action::MovePaneRight);
+        assert_eq!(tab_panes(&app, 0), at_edge);
+        // Left: swaps with its neighbour; the same pane keeps the focus.
+        let _ = app.run_action(Action::MovePaneLeft);
+        assert_ne!(tab_panes(&app, 0), at_edge);
+        assert_eq!(app.focused().id, focused);
+        // Back again.
+        let _ = app.run_action(Action::MovePaneRight);
+        assert_eq!(tab_panes(&app, 0), at_edge);
+        // The shortcut does the same, and a maximised pane does not move.
+        let chord_keys = |app: &mut App, named: Named| {
+            let _ = app.update(press(Key::Named(named), Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT, None));
+        };
+        chord_keys(&mut app, Named::ArrowLeft);
+        assert_ne!(tab_panes(&app, 0), at_edge);
+        chord_keys(&mut app, Named::ArrowRight);
+        assert_eq!(tab_panes(&app, 0), at_edge);
+        chord(&mut app, "z");
+        assert!(app.tab().panes.maximized().is_some());
+        chord_keys(&mut app, Named::ArrowLeft);
+        assert_eq!(tab_panes(&app, 0), at_edge, "nothing moves while a pane is maximised");
+        // A single pane: nothing to do, nothing offered.
+        let mut single = self::app();
+        for action in [Action::MovePaneLeft, Action::MovePaneRight, Action::MovePaneUp, Action::MovePaneDown] {
+            let _ = single.run_action(action);
+            assert_eq!(single.tab().panes.len(), 1);
+            assert!(!palette_entries::build(&single.palette_snapshot()).iter().any(|e| e.command == palette_entries::Command::Action(action)));
+        }
+        // With several panes the palette offers them (and shows the shortcut).
+        let app = app_with_panes(2);
+        let entries = palette_entries::build(&app.palette_snapshot());
+        let entry = entries.iter().find(|e| e.command == palette_entries::Command::Action(Action::MovePaneLeft)).expect("offered");
+        assert_eq!(entry.shortcut.as_deref(), Some("Ctrl+Shift+Alt+Left"));
     }
 }

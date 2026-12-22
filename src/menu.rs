@@ -173,16 +173,50 @@ pub fn place(position: Point, menu: Size, window: Size) -> Point {
     Point::new(x, y)
 }
 
+/// What each selectable row sends, in display order (separators do not count); `None` for a
+/// disabled entry. The keyboard highlight is an index into this list.
+pub fn choices(state: &State, keymap: &Keymap) -> Vec<Option<Message>> {
+    let entries = state_items(state, keymap).into_iter().filter_map(|item| match item {
+        Item::Entry(entry) => Some(entry.enabled.then_some(Message::Choose(entry.action))),
+        Item::Separator => None,
+    });
+    entries.chain(extras(state).into_iter().map(|extra| Some(extra.message))).collect()
+}
+
+/// Where the highlight goes after a key: `delta` rows down (negative: up), wrapping and
+/// skipping disabled rows; from no highlight a step down starts at the first row and a step
+/// up at the last. `None` if no row can be chosen.
+pub fn step_highlight(choices: &[Option<Message>], current: Option<usize>, delta: isize) -> Option<usize> {
+    let count = choices.len() as isize;
+    if count == 0 {
+        return None;
+    }
+    let start = match (current, delta > 0) {
+        (Some(current), _) => current as isize,
+        (None, true) => -1,
+        (None, false) => count,
+    };
+    (1..=count)
+        .map(|step| (start + delta.signum() * step).rem_euclid(count) as usize)
+        .find(|&index| choices[index].is_some())
+}
+
+/// The first or last row that can be chosen (Home and End).
+pub fn edge_highlight(choices: &[Option<Message>], last: bool) -> Option<usize> {
+    let mut indices = (0..choices.len()).filter(|&index| choices[index].is_some());
+    if last { indices.next_back() } else { indices.next() }
+}
+
 /// The menu as an overlay over the whole window; a click outside closes it.
-/// `anim` is the appearance progress of the card (0..1).
-pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Message> {
+/// `anim` is the appearance progress of the card (0..1); `highlight` the row the keyboard is on.
+pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32, highlight: Option<usize>) -> Element<'a, Message> {
     let items = state_items(&state, keymap);
     let extras = extras(&state);
     responsive(move |window| {
         let mut size = menu_size(&items);
         size.height += extras_height(&extras, !items.is_empty());
         let origin = place(state.position, size, window);
-        let positioned = container(opaque(menu_widget(&items, &extras, anim)))
+        let positioned = container(opaque(menu_widget(&items, &extras, anim, highlight)))
             .padding(Padding { top: origin.y, left: origin.x, right: 0.0, bottom: 0.0 })
             .width(Length::Fill)
             .height(Length::Fill);
@@ -191,14 +225,18 @@ pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Mess
     .into()
 }
 
-fn menu_widget<'a>(items: &[Item], extras: &[Extra], anim: f32) -> Element<'a, Message> {
+fn menu_widget<'a>(items: &[Item], extras: &[Extra], anim: f32, highlight: Option<usize>) -> Element<'a, Message> {
     let separator = || -> Element<'a, Message> {
         container(overlay::divider()).padding([dim::space_xs(), dim::space_s()]).height(Length::Fixed(separator_height())).into()
     };
+    let mut row_index = 0;
     let mut rows: Vec<Element<'a, Message>> = items
         .iter()
         .map(|item| match item {
-            Item::Entry(entry) => entry_widget(entry.clone()),
+            Item::Entry(entry) => {
+                row_index += 1;
+                entry_widget(entry.clone(), highlight == Some(row_index - 1))
+            }
             Item::Separator => separator(),
         })
         .collect();
@@ -206,7 +244,10 @@ fn menu_widget<'a>(items: &[Item], extras: &[Extra], anim: f32) -> Element<'a, M
         if !items.is_empty() {
             rows.push(separator());
         }
-        rows.extend(extras.iter().map(extra_widget));
+        for extra in extras {
+            row_index += 1;
+            rows.push(extra_widget(extra, highlight == Some(row_index - 1)));
+        }
     }
     let mut size = menu_size(items);
     size.height += extras_height(extras, !items.is_empty());
@@ -236,7 +277,7 @@ fn glyph(action: Action) -> Glyph {
 
 /// One row: icon, label, the shortcut at the right in the weak colour. "Close pane"
 /// is drawn in the warning colour; a disabled entry is muted and inert.
-fn row_widget<'a>(glyph: Glyph, label: &'static str, shortcut: &str, enabled: bool, danger: bool, on_press: Option<Message>) -> Element<'a, Message> {
+fn row_widget<'a>(glyph: Glyph, label: &'static str, shortcut: &str, enabled: bool, danger: bool, highlighted: bool, on_press: Option<Message>) -> Element<'a, Message> {
     let t = theme::tokens();
     let (text_color, icon_color, shortcut_color) = match (enabled, danger) {
         (false, _) => (t.text_weak, t.text_weak, t.text_weak),
@@ -258,18 +299,18 @@ fn row_widget<'a>(glyph: Glyph, label: &'static str, shortcut: &str, enabled: bo
         .width(Length::Fill)
         .height(Length::Fixed(item_height()))
         .padding([0.0, dim::scaled(10.0)])
-        .style(overlay::row_style(false, dim::radius_button()))
+        .style(overlay::row_style(highlighted, dim::radius_button()))
         .into()
 }
 
-fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
+fn entry_widget<'a>(entry: Entry, highlighted: bool) -> Element<'a, Message> {
     let danger = entry.action == Action::ClosePane;
     let on_press = entry.enabled.then_some(Message::Choose(entry.action));
-    row_widget(glyph(entry.action), entry.label, &entry.shortcut, entry.enabled, danger, on_press)
+    row_widget(glyph(entry.action), entry.label, &entry.shortcut, entry.enabled, danger, highlighted, on_press)
 }
 
-fn extra_widget<'a>(extra: &Extra) -> Element<'a, Message> {
-    row_widget(extra.glyph, extra.label, "", true, false, Some(extra.message))
+fn extra_widget<'a>(extra: &Extra, highlighted: bool) -> Element<'a, Message> {
+    row_widget(extra.glyph, extra.label, "", true, false, highlighted, Some(extra.message))
 }
 
 #[cfg(test)]
@@ -284,6 +325,53 @@ mod tests {
                 _ => None,
             })
             .expect("entry exists")
+    }
+
+    fn state(can_copy: bool) -> State {
+        State { position: Point::new(0.0, 0.0), can_copy, broadcast: None, block: None, block_only: false }
+    }
+
+    #[test]
+    fn the_highlight_walks_the_enabled_rows_and_wraps() {
+        let keymap = Keymap::default();
+        let choices = choices(&state(false), &keymap);
+        assert_eq!(choices.len(), 10, "all entries, separators do not count");
+        assert!(choices[0].is_none(), "Copy is disabled without a selection");
+        // Down from nothing: the first row that can be chosen; up from nothing: the last.
+        assert_eq!(step_highlight(&choices, None, 1), Some(1));
+        assert_eq!(step_highlight(&choices, None, -1), Some(9));
+        assert_eq!(step_highlight(&choices, Some(9), 1), Some(1), "wraps past the disabled first row");
+        assert_eq!(step_highlight(&choices, Some(1), -1), Some(9));
+        assert_eq!(step_highlight(&choices, Some(3), 1), Some(4));
+        assert_eq!(edge_highlight(&choices, false), Some(1));
+        assert_eq!(edge_highlight(&choices, true), Some(9));
+        // With a selection Copy is the first row.
+        let with_copy = super::choices(&state(true), &keymap);
+        assert_eq!(step_highlight(&with_copy, None, 1), Some(0));
+        assert_eq!(with_copy[0], Some(Message::Choose(Action::Copy)));
+        assert_eq!(step_highlight(&[], None, 1), None);
+        assert_eq!(step_highlight(&[None, None], Some(0), 1), None);
+    }
+
+    #[test]
+    fn choices_include_the_extra_entries_after_the_regular_ones() {
+        let keymap = Keymap::default();
+        let mut state = state(true);
+        state.broadcast = Some((7, false));
+        let choices = choices(&state, &keymap);
+        assert_eq!(choices.len(), 11);
+        assert_eq!(choices[10], Some(Message::ToggleBroadcastPane(7)));
+        state.block_only = true;
+        assert_eq!(super::choices(&state, &keymap).len(), 0, "the marker menu has only its block entries");
+    }
+
+    #[test]
+    fn the_menu_builds_with_a_highlight() {
+        let keymap = Keymap::default();
+        for highlight in [None, Some(0), Some(3), Some(9)] {
+            let _ = overlay(state(false), &keymap, 1.0, highlight);
+            let _ = menu_widget(&items(true, &keymap), &[], 1.0, highlight);
+        }
     }
 
     #[test]

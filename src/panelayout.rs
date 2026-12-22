@@ -12,7 +12,7 @@
 //! and hides the dividers. Hidden panes are not laid out, so they get no size
 //! event and their terminals keep the size they had; they keep receiving output.
 
-use iced::widget::pane_grid::{Edge, Pane, Region, State};
+use iced::widget::pane_grid::{Direction, Edge, Pane, Region, State};
 
 /// The side of a pane that a dragged pane is dropped on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +63,16 @@ pub fn swap_panes<T>(state: &mut State<T>, a: Pane, b: Pane) -> bool {
     }
     state.swap(a, b);
     true
+}
+
+/// Exchanges `pane` with its neighbour in `direction` (the one focus moves to). The pane
+/// keeps its content and stays the focused one: only the places change. Returns false, and
+/// changes nothing, at the edge of the layout and with a single pane.
+pub fn swap_with_neighbour<T>(state: &mut State<T>, pane: Pane, direction: Direction) -> bool {
+    match state.adjacent(pane, direction) {
+        Some(neighbour) => swap_panes(state, pane, neighbour),
+        None => false,
+    }
 }
 
 /// Carries out a drop of `src` on `dst`.
@@ -173,6 +183,55 @@ mod tests {
                     return Some((*axis, *ratio, false, (**a).clone()));
                 }
                 parent(a, pane).or_else(|| parent(b, pane))
+            }
+        }
+    }
+
+    #[test]
+    fn a_pane_swaps_with_its_neighbour_in_the_direction() {
+        // Two panes side by side: 0 | 1.
+        let (mut state, first) = State::new(0usize);
+        let (second, _) = state.split(Axis::Vertical, first, 1).unwrap();
+        assert!(swap_with_neighbour(&mut state, first, Direction::Right));
+        assert_eq!(state.adjacent(first, Direction::Left), Some(second), "the first pane is on the right now");
+        assert_eq!(state.get(first), Some(&0), "the pane keeps its content, so the focus follows it");
+        // At the edge nothing happens.
+        assert!(!swap_with_neighbour(&mut state, first, Direction::Right));
+        assert!(!swap_with_neighbour(&mut state, first, Direction::Up));
+        assert!(!swap_with_neighbour(&mut state, first, Direction::Down));
+        // And back.
+        assert!(swap_with_neighbour(&mut state, first, Direction::Left));
+        assert_eq!(state.adjacent(first, Direction::Right), Some(second));
+        check_tree(&state, 2);
+    }
+
+    #[test]
+    fn moving_with_a_single_pane_does_nothing() {
+        let (mut state, only) = State::new(0usize);
+        for direction in [Direction::Left, Direction::Right, Direction::Up, Direction::Down] {
+            assert!(!swap_with_neighbour(&mut state, only, direction));
+        }
+        check_tree(&state, 1);
+    }
+
+    #[test]
+    fn moving_in_a_larger_layout_swaps_with_the_pane_focus_would_go_to() {
+        let (mut state, handles) = tab(5);
+        for &pane in &handles {
+            for direction in [Direction::Left, Direction::Right, Direction::Up, Direction::Down] {
+                let neighbour = state.adjacent(pane, direction);
+                let content = *state.get(pane).unwrap();
+                let before = leaves(state.layout());
+                let moved = swap_with_neighbour(&mut state, pane, direction);
+                assert_eq!(moved, neighbour.is_some());
+                assert_eq!(*state.get(pane).unwrap(), content, "no content changes hands");
+                let mut expected = before.clone();
+                if let Some(neighbour) = neighbour {
+                    let (a, b) = (before.iter().position(|p| *p == pane).unwrap(), before.iter().position(|p| *p == neighbour).unwrap());
+                    expected.swap(a, b);
+                }
+                assert_eq!(leaves(state.layout()), expected, "exactly the two places were exchanged");
+                check_tree(&state, 5);
             }
         }
     }

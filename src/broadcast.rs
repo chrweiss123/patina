@@ -10,6 +10,7 @@
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Background, Border, Color, Element, Length, Padding};
 
+use crate::focus::{self, Scope, Spec};
 use crate::fonts;
 use crate::icons::{self, Glyph};
 use crate::overlay;
@@ -166,19 +167,23 @@ pub fn input_bar(line: &InputLine, panes: usize) -> Element<'_, Msg> {
 }
 
 /// The modal paste confirmation: Paste / Cancel (Enter / Escape).
-pub fn confirm_dialog(pending: &PendingPaste, anim: f32) -> Element<'_, Msg> {
+/// `shown`: the control the keyboard focus ring is drawn on (Cancel, Paste).
+pub fn confirm_dialog(pending: &PendingPaste, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
     let header = row![
         overlay::icon_tile(Glyph::Broadcast, PillKind::Copper),
         text(question(pending)).size(theme::dim::font_heading()).font(fonts::UI_SEMIBOLD).width(Length::Fill),
     ]
     .spacing(theme::dim::space_l())
     .align_y(iced::Alignment::Center);
-    let buttons = row![
-        iced::widget::space::horizontal(),
-        overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::CancelPaste)),
-        overlay::action(tr("Paste"), ButtonKind::Copper, Some(Msg::ConfirmPaste)),
-    ]
-    .spacing(theme::dim::space_m());
+    let radius = theme::dim::radius_button_large();
+    let buttons = focus::scoped(Scope::PasteConfirm, shown, || {
+        row![
+            iced::widget::space::horizontal(),
+            focus::control(overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::CancelPaste)), Spec::press(Some(Msg::CancelPaste)), radius),
+            focus::control(overlay::action(tr("Paste"), ButtonKind::Copper, Some(Msg::ConfirmPaste)), Spec::press(Some(Msg::ConfirmPaste)), radius),
+        ]
+        .spacing(theme::dim::space_m())
+    });
     let card = overlay::card(column![header, buttons].spacing(theme::dim::space_xxl()), CardKind::Panel, anim)
         .padding(theme::dim::scaled(22.0))
         .width(Length::Fixed(theme::dim::confirm_width()));

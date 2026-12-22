@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::focus::{self, Spec};
 use crate::fonts;
 use crate::i18n::tr;
 use crate::overlay;
@@ -125,19 +126,29 @@ pub fn key_cap<'a, M: 'a>(label: &str, modified: bool) -> Element<'a, M> {
         .into()
 }
 
+/// The id of the scrolled list (the keyboard focus scrolls it).
+pub const LIST_ID: &str = "keys-list";
+
 /// The page: a scrollable list of all actions and a "Reset all" button.
 pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
     let mut list = column![].width(Length::Fill);
+    // Up and Down move between the chord fields.
+    let group = focus::new_group();
     for (i, action) in Action::ALL.iter().enumerate() {
         if i > 0 {
             list = list.push(overlay::divider());
         }
-        list = list.push(action_row(state, keymap, *action));
+        list = list.push(action_row(group, state, keymap, *action));
     }
     let any_override = !keymap.overrides().is_empty();
-    let reset_all = overlay::compact_action(tr("Reset all shortcuts"), ButtonKind::Secondary, any_override.then_some(Msg::ResetAll));
+    let reset_all = focus::control(
+        overlay::compact_action(tr("Reset all shortcuts"), ButtonKind::Secondary, any_override.then_some(Msg::ResetAll)),
+        Spec::press(any_override.then_some(Msg::ResetAll)),
+        dim::radius_button(),
+    );
     column![
         scrollable(container(list).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
+            .id(LIST_ID)
             .direction(theme::scroll_vertical())
             .height(Length::Fill)
             .style(theme::scrollbar_style),
@@ -149,7 +160,7 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
     .into()
 }
 
-fn action_row<'a>(state: &'a State, keymap: &'a Keymap, action: Action) -> Element<'a, Msg> {
+fn action_row<'a>(group: u32, state: &'a State, keymap: &'a Keymap, action: Action) -> Element<'a, Msg> {
     let t = theme::tokens();
     let waiting = state.capturing == Some(action);
     let modified = !keymap.is_default(action);
@@ -161,13 +172,19 @@ fn action_row<'a>(state: &'a State, keymap: &'a Keymap, action: Action) -> Eleme
         let label = keymap.shortcut_label(action);
         row(key_parts(&label).into_iter().map(|part| key_cap(part, modified))).spacing(dim::space_xs()).into()
     };
+    let press = if waiting { Msg::CancelCapture } else { Msg::StartCapture(action) };
     let chord_field = button(caps)
-        .on_press(if waiting { Msg::CancelCapture } else { Msg::StartCapture(action) })
+        .on_press(press)
         .padding([dim::space_s(), dim::space_m()])
         .style(move |_theme, status| chord_field_style(status, waiting));
+    let chord_field = focus::control(chord_field, Spec::list_row(group, Some(press)), dim::radius_button());
 
     let reset: Element<'a, Msg> = if modified {
-        overlay::compact_action(tr("Reset shortcut"), ButtonKind::Ghost, Some(Msg::Reset(action)))
+        focus::control(
+            overlay::compact_action(tr("Reset shortcut"), ButtonKind::Ghost, Some(Msg::Reset(action))),
+            Spec::press(Some(Msg::Reset(action))),
+            dim::radius_button(),
+        )
     } else {
         space::horizontal().width(Length::Fixed(0.0)).into()
     };

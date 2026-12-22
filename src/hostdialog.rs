@@ -10,9 +10,9 @@
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, responsive, row, scrollable, space, text, text_editor, text_input};
-use iced::Element;
-use iced::Length;
+use iced::{Element, Length, Task};
 
+use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind, Place};
@@ -217,12 +217,23 @@ pub struct State {
     content: text_editor::Content,
     /// The list editor, focused when the dialog opens.
     pub editor_id: iced::widget::Id,
+    /// The keyboard focus (which control the ring is on); the list editor first.
+    pub focus: focus::Ring,
 }
+
+/// Widget ids of the two text fields.
+const USER_ID: &str = "hostdialog-user";
+const NAME_ID: &str = "hostdialog-name";
 
 impl State {
     /// `existing`: names of the saved host lists (for the "replaces" hint).
     pub fn new(existing: Vec<String>) -> Self {
-        Self { form: Form::new(existing), content: text_editor::Content::new(), editor_id: iced::widget::Id::unique() }
+        Self {
+            form: Form::new(existing),
+            content: text_editor::Content::new(),
+            editor_id: iced::widget::Id::unique(),
+            focus: focus::Ring::starting_at(0),
+        }
     }
 
     /// The dialog filled with a saved host list (opening it still needs "Open").
@@ -258,6 +269,23 @@ impl State {
         Outcome::Nothing
     }
 
+    /// Feeds a key to the keyboard focus (Tab, Shift+Tab, Enter and Space on the buttons and the
+    /// switch). Returns the message of the activated control and what to do with the iced focus.
+    pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> (Option<Msg>, Task<Msg>) {
+        let slots = focus::slots(Scope::HostDialog);
+        match self.focus.key(key, modifiers, &slots) {
+            Effect::Moved => (None, self.focus.current().map_or_else(Task::none, |index| focus::move_task(&slots, index))),
+            Effect::Press(index) | Effect::Choose(index) => (focus::press::<Msg>(Scope::HostDialog, index), Task::none()),
+            Effect::Adjust(..) | Effect::Ignored => (None, Task::none()),
+        }
+    }
+
+    /// Builds the panel once, so the controls register for the keyboard focus (tests).
+    #[cfg(test)]
+    pub fn rebuild(&self) {
+        let _ = self.panel();
+    }
+
     /// The modal dialog over the whole window.
     pub fn view(&self, anim: f32) -> Element<'_, Msg> {
         responsive(move |window| {
@@ -272,15 +300,21 @@ impl State {
 
     /// Title, the two columns (pasted list; what was recognised and the fields) and the footer.
     fn panel(&self) -> Element<'_, Msg> {
-        let columns = row![self.list_column(), self.recognised_column()].spacing(dim::scaled(18.0)).height(Length::Fill);
-        column![
-            self.header(),
-            overlay::divider(),
-            container(columns).padding([dim::scaled(18.0), dim::scaled(22.0)]).height(Length::Fill),
-            overlay::divider(),
-            self.footer(),
-        ]
-        .into()
+        // The controls register for the keyboard focus in the order they are built:
+        // the list, the user and name fields, the switch and buttons, the close button.
+        focus::scoped(Scope::HostDialog, self.focus.shown(), || {
+            let columns = row![self.list_column(), self.recognised_column()].spacing(dim::scaled(18.0)).height(Length::Fill);
+            let footer = self.footer();
+            let header = self.header();
+            column![
+                header,
+                overlay::divider(),
+                container(columns).padding([dim::scaled(18.0), dim::scaled(22.0)]).height(Length::Fill),
+                overlay::divider(),
+                footer,
+            ]
+            .into()
+        })
     }
 
     fn header(&self) -> Element<'_, Msg> {
@@ -297,6 +331,7 @@ impl State {
             .height(Length::Fixed(dim::scaled(30.0)))
             .on_press(Msg::Cancel)
             .style(theme::button_style(ButtonKind::Secondary));
+        let close = focus::control(close, Spec::press(Some(Msg::Cancel)), dim::radius_button());
         container(row![heading, close].spacing(dim::space_l()).align_y(iced::Alignment::Center)).padding([dim::scaled(18.0), dim::scaled(22.0)]).into()
     }
 
@@ -318,6 +353,7 @@ impl State {
                 }
                 text_editor::Binding::from_key_press(press)
             });
+        let editor = focus::control(editor, Spec::text(self.editor_id.clone()), dim::scaled(10.0));
         column![overlay::section_label(tr("Pasted list")), editor].spacing(dim::space_m()).width(Length::FillPortion(1)).into()
     }
 
@@ -360,20 +396,26 @@ impl State {
             .height(Length::Fill);
 
         let user = text_input(tr("ssh default"), &form.user)
+            .id(USER_ID)
             .on_input(Msg::User)
             .on_submit(Msg::Open)
             .size(dim::font_ui())
             .padding(dim::scaled(10.0))
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
+        let user = focus::control(user, Spec::text(USER_ID.into()), dim::radius_button());
         // The name only applies with "Save as host list": inert (greyed) without it.
         let name = text_input(tr("List name"), &form.name)
+            .id(NAME_ID)
             .on_input_maybe(form.save.then_some(Msg::Name))
             .on_submit(Msg::Open)
             .size(dim::font_ui())
             .padding(dim::scaled(10.0))
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
+        let mut name_slot = Spec::text(NAME_ID.into());
+        name_slot.slot.enabled = form.save;
+        let name = focus::control(name, name_slot, dim::radius_button());
         let fields = row![overlay::labeled(tr("User"), user), overlay::labeled(tr("List name"), name)].spacing(dim::scaled(10.0));
 
         let mut notes: Vec<Element<'_, Msg>> =
@@ -406,13 +448,23 @@ impl State {
 
     fn footer(&self) -> Element<'_, Msg> {
         let form = &self.form;
-        let line = row![
+        let save = focus::control(
             overlay::switch(form.save, tr("Save as host list"), Msg::Save),
-            overlay::hint(tr("Ctrl+Enter opens, Esc cancels.")),
-            space::horizontal(),
+            Spec::press(Some(Msg::Save(!form.save))),
+            dim::scaled(10.0),
+        );
+        let cancel = focus::control(
             overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
-            overlay::action(tr("Open"), ButtonKind::Primary, form.can_open().then_some(Msg::Open)),
-        ]
+            Spec::press(Some(Msg::Cancel)),
+            dim::radius_button_large(),
+        );
+        let open_message = form.can_open().then_some(Msg::Open);
+        let open = focus::control(
+            overlay::action(tr("Open"), ButtonKind::Primary, open_message.clone()),
+            Spec::press(open_message),
+            dim::radius_button_large(),
+        );
+        let line = row![save, overlay::hint(tr("Ctrl+Enter opens, Esc cancels.")), space::horizontal(), cancel, open]
         .spacing(dim::space_xl())
         .align_y(iced::Alignment::Center);
         container(line)
@@ -600,5 +652,92 @@ mod tests {
         assert!(!is_open_chord(&Key::Named(Named::Enter), Modifiers::empty()));
         assert!(!is_open_chord(&Key::Named(Named::Enter), Modifiers::CTRL | Modifiers::ALT));
         assert!(!is_open_chord(&Key::Character("j".into()), Modifiers::CTRL));
+    }
+
+    fn tab(state: &mut State, modifiers: Modifiers) -> (Option<Msg>, Option<usize>) {
+        state.rebuild();
+        let (message, _) = state.key(&Key::Named(Named::Tab), modifiers);
+        (message, state.focus.current())
+    }
+
+    #[test]
+    fn tab_goes_through_the_fields_the_switch_and_the_buttons_and_wraps() {
+        let mut state = State::new(Vec::new());
+        state.rebuild();
+        let slots = focus::slots(Scope::HostDialog);
+        // Editor, user, list name, switch, Cancel, Open, close.
+        assert_eq!(slots.len(), 7);
+        assert_eq!(slots[0].kind, focus::Kind::Text);
+        assert_eq!(slots[0].text, Some(state.editor_id.clone()));
+        assert!(!slots[2].enabled, "the list name is inert without 'Save as host list'");
+        assert!(!slots[5].enabled, "Open needs hosts");
+        assert_eq!(state.focus.current(), Some(0), "the list editor has the focus when the dialog opens");
+
+        let order: Vec<_> = (0..4).map(|_| tab(&mut state, Modifiers::empty()).1.unwrap()).collect();
+        assert_eq!(order, [1, 3, 4, 6], "disabled controls are skipped");
+        assert_eq!(tab(&mut state, Modifiers::empty()).1, Some(0), "wraps");
+        assert_eq!(tab(&mut state, Modifiers::SHIFT).1, Some(6), "Shift+Tab goes backwards");
+
+        // With hosts and 'Save' on, everything can be reached.
+        let _ = state.update(Msg::Save(true));
+        let _ = state.update(Msg::Name("My list".to_owned()));
+        state.form.set_text("web01 web02".to_owned());
+        state.rebuild();
+        let slots = focus::slots(Scope::HostDialog);
+        assert!(slots.iter().all(|slot| slot.enabled));
+        state.focus.reset();
+        let order: Vec<_> = (0..7).map(|_| tab(&mut state, Modifiers::empty()).1.unwrap()).collect();
+        assert_eq!(order, [0, 1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn enter_and_space_press_the_focused_button_or_flip_the_switch() {
+        let mut state = State::new(Vec::new());
+        state.form.set_text("web01".to_owned());
+        state.rebuild();
+        // The switch.
+        state.focus.set(3, &focus::slots(Scope::HostDialog));
+        let (message, _) = state.key(&Key::Named(Named::Space), Modifiers::empty());
+        assert!(matches!(message, Some(Msg::Save(true))));
+        let _ = state.update(Msg::Save(true));
+        state.rebuild();
+        let (message, _) = state.key(&Key::Named(Named::Enter), Modifiers::empty());
+        assert!(matches!(message, Some(Msg::Save(false))), "the switch now turns off");
+        let _ = state.update(Msg::Save(false));
+        state.rebuild();
+        // Cancel and Open.
+        state.focus.set(4, &focus::slots(Scope::HostDialog));
+        let (message, _) = state.key(&Key::Named(Named::Enter), Modifiers::empty());
+        assert!(matches!(message, Some(Msg::Cancel)));
+        state.focus.set(5, &focus::slots(Scope::HostDialog));
+        let (message, _) = state.key(&Key::Named(Named::Space), Modifiers::empty());
+        assert!(matches!(message, Some(Msg::Open)));
+        // The text fields keep Enter and Space to themselves.
+        state.focus.set(0, &focus::slots(Scope::HostDialog));
+        assert!(state.key(&Key::Named(Named::Enter), Modifiers::empty()).0.is_none());
+        assert!(state.key(&Key::Named(Named::Space), Modifiers::empty()).0.is_none());
+    }
+
+    #[test]
+    fn the_dialog_builds_with_the_ring_in_both_schemes_and_scales() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+            colors::set_scheme(scheme);
+            for scale in [70, 200] {
+                theme::dim::with_ui_scale(scale, || {
+                    let mut state = State::new(Vec::new());
+                    state.form.set_text("web01, -bad".to_owned());
+                    state.rebuild();
+                    let slots = focus::slots(Scope::HostDialog);
+                    for index in 0..slots.len() {
+                        state.focus.set(index, &slots);
+                        state.rebuild();
+                        let _ = state.view(1.0);
+                    }
+                });
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
     }
 }
