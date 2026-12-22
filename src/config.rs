@@ -1872,13 +1872,23 @@ impl From<io::Error> for SaveError {
     }
 }
 
+/// The file a save was for; the notices name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedFile {
+    Config,
+    Snippets,
+}
+
 impl Saved {
     /// The notice to show, if any (already translated).
-    pub fn notice(&self) -> Option<String> {
+    pub fn notice(&self, file: SavedFile) -> Option<String> {
         match self {
             Self::Written => None,
             Self::BackedUp(backup) => Some(fill(
-                tr("The config file had content Patina could not keep; the previous version was saved as {path}."),
+                match file {
+                    SavedFile::Config => tr("The config file had content Patina could not keep; the previous version was saved as {path}."),
+                    SavedFile::Snippets => tr("The snippets file had content Patina could not keep; the previous version was saved as {path}."),
+                },
                 &[("path", &backup.display().to_string())],
             )),
         }
@@ -1887,13 +1897,26 @@ impl Saved {
 
 impl SaveError {
     /// The notice to show (already translated).
-    pub fn notice(&self) -> String {
-        match self {
-            Self::Io(err) => fill(tr("Settings could not be saved: {error}"), &[("error", &err.to_string())]),
-            Self::BackupInUse(backup) => fill(
+    pub fn notice(&self, file: SavedFile) -> String {
+        match (self, file) {
+            (Self::Io(err), SavedFile::Config) => fill(tr("Settings could not be saved: {error}"), &[("error", &err.to_string())]),
+            (Self::Io(err), SavedFile::Snippets) => fill(tr("Snippets could not be saved: {error}"), &[("error", &err.to_string())]),
+            (Self::BackupInUse(backup), SavedFile::Config) => fill(
                 tr("Settings were not saved: the config file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
             ),
+            (Self::BackupInUse(backup), SavedFile::Snippets) => fill(
+                tr("Snippets were not saved: the snippets file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
+                &[("path", &backup.display().to_string())],
+            ),
+        }
+    }
+
+    /// Why the save failed, for the log: the kind of error, no paths or texts of the system.
+    pub fn log_reason(&self) -> String {
+        match self {
+            Self::Io(err) => format!("{:?}", err.kind()),
+            Self::BackupInUse(_) => "an earlier backup is in the way".to_owned(),
         }
     }
 }
@@ -3109,7 +3132,10 @@ mod tests {
             let backup = temp.0.join("patina").join("config.toml.bak");
             assert_eq!(saved, Saved::BackedUp(backup.clone()), "{case}");
             assert!(
-                saved.notice().unwrap().contains("config.toml.bak"),
+                saved
+                    .notice(SavedFile::Config)
+                    .unwrap()
+                    .contains("config.toml.bak"),
                 "{case}"
             );
             assert_eq!(fs::read(&backup).unwrap(), original, "{case}");
@@ -3173,7 +3199,10 @@ mod tests {
             matches!(&err, SaveError::BackupInUse(p) if *p == backup),
             "{err:?}"
         );
-        assert!(err.notice().contains("config.toml.bak"));
+        assert!(err.notice(SavedFile::Config).contains("config.toml.bak"));
+        assert!(err.notice(SavedFile::Snippets).contains("config.toml.bak"));
+        assert_ne!(err.notice(SavedFile::Config), err.notice(SavedFile::Snippets));
+        assert_eq!(err.log_reason(), "an earlier backup is in the way");
         assert_eq!(fs::read_to_string(&path).unwrap(), "second = broken\n");
         assert_eq!(fs::read_to_string(&backup).unwrap(), "first = broken\n");
 
@@ -4006,7 +4035,7 @@ env = [
         let mut changed = settings.clone();
         changed.profiles.list[0].cwd = "/tmp".into();
         let saved = save(&path, &changed, &mut backups).unwrap();
-        assert_eq!(saved.notice(), None);
+        assert_eq!(saved.notice(SavedFile::Config), None);
         assert!(!backup_path(&path).exists());
         assert_eq!(load_from(&path).settings, changed);
         // A hand-written entry that is not understood is kept in a backup first.
@@ -4014,7 +4043,7 @@ env = [
         text.push_str("\n[[profile]]\nname = \"Hand\"\nunknown_key = 1\n");
         fs::write(&path, text).unwrap();
         let saved = save(&path, &changed, &mut backups).unwrap();
-        assert!(saved.notice().is_some());
+        assert!(saved.notice(SavedFile::Config).is_some());
         assert!(backup_path(&path).exists());
         let _ = fs::remove_dir_all(&dir);
     }

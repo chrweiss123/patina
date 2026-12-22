@@ -2902,20 +2902,13 @@ impl App {
         match config::save(&path, &self.settings, &mut self.config_backups) {
             Ok(saved) => {
                 self.config_stamp = config::stamp_of(&path);
-                if let Some(notice) = saved.notice() {
+                if let Some(notice) = saved.notice(config::SavedFile::Config) {
                     self.add_notice(notice);
                 }
             }
             Err(err) => {
-                log::warn!(
-                    "settings could not be saved: {}",
-                    match &err {
-                        config::SaveError::Io(io) => format!("{:?}", io.kind()),
-                        config::SaveError::BackupInUse(_) =>
-                            "an earlier backup is in the way".to_owned(),
-                    }
-                );
-                self.add_notice(err.notice())
+                log::warn!("settings could not be saved: {}", err.log_reason());
+                self.add_notice(err.notice(config::SavedFile::Config));
             }
         }
     }
@@ -3046,30 +3039,13 @@ impl App {
                         &[("count", &omitted.to_string())],
                     ));
                 }
-                if let config::Saved::BackedUp(backup) = saved {
-                    self.add_notice(i18n::fill(
-                        tr("The snippets file had content Patina could not keep; the previous version was saved as {path}."),
-                        &[("path", &backup.display().to_string())],
-                    ));
+                if let Some(notice) = saved.notice(config::SavedFile::Snippets) {
+                    self.add_notice(notice);
                 }
             }
             Err(err) => {
-                log::warn!(
-                    "snippets could not be saved: {}",
-                    match &err {
-                        config::SaveError::Io(io) => format!("{:?}", io.kind()),
-                        config::SaveError::BackupInUse(_) =>
-                            "an earlier backup is in the way".to_owned(),
-                    }
-                );
-                let notice = match &err {
-                    config::SaveError::Io(io) => i18n::fill(tr("Snippets could not be saved: {error}"), &[("error", &io.to_string())]),
-                    config::SaveError::BackupInUse(backup) => i18n::fill(
-                        tr("Snippets were not saved: the snippets file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
-                        &[("path", &backup.display().to_string())],
-                    ),
-                };
-                self.add_notice(notice);
+                log::warn!("snippets could not be saved: {}", err.log_reason());
+                self.add_notice(err.notice(config::SavedFile::Snippets));
             }
         }
     }
