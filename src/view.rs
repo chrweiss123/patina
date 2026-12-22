@@ -230,6 +230,9 @@ pub struct TerminalView<'a> {
     pub live_pattern: &'a str,
     /// The pane was opened as a live host: all its pills are red.
     pub live: bool,
+    /// Set when drawn: the window position of the drawing area's top-left corner (the
+    /// keyboard opens the context menu at the text cursor from it).
+    pub origin: &'a std::cell::Cell<Option<Point>>,
 }
 
 #[derive(Default)]
@@ -488,6 +491,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
+        self.origin.set(Some(bounds.position()));
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.lock_term();
             let plan = blocks::lock(self.blocks).plan_for(&term);
@@ -1727,6 +1731,7 @@ mod tests {
         cursor: mouse::Cursor,
     ) -> Option<(Option<ViewEvent>, bool)> {
         let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
         let view = TerminalView {
             pane: 1,
             term: &session.term,
@@ -1742,6 +1747,7 @@ mod tests {
             prompt: None,
             live_pattern: "",
             live: false,
+            origin: &origin,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -1949,6 +1955,7 @@ mod tests {
     fn a_pane_far_from_the_pointer_costs_no_lock_in_draw_decisions() {
         let session = pane_with("plain");
         let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
         let view = TerminalView {
             pane: 1,
             term: &session.term,
@@ -1964,6 +1971,7 @@ mod tests {
             prompt: None,
             live_pattern: "",
             live: false,
+            origin: &origin,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2028,6 +2036,7 @@ mod tests {
         cursor: mouse::Cursor,
     ) -> Option<(Option<ViewEvent>, bool, bool)> {
         let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
         let view = TerminalView {
             pane: 1,
             term: &session.term,
@@ -2043,6 +2052,7 @@ mod tests {
             prompt: None,
             live_pattern: "",
             live: false,
+            origin: &origin,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();

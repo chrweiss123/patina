@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Point, Side};
+use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
@@ -534,6 +534,43 @@ impl Session {
             .is_some()
     }
 
+    /// Whether the selection holds something to copy: a cell that is not blank (an
+    /// empty cell, a space). Like `has_selection` it builds no text and stops at the
+    /// first such cell, so it is cheap enough for every menu that opens.
+    pub fn has_copyable_selection(&self) -> bool {
+        let term = self.term.lock();
+        let Some(range) = term
+            .selection
+            .as_ref()
+            .and_then(|selection| selection.to_range(&term))
+        else {
+            return false;
+        };
+        let grid = term.grid();
+        let columns = grid.columns();
+        (range.start.line.0..=range.end.line.0).any(|line| {
+            let row = &grid[Line(line)];
+            (0..columns).any(|column| {
+                range.contains(Point::new(Line(line), Column(column)))
+                    && !row[Column(column)].c.is_whitespace()
+            })
+        })
+    }
+
+    /// Screen row and column of the text cursor, `None` if the program hides it or it is
+    /// scrolled out of view.
+    pub fn cursor_on_screen(&self) -> Option<(usize, usize)> {
+        let term = self.term.lock();
+        if !term.mode().contains(TermMode::SHOW_CURSOR) {
+            return None;
+        }
+        let grid = term.grid();
+        let point = grid.cursor.point;
+        let offset = i32::try_from(grid.display_offset()).ok()?;
+        let row = usize::try_from(point.line.0.checked_add(offset)?).ok()?;
+        (row < grid.screen_lines()).then_some((row, point.column.0))
+    }
+
     /// Selected text, `None` if the selection is empty.
     pub fn selection_text(&self) -> Option<String> {
         self.term
@@ -545,7 +582,6 @@ impl Session {
     /// Visible content as text (one line per grid row, without trailing whitespace).
     #[cfg(test)]
     pub fn visible_text(&self) -> String {
-        use alacritty_terminal::index::{Column, Line};
         use alacritty_terminal::term::cell::Flags;
 
         let term = self.term.lock();
@@ -1060,6 +1096,70 @@ mod tests {
         session.clear_selection();
         assert_eq!(session.selection_text(), None);
         assert!(!session.has_selection());
+    }
+
+    #[test]
+    fn a_selection_of_blank_cells_has_nothing_to_copy() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 20,
+            lines: 4,
+        };
+        let session = Session::idle(1, size, (8, 16), tx, TermOptions::default());
+        crate::blocks::tests::feed_session(&session, "ab      cd\r\n");
+        let select = |kind: SelectionType, from: (i32, usize), to: (i32, usize)| {
+            let point = |(line, column): (i32, usize)| Point::new(Line(line), Column(column));
+            session.start_selection(kind, point(from), Side::Left);
+            session.update_selection(point(to), Side::Right);
+        };
+        assert!(!session.has_copyable_selection(), "no selection");
+        // The spaces between "ab" and "cd", the empty lines below: selected, nothing to copy.
+        select(SelectionType::Simple, (0, 3), (0, 6));
+        assert!(session.has_selection());
+        assert!(!session.has_copyable_selection());
+        select(SelectionType::Simple, (1, 0), (3, 19));
+        assert!(session.has_selection());
+        assert!(!session.has_copyable_selection());
+        select(SelectionType::Block, (0, 2), (3, 7));
+        assert!(!session.has_copyable_selection());
+        // One character is enough, also at the very end of the selection.
+        select(SelectionType::Simple, (0, 3), (0, 8));
+        assert!(session.has_copyable_selection());
+        select(SelectionType::Block, (0, 2), (3, 8));
+        assert!(session.has_copyable_selection());
+        select(SelectionType::Simple, (0, 9), (3, 19));
+        assert!(session.has_copyable_selection());
+        session.select_all();
+        assert!(session.has_copyable_selection());
+        session.clear_selection();
+        assert!(!session.has_copyable_selection());
+    }
+
+    #[test]
+    fn the_cursor_is_on_screen_unless_hidden_or_scrolled_away() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 20,
+            lines: 3,
+        };
+        let session = Session::idle(1, size, (8, 16), tx, TermOptions::default());
+        crate::blocks::tests::feed_session(&session, "abc");
+        assert_eq!(session.cursor_on_screen(), Some((0, 3)));
+        // Five lines on a screen of three: the cursor is in the last row.
+        crate::blocks::tests::feed_session(&session, "\r\n1\r\n2\r\n3\r\n$ ");
+        assert_eq!(session.cursor_on_screen(), Some((2, 2)));
+        // Scrolled back by two lines, the cursor's line is below the view.
+        session.scroll(2);
+        assert_eq!(session.cursor_on_screen(), None);
+        session.scroll(-1);
+        assert_eq!(session.cursor_on_screen(), None);
+        session.scroll_to_bottom();
+        assert_eq!(session.cursor_on_screen(), Some((2, 2)));
+        // A program hides it (DECTCEM) and shows it again.
+        crate::blocks::tests::feed_session(&session, "\x1b[?25l");
+        assert_eq!(session.cursor_on_screen(), None);
+        crate::blocks::tests::feed_session(&session, "\x1b[?25h");
+        assert_eq!(session.cursor_on_screen(), Some((2, 2)));
     }
 
     #[test]
