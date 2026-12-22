@@ -150,3 +150,8 @@ fn link_guard() {
 fn chord() {
     run("chord", patina_fuzz::chord);
 }
+
+#[test]
+fn prompt() {
+    run("prompt", patina_fuzz::prompt);
+}

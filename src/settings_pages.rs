@@ -1085,14 +1085,27 @@ pub fn terminal<'a>(
         section(Some(tr("Scrollback and selection")), history),
         section(
             Some(tr("Shell")),
-            vec![setting(
-                tr("Shell integration").to_owned(),
-                Some(
-                    tr("Marks prompts and commands in new bash, zsh and fish panes (separators, exit marker, duration; jump with Ctrl+Shift+Up/Down). Only plain local shells are set up; applies to new panes.")
-                        .to_owned(),
+            vec![
+                setting(
+                    tr("Shell integration").to_owned(),
+                    Some(
+                        tr("Marks prompts and commands in new bash, zsh and fish panes (separators, exit marker, duration; jump with Ctrl+Shift+Up/Down). Only plain local shells are set up; applies to new panes.")
+                            .to_owned(),
+                    ),
+                    switch(settings.shell.integration, Change::ShellIntegration),
                 ),
-                switch(settings.shell.integration, Change::ShellIntegration),
-            )],
+                setting(
+                    tr("Highlight user@host").to_owned(),
+                    Some(
+                        tr("Marks user@host in the prompt (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. Output can only colour it, never trigger anything.")
+                            .to_owned(),
+                    ),
+                    switch(
+                        settings.terminal.highlight_user_host,
+                        Change::HighlightUserHost,
+                    ),
+                ),
+            ],
         ),
         section(Some(tr("Notifications")), notification_rows(settings)),
         section(Some(tr("Recording")), crate::settings_hosts::recording_rows(hosts, settings)),

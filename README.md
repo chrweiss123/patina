@@ -329,6 +329,27 @@ fixed options and `--` before the texts, on its own thread and stopped after 3
 seconds; if it is not installed or fails, nothing happens. At most one
 notification per pane every 5 seconds and five per minute are sent.
 
+### user@host in the prompt
+
+Setting **Terminal, Shell, Highlight user@host** (`[terminal]
+highlight_user_host`, on by default). The `user@host` of the newest prompt
+gets a pill behind it in the terminal and is shown in the pane's header row
+next to its name: verdigris, copper for root (user `root` or a `#` prompt),
+red for a live host (the same `live_pattern` as the LIVE mark). It follows
+`sudo -i`, `su`, `ssh` and `exit`: the newest prompt decides, and a prompt
+without `user@host` clears the label.
+
+- With shell integration the prompt's rows are known exactly.
+- Elsewhere (ssh, tsh, root shells) only the line the cursor is on counts,
+  only left of the cursor, and only if it ends there like a prompt:
+  `[user@host dir]$ `, `user@host:dir$ `, `user@host dir # ` (also `%`, `>`;
+  a `(venv) ` in front is fine). Text in the middle of the output never matches.
+
+Output can only colour: nothing is clickable, nothing runs, nothing connects.
+User and host must pass the same checks as hosts Patina connects to, and are
+length-limited. A program can print something that looks like a prompt, so
+the label is a hint, not a proof.
+
 ## Recording output
 
 Right-click a pane and choose **Record output** (or run "Record output" from
@@ -729,6 +750,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Shell integration      | on / off (command blocks; takes effect for new panes) |
 | Terminal           | Notify when long commands finish | on / off, and the minimum duration in seconds (10; 1 to 3600) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
+| Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](#userhost-in-the-prompt)) |
 | Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](#recording-output)) |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](#profiles)) |
 | Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter (see [Snippets](#snippets)) |
@@ -804,6 +826,7 @@ cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
+highlight_user_host = true # pill behind the prompt's user@host, label in the pane header
 
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
@@ -984,6 +1007,9 @@ overridden under Settings, General, Language.
   question, live host guard, bracketed paste), a typed value can never add a
   line break or control character, they are stored in plain text (keep
   secrets out) and never logged (see [Snippets](#snippets)).
+- The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
+  is read from the screen text only; it colours a pill and the header label and
+  never triggers anything.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No

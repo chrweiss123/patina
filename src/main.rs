@@ -68,6 +68,7 @@ mod ticker;
 mod titlebar;
 mod updater;
 mod urlhost;
+mod userhost;
 mod view;
 mod whatsnew;
 
@@ -304,6 +305,8 @@ struct Pane {
     recording: Option<RecordingInfo>,
     /// Name of the profile the shell was started with (`None`: a host pane or another program).
     profile: Option<String>,
+    /// The `user@host` its prompts showed (see `userhost.rs`): only colours and the header row.
+    prompt: userhost::Tracker,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -2000,6 +2003,9 @@ impl App {
                 } else {
                     None
                 };
+                let pills = self.tabs[index].pills_for(handle);
+                let show_user_host = self.settings.terminal.highlight_user_host;
+                let metrics = self.metrics;
                 let Some(pane) = self.tabs[index].panes.get_mut(handle) else {
                     return Task::none();
                 };
@@ -2009,6 +2015,10 @@ impl App {
                         // The event loop wakes the window once more when it ends.
                         if pane.session.take_dead_loop() {
                             return self.end_dead_loop(index, handle);
+                        }
+                        // The prompt's user@host: it only colours and fills the header row.
+                        if show_user_host {
+                            pane.follow_prompt(pills, metrics);
                         }
                         // A pane in a tab that is not shown is neither drawn nor searched now;
                         // `tab_shown` catches up when its tab comes back.
@@ -2877,6 +2887,7 @@ impl App {
         self.apply_terminal_settings();
         self.snippets_changed();
         self.reevaluate_live();
+        self.apply_user_host();
         // A profile may have got another scheme (its panes are drawn from a cache).
         self.note_system_scheme();
         self.clear_profile_pane_caches();
@@ -3414,6 +3425,7 @@ impl App {
         let dragged_name = dragged
             .and_then(|drag| self.pane_by_id(drag.pane))
             .map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()));
+        let show_user_host = self.settings.terminal.highlight_user_host;
         let grid = PaneGrid::new(&tab.panes, |handle, pane, maximized| {
             let focused = handle == tab.focus;
             // A profile with its own scheme paints its pane's text area (and the pane's surface) in it.
@@ -3433,6 +3445,8 @@ impl App {
                 running: pane.status.is_running(),
                 blocks: pane.session.blocks(),
                 palette: scheme.map_or_else(colors::palette, colors::palette_of),
+                prompt: show_user_host.then_some(&pane.prompt),
+                live_pattern: &self.settings.broadcast.live_pattern,
             };
             let id = pane.id;
             let canvas = Element::from(
@@ -3463,6 +3477,15 @@ impl App {
                         // Only a pane of a tab with others can be moved, and not while one is maximised.
                         drag: (several && tab.panes.maximized().is_none())
                             .then_some(Message::PaneDragPress(id)),
+                        user_host: pane
+                            .prompt
+                            .current()
+                            .filter(|_| show_user_host)
+                            .map(|identity| {
+                                let pattern = &self.settings.broadcast.live_pattern;
+                                let tone = userhost::tone(identity, pattern);
+                                (identity.label(), userhost::pill_kind(tone))
+                            }),
                     },
                     move |msg| Message::Rename(id, msg),
                 );
@@ -4825,6 +4848,33 @@ impl App {
         }
     }
 
+    /// Follows the setting for the prompt's `user@host`: switched off, every pane forgets what
+    /// its prompts showed (and loses the header row if nothing else needs it); on, every pane
+    /// looks at its prompt right away. The pills are drawn again either way (the live pattern
+    /// decides their colour).
+    fn apply_user_host(&mut self) {
+        let enabled = self.settings.terminal.highlight_user_host;
+        let metrics = self.metrics;
+        for tab in &mut self.tabs {
+            let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
+            for (handle, pane) in tab.panes.iter_mut() {
+                let broadcasting = broadcast || maximised == Some(*handle);
+                if pane.prompt.has_pills() {
+                    pane.cache.clear();
+                }
+                if enabled {
+                    pane.follow_prompt(broadcasting, metrics);
+                } else {
+                    let had_strip = pane.has_strip(broadcasting);
+                    pane.prompt.clear();
+                    if had_strip != pane.has_strip(broadcasting) {
+                        pane.strip_changed(had_strip, broadcasting, metrics);
+                    }
+                }
+            }
+        }
+    }
+
     /// Pastes `text` into `source` (and, while broadcasting, every participating
     /// pane). Text with a line break bound for several panes waits for confirmation.
     /// A dangerous command for a live host asks instead, in one dialog that also
@@ -6139,18 +6189,37 @@ impl Pane {
             connection: None,
             recording: None,
             profile: None,
+            prompt: userhost::Tracker::default(),
         }
     }
 
     /// Whether the header row above the canvas is shown: with a name or while
     /// renaming, for a live pane (its mark), while its output is recorded (the "REC"
-    /// pill) and while its tab `broadcasting` (the broadcast pill).
+    /// pill), while its tab `broadcasting` (the broadcast pill), and once a prompt
+    /// showed a `user@host` (it stays, so the terminal does not change size with every prompt).
     fn has_strip(&self, broadcasting: bool) -> bool {
         self.name.is_some()
             || self.rename.is_some()
             || self.live
             || self.session.is_recording()
             || broadcasting
+            || self.prompt.header_row()
+    }
+
+    /// Looks at the newest prompt after output (see `userhost.rs`); a changed label or pill
+    /// redraws, and the first `user@host` brings the header row.
+    fn follow_prompt(&mut self, broadcasting: bool, metrics: CellMetrics) {
+        let had_strip = self.has_strip(broadcasting);
+        let changed = {
+            let term = self.session.term.lock();
+            self.prompt.refresh(&term, self.session.blocks())
+        };
+        if changed {
+            self.cache.clear();
+        }
+        if had_strip != self.has_strip(broadcasting) {
+            self.strip_changed(had_strip, broadcasting, metrics);
+        }
     }
 
     /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(broadcasting)`
@@ -10197,6 +10266,51 @@ mod tests {
     }
 
     #[test]
+    fn the_header_row_follows_the_user_and_host_of_the_newest_prompt() {
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        let label = |app: &App| {
+            app.focused()
+                .prompt
+                .current()
+                .map(userhost::Identity::label)
+        };
+        let feed = |app: &mut App, text: &str| {
+            blocks::tests::feed_session(&app.focused().session, text);
+            let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        };
+        feed(&mut app, "Last login from bob@example.com\r\n");
+        assert_eq!(label(&app), None);
+        assert!(!app.focused().has_strip(false));
+        feed(&mut app, "chris@laptop:~$ ");
+        assert_eq!(label(&app).as_deref(), Some("chris@laptop"));
+        assert!(app.focused().has_strip(false), "the label brings the row");
+        // sudo -i, then an ssh hop to a live host: the newest prompt decides.
+        feed(&mut app, "sudo -i\r\nroot@laptop:~# ");
+        assert_eq!(label(&app).as_deref(), Some("root@laptop"));
+        feed(&mut app, "ssh web-live-01\r\nadmin@web-live-01:~$ ");
+        let identity = app.focused().prompt.current().unwrap().clone();
+        assert_eq!(identity.label(), "admin@web-live-01");
+        assert_eq!(
+            userhost::tone(&identity, &app.settings.broadcast.live_pattern),
+            userhost::Tone::Live
+        );
+        // Switched off: no label and no row; output brings nothing back.
+        let mut settings = app.settings.clone();
+        settings.terminal.highlight_user_host = false;
+        let _ = app.update(Message::SettingsChanged(settings.clone()));
+        assert_eq!(label(&app), None);
+        assert!(!app.focused().has_strip(false));
+        feed(&mut app, "exit\r\nchris@laptop:~$ ");
+        assert_eq!(label(&app), None);
+        // On again: the prompt at the cursor is read right away.
+        settings.terminal.highlight_user_host = true;
+        let _ = app.update(Message::SettingsChanged(settings));
+        assert_eq!(label(&app).as_deref(), Some("chris@laptop"));
+        assert!(app.focused().has_strip(false));
+    }
+
+    #[test]
     fn group_tabs_survive_the_session_snapshot() {
         let dir = state_dir("group");
         let file = dir.join("patina").join("session.json");
@@ -11491,6 +11605,7 @@ mod tests {
                         | Change::RestoreSession(_)
                         | Change::Animations(_)
                         | Change::CopyOnSelect(_)
+                        | Change::HighlightUserHost(_)
                         | Change::CursorBlink(_)
                         | Change::ShellIntegration(_)
                         | Change::NotifyEnabled(_)

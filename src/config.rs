@@ -157,6 +157,9 @@ pub struct Terminal {
     pub scrollback_lines: u32,
     /// Also copy to the clipboard when selecting (the primary selection is always set).
     pub copy_on_select: bool,
+    /// The prompt's `user@host` as a pill in the terminal and in the pane's header row
+    /// (see `userhost.rs`).
+    pub highlight_user_host: bool,
 }
 
 /// Host sources for the quick picker and how opened groups are laid out.
@@ -344,6 +347,7 @@ impl Default for Terminal {
             cursor_blink: false,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             copy_on_select: false,
+            highlight_user_host: true,
         }
     }
 }
@@ -1207,6 +1211,11 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.terminal.copy_on_select);
                 true
             }
+            ("terminal", "highlight_user_host") => {
+                self.out.terminal.highlight_user_host =
+                    self.boolean(&name, &value, base.terminal.highlight_user_host);
+                true
+            }
             ("shell", "integration") => {
                 self.out.shell.integration = self.boolean(&name, &value, base.shell.integration);
                 true
@@ -1676,8 +1685,12 @@ pub fn serialize(settings: &Settings) -> String {
         settings.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES)
     ));
     out.push_str(&format!(
-        "copy_on_select = {}\n\n",
+        "copy_on_select = {}\n",
         settings.terminal.copy_on_select
+    ));
+    out.push_str(&format!(
+        "highlight_user_host = {}\n\n",
+        settings.terminal.highlight_user_host
     ));
 
     out.push_str("[shell]\n");
@@ -2187,6 +2200,7 @@ mod tests {
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
         settings.terminal.copy_on_select = true;
+        settings.terminal.highlight_user_host = false;
         settings.notifications = Notifications {
             enabled: false,
             finished_after_secs: 75,
@@ -2244,6 +2258,7 @@ mod tests {
         assert_eq!(settings.terminal.scrollback_lines, 10_000);
         assert_eq!(settings.terminal.cursor_shape, CursorShapeSetting::Block);
         assert!(!settings.terminal.cursor_blink && !settings.terminal.copy_on_select);
+        assert!(settings.terminal.highlight_user_host);
         assert!(settings.keys.is_empty());
         let hosts = &settings.hosts;
         assert!(hosts.ssh_config && hosts.lists && hosts.history && hosts.teleport);

@@ -7,7 +7,7 @@ and manual run, fifteen minutes per target in the weekly scheduled run.
 
 Targets:
 
-- `terminal`: Program output through the PTY tap and OSC 133 scanner into the terminal (OSC 52 off), then titles, colour and size answers, command blocks, OSC 8 links and plain URLs as the GUI handles them
+- `terminal`: Program output through the PTY tap and OSC 133 scanner into the terminal (OSC 52 off), then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `config`: `config.toml`; what Patina writes must read back to the same settings; the `[keys]` table as keymap
 - `session`: `session.json`: validation, restoring the pane layouts, saving again
 - `hosts`: `hosts.toml` (host lists); write and read back
@@ -16,6 +16,7 @@ Targets:
 - `host_list`: The host list of "Open hosts" and the ssh/tsh command line of a pane
 - `link_guard`: The OSC 8 link guard (first line: target, then the visible text) and the URL helpers
 - `chord`: Shortcut texts and the keymap built from them
+- `prompt`: The `user@host` of shell prompts (one text left of the cursor per line): only exact, valid names, only prompts that end at the cursor
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no

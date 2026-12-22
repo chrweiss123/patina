@@ -496,6 +496,31 @@ impl Blocks {
             })
     }
 
+    /// The newest prompt while it waits for a command, once its end is known: its id, its
+    /// first and last grid line, and the column where the command is typed. `None` without
+    /// one, over a full-screen program, or when part of it has left the grid.
+    pub fn open_prompt<T>(&mut self, term: &Term<T>) -> Option<(BlockId, i32, i32, usize)> {
+        self.sync(term);
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let block = self
+            .list
+            .back()
+            .filter(|block| block.state() == State::Prompt)?;
+        let end = block.cmd_start?;
+        let first = self.grid_line(block.prompt_line);
+        let last = self.grid_line(end.line);
+        let top = i64::from(term.topmost_line().0);
+        let bottom = i64::from(term.bottommost_line().0);
+        (top <= first && first <= last && last <= bottom).then_some((
+            block.id,
+            first as i32,
+            last as i32,
+            end.col,
+        ))
+    }
+
     /// First line of the viewport in absolute coordinates.
     pub fn viewport_top<T>(&self, term: &Term<T>) -> i64 {
         self.tracker.scrolled - term.grid().display_offset() as i64

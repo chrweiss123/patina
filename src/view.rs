@@ -32,6 +32,7 @@ use crate::mouse_report::{self, Button};
 use crate::search::{self, Highlight};
 use crate::session::{Listener, PaneId};
 use crate::theme;
+use crate::userhost;
 
 /// Line height as a multiple of the font size.
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
@@ -223,6 +224,10 @@ pub struct TerminalView<'a> {
     pub blocks: &'a blocks::Shared,
     /// The colours of the text area: the window's scheme, or the scheme of the pane's profile.
     pub palette: &'static colors::Palette,
+    /// The `user@host` of the pane's prompts, drawn as pills (`None`: switched off).
+    pub prompt: Option<&'a userhost::Tracker>,
+    /// The live host pattern (red pills).
+    pub live_pattern: &'a str,
 }
 
 #[derive(Default)]
@@ -484,6 +489,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.lock_term();
             let plan = blocks::lock(self.blocks).plan_for(&term);
+            let pills = self
+                .prompt
+                .map_or_else(Vec::new, |prompt| prompt.pills(&term, self.live_pattern));
             paint(
                 frame,
                 &term,
@@ -493,6 +501,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.highlight,
                 self.excluded,
                 &plan,
+                &pills,
                 self.palette,
             );
         });
@@ -1072,6 +1081,26 @@ fn paint_block_lines(frame: &mut Frame, plan: &blocks::Plan, metrics: CellMetric
     }
 }
 
+/// The pills behind the `user@host` of prompts (see `userhost.rs`). Like the block lines they
+/// are drawn before the cells, so the text and its own backgrounds lie above them.
+fn paint_prompt_pills(frame: &mut Frame, pills: &[userhost::Pill], metrics: CellMetrics) {
+    let inset = (metrics.height * 0.08).max(1.0);
+    let pad = metrics.width * 0.35;
+    for pill in pills {
+        let (background, _) = theme::pill_colors(userhost::pill_kind(pill.tone));
+        let size = Size::new(
+            (pill.last - pill.first) as f32 * metrics.width + 2.0 * pad,
+            (metrics.height - 2.0 * inset).max(1.0),
+        );
+        let origin = Point::new(
+            pill.first as f32 * metrics.width - pad,
+            pill.row as f32 * metrics.height + inset,
+        );
+        let path = canvas::Path::rounded_rectangle(origin, size, (size.height / 2.0).into());
+        frame.fill(&path, background);
+    }
+}
+
 /// Width of a text in the interface font.
 pub(crate) fn ui_text_width(text: &str, size: f32) -> f32 {
     let paragraph = Paragraph::with_text(CoreText {
@@ -1146,6 +1175,7 @@ fn paint(
     highlight: Highlight<'_>,
     excluded: bool,
     plan: &blocks::Plan,
+    pills: &[userhost::Pill],
     palette: &colors::Palette,
 ) {
     let content = term.renderable_content();
@@ -1172,6 +1202,9 @@ fn paint(
     frame.fill_rectangle(Point::ORIGIN, frame.size(), base);
     if !plan.is_empty() {
         paint_block_lines(frame, plan, metrics, term.columns());
+    }
+    if !pills.is_empty() {
+        paint_prompt_pills(frame, pills, metrics);
     }
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
@@ -1704,6 +1737,8 @@ mod tests {
             running,
             blocks: session.blocks(),
             palette: colors::palette(),
+            prompt: None,
+            live_pattern: "",
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -1923,6 +1958,8 @@ mod tests {
             running: true,
             blocks: session.blocks(),
             palette: colors::palette(),
+            prompt: None,
+            live_pattern: "",
         };
         let mut st = state();
         st.ctrl = true;
@@ -1999,6 +2036,8 @@ mod tests {
             running,
             blocks: session.blocks(),
             palette: colors::palette(),
+            prompt: None,
+            live_pattern: "",
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();

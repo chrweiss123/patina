@@ -82,6 +82,7 @@ mod patina {
     pub mod titlebar;
     pub mod updater;
     pub mod urlhost;
+    pub mod userhost;
     pub mod view;
     pub mod whatsnew;
 }
@@ -93,5 +94,5 @@ mod input;
 mod stream;
 
 pub use files::{config_toml, hosts_toml, session_json, snippets_toml, theme_file};
-pub use input::{chord, host_list, link_guard};
+pub use input::{chord, host_list, link_guard, prompt};
 pub use stream::terminal;
