@@ -49,15 +49,13 @@ fn take_token() -> Option<String> {
     TOKEN.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
-/// Hands the token back for the (only) window, which ends the startup
+/// Hands the token back for the window `id` (the first one), which ends the startup
 /// notification. Does nothing without a token or outside Wayland.
-pub fn finish<T: Send + 'static>() -> Task<T> {
+pub fn finish_for<T: Send + 'static>(id: iced::window::Id) -> Task<T> {
     if TOKEN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         return Task::none();
     }
-    iced::window::oldest()
-        .and_then(|id| iced::window::run(id, activate))
-        .discard()
+    iced::window::run(id, activate).discard()
 }
 
 fn activate(window: &dyn iced::window::Window) {

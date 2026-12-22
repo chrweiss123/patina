@@ -78,6 +78,7 @@ mod urlhost;
 mod userhost;
 mod view;
 mod whatsnew;
+mod windows;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -107,6 +108,7 @@ use search::{SearchMsg, SearchState};
 use session::{sanitize_title, GridSize, PaneId, Session};
 use titlebar::{Bar, TabId, TabLabel};
 use view::{measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent};
+use windows::in_window;
 
 const APP_TITLE: &str = "Patina";
 /// Window icon (256 px), embedded in the binary.
@@ -249,29 +251,17 @@ fn main() -> iced::Result {
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
         logging::set_setting(settings.general.log_level);
     }
-    let mut app = iced::application(App::new, App::update, App::view);
+    // A daemon: the app opens and closes its windows itself (`App::open_window`) and ends when
+    // the last tab is closed.
+    let mut app = iced::daemon(App::new, App::update, App::view_of);
     for font in fonts::FONT_FILES {
         app = app.font(font);
     }
     let result = app
         .default_font(fonts::UI_FONT)
-        .title(App::title)
-        .theme(App::theme)
+        .title(App::title_of)
+        .theme(App::theme_of)
         .subscription(App::subscription)
-        // The close request is handled by the app so the layout is saved first.
-        .exit_on_close_request(false)
-        .window(iced::window::Settings {
-            size: scaled_size(INITIAL_SIZE),
-            min_size: Some(scaled_size(MIN_SIZE)),
-            icon: window_icon(),
-            // The title bar (titlebar.rs) replaces the window decorations.
-            decorations: false,
-            platform_specific: iced::window::settings::PlatformSpecific {
-                application_id: "io.github.chrweiss123.Patina".to_owned(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
         .run();
     // The window is gone and every recording has been told to finish: a writer that is
     // still busy (a slow disk) gets a little longer, so the last lines are not lost.
@@ -421,6 +411,8 @@ impl Tab {
 /// One window: its tabs and everything shown on top of them (menus, cards, confirmations).
 /// Only the settings dialog is shared by all windows (see `App::settings_dialog`).
 struct Win {
+    /// The window on the screen (`None` in tests, which open none).
+    window: Option<iced::window::Id>,
     tabs: Vec<Tab>,
     /// Index of the visible tab in `tabs`.
     active: usize,
@@ -489,6 +481,7 @@ impl Win {
     /// A window without tabs yet (the caller adds the first one), of the initial size.
     fn new() -> Self {
         Self {
+            window: None,
             tabs: Vec::new(),
             active: 0,
             menu: None,
@@ -668,6 +661,8 @@ enum UpdateState {
 
 #[derive(Clone)]
 enum Message {
+    /// A message of the window `Id` (from its view or its events); dropped once it is closed.
+    In(iced::window::Id, Box<Message>),
     /// The updater reports a newer version.
     UpdateFound(updater::Available),
     /// "Update now".
@@ -854,7 +849,11 @@ impl App {
         let mut app = app;
         // The system's animation setting is asked once now, in the background.
         let system = app.check_system_animations(Instant::now());
-        (app, Task::batch([task, startup::finish(), system]))
+        // The first window; the launcher's startup notification ends once it exists.
+        let (id, open) = iced::window::open(Self::window_settings(scaled_size(INITIAL_SIZE)));
+        app.w.window = Some(id);
+        let open = open.then(startup::finish_for);
+        (app, Task::batch([task, open, system]))
     }
 
     /// Debug builds only: `PATINA_DEBUG_PAGE=appearance` (or another page name) opens the settings on
@@ -1890,11 +1889,9 @@ impl App {
         (!title.is_empty()).then_some(title)
     }
 
-    /// Window commands go to the application's (only) window.
-    fn window_task(
-        task: impl Fn(iced::window::Id) -> Task<Message> + Send + 'static,
-    ) -> Task<Message> {
-        iced::window::oldest().and_then(task)
+    /// A command for the window of `self.w` (none in tests, which open no window).
+    fn window_task(&self, task: impl FnOnce(iced::window::Id) -> Task<Message>) -> Task<Message> {
+        self.w.window.map_or_else(Task::none, task)
     }
 
     fn update_title(&mut self, event: titlebar::Event) -> Task<Message> {
@@ -1947,7 +1944,7 @@ impl App {
                     .last_bar_press
                     .is_some_and(|last| now.duration_since(last) < DOUBLE_CLICK_INTERVAL);
                 self.w.last_bar_press = (!double).then_some(now);
-                return Self::window_task(move |id| {
+                return self.window_task(move |id| {
                     if double {
                         iced::window::toggle_maximize(id)
                     } else {
@@ -1955,11 +1952,11 @@ impl App {
                     }
                 });
             }
-            Bar::Minimize => return Self::window_task(|id| iced::window::minimize(id, true)),
-            Bar::ToggleMaximize => return Self::window_task(iced::window::toggle_maximize),
+            Bar::Minimize => return self.window_task(|id| iced::window::minimize(id, true)),
+            Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_quit(),
             Bar::Resize(direction) => {
-                return Self::window_task(move |id| iced::window::drag_resize(id, direction))
+                return self.window_task(move |id| iced::window::drag_resize(id, direction))
             }
             Bar::Wheel(delta) => {
                 let layout = self.strip();
@@ -1976,6 +1973,16 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         #[cfg(debug_assertions)]
         debug_panic::on_update();
+        let message = match message {
+            Message::In(id, message) => {
+                // A message of a window that is closed meanwhile has nothing left to act on.
+                if self.w.window != Some(id) {
+                    return Task::none();
+                }
+                *message
+            }
+            message => message,
+        };
         let before = self.tab_view_state();
         let shown_before = self.w.tabs.get(self.w.active).map(|tab| tab.id);
         let animations_before = self.settings.general.animations;
@@ -2012,7 +2019,7 @@ impl App {
             return Task::none();
         }
         let min = scaled_size(MIN_SIZE);
-        Self::window_task(move |id| iced::window::set_min_size(id, Some(min)))
+        self.window_task(move |id| iced::window::set_min_size(id, Some(min)))
     }
 
     /// What decides the tab strip position and the search focus: the active
@@ -2065,6 +2072,8 @@ impl App {
 
     fn update_message(&mut self, message: Message) -> Task<Message> {
         match message {
+            // Unwrapped by `update`.
+            Message::In(..) => {}
             Message::SettingsChanged(settings) => {
                 let settings = settings.clamped();
                 if settings != self.settings {
@@ -2595,8 +2604,9 @@ impl App {
                 if let Some(palette) = &mut self.w.palette {
                     palette.set_visible(palette::visible_rows(size));
                 }
-                return Self::window_task(|id| {
-                    iced::window::is_maximized(id).map(Message::Maximized)
+                return self.window_task(|id| {
+                    iced::window::is_maximized(id)
+                        .map(move |maximized| in_window(id, Message::Maximized(maximized)))
                 });
             }
             Message::Maximized(maximized) => self.w.maximized = maximized,
@@ -4552,30 +4562,38 @@ impl App {
         let mut subscriptions = vec![
             // The search bar's input field handles Escape and Alt+C first; they
             // still apply to the search. Everything else only arrives if it was left unhandled.
-            iced::event::listen_with(|event, status, _window| match event {
-                iced::Event::Keyboard(event) if debug_keys() && debug_key_event(&event, status) => {
-                    None
-                }
-                iced::Event::Keyboard(event) if status == iced::event::Status::Captured => {
-                    Some(Message::SearchKey(event))
-                }
-                iced::Event::Keyboard(event) => Some(Message::Key(event)),
-                iced::Event::Window(iced::window::Event::Focused) => {
-                    Some(Message::WindowFocus(true))
-                }
-                iced::Event::Window(iced::window::Event::Unfocused) => {
-                    Some(Message::WindowFocus(false))
-                }
-                iced::Event::Mouse(iced::mouse::Event::CursorLeft) => Some(Message::PointerLeft),
-                _ => None,
+            iced::event::listen_with(|event, status, window| {
+                let message = match event {
+                    iced::Event::Keyboard(event)
+                        if debug_keys() && debug_key_event(&event, status) =>
+                    {
+                        None
+                    }
+                    iced::Event::Keyboard(event) if status == iced::event::Status::Captured => {
+                        Some(Message::SearchKey(event))
+                    }
+                    iced::Event::Keyboard(event) => Some(Message::Key(event)),
+                    iced::Event::Window(iced::window::Event::Focused) => {
+                        Some(Message::WindowFocus(true))
+                    }
+                    iced::Event::Window(iced::window::Event::Unfocused) => {
+                        Some(Message::WindowFocus(false))
+                    }
+                    iced::Event::Mouse(iced::mouse::Event::CursorLeft) => {
+                        Some(Message::PointerLeft)
+                    }
+                    _ => None,
+                };
+                message.map(|message| in_window(window, message))
             }),
             if self.settings.general.check_updates {
                 updater::subscription().map(Message::UpdateFound)
             } else {
                 Subscription::none()
             },
-            iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
-            iced::window::close_requests().map(|_| Message::CloseRequested),
+            iced::window::resize_events()
+                .map(|(id, size)| in_window(id, Message::WindowResized(size))),
+            iced::window::close_requests().map(|id| in_window(id, Message::CloseRequested)),
         ];
         // One timer for both chores (each message makes the window redraw); it only
         // exists while a chore has something to do: the layout is remembered, or
@@ -4585,41 +4603,43 @@ impl App {
         }
         // A pressed tab follows the pointer; the release can happen anywhere in the window.
         if self.w.tab_drag.is_some() {
-            subscriptions.push(iced::event::listen_with(
-                |event, _status, _window| match event {
+            subscriptions.push(iced::event::listen_with(|event, _status, window| {
+                let message = match event {
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-                        Some(Message::TabDragMove(position))
+                        Message::TabDragMove(position)
                     }
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                         iced::mouse::Button::Left,
-                    )) => Some(Message::TabDragEnd),
-                    _ => None,
-                },
-            ));
+                    )) => Message::TabDragEnd,
+                    _ => return None,
+                };
+                Some(in_window(window, message))
+            }));
         }
         // While a tab is renamed, a click elsewhere keeps the name (the field lost the focus).
         if self.w.tab_rename.is_some() {
-            subscriptions.push(iced::event::listen_with(|event, _status, _window| {
+            subscriptions.push(iced::event::listen_with(|event, _status, window| {
                 matches!(
                     event,
                     iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
                 )
-                .then_some(Message::TabRenameClick)
+                .then(|| in_window(window, Message::TabRenameClick))
             }));
         }
         // A pane name is pressed: follow the pointer and the release anywhere in the window.
         if self.w.pane_drag.is_some() {
-            subscriptions.push(iced::event::listen_with(
-                |event, _status, _window| match event {
+            subscriptions.push(iced::event::listen_with(|event, _status, window| {
+                let message = match event {
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-                        Some(Message::PaneDragMove(position))
+                        Message::PaneDragMove(position)
                     }
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                         iced::mouse::Button::Left,
-                    )) => Some(Message::PaneDragRelease),
-                    _ => None,
-                },
-            ));
+                    )) => Message::PaneDragRelease,
+                    _ => return None,
+                };
+                Some(in_window(window, message))
+            }));
         }
         subscriptions.push(self.blink_subscription());
         // The frame tick exists only while a transition is in flight.
