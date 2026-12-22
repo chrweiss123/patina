@@ -263,6 +263,17 @@ impl State {
         self.offset = offset;
     }
 
+    /// The range of rows the list builds: the visible ones with a screenful of margin on both sides
+    /// (a fast scroll never shows an unbuilt row).
+    fn built_rows(&self) -> (usize, usize) {
+        let pitch = picker::row_height();
+        let first_visible = (self.offset.max(0.0) / pitch).floor() as usize;
+        let margin = self.visible.max(MIN_VISIBLE_ROWS);
+        let first = first_visible.saturating_sub(margin).min(self.rows.len());
+        let end = (first_visible + self.visible + margin).min(self.rows.len()).max(first);
+        (first, end)
+    }
+
     /// The scroll offset that brings the selected row into view, if it is not.
     pub fn scroll_target(&self) -> Option<f32> {
         if self.rows.is_empty() {
@@ -355,7 +366,13 @@ impl State {
             let empty = container(text(tr("No results")).size(dim::font_ui()).color(t.text_tertiary)).padding(dim::space_xl());
             return container(empty).height(Length::Fixed(2.0 * pitch)).width(Length::Fill).into();
         }
-        let rows = column(self.rows.iter().enumerate().map(|(index, item)| self.row_view(index, item)));
+        // Only the rows near the visible part are built; spacers of the same height stand in for the
+        // rest (every redraw of the window rebuilds this list, up to 200 rows with styled titles).
+        let (first, end) = self.built_rows();
+        let spacer = |rows: usize| iced::widget::space::vertical().height(Length::Fixed(rows as f32 * pitch));
+        let rows = column![spacer(first)]
+            .extend(self.rows.iter().enumerate().skip(first).take(end - first).map(|(index, item)| self.row_view(index, item)))
+            .push(spacer(self.rows.len() - end));
         scrollable(container(rows).padding(Padding { right: dim::space_l(), ..Padding::ZERO }).width(Length::Fill))
             .direction(theme::scroll_vertical())
             .id(self.list_id.clone())
@@ -604,6 +621,44 @@ mod tests {
         state.selected = 3;
         state.scrolled(0.0);
         assert_eq!(state.scroll_target(), Some(pitch));
+    }
+
+    #[test]
+    fn only_rows_near_the_visible_part_are_built() {
+        let many: Vec<PaletteEntry> = (0..200)
+            .map(|n| PaletteEntry {
+                id: format!("action:{n}"),
+                kind: crate::palette_entries::Kind::Action,
+                title: format!("Entry {n}"),
+                alt_title: None,
+                hint: None,
+                shortcut: None,
+                command: Command::SettingsPage(Category::Appearance),
+            })
+            .collect();
+        let mut state = State::new(many, &Mru::default(), MAX_VISIBLE_ROWS);
+        assert_eq!(state.rows.len(), 200);
+        let (first, end) = state.built_rows();
+        assert_eq!(first, 0);
+        assert!(end <= 2 * MAX_VISIBLE_ROWS + MIN_VISIBLE_ROWS && end >= MAX_VISIBLE_ROWS, "{end}");
+        // At the end the last row is built, and not everything before it.
+        state.navigate(KeyCommand::Last);
+        let target = state.scroll_target().expect("the last row is below the visible part");
+        state.scrolled(target);
+        let (first, end) = state.built_rows();
+        assert_eq!(end, 200);
+        assert!(first > 100 && 200 - first < 3 * MAX_VISIBLE_ROWS, "{first}");
+        assert!(first <= state.selected && state.selected < end);
+        // Every position of the list builds without leaving the selected row out.
+        for step in 0..200 {
+            state.selected = step;
+            if let Some(target) = state.scroll_target() {
+                state.scrolled(target);
+            }
+            let (first, end) = state.built_rows();
+            assert!(first <= step && step < end, "row {step} is built ({first}..{end})");
+        }
+        let _ = state.view(1.0);
     }
 
     #[test]
