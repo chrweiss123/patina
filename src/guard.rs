@@ -16,11 +16,11 @@ use iced::{Element, Length};
 
 use crate::broadcast::Origin;
 use crate::focus::{self, Scope, Spec};
+use crate::i18n::{fill, tr};
 use crate::icons::Glyph;
 use crate::overlay::{self, CardKind, Place};
-use crate::theme::{self, ButtonKind, PillKind};
-use crate::i18n::{fill, tr};
 use crate::session::PaneId;
+use crate::theme::{self, ButtonKind, PillKind};
 
 // ---------------------------------------------------------------------------
 // Live hosts
@@ -42,19 +42,29 @@ use crate::session::PaneId;
 ///
 /// A `user@` in front of the host is ignored.
 pub fn is_live(host: &str, pattern: &str) -> bool {
-    let host = host.rsplit('@').next().unwrap_or(host).trim().to_lowercase();
+    let host = host
+        .rsplit('@')
+        .next()
+        .unwrap_or(host)
+        .trim()
+        .to_lowercase();
     if host.is_empty() {
         return false;
     }
     let host: Vec<char> = host.chars().collect();
-    pattern.split(',').map(str::trim).filter(|entry| !entry.is_empty()).any(|entry| {
-        let entry: Vec<char> = entry.to_lowercase().chars().collect();
-        if entry.iter().any(|c| matches!(c, '*' | '?')) {
-            glob(&entry, &host)
-        } else {
-            host.windows(entry.len()).any(|window| window == entry.as_slice())
-        }
-    })
+    pattern
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| {
+            let entry: Vec<char> = entry.to_lowercase().chars().collect();
+            if entry.iter().any(|c| matches!(c, '*' | '?')) {
+                glob(&entry, &host)
+            } else {
+                host.windows(entry.len())
+                    .any(|window| window == entry.as_slice())
+            }
+        })
 }
 
 /// Glob match of the whole `text` with `*` and `?` (iterative, no recursion).
@@ -243,7 +253,9 @@ fn is_assignment(word: &str) -> bool {
         return false;
     };
     let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
@@ -259,7 +271,25 @@ fn strip_wrappers(words: &[String]) -> &[String] {
             word if is_assignment(word) => 1,
             word => match base_name(word) {
                 // Short options that take a value, then long ones.
-                "sudo" => 1 + options(&rest[1..], "uUgpChDrRtT", &["user", "other-user", "group", "prompt", "close-from", "host", "chdir", "role", "type", "chroot", "command-timeout"]),
+                "sudo" => {
+                    1 + options(
+                        &rest[1..],
+                        "uUgpChDrRtT",
+                        &[
+                            "user",
+                            "other-user",
+                            "group",
+                            "prompt",
+                            "close-from",
+                            "host",
+                            "chdir",
+                            "role",
+                            "type",
+                            "chroot",
+                            "command-timeout",
+                        ],
+                    )
+                }
                 "doas" => 1 + options(&rest[1..], "uC", &[]),
                 "env" => 1 + options(&rest[1..], "uCS", &["unset", "chdir", "split-string"]),
                 "nice" => 1 + options(&rest[1..], "n", &["adjustment"]),
@@ -358,7 +388,11 @@ struct Args<'a> {
 }
 
 fn split_args(args: &[String]) -> Args<'_> {
-    let mut out = Args { words: Vec::new(), letters: Vec::new(), positional: Vec::new() };
+    let mut out = Args {
+        words: Vec::new(),
+        letters: Vec::new(),
+        positional: Vec::new(),
+    };
     let mut only_positional = false;
     for arg in args {
         if only_positional || arg == "-" || !arg.starts_with('-') {
@@ -381,8 +415,13 @@ fn has_option(args: &Args, spelling: &str) -> bool {
         return true;
     }
     // A single letter may also sit in a bundle; numbers and words may not.
-    match spelling.strip_prefix('-').map(|rest| rest.chars().collect::<Vec<_>>()) {
-        Some(letters) if letters.len() == 1 && letters[0].is_ascii_alphabetic() => args.letters.contains(&letters[0]),
+    match spelling
+        .strip_prefix('-')
+        .map(|rest| rest.chars().collect::<Vec<_>>())
+    {
+        Some(letters) if letters.len() == 1 && letters[0].is_ascii_alphabetic() => {
+            args.letters.contains(&letters[0])
+        }
         _ => false,
     }
 }
@@ -393,7 +432,10 @@ fn rule_matches(rule: &str, words: &[String]) -> bool {
         return false;
     };
     let (rule_name, name) = (base_name(rule_name), base_name(name));
-    let name_matches = name == rule_name || name.strip_prefix(rule_name).is_some_and(|rest| rest.starts_with('.'));
+    let name_matches = name == rule_name
+        || name
+            .strip_prefix(rule_name)
+            .is_some_and(|rest| rest.starts_with('.'));
     if rule_name.is_empty() || !name_matches {
         return false;
     }
@@ -403,14 +445,17 @@ fn rule_matches(rule: &str, words: &[String]) -> bool {
         if rule_word.starts_with('-') && rule_word != "-" {
             // A rule bundle `-rf` asks for each of its letters; `-9` and `--force` are one option.
             let rest = &rule_word[1..];
-            let wanted: Vec<String> = if !rule_word.starts_with("--") && rest.chars().all(|c| c.is_ascii_alphabetic()) {
-                rest.chars().map(|c| format!("-{c}")).collect()
-            } else {
-                vec![rule_word.to_owned()]
-            };
-            let found = wanted
-                .iter()
-                .all(|flag| alternatives(rule_name, flag).iter().any(|spelling| has_option(&args, spelling)));
+            let wanted: Vec<String> =
+                if !rule_word.starts_with("--") && rest.chars().all(|c| c.is_ascii_alphabetic()) {
+                    rest.chars().map(|c| format!("-{c}")).collect()
+                } else {
+                    vec![rule_word.to_owned()]
+                };
+            let found = wanted.iter().all(|flag| {
+                alternatives(rule_name, flag)
+                    .iter()
+                    .any(|spelling| has_option(&args, spelling))
+            });
             if !found {
                 return false;
             }
@@ -744,7 +789,10 @@ pub enum Msg {
 /// The command as shown in the confirmation: one line, control characters
 /// replaced, long ones shortened.
 fn shown_command(line: &str) -> String {
-    let flat: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let flat: String = line
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     let flat = flat.trim();
     if flat.chars().count() > MAX_COMMAND_CHARS {
         let mut cut: String = flat.chars().take(MAX_COMMAND_CHARS - 1).collect();
@@ -759,9 +807,16 @@ fn shown_command(line: &str) -> String {
 pub fn question(pending: &PendingRun) -> String {
     let command = shown_command(&pending.warning.line);
     let count = pending.warning.hosts.len();
-    let template = if count == 1 { tr("Run “{command}” on 1 live host?") } else { tr("Run “{command}” on {count} live hosts?") };
+    let template = if count == 1 {
+        tr("Run “{command}” on 1 live host?")
+    } else {
+        tr("Run “{command}” on {count} live hosts?")
+    };
     // The count first: the command is user text and may contain "{count}".
-    fill(template, &[("count", &count.to_string()), ("command", &command)])
+    fill(
+        template,
+        &[("count", &count.to_string()), ("command", &command)],
+    )
 }
 
 /// For a paste into several panes: the line the multi-line paste confirmation
@@ -773,26 +828,42 @@ pub fn paste_note(pending: &PendingRun) -> Option<String> {
         _ => return None,
     };
     let text = String::from_utf8_lossy(&pending.bytes).into_owned();
-    let paste = crate::broadcast::PendingPaste { source, text, panes: pending.targets.len(), snippet };
+    let paste = crate::broadcast::PendingPaste {
+        source,
+        text,
+        panes: pending.targets.len(),
+        snippet,
+    };
     (paste.panes > 1).then(|| crate::broadcast::question(&paste))
 }
 
 /// The live host names listed in the confirmation, at most `MAX_HOSTS_SHOWN`,
 /// then "and N more".
 pub fn host_lines(hosts: &[String]) -> Vec<String> {
-    let mut lines: Vec<String> = hosts.iter().take(MAX_HOSTS_SHOWN).map(|host| shown_command(host)).collect();
+    let mut lines: Vec<String> = hosts
+        .iter()
+        .take(MAX_HOSTS_SHOWN)
+        .map(|host| shown_command(host))
+        .collect();
     if hosts.len() > MAX_HOSTS_SHOWN {
-        lines.push(fill(tr("and {count} more"), &[("count", &(hosts.len() - MAX_HOSTS_SHOWN).to_string())]));
+        lines.push(fill(
+            tr("and {count} more"),
+            &[("count", &(hosts.len() - MAX_HOSTS_SHOWN).to_string())],
+        ));
     }
     lines
 }
 
 /// The "LIVE" pill in a live pane's header row.
 pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
-    container(text(tr("LIVE")).size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))
-        .padding(theme::pill_padding())
-        .style(theme::pill_style(theme::PillKind::Live))
-        .into()
+    container(
+        text(tr("LIVE"))
+            .size(theme::dim::font_caption())
+            .font(crate::fonts::UI_SEMIBOLD),
+    )
+    .padding(theme::pill_padding())
+    .style(theme::pill_style(theme::PillKind::Live))
+    .into()
 }
 
 /// The modal confirmation before a dangerous command reaches live hosts.
@@ -802,25 +873,50 @@ pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
 pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
     let t = theme::tokens();
     // A paste (or a snippet without Enter) only inserts text; the rest runs something.
-    let run = if matches!(pending.origin, Origin::Paste(_) | Origin::Snippet(_, false)) { "Paste" } else { "Run" };
-    let header = row![overlay::icon_tile(Glyph::Warning, PillKind::Live), text(question(pending)).size(theme::dim::font_heading()).font(crate::fonts::UI_SEMIBOLD).width(Length::Fill)]
-        .spacing(theme::dim::space_l())
-        .align_y(iced::Alignment::Center);
+    let run = if matches!(pending.origin, Origin::Paste(_) | Origin::Snippet(_, false)) {
+        "Paste"
+    } else {
+        "Run"
+    };
+    let header = row![
+        overlay::icon_tile(Glyph::Warning, PillKind::Live),
+        text(question(pending))
+            .size(theme::dim::font_heading())
+            .font(crate::fonts::UI_SEMIBOLD)
+            .width(Length::Fill)
+    ]
+    .spacing(theme::dim::space_l())
+    .align_y(iced::Alignment::Center);
     let mut content = column![header].spacing(theme::dim::scaled(14.0));
     if let Some(note) = paste_note(pending) {
-        content = content.push(text(note).size(theme::dim::font_ui()).color(t.text_secondary));
+        content = content.push(
+            text(note)
+                .size(theme::dim::font_ui())
+                .color(t.text_secondary),
+        );
     }
-    let hosts = column(
-        host_lines(&pending.warning.hosts)
-            .into_iter()
-            .map(|host| text(host).size(theme::dim::font_small()).font(crate::fonts::TERMINAL_FONT).color(t.text_icon).into()),
-    )
+    let hosts = column(host_lines(&pending.warning.hosts).into_iter().map(|host| {
+        text(host)
+            .size(theme::dim::font_small())
+            .font(crate::fonts::TERMINAL_FONT)
+            .color(t.text_icon)
+            .into()
+    }))
     .spacing(theme::dim::scaled(3.0));
-    content = content.push(overlay::inset(hosts).padding([theme::dim::space_m(), theme::dim::space_l()]).width(Length::Fill));
-    let rule = fill(tr("Matches the rule “{rule}”."), &[("rule", &shown_command(&pending.warning.rule))]);
+    content = content.push(
+        overlay::inset(hosts)
+            .padding([theme::dim::space_m(), theme::dim::space_l()])
+            .width(Length::Fill),
+    );
+    let rule = fill(
+        tr("Matches the rule “{rule}”."),
+        &[("rule", &shown_command(&pending.warning.rule))],
+    );
     content = content.push(overlay::hint(rule));
     if pending.warning.uncertain {
-        content = content.push(overlay::hint(tr("The line was edited in ways Patina cannot follow; the shell may see more.")));
+        content = content.push(overlay::hint(tr(
+            "The line was edited in ways Patina cannot follow; the shell may see more.",
+        )));
     }
     content = content.push(overlay::hint(tr("Enter cancels, Ctrl+Enter confirms.")));
     // Cancel is the default (Enter, Escape, a click beside the card); only this button or Ctrl+Enter runs.
@@ -828,12 +924,22 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
     let buttons = focus::scoped(Scope::RunConfirm, shown, || {
         row![
             iced::widget::space::horizontal(),
-            focus::control(overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)), Spec::press(Some(Msg::Cancel)), radius),
-            focus::control(overlay::action(tr(run), ButtonKind::Danger, Some(Msg::Run)), Spec::press(Some(Msg::Run)), radius),
+            focus::control(
+                overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
+                Spec::press(Some(Msg::Cancel)),
+                radius
+            ),
+            focus::control(
+                overlay::action(tr(run), ButtonKind::Danger, Some(Msg::Run)),
+                Spec::press(Some(Msg::Run)),
+                radius
+            ),
         ]
         .spacing(theme::dim::space_m())
     });
-    let card = overlay::card(content.push(buttons), CardKind::Panel, anim).padding(theme::dim::scaled(22.0)).width(Length::Fixed(theme::dim::confirm_width()));
+    let card = overlay::card(content.push(buttons), CardKind::Panel, anim)
+        .padding(theme::dim::scaled(22.0))
+        .width(Length::Fixed(theme::dim::confirm_width()));
     overlay::modal(card, Place::Center, Some(Msg::Cancel), anim)
 }
 
@@ -849,10 +955,25 @@ mod tests {
     #[test]
     fn live_hosts_default_pattern() {
         let pattern = crate::config::DEFAULT_LIVE_PATTERN;
-        for host in ["dns-live-01", "DNS-LIVE-01", "web-live-a.example.com", "root@db-live-2", "a-live-"] {
+        for host in [
+            "dns-live-01",
+            "DNS-LIVE-01",
+            "web-live-a.example.com",
+            "root@db-live-2",
+            "a-live-",
+        ] {
             assert!(is_live(host, pattern), "{host}");
         }
-        for host in ["dns-live01", "live-dns-01", "dns-live", "dnslive-01", "deliver-01", "", "dns-test-01", "-live"] {
+        for host in [
+            "dns-live01",
+            "live-dns-01",
+            "dns-live",
+            "dnslive-01",
+            "deliver-01",
+            "",
+            "dns-test-01",
+            "-live",
+        ] {
             assert!(!is_live(host, pattern), "{host}");
         }
     }
@@ -860,9 +981,15 @@ mod tests {
     #[test]
     fn live_hosts_globs_and_lists() {
         assert!(is_live("prod-db1", "prod-*"));
-        assert!(!is_live("db-prod-1", "prod-*"), "a glob matches the whole name");
+        assert!(
+            !is_live("db-prod-1", "prod-*"),
+            "a glob matches the whole name"
+        );
         assert!(is_live("db-prod-1", "*prod*"));
-        assert!(is_live("web1.live.example.com", "staging, *.live.example.com"));
+        assert!(is_live(
+            "web1.live.example.com",
+            "staging, *.live.example.com"
+        ));
         assert!(is_live("staging", " staging ,*.live.example.com"));
         assert!(is_live("db7", "db?"));
         assert!(!is_live("db17", "db?"));
@@ -931,12 +1058,26 @@ mod tests {
         ] {
             assert_eq!(check(line).as_deref(), Some("rm -rf"), "{line}");
         }
-        for line in ["rm -r dir", "rm -f file", "rm file", "rm -- -rf", "rm ./-rf", "rm --recursive dir", "rm -i -r x"] {
+        for line in [
+            "rm -r dir",
+            "rm -f file",
+            "rm file",
+            "rm -- -rf",
+            "rm ./-rf",
+            "rm --recursive dir",
+            "rm -i -r x",
+        ] {
             assert_eq!(check(line), None, "{line}");
         }
         // A rule written as a bundle in another order is the same rule.
-        assert_eq!(dangerous("rm -r -f x", &["rm -fr".to_owned()]).as_deref(), Some("rm -fr"));
-        assert_eq!(dangerous("rm -rf x", &["rm --force".to_owned()]).as_deref(), Some("rm --force"));
+        assert_eq!(
+            dangerous("rm -r -f x", &["rm -fr".to_owned()]).as_deref(),
+            Some("rm -fr")
+        );
+        assert_eq!(
+            dangerous("rm -rf x", &["rm --force".to_owned()]).as_deref(),
+            Some("rm --force")
+        );
         // A numeric option is a whole word, not a bundle of digits.
         assert_eq!(check("kill -19 1"), None);
         assert_eq!(check("kill -9 12"), None);
@@ -998,7 +1139,11 @@ mod tests {
         ] {
             assert!(check(line).is_some(), "{line:?}");
         }
-        assert_eq!(check("echo x 2>&1"), None, "a redirection is not a command separator");
+        assert_eq!(
+            check("echo x 2>&1"),
+            None,
+            "a redirection is not a command separator"
+        );
         assert_eq!(check("reboot_now"), None);
     }
 
@@ -1042,7 +1187,11 @@ mod tests {
         ] {
             assert!(check(line).is_some(), "{line:?}");
         }
-        assert_eq!(check("sudo -u reboot ls"), None, "-u takes the next word as its value");
+        assert_eq!(
+            check("sudo -u reboot ls"),
+            None,
+            "-u takes the next word as its value"
+        );
         assert_eq!(check("bash script.sh"), None);
     }
 
@@ -1062,14 +1211,38 @@ mod tests {
 
     #[test]
     fn dangerous_custom_rules() {
-        let rules: Vec<String> = ["  git push --force  ", "", "   ", "/sbin/fdisk", "docker rm -f"].map(String::from).to_vec();
-        assert_eq!(dangerous("git push --force origin", &rules).as_deref(), Some("git push --force"));
-        assert_eq!(dangerous("git push origin --force", &rules).as_deref(), Some("git push --force"));
+        let rules: Vec<String> = [
+            "  git push --force  ",
+            "",
+            "   ",
+            "/sbin/fdisk",
+            "docker rm -f",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            dangerous("git push --force origin", &rules).as_deref(),
+            Some("git push --force")
+        );
+        assert_eq!(
+            dangerous("git push origin --force", &rules).as_deref(),
+            Some("git push --force")
+        );
         assert_eq!(dangerous("git push origin", &rules), None);
-        assert_eq!(dangerous("fdisk /dev/sda", &rules).as_deref(), Some("/sbin/fdisk"));
-        assert_eq!(dangerous("docker rm -f abc", &rules).as_deref(), Some("docker rm -f"));
+        assert_eq!(
+            dangerous("fdisk /dev/sda", &rules).as_deref(),
+            Some("/sbin/fdisk")
+        );
+        assert_eq!(
+            dangerous("docker rm -f abc", &rules).as_deref(),
+            Some("docker rm -f")
+        );
         assert_eq!(dangerous("ls", &rules), None);
-        assert_eq!(dangerous("rm -rf /", &[]), None, "no rules, no confirmation");
+        assert_eq!(
+            dangerous("rm -rf /", &[]),
+            None,
+            "no rules, no confirmation"
+        );
         // The first matching rule is reported.
         let rules: Vec<String> = ["rm", "rm -rf"].map(String::from).to_vec();
         assert_eq!(dangerous("rm -rf x", &rules).as_deref(), Some("rm"));
@@ -1083,7 +1256,9 @@ mod tests {
         for _ in 0..3000 {
             let mut text = String::new();
             for _ in 0..(state % 40) {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 text.push(alphabet[(state >> 33) as usize % alphabet.len()]);
             }
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -1139,7 +1314,10 @@ mod tests {
         assert_eq!(buffer.line(), "");
         assert_eq!(buffer.feed(b"\n").as_deref(), Some(""));
         // Several lines in one chunk (a paste without bracketed paste mode).
-        assert_eq!(buffer.feed(b"cd /\rreboot\rls").as_deref(), Some("cd /\nreboot"));
+        assert_eq!(
+            buffer.feed(b"cd /\rreboot\rls").as_deref(),
+            Some("cd /\nreboot")
+        );
         assert_eq!(buffer.line(), "ls");
         assert_eq!(buffer.peek(b" -l\n").as_deref(), Some("ls -l"));
         // Ctrl+C resets, also an uncertain line.
@@ -1169,25 +1347,25 @@ mod tests {
     #[test]
     fn line_buffer_uncertain_after_movement() {
         for keys in [
-            &b"\x1b[A"[..],   // Up (history)
-            b"\x1b[B",        // Down
-            b"\x1b[D",        // Left
-            b"\x1b[C",        // Right
-            b"\x1bOD",        // Left in application cursor mode
-            b"\x1b[H",        // Home
-            b"\x1b[F",        // End
-            b"\x1b[1;5D",     // Ctrl+Left
-            b"\x1b[3~",       // Delete
-            b"\x1bb",         // Alt+B
-            b"\x1bf",         // Alt+F
-            b"\x1b.",         // Alt+. (last argument)
-            b"\x01",          // Ctrl+A
-            b"\x05",          // Ctrl+E
-            b"\x0b",          // Ctrl+K
-            b"\x12",          // Ctrl+R
-            b"\x19",          // Ctrl+Y
-            b"\t",            // Tab completion
-            b"\xff",          // not UTF-8
+            &b"\x1b[A"[..], // Up (history)
+            b"\x1b[B",      // Down
+            b"\x1b[D",      // Left
+            b"\x1b[C",      // Right
+            b"\x1bOD",      // Left in application cursor mode
+            b"\x1b[H",      // Home
+            b"\x1b[F",      // End
+            b"\x1b[1;5D",   // Ctrl+Left
+            b"\x1b[3~",     // Delete
+            b"\x1bb",       // Alt+B
+            b"\x1bf",       // Alt+F
+            b"\x1b.",       // Alt+. (last argument)
+            b"\x01",        // Ctrl+A
+            b"\x05",        // Ctrl+E
+            b"\x0b",        // Ctrl+K
+            b"\x12",        // Ctrl+R
+            b"\x19",        // Ctrl+Y
+            b"\t",          // Tab completion
+            b"\xff",        // not UTF-8
         ] {
             let buffer = fed(&[b"echo ".as_slice(), keys, b"x"].concat());
             assert!(buffer.uncertain(), "{keys:?}");
@@ -1203,12 +1381,22 @@ mod tests {
     fn line_buffer_bracketed_paste() {
         let mut buffer = LineBuffer::new();
         assert_eq!(buffer.feed(b"echo \x1b[200~cd /\nrm -rf x\r\tz"), None);
-        assert_eq!(buffer.peek(b"\r"), None, "Enter inside a paste does not submit");
+        assert_eq!(
+            buffer.peek(b"\r"),
+            None,
+            "Enter inside a paste does not submit"
+        );
         assert_eq!(buffer.feed(b"\x7f\x1b[A\x1b[201~"), None);
-        assert!(!buffer.uncertain(), "keys inside a paste are text, not movement");
+        assert!(
+            !buffer.uncertain(),
+            "keys inside a paste are text, not movement"
+        );
         assert_eq!(buffer.line(), "echo cd /\nrm -rf x\n\tz");
         let line = buffer.feed(b"\r").unwrap();
-        assert_eq!(dangerous(&line, &default_confirm_commands()).as_deref(), Some("rm -rf"));
+        assert_eq!(
+            dangerous(&line, &default_confirm_commands()).as_deref(),
+            Some("rm -rf")
+        );
         // A paste split over several chunks, also inside the sequences.
         let mut buffer = LineBuffer::new();
         for chunk in [&b"\x1b[20"[..], b"0~rebo", b"ot\n\x1b", b"[201", b"~"] {
@@ -1250,7 +1438,10 @@ mod tests {
         );
         // A command continued over lines is found as a whole.
         let text = "rm \\\n -rf x";
-        assert_eq!(dangerous_line(text, &rules), Some((text.to_owned(), "rm -rf".to_owned())));
+        assert_eq!(
+            dangerous_line(text, &rules),
+            Some((text.to_owned(), "rm -rf".to_owned()))
+        );
         assert_eq!(dangerous_line("ls\npwd", &rules), None);
         assert_eq!(dangerous_line("rm -rf x", &[]), None);
         assert_eq!(pasted_complete_lines("ls\nrm -rf x"), "ls\n");
@@ -1274,25 +1465,52 @@ mod tests {
 
     #[test]
     fn confirmation_texts() {
-        assert_eq!(question(&pending("rm -rf /tmp/x", 1, Origin::Typed(1), 1)), "Run “rm -rf /tmp/x” on 1 live host?");
-        assert_eq!(question(&pending("rm -rf /tmp/x", 3, Origin::InputLine(1), 4)), "Run “rm -rf /tmp/x” on 3 live hosts?");
+        assert_eq!(
+            question(&pending("rm -rf /tmp/x", 1, Origin::Typed(1), 1)),
+            "Run “rm -rf /tmp/x” on 1 live host?"
+        );
+        assert_eq!(
+            question(&pending("rm -rf /tmp/x", 3, Origin::InputLine(1), 4)),
+            "Run “rm -rf /tmp/x” on 3 live hosts?"
+        );
         // Placeholders in the command are not filled in.
-        assert_eq!(question(&pending("rm -rf {count}", 2, Origin::Typed(1), 2)), "Run “rm -rf {count}” on 2 live hosts?");
+        assert_eq!(
+            question(&pending("rm -rf {count}", 2, Origin::Typed(1), 2)),
+            "Run “rm -rf {count}” on 2 live hosts?"
+        );
         // One line, control characters gone, long commands cut.
-        assert_eq!(question(&pending("a\nrm -rf\x1b x", 1, Origin::Typed(1), 1)), "Run “a rm -rf  x” on 1 live host?");
+        assert_eq!(
+            question(&pending("a\nrm -rf\x1b x", 1, Origin::Typed(1), 1)),
+            "Run “a rm -rf  x” on 1 live host?"
+        );
         let long = format!("rm -rf {}", "y".repeat(200));
         let shown = question(&pending(&long, 1, Origin::Typed(1), 1));
-        assert!(shown.contains('…') && shown.chars().count() < 120, "{shown}");
+        assert!(
+            shown.contains('…') && shown.chars().count() < 120,
+            "{shown}"
+        );
         // Up to five host names, then a count.
-        assert_eq!(host_lines(&pending("x", 5, Origin::Typed(1), 5).warning.hosts).len(), 5);
+        assert_eq!(
+            host_lines(&pending("x", 5, Origin::Typed(1), 5).warning.hosts).len(),
+            5
+        );
         let lines = host_lines(&pending("x", 8, Origin::Typed(1), 8).warning.hosts);
         assert_eq!(lines.len(), MAX_HOSTS_SHOWN + 1);
         assert_eq!(lines[0], "dns-live-01");
         assert_eq!(lines[5], "and 3 more");
         // A paste into several panes also says how much is pasted where.
-        assert_eq!(paste_note(&pending("ls\nrm -rf x\n", 1, Origin::Paste(1), 3)).as_deref(), Some("Paste 2 lines into 3 panes?"));
-        assert_eq!(paste_note(&pending("rm -rf x\n", 1, Origin::Paste(1), 1)), None);
-        assert_eq!(paste_note(&pending("rm -rf x\n", 1, Origin::Typed(1), 3)), None);
+        assert_eq!(
+            paste_note(&pending("ls\nrm -rf x\n", 1, Origin::Paste(1), 3)).as_deref(),
+            Some("Paste 2 lines into 3 panes?")
+        );
+        assert_eq!(
+            paste_note(&pending("rm -rf x\n", 1, Origin::Paste(1), 1)),
+            None
+        );
+        assert_eq!(
+            paste_note(&pending("rm -rf x\n", 1, Origin::Typed(1), 3)),
+            None
+        );
     }
 
     #[test]
@@ -1300,7 +1518,9 @@ mod tests {
         let mut state = 0x2545_f491_4f6c_dd1du64;
         let mut buffer = LineBuffer::new();
         for _ in 0..20_000 {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let byte = (state >> 56) as u8;
             let _ = buffer.feed(&[byte]);
             assert!(buffer.line().len() <= MAX_LINE);

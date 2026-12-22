@@ -43,7 +43,10 @@ pub struct Release {
 
 impl Release {
     pub fn item_count(&self) -> usize {
-        self.sections.iter().map(|section| section.items.len()).sum()
+        self.sections
+            .iter()
+            .map(|section| section.items.len())
+            .sum()
     }
 }
 
@@ -76,7 +79,10 @@ fn clean(raw: &str, max: usize) -> String {
 
 /// `2026-12-22`-like text (digits and dashes, at most ten characters).
 fn looks_like_date(word: &str) -> bool {
-    !word.is_empty() && word.len() <= 10 && word.bytes().all(|b| b.is_ascii_digit() || b == b'-') && word.bytes().any(|b| b.is_ascii_digit())
+    !word.is_empty()
+        && word.len() <= 10
+        && word.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+        && word.bytes().any(|b| b.is_ascii_digit())
 }
 
 /// `[0.6.0] - 2026-12-22`, `0.6.0 - 2026-12-22`, `[0.6.0]`, ... → version and date.
@@ -103,7 +109,10 @@ fn parse_release_heading(rest: &str) -> Option<(String, Option<String>)> {
 
 /// The text of a bullet line, if it is one.
 fn bullet(trimmed: &str) -> Option<&str> {
-    trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")).or_else(|| (trimmed == "-" || trimmed == "*").then_some(""))
+    trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| (trimmed == "-" || trimmed == "*").then_some(""))
 }
 
 /// Parses the changelog text. Never panics; unreadable parts are left out.
@@ -122,13 +131,18 @@ pub fn parse(text: &str) -> Vec<Release> {
 
     fn flush(item: &mut Option<String>, releases: &mut [Release]) {
         let Some(raw) = item.take() else { return };
-        let Some(release) = releases.last_mut() else { return };
+        let Some(release) = releases.last_mut() else {
+            return;
+        };
         let text = clean(&raw, MAX_ITEM_CHARS);
         if text.is_empty() {
             return;
         }
         if release.sections.is_empty() {
-            release.sections.push(Section { kind: String::new(), items: Vec::new() });
+            release.sections.push(Section {
+                kind: String::new(),
+                items: Vec::new(),
+            });
         }
         if let Some(section) = release.sections.last_mut() {
             if section.items.len() < MAX_ITEMS {
@@ -143,7 +157,11 @@ pub fn parse(text: &str) -> Vec<Release> {
             flush(&mut item, &mut releases);
             match parse_release_heading(rest) {
                 Some((version, date)) if releases.len() < MAX_RELEASES => {
-                    releases.push(Release { version, date, sections: Vec::new() });
+                    releases.push(Release {
+                        version,
+                        date,
+                        sections: Vec::new(),
+                    });
                     inside = true;
                 }
                 _ => inside = false,
@@ -153,7 +171,10 @@ pub fn parse(text: &str) -> Vec<Release> {
             if inside {
                 if let Some(release) = releases.last_mut() {
                     if release.sections.len() < MAX_SECTIONS {
-                        release.sections.push(Section { kind: clean(rest, MAX_KIND_CHARS), items: Vec::new() });
+                        release.sections.push(Section {
+                            kind: clean(rest, MAX_KIND_CHARS),
+                            items: Vec::new(),
+                        });
                     } else {
                         // Too many sections: the rest of this release is dropped.
                         inside = false;
@@ -197,7 +218,11 @@ pub fn embedded() -> Vec<Release> {
 /// * `last_seen` equal to or newer than `current`: nothing;
 /// * unpublished versions in between simply do not appear; versions newer than
 ///   `current` (a changelog ahead of the binary) are never shown.
-pub fn entries_since_in(releases: &[Release], last_seen: Option<&str>, current: &str) -> Vec<Release> {
+pub fn entries_since_in(
+    releases: &[Release],
+    last_seen: Option<&str>,
+    current: &str,
+) -> Vec<Release> {
     let Some(current) = core_version(current) else {
         return Vec::new();
     };
@@ -213,7 +238,10 @@ pub fn entries_since_in(releases: &[Release], last_seen: Option<&str>, current: 
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0));
     found.dedup_by(|a, b| a.0 == b.0);
-    found.into_iter().map(|(_, release)| release.clone()).collect()
+    found
+        .into_iter()
+        .map(|(_, release)| release.clone())
+        .collect()
 }
 
 /// [`entries_since_in`] for the built-in changelog (the program itself passes the
@@ -237,7 +265,11 @@ pub fn latest_in(releases: &[Release], current: &str, count: usize) -> Vec<Relea
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0));
     found.dedup_by(|a, b| a.0 == b.0);
-    found.into_iter().take(count).map(|(_, release)| release.clone()).collect()
+    found
+        .into_iter()
+        .take(count)
+        .map(|(_, release)| release.clone())
+        .collect()
 }
 
 /// [`latest_in`] for the built-in changelog.
@@ -270,9 +302,15 @@ pub fn inline_runs(text: &str) -> Vec<(String, Style)> {
     }
     while let Some(first) = rest.chars().next() {
         let marked = if let Some(after) = rest.strip_prefix("**") {
-            after.find("**").filter(|end| *end > 0).map(|end| (&after[..end], &after[end + 2..], Style::Bold))
+            after
+                .find("**")
+                .filter(|end| *end > 0)
+                .map(|end| (&after[..end], &after[end + 2..], Style::Bold))
         } else if let Some(after) = rest.strip_prefix('`') {
-            after.find('`').filter(|end| *end > 0).map(|end| (&after[..end], &after[end + 1..], Style::Code))
+            after
+                .find('`')
+                .filter(|end| *end > 0)
+                .map(|end| (&after[..end], &after[end + 1..], Style::Code))
         } else {
             None
         };
@@ -337,20 +375,44 @@ This version also contains 0.5.0.
 ";
 
     fn versions(releases: &[Release]) -> Vec<&str> {
-        releases.iter().map(|release| release.version.as_str()).collect()
+        releases
+            .iter()
+            .map(|release| release.version.as_str())
+            .collect()
     }
 
     #[test]
     fn a_well_formed_changelog_is_read_completely() {
         let releases = parse(SAMPLE);
-        assert_eq!(versions(&releases), ["0.6.0", "0.5.1", "0.4.0"], "Unreleased is skipped with its entries");
+        assert_eq!(
+            versions(&releases),
+            ["0.6.0", "0.5.1", "0.4.0"],
+            "Unreleased is skipped with its entries"
+        );
         let first = &releases[0];
         assert_eq!(first.date.as_deref(), Some("2026-12-22"));
-        assert_eq!(first.sections.iter().map(|section| section.kind.as_str()).collect::<Vec<_>>(), ["Added", "Fixed"]);
-        assert_eq!(first.sections[0].items, ["First **bold** and `code`.", "Second entry that goes on over two lines."]);
+        assert_eq!(
+            first
+                .sections
+                .iter()
+                .map(|section| section.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["Added", "Fixed"]
+        );
+        assert_eq!(
+            first.sections[0].items,
+            [
+                "First **bold** and `code`.",
+                "Second entry that goes on over two lines."
+            ]
+        );
         assert_eq!(first.sections[1].items, ["Star bullet"]);
         assert_eq!(first.item_count(), 3);
-        assert_eq!(releases[1].sections[0].items, ["Old thing"], "paragraphs are not entries");
+        assert_eq!(
+            releases[1].sections[0].items,
+            ["Old thing"],
+            "paragraphs are not entries"
+        );
     }
 
     #[test]
@@ -358,8 +420,18 @@ This version also contains 0.5.0.
         let releases = parse(SAMPLE);
         assert_eq!(releases[2].date, None);
         assert_eq!(parse("## 1.2.3\n### Added\n- x\n")[0].date, None);
-        assert_eq!(parse("## 1.2.3 - 2020-01-02\n### Added\n- x\n")[0].date.as_deref(), Some("2020-01-02"));
-        assert_eq!(parse("## [1.2.3] – 2020-01-02\n### Added\n- x\n")[0].date.as_deref(), Some("2020-01-02"));
+        assert_eq!(
+            parse("## 1.2.3 - 2020-01-02\n### Added\n- x\n")[0]
+                .date
+                .as_deref(),
+            Some("2020-01-02")
+        );
+        assert_eq!(
+            parse("## [1.2.3] – 2020-01-02\n### Added\n- x\n")[0]
+                .date
+                .as_deref(),
+            Some("2020-01-02")
+        );
         assert_eq!(parse("## [1.2.3] - soon\n### Added\n- x\n")[0].date, None);
     }
 
@@ -367,22 +439,40 @@ This version also contains 0.5.0.
     fn odd_headings_are_tolerated() {
         // Entries without a section heading go into an unnamed section.
         let releases = parse("## [1.0.0]\n- loose\n");
-        assert_eq!(releases[0].sections, [Section { kind: String::new(), items: vec!["loose".into()] }]);
+        assert_eq!(
+            releases[0].sections,
+            [Section {
+                kind: String::new(),
+                items: vec!["loose".into()]
+            }]
+        );
         // Not a version: the release and what follows are skipped.
         assert!(parse("## Introduction\n### Added\n- x\n").is_empty());
         assert!(parse("## [1.0]\n### Added\n- x\n").is_empty());
         assert!(parse("## [1.0.0.0]\n### Added\n- x\n").is_empty());
         // A pre-release suffix is accepted and kept.
-        assert_eq!(versions(&parse("## [1.0.0-rc1] - 2020-01-01\n### Added\n- x\n")), ["1.0.0-rc1"]);
+        assert_eq!(
+            versions(&parse("## [1.0.0-rc1] - 2020-01-01\n### Added\n- x\n")),
+            ["1.0.0-rc1"]
+        );
         // A bracket that never closes, deep headings, empty sections.
         assert!(parse("## [1.0.0\n### Added\n- x\n").is_empty());
         let releases = parse("## 1.0.0\n#### Deep\n- x\n### Empty\n### Added\n- y\n");
         // The entry below a heading that is not a section lands in an unnamed section.
         assert_eq!(releases[0].item_count(), 2);
-        assert_eq!(releases[0].sections.last().map(|section| section.kind.as_str()), Some("Added"));
+        assert_eq!(
+            releases[0]
+                .sections
+                .last()
+                .map(|section| section.kind.as_str()),
+            Some("Added")
+        );
         // `##` without text, tabs, CRLF.
         assert!(parse("##\n## \n").is_empty());
-        assert_eq!(parse("## 1.0.0\r\n### Added\r\n- x\r\n")[0].sections[0].items, ["x"]);
+        assert_eq!(
+            parse("## 1.0.0\r\n### Added\r\n- x\r\n")[0].sections[0].items,
+            ["x"]
+        );
     }
 
     #[test]
@@ -398,12 +488,19 @@ This version also contains 0.5.0.
         let releases = parse("## [1.0.0] - 2020-01-01\n### Hinzugefügt\n- Größe ändern – 日本語 😀\n- a\u{0007}b\u{202e}c\u{200b}d\n");
         let section = &releases[0].sections[0];
         assert_eq!(section.kind, "Hinzugefügt");
-        assert_eq!(section.items, ["Größe ändern – 日本語 😀", "abcd"], "control and bidi characters are dropped");
+        assert_eq!(
+            section.items,
+            ["Größe ändern – 日本語 😀", "abcd"],
+            "control and bidi characters are dropped"
+        );
         // Multi-byte characters at the cut of an oversized input.
         let mut huge = String::from("## 1.0.0\n### Added\n- ");
         huge.push_str(&"ä".repeat(MAX_INPUT_BYTES));
         let releases = parse(&huge);
-        assert_eq!(releases[0].sections[0].items[0].chars().count(), MAX_ITEM_CHARS);
+        assert_eq!(
+            releases[0].sections[0].items[0].chars().count(),
+            MAX_ITEM_CHARS
+        );
     }
 
     #[test]
@@ -433,7 +530,9 @@ This version also contains 0.5.0.
     fn random_text_never_panics() {
         // A small deterministic generator over the characters the parser looks at.
         let alphabet: Vec<&str> = vec![
-            "#", "##", "### ", "## ", "[", "]", "0", "1", ".", "6", "-", "- ", "* ", " ", "  ", "\n", "\r\n", "\t", "Added", "Fixed", "ä", "😀", "\u{0}", "\u{202e}", "`", "**", "v", "+", "–",
+            "#", "##", "### ", "## ", "[", "]", "0", "1", ".", "6", "-", "- ", "* ", " ", "  ",
+            "\n", "\r\n", "\t", "Added", "Fixed", "ä", "😀", "\u{0}", "\u{202e}", "`", "**", "v",
+            "+", "–",
         ];
         let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = || {
@@ -444,7 +543,9 @@ This version also contains 0.5.0.
         };
         for _ in 0..500 {
             let length = (next() % 120) as usize;
-            let text: String = (0..length).map(|_| alphabet[(next() % alphabet.len() as u64) as usize]).collect();
+            let text: String = (0..length)
+                .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
+                .collect();
             let releases = parse(&text);
             for release in &releases {
                 assert!(core_version(&release.version).is_some(), "{text:?}");
@@ -465,7 +566,17 @@ This version also contains 0.5.0.
         assert_eq!(core_version("0.6.0-rc1"), Some((0, 6, 0)));
         assert_eq!(core_version("0.6.0+build5"), Some((0, 6, 0)));
         assert_eq!(core_version("0.10.0"), Some((0, 10, 0)));
-        for bad in ["", "0.6", "a.b.c", "0.6.0.1", "-1.0.0", " ", "0..1", "Unreleased", "999999999999999999999.0.0"] {
+        for bad in [
+            "",
+            "0.6",
+            "a.b.c",
+            "0.6.0.1",
+            "-1.0.0",
+            " ",
+            "0..1",
+            "Unreleased",
+            "999999999999999999999.0.0",
+        ] {
             assert_eq!(core_version(bad), None, "{bad}");
         }
     }
@@ -480,15 +591,27 @@ This version also contains 0.5.0.
         let releases = sample_releases();
         assert!(entries_since_in(&releases, Some("0.6.0"), "0.6.0").is_empty());
         assert!(entries_since_in(&releases, Some("0.6.0-dev"), "0.6.0").is_empty());
-        assert!(entries_since_in(&releases, Some("0.7.0"), "0.6.0").is_empty(), "a downgrade shows nothing");
+        assert!(
+            entries_since_in(&releases, Some("0.7.0"), "0.6.0").is_empty(),
+            "a downgrade shows nothing"
+        );
     }
 
     #[test]
     fn without_a_last_seen_version_only_the_current_notes_show() {
         let releases = sample_releases();
-        assert_eq!(versions(&entries_since_in(&releases, None, "0.6.0")), ["0.6.0"]);
-        assert_eq!(versions(&entries_since_in(&releases, Some("garbage"), "0.6.0")), ["0.6.0"]);
-        assert_eq!(versions(&entries_since_in(&releases, Some(""), "0.6.0")), ["0.6.0"]);
+        assert_eq!(
+            versions(&entries_since_in(&releases, None, "0.6.0")),
+            ["0.6.0"]
+        );
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("garbage"), "0.6.0")),
+            ["0.6.0"]
+        );
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some(""), "0.6.0")),
+            ["0.6.0"]
+        );
         // The current version has no notes: nothing (no stand-in from another version).
         assert!(entries_since_in(&releases, None, "0.5.5").is_empty());
     }
@@ -496,28 +619,57 @@ This version also contains 0.5.0.
     #[test]
     fn everything_between_is_listed_newest_first_and_unpublished_versions_are_skipped() {
         let releases = sample_releases();
-        assert_eq!(versions(&entries_since_in(&releases, Some("0.2.1"), "0.6.0")), ["0.6.0", "0.5.1", "0.4.0"]);
-        assert_eq!(versions(&entries_since_in(&releases, Some("0.5.0"), "0.6.0")), ["0.6.0", "0.5.1"], "0.5.0 was never published");
-        assert_eq!(versions(&entries_since_in(&releases, Some("0.3.0"), "0.5.1")), ["0.5.1", "0.4.0"]);
-        assert_eq!(versions(&entries_since_in(&releases, Some("0.5.1"), "0.10.0")), ["0.10.0", "0.6.0"], "0.10 is newer than 0.6");
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("0.2.1"), "0.6.0")),
+            ["0.6.0", "0.5.1", "0.4.0"]
+        );
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("0.5.0"), "0.6.0")),
+            ["0.6.0", "0.5.1"],
+            "0.5.0 was never published"
+        );
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("0.3.0"), "0.5.1")),
+            ["0.5.1", "0.4.0"]
+        );
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("0.5.1"), "0.10.0")),
+            ["0.10.0", "0.6.0"],
+            "0.10 is newer than 0.6"
+        );
         // A release without entries (0.7.0) and releases beyond the current version never show.
         assert!(entries_since_in(&releases, Some("0.6.0"), "0.9.0").is_empty());
-        assert_eq!(versions(&entries_since_in(&releases, Some("0.1.0"), "0.4.5")), ["0.4.0", "0.2.1"]);
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("0.1.0"), "0.4.5")),
+            ["0.4.0", "0.2.1"]
+        );
     }
 
     #[test]
     fn pre_release_strings_count_as_their_release() {
         let releases = sample_releases();
-        assert_eq!(versions(&entries_since_in(&releases, Some("0.5.1-rc1"), "0.6.0-rc2")), ["0.6.0"]);
-        assert_eq!(versions(&entries_since_in(&releases, Some("0.5.0"), "0.6.0+git")), ["0.6.0", "0.5.1"]);
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("0.5.1-rc1"), "0.6.0-rc2")),
+            ["0.6.0"]
+        );
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("0.5.0"), "0.6.0+git")),
+            ["0.6.0", "0.5.1"]
+        );
         assert!(entries_since_in(&releases, Some("0.5.0"), "nonsense").is_empty());
     }
 
     #[test]
     fn the_latest_releases_for_a_manual_look() {
         let releases = sample_releases();
-        assert_eq!(versions(&latest_in(&releases, "0.6.0", 2)), ["0.6.0", "0.5.1"]);
-        assert_eq!(versions(&latest_in(&releases, "0.4.0", 5)), ["0.4.0", "0.2.1"]);
+        assert_eq!(
+            versions(&latest_in(&releases, "0.6.0", 2)),
+            ["0.6.0", "0.5.1"]
+        );
+        assert_eq!(
+            versions(&latest_in(&releases, "0.4.0", 5)),
+            ["0.4.0", "0.2.1"]
+        );
         assert!(latest_in(&releases, "0.1.0", 2).is_empty());
         assert!(latest_in(&releases, "x", 2).is_empty());
         assert!(latest_in(&releases, "0.6.0", 0).is_empty());
@@ -533,25 +685,49 @@ This version also contains 0.5.0.
             "CHANGELOG.md has no section for version {current} (bump it together with Cargo.toml)"
         );
         // The newest section is the current version, newest first throughout.
-        assert_eq!(releases[0].version, current, "the current version is the first section");
-        let numbers: Vec<_> = releases.iter().map(|release| core_version(&release.version).expect("a version")).collect();
-        assert!(numbers.windows(2).all(|pair| pair[0] > pair[1]), "versions descend: {numbers:?}");
+        assert_eq!(
+            releases[0].version, current,
+            "the current version is the first section"
+        );
+        let numbers: Vec<_> = releases
+            .iter()
+            .map(|release| core_version(&release.version).expect("a version"))
+            .collect();
+        assert!(
+            numbers.windows(2).all(|pair| pair[0] > pair[1]),
+            "versions descend: {numbers:?}"
+        );
         for release in &releases {
-            assert!(release.item_count() > 0, "{} has no entries", release.version);
+            assert!(
+                release.item_count() > 0,
+                "{} has no entries",
+                release.version
+            );
             assert!(release.date.is_some(), "{} has no date", release.version);
             for section in &release.sections {
                 assert!(
-                    matches!(section.kind.as_str(), "Added" | "Changed" | "Deprecated" | "Removed" | "Fixed" | "Security"),
+                    matches!(
+                        section.kind.as_str(),
+                        "Added" | "Changed" | "Deprecated" | "Removed" | "Fixed" | "Security"
+                    ),
                     "{}: unknown section {:?}",
                     release.version,
                     section.kind
                 );
-                assert!(!section.items.is_empty(), "{} {}: empty section", release.version, section.kind);
+                assert!(
+                    !section.items.is_empty(),
+                    "{} {}: empty section",
+                    release.version,
+                    section.kind
+                );
             }
         }
         // All published versions are there.
         for version in ["0.2.0", "0.2.1", "0.4.0", "0.5.1", "0.6.0"] {
-            assert!(releases.iter().any(|release| release.version == version), "{version}");
+            assert!(
+                releases.iter().any(|release| release.version == version),
+                "{version}"
+            );
         }
         assert_eq!(versions(&entries_since(None, current)), [current]);
         assert!(entries_since(Some(current), current).is_empty());
@@ -564,7 +740,13 @@ This version also contains 0.5.0.
         assert_eq!(runs("plain"), [("plain".to_owned(), Plain)]);
         assert_eq!(
             runs("A **bold** and `code` end"),
-            [("A ".into(), Plain), ("bold".into(), Bold), (" and ".into(), Plain), ("code".into(), Code), (" end".into(), Plain)]
+            [
+                ("A ".into(), Plain),
+                ("bold".into(), Bold),
+                (" and ".into(), Plain),
+                ("code".into(), Code),
+                (" end".into(), Plain)
+            ]
         );
         // Unpaired or empty marks stay as written.
         assert_eq!(runs("a ** b"), [("a ** b".to_owned(), Plain)]);
@@ -572,6 +754,9 @@ This version also contains 0.5.0.
         assert_eq!(runs("a **** b"), [("a **** b".to_owned(), Plain)]);
         assert_eq!(runs("``"), [("``".to_owned(), Plain)]);
         assert_eq!(runs(""), []);
-        assert_eq!(runs("ä**ö**ü"), [("ä".into(), Plain), ("ö".into(), Bold), ("ü".into(), Plain)]);
+        assert_eq!(
+            runs("ä**ö**ü"),
+            [("ä".into(), Plain), ("ö".into(), Bold), ("ü".into(), Plain)]
+        );
     }
 }

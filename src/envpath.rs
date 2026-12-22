@@ -11,7 +11,10 @@ use std::path::PathBuf;
 
 /// The value as a path, if it is set, not empty and absolute.
 pub fn absolute(value: Option<OsString>) -> Option<PathBuf> {
-    value.filter(|value| !value.is_empty()).map(PathBuf::from).filter(|path| path.is_absolute())
+    value
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 /// The absolute path in the environment variable `name`.
@@ -53,12 +56,29 @@ mod tests {
 
     #[test]
     fn the_xdg_value_wins_when_absolute_otherwise_home_is_used() {
-        assert_eq!(config_home_from(os("/x/cfg"), os("/home/u")), Some(PathBuf::from("/x/cfg")));
-        assert_eq!(config_home_from(os("cfg"), os("/home/u")), Some(PathBuf::from("/home/u/.config")), "a relative value is ignored");
-        assert_eq!(config_home_from(None, os("/home/u")), Some(PathBuf::from("/home/u/.config")));
-        assert_eq!(config_home_from(None, os("home/u")), None, "a relative HOME is no home");
+        assert_eq!(
+            config_home_from(os("/x/cfg"), os("/home/u")),
+            Some(PathBuf::from("/x/cfg"))
+        );
+        assert_eq!(
+            config_home_from(os("cfg"), os("/home/u")),
+            Some(PathBuf::from("/home/u/.config")),
+            "a relative value is ignored"
+        );
+        assert_eq!(
+            config_home_from(None, os("/home/u")),
+            Some(PathBuf::from("/home/u/.config"))
+        );
+        assert_eq!(
+            config_home_from(None, os("home/u")),
+            None,
+            "a relative HOME is no home"
+        );
         assert_eq!(config_home_from(None, None), None);
-        assert_eq!(cache_home_from(os("../c"), os("/home/u")), Some(PathBuf::from("/home/u/.cache")));
+        assert_eq!(
+            cache_home_from(os("../c"), os("/home/u")),
+            Some(PathBuf::from("/home/u/.cache"))
+        );
         assert_eq!(cache_home_from(os("/c"), None), Some(PathBuf::from("/c")));
         assert_eq!(cache_home_from(None, os("")), None);
     }
@@ -66,6 +86,9 @@ mod tests {
     #[test]
     fn values_that_are_not_utf8_are_paths_too() {
         let raw = OsString::from_vec(b"/home/caf\xe9".to_vec());
-        assert_eq!(config_home_from(None, Some(raw.clone())), Some(PathBuf::from(raw).join(".config")));
+        assert_eq!(
+            config_home_from(None, Some(raw.clone())),
+            Some(PathBuf::from(raw).join(".config"))
+        );
     }
 }

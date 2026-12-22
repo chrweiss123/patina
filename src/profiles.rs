@@ -73,30 +73,46 @@ impl Profiles {
 
     /// The default profile; `None` means the built-in one.
     pub fn default_profile(&self) -> Option<&Profile> {
-        if self.default.is_empty() { None } else { self.get(&self.default) }
+        if self.default.is_empty() {
+            None
+        } else {
+            self.get(&self.default)
+        }
     }
 
     /// Name of the profile new tabs use (the built-in name when there is no usable default).
     pub fn default_name(&self) -> &str {
-        self.default_profile().map_or(BUILTIN_NAME, |profile| profile.name.as_str())
+        self.default_profile()
+            .map_or(BUILTIN_NAME, |profile| profile.name.as_str())
     }
 
     /// Whether `name` is taken by a profile other than the one at `except` (or by the built-in one).
     pub fn name_taken(&self, name: &str, except: Option<usize>) -> bool {
         is_reserved(name)
-            || self.list.iter().enumerate().any(|(index, profile)| Some(index) != except && same_name(&profile.name, name))
+            || self
+                .list
+                .iter()
+                .enumerate()
+                .any(|(index, profile)| Some(index) != except && same_name(&profile.name, name))
     }
 
     /// A free name starting with `base`: `base`, `base 2`, `base 3`, ...
     pub fn free_name(&self, base: &str) -> String {
         let base = sanitize_name(base).unwrap_or_else(|| "Profile".to_owned());
         let fits = |number: usize| -> String {
-            let suffix = if number == 1 { String::new() } else { format!(" {number}") };
+            let suffix = if number == 1 {
+                String::new()
+            } else {
+                format!(" {number}")
+            };
             let room = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
             let head: String = base.chars().take(room).collect();
             format!("{}{suffix}", head.trim_end())
         };
-        (1..).map(fits).find(|name| !self.name_taken(name, None)).expect("a number is free")
+        (1..)
+            .map(fits)
+            .find(|name| !self.name_taken(name, None))
+            .expect("a number is free")
     }
 
     /// Adds a new, empty profile; returns its index (`None`: the list is full).
@@ -105,7 +121,10 @@ impl Profiles {
             return None;
         }
         let name = self.free_name(tr("New profile"));
-        self.list.push(Profile { name, ..Profile::default() });
+        self.list.push(Profile {
+            name,
+            ..Profile::default()
+        });
         Some(self.list.len() - 1)
     }
 
@@ -137,7 +156,11 @@ impl Profiles {
     pub fn rename(&mut self, index: usize, raw: &str) -> Result<(), NameProblem> {
         let name = check_name(raw)?;
         if self.name_taken(&name, Some(index)) {
-            return Err(if is_reserved(&name) { NameProblem::Reserved } else { NameProblem::Taken });
+            return Err(if is_reserved(&name) {
+                NameProblem::Reserved
+            } else {
+                NameProblem::Taken
+            });
         }
         let Some(profile) = self.list.get_mut(index) else {
             return Ok(());
@@ -151,7 +174,10 @@ impl Profiles {
 
     /// Makes the profile at `index` the default (`None`: the built-in one).
     pub fn set_default(&mut self, index: Option<usize>) {
-        self.default = index.and_then(|index| self.list.get(index)).map(|profile| profile.name.clone()).unwrap_or_default();
+        self.default = index
+            .and_then(|index| self.list.get(index))
+            .map(|profile| profile.name.clone())
+            .unwrap_or_default();
     }
 
     /// Brings values from the UI into their limits (the file reader does the full check).
@@ -303,7 +329,10 @@ pub fn split_args(text: &str) -> Result<Vec<String>, ArgsError> {
 /// The argument field's text for a list of arguments: `split_args(&join_args(x)) == x`.
 pub fn join_args(args: &[String]) -> String {
     let quoted = |arg: &String| -> String {
-        let plain = !arg.is_empty() && !arg.chars().any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\'));
+        let plain = !arg.is_empty()
+            && !arg
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\'));
         if plain {
             arg.clone()
         } else if !arg.contains('\'') {
@@ -346,7 +375,9 @@ impl EnvProblem {
     pub fn message(&self) -> &'static str {
         match self {
             EnvProblem::NoEquals => tr("must look like NAME=value"),
-            EnvProblem::BadKey => tr("the name may only use letters, digits and _ and must not start with a digit"),
+            EnvProblem::BadKey => {
+                tr("the name may only use letters, digits and _ and must not start with a digit")
+            }
             EnvProblem::Denied => tr("this variable is not allowed"),
             EnvProblem::TooLong => tr("the value is too long (at most 1024 characters)"),
             EnvProblem::BadValue => tr("the value contains a control character"),
@@ -392,12 +423,18 @@ pub fn is_denied_key(key: &str) -> bool {
         "RUBYOPT",
         "JAVA_TOOL_OPTIONS",
     ];
-    EXACT.contains(&key) || key.starts_with("LD_") || key.starts_with("BASH_FUNC_") || key.starts_with("PATINA_")
+    EXACT.contains(&key)
+        || key.starts_with("LD_")
+        || key.starts_with("BASH_FUNC_")
+        || key.starts_with("PATINA_")
 }
 
 /// Checks one variable; `Ok` has the pair as it is stored.
 pub fn check_env(key: &str, value: &str) -> Result<(String, String), EnvProblem> {
-    let valid_key = key.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    let valid_key = key
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !valid_key || key.len() > 128 {
         return Err(EnvProblem::BadKey);
@@ -435,7 +472,9 @@ pub fn env_from_text(text: &str) -> (Vec<(String, String)>, Vec<LineProblem>) {
         match parse_env_entry(line) {
             Ok((key, value)) => match pairs.iter().position(|(known, _)| *known == key) {
                 Some(position) => pairs[position].1 = value,
-                None if pairs.len() >= MAX_ENV_VARS => problems.push((index + 1, EnvProblem::TooLong)),
+                None if pairs.len() >= MAX_ENV_VARS => {
+                    problems.push((index + 1, EnvProblem::TooLong))
+                }
                 None => pairs.push((key, value)),
             },
             Err(problem) => problems.push((index + 1, problem)),
@@ -446,7 +485,10 @@ pub fn env_from_text(text: &str) -> (Vec<(String, String)>, Vec<LineProblem>) {
 
 /// The editor text for a list of pairs.
 pub fn env_to_text(env: &[(String, String)]) -> String {
-    env.iter().map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join("\n")
+    env.iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -469,7 +511,8 @@ pub struct System;
 impl Host for System {
     fn is_executable_file(&self, path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
     }
 
     fn is_dir(&self, path: &Path) -> bool {
@@ -580,7 +623,13 @@ pub fn expand_home(path: &str, home: Option<&Path>) -> Option<PathBuf> {
 /// used is replaced by what Patina does without a profile and reported in `problems`.
 pub fn plan_spawn(request: &SpawnRequest<'_>, host: &dyn Host) -> SpawnPlan {
     let mut problems = Vec::new();
-    let mut plan = SpawnPlan { program: None, env: Vec::new(), cwd: request.inherited_cwd.clone(), integration: None, problems: Vec::new() };
+    let mut plan = SpawnPlan {
+        program: None,
+        env: Vec::new(),
+        cwd: request.inherited_cwd.clone(),
+        integration: None,
+        problems: Vec::new(),
+    };
     let Some(profile) = request.profile else {
         return plan;
     };
@@ -614,7 +663,8 @@ pub fn plan_spawn(request: &SpawnRequest<'_>, host: &dyn Host) -> SpawnPlan {
     }
 
     if request.use_profile_cwd && !profile.cwd.trim().is_empty() {
-        match expand_home(profile.cwd.trim(), host.home().as_deref()).filter(|dir| host.is_dir(dir)) {
+        match expand_home(profile.cwd.trim(), host.home().as_deref()).filter(|dir| host.is_dir(dir))
+        {
             Some(dir) => plan.cwd = Some(dir),
             None => problems.push(SpawnProblem::CwdUnusable),
         }
@@ -670,14 +720,31 @@ mod tests {
         assert_eq!(split_args("-l -i"), Ok(args(&["-l", "-i"])));
         assert_eq!(split_args("  a   b  "), Ok(args(&["a", "b"])));
         assert_eq!(split_args("'a b' c"), Ok(args(&["a b", "c"])));
-        assert_eq!(split_args(r#""a b" "c\"d" "e\\f""#), Ok(args(&["a b", "c\"d", "e\\f"])));
-        assert_eq!(split_args(r#""a\nb""#), Ok(args(&["a\\nb"])), "only \\\" and \\\\ are escapes inside double quotes");
+        assert_eq!(
+            split_args(r#""a b" "c\"d" "e\\f""#),
+            Ok(args(&["a b", "c\"d", "e\\f"]))
+        );
+        assert_eq!(
+            split_args(r#""a\nb""#),
+            Ok(args(&["a\\nb"])),
+            "only \\\" and \\\\ are escapes inside double quotes"
+        );
         assert_eq!(split_args(r"a\ b"), Ok(args(&["a b"])));
         assert_eq!(split_args("''"), Ok(args(&[""])));
-        assert_eq!(split_args(r#"a'b c'"d e"f"#), Ok(args(&["ab cd ef"])), "quotes join with their neighbours");
-        assert_eq!(split_args("héllo 'wörld ✓'"), Ok(args(&["héllo", "wörld ✓"])));
+        assert_eq!(
+            split_args(r#"a'b c'"d e"f"#),
+            Ok(args(&["ab cd ef"])),
+            "quotes join with their neighbours"
+        );
+        assert_eq!(
+            split_args("héllo 'wörld ✓'"),
+            Ok(args(&["héllo", "wörld ✓"]))
+        );
         // Nothing is expanded.
-        assert_eq!(split_args("$HOME ~ * `id` $(id)"), Ok(args(&["$HOME", "~", "*", "`id`", "$(id)"])));
+        assert_eq!(
+            split_args("$HOME ~ * `id` $(id)"),
+            Ok(args(&["$HOME", "~", "*", "`id`", "$(id)"]))
+        );
         assert_eq!(split_args("'abc"), Err(ArgsError::Unterminated));
         assert_eq!(split_args("\"abc"), Err(ArgsError::Unterminated));
         assert_eq!(split_args("\"abc\\"), Err(ArgsError::Unterminated));
@@ -711,11 +778,17 @@ mod tests {
     fn names_are_cleaned_and_limited() {
         assert_eq!(sanitize_name("  Work   shell "), Some("Work shell".into()));
         assert_eq!(sanitize_name("a\u{1b}[31mb\n"), Some("a[31mb".into()));
-        assert_eq!(sanitize_name("evil\u{202e}name\u{200b}"), Some("evilname".into()));
+        assert_eq!(
+            sanitize_name("evil\u{202e}name\u{200b}"),
+            Some("evilname".into())
+        );
         assert_eq!(sanitize_name(""), None);
         assert_eq!(sanitize_name(" \u{1b}\t "), None);
         let long = "x".repeat(100);
-        assert_eq!(sanitize_name(&long).unwrap().chars().count(), MAX_NAME_CHARS);
+        assert_eq!(
+            sanitize_name(&long).unwrap().chars().count(),
+            MAX_NAME_CHARS
+        );
         assert_eq!(check_name(" "), Err(NameProblem::Empty));
     }
 
@@ -726,9 +799,17 @@ mod tests {
         assert_eq!(profiles.list[a].name, "New profile");
         let b = profiles.add_new().unwrap();
         assert_eq!(profiles.list[b].name, "New profile 2");
-        assert_eq!(profiles.rename(b, "NEW PROFILE"), Err(NameProblem::Taken), "case-insensitive");
+        assert_eq!(
+            profiles.rename(b, "NEW PROFILE"),
+            Err(NameProblem::Taken),
+            "case-insensitive"
+        );
         assert_eq!(profiles.rename(b, "default"), Err(NameProblem::Reserved));
-        assert_eq!(profiles.rename(b, "standard"), Err(NameProblem::Reserved), "the German name too");
+        assert_eq!(
+            profiles.rename(b, "standard"),
+            Err(NameProblem::Reserved),
+            "the German name too"
+        );
         assert_eq!(profiles.rename(b, "  "), Err(NameProblem::Empty));
         assert_eq!(profiles.rename(b, "Work"), Ok(()));
         // Keeping the own name (even in another case) is fine.
@@ -738,7 +819,11 @@ mod tests {
         assert_eq!(profiles.list[copy].name, "WORK copy");
         let copy2 = profiles.duplicate(b).unwrap();
         assert_eq!(profiles.list[copy2].name, "WORK copy 2");
-        let names: HashSet<_> = profiles.list.iter().map(|profile| profile.name.to_lowercase()).collect();
+        let names: HashSet<_> = profiles
+            .list
+            .iter()
+            .map(|profile| profile.name.to_lowercase())
+            .collect();
         assert_eq!(names.len(), profiles.list.len());
     }
 
@@ -782,7 +867,11 @@ mod tests {
     #[test]
     fn env_entries_are_checked() {
         assert_eq!(parse_env_entry("FOO=bar"), Ok(("FOO".into(), "bar".into())));
-        assert_eq!(parse_env_entry(" _a1 = b c "), Ok(("_a1".into(), " b c ".into())), "the name is trimmed, the value is not");
+        assert_eq!(
+            parse_env_entry(" _a1 = b c "),
+            Ok(("_a1".into(), " b c ".into())),
+            "the name is trimmed, the value is not"
+        );
         assert_eq!(parse_env_entry("FOO="), Ok(("FOO".into(), String::new())));
         assert_eq!(parse_env_entry("FOO=a=b"), Ok(("FOO".into(), "a=b".into())));
         assert_eq!(parse_env_entry("FOO"), Err(EnvProblem::NoEquals));
@@ -792,19 +881,65 @@ mod tests {
         assert_eq!(parse_env_entry("ÄB=x"), Err(EnvProblem::BadKey));
         assert_eq!(parse_env_entry("FOO=a\0b"), Err(EnvProblem::BadValue));
         assert_eq!(parse_env_entry("FOO=a\u{1b}b"), Err(EnvProblem::BadValue));
-        assert_eq!(parse_env_entry(&format!("FOO={}", "x".repeat(1025))), Err(EnvProblem::TooLong));
+        assert_eq!(
+            parse_env_entry(&format!("FOO={}", "x".repeat(1025))),
+            Err(EnvProblem::TooLong)
+        );
         assert!(parse_env_entry(&format!("FOO={}", "x".repeat(1024))).is_ok());
-        for denied in ["LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "BASH_ENV", "ENV", "PROMPT_COMMAND", "ZDOTDIR", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "SHELLOPTS", "PATINA_X", "BASH_FUNC_x"] {
-            assert_eq!(parse_env_entry(&format!("{denied}=x")), Err(EnvProblem::Denied), "{denied}");
+        for denied in [
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "LD_AUDIT",
+            "BASH_ENV",
+            "ENV",
+            "PROMPT_COMMAND",
+            "ZDOTDIR",
+            "TERM_PROGRAM",
+            "TERM_PROGRAM_VERSION",
+            "SHELLOPTS",
+            "PATINA_X",
+            "BASH_FUNC_x",
+        ] {
+            assert_eq!(
+                parse_env_entry(&format!("{denied}=x")),
+                Err(EnvProblem::Denied),
+                "{denied}"
+            );
         }
         for denied in [
-            "HOME", "SHELL", "XDG_CONFIG_HOME", "XDG_DATA_DIRS", "INPUTRC", "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES", "PYTHONSTARTUP",
-            "PERL5OPT", "NODE_OPTIONS", "RUBYOPT", "JAVA_TOOL_OPTIONS",
+            "HOME",
+            "SHELL",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_DIRS",
+            "INPUTRC",
+            "GCONV_PATH",
+            "LOCPATH",
+            "NLSPATH",
+            "GLIBC_TUNABLES",
+            "PYTHONSTARTUP",
+            "PERL5OPT",
+            "NODE_OPTIONS",
+            "RUBYOPT",
+            "JAVA_TOOL_OPTIONS",
         ] {
-            assert_eq!(parse_env_entry(&format!("{denied}=x")), Err(EnvProblem::Denied), "{denied}");
+            assert_eq!(
+                parse_env_entry(&format!("{denied}=x")),
+                Err(EnvProblem::Denied),
+                "{denied}"
+            );
         }
         // PATH and the usual per-profile settings stay possible.
-        for fine in ["PATH", "CDPATH", "EDITOR", "TERM", "LANG", "HTTP_PROXY", "XDG_CACHE_HOME", "PYTHONPATH", "GOPATH"] {
+        for fine in [
+            "PATH",
+            "CDPATH",
+            "EDITOR",
+            "TERM",
+            "LANG",
+            "HTTP_PROXY",
+            "XDG_CACHE_HOME",
+            "PYTHONPATH",
+            "GOPATH",
+        ] {
             assert!(parse_env_entry(&format!("{fine}=x")).is_ok(), "{fine}");
         }
     }
@@ -813,8 +948,21 @@ mod tests {
     fn env_text_round_trips_and_reports_lines() {
         let text = "FOO=bar\n\nBAZ=a b\nFOO=again\nbad line\nLD_PRELOAD=x\n1X=y";
         let (pairs, problems) = env_from_text(text);
-        assert_eq!(pairs, [("FOO".to_owned(), "again".to_owned()), ("BAZ".to_owned(), "a b".to_owned())]);
-        assert_eq!(problems, [(5, EnvProblem::NoEquals), (6, EnvProblem::Denied), (7, EnvProblem::BadKey)]);
+        assert_eq!(
+            pairs,
+            [
+                ("FOO".to_owned(), "again".to_owned()),
+                ("BAZ".to_owned(), "a b".to_owned())
+            ]
+        );
+        assert_eq!(
+            problems,
+            [
+                (5, EnvProblem::NoEquals),
+                (6, EnvProblem::Denied),
+                (7, EnvProblem::BadKey)
+            ]
+        );
         assert_eq!(env_to_text(&pairs), "FOO=again\nBAZ=a b");
         assert_eq!(env_from_text(&env_to_text(&pairs)), (pairs, vec![]));
         assert_eq!(env_from_text(""), (vec![], vec![]));
@@ -825,7 +973,13 @@ mod tests {
         assert_eq!(problems.len(), 8);
         assert_eq!(problems[0], (33, EnvProblem::TooLong));
         // Windows line ends do not become part of the value.
-        assert_eq!(env_from_text("A=b\r\nC=d\r\n").0, [("A".to_owned(), "b".to_owned()), ("C".to_owned(), "d".to_owned())]);
+        assert_eq!(
+            env_from_text("A=b\r\nC=d\r\n").0,
+            [
+                ("A".to_owned(), "b".to_owned()),
+                ("C".to_owned(), "d".to_owned())
+            ]
+        );
     }
 
     /// A machine with a few files.
@@ -849,13 +1003,18 @@ mod tests {
 
     impl Host for Fake {
         fn is_executable_file(&self, path: &Path) -> bool {
-            self.executables.iter().any(|known| Path::new(known) == path)
+            self.executables
+                .iter()
+                .any(|known| Path::new(known) == path)
         }
         fn is_dir(&self, path: &Path) -> bool {
             self.dirs.iter().any(|known| Path::new(known) == path)
         }
         fn search_path(&self, name: &str) -> Option<PathBuf> {
-            self.path.iter().find(|(known, _)| *known == name).map(|(_, path)| PathBuf::from(path))
+            self.path
+                .iter()
+                .find(|(known, _)| *known == name)
+                .map(|(_, path)| PathBuf::from(path))
         }
         fn home(&self) -> Option<PathBuf> {
             self.home.map(PathBuf::from)
@@ -869,13 +1028,28 @@ mod tests {
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             cwd: cwd.into(),
             scheme: None,
-            env: env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+            env: env
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
         }
     }
 
-    fn plan(profile: Option<&Profile>, inherited: Option<&str>, use_cwd: bool, integration: bool, login: Option<&str>) -> SpawnPlan {
+    fn plan(
+        profile: Option<&Profile>,
+        inherited: Option<&str>,
+        use_cwd: bool,
+        integration: bool,
+        login: Option<&str>,
+    ) -> SpawnPlan {
         plan_spawn(
-            &SpawnRequest { profile, inherited_cwd: inherited.map(PathBuf::from), use_profile_cwd: use_cwd, integration, login_shell: login },
+            &SpawnRequest {
+                profile,
+                inherited_cwd: inherited.map(PathBuf::from),
+                use_profile_cwd: use_cwd,
+                integration,
+                login_shell: login,
+            },
             &Fake::new(),
         )
     }
@@ -883,10 +1057,25 @@ mod tests {
     #[test]
     fn the_builtin_profile_changes_nothing() {
         let got = plan(None, Some("/home/me/code"), true, true, Some("/bin/bash"));
-        assert_eq!(got, SpawnPlan { program: None, env: vec![], cwd: Some("/home/me/code".into()), integration: None, problems: vec![] });
+        assert_eq!(
+            got,
+            SpawnPlan {
+                program: None,
+                env: vec![],
+                cwd: Some("/home/me/code".into()),
+                integration: None,
+                problems: vec![]
+            }
+        );
         // An empty profile is the same.
-        let empty = Profile { name: "E".into(), ..Profile::default() };
-        assert_eq!(plan(Some(&empty), Some("/x"), true, true, Some("/bin/bash")), plan(None, Some("/x"), true, true, Some("/bin/bash")));
+        let empty = Profile {
+            name: "E".into(),
+            ..Profile::default()
+        };
+        assert_eq!(
+            plan(Some(&empty), Some("/x"), true, true, Some("/bin/bash")),
+            plan(None, Some("/x"), true, true, Some("/bin/bash"))
+        );
     }
 
     #[test]
@@ -902,7 +1091,10 @@ mod tests {
         assert_eq!(got.program, Some(("/usr/bin/fish".to_owned(), vec![])));
         assert_eq!(got.integration, Some(shellint::Kind::Fish));
         // Integration off, or a shell without one.
-        assert_eq!(plan(Some(&by_name), None, true, false, None).integration, None);
+        assert_eq!(
+            plan(Some(&by_name), None, true, false, None).integration,
+            None
+        );
         let other = profile("/opt/tool/mysh", &[], "", &[]);
         let got = plan(Some(&other), None, true, true, None);
         assert_eq!(got.program, Some(("/opt/tool/mysh".to_owned(), vec![])));
@@ -911,10 +1103,24 @@ mod tests {
 
     #[test]
     fn arguments_are_passed_as_they_are_and_switch_the_integration_off() {
-        let with_args = profile("/bin/bash", &["-l", "--noprofile", "a b; rm -rf /", "$HOME"], "", &[]);
+        let with_args = profile(
+            "/bin/bash",
+            &["-l", "--noprofile", "a b; rm -rf /", "$HOME"],
+            "",
+            &[],
+        );
         let got = plan(Some(&with_args), None, true, true, None);
-        assert_eq!(got.program, Some(("/bin/bash".to_owned(), args(&["-l", "--noprofile", "a b; rm -rf /", "$HOME"]))));
-        assert_eq!(got.integration, None, "a profile with arguments is started as asked");
+        assert_eq!(
+            got.program,
+            Some((
+                "/bin/bash".to_owned(),
+                args(&["-l", "--noprofile", "a b; rm -rf /", "$HOME"])
+            ))
+        );
+        assert_eq!(
+            got.integration, None,
+            "a profile with arguments is started as asked"
+        );
         // Arguments without a shell go to the user's shell.
         let only_args = profile("", &["-l"], "", &[]);
         let got = plan(Some(&only_args), None, true, true, Some("/bin/bash"));
@@ -927,9 +1133,22 @@ mod tests {
 
     #[test]
     fn an_unusable_shell_falls_back_to_the_default_shell() {
-        for shell in ["/nope/zsh", "relative/zsh", "./bash", "nosuchshell", "/usr/bin", "/bin/ba\nsh"] {
+        for shell in [
+            "/nope/zsh",
+            "relative/zsh",
+            "./bash",
+            "nosuchshell",
+            "/usr/bin",
+            "/bin/ba\nsh",
+        ] {
             let broken = profile(shell, &["-l"], "", &[("A", "1")]);
-            let got = plan(Some(&broken), Some("/srv/work"), true, true, Some("/bin/bash"));
+            let got = plan(
+                Some(&broken),
+                Some("/srv/work"),
+                true,
+                true,
+                Some("/bin/bash"),
+            );
             assert_eq!(got.program, None, "{shell:?}");
             assert_eq!(got.integration, None);
             assert_eq!(got.problems, [SpawnProblem::ShellUnusable], "{shell:?}");
@@ -942,12 +1161,25 @@ mod tests {
     #[test]
     fn the_start_directory_counts_for_new_tabs_only_and_falls_back() {
         let p = profile("", &[], "/srv/work", &[]);
-        assert_eq!(plan(Some(&p), Some("/home/me"), true, true, None).cwd, Some("/srv/work".into()));
-        assert_eq!(plan(Some(&p), Some("/home/me"), false, true, None).cwd, Some("/home/me".into()), "a split keeps the directory");
+        assert_eq!(
+            plan(Some(&p), Some("/home/me"), true, true, None).cwd,
+            Some("/srv/work".into())
+        );
+        assert_eq!(
+            plan(Some(&p), Some("/home/me"), false, true, None).cwd,
+            Some("/home/me".into()),
+            "a split keeps the directory"
+        );
         let home = profile("", &[], "~/code", &[]);
-        assert_eq!(plan(Some(&home), None, true, true, None).cwd, Some("/home/me/code".into()));
+        assert_eq!(
+            plan(Some(&home), None, true, true, None).cwd,
+            Some("/home/me/code".into())
+        );
         let tilde = profile("", &[], "~", &[]);
-        assert_eq!(plan(Some(&tilde), None, true, true, None).cwd, Some("/home/me".into()));
+        assert_eq!(
+            plan(Some(&tilde), None, true, true, None).cwd,
+            Some("/home/me".into())
+        );
         for bad in ["/does/not/exist", "relative/dir", "~/missing", "~other/x"] {
             let p = profile("", &[], bad, &[]);
             let got = plan(Some(&p), Some("/home/me"), true, true, None);
@@ -958,7 +1190,16 @@ mod tests {
         let mut fake = Fake::new();
         fake.home = None;
         let p = profile("", &[], "~/code", &[]);
-        let got = plan_spawn(&SpawnRequest { profile: Some(&p), inherited_cwd: None, use_profile_cwd: true, integration: true, login_shell: None }, &fake);
+        let got = plan_spawn(
+            &SpawnRequest {
+                profile: Some(&p),
+                inherited_cwd: None,
+                use_profile_cwd: true,
+                integration: true,
+                login_shell: None,
+            },
+            &fake,
+        );
         assert_eq!(got.cwd, None);
         assert_eq!(got.problems, [SpawnProblem::CwdUnusable]);
     }
@@ -966,9 +1207,26 @@ mod tests {
     #[test]
     fn the_environment_is_filtered_at_spawn_time_too() {
         // A hand-built profile (not read through the config) cannot smuggle a denied variable in.
-        let p = profile("", &[], "", &[("FOO", "bar"), ("LD_PRELOAD", "/evil.so"), ("ZDOTDIR", "/x"), ("BAD KEY", "x"), ("OK", "1")]);
+        let p = profile(
+            "",
+            &[],
+            "",
+            &[
+                ("FOO", "bar"),
+                ("LD_PRELOAD", "/evil.so"),
+                ("ZDOTDIR", "/x"),
+                ("BAD KEY", "x"),
+                ("OK", "1"),
+            ],
+        );
         let got = plan(Some(&p), None, true, true, None);
-        assert_eq!(got.env, [("FOO".to_owned(), "bar".to_owned()), ("OK".to_owned(), "1".to_owned())]);
+        assert_eq!(
+            got.env,
+            [
+                ("FOO".to_owned(), "bar".to_owned()),
+                ("OK".to_owned(), "1".to_owned())
+            ]
+        );
         assert_eq!(
             got.problems,
             [
@@ -982,8 +1240,15 @@ mod tests {
     #[test]
     fn notices_name_the_profile_but_never_a_value() {
         let notice = SpawnProblem::EnvLeftOut("LD_PRELOAD".into()).notice("Work");
-        assert!(notice.contains("Work") && notice.contains("LD_PRELOAD"), "{notice}");
-        for problem in [SpawnProblem::ShellUnusable, SpawnProblem::ArgsIgnored, SpawnProblem::CwdUnusable] {
+        assert!(
+            notice.contains("Work") && notice.contains("LD_PRELOAD"),
+            "{notice}"
+        );
+        for problem in [
+            SpawnProblem::ShellUnusable,
+            SpawnProblem::ArgsIgnored,
+            SpawnProblem::CwdUnusable,
+        ] {
             assert!(problem.notice("Work").contains("Work"));
             assert!(!problem.kind().contains("Work"));
         }
@@ -993,7 +1258,10 @@ mod tests {
     fn expand_home_only_knows_a_leading_tilde() {
         let home = Path::new("/home/me");
         assert_eq!(expand_home("~", Some(home)), Some("/home/me".into()));
-        assert_eq!(expand_home("~/a/b", Some(home)), Some("/home/me/a/b".into()));
+        assert_eq!(
+            expand_home("~/a/b", Some(home)),
+            Some("/home/me/a/b".into())
+        );
         assert_eq!(expand_home("/abs", Some(home)), Some("/abs".into()));
         assert_eq!(expand_home("rel", Some(home)), None);
         assert_eq!(expand_home("~x", Some(home)), None);

@@ -18,8 +18,8 @@
 
 // The UI is added in a later step; until then most of this is used by tests only.
 
-mod files;
 pub mod detect;
+mod files;
 pub mod fuzzy;
 pub mod history;
 pub mod launch;
@@ -178,7 +178,10 @@ impl Registry {
             (SOURCE_HISTORY, || Box::new(history::HistorySource::new())),
             (SOURCE_LISTS, || Box::new(lists::ListsSource::new())),
             (SOURCE_SSH, || Box::new(ssh_config::SshConfigSource::new())),
-            (SOURCE_TELEPORT, || Box::new(teleport::TeleportSource::new())),
+            (
+                SOURCE_TELEPORT,
+                || Box::new(teleport::TeleportSource::new()),
+            ),
         ];
         for (id, make) in builtin {
             if enabled(id) {
@@ -211,10 +214,18 @@ impl Registry {
     /// most), so it must run on a background thread, never on the UI thread.
     pub fn load(&self) -> Loaded {
         let results: Vec<Result<Vec<Host>, String>> = std::thread::scope(|scope| {
-            let handles: Vec<_> = self.sources.iter().map(|source| scope.spawn(|| source.load())).collect();
+            let handles: Vec<_> = self
+                .sources
+                .iter()
+                .map(|source| scope.spawn(|| source.load()))
+                .collect();
             handles
                 .into_iter()
-                .map(|handle| handle.join().unwrap_or_else(|_| Err(tr("The source failed unexpectedly.").to_owned())))
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|_| Err(tr("The source failed unexpectedly.").to_owned()))
+                })
                 .collect()
         });
         let mut loaded = Loaded::default();
@@ -236,7 +247,11 @@ impl Registry {
 /// control characters become `?`, and it is cut to 80 characters.
 pub(crate) fn printable(text: &str) -> String {
     const MAX: usize = 80;
-    let mut out: String = text.chars().take(MAX).map(|c| if c.is_control() { '?' } else { c }).collect();
+    let mut out: String = text
+        .chars()
+        .take(MAX)
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect();
     if text.chars().count() > MAX {
         out.push('…');
     }
@@ -245,18 +260,24 @@ pub(crate) fn printable(text: &str) -> String {
 
 /// "Could not read {file}: {error}" with a printable error.
 pub(crate) fn read_error(file: &std::path::Path, error: impl std::fmt::Display) -> String {
-    fill(tr("Could not read {file}: {error}"), &[
-        ("file", &printable(&file.display().to_string())),
-        ("error", &printable(&error.to_string())),
-    ])
+    fill(
+        tr("Could not read {file}: {error}"),
+        &[
+            ("file", &printable(&file.display().to_string())),
+            ("error", &printable(&error.to_string())),
+        ],
+    )
 }
 
 /// "Could not save {file}: {error}" with a printable error.
 pub(crate) fn write_error(file: &std::path::Path, error: impl std::fmt::Display) -> String {
-    fill(tr("Could not save {file}: {error}"), &[
-        ("file", &printable(&file.display().to_string())),
-        ("error", &printable(&error.to_string())),
-    ])
+    fill(
+        tr("Could not save {file}: {error}"),
+        &[
+            ("file", &printable(&file.display().to_string())),
+            ("error", &printable(&error.to_string())),
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -292,7 +313,15 @@ mod tests {
     }
 
     fn host(name: &str, id: &str) -> Host {
-        Host { name: name.to_owned(), user: None, source: SourceId::Other { id: id.to_owned(), label: id.to_owned() }, connect: Connect::Ssh }
+        Host {
+            name: name.to_owned(),
+            user: None,
+            source: SourceId::Other {
+                id: id.to_owned(),
+                label: id.to_owned(),
+            },
+            connect: Connect::Ssh,
+        }
     }
 
     #[test]
@@ -301,9 +330,23 @@ mod tests {
         assert_eq!(SourceId::List("DNS live".into()).id(), "list:DNS live");
         assert_eq!(SourceId::History.id(), "history");
         assert_eq!(SourceId::Teleport.id(), "teleport");
-        assert_eq!(SourceId::Other { id: "cams".into(), label: "CAMS".into() }.id(), "cams");
+        assert_eq!(
+            SourceId::Other {
+                id: "cams".into(),
+                label: "CAMS".into()
+            }
+            .id(),
+            "cams"
+        );
         assert_eq!(SourceId::List("DNS live".into()).label(), "DNS live");
-        assert_eq!(SourceId::Other { id: "cams".into(), label: "CAMS".into() }.label(), "CAMS");
+        assert_eq!(
+            SourceId::Other {
+                id: "cams".into(),
+                label: "CAMS".into()
+            }
+            .label(),
+            "CAMS"
+        );
     }
 
     #[test]
@@ -317,7 +360,10 @@ mod tests {
     #[test]
     fn one_failing_source_does_not_break_the_others() {
         let mut registry = Registry::new();
-        assert!(registry.register(Box::new(Fixed("a", Ok(vec![host("a1", "a"), host("a2", "a")])))));
+        assert!(registry.register(Box::new(Fixed(
+            "a",
+            Ok(vec![host("a1", "a"), host("a2", "a")])
+        ))));
         assert!(registry.register(Box::new(Fixed("b", Err("offline".into())))));
         assert!(registry.register(Box::new(Panics)));
         assert!(registry.register(Box::new(Fixed("c", Ok(vec![host("c1", "c")])))));
@@ -329,19 +375,35 @@ mod tests {
         let names: Vec<&str> = loaded.hosts.iter().map(|h| h.name.as_str()).collect();
         assert_eq!(names, ["a1", "a2", "c1"]);
         assert_eq!(loaded.errors.len(), 2);
-        assert_eq!(loaded.errors[0], SourceError { source: "b".into(), label: "Label b".into(), message: "offline".into() });
+        assert_eq!(
+            loaded.errors[0],
+            SourceError {
+                source: "b".into(),
+                label: "Label b".into(),
+                message: "offline".into()
+            }
+        );
         assert_eq!(loaded.errors[0].notice(), "Label b: offline");
         assert_eq!(loaded.errors[1].source, "panics");
     }
 
     #[test]
     fn builtin_sources_follow_the_flags() {
-        assert_eq!(Registry::with_builtin(|_| true).ids(), ["history", "lists", "ssh", "teleport"]);
-        assert_eq!(Registry::with_builtin(|id| id != "teleport" && id != "lists").ids(), ["history", "ssh"]);
+        assert_eq!(
+            Registry::with_builtin(|_| true).ids(),
+            ["history", "lists", "ssh", "teleport"]
+        );
+        assert_eq!(
+            Registry::with_builtin(|id| id != "teleport" && id != "lists").ids(),
+            ["history", "ssh"]
+        );
         assert!(Registry::with_builtin(|_| false).ids().is_empty());
         // In tests the built-in sources never touch the user's real files or tsh.
         let loaded = Registry::with_builtin(|_| true).load();
-        assert!(loaded.hosts.is_empty() && loaded.errors.is_empty(), "{loaded:?}");
+        assert!(
+            loaded.hosts.is_empty() && loaded.errors.is_empty(),
+            "{loaded:?}"
+        );
     }
 
     #[test]

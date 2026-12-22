@@ -68,7 +68,13 @@ pub fn load(path: &Path) -> Result<Vec<Entry>, String> {
     };
     let file: File = serde_json::from_str(&text).map_err(|err| super::read_error(path, err))?;
     if file.version != VERSION {
-        return Err(super::read_error(path, fill(tr("unknown version {version}"), &[("version", &file.version.to_string())])));
+        return Err(super::read_error(
+            path,
+            fill(
+                tr("unknown version {version}"),
+                &[("version", &file.version.to_string())],
+            ),
+        ));
     }
     Ok(sanitize(file.entries))
 }
@@ -80,7 +86,10 @@ fn sanitize(entries: Vec<Entry>) -> Vec<Entry> {
             continue;
         }
         entry.user = entry.user.filter(|user| validate_user(user));
-        if kept.iter().any(|known| known.same_target(&entry.host, entry.user.as_deref())) {
+        if kept
+            .iter()
+            .any(|known| known.same_target(&entry.host, entry.user.as_deref()))
+        {
             continue;
         }
         kept.push(entry);
@@ -92,7 +101,10 @@ fn sanitize(entries: Vec<Entry>) -> Vec<Entry> {
 }
 
 fn save(path: &Path, entries: Vec<Entry>) -> Result<(), String> {
-    let file = File { version: VERSION, entries };
+    let file = File {
+        version: VERSION,
+        entries,
+    };
     let json = serde_json::to_vec_pretty(&file).map_err(|err| super::write_error(path, err))?;
     super::files::write_atomic(path, &json).map_err(|err| super::write_error(path, err))
 }
@@ -101,18 +113,31 @@ fn save(path: &Path, entries: Vec<Entry>) -> Result<(), String> {
 /// unreadable or corrupt history is replaced (it is only a convenience).
 pub fn record(path: &Path, host: &str, user: Option<&str>, connect: Connect) -> Result<(), String> {
     if !validate_host(host) {
-        return Err(fill(tr("Invalid host name: {host}"), &[("host", &super::printable(host))]));
+        return Err(fill(
+            tr("Invalid host name: {host}"),
+            &[("host", &super::printable(host))],
+        ));
     }
     let user = user.map(str::trim).filter(|user| !user.is_empty());
     if let Some(user) = user {
         if !validate_user(user) {
-            return Err(fill(tr("Invalid user name: {user}"), &[("user", &super::printable(user))]));
+            return Err(fill(
+                tr("Invalid user name: {user}"),
+                &[("user", &super::printable(user))],
+            ));
         }
     }
     let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut entries = load(path).unwrap_or_default();
     entries.retain(|entry| !entry.same_target(host, user));
-    entries.insert(0, Entry { host: host.to_owned(), user: user.map(str::to_owned), connect });
+    entries.insert(
+        0,
+        Entry {
+            host: host.to_owned(),
+            user: user.map(str::to_owned),
+            connect,
+        },
+    );
     entries.truncate(MAX_ENTRIES);
     save(path, entries)
 }
@@ -148,7 +173,9 @@ pub struct HistorySource {
 
 impl HistorySource {
     pub fn new() -> Self {
-        Self { path: default_path() }
+        Self {
+            path: default_path(),
+        }
     }
 
     #[cfg(test)]
@@ -167,10 +194,17 @@ impl HostSource for HistorySource {
     }
 
     fn load(&self) -> Result<Vec<Host>, String> {
-        let Some(path) = &self.path else { return Ok(Vec::new()) };
+        let Some(path) = &self.path else {
+            return Ok(Vec::new());
+        };
         Ok(load(path)?
             .into_iter()
-            .map(|entry| Host { name: entry.host, user: entry.user, source: SourceId::History, connect: entry.connect })
+            .map(|entry| Host {
+                name: entry.host,
+                user: entry.user,
+                source: SourceId::History,
+                connect: entry.connect,
+            })
             .collect())
     }
 }
@@ -181,10 +215,14 @@ mod tests {
     use super::*;
 
     fn names(path: &Path) -> Vec<String> {
-        load(path).unwrap().into_iter().map(|e| match e.user {
-            Some(user) => format!("{user}@{}", e.host),
-            None => e.host,
-        }).collect()
+        load(path)
+            .unwrap()
+            .into_iter()
+            .map(|e| match e.user {
+                Some(user) => format!("{user}@{}", e.host),
+                None => e.host,
+            })
+            .collect()
     }
 
     #[test]
@@ -234,9 +272,21 @@ mod tests {
         assert_eq!(
             entries,
             [
-                Entry { host: "good".into(), user: None, connect: Connect::Ssh },
-                Entry { host: "t".into(), user: None, connect: Connect::Tsh },
-                Entry { host: "u".into(), user: None, connect: Connect::Ssh },
+                Entry {
+                    host: "good".into(),
+                    user: None,
+                    connect: Connect::Ssh
+                },
+                Entry {
+                    host: "t".into(),
+                    user: None,
+                    connect: Connect::Tsh
+                },
+                Entry {
+                    host: "u".into(),
+                    user: None,
+                    connect: Connect::Ssh
+                },
             ]
         );
     }
@@ -280,8 +330,18 @@ mod tests {
         assert_eq!(
             hosts,
             [
-                Host { name: "n2".into(), user: Some("root".into()), source: SourceId::History, connect: Connect::Ssh },
-                Host { name: "n1".into(), user: None, source: SourceId::History, connect: Connect::Tsh },
+                Host {
+                    name: "n2".into(),
+                    user: Some("root".into()),
+                    source: SourceId::History,
+                    connect: Connect::Ssh
+                },
+                Host {
+                    name: "n1".into(),
+                    user: None,
+                    source: SourceId::History,
+                    connect: Connect::Tsh
+                },
             ]
         );
         assert!(HistorySource::new().load().unwrap().is_empty());

@@ -91,7 +91,10 @@ pub fn allowed(target: &str, level: Level, chosen: LevelFilter) -> bool {
 /// Replaces the home directory by `~` where a path starts (not in the middle of a longer
 /// path). Nothing happens for an unusable home (empty, relative, or just `/`).
 pub fn strip_home(text: &str, home: Option<&str>) -> String {
-    let Some(home) = home.map(|h| h.trim_end_matches('/')).filter(|h| h.starts_with('/') && h.len() > 1) else {
+    let Some(home) = home
+        .map(|h| h.trim_end_matches('/'))
+        .filter(|h| h.starts_with('/') && h.len() > 1)
+    else {
         return text.to_owned();
     };
     let mut out = String::with_capacity(text.len());
@@ -99,9 +102,11 @@ pub fn strip_home(text: &str, home: Option<&str>) -> String {
     while let Some(at) = rest.find(home) {
         let after = &rest[at + home.len()..];
         // Only the whole directory name: `/home/ann` must not eat `/home/anna`.
-        let whole = after.is_empty() || !after.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        let whole = after.is_empty()
+            || !after.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
         let before = rest[..at].chars().last().or_else(|| out.chars().last());
-        let starts_path = before.is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '~')));
+        let starts_path = before
+            .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '~')));
         out.push_str(&rest[..at]);
         out.push_str(if whole && starts_path { "~" } else { home });
         rest = after;
@@ -114,7 +119,11 @@ pub fn strip_home(text: &str, home: Option<&str>) -> String {
 /// directory becomes `~`, and the result has at most `MAX_MESSAGE_CHARS` characters.
 pub fn clean_message(message: &str, home: Option<&str>) -> String {
     let stripped = strip_home(message, home);
-    let mut out: String = stripped.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_MESSAGE_CHARS + 1).collect();
+    let mut out: String = stripped
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MAX_MESSAGE_CHARS + 1)
+        .collect();
     if out.chars().count() > MAX_MESSAGE_CHARS {
         out = out.chars().take(MAX_MESSAGE_CHARS).collect();
         out.push('…');
@@ -126,7 +135,13 @@ pub fn clean_message(message: &str, home: Option<&str>) -> String {
 pub fn format_line(unix_secs: u64, level: Level, target: &str, message: &str) -> String {
     let target = target.strip_prefix("patina::").unwrap_or(target);
     let target = if target == "patina" { "app" } else { target };
-    format!("{} {:<5} {}: {}\n", iso_time(unix_secs), level, target, message)
+    format!(
+        "{} {:<5} {}: {}\n",
+        iso_time(unix_secs),
+        level,
+        target,
+        message
+    )
 }
 
 /// `2026-12-22T03:15:00Z` for seconds since the Unix epoch.
@@ -149,18 +164,25 @@ fn civil(unix_secs: u64) -> (u64, u64, u64, u64, u64, u64) {
     let z = days + 719_468;
     let era = z / 146_097;
     let day_of_era = z - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let shifted_month = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
     let year = year_of_era + era * 400 + u64::from(month <= 2);
     (year, month, day, rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
 /// Seconds since the epoch now (0 if the clock is before 1970).
 pub fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 // ---------------------------------------------------------------------------
@@ -181,18 +203,33 @@ impl Rotator {
     /// Opens (creates) `patina.log` in `dir`; the directory gets mode 700 if it is new (or too open).
     pub fn open(dir: &Path, max_files: usize, max_bytes: u64) -> io::Result<Self> {
         make_state_dir(dir)?;
-        let mut rotator = Rotator { dir: dir.to_owned(), max_files: max_files.max(1), max_bytes: max_bytes.max(1), file: None, size: 0 };
+        let mut rotator = Rotator {
+            dir: dir.to_owned(),
+            max_files: max_files.max(1),
+            max_bytes: max_bytes.max(1),
+            file: None,
+            size: 0,
+        };
         rotator.reopen()?;
         Ok(rotator)
     }
 
     fn path(&self, index: usize) -> PathBuf {
-        if index == 0 { self.dir.join(FILE_NAME) } else { self.dir.join(format!("{FILE_NAME}.{index}")) }
+        if index == 0 {
+            self.dir.join(FILE_NAME)
+        } else {
+            self.dir.join(format!("{FILE_NAME}.{index}"))
+        }
     }
 
     fn reopen(&mut self) -> io::Result<()> {
         // Never through a symbolic link: the log (or a link someone left in its place) is not followed.
-        let file = OpenOptions::new().create(true).append(true).mode(0o600).custom_flags(no_follow()).open(self.path(0))?;
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .custom_flags(no_follow())
+            .open(self.path(0))?;
         let meta = file.metadata()?;
         // A file somebody made with other rights is fixed once.
         if meta.permissions().mode() & 0o777 != 0o600 {
@@ -247,7 +284,10 @@ pub fn make_dir(dir: &Path) -> io::Result<()> {
     if dir.is_dir() {
         return Ok(());
     }
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
 }
 
 /// Creates the state folder `dir` with mode 700, or makes sure it is private: an existing folder with wider
@@ -255,16 +295,24 @@ pub fn make_dir(dir: &Path) -> io::Result<()> {
 /// its place is refused: the files in it hold logs and crash reports that must not be written elsewhere.
 pub fn make_state_dir(dir: &Path) -> io::Result<()> {
     match fs::symlink_metadata(dir) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(io::Error::other("the state folder is a symbolic link")),
+        Ok(meta) if meta.file_type().is_symlink() => {
+            Err(io::Error::other("the state folder is a symbolic link"))
+        }
         Ok(meta) if meta.is_dir() => {
             if meta.permissions().mode() & 0o077 != 0 {
                 let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
             }
             Ok(())
         }
-        Ok(_) => Err(io::Error::new(io::ErrorKind::NotADirectory, "the state folder is not a folder")),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            "the state folder is not a folder",
+        )),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
             // A parent that was created on the way is not ours to change; the folder itself is.
             fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
         }
@@ -294,7 +342,9 @@ struct FloodGuard {
 enum Flood {
     Write,
     /// Not written. The first dropped line of a burst is announced by a note.
-    Drop { first: bool },
+    Drop {
+        first: bool,
+    },
 }
 
 impl FloodGuard {
@@ -309,7 +359,9 @@ impl FloodGuard {
             return Flood::Write;
         }
         self.dropped += 1;
-        Flood::Drop { first: self.dropped == 1 }
+        Flood::Drop {
+            first: self.dropped == 1,
+        }
     }
 }
 
@@ -347,7 +399,10 @@ fn level_from_u8(value: u8) -> LogLevelSetting {
 impl Logger {
     pub fn new(rotator: Option<Rotator>, level: LogLevelSetting, home: Option<String>) -> Self {
         Logger {
-            sink: Mutex::new(rotator.map(|rotator| Sink { rotator, flood: FloodGuard::default() })),
+            sink: Mutex::new(rotator.map(|rotator| Sink {
+                rotator,
+                flood: FloodGuard::default(),
+            })),
             level: AtomicU8::new(level_to_u8(level)),
             home,
         }
@@ -364,7 +419,9 @@ impl Logger {
     /// Writes a line; `wait` false gives up instead of waiting for the file (the panic hook).
     fn write(&self, level: Level, target: &str, message: &str, wait: bool) {
         let mut guard = if wait {
-            self.sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+            self.sink
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
         } else {
             match self.sink.try_lock() {
                 Ok(guard) => guard,
@@ -378,7 +435,12 @@ impl Logger {
         let message = clean_message(message, self.home.as_deref());
         let line = match sink.flood.check(now, MAX_LINES_PER_SECOND) {
             Flood::Write => format_line(now, level, target, &message),
-            Flood::Drop { first: true } => format_line(now, Level::Warn, "log", "too many messages; some are dropped"),
+            Flood::Drop { first: true } => format_line(
+                now,
+                Level::Warn,
+                "log",
+                "too many messages; some are dropped",
+            ),
             Flood::Drop { first: false } => return,
         };
         // A full disk or a vanished directory must not disturb the program.
@@ -393,7 +455,12 @@ impl Log for Logger {
 
     fn log(&self, record: &Record) {
         if self.enabled(record.metadata()) {
-            self.write(record.level(), record.target(), &record.args().to_string(), true);
+            self.write(
+                record.level(),
+                record.target(),
+                &record.args().to_string(),
+                true,
+            );
         }
     }
 
@@ -411,14 +478,20 @@ pub fn state_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    crate::session_state::state_dir_from(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
+    crate::session_state::state_dir_from(
+        std::env::var_os("XDG_STATE_HOME"),
+        std::env::var_os("HOME"),
+    )
 }
 
 /// Installs the logger. Called once from `main`; later calls do nothing. Problems with
 /// the file (no directory, no rights) mean no log, not an error.
 pub fn init(dir: Option<&Path>) {
     let rotator = dir.and_then(|dir| Rotator::open(dir, MAX_FILES, MAX_FILE_BYTES).ok());
-    let level = effective(std::env::var(ENV_VAR).ok().as_deref(), LogLevelSetting::Info);
+    let level = effective(
+        std::env::var(ENV_VAR).ok().as_deref(),
+        LogLevelSetting::Info,
+    );
     let home = std::env::var("HOME").ok();
     let logger = LOGGER.get_or_init(|| Logger::new(rotator, level, home));
     if log::set_logger(logger).is_ok() {
@@ -465,11 +538,23 @@ mod tests {
         assert_eq!(parse_env(Some("")), None);
         assert_eq!(parse_env(Some("verbose")), None);
         assert_eq!(parse_env(None), None);
-        assert_eq!(effective(Some("error"), LogLevelSetting::Debug), LogLevelSetting::Error);
-        assert_eq!(effective(None, LogLevelSetting::Debug), LogLevelSetting::Debug);
+        assert_eq!(
+            effective(Some("error"), LogLevelSetting::Debug),
+            LogLevelSetting::Error
+        );
+        assert_eq!(
+            effective(None, LogLevelSetting::Debug),
+            LogLevelSetting::Debug
+        );
         // An unusable value does not switch anything off or on.
-        assert_eq!(effective(Some("loud"), LogLevelSetting::Warn), LogLevelSetting::Warn);
-        assert_eq!(effective(Some(""), LogLevelSetting::Info), LogLevelSetting::Info);
+        assert_eq!(
+            effective(Some("loud"), LogLevelSetting::Warn),
+            LogLevelSetting::Warn
+        );
+        assert_eq!(
+            effective(Some(""), LogLevelSetting::Info),
+            LogLevelSetting::Info
+        );
     }
 
     #[test]
@@ -524,21 +609,30 @@ mod tests {
             format_line(1_797_909_300, Level::Warn, "patina::config", "bad value"),
             "2026-12-22T03:15:00Z WARN  config: bad value\n"
         );
-        assert_eq!(format_line(0, Level::Error, "wgpu_core", "x"), "1970-01-01T00:00:00Z ERROR wgpu_core: x\n");
+        assert_eq!(
+            format_line(0, Level::Error, "wgpu_core", "x"),
+            "1970-01-01T00:00:00Z ERROR wgpu_core: x\n"
+        );
         assert!(format_line(0, Level::Info, "patina", "x").contains(" app: x"));
     }
 
     #[test]
     fn home_directory_becomes_a_tilde() {
         let home = Some("/home/ann");
-        assert_eq!(strip_home("open /home/ann/.config/patina/config.toml", home), "open ~/.config/patina/config.toml");
+        assert_eq!(
+            strip_home("open /home/ann/.config/patina/config.toml", home),
+            "open ~/.config/patina/config.toml"
+        );
         assert_eq!(strip_home("/home/ann and /home/ann/x", home), "~ and ~/x");
         // Another user with the same beginning is not touched.
         assert_eq!(strip_home("/home/anna/x", home), "/home/anna/x");
         assert_eq!(strip_home("/home/ann/x", Some("/home/ann/")), "~/x");
         // Only where a path starts.
         assert_eq!(strip_home("/mnt/home/ann/x", home), "/mnt/home/ann/x");
-        assert_eq!(strip_home("in '/home/ann/x', (/home/ann)", home), "in '~/x', (~)");
+        assert_eq!(
+            strip_home("in '/home/ann/x', (/home/ann)", home),
+            "in '~/x', (~)"
+        );
         assert_eq!(strip_home("HOME=/home/ann", home), "HOME=~");
         // Unusable home directories change nothing.
         assert_eq!(strip_home("/x", Some("/")), "/x");
@@ -554,8 +648,16 @@ mod tests {
         let cleaned = clean_message(&long, None);
         assert_eq!(cleaned.chars().count(), MAX_MESSAGE_CHARS + 1);
         assert!(cleaned.ends_with('…'));
-        assert_eq!(clean_message(&"y".repeat(MAX_MESSAGE_CHARS), None).chars().count(), MAX_MESSAGE_CHARS);
-        assert_eq!(clean_message("read /home/ann/f", Some("/home/ann")), "read ~/f");
+        assert_eq!(
+            clean_message(&"y".repeat(MAX_MESSAGE_CHARS), None)
+                .chars()
+                .count(),
+            MAX_MESSAGE_CHARS
+        );
+        assert_eq!(
+            clean_message("read /home/ann/f", Some("/home/ann")),
+            "read ~/f"
+        );
     }
 
     #[test]
@@ -565,20 +667,30 @@ mod tests {
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join(FILE_NAME)), 0o600);
         for n in 0..10 {
-            rotator.write_line(&format!("line {n:02} ........................\n")).unwrap();
+            rotator
+                .write_line(&format!("line {n:02} ........................\n"))
+                .unwrap();
         }
         let names: Vec<String> = {
-            let mut names: Vec<String> =
-                fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            let mut names: Vec<String> = fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
             names.sort();
             names
         };
         // Three files in total, however much was written.
         assert_eq!(names, ["patina.log", "patina.log.1", "patina.log.2"]);
         // One line per file (each is longer than half the limit): the newest is in the current file.
-        assert!(fs::read_to_string(dir.join("patina.log")).unwrap().contains("line 09"));
-        assert!(fs::read_to_string(dir.join("patina.log.1")).unwrap().contains("line 08"));
-        assert!(fs::read_to_string(dir.join("patina.log.2")).unwrap().contains("line 07"));
+        assert!(fs::read_to_string(dir.join("patina.log"))
+            .unwrap()
+            .contains("line 09"));
+        assert!(fs::read_to_string(dir.join("patina.log.1"))
+            .unwrap()
+            .contains("line 08"));
+        assert!(fs::read_to_string(dir.join("patina.log.2"))
+            .unwrap()
+            .contains("line 07"));
         for name in &names {
             assert_eq!(mode(&dir.join(name)), 0o600, "{name}");
         }
@@ -601,7 +713,10 @@ mod tests {
         for _ in 0..500 {
             rotator.write_line("0123456789\n").unwrap();
         }
-        let files: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        let files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
         assert_eq!(files.len(), MAX_FILES);
         assert!(files.iter().all(|f| fs::metadata(f).unwrap().len() <= 100));
         assert!(files.iter().all(|f| mode(f) == 0o600));
@@ -630,7 +745,10 @@ mod tests {
         fs::write(&target, "keep\n").unwrap();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
         std::os::unix::fs::symlink(&target, dir.join(FILE_NAME)).unwrap();
-        assert!(Rotator::open(&dir, MAX_FILES, MAX_FILE_BYTES).is_err(), "the link is refused");
+        assert!(
+            Rotator::open(&dir, MAX_FILES, MAX_FILE_BYTES).is_err(),
+            "the link is refused"
+        );
         assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
         assert_eq!(mode(&target), 0o644, "the target keeps its rights");
         // A link to a file that is not there is not created through either.
@@ -679,7 +797,10 @@ mod tests {
         let mut rotator = Rotator::open(&dir, 1, 20).unwrap();
         rotator.write_line("first line....\n").unwrap();
         rotator.write_line("second line...\n").unwrap();
-        assert_eq!(fs::read_to_string(dir.join(FILE_NAME)).unwrap(), "second line...\n");
+        assert_eq!(
+            fs::read_to_string(dir.join(FILE_NAME)).unwrap(),
+            "second line...\n"
+        );
         assert!(!dir.join("patina.log.1").exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -699,30 +820,59 @@ mod tests {
     fn logger_filters_by_level_and_target_and_writes_clean_lines() {
         let dir = temp("logger");
         let rotator = Rotator::open(&dir, MAX_FILES, MAX_FILE_BYTES).unwrap();
-        let logger = Logger::new(Some(rotator), LogLevelSetting::Info, Some("/home/ann".to_owned()));
+        let logger = Logger::new(
+            Some(rotator),
+            LogLevelSetting::Info,
+            Some("/home/ann".to_owned()),
+        );
         let record = |level, target: &str, message: &str| {
-            logger.log(&Record::builder().level(level).target(target).args(format_args!("{message}")).build());
+            logger.log(
+                &Record::builder()
+                    .level(level)
+                    .target(target)
+                    .args(format_args!("{message}"))
+                    .build(),
+            );
         };
-        record(Level::Info, "patina::session", "restored 2 tabs from /home/ann/x\nsecond line");
+        record(
+            Level::Info,
+            "patina::session",
+            "restored 2 tabs from /home/ann/x\nsecond line",
+        );
         record(Level::Debug, "patina::session", "too detailed");
         record(Level::Warn, "wgpu_core", "library warning");
         record(Level::Error, "wgpu_core", "library error");
         let text = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
         assert_eq!(text.lines().count(), 2, "{text}");
-        assert!(text.contains(" INFO  session: restored 2 tabs from ~/x second line"), "{text}");
+        assert!(
+            text.contains(" INFO  session: restored 2 tabs from ~/x second line"),
+            "{text}"
+        );
         assert!(text.contains(" ERROR wgpu_core: library error"));
-        assert!(!text.contains("too detailed") && !text.contains("library warning") && !text.contains("/home/ann"));
+        assert!(
+            !text.contains("too detailed")
+                && !text.contains("library warning")
+                && !text.contains("/home/ann")
+        );
         // The level can change while running.
         logger.set_level(LogLevelSetting::Debug);
         record(Level::Debug, "patina::session", "now visible");
-        assert!(fs::read_to_string(dir.join(FILE_NAME)).unwrap().contains("now visible"));
+        assert!(fs::read_to_string(dir.join(FILE_NAME))
+            .unwrap()
+            .contains("now visible"));
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn logger_without_a_file_does_nothing_and_never_fails() {
         let logger = Logger::new(None, LogLevelSetting::Trace, None);
-        logger.log(&Record::builder().level(Level::Error).target("patina").args(format_args!("x")).build());
+        logger.log(
+            &Record::builder()
+                .level(Level::Error)
+                .target("patina")
+                .args(format_args!("x"))
+                .build(),
+        );
         logger.write(Level::Error, "patina", "x", false);
         assert_eq!(logger.level(), LogLevelSetting::Trace);
     }

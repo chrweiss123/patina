@@ -31,7 +31,10 @@ impl<T> Stream for Ticks<T> {
 }
 
 /// A timer that produces `make()` every `interval` for as long as the stream exists.
-pub fn every<T: Send + 'static>(interval: Duration, make: impl Fn() -> T + Send + 'static) -> Ticks<T> {
+pub fn every<T: Send + 'static>(
+    interval: Duration,
+    make: impl Fn() -> T + Send + 'static,
+) -> Ticks<T> {
     let (mut tx, ticks) = mpsc::channel(1);
     let (stop, stopped) = std_mpsc::channel::<()>();
     std::thread::spawn(move || {
@@ -59,9 +62,14 @@ mod tests {
     fn ticks_arrive_at_the_interval() {
         let started = Instant::now();
         let mut ticks = every(Duration::from_millis(30), || 7);
-        let got = iced::futures::executor::block_on(async { (ticks.next().await, ticks.next().await) });
+        let got =
+            iced::futures::executor::block_on(async { (ticks.next().await, ticks.next().await) });
         assert_eq!(got, (Some(7), Some(7)));
-        assert!(started.elapsed() >= Duration::from_millis(55), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() >= Duration::from_millis(55),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

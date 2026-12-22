@@ -39,7 +39,10 @@ pub enum Layout {
     /// At most `per_tab` panes per tab, the tabs filled evenly.
     Distributed,
     /// All panes in one tab.
-    #[allow(dead_code, reason = "chosen in the settings, which are wired up separately")]
+    #[allow(
+        dead_code,
+        reason = "chosen in the settings, which are wired up separately"
+    )]
     SingleTab,
 }
 
@@ -73,7 +76,9 @@ pub fn plan(count: usize, per_tab: usize, layout: Layout) -> Vec<Vec<usize>> {
 /// the larger ones come first.
 fn balanced(count: usize, parts: usize) -> Vec<usize> {
     let parts = parts.clamp(1, count.max(1));
-    (0..parts).map(|i| count / parts + usize::from(i < count % parts)).collect()
+    (0..parts)
+        .map(|i| count / parts + usize::from(i < count % parts))
+        .collect()
 }
 
 /// Rows × columns of an even grid for n panes (as square as possible, wider than tall).
@@ -105,7 +110,12 @@ pub fn grid_configuration<T>(items: Vec<T>) -> Option<Configuration<T>> {
     let mut items = items.into_iter();
     let rows: Vec<Configuration<T>> = row_sizes(items.len())
         .into_iter()
-        .filter_map(|size| even_split(items.by_ref().take(size).map(Configuration::Pane).collect(), Axis::Vertical))
+        .filter_map(|size| {
+            even_split(
+                items.by_ref().take(size).map(Configuration::Pane).collect(),
+                Axis::Vertical,
+            )
+        })
         .collect();
     // `Axis::Horizontal` stacks rows on top of each other, `Axis::Vertical` puts cells side by side.
     even_split(rows, Axis::Horizontal)
@@ -153,7 +163,14 @@ pub fn debug_members(spec: &str) -> Option<(String, Vec<Member>)> {
     // A name containing "live" marks the members as live hosts.
     let live = name.to_lowercase().contains("live");
     let members = (1..=count)
-        .map(|i| Member { title: format!("sh-{i}"), program: "/bin/sh".to_owned(), args: Vec::new(), live, host: None, launch: None })
+        .map(|i| Member {
+            title: format!("sh-{i}"),
+            program: "/bin/sh".to_owned(),
+            args: Vec::new(),
+            live,
+            host: None,
+            launch: None,
+        })
         .collect();
     Some((name.to_owned(), members))
 }
@@ -183,7 +200,9 @@ mod tests {
         for (count, per_tab) in [(1, 1), (13, 12), (37, 5), (100, 12)] {
             let flat: Vec<usize> = plan(count, per_tab, Layout::Distributed).concat();
             assert_eq!(flat, (0..count).collect::<Vec<_>>());
-            assert!(plan(count, per_tab, Layout::Distributed).iter().all(|tab| tab.len() <= per_tab));
+            assert!(plan(count, per_tab, Layout::Distributed)
+                .iter()
+                .all(|tab| tab.len() <= per_tab));
         }
     }
 
@@ -220,7 +239,12 @@ mod tests {
     }
 
     /// Fractions of the whole area each leaf gets, as (width, height), in leaf order.
-    fn shares(config: &Configuration<usize>, width: f32, height: f32, out: &mut Vec<(usize, f32, f32)>) {
+    fn shares(
+        config: &Configuration<usize>,
+        width: f32,
+        height: f32,
+        out: &mut Vec<(usize, f32, f32)>,
+    ) {
         match config {
             Configuration::Pane(item) => out.push((*item, width, height)),
             Configuration::Split { axis, ratio, a, b } => match axis {
@@ -250,12 +274,21 @@ mod tests {
             let config = grid_configuration((0..n).collect()).unwrap();
             let mut out = Vec::new();
             shares(&config, 1.0, 1.0, &mut out);
-            assert_eq!(out.iter().map(|(item, _, _)| *item).collect::<Vec<_>>(), (0..n).collect::<Vec<_>>());
+            assert_eq!(
+                out.iter().map(|(item, _, _)| *item).collect::<Vec<_>>(),
+                (0..n).collect::<Vec<_>>()
+            );
             let (rows, columns) = grid_dims(n);
             if rows * columns == n {
                 for (item, width, height) in &out {
-                    assert!((width - 1.0 / columns as f32).abs() < 1e-5, "{n}: width of {item} is {width}");
-                    assert!((height - 1.0 / rows as f32).abs() < 1e-5, "{n}: height of {item} is {height}");
+                    assert!(
+                        (width - 1.0 / columns as f32).abs() < 1e-5,
+                        "{n}: width of {item} is {width}"
+                    );
+                    assert!(
+                        (height - 1.0 / rows as f32).abs() < 1e-5,
+                        "{n}: height of {item} is {height}"
+                    );
                 }
             }
             // Equal heights per row in any case.
@@ -275,7 +308,10 @@ mod tests {
         assert_eq!(tab_title("DNS live", 1, 2), "DNS live (2/2)");
         assert_eq!(tab_title(" a\nb ", 2, 3), "ab (3/3)");
         let long = tab_title(&"x".repeat(200), 9, 12);
-        assert!(long.chars().count() <= crate::panename::MAX_NAME_CHARS, "{long}");
+        assert!(
+            long.chars().count() <= crate::panename::MAX_NAME_CHARS,
+            "{long}"
+        );
         assert!(long.ends_with(" (10/12)"));
     }
 
@@ -284,7 +320,9 @@ mod tests {
     fn debug_hook_spec_is_parsed() {
         let (name, members) = debug_members("demo:3").unwrap();
         assert_eq!((name.as_str(), members.len()), ("demo", 3));
-        assert!(members.iter().all(|m| m.program == "/bin/sh" && m.args.is_empty()));
+        assert!(members
+            .iter()
+            .all(|m| m.program == "/bin/sh" && m.args.is_empty()));
         assert!(debug_members("demo").is_none());
         assert!(debug_members("demo:0").is_none());
         assert!(debug_members("demo:x").is_none());

@@ -50,11 +50,22 @@ impl Glyph {
             Glyph::Search | Glyph::Gear | Glyph::Broadcast => (17.0, 2.0),
             Glyph::Minimize | Glyph::Maximize | Glyph::Restore | Glyph::Close => (11.0, 2.4),
             Glyph::TabClose => (12.0, 2.2),
-            Glyph::Copy | Glyph::Paste | Glyph::SelectAll | Glyph::SplitBeside | Glyph::SplitBelow | Glyph::Pencil | Glyph::List => (15.0, 2.0),
+            Glyph::Copy
+            | Glyph::Paste
+            | Glyph::SelectAll
+            | Glyph::SplitBeside
+            | Glyph::SplitBelow
+            | Glyph::Pencil
+            | Glyph::List => (15.0, 2.0),
             Glyph::ChevronUp | Glyph::ChevronDown => (15.0, 2.2),
             Glyph::Check => (12.0, 3.0),
             Glyph::Warning => (20.0, 2.0),
-            Glyph::Clock | Glyph::Palette | Glyph::Prompt | Glyph::Keyboard | Glyph::Server | Glyph::Snippet => (16.0, 2.0),
+            Glyph::Clock
+            | Glyph::Palette
+            | Glyph::Prompt
+            | Glyph::Keyboard
+            | Glyph::Server
+            | Glyph::Snippet => (16.0, 2.0),
         }
     }
 }
@@ -69,7 +80,14 @@ pub struct GlyphProgram {
 impl<M> Program<M> for GlyphProgram {
     type State = ();
 
-    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: iced::mouse::Cursor) -> Vec<Geometry> {
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &Renderer,
+        _: &Theme,
+        bounds: Rectangle,
+        _: iced::mouse::Cursor,
+    ) -> Vec<Geometry> {
         let (default_icon, units) = self.glyph.spec();
         let icon = self.icon.unwrap_or_else(|| dim::scaled(default_icon));
         let k = icon / 24.0;
@@ -112,7 +130,12 @@ impl<M> Program<M> for GlyphProgram {
                 let outline = Path::new(|b| {
                     for tooth in 0..8 {
                         let centre = tooth as f32 * 45.0;
-                        let points = [(7.3, centre - 17.0), (9.6, centre - 10.0), (9.6, centre + 10.0), (7.3, centre + 17.0)];
+                        let points = [
+                            (7.3, centre - 17.0),
+                            (9.6, centre - 10.0),
+                            (9.6, centre + 10.0),
+                            (7.3, centre + 17.0),
+                        ];
                         for (i, (radius, degrees)) in points.into_iter().enumerate() {
                             if tooth == 0 && i == 0 {
                                 b.move_to(at(radius, degrees));
@@ -135,11 +158,19 @@ impl<M> Program<M> for GlyphProgram {
             }
             Glyph::Minimize => line(&mut frame, (6.0, 12.0), (18.0, 12.0)),
             Glyph::Maximize => {
-                let square = Path::rounded_rectangle(p(6.0, 6.0), Size::new(12.0 * k, 12.0 * k), (2.0 * k).into());
+                let square = Path::rounded_rectangle(
+                    p(6.0, 6.0),
+                    Size::new(12.0 * k, 12.0 * k),
+                    (2.0 * k).into(),
+                );
                 frame.stroke(&square, stroke);
             }
             Glyph::Restore => {
-                let front = Path::rounded_rectangle(p(5.5, 9.0), Size::new(9.5 * k, 9.5 * k), (1.5 * k).into());
+                let front = Path::rounded_rectangle(
+                    p(5.5, 9.0),
+                    Size::new(9.5 * k, 9.5 * k),
+                    (1.5 * k).into(),
+                );
                 frame.stroke(&front, stroke);
                 let back = Path::new(|b| {
                     b.move_to(p(9.0, 9.0));
@@ -155,7 +186,14 @@ impl<M> Program<M> for GlyphProgram {
                 line(&mut frame, (18.0, 6.0), (6.0, 18.0));
             }
             Glyph::Copy => {
-                frame.stroke(&Path::rounded_rectangle(p(9.0, 9.0), Size::new(11.0 * k, 11.0 * k), (2.0 * k).into()), stroke);
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(9.0, 9.0),
+                        Size::new(11.0 * k, 11.0 * k),
+                        (2.0 * k).into(),
+                    ),
+                    stroke,
+                );
                 let back = Path::new(|b| {
                     b.move_to(p(5.0, 15.0));
                     b.line_to(p(5.0, 6.0));
@@ -165,7 +203,14 @@ impl<M> Program<M> for GlyphProgram {
                 frame.stroke(&back, stroke);
             }
             Glyph::Paste => {
-                frame.stroke(&Path::rounded_rectangle(p(6.0, 4.0), Size::new(12.0 * k, 17.0 * k), (2.0 * k).into()), stroke);
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(6.0, 4.0),
+                        Size::new(12.0 * k, 17.0 * k),
+                        (2.0 * k).into(),
+                    ),
+                    stroke,
+                );
                 let clip = Path::new(|b| {
                     b.move_to(p(9.0, 4.0));
                     b.line_to(p(15.0, 4.0));
@@ -176,12 +221,26 @@ impl<M> Program<M> for GlyphProgram {
                 frame.stroke(&clip, stroke);
             }
             Glyph::SelectAll => {
-                frame.stroke(&Path::rounded_rectangle(p(4.0, 4.0), Size::new(16.0 * k, 16.0 * k), (2.0 * k).into()), stroke);
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(4.0, 4.0),
+                        Size::new(16.0 * k, 16.0 * k),
+                        (2.0 * k).into(),
+                    ),
+                    stroke,
+                );
                 line(&mut frame, (8.0, 10.0), (16.0, 10.0));
                 line(&mut frame, (8.0, 14.0), (13.0, 14.0));
             }
             Glyph::SplitBeside | Glyph::SplitBelow => {
-                frame.stroke(&Path::rounded_rectangle(p(3.0, 4.0), Size::new(18.0 * k, 16.0 * k), (2.0 * k).into()), stroke);
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(3.0, 4.0),
+                        Size::new(18.0 * k, 16.0 * k),
+                        (2.0 * k).into(),
+                    ),
+                    stroke,
+                );
                 if self.glyph == Glyph::SplitBeside {
                     line(&mut frame, (12.0, 4.0), (12.0, 20.0));
                 } else {
@@ -206,7 +265,11 @@ impl<M> Program<M> for GlyphProgram {
                 }
             }
             Glyph::ChevronUp | Glyph::ChevronDown => {
-                let (from, tip) = if self.glyph == Glyph::ChevronUp { (15.0, 9.0) } else { (9.0, 15.0) };
+                let (from, tip) = if self.glyph == Glyph::ChevronUp {
+                    (15.0, 9.0)
+                } else {
+                    (9.0, 15.0)
+                };
                 line(&mut frame, (6.0, from), (12.0, tip));
                 line(&mut frame, (12.0, tip), (18.0, from));
             }
@@ -243,7 +306,14 @@ impl<M> Program<M> for GlyphProgram {
                 line(&mut frame, (12.0, 17.0), (19.0, 17.0));
             }
             Glyph::Keyboard => {
-                frame.stroke(&Path::rounded_rectangle(p(3.0, 6.0), Size::new(18.0 * k, 12.0 * k), (2.0 * k).into()), stroke);
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(3.0, 6.0),
+                        Size::new(18.0 * k, 12.0 * k),
+                        (2.0 * k).into(),
+                    ),
+                    stroke,
+                );
                 for x in [7.0, 11.0, 15.0] {
                     frame.fill(&Path::circle(p(x, 10.0), 1.0 * k), self.color);
                 }
@@ -258,7 +328,14 @@ impl<M> Program<M> for GlyphProgram {
             }
             Glyph::Server => {
                 for top in [4.0, 13.0] {
-                    frame.stroke(&Path::rounded_rectangle(p(3.0, top), Size::new(18.0 * k, 7.0 * k), (2.0 * k).into()), stroke);
+                    frame.stroke(
+                        &Path::rounded_rectangle(
+                            p(3.0, top),
+                            Size::new(18.0 * k, 7.0 * k),
+                            (2.0 * k).into(),
+                        ),
+                        stroke,
+                    );
                     frame.fill(&Path::circle(p(7.0, top + 3.5), 1.0 * k), self.color);
                 }
             }
@@ -267,9 +344,16 @@ impl<M> Program<M> for GlyphProgram {
     }
 }
 
-
-pub fn glyph_canvas<M>(glyph: Glyph, color: Color, icon: Option<f32>, width: f32, height: f32) -> Canvas<GlyphProgram, M> {
-    Canvas::new(GlyphProgram { glyph, color, icon }).width(width).height(height)
+pub fn glyph_canvas<M>(
+    glyph: Glyph,
+    color: Color,
+    icon: Option<f32>,
+    width: f32,
+    height: f32,
+) -> Canvas<GlyphProgram, M> {
+    Canvas::new(GlyphProgram { glyph, color, icon })
+        .width(width)
+        .height(height)
 }
 
 /// A square icon of `size` px (the glyph fills it at its own size) for rows and labels.

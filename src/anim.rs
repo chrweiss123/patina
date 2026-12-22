@@ -54,7 +54,12 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
         return Color { a: 0.0, ..b };
     }
     let channel = |x: f32, y: f32| lerp(x * a.a, y * b.a, t) / alpha;
-    Color { r: channel(a.r, b.r), g: channel(a.g, b.g), b: channel(a.b, b.b), a: alpha }
+    Color {
+        r: channel(a.r, b.r),
+        g: channel(a.g, b.g),
+        b: channel(a.b, b.b),
+        a: alpha,
+    }
 }
 
 /// `color` with its alpha multiplied by `factor` (0..=1); 1 returns it unchanged.
@@ -62,7 +67,10 @@ pub fn scale_alpha(color: Color, factor: f32) -> Color {
     if factor >= 1.0 {
         color
     } else {
-        Color { a: color.a * factor.clamp(0.0, 1.0), ..color }
+        Color {
+            a: color.a * factor.clamp(0.0, 1.0),
+            ..color
+        }
     }
 }
 
@@ -82,7 +90,11 @@ impl Transition {
             return self.to;
         }
         let elapsed = now.saturating_duration_since(self.start).as_secs_f32();
-        lerp(self.from, self.to, ease_out_cubic(elapsed / self.duration.as_secs_f32()))
+        lerp(
+            self.from,
+            self.to,
+            ease_out_cubic(elapsed / self.duration.as_secs_f32()),
+        )
     }
 
     pub fn finished(&self, now: Instant) -> bool {
@@ -120,7 +132,10 @@ pub struct Anims<K> {
 
 impl<K: Hash + Eq + Copy> Anims<K> {
     pub fn new(enabled: bool) -> Self {
-        Self { enabled, running: HashMap::new() }
+        Self {
+            enabled,
+            running: HashMap::new(),
+        }
     }
 
     /// Switching off drops everything in flight: the values jump to their targets.
@@ -138,17 +153,28 @@ impl<K: Hash + Eq + Copy> Anims<K> {
             return;
         }
         let from = self.value(key, now, resting);
-        self.running.insert(key, Transition { start: now, duration, from, to });
+        self.running.insert(
+            key,
+            Transition {
+                start: now,
+                duration,
+                from,
+                to,
+            },
+        );
     }
 
     /// The value of `key` at `now`; `resting` when nothing is in flight for it.
     pub fn value(&self, key: K, now: Instant, resting: f32) -> f32 {
-        self.running.get(&key).map_or(resting, |transition| transition.value(now))
+        self.running
+            .get(&key)
+            .map_or(resting, |transition| transition.value(now))
     }
 
     /// Forgets the transitions that have finished.
     pub fn prune(&mut self, now: Instant) {
-        self.running.retain(|_, transition| !transition.finished(now));
+        self.running
+            .retain(|_, transition| !transition.finished(now));
     }
 
     /// Something is in flight: the frame ticks are needed.
@@ -159,7 +185,10 @@ impl<K: Hash + Eq + Copy> Anims<K> {
 
 /// The overlays that are open now but were not in `before`: their appearance starts.
 pub fn newly_opened(before: &[Key], now: &[Key]) -> Vec<Key> {
-    now.iter().copied().filter(|key| !before.contains(key)).collect()
+    now.iter()
+        .copied()
+        .filter(|key| !before.contains(key))
+        .collect()
 }
 
 /// `PATINA_NO_ANIMATIONS=1` switches animations off.
@@ -191,7 +220,9 @@ pub fn recheck_due(last_check: Option<Instant>, now: Instant) -> bool {
 /// Asks the desktop whether animations are allowed (a local `gsettings` call
 /// with a time limit; call from a background thread). `None`: no answer.
 pub fn read_system_setting() -> Option<bool> {
-    crate::colors::gsettings_get("enable-animations").as_deref().and_then(parse_gsettings_bool)
+    crate::colors::gsettings_get("enable-animations")
+        .as_deref()
+        .and_then(parse_gsettings_bool)
 }
 
 /// How far a modal card still has to slide (design pixels) at progress `anim`.
@@ -226,16 +257,28 @@ mod tests {
     #[test]
     fn transition_follows_the_injected_time() {
         let base = Instant::now();
-        let transition = Transition { start: base, duration: Duration::from_millis(100), from: 2.0, to: 4.0 };
+        let transition = Transition {
+            start: base,
+            duration: Duration::from_millis(100),
+            from: 2.0,
+            to: 4.0,
+        };
         assert_eq!(transition.value(base), 2.0);
-        assert_eq!(transition.value(base - Duration::from_millis(5)), 2.0, "before the start");
+        assert_eq!(
+            transition.value(base - Duration::from_millis(5)),
+            2.0,
+            "before the start"
+        );
         let middle = transition.value(at(base, 50));
         assert!(middle > 3.0 && middle < 4.0);
         assert_eq!(transition.value(at(base, 100)), 4.0);
         assert_eq!(transition.value(at(base, 5_000)), 4.0);
         assert!(!transition.finished(at(base, 99)));
         assert!(transition.finished(at(base, 100)));
-        let instant = Transition { duration: Duration::ZERO, ..transition };
+        let instant = Transition {
+            duration: Duration::ZERO,
+            ..transition
+        };
         assert_eq!(instant.value(base), 4.0);
     }
 
@@ -265,7 +308,11 @@ mod tests {
         assert!(anims.is_active());
         anims.prune(at(base, 120));
         assert!(anims.is_active(), "the tab animation is still running");
-        assert_eq!(anims.value(Key::Menu, at(base, 120), 1.0), 1.0, "finished: back to the resting value");
+        assert_eq!(
+            anims.value(Key::Menu, at(base, 120), 1.0),
+            1.0,
+            "finished: back to the resting value"
+        );
         anims.prune(at(base, 150));
         assert!(!anims.is_active(), "nothing left: no ticks");
     }
@@ -277,8 +324,17 @@ mod tests {
         anims.animate_to(Key::TabHover(1), base, Duration::from_millis(100), 1.0, 0.0);
         let halfway = anims.value(Key::TabHover(1), at(base, 40), 0.0);
         assert!(halfway > 0.0 && halfway < 1.0);
-        anims.animate_to(Key::TabHover(1), at(base, 40), Duration::from_millis(100), 0.0, 1.0);
-        assert!((anims.value(Key::TabHover(1), at(base, 40), 1.0) - halfway).abs() < 1e-6, "no jump when reversing");
+        anims.animate_to(
+            Key::TabHover(1),
+            at(base, 40),
+            Duration::from_millis(100),
+            0.0,
+            1.0,
+        );
+        assert!(
+            (anims.value(Key::TabHover(1), at(base, 40), 1.0) - halfway).abs() < 1e-6,
+            "no jump when reversing"
+        );
         assert_eq!(anims.value(Key::TabHover(1), at(base, 140), 0.0), 0.0);
     }
 
@@ -297,7 +353,10 @@ mod tests {
     fn only_new_overlays_start() {
         let before = [Key::Picker, Key::Menu];
         let now = [Key::Menu, Key::Settings, Key::Search(2)];
-        assert_eq!(newly_opened(&before, &now), vec![Key::Settings, Key::Search(2)]);
+        assert_eq!(
+            newly_opened(&before, &now),
+            vec![Key::Settings, Key::Search(2)]
+        );
         assert!(newly_opened(&now, &now).is_empty());
         assert!(newly_opened(&now, &[]).is_empty());
     }
@@ -317,7 +376,10 @@ mod tests {
     #[test]
     fn effective_value_combines_setting_environment_and_system() {
         assert!(effective(true, false, Some(true)));
-        assert!(effective(true, false, None), "no answer from the system: enabled");
+        assert!(
+            effective(true, false, None),
+            "no answer from the system: enabled"
+        );
         assert!(!effective(false, false, Some(true)));
         assert!(!effective(true, true, Some(true)));
         assert!(!effective(true, false, Some(false)));

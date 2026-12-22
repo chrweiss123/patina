@@ -35,7 +35,9 @@ static TOKEN: Mutex<Option<String>> = Mutex::new(None);
 /// Keeps the launcher's activation token. Call before the startup variables are
 /// removed from the environment (`session::clear_startup_env`).
 pub fn remember_token() {
-    let token = std::env::var(TOKEN_ENV).ok().filter(|token| valid_token(token));
+    let token = std::env::var(TOKEN_ENV)
+        .ok()
+        .filter(|token| valid_token(token));
     *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = token;
 }
 
@@ -110,7 +112,8 @@ unsafe fn activate_wayland(
     token: String,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // SAFETY: see the function's contract; the display outlives this call.
-    let connection = Connection::from_backend(unsafe { Backend::from_foreign_display(display.as_ptr().cast()) });
+    let connection =
+        Connection::from_backend(unsafe { Backend::from_foreign_display(display.as_ptr().cast()) });
     let (globals, mut queue) = registry_queue_init::<Ignore>(&connection)?;
     let activation: XdgActivationV1 = globals.bind(&queue.handle(), 1..=1, ())?;
     // SAFETY: the pointer is the window's `wl_surface`, alive while the window is.

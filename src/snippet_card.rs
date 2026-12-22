@@ -46,7 +46,10 @@ pub enum Outcome {
     Nothing,
     Cancel,
     /// Insert this; the values are remembered for the next use of the snippet.
-    Insert { insertion: Insertion, values: HashMap<String, String> },
+    Insert {
+        insertion: Insertion,
+        values: HashMap<String, String>,
+    },
 }
 
 /// One placeholder's field.
@@ -72,11 +75,22 @@ impl State {
         let fields = snippets::placeholders(&snippet.text)
             .into_iter()
             .map(|name| {
-                let value = remembered.and_then(|values| values.get(&name)).map(|value| snippets::sanitize_value(value).0).unwrap_or_default();
-                Field { name, value, cleaned: false }
+                let value = remembered
+                    .and_then(|values| values.get(&name))
+                    .map(|value| snippets::sanitize_value(value).0)
+                    .unwrap_or_default();
+                Field {
+                    name,
+                    value,
+                    cleaned: false,
+                }
             })
             .collect();
-        Self { snippet, fields, focus: focus::Ring::starting_at(0) }
+        Self {
+            snippet,
+            fields,
+            focus: focus::Ring::starting_at(0),
+        }
     }
 
     /// The id of field `index` (for focus).
@@ -86,12 +100,19 @@ impl State {
 
     /// The task that puts the text cursor into the first field.
     pub fn focus_first(&self) -> Task<Msg> {
-        if self.fields.is_empty() { Task::none() } else { iced::widget::operation::focus(Self::field_id(0)) }
+        if self.fields.is_empty() {
+            Task::none()
+        } else {
+            iced::widget::operation::focus(Self::field_id(0))
+        }
     }
 
     /// The values as typed so far, by placeholder name.
     pub fn values(&self) -> HashMap<String, String> {
-        self.fields.iter().map(|field| (field.name.clone(), field.value.clone())).collect()
+        self.fields
+            .iter()
+            .map(|field| (field.name.clone(), field.value.clone()))
+            .collect()
     }
 
     /// What would be inserted now.
@@ -110,7 +131,10 @@ impl State {
                 Outcome::Nothing
             }
             Msg::Cancel => Outcome::Cancel,
-            Msg::Insert => Outcome::Insert { insertion: self.insertion(), values: self.values() },
+            Msg::Insert => Outcome::Insert {
+                insertion: self.insertion(),
+                values: self.values(),
+            },
         }
     }
 
@@ -124,12 +148,17 @@ impl State {
                     // A field below the visible part of a long card is scrolled into view.
                     Task::batch([
                         focus::move_task(&slots, index),
-                        focus::scroll_into_view(FIELDS_SCROLL.into(), focus::slot_id(Scope::SnippetCard, index)),
+                        focus::scroll_into_view(
+                            FIELDS_SCROLL.into(),
+                            focus::slot_id(Scope::SnippetCard, index),
+                        ),
                     ])
                 });
                 (None, task)
             }
-            Effect::Press(index) | Effect::Choose(index) => (focus::press::<Msg>(Scope::SnippetCard, index), Task::none()),
+            Effect::Press(index) | Effect::Choose(index) => {
+                (focus::press::<Msg>(Scope::SnippetCard, index), Task::none())
+            }
             Effect::Adjust(..) | Effect::Ignored => (None, Task::none()),
         }
     }
@@ -143,7 +172,8 @@ impl State {
     /// The modal card over the whole window.
     pub fn view(&self, anim: f32) -> Element<'_, Msg> {
         responsive(move |window| {
-            let card = overlay::card(self.panel(window.height), CardKind::Panel, anim).width(Length::Fixed(dim::scaled(460.0).min(window.width)));
+            let card = overlay::card(self.panel(window.height), CardKind::Panel, anim)
+                .width(Length::Fixed(dim::scaled(460.0).min(window.width)));
             overlay::modal(card, Place::Center, Some(Msg::Cancel), anim)
         })
         .into()
@@ -156,7 +186,9 @@ impl State {
                 overlay::icon_tile(Glyph::Snippet, PillKind::Verdigris),
                 column![
                     overlay::title_sized(self.snippet.name.clone(), dim::scaled(17.0)),
-                    overlay::hint(tr("Fill in the values; they replace the {{…}} placeholders.")),
+                    overlay::hint(tr(
+                        "Fill in the values; they replace the {{…}} placeholders."
+                    )),
                 ]
                 .spacing(dim::space_xxs())
                 .width(Length::Fill),
@@ -164,25 +196,38 @@ impl State {
             .spacing(dim::space_l())
             .align_y(iced::Alignment::Center);
 
-            let fields: Vec<Element<'_, Msg>> = self.fields.iter().enumerate().map(|(index, field)| self.field(index, field)).collect();
+            let fields: Vec<Element<'_, Msg>> = self
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| self.field(index, field))
+                .collect();
             let fields: Element<'_, Msg> = if fields.len() > FIELDS_WITHOUT_SCROLL {
                 let height = (fields.len() as f32 * dim::scaled(72.0)).min(window_height * 0.45);
-                scrollable(container(column(fields).spacing(dim::space_l())).padding(iced::Padding { right: dim::space_l(), ..iced::Padding::ZERO }))
-                    .id(FIELDS_SCROLL)
-                    .direction(theme::scroll_vertical())
-                    .style(theme::scrollbar_style)
-                    .height(Length::Fixed(height))
-                    .into()
+                scrollable(container(column(fields).spacing(dim::space_l())).padding(
+                    iced::Padding {
+                        right: dim::space_l(),
+                        ..iced::Padding::ZERO
+                    },
+                ))
+                .id(FIELDS_SCROLL)
+                .direction(theme::scroll_vertical())
+                .style(theme::scrollbar_style)
+                .height(Length::Fixed(height))
+                .into()
             } else {
                 column(fields).spacing(dim::space_l()).into()
             };
 
             let preview = overlay::inset(
-                text(snippets::preview_line(&self.insertion(), snippets::PREVIEW_CHARS))
-                    .size(dim::font_small())
-                    .font(fonts::TERMINAL_FONT)
-                    .color(t.text_icon)
-                    .wrapping(text::Wrapping::None),
+                text(snippets::preview_line(
+                    &self.insertion(),
+                    snippets::PREVIEW_CHARS,
+                ))
+                .size(dim::font_small())
+                .font(fonts::TERMINAL_FONT)
+                .color(t.text_icon)
+                .wrapping(text::Wrapping::None),
             )
             .padding([dim::space_m(), dim::space_l()])
             .width(Length::Fill);
@@ -191,19 +236,39 @@ impl State {
                 notes.push(overlay::hint(tr("Enter is sent after the text.")));
             }
             if self.snippet.text.contains('\n') {
-                notes.push(overlay::hint(tr("The text has several lines; ↵ marks a line break.")));
+                notes.push(overlay::hint(tr(
+                    "The text has several lines; ↵ marks a line break.",
+                )));
             }
             notes.push(overlay::hint(tr("Enter inserts, Esc cancels.")));
 
             let radius = dim::radius_button_large();
-            let cancel = focus::control(overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)), Spec::press(Some(Msg::Cancel)), radius);
-            let label = if self.snippet.enter { tr("Insert and run") } else { tr("Insert") };
-            let insert = focus::control(overlay::action(label, ButtonKind::Primary, Some(Msg::Insert)), Spec::press(Some(Msg::Insert)), radius);
+            let cancel = focus::control(
+                overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
+                Spec::press(Some(Msg::Cancel)),
+                radius,
+            );
+            let label = if self.snippet.enter {
+                tr("Insert and run")
+            } else {
+                tr("Insert")
+            };
+            let insert = focus::control(
+                overlay::action(label, ButtonKind::Primary, Some(Msg::Insert)),
+                Spec::press(Some(Msg::Insert)),
+                radius,
+            );
             let buttons = row![space::horizontal(), cancel, insert].spacing(dim::space_m());
 
             container(
-                column![header, fields, column![overlay::section_label(tr("Preview")), preview].spacing(dim::space_s()), column(notes).spacing(dim::space_xxs()), buttons]
-                    .spacing(dim::scaled(16.0)),
+                column![
+                    header,
+                    fields,
+                    column![overlay::section_label(tr("Preview")), preview].spacing(dim::space_s()),
+                    column(notes).spacing(dim::space_xxs()),
+                    buttons
+                ]
+                .spacing(dim::scaled(16.0)),
             )
             .padding(dim::scaled(22.0))
             .into()
@@ -221,9 +286,13 @@ impl State {
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
         let input = focus::control(input, Spec::text(id), dim::radius_button());
-        let mut content = column![overlay::labeled(field.name.clone(), input)].spacing(dim::space_xs());
+        let mut content =
+            column![overlay::labeled(field.name.clone(), input)].spacing(dim::space_xs());
         if field.cleaned {
-            content = content.push(overlay::hint_colored(tr("Line breaks and control characters were removed."), theme::tokens().copper_text));
+            content = content.push(overlay::hint_colored(
+                tr("Line breaks and control characters were removed."),
+                theme::tokens().copper_text,
+            ));
         }
         content.into()
     }
@@ -239,19 +308,37 @@ mod tests {
     use super::*;
 
     fn snippet(text: &str, enter: bool) -> Snippet {
-        Snippet { name: "Copy".into(), description: String::new(), text: text.into(), enter }
+        Snippet {
+            name: "Copy".into(),
+            description: String::new(),
+            text: text.into(),
+            enter,
+        }
     }
 
     fn typed(state: &mut State, index: usize, text: &str) {
-        assert_eq!(state.update(Msg::Input(index, text.to_owned())), Outcome::Nothing);
+        assert_eq!(
+            state.update(Msg::Input(index, text.to_owned())),
+            Outcome::Nothing
+        );
     }
 
     #[test]
     fn one_field_for_each_different_placeholder_in_order() {
-        let state = State::new(snippet("scp {{file}} {{host}}:{{file}} {{ user }}", false), None);
-        let names: Vec<&str> = state.fields.iter().map(|field| field.name.as_str()).collect();
+        let state = State::new(
+            snippet("scp {{file}} {{host}}:{{file}} {{ user }}", false),
+            None,
+        );
+        let names: Vec<&str> = state
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect();
         assert_eq!(names, ["file", "host", "user"]);
-        assert!(state.fields.iter().all(|field| field.value.is_empty() && !field.cleaned));
+        assert!(state
+            .fields
+            .iter()
+            .all(|field| field.value.is_empty() && !field.cleaned));
     }
 
     #[test]
@@ -260,11 +347,20 @@ mod tests {
         assert_eq!(snippets::preview_line(&state.insertion(), 80), "scp  : ⏎");
         typed(&mut state, 0, "a.txt");
         typed(&mut state, 1, "web01");
-        assert_eq!(snippets::preview_line(&state.insertion(), 80), "scp a.txt web01:a.txt ⏎");
+        assert_eq!(
+            snippets::preview_line(&state.insertion(), 80),
+            "scp a.txt web01:a.txt ⏎"
+        );
         // Insert reports the final text, the flag and the values.
         match state.update(Msg::Insert) {
             Outcome::Insert { insertion, values } => {
-                assert_eq!(insertion, Insertion { text: "scp a.txt web01:a.txt".into(), enter: true });
+                assert_eq!(
+                    insertion,
+                    Insertion {
+                        text: "scp a.txt web01:a.txt".into(),
+                        enter: true
+                    }
+                );
                 assert_eq!(values.get("file").map(String::as_str), Some("a.txt"));
                 assert_eq!(values.len(), 2);
             }
@@ -278,8 +374,13 @@ mod tests {
         let mut state = State::new(snippet("echo {{x}}", true), None);
         typed(&mut state, 0, "one\ntwo\r\u{1b}[2J three");
         assert_eq!(state.fields[0].value, "onetwo[2J three");
-        assert!(state.fields[0].cleaned, "the card says something was removed");
-        let Outcome::Insert { insertion, .. } = state.update(Msg::Insert) else { panic!("insert") };
+        assert!(
+            state.fields[0].cleaned,
+            "the card says something was removed"
+        );
+        let Outcome::Insert { insertion, .. } = state.update(Msg::Insert) else {
+            panic!("insert")
+        };
         assert_eq!(insertion.text, "echo onetwo[2J three");
         assert!(!insertion.text.contains(['\n', '\r', '\u{1b}']));
         // Typing again without such characters clears the hint.
@@ -292,9 +393,20 @@ mod tests {
 
     #[test]
     fn remembered_values_prefill_the_fields_and_are_cleaned_again() {
-        let remembered: HashMap<String, String> = [("a".to_owned(), "kept".to_owned()), ("b".to_owned(), "x\ny".to_owned())].into();
+        let remembered: HashMap<String, String> = [
+            ("a".to_owned(), "kept".to_owned()),
+            ("b".to_owned(), "x\ny".to_owned()),
+        ]
+        .into();
         let state = State::new(snippet("{{a}} {{b}} {{c}}", false), Some(&remembered));
-        assert_eq!(state.fields.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(), ["kept", "xy", ""]);
+        assert_eq!(
+            state
+                .fields
+                .iter()
+                .map(|f| f.value.as_str())
+                .collect::<Vec<_>>(),
+            ["kept", "xy", ""]
+        );
     }
 
     #[test]
@@ -304,7 +416,13 @@ mod tests {
         // Slots: field a, field b, Cancel, Insert.
         let slots = focus::slots(Scope::SnippetCard);
         assert_eq!(slots.len(), 4);
-        assert_eq!(slots.iter().filter(|slot| slot.kind == focus::Kind::Text).count(), 2);
+        assert_eq!(
+            slots
+                .iter()
+                .filter(|slot| slot.kind == focus::Kind::Text)
+                .count(),
+            2
+        );
         assert_eq!(state.focus.current(), Some(0), "the first field first");
         let tab = Key::Named(Named::Tab);
         let (message, _) = state.key(&tab, Modifiers::empty());
@@ -324,8 +442,14 @@ mod tests {
         assert_eq!(state.focus.current(), Some(3));
         // Ctrl+Enter inserts from anywhere; plain Enter and Escape are not the chord.
         assert!(is_insert_chord(&Key::Named(Named::Enter), Modifiers::CTRL));
-        assert!(!is_insert_chord(&Key::Named(Named::Enter), Modifiers::empty()));
-        assert!(!is_insert_chord(&Key::Named(Named::Escape), Modifiers::CTRL));
+        assert!(!is_insert_chord(
+            &Key::Named(Named::Enter),
+            Modifiers::empty()
+        ));
+        assert!(!is_insert_chord(
+            &Key::Named(Named::Escape),
+            Modifiers::CTRL
+        ));
     }
 
     #[test]
@@ -333,7 +457,11 @@ mod tests {
         let text: String = (0..8).map(|i| format!("{{{{p{i}}}}} ")).collect();
         let mut state = State::new(snippet(&text, false), None);
         state.rebuild();
-        assert_eq!(focus::slots(Scope::SnippetCard).len(), 10, "eight fields and two buttons");
+        assert_eq!(
+            focus::slots(Scope::SnippetCard).len(),
+            10,
+            "eight fields and two buttons"
+        );
         let (message, task) = state.key(&Key::Named(Named::Tab), Modifiers::empty());
         assert_eq!((message, state.focus.current()), (None, Some(1)));
         // The iced focus moves to the field and the scrollable follows it.
@@ -344,7 +472,8 @@ mod tests {
     fn the_card_builds_in_every_scheme_scales_and_languages_with_many_fields() {
         use crate::colors::{self, Scheme};
         let _ = crate::view::measure_cell(14.0);
-        let many: String = (0..9).map(|i| format!("{{{{p{i}}}}} ")).collect::<String>() + "\nsecond line";
+        let many: String =
+            (0..9).map(|i| format!("{{{{p{i}}}}} ")).collect::<String>() + "\nsecond line";
         for scheme in crate::schemes::BUILT_IN {
             colors::set_scheme(scheme);
             for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {

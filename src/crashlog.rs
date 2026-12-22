@@ -65,7 +65,11 @@ impl Platform {
     pub fn current() -> Self {
         Platform {
             version: env!("CARGO_PKG_VERSION").to_owned(),
-            build: if cfg!(debug_assertions) { "debug" } else { "release" },
+            build: if cfg!(debug_assertions) {
+                "debug"
+            } else {
+                "release"
+            },
             target: format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
             system: system_description(),
         }
@@ -76,14 +80,25 @@ impl Platform {
 fn system_description() -> String {
     let read = |path: &str| {
         let text = fs::read_to_string(path).unwrap_or_default();
-        text.lines().next().unwrap_or("").trim().chars().take(100).collect::<String>()
+        text.lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(100)
+            .collect::<String>()
     };
-    let kernel = [read("/proc/sys/kernel/ostype"), read("/proc/sys/kernel/osrelease")]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let distribution = fs::read_to_string("/etc/os-release").ok().and_then(|text| pretty_name(&text));
+    let kernel = [
+        read("/proc/sys/kernel/ostype"),
+        read("/proc/sys/kernel/osrelease"),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    let distribution = fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|text| pretty_name(&text));
     match (kernel.is_empty(), distribution) {
         (true, None) => "unknown".to_owned(),
         (true, Some(distribution)) => distribution,
@@ -94,8 +109,16 @@ fn system_description() -> String {
 
 /// The `PRETTY_NAME` of an os-release file, without quotes and control characters.
 pub fn pretty_name(os_release: &str) -> Option<String> {
-    let line = os_release.lines().find_map(|line| line.strip_prefix("PRETTY_NAME="))?;
-    let name: String = line.trim().trim_matches(|c| c == '"' || c == '\'').chars().filter(|c| !c.is_control()).take(80).collect();
+    let line = os_release
+        .lines()
+        .find_map(|line| line.strip_prefix("PRETTY_NAME="))?;
+    let name: String = line
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
     (!name.is_empty()).then_some(name)
 }
 
@@ -127,7 +150,13 @@ fn cut(text: &mut String, max: usize) {
 /// The text of a report. Pure: the caller supplies time, platform and backtrace.
 /// Every path-like text loses the home directory (`~`); the result has at most
 /// [`MAX_REPORT_BYTES`] bytes.
-pub fn build_report(platform: &Platform, data: &PanicData, unix_secs: u64, backtrace: &str, home: Option<&str>) -> String {
+pub fn build_report(
+    platform: &Platform,
+    data: &PanicData,
+    unix_secs: u64,
+    backtrace: &str,
+    home: Option<&str>,
+) -> String {
     let clean = |text: &str| strip_home(text, home);
     let mut message: String = data.message.chars().take(MAX_MESSAGE_CHARS).collect();
     if data.message.chars().count() > MAX_MESSAGE_CHARS {
@@ -135,11 +164,20 @@ pub fn build_report(platform: &Platform, data: &PanicData, unix_secs: u64, backt
     }
     let mut out = String::new();
     out.push_str("Patina crash report\n===================\n\n");
-    out.push_str(&format!("Patina:   {} ({} build, {})\n", platform.version, platform.build, platform.target));
+    out.push_str(&format!(
+        "Patina:   {} ({} build, {})\n",
+        platform.version, platform.build, platform.target
+    ));
     out.push_str(&format!("System:   {}\n", platform.system));
     out.push_str(&format!("Time:     {}\n", iso_time(unix_secs)));
-    out.push_str(&format!("Thread:   {}\n", clean(data.thread.as_deref().unwrap_or("<unnamed>"))));
-    out.push_str(&format!("Location: {}\n", clean(data.location.as_deref().unwrap_or("<unknown>"))));
+    out.push_str(&format!(
+        "Thread:   {}\n",
+        clean(data.thread.as_deref().unwrap_or("<unnamed>"))
+    ));
+    out.push_str(&format!(
+        "Location: {}\n",
+        clean(data.location.as_deref().unwrap_or("<unknown>"))
+    ));
     out.push_str("\nMessage:\n");
     out.push_str(&clean(&message));
     out.push_str("\n\nBacktrace:\n");
@@ -161,9 +199,18 @@ pub fn write_report(dir: &Path, unix_secs: u64, content: &str) -> io::Result<Pat
     make_state_dir(dir)?;
     let stamp = file_stamp(unix_secs);
     for attempt in 0..10 {
-        let name = if attempt == 0 { format!("{PREFIX}{stamp}{SUFFIX}") } else { format!("{PREFIX}{stamp}-{attempt}{SUFFIX}") };
+        let name = if attempt == 0 {
+            format!("{PREFIX}{stamp}{SUFFIX}")
+        } else {
+            format!("{PREFIX}{stamp}-{attempt}{SUFFIX}")
+        };
         let path = dir.join(name);
-        match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
             Ok(mut file) => {
                 file.write_all(content.as_bytes())?;
                 return Ok(path);
@@ -192,7 +239,9 @@ pub fn install(dir: Option<PathBuf>) {
             if !IN_HOOK.swap(true, Ordering::SeqCst) {
                 let data = PanicData {
                     message: payload_text(info.payload()),
-                    location: info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())),
+                    location: info
+                        .location()
+                        .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())),
                     thread: std::thread::current().name().map(str::to_owned),
                 };
                 report_panic(dir, &data);
@@ -214,9 +263,14 @@ fn report_panic(dir: &Path, data: &PanicData) {
             "panic in thread '{}' at {}; crash report {}",
             data.thread.as_deref().unwrap_or("<unnamed>"),
             data.location.as_deref().unwrap_or("<unknown>"),
-            path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
         ),
-        Err(err) => format!("panic; the crash report could not be written ({})", err.kind()),
+        Err(err) => format!(
+            "panic; the crash report could not be written ({})",
+            err.kind()
+        ),
     };
     crate::logging::error_no_wait("patina::crash", &note);
 }
@@ -230,7 +284,9 @@ pub fn is_report_name(name: &str) -> bool {
     name.len() <= 64
         && name.starts_with(PREFIX)
         && name.ends_with(SUFFIX)
-        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
 }
 
 /// Sort key of a report name: the name without `.txt`, so that `crash-X` sorts before `crash-X-1`.
@@ -258,7 +314,11 @@ pub fn list_reports(dir: &Path) -> Vec<String> {
 pub fn prune(dir: &Path, keep: usize) -> usize {
     let names = list_reports(dir);
     let surplus = names.len().saturating_sub(keep);
-    names.iter().take(surplus).filter(|name| fs::remove_file(dir.join(name)).is_ok()).count()
+    names
+        .iter()
+        .take(surplus)
+        .filter(|name| fs::remove_file(dir.join(name)).is_ok())
+        .count()
 }
 
 /// The name of the newest report the user has dismissed, if the marker is usable.
@@ -272,19 +332,31 @@ fn acknowledged(dir: &Path) -> Option<String> {
 pub fn pending(dir: &Path) -> Option<PathBuf> {
     let newest = list_reports(dir).pop()?;
     let seen = acknowledged(dir);
-    let fresh = seen.as_deref().is_none_or(|seen| order_key(&newest) > order_key(seen));
+    let fresh = seen
+        .as_deref()
+        .is_none_or(|seen| order_key(&newest) > order_key(seen));
     fresh.then(|| dir.join(newest))
 }
 
 /// Remembers that the user has seen `report` (and everything older).
 pub fn acknowledge(dir: &Path, report: &Path) -> io::Result<()> {
-    let name = report.file_name().and_then(|n| n.to_str()).filter(|n| is_report_name(n)).ok_or_else(|| io::Error::other("not a report"))?;
+    let name = report
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| is_report_name(n))
+        .ok_or_else(|| io::Error::other("not a report"))?;
     // Only ever move the marker forward.
     if acknowledged(dir).is_some_and(|seen| order_key(&seen) >= order_key(name)) {
         return Ok(());
     }
     make_state_dir(dir)?;
-    let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(no_follow()).open(dir.join(ACK_FILE))?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(no_follow())
+        .open(dir.join(ACK_FILE))?;
     file.write_all(name.as_bytes())
 }
 
@@ -309,7 +381,12 @@ mod tests {
     }
 
     fn platform() -> Platform {
-        Platform { version: "9.8.7".to_owned(), build: "debug", target: "x86_64-linux".to_owned(), system: "Linux 6.1 (Test OS)".to_owned() }
+        Platform {
+            version: "9.8.7".to_owned(),
+            build: "debug",
+            target: "x86_64-linux".to_owned(),
+            system: "Linux 6.1 (Test OS)".to_owned(),
+        }
     }
 
     fn data() -> PanicData {
@@ -346,7 +423,13 @@ mod tests {
         let secret = format!("secret-{}-value", std::process::id());
         std::env::set_var("PATINA_TEST_CRASH_SECRET", &secret);
         let platform = Platform::current();
-        let text = build_report(&platform, &data(), now_secs(), &std::backtrace::Backtrace::force_capture().to_string(), None);
+        let text = build_report(
+            &platform,
+            &data(),
+            now_secs(),
+            &std::backtrace::Backtrace::force_capture().to_string(),
+            None,
+        );
         std::env::remove_var("PATINA_TEST_CRASH_SECRET");
         assert!(!text.contains(&secret));
         assert!(!text.contains("PATINA_TEST_CRASH_SECRET"));
@@ -362,7 +445,13 @@ mod tests {
         let mut panic = data();
         panic.message = "could not read /home/ann/.config/patina/config.toml".to_owned();
         panic.location = Some("/home/ann/.cargo/registry/src/x/y.rs:1:2".to_owned());
-        let text = build_report(&platform(), &panic, 0, "  at /home/ann/projects/patina/src/main.rs:10", Some("/home/ann"));
+        let text = build_report(
+            &platform(),
+            &panic,
+            0,
+            "  at /home/ann/projects/patina/src/main.rs:10",
+            Some("/home/ann"),
+        );
         assert!(!text.contains("/home/ann"), "{text}");
         assert!(text.contains("~/.config/patina/config.toml"));
         assert!(text.contains("~/.cargo/registry/src/x/y.rs:1:2"));
@@ -374,7 +463,11 @@ mod tests {
         let mut panic = data();
         panic.message = "m".repeat(100_000);
         let text = build_report(&platform(), &panic, 0, "", None);
-        assert!(text.len() < 10_000, "the message is cut early: {}", text.len());
+        assert!(
+            text.len() < 10_000,
+            "the message is cut early: {}",
+            text.len()
+        );
         assert!(text.contains('…'));
         // A huge backtrace: the file as a whole stays within the limit, valid UTF-8 at the cut.
         let backtrace = "ä".repeat(100_000);
@@ -385,7 +478,11 @@ mod tests {
 
     #[test]
     fn missing_thread_and_location_are_named() {
-        let panic = PanicData { message: "boom".to_owned(), location: None, thread: None };
+        let panic = PanicData {
+            message: "boom".to_owned(),
+            location: None,
+            thread: None,
+        };
         let text = build_report(&platform(), &panic, 0, "", None);
         assert!(text.contains("Thread:   <unnamed>") && text.contains("Location: <unknown>"));
     }
@@ -394,7 +491,10 @@ mod tests {
     fn payloads_of_all_kinds_have_a_text() {
         assert_eq!(payload_text(&"static text"), "static text");
         // A formatted message may hold data from outside: it is not written.
-        assert_eq!(payload_text(&String::from("owned text with data")), "(formatted message omitted)");
+        assert_eq!(
+            payload_text(&String::from("owned text with data")),
+            "(formatted message omitted)"
+        );
         assert!(payload_text(&42_u32).contains("without a text"));
         // A real panic payload, caught here without involving the global hook.
         let caught = std::panic::catch_unwind(|| {
@@ -403,16 +503,23 @@ mod tests {
             numbers[index]
         });
         let payload = caught.unwrap_err();
-        assert_eq!(payload_text(payload.as_ref()), "(formatted message omitted)");
+        assert_eq!(
+            payload_text(payload.as_ref()),
+            "(formatted message omitted)"
+        );
         // A literal message stays.
         let caught = std::panic::catch_unwind(|| {
             if std::hint::black_box(true) {
                 panic!("a literal message");
             }
         });
-        assert_eq!(payload_text(caught.unwrap_err().as_ref()), "a literal message");
+        assert_eq!(
+            payload_text(caught.unwrap_err().as_ref()),
+            "a literal message"
+        );
         // The unwrap of an error shows its data in the panic message; the report has none of it.
-        let caught = std::panic::catch_unwind(|| String::from_utf8(vec![0xff, b'p', b'w']).unwrap());
+        let caught =
+            std::panic::catch_unwind(|| String::from_utf8(vec![0xff, b'p', b'w']).unwrap());
         let text = payload_text(caught.unwrap_err().as_ref());
         assert!(!text.contains("255") && !text.contains("pw"), "{text}");
     }
@@ -427,14 +534,26 @@ mod tests {
         // A link in the place of the marker: acknowledging fails and the target is untouched.
         std::os::unix::fs::symlink(&victim, dir.join(ACK_FILE)).unwrap();
         let report = write_report(&dir, 1_700_000_000, "x").unwrap();
-        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700, "an open folder is made private");
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "an open folder is made private"
+        );
         assert!(acknowledge(&dir, &report).is_err());
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
         fs::remove_file(dir.join(ACK_FILE)).unwrap();
         acknowledge(&dir, &report).unwrap();
-        assert_eq!(fs::metadata(dir.join(ACK_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(dir.join(ACK_FILE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
         // A link in the place of the folder: nothing is written.
-        let linked = std::env::temp_dir().join(format!("patina-crash-linked-{}", std::process::id()));
+        let linked =
+            std::env::temp_dir().join(format!("patina-crash-linked-{}", std::process::id()));
         let _ = fs::remove_file(&linked);
         std::os::unix::fs::symlink(&dir, &linked).unwrap();
         assert!(write_report(&linked, 1_700_000_001, "y").is_err());
@@ -444,11 +563,20 @@ mod tests {
 
     #[test]
     fn os_release_name_is_read() {
-        assert_eq!(pretty_name("NAME=\"X\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nID=ubuntu\n").as_deref(), Some("Ubuntu 24.04.1 LTS"));
-        assert_eq!(pretty_name("PRETTY_NAME=Arch Linux\n").as_deref(), Some("Arch Linux"));
+        assert_eq!(
+            pretty_name("NAME=\"X\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nID=ubuntu\n").as_deref(),
+            Some("Ubuntu 24.04.1 LTS")
+        );
+        assert_eq!(
+            pretty_name("PRETTY_NAME=Arch Linux\n").as_deref(),
+            Some("Arch Linux")
+        );
         assert_eq!(pretty_name("NAME=x\n"), None);
         assert_eq!(pretty_name("PRETTY_NAME=\"\"\n"), None);
-        assert_eq!(pretty_name("PRETTY_NAME=\"a\x1bb\"\n").as_deref(), Some("ab"));
+        assert_eq!(
+            pretty_name("PRETTY_NAME=\"a\x1bb\"\n").as_deref(),
+            Some("ab")
+        );
     }
 
     #[test]
@@ -464,7 +592,10 @@ mod tests {
         assert_eq!(second.file_name().unwrap(), "crash-20261222-031500-1.txt");
         assert_eq!(fs::read_to_string(&first).unwrap(), "one");
         assert_eq!(mode(&second), 0o600);
-        assert_eq!(list_reports(&dir), ["crash-20261222-031500.txt", "crash-20261222-031500-1.txt"]);
+        assert_eq!(
+            list_reports(&dir),
+            ["crash-20261222-031500.txt", "crash-20261222-031500-1.txt"]
+        );
         let _ = fs::remove_dir_all(dir.parent().unwrap().parent().unwrap());
     }
 
@@ -495,7 +626,10 @@ mod tests {
         assert_eq!(prune(&dir, KEEP_FILES), 4);
         let names = list_reports(&dir);
         assert_eq!(names.len(), KEEP_FILES);
-        assert_eq!(names[0], "crash-20261222-031900.txt", "the four oldest are gone");
+        assert_eq!(
+            names[0], "crash-20261222-031900.txt",
+            "the four oldest are gone"
+        );
         // Other files are never touched.
         assert!(dir.join("notes.txt").exists() && dir.join("crash-other.log").exists());
         assert_eq!(prune(&dir, KEEP_FILES), 0);
@@ -507,11 +641,22 @@ mod tests {
     #[test]
     fn suffixed_reports_sort_after_the_plain_one_of_the_same_second() {
         let dir = temp("order");
-        for name in ["crash-20261222-031500-1.txt", "crash-20261222-031500.txt", "crash-20261222-031459-3.txt"] {
+        for name in [
+            "crash-20261222-031500-1.txt",
+            "crash-20261222-031500.txt",
+            "crash-20261222-031459-3.txt",
+        ] {
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join(name), "x").unwrap();
         }
-        assert_eq!(list_reports(&dir), ["crash-20261222-031459-3.txt", "crash-20261222-031500.txt", "crash-20261222-031500-1.txt"]);
+        assert_eq!(
+            list_reports(&dir),
+            [
+                "crash-20261222-031459-3.txt",
+                "crash-20261222-031500.txt",
+                "crash-20261222-031500-1.txt"
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -534,7 +679,10 @@ mod tests {
         // The marker never moves back.
         acknowledge(&dir, &first).unwrap();
         assert_eq!(pending(&dir), None);
-        assert_eq!(fs::read_to_string(dir.join(ACK_FILE)).unwrap(), "crash-20261222-031640.txt");
+        assert_eq!(
+            fs::read_to_string(dir.join(ACK_FILE)).unwrap(),
+            "crash-20261222-031640.txt"
+        );
         // Same-second reports are told apart.
         let third = write_report(&dir, 1_797_909_400, "c").unwrap();
         assert_eq!(pending(&dir), Some(third));
@@ -545,7 +693,13 @@ mod tests {
     fn a_broken_marker_means_nothing_was_dismissed() {
         let dir = temp("marker");
         let report = write_report(&dir, 1_797_909_300, "a").unwrap();
-        for junk in ["", "../../etc/passwd", "zzz", "crash-99999999-999999.txt\nmore", "\u{0}"] {
+        for junk in [
+            "",
+            "../../etc/passwd",
+            "zzz",
+            "crash-99999999-999999.txt\nmore",
+            "\u{0}",
+        ] {
             fs::write(dir.join(ACK_FILE), junk).unwrap();
             let shown = pending(&dir);
             // Only a well-formed name can hide anything, and a newer-looking name hides the report.
@@ -565,7 +719,15 @@ mod tests {
     fn report_names_are_checked_strictly() {
         assert!(is_report_name("crash-20261222-031500.txt"));
         assert!(is_report_name("crash-20261222-031500-3.txt"));
-        for bad in ["crash-.log", "crash.txt", "Crash-1.txt", "crash-1/2.txt", "crash-1 .txt", "../crash-1.txt", &format!("crash-{}.txt", "1".repeat(80))] {
+        for bad in [
+            "crash-.log",
+            "crash.txt",
+            "Crash-1.txt",
+            "crash-1/2.txt",
+            "crash-1 .txt",
+            "../crash-1.txt",
+            &format!("crash-{}.txt", "1".repeat(80)),
+        ] {
             assert!(!is_report_name(bad), "{bad}");
         }
     }
@@ -573,8 +735,14 @@ mod tests {
     #[test]
     fn the_hint_path_shows_the_home_directory_as_tilde() {
         let path = Path::new("/home/ann/.local/state/patina/crash-20261222-031500.txt");
-        assert_eq!(hint_path(path, Some("/home/ann")), "~/.local/state/patina/crash-20261222-031500.txt");
-        assert_eq!(hint_path(path, None), "/home/ann/.local/state/patina/crash-20261222-031500.txt");
+        assert_eq!(
+            hint_path(path, Some("/home/ann")),
+            "~/.local/state/patina/crash-20261222-031500.txt"
+        );
+        assert_eq!(
+            hint_path(path, None),
+            "/home/ann/.local/state/patina/crash-20261222-031500.txt"
+        );
     }
 
     #[test]

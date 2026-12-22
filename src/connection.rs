@@ -9,11 +9,11 @@
 use iced::widget::text;
 use iced::{Element, Length};
 
-use crate::overlay::{self, BarKind};
-use crate::theme::{self, ButtonKind};
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr};
+use crate::overlay::{self, BarKind};
 use crate::session::PaneId;
+use crate::theme::{self, ButtonKind};
 
 /// What a pane connects to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +29,12 @@ pub struct Launch {
 impl Launch {
     /// The launch as a host, for `hosts::command` and the history.
     pub fn host(&self) -> Host {
-        Host { name: self.host.clone(), user: self.user.clone(), source: SourceId::History, connect: self.connect }
+        Host {
+            name: self.host.clone(),
+            user: self.user.clone(),
+            source: SourceId::History,
+            connect: self.connect,
+        }
     }
 
     /// Program and arguments, validated again by `hosts::command`.
@@ -89,7 +94,11 @@ pub enum KeyCommand {
 /// The key commands of a pane that is not running: ended, R reconnects and
 /// Enter or Escape close; disconnected, Enter connects and Escape does nothing
 /// (a restored group should not lose panes to a stray Escape).
-pub fn key_command(status: Status, key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> KeyCommand {
+pub fn key_command(
+    status: Status,
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> KeyCommand {
     use iced::keyboard::key::Named;
     use iced::keyboard::Key;
     let plain = !modifiers.control() && !modifiers.alt() && !modifiers.logo();
@@ -97,8 +106,14 @@ pub fn key_command(status: Status, key: &iced::keyboard::Key, modifiers: iced::k
     match status {
         Status::Running => KeyCommand::Nothing,
         Status::Ended { .. } if plain && is_r => KeyCommand::Reconnect,
-        Status::Ended { .. } if plain && matches!(key, Key::Named(Named::Enter | Named::Escape)) => KeyCommand::Close,
-        Status::Disconnected if plain && matches!(key, Key::Named(Named::Enter)) => KeyCommand::Connect,
+        Status::Ended { .. }
+            if plain && matches!(key, Key::Named(Named::Enter | Named::Escape)) =>
+        {
+            KeyCommand::Close
+        }
+        Status::Disconnected if plain && matches!(key, Key::Named(Named::Enter)) => {
+            KeyCommand::Connect
+        }
         _ => KeyCommand::Nothing,
     }
 }
@@ -106,7 +121,10 @@ pub fn key_command(status: Status, key: &iced::keyboard::Key, modifiers: iced::k
 /// "Connection ended (exit code N)", or without the code after a signal.
 pub fn ended_text(code: Option<i32>) -> String {
     match code {
-        Some(code) => fill(tr("Connection ended (exit code {code})"), &[("code", &code.to_string())]),
+        Some(code) => fill(
+            tr("Connection ended (exit code {code})"),
+            &[("code", &code.to_string())],
+        ),
         None => tr("Connection ended").to_owned(),
     }
 }
@@ -120,13 +138,21 @@ pub fn disconnected_text(target: &str) -> String {
 /// `target` is the launch title; `connect_all` offers "Connect all" (the pane
 /// belongs to a group, or its tab has several such panes). The terminal above
 /// it shrinks by the bar's height.
-pub fn bar<'a>(id: PaneId, status: Status, target: &str, connect_all: bool) -> Option<Element<'a, Msg>> {
+pub fn bar<'a>(
+    id: PaneId,
+    status: Status,
+    target: &str,
+    connect_all: bool,
+) -> Option<Element<'a, Msg>> {
     let t = theme::tokens();
     let (message, buttons): (String, Vec<Element<'a, Msg>>) = match status {
         Status::Running => return None,
         Status::Ended { code } => (
             ended_text(code),
-            vec![action(tr("Reconnect (R)"), Msg::Reconnect(id), true), action(tr("Close (Enter)"), Msg::Close(id), false)],
+            vec![
+                action(tr("Reconnect (R)"), Msg::Reconnect(id), true),
+                action(tr("Close (Enter)"), Msg::Close(id), false),
+            ],
         ),
         Status::Disconnected => {
             let mut buttons = vec![action(tr("Connect"), Msg::Connect(id), true)];
@@ -137,14 +163,29 @@ pub fn bar<'a>(id: PaneId, status: Status, target: &str, connect_all: bool) -> O
         }
     };
     let ended = matches!(status, Status::Ended { .. });
-    let label = text(message).size(theme::dim::font_ui()).color(if ended { t.text } else { t.text_secondary }).width(Length::Fill);
-    let kind = if ended { BarKind::Accent } else { BarKind::Neutral };
+    let label = text(message)
+        .size(theme::dim::font_ui())
+        .color(if ended { t.text } else { t.text_secondary })
+        .width(Length::Fill);
+    let kind = if ended {
+        BarKind::Accent
+    } else {
+        BarKind::Neutral
+    };
     Some(overlay::bar(overlay::bar_row(label.into(), buttons), kind).into())
 }
 
 /// A bar button: the primary one filled with the accent.
 fn action<'a>(label: &'static str, message: Msg, primary: bool) -> Element<'a, Msg> {
-    overlay::compact_action(tr(label), if primary { ButtonKind::Primary } else { ButtonKind::Secondary }, Some(message))
+    overlay::compact_action(
+        tr(label),
+        if primary {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Secondary
+        },
+        Some(message),
+    )
 }
 
 #[cfg(test)]
@@ -155,22 +196,38 @@ mod tests {
     use super::*;
 
     fn launch(host: &str, user: Option<&str>, connect: Connect) -> Launch {
-        Launch { host: host.to_owned(), user: user.map(str::to_owned), connect }
+        Launch {
+            host: host.to_owned(),
+            user: user.map(str::to_owned),
+            connect,
+        }
     }
 
     #[test]
     fn launch_builds_a_validated_command() {
         let ssh = launch("web01", Some("root"), Connect::Ssh);
-        assert_eq!(ssh.command().unwrap(), ("ssh".to_owned(), ["-l", "root", "--", "web01"].map(str::to_owned).to_vec()));
+        assert_eq!(
+            ssh.command().unwrap(),
+            (
+                "ssh".to_owned(),
+                ["-l", "root", "--", "web01"].map(str::to_owned).to_vec()
+            )
+        );
         assert_eq!(ssh.title(), "root@web01");
         assert_eq!(ssh.host().source, SourceId::History);
         let tsh = launch("[::1]", None, Connect::Tsh);
         assert_eq!(tsh.command().unwrap().1, ["ssh", "--", "::1"]);
         assert_eq!(tsh.title(), "[::1]");
         // Validation runs again on every command.
-        assert!(launch("-oProxyCommand=x", None, Connect::Ssh).command().is_err());
-        assert!(launch("web01", Some("-oUser=x"), Connect::Ssh).command().is_err());
-        assert!(launch("web01", Some("a b"), Connect::Tsh).command().is_err());
+        assert!(launch("-oProxyCommand=x", None, Connect::Ssh)
+            .command()
+            .is_err());
+        assert!(launch("web01", Some("-oUser=x"), Connect::Ssh)
+            .command()
+            .is_err());
+        assert!(launch("web01", Some("a b"), Connect::Tsh)
+            .command()
+            .is_err());
     }
 
     #[test]
@@ -192,14 +249,32 @@ mod tests {
         let escape = Key::Named(Named::Escape);
         let none = Modifiers::empty();
         assert_eq!(key_command(ended, &r, none), KeyCommand::Reconnect);
-        assert_eq!(key_command(ended, &shift_r, Modifiers::SHIFT), KeyCommand::Reconnect);
+        assert_eq!(
+            key_command(ended, &shift_r, Modifiers::SHIFT),
+            KeyCommand::Reconnect
+        );
         assert_eq!(key_command(ended, &r, Modifiers::CTRL), KeyCommand::Nothing);
         assert_eq!(key_command(ended, &enter, none), KeyCommand::Close);
         assert_eq!(key_command(ended, &escape, none), KeyCommand::Close);
-        assert_eq!(key_command(ended, &Key::Character("x".into()), none), KeyCommand::Nothing);
-        assert_eq!(key_command(Status::Disconnected, &enter, none), KeyCommand::Connect);
-        assert_eq!(key_command(Status::Disconnected, &escape, none), KeyCommand::Nothing);
-        assert_eq!(key_command(Status::Disconnected, &r, none), KeyCommand::Nothing);
-        assert_eq!(key_command(Status::Running, &enter, none), KeyCommand::Nothing);
+        assert_eq!(
+            key_command(ended, &Key::Character("x".into()), none),
+            KeyCommand::Nothing
+        );
+        assert_eq!(
+            key_command(Status::Disconnected, &enter, none),
+            KeyCommand::Connect
+        );
+        assert_eq!(
+            key_command(Status::Disconnected, &escape, none),
+            KeyCommand::Nothing
+        );
+        assert_eq!(
+            key_command(Status::Disconnected, &r, none),
+            KeyCommand::Nothing
+        );
+        assert_eq!(
+            key_command(Status::Running, &enter, none),
+            KeyCommand::Nothing
+        );
     }
 }

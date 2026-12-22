@@ -36,7 +36,10 @@ const READ_TIMEOUT: Duration = Duration::from_secs(3);
 /// A `uint32` in GVariant text form, possibly inside variants: `uint32 1`, `<uint32 1>`, `<<uint32 1>>`.
 fn variant_uint32(text: &str) -> Option<u32> {
     let mut text = text.trim();
-    while let Some(inner) = text.strip_prefix('<').and_then(|rest| rest.strip_suffix('>')) {
+    while let Some(inner) = text
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+    {
         text = inner.trim();
     }
     let digits = text.strip_prefix("uint32 ")?;
@@ -66,7 +69,11 @@ pub fn parse_read_reply(output: &str) -> Option<u32> {
 /// style, so it is decided like a `color-scheme` of `'default'`: `$GTK_THEME`, then the
 /// `gtk-theme` setting (asked only then). `None` for unknown values, or when 0 leaves the
 /// answer to a `gtk-theme` query that gave none.
-pub fn scheme_for(code: u32, gtk_theme_env: Option<&str>, gtk_theme_setting: impl FnOnce() -> Option<String>) -> Option<Scheme> {
+pub fn scheme_for(
+    code: u32,
+    gtk_theme_env: Option<&str>,
+    gtk_theme_setting: impl FnOnce() -> Option<String>,
+) -> Option<Scheme> {
     match code {
         1 => Some(Scheme::PatinaDark),
         2 => Some(Scheme::PatinaLight),
@@ -77,7 +84,9 @@ pub fn scheme_for(code: u32, gtk_theme_env: Option<&str>, gtk_theme_setting: imp
 
 /// [`scheme_for`] with the hints of this process (from a background thread).
 fn scheme_now(code: u32) -> Option<Scheme> {
-    scheme_for(code, std::env::var("GTK_THEME").ok().as_deref(), || colors::gsettings_get("gtk-theme"))
+    scheme_for(code, std::env::var("GTK_THEME").ok().as_deref(), || {
+        colors::gsettings_get("gtk-theme")
+    })
 }
 
 /// Feeds the lines of `gdbus monitor` to `on_value` for every `color-scheme` change; lines longer
@@ -98,7 +107,10 @@ pub fn read_changes(mut reader: impl BufRead, mut on_value: impl FnMut(u32) -> b
             skipping = !complete;
             continue;
         }
-        if let Some(code) = std::str::from_utf8(&line).ok().and_then(parse_setting_changed) {
+        if let Some(code) = std::str::from_utf8(&line)
+            .ok()
+            .and_then(parse_setting_changed)
+        {
             if !on_value(code) {
                 return true;
             }
@@ -124,7 +136,12 @@ fn gdbus_output(args: &[&str], timeout: Duration) -> Option<String> {
         }
     }
     let mut output = String::new();
-    child.stdout.take()?.take(4096).read_to_string(&mut output).ok()?;
+    child
+        .stdout
+        .take()?
+        .take(4096)
+        .read_to_string(&mut output)
+        .ok()?;
     Some(output)
 }
 
@@ -132,7 +149,11 @@ fn gdbus_output(args: &[&str], timeout: Duration) -> Option<String> {
 /// SIGTERM if the thread that started it ends (Patina quits or crashes), so no monitor is left.
 fn gdbus(args: &[&str]) -> Command {
     let mut command = Command::new("gdbus");
-    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     // SAFETY: between fork and exec the child only calls prctl(2), which is async-signal-safe
     // and touches no memory of the parent.
     unsafe {
@@ -151,8 +172,18 @@ pub fn read_color_scheme() -> Option<u32> {
         let timeout = (READ_TIMEOUT.as_secs() - 1).to_string();
         gdbus_output(
             &[
-                "call", "--session", "--timeout", &timeout, "--dest", DEST, "--object-path", OBJECT_PATH, "--method", method,
-                "'org.freedesktop.appearance'", "'color-scheme'",
+                "call",
+                "--session",
+                "--timeout",
+                &timeout,
+                "--dest",
+                DEST,
+                "--object-path",
+                OBJECT_PATH,
+                "--method",
+                method,
+                "'org.freedesktop.appearance'",
+                "'color-scheme'",
             ],
             READ_TIMEOUT,
         )
@@ -160,7 +191,11 @@ pub fn read_color_scheme() -> Option<u32> {
     call("org.freedesktop.portal.Settings.ReadOne")
         .as_deref()
         .and_then(parse_read_reply)
-        .or_else(|| call("org.freedesktop.portal.Settings.Read").as_deref().and_then(parse_read_reply))
+        .or_else(|| {
+            call("org.freedesktop.portal.Settings.Read")
+                .as_deref()
+                .and_then(parse_read_reply)
+        })
 }
 
 /// What the watch reports.
@@ -180,7 +215,8 @@ struct Slot {
 }
 
 fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
-    slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Ends the monitor process, if one runs, and reaps it.
@@ -238,7 +274,11 @@ pub fn watch(interval: Duration) -> Watch {
             }
         }
     });
-    Watch { events, slot, _stop: stop }
+    Watch {
+        events,
+        slot,
+        _stop: stop,
+    }
 }
 
 /// Reads the value and follows its changes until the monitor ends. True if the stream is gone
@@ -250,14 +290,24 @@ fn follow_portal(events: &mpsc::UnboundedSender<Event>, slot: &Mutex<Slot>) -> b
         if slot.stopped {
             return true;
         }
-        let Ok(mut child) = gdbus(&["monitor", "--session", "--dest", DEST, "--object-path", OBJECT_PATH]).spawn() else {
+        let Ok(mut child) = gdbus(&[
+            "monitor",
+            "--session",
+            "--dest",
+            DEST,
+            "--object-path",
+            OBJECT_PATH,
+        ])
+        .spawn() else {
             return false;
         };
         let output = child.stdout.take();
         slot.child = Some(child);
         output
     };
-    let send = |code: u32| scheme_now(code).is_none_or(|scheme| events.unbounded_send(Event::Scheme(scheme)).is_ok());
+    let send = |code: u32| {
+        scheme_now(code).is_none_or(|scheme| events.unbounded_send(Event::Scheme(scheme)).is_ok())
+    };
     let followed = match (output, read_color_scheme()) {
         (Some(output), Some(code)) => {
             if send(code) {
@@ -288,7 +338,10 @@ mod tests {
     fn setting_changed_lines_are_read_for_the_colour_scheme_only() {
         assert_eq!(parse_setting_changed(&changed("<uint32 1>")), Some(1));
         assert_eq!(parse_setting_changed(&changed("<uint32 2>")), Some(2));
-        assert_eq!(parse_setting_changed(&format!("{}\n", changed("<uint32 0>"))), Some(0));
+        assert_eq!(
+            parse_setting_changed(&format!("{}\n", changed("<uint32 0>"))),
+            Some(0)
+        );
         assert_eq!(parse_setting_changed(&changed("<<uint32 1>>")), Some(1));
         let other = [
             // Another key, another namespace, another signal, another object.
@@ -316,31 +369,66 @@ mod tests {
             assert_eq!(parse_setting_changed(line), None, "{line:?}");
         }
         // Text before the path (another tool's output format) is no match either.
-        assert_eq!(parse_setting_changed(&format!("x{}", changed("<uint32 1>"))), None);
+        assert_eq!(
+            parse_setting_changed(&format!("x{}", changed("<uint32 1>"))),
+            None
+        );
     }
 
     #[test]
     fn read_replies_of_new_and_old_portals() {
         assert_eq!(parse_read_reply("(<uint32 1>,)\n"), Some(1));
         assert_eq!(parse_read_reply("(<uint32 2>,)"), Some(2));
-        assert_eq!(parse_read_reply("(<<uint32 0>>,)\n"), Some(0), "Read wraps the value once more");
-        for bad in ["", "()", "(<uint32 1>)", "<uint32 1>", "(<'x'>,)", "(<uint32 1>, <uint32 2>)", "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown"] {
+        assert_eq!(
+            parse_read_reply("(<<uint32 0>>,)\n"),
+            Some(0),
+            "Read wraps the value once more"
+        );
+        for bad in [
+            "",
+            "()",
+            "(<uint32 1>)",
+            "<uint32 1>",
+            "(<'x'>,)",
+            "(<uint32 1>, <uint32 2>)",
+            "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown",
+        ] {
             assert_eq!(parse_read_reply(bad), None, "{bad:?}");
         }
     }
 
     #[test]
     fn portal_values_map_to_schemes() {
-        let never = || -> Option<String> { panic!("gtk-theme is only asked for \"no preference\"") };
-        assert_eq!(scheme_for(1, Some("Adwaita"), never), Some(Scheme::PatinaDark));
-        assert_eq!(scheme_for(2, Some("Adwaita-dark"), never), Some(Scheme::PatinaLight));
+        let never =
+            || -> Option<String> { panic!("gtk-theme is only asked for \"no preference\"") };
+        assert_eq!(
+            scheme_for(1, Some("Adwaita"), never),
+            Some(Scheme::PatinaDark)
+        );
+        assert_eq!(
+            scheme_for(2, Some("Adwaita-dark"), never),
+            Some(Scheme::PatinaLight)
+        );
         assert_eq!(scheme_for(3, None, never), None);
         assert_eq!(scheme_for(u32::MAX, None, never), None);
         // No preference: decided like gsettings' 'default'.
-        assert_eq!(scheme_for(0, None, || Some("'Adwaita'".into())), Some(Scheme::PatinaLight));
-        assert_eq!(scheme_for(0, None, || Some("'Yaru-dark'".into())), Some(Scheme::PatinaDark));
-        assert_eq!(scheme_for(0, Some("Adwaita:dark"), never), Some(Scheme::PatinaDark));
-        assert_eq!(scheme_for(0, None, || None), None, "no answer: nothing changes");
+        assert_eq!(
+            scheme_for(0, None, || Some("'Adwaita'".into())),
+            Some(Scheme::PatinaLight)
+        );
+        assert_eq!(
+            scheme_for(0, None, || Some("'Yaru-dark'".into())),
+            Some(Scheme::PatinaDark)
+        );
+        assert_eq!(
+            scheme_for(0, Some("Adwaita:dark"), never),
+            Some(Scheme::PatinaDark)
+        );
+        assert_eq!(
+            scheme_for(0, None, || None),
+            None,
+            "no answer: nothing changes"
+        );
     }
 
     #[test]
@@ -372,7 +460,11 @@ mod tests {
 
     #[test]
     fn over_long_and_unfinished_lines_are_skipped() {
-        let long = format!("{}{}\n", changed("<uint32 1>"), "x".repeat(MAX_LINE as usize * 2));
+        let long = format!(
+            "{}{}\n",
+            changed("<uint32 1>"),
+            "x".repeat(MAX_LINE as usize * 2)
+        );
         let output = format!("{long}{}\n{}", changed("<uint32 2>"), changed("<uint32 1>"));
         let mut seen = Vec::new();
         read_changes(Cursor::new(output), |code| {

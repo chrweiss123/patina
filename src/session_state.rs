@@ -81,7 +81,11 @@ pub struct TabSnap {
     pub layout: Layout,
     /// The host group this tab belongs to. Build it with [`GroupSnap::new`] and the
     /// snapshot with [`Snapshot::new`]; read it back through [`groups`].
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
     pub group: Option<GroupSnap>,
 }
 
@@ -127,19 +131,36 @@ pub enum SplitAxis {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Layout {
-    Split { axis: SplitAxis, ratio: f32, a: Box<Layout>, b: Box<Layout> },
+    Split {
+        axis: SplitAxis,
+        ratio: f32,
+        a: Box<Layout>,
+        b: Box<Layout>,
+    },
     Pane {
         #[serde(default)]
         cwd: Option<String>,
         #[serde(default)]
         name: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "lenient"
+        )]
         launch: Option<LaunchSnap>,
-        #[serde(default, skip_serializing_if = "is_false", deserialize_with = "lenient")]
+        #[serde(
+            default,
+            skip_serializing_if = "is_false",
+            deserialize_with = "lenient"
+        )]
         excluded: bool,
         /// Name of the profile the shell was started with (`None`: files of older versions,
         /// host panes). Only the name: never the shell, arguments or variables.
-        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "lenient"
+        )]
         profile: Option<String>,
     },
 }
@@ -169,7 +190,11 @@ impl LaunchSnap {
     /// The connection to save for a host pane; `None` if `host` or `user` would not
     /// pass `hosts::validate_host` / `validate_user` (nothing invalid is written).
     pub fn new(host: &str, user: Option<&str>, connect: Connect) -> Option<Self> {
-        let launch = Self { host: host.to_owned(), user: user.map(str::to_owned), connect };
+        let launch = Self {
+            host: host.to_owned(),
+            user: user.map(str::to_owned),
+            connect,
+        };
         launch.is_valid().then_some(launch)
     }
 
@@ -195,7 +220,12 @@ impl GroupSnap {
     /// group id (any value shared by the group's tabs will do); `index` and
     /// `count` are set by [`Snapshot::new`].
     pub fn new(key: u64, name: &str) -> Self {
-        Self { key, name: name.to_owned(), index: 0, count: 0 }
+        Self {
+            key,
+            name: name.to_owned(),
+            index: 0,
+            count: 0,
+        }
     }
 }
 
@@ -215,7 +245,11 @@ impl Snapshot {
             group.count = counts[&group.key];
             *index += 1;
         }
-        Self { version: VERSION, active, tabs }
+        Self {
+            version: VERSION,
+            active,
+            tabs,
+        }
     }
 }
 
@@ -266,15 +300,29 @@ impl Layout {
     /// Builds the tree from a live pane grid; `leaf` supplies the per-pane data.
     pub fn from_node(node: &pane_grid::Node, leaf: &dyn Fn(pane_grid::Pane) -> PaneSnap) -> Self {
         match node {
-            pane_grid::Node::Split { axis, ratio, a, b, .. } => Self::Split {
+            pane_grid::Node::Split {
+                axis, ratio, a, b, ..
+            } => Self::Split {
                 axis: (*axis).into(),
                 ratio: *ratio,
                 a: Box::new(Self::from_node(a, leaf)),
                 b: Box::new(Self::from_node(b, leaf)),
             },
             pane_grid::Node::Pane(pane) => {
-                let PaneSnap { cwd, name, launch, excluded, profile } = leaf(*pane);
-                Self::Pane { cwd, name, launch, excluded, profile }
+                let PaneSnap {
+                    cwd,
+                    name,
+                    launch,
+                    excluded,
+                    profile,
+                } = leaf(*pane);
+                Self::Pane {
+                    cwd,
+                    name,
+                    launch,
+                    excluded,
+                    profile,
+                }
             }
         }
     }
@@ -282,12 +330,25 @@ impl Layout {
     /// Turns the tree into a pane grid configuration. `make` creates the content
     /// of a leaf; if it fails (`None`), the split collapses onto the other side.
     /// `None` only if no leaf could be created at all.
-    pub fn to_configuration<T>(&self, make: &mut dyn FnMut(PaneSnap) -> Option<T>) -> Option<Configuration<T>> {
+    pub fn to_configuration<T>(
+        &self,
+        make: &mut dyn FnMut(PaneSnap) -> Option<T>,
+    ) -> Option<Configuration<T>> {
         match self {
-            Self::Pane { cwd, name, launch, excluded, profile } => {
-                make(PaneSnap { cwd: cwd.clone(), name: name.clone(), launch: launch.clone(), excluded: *excluded, profile: profile.clone() })
-                    .map(Configuration::Pane)
-            }
+            Self::Pane {
+                cwd,
+                name,
+                launch,
+                excluded,
+                profile,
+            } => make(PaneSnap {
+                cwd: cwd.clone(),
+                name: name.clone(),
+                launch: launch.clone(),
+                excluded: *excluded,
+                profile: profile.clone(),
+            })
+            .map(Configuration::Pane),
             Self::Split { axis, ratio, a, b } => {
                 let a = a.to_configuration(make);
                 let b = b.to_configuration(make);
@@ -318,7 +379,10 @@ impl Layout {
 /// leaves whose shell failed to start are missing. Falls back to the first pane
 /// if the saved focus is among the missing ones.
 pub fn restored_focus(origins: &[usize], saved_focus: usize) -> usize {
-    origins.iter().position(|origin| *origin == saved_focus).unwrap_or(0)
+    origins
+        .iter()
+        .position(|origin| *origin == saved_focus)
+        .unwrap_or(0)
 }
 
 /// The panes of a live grid in the order used by `TabSnap::focus`.
@@ -354,7 +418,10 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     let total = snapshot.tabs.len();
     for (index, tab) in snapshot.tabs.into_iter().enumerate() {
         if tabs.len() >= MAX_TABS {
-            eprintln!("Session: only the first {MAX_TABS} tabs are restored, {} more are left out", total - index);
+            eprintln!(
+                "Session: only the first {MAX_TABS} tabs are restored, {} more are left out",
+                total - index
+            );
             break;
         }
         let mut panes = 0;
@@ -370,9 +437,20 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
             continue;
         };
         let focus = if tab.focus < panes { tab.focus } else { 0 };
-        let title = tab.title.as_deref().and_then(crate::panename::sanitize_name);
-        let group = tab.group.map(|group| GroupSnap { name: clean_group_name(&group.name).unwrap_or_default(), ..group });
-        tabs.push(TabSnap { title, focus, layout, group });
+        let title = tab
+            .title
+            .as_deref()
+            .and_then(crate::panename::sanitize_name);
+        let group = tab.group.map(|group| GroupSnap {
+            name: clean_group_name(&group.name).unwrap_or_default(),
+            ..group
+        });
+        tabs.push(TabSnap {
+            title,
+            focus,
+            layout,
+            group,
+        });
     }
     if tabs.is_empty() {
         return None;
@@ -392,15 +470,30 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     }
     let active = wanted - dropped_before.min(wanted);
     let active = if active < tabs.len() { active } else { 0 };
-    Some(Snapshot { version: VERSION, active, tabs })
+    Some(Snapshot {
+        version: VERSION,
+        active,
+        tabs,
+    })
 }
 
-fn sanitize_layout(layout: Layout, depth: usize, panes: &mut usize, dropped_launches: &mut usize) -> Option<Layout> {
+fn sanitize_layout(
+    layout: Layout,
+    depth: usize,
+    panes: &mut usize,
+    dropped_launches: &mut usize,
+) -> Option<Layout> {
     if depth > MAX_DEPTH {
         return None;
     }
     match layout {
-        Layout::Pane { cwd, name, launch, excluded, profile } => {
+        Layout::Pane {
+            cwd,
+            name,
+            launch,
+            excluded,
+            profile,
+        } => {
             *panes += 1;
             if *panes > MAX_PANES_PER_TAB {
                 return None;
@@ -419,10 +512,19 @@ fn sanitize_layout(layout: Layout, depth: usize, panes: &mut usize, dropped_laun
             })
         }
         Layout::Split { axis, ratio, a, b } => {
-            let ratio = if ratio.is_finite() { ratio.clamp(MIN_RATIO, MAX_RATIO) } else { 0.5 };
+            let ratio = if ratio.is_finite() {
+                ratio.clamp(MIN_RATIO, MAX_RATIO)
+            } else {
+                0.5
+            };
             let a = sanitize_layout(*a, depth + 1, panes, dropped_launches)?;
             let b = sanitize_layout(*b, depth + 1, panes, dropped_launches)?;
-            Some(Layout::Split { axis, ratio, a: Box::new(a), b: Box::new(b) })
+            Some(Layout::Split {
+                axis,
+                ratio,
+                a: Box::new(a),
+                b: Box::new(b),
+            })
         }
     }
 }
@@ -430,7 +532,10 @@ fn sanitize_layout(layout: Layout, depth: usize, panes: &mut usize, dropped_laun
 /// A group name as shown: like a pane name (no control characters, trimmed),
 /// cut to `MAX_GROUP_NAME_CHARS`. `None` if nothing is left.
 fn clean_group_name(raw: &str) -> Option<String> {
-    let name: String = crate::panename::sanitize_name(raw)?.chars().take(MAX_GROUP_NAME_CHARS).collect();
+    let name: String = crate::panename::sanitize_name(raw)?
+        .chars()
+        .take(MAX_GROUP_NAME_CHARS)
+        .collect();
     let name = name.trim_end();
     (!name.is_empty()).then(|| name.to_owned())
 }
@@ -459,10 +564,9 @@ fn valid_groups(tabs: &[TabSnap]) -> Vec<Vec<usize>> {
             let name = &tabs[*indices.first()?].group.as_ref()?.name;
             let name_ok = clean_group_name(name).as_ref() == Some(name);
             let consistent = indices.iter().enumerate().all(|(position, &tab)| {
-                tabs[tab]
-                    .group
-                    .as_ref()
-                    .is_some_and(|group| group.index == position && group.count == indices.len() && group.name == *name)
+                tabs[tab].group.as_ref().is_some_and(|group| {
+                    group.index == position && group.count == indices.len() && group.name == *name
+                })
             });
             (name_ok && consistent).then_some(indices)
         })
@@ -471,7 +575,9 @@ fn valid_groups(tabs: &[TabSnap]) -> Vec<Vec<usize>> {
 
 /// A working directory must be an absolute path without control characters.
 fn valid_cwd(path: String) -> Option<String> {
-    let ok = path.len() <= MAX_PATH_BYTES && path.starts_with('/') && !path.chars().any(char::is_control);
+    let ok = path.len() <= MAX_PATH_BYTES
+        && path.starts_with('/')
+        && !path.chars().any(char::is_control);
     ok.then_some(path)
 }
 
@@ -491,7 +597,8 @@ pub fn resolve_cwd(saved: Option<&str>, home: Option<PathBuf>) -> Option<PathBuf
 /// Directory for the session file from the given environment values:
 /// `$XDG_STATE_HOME/patina` (must be absolute), otherwise `~/.local/state/patina`.
 pub fn state_dir_from(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let base = crate::envpath::absolute(xdg_state_home).or_else(|| crate::envpath::absolute(home).map(|home| home.join(".local/state")))?;
+    let base = crate::envpath::absolute(xdg_state_home)
+        .or_else(|| crate::envpath::absolute(home).map(|home| home.join(".local/state")))?;
     Some(base.join(DIR_NAME))
 }
 
@@ -508,7 +615,11 @@ pub fn default_file() -> Option<PathBuf> {
 /// Reads and validates the session file. Any problem means `None`.
 pub fn load(file: &Path) -> Option<Snapshot> {
     let mut text = String::new();
-    std::fs::File::open(file).ok()?.take(MAX_FILE_BYTES + 1).read_to_string(&mut text).ok()?;
+    std::fs::File::open(file)
+        .ok()?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
     if text.len() as u64 > MAX_FILE_BYTES {
         return None;
     }
@@ -517,7 +628,9 @@ pub fn load(file: &Path) -> Option<Snapshot> {
 
 /// Writes the snapshot atomically: directory mode 700, file mode 600.
 pub fn save(file: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
-    let dir = file.parent().ok_or_else(|| std::io::Error::other("session file has no directory"))?;
+    let dir = file
+        .parent()
+        .ok_or_else(|| std::io::Error::other("session file has no directory"))?;
     if !dir.is_dir() {
         if let Some(parent) = dir.parent() {
             std::fs::create_dir_all(parent)?;
@@ -529,7 +642,13 @@ pub fn save(file: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
     let tmp = dir.join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
     let written = (|| {
         // `create_new` never follows a symbolic link; a leftover from a crash is removed once.
-        let open = || std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp);
+        let open = || {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)
+        };
         let mut out = match open() {
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                 std::fs::remove_file(&tmp)?;
@@ -554,11 +673,22 @@ mod tests {
     use super::*;
 
     fn pane(cwd: &str, name: Option<&str>) -> Layout {
-        Layout::Pane { cwd: Some(cwd.to_owned()), name: name.map(str::to_owned), launch: None, excluded: false, profile: None }
+        Layout::Pane {
+            cwd: Some(cwd.to_owned()),
+            name: name.map(str::to_owned),
+            launch: None,
+            excluded: false,
+            profile: None,
+        }
     }
 
     fn split(axis: SplitAxis, ratio: f32, a: Layout, b: Layout) -> Layout {
-        Layout::Split { axis, ratio, a: Box::new(a), b: Box::new(b) }
+        Layout::Split {
+            axis,
+            ratio,
+            a: Box::new(a),
+            b: Box::new(b),
+        }
     }
 
     fn sample() -> Snapshot {
@@ -566,7 +696,12 @@ mod tests {
             version: VERSION,
             active: 1,
             tabs: vec![
-                TabSnap { title: None, group: None, focus: 0, layout: pane("/usr", None) },
+                TabSnap {
+                    title: None,
+                    group: None,
+                    focus: 0,
+                    layout: pane("/usr", None),
+                },
                 TabSnap {
                     title: None,
                     group: None,
@@ -575,7 +710,12 @@ mod tests {
                         SplitAxis::Vertical,
                         0.3,
                         pane("/tmp", Some("build")),
-                        split(SplitAxis::Horizontal, 0.7, pane("/usr/bin", None), pane("/", Some("logs"))),
+                        split(
+                            SplitAxis::Horizontal,
+                            0.7,
+                            pane("/usr/bin", None),
+                            pane("/", Some("logs")),
+                        ),
                     ),
                 },
             ],
@@ -604,7 +744,9 @@ mod tests {
         assert_eq!(state.len(), 3);
         let handles = leaf_handles(state.layout());
         assert_eq!(handles.len(), 3);
-        let back = Layout::from_node(state.layout(), &|handle| state.get(handle).unwrap().1.clone());
+        let back = Layout::from_node(state.layout(), &|handle| {
+            state.get(handle).unwrap().1.clone()
+        });
         assert_eq!(&back, layout);
         // Leaves are numbered in snapshot order.
         let order: Vec<i32> = handles.iter().map(|h| state.get(*h).unwrap().0).collect();
@@ -621,7 +763,9 @@ mod tests {
                 (calls == 2).then_some(leaf)
             })
             .unwrap();
-        assert!(matches!(config, Configuration::Pane(PaneSnap { cwd: Some(ref c), .. }) if c == "/b"));
+        assert!(
+            matches!(config, Configuration::Pane(PaneSnap { cwd: Some(ref c), .. }) if c == "/b")
+        );
         assert!(layout.to_configuration::<()>(&mut |_| None).is_none());
     }
 
@@ -641,11 +785,29 @@ mod tests {
         let dir = temp_dir("limits");
         let file = dir.join("session.json");
         // Many tabs: the first MAX_TABS are kept, in order.
-        let tabs: Vec<TabSnap> = (0..MAX_TABS + 44).map(|i| TabSnap { title: None, group: None, focus: 0, layout: pane(&format!("/t{i}"), None) }).collect();
-        save(&file, &Snapshot { version: VERSION, active: 3, tabs }).unwrap();
+        let tabs: Vec<TabSnap> = (0..MAX_TABS + 44)
+            .map(|i| TabSnap {
+                title: None,
+                group: None,
+                focus: 0,
+                layout: pane(&format!("/t{i}"), None),
+            })
+            .collect();
+        save(
+            &file,
+            &Snapshot {
+                version: VERSION,
+                active: 3,
+                tabs,
+            },
+        )
+        .unwrap();
         let loaded = load(&file).unwrap();
         assert_eq!(loaded.tabs.len(), MAX_TABS);
-        assert_eq!(loaded.tabs[MAX_TABS - 1].layout, pane(&format!("/t{}", MAX_TABS - 1), None));
+        assert_eq!(
+            loaded.tabs[MAX_TABS - 1].layout,
+            pane(&format!("/t{}", MAX_TABS - 1), None)
+        );
         assert_eq!(loaded.active, 3);
         // A tab nested as deep as allowed, with as many panes as allowed, still loads.
         let mut chain = pane("/", None);
@@ -660,7 +822,20 @@ mod tests {
         let snapshot = Snapshot {
             version: VERSION,
             active: 1,
-            tabs: vec![TabSnap { title: None, group: None, focus: MAX_DEPTH, layout: chain }, TabSnap { title: None, group: None, focus: 200, layout: wide }],
+            tabs: vec![
+                TabSnap {
+                    title: None,
+                    group: None,
+                    focus: MAX_DEPTH,
+                    layout: chain,
+                },
+                TabSnap {
+                    title: None,
+                    group: None,
+                    focus: 200,
+                    layout: wide,
+                },
+            ],
         };
         save(&file, &snapshot).unwrap();
         assert_eq!(load(&file), Some(snapshot));
@@ -675,7 +850,10 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let victim = dir.join("victim.txt");
         std::fs::write(&victim, "precious").unwrap();
-        let stale = file.parent().unwrap().join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
+        let stale = file
+            .parent()
+            .unwrap()
+            .join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
         std::os::unix::fs::symlink(&victim, &stale).unwrap();
         save(&file, &sample()).unwrap();
         assert_eq!(load(&file), Some(sample()));
@@ -698,26 +876,75 @@ mod tests {
         let layout = split(
             SplitAxis::Horizontal,
             f32::NAN,
-            split(SplitAxis::Vertical, 5.0, pane("relative/path", Some("  \u{1b}[31mred\n  ")), pane("/ok\nbad", Some("   "))),
+            split(
+                SplitAxis::Vertical,
+                5.0,
+                pane("relative/path", Some("  \u{1b}[31mred\n  ")),
+                pane("/ok\nbad", Some("   ")),
+            ),
             pane(&"/".repeat(MAX_PATH_BYTES + 1), Some(&"x".repeat(500))),
         );
-        let snapshot = Snapshot { version: VERSION, active: 9, tabs: vec![TabSnap { title: None, group: None, focus: 7, layout }] };
+        let snapshot = Snapshot {
+            version: VERSION,
+            active: 9,
+            tabs: vec![TabSnap {
+                title: None,
+                group: None,
+                focus: 7,
+                layout,
+            }],
+        };
         let clean = sanitize(snapshot).unwrap();
         assert_eq!(clean.active, 0);
         assert_eq!(clean.tabs[0].focus, 0);
-        let Layout::Split { ratio, a, b, .. } = &clean.tabs[0].layout else { panic!() };
+        let Layout::Split { ratio, a, b, .. } = &clean.tabs[0].layout else {
+            panic!()
+        };
         assert_eq!(*ratio, 0.5);
-        let Layout::Split { ratio, a: x, b: y, .. } = &**a else { panic!() };
+        let Layout::Split {
+            ratio, a: x, b: y, ..
+        } = &**a
+        else {
+            panic!()
+        };
         assert_eq!(*ratio, MAX_RATIO);
-        assert_eq!(**x, Layout::Pane { cwd: None, name: Some("[31mred".to_owned()), launch: None, excluded: false, profile: None });
-        assert_eq!(**y, Layout::Pane { cwd: None, name: None, launch: None, excluded: false, profile: None });
-        let Layout::Pane { cwd, name, .. } = &**b else { panic!() };
+        assert_eq!(
+            **x,
+            Layout::Pane {
+                cwd: None,
+                name: Some("[31mred".to_owned()),
+                launch: None,
+                excluded: false,
+                profile: None
+            }
+        );
+        assert_eq!(
+            **y,
+            Layout::Pane {
+                cwd: None,
+                name: None,
+                launch: None,
+                excluded: false,
+                profile: None
+            }
+        );
+        let Layout::Pane { cwd, name, .. } = &**b else {
+            panic!()
+        };
         assert_eq!(*cwd, None);
-        assert_eq!(name.as_ref().unwrap().chars().count(), crate::panename::MAX_NAME_CHARS);
+        assert_eq!(
+            name.as_ref().unwrap().chars().count(),
+            crate::panename::MAX_NAME_CHARS
+        );
         let low = sanitize(Snapshot {
             version: VERSION,
             active: 0,
-            tabs: vec![TabSnap { title: None, group: None, focus: 0, layout: split(SplitAxis::Vertical, -3.0, pane("/", None), pane("/", None)) }],
+            tabs: vec![TabSnap {
+                title: None,
+                group: None,
+                focus: 0,
+                layout: split(SplitAxis::Vertical, -3.0, pane("/", None), pane("/", None)),
+            }],
         })
         .unwrap();
         assert!(matches!(low.tabs[0].layout, Layout::Split { ratio, .. } if ratio == MIN_RATIO));
@@ -732,8 +959,20 @@ mod tests {
         snapshot.version = 0;
         assert_eq!(sanitize(snapshot), None);
         // Too many tabs: cut off.
-        let tabs = (0..MAX_TABS + 10).map(|_| TabSnap { title: None, group: None, focus: 0, layout: pane("/", None) }).collect();
-        let many = sanitize(Snapshot { version: VERSION, active: 5, tabs }).unwrap();
+        let tabs = (0..MAX_TABS + 10)
+            .map(|_| TabSnap {
+                title: None,
+                group: None,
+                focus: 0,
+                layout: pane("/", None),
+            })
+            .collect();
+        let many = sanitize(Snapshot {
+            version: VERSION,
+            active: 5,
+            tabs,
+        })
+        .unwrap();
         assert_eq!(many.tabs.len(), MAX_TABS);
         // Too many panes or too deep: the tab is dropped, the active index follows.
         let mut chain = pane("/", None);
@@ -748,10 +987,30 @@ mod tests {
             version: VERSION,
             active: 3,
             tabs: vec![
-                TabSnap { title: None, group: None, focus: 0, layout: chain },
-                TabSnap { title: None, group: None, focus: 0, layout: wide },
-                TabSnap { title: None, group: None, focus: 0, layout: pane("/a", None) },
-                TabSnap { title: None, group: None, focus: 0, layout: pane("/b", None) },
+                TabSnap {
+                    title: None,
+                    group: None,
+                    focus: 0,
+                    layout: chain,
+                },
+                TabSnap {
+                    title: None,
+                    group: None,
+                    focus: 0,
+                    layout: wide,
+                },
+                TabSnap {
+                    title: None,
+                    group: None,
+                    focus: 0,
+                    layout: pane("/a", None),
+                },
+                TabSnap {
+                    title: None,
+                    group: None,
+                    focus: 0,
+                    layout: pane("/b", None),
+                },
             ],
         })
         .unwrap();
@@ -759,7 +1018,14 @@ mod tests {
         assert_eq!(cleaned.active, 1);
         assert_eq!(cleaned.tabs[1].layout, pane("/b", None));
         // Nothing usable at all.
-        assert_eq!(sanitize(Snapshot { version: VERSION, active: 0, tabs: vec![] }), None);
+        assert_eq!(
+            sanitize(Snapshot {
+                version: VERSION,
+                active: 0,
+                tabs: vec![]
+            }),
+            None
+        );
     }
 
     #[test]
@@ -789,22 +1055,45 @@ mod tests {
         write(deep.as_bytes());
         assert_eq!(load(&file), None);
         // Oversized file.
-        let big = format!("{{\"version\":1,\"active\":0,\"tabs\":[],\"pad\":\"{}\"}}", "a".repeat(MAX_FILE_BYTES as usize));
+        let big = format!(
+            "{{\"version\":1,\"active\":0,\"tabs\":[],\"pad\":\"{}\"}}",
+            "a".repeat(MAX_FILE_BYTES as usize)
+        );
         write(big.as_bytes());
         assert_eq!(load(&file), None);
         // Unknown extra fields and missing optional ones are fine.
         write(b"{\"version\":1,\"active\":0,\"extra\":true,\"tabs\":[{\"layout\":{\"type\":\"pane\",\"cwd\":\"/tmp\"}}]}");
         let loaded = load(&file).unwrap();
-        assert_eq!(loaded.tabs[0].layout, Layout::Pane { cwd: Some("/tmp".to_owned()), name: None, launch: None, excluded: false, profile: None });
+        assert_eq!(
+            loaded.tabs[0].layout,
+            Layout::Pane {
+                cwd: Some("/tmp".to_owned()),
+                name: None,
+                launch: None,
+                excluded: false,
+                profile: None
+            }
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn host_pane(host: &str, user: Option<&str>, connect: Connect, excluded: bool) -> Layout {
-        Layout::Pane { cwd: None, name: Some(host.to_owned()), launch: LaunchSnap::new(host, user, connect), excluded, profile: None }
+        Layout::Pane {
+            cwd: None,
+            name: Some(host.to_owned()),
+            launch: LaunchSnap::new(host, user, connect),
+            excluded,
+            profile: None,
+        }
     }
 
     fn group_tab(key: u64, name: &str, layout: Layout) -> TabSnap {
-        TabSnap { title: Some(format!("{name} tab")), group: Some(GroupSnap::new(key, name)), focus: 0, layout }
+        TabSnap {
+            title: Some(format!("{name} tab")),
+            group: Some(GroupSnap::new(key, name)),
+            focus: 0,
+            layout,
+        }
     }
 
     fn launch_of(layout: &Layout) -> Option<&LaunchSnap> {
@@ -818,7 +1107,12 @@ mod tests {
     fn raw_group_tab(key: u64, name: &str, index: usize, count: usize) -> TabSnap {
         TabSnap {
             title: Some(format!("t{key}/{index}")),
-            group: Some(GroupSnap { key, name: name.to_owned(), index, count }),
+            group: Some(GroupSnap {
+                key,
+                name: name.to_owned(),
+                index,
+                count,
+            }),
             focus: 0,
             layout: pane("/", None),
         }
@@ -849,7 +1143,18 @@ mod tests {
         assert!(groups(&loaded).is_empty());
         assert_eq!(
             loaded.tabs[1].layout,
-            split(SplitAxis::Vertical, 0.5, Layout::Pane { cwd: None, name: None, launch: None, excluded: false, profile: None }, pane("/tmp", Some("build")))
+            split(
+                SplitAxis::Vertical,
+                0.5,
+                Layout::Pane {
+                    cwd: None,
+                    name: None,
+                    launch: None,
+                    excluded: false,
+                    profile: None
+                },
+                pane("/tmp", Some("build"))
+            )
         );
         // A session without the new data is written in the old shape, so older
         // versions of the app read it as before.
@@ -870,21 +1175,54 @@ mod tests {
             host_pane("dns-live-01", Some("root"), Connect::Ssh, false),
             host_pane("fe80::1%eth0", None, Connect::Tsh, true),
         );
-        let snapshot = Snapshot::new(2, vec![
-            TabSnap { title: None, group: None, focus: 0, layout: pane("/usr", Some("mine")) },
-            group_tab(41, "DNS live", grid),
-            group_tab(41, "DNS live", host_pane("[2001:db8::1]", Some("ops.user"), Connect::Ssh, false)),
-        ]);
+        let snapshot = Snapshot::new(
+            2,
+            vec![
+                TabSnap {
+                    title: None,
+                    group: None,
+                    focus: 0,
+                    layout: pane("/usr", Some("mine")),
+                },
+                group_tab(41, "DNS live", grid),
+                group_tab(
+                    41,
+                    "DNS live",
+                    host_pane("[2001:db8::1]", Some("ops.user"), Connect::Ssh, false),
+                ),
+            ],
+        );
         assert_eq!(snapshot.version, VERSION);
-        assert_eq!(snapshot.tabs[1].group, Some(GroupSnap { key: 41, name: "DNS live".into(), index: 0, count: 2 }));
-        assert_eq!(snapshot.tabs[2].group, Some(GroupSnap { key: 41, name: "DNS live".into(), index: 1, count: 2 }));
+        assert_eq!(
+            snapshot.tabs[1].group,
+            Some(GroupSnap {
+                key: 41,
+                name: "DNS live".into(),
+                index: 0,
+                count: 2
+            })
+        );
+        assert_eq!(
+            snapshot.tabs[2].group,
+            Some(GroupSnap {
+                key: 41,
+                name: "DNS live".into(),
+                index: 1,
+                count: 2
+            })
+        );
         save(&file, &snapshot).unwrap();
         let loaded = load(&file).unwrap();
         assert_eq!(loaded, snapshot);
         assert_eq!(groups(&loaded), vec![vec![1, 2]]);
         // Only host, user and ssh/tsh are written: no command line.
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"connect\": \"tsh\"") && !text.contains("argv") && !text.contains("\"-l\""), "{text}");
+        assert!(
+            text.contains("\"connect\": \"tsh\"")
+                && !text.contains("argv")
+                && !text.contains("\"-l\""),
+            "{text}"
+        );
 
         // Through a pane grid, per pane, in leaf order.
         let mut leaves = Vec::new();
@@ -893,10 +1231,16 @@ mod tests {
             Some(())
         });
         let first = leaves[0].valid_launch().unwrap();
-        assert_eq!((first.host(), first.user(), first.connect()), ("dns-live-01", Some("root"), Connect::Ssh));
+        assert_eq!(
+            (first.host(), first.user(), first.connect()),
+            ("dns-live-01", Some("root"), Connect::Ssh)
+        );
         assert!(!leaves[0].excluded);
         let second = leaves[1].valid_launch().unwrap();
-        assert_eq!((second.host(), second.user(), second.connect()), ("fe80::1%eth0", None, Connect::Tsh));
+        assert_eq!(
+            (second.host(), second.user(), second.connect()),
+            ("fe80::1%eth0", None, Connect::Tsh)
+        );
         assert!(leaves[1].excluded);
         let mut plain = Vec::new();
         loaded.tabs[0].layout.to_configuration(&mut |leaf| {
@@ -909,14 +1253,38 @@ mod tests {
 
     #[test]
     fn excluded_survives_a_pane_grid_and_json() {
-        let layout = split(SplitAxis::Horizontal, 0.4, Layout::Pane { cwd: None, name: None, launch: None, excluded: true, profile: None }, pane("/", None));
-        let state = pane_grid::State::with_configuration(layout.to_configuration(&mut |leaf| Some(leaf)).unwrap());
+        let layout = split(
+            SplitAxis::Horizontal,
+            0.4,
+            Layout::Pane {
+                cwd: None,
+                name: None,
+                launch: None,
+                excluded: true,
+                profile: None,
+            },
+            pane("/", None),
+        );
+        let state = pane_grid::State::with_configuration(
+            layout.to_configuration(&mut |leaf| Some(leaf)).unwrap(),
+        );
         let back = Layout::from_node(state.layout(), &|handle| state.get(handle).unwrap().clone());
         assert_eq!(back, layout);
-        let snapshot = Snapshot::new(0, vec![TabSnap { title: None, group: None, focus: 1, layout }]);
+        let snapshot = Snapshot::new(
+            0,
+            vec![TabSnap {
+                title: None,
+                group: None,
+                focus: 1,
+                layout,
+            }],
+        );
         let json = serde_json::to_string(&snapshot).unwrap();
         assert_eq!(json.matches("\"excluded\":true").count(), 1, "{json}");
-        assert_eq!(sanitize(serde_json::from_str(&json).unwrap()), Some(snapshot));
+        assert_eq!(
+            sanitize(serde_json::from_str(&json).unwrap()),
+            Some(snapshot)
+        );
     }
 
     #[test]
@@ -930,12 +1298,33 @@ mod tests {
             "a":{"type":"pane","cwd":"/tmp","name":"web01","launch":{"host":"web01","user":"root;id","connect":"ssh"},"excluded":true},
             "b":{"type":"pane","launch":{"host":"db1","connect":"tsh"}}}}]}"#;
         let loaded = sanitize(serde_json::from_str(json).unwrap()).unwrap();
-        let Layout::Split { a, b, .. } = &loaded.tabs[0].layout else { panic!() };
+        let Layout::Split { a, b, .. } = &loaded.tabs[0].layout else {
+            panic!()
+        };
         // The pane stays (a plain shell in its directory), only its launch is gone.
-        assert_eq!(**a, Layout::Pane { cwd: Some("/tmp".into()), name: Some("web01".into()), launch: None, excluded: true, profile: None });
-        assert_eq!(launch_of(b), LaunchSnap::new("db1", None, Connect::Tsh).as_ref());
+        assert_eq!(
+            **a,
+            Layout::Pane {
+                cwd: Some("/tmp".into()),
+                name: Some("web01".into()),
+                launch: None,
+                excluded: true,
+                profile: None
+            }
+        );
+        assert_eq!(
+            launch_of(b),
+            LaunchSnap::new("db1", None, Connect::Tsh).as_ref()
+        );
         // The accessor checks again, even on a snapshot that never went through `sanitize`.
-        let unchecked = PaneSnap { launch: Some(LaunchSnap { host: "-x".into(), user: None, connect: Connect::Ssh }), ..PaneSnap::default() };
+        let unchecked = PaneSnap {
+            launch: Some(LaunchSnap {
+                host: "-x".into(),
+                user: None,
+                connect: Connect::Ssh,
+            }),
+            ..PaneSnap::default()
+        };
         assert_eq!(unchecked.valid_launch(), None);
     }
 
@@ -961,7 +1350,11 @@ mod tests {
         // Nothing of this rejects the session.
         let loaded = load(&file).unwrap();
         assert_eq!(loaded.tabs.len(), 5);
-        let titles: Vec<_> = loaded.tabs.iter().map(|tab| tab.title.as_deref().unwrap()).collect();
+        let titles: Vec<_> = loaded
+            .tabs
+            .iter()
+            .map(|tab| tab.title.as_deref().unwrap())
+            .collect();
         assert_eq!(titles, ["a", "b", "c", "d", "e"]);
         // A huge name is cut, control characters are removed.
         let name = &loaded.tabs[0].group.as_ref().unwrap().name;
@@ -980,7 +1373,12 @@ mod tests {
             });
         }
         assert_eq!(leaves.len(), 7);
-        assert!(leaves.iter().all(|leaf| leaf.launch.is_none() && !leaf.excluded), "{leaves:?}");
+        assert!(
+            leaves
+                .iter()
+                .all(|leaf| leaf.launch.is_none() && !leaf.excluded),
+            "{leaves:?}"
+        );
         // The cleaned file is small again.
         save(&file, &loaded).unwrap();
         assert!(std::fs::metadata(&file).unwrap().len() < 4096);
@@ -990,18 +1388,29 @@ mod tests {
     #[test]
     fn groups_regroup_by_key_and_inconsistent_groups_become_plain_tabs() {
         // Interleaved groups (tabs moved by the user) regroup by key, in tab order.
-        let snapshot = Snapshot::new(0, vec![
-            group_tab(7, "web", pane("/", None)),
-            group_tab(3, "db", pane("/", None)),
-            TabSnap { title: None, group: None, focus: 0, layout: pane("/", None) },
-            group_tab(7, "web", pane("/", None)),
-            group_tab(3, "db", pane("/", None)),
-            group_tab(7, "web", pane("/", None)),
-        ]);
+        let snapshot = Snapshot::new(
+            0,
+            vec![
+                group_tab(7, "web", pane("/", None)),
+                group_tab(3, "db", pane("/", None)),
+                TabSnap {
+                    title: None,
+                    group: None,
+                    focus: 0,
+                    layout: pane("/", None),
+                },
+                group_tab(7, "web", pane("/", None)),
+                group_tab(3, "db", pane("/", None)),
+                group_tab(7, "web", pane("/", None)),
+            ],
+        );
         let loaded = sanitize(snapshot.clone()).unwrap();
         assert_eq!(loaded, snapshot);
         assert_eq!(groups(&loaded), vec![vec![0, 3, 5], vec![1, 4]]);
-        assert_eq!(loaded.tabs[5].group.as_ref().map(|g| (g.index, g.count)), Some((2, 3)));
+        assert_eq!(
+            loaded.tabs[5].group.as_ref().map(|g| (g.index, g.count)),
+            Some((2, 3))
+        );
 
         // Inconsistent groups: wrong count, a missing or repeated index, indices out
         // of tab order, differing names, never numbered. A good group stays.
@@ -1034,7 +1443,14 @@ mod tests {
         for _ in 0..MAX_PANES_PER_TAB {
             wide = split(SplitAxis::Vertical, 0.5, wide, pane("/", None));
         }
-        let partial = sanitize(Snapshot::new(0, vec![group_tab(9, "big", wide), group_tab(9, "big", pane("/", None))])).unwrap();
+        let partial = sanitize(Snapshot::new(
+            0,
+            vec![
+                group_tab(9, "big", wide),
+                group_tab(9, "big", pane("/", None)),
+            ],
+        ))
+        .unwrap();
         assert_eq!(partial.tabs.len(), 1);
         assert_eq!(partial.tabs[0].group, None);
         assert_eq!(partial.tabs[0].title.as_deref(), Some("big tab"));
@@ -1044,8 +1460,14 @@ mod tests {
     #[test]
     fn missing_directory_falls_back_to_home() {
         let home = Some(PathBuf::from("/home/someone"));
-        assert_eq!(resolve_cwd(Some("/usr"), home.clone()), Some(PathBuf::from("/usr")));
-        assert_eq!(resolve_cwd(Some("/definitely/not/here"), home.clone()), home);
+        assert_eq!(
+            resolve_cwd(Some("/usr"), home.clone()),
+            Some(PathBuf::from("/usr"))
+        );
+        assert_eq!(
+            resolve_cwd(Some("/definitely/not/here"), home.clone()),
+            home
+        );
         // A file is not a directory.
         assert_eq!(resolve_cwd(Some("/etc/passwd"), home.clone()), home);
         assert_eq!(resolve_cwd(None, home.clone()), home);
@@ -1055,14 +1477,30 @@ mod tests {
     #[test]
     fn state_directory_follows_xdg() {
         let os = |s: &str| Some(OsString::from(s));
-        assert_eq!(state_dir_from(os("/x/state"), os("/home/u")), Some(PathBuf::from("/x/state/patina")));
-        assert_eq!(state_dir_from(None, os("/home/u")), Some(PathBuf::from("/home/u/.local/state/patina")));
+        assert_eq!(
+            state_dir_from(os("/x/state"), os("/home/u")),
+            Some(PathBuf::from("/x/state/patina"))
+        );
+        assert_eq!(
+            state_dir_from(None, os("/home/u")),
+            Some(PathBuf::from("/home/u/.local/state/patina"))
+        );
         // Empty or relative XDG values are ignored, as the specification demands.
-        assert_eq!(state_dir_from(os(""), os("/home/u")), Some(PathBuf::from("/home/u/.local/state/patina")));
-        assert_eq!(state_dir_from(os("rel/dir"), os("/home/u")), Some(PathBuf::from("/home/u/.local/state/patina")));
+        assert_eq!(
+            state_dir_from(os(""), os("/home/u")),
+            Some(PathBuf::from("/home/u/.local/state/patina"))
+        );
+        assert_eq!(
+            state_dir_from(os("rel/dir"), os("/home/u")),
+            Some(PathBuf::from("/home/u/.local/state/patina"))
+        );
         assert_eq!(state_dir_from(None, None), None);
         assert_eq!(state_dir_from(None, os("")), None);
-        assert_eq!(default_file(), None, "tests must never address the real state directory");
+        assert_eq!(
+            default_file(),
+            None,
+            "tests must never address the real state directory"
+        );
     }
 
     #[test]
@@ -1077,12 +1515,19 @@ mod tests {
         // Overwriting leaves no temporary files behind and keeps the modes.
         let mut changed = sample();
         changed.active = 0;
-        std::fs::set_permissions(file.parent().unwrap(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(
+            file.parent().unwrap(),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
         save(&file, &changed).unwrap();
         assert_eq!(load(&file), Some(changed));
         assert_eq!(mode(&file), 0o600);
         assert_eq!(mode(file.parent().unwrap()), 0o700);
-        assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
+            1
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1090,10 +1535,26 @@ mod tests {
     fn the_profile_name_round_trips_and_old_or_odd_files_still_load() {
         let dir = temp_dir("profile");
         let file = dir.join("session.json");
-        let with = Layout::Pane { cwd: Some("/tmp".into()), name: None, launch: None, excluded: false, profile: Some("Work".into()) };
-        let snapshot = Snapshot::new(0, vec![TabSnap { title: None, group: None, focus: 0, layout: with.clone() }]);
+        let with = Layout::Pane {
+            cwd: Some("/tmp".into()),
+            name: None,
+            launch: None,
+            excluded: false,
+            profile: Some("Work".into()),
+        };
+        let snapshot = Snapshot::new(
+            0,
+            vec![TabSnap {
+                title: None,
+                group: None,
+                focus: 0,
+                layout: with.clone(),
+            }],
+        );
         save(&file, &snapshot).unwrap();
-        assert!(std::fs::read_to_string(&file).unwrap().contains("\"profile\": \"Work\""));
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("\"profile\": \"Work\""));
         assert_eq!(load(&file).unwrap(), snapshot);
         // The profile is per pane, through a pane grid.
         let mut seen = Vec::new();
@@ -1109,13 +1570,19 @@ mod tests {
             (r#"{"type":"pane","profile":null}"#, None),
             (r#"{"type":"pane","profile":42}"#, None),
             (r#"{"type":"pane","profile":["a"]}"#, None),
-            (r#"{"type":"pane","profile":"  Wo\u001b[31mrk\u202e  "}"#, Some("Wo[31mrk")),
+            (
+                r#"{"type":"pane","profile":"  Wo\u001b[31mrk\u202e  "}"#,
+                Some("Wo[31mrk"),
+            ),
             (r#"{"type":"pane","profile":"\u001b"}"#, None),
         ] {
-            let json = format!(r#"{{"version":1,"active":0,"tabs":[{{"focus":0,"layout":{text}}}]}}"#);
+            let json =
+                format!(r#"{{"version":1,"active":0,"tabs":[{{"focus":0,"layout":{text}}}]}}"#);
             std::fs::write(&file, json).unwrap();
             let loaded = load(&file).unwrap_or_else(|| panic!("{text} should load"));
-            let Layout::Pane { profile, .. } = &loaded.tabs[0].layout else { panic!() };
+            let Layout::Pane { profile, .. } = &loaded.tabs[0].layout else {
+                panic!()
+            };
             assert_eq!(profile.as_deref(), expected, "{text}");
         }
         let _ = std::fs::remove_dir_all(&dir);

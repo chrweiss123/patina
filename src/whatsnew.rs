@@ -20,8 +20,8 @@ use iced::widget::{column, container, responsive, rich_text, row, scrollable, sp
 use iced::{Element, Length};
 
 use crate::changelog::{self, Release, Style};
-use crate::fonts;
 use crate::focus::{self, Scope, Spec};
+use crate::fonts;
 use crate::i18n::{self, fill, tr};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind};
@@ -41,12 +41,20 @@ pub const MANUAL_RELEASES: usize = 2;
 /// not a version, no file) means `None`.
 pub fn read_last_seen(dir: &Path) -> Option<String> {
     let mut text = String::new();
-    std::fs::File::open(dir.join(FILE_NAME)).ok()?.take(MAX_FILE_BYTES + 1).read_to_string(&mut text).ok()?;
+    std::fs::File::open(dir.join(FILE_NAME))
+        .ok()?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
     if text.len() as u64 > MAX_FILE_BYTES {
         return None;
     }
     let version = text.trim();
-    (changelog::core_version(version).is_some() && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))).then(|| version.to_owned())
+    (changelog::core_version(version).is_some()
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+    .then(|| version.to_owned())
 }
 
 /// Stores `version` in `dir` (created with mode 700 if missing): written to a
@@ -61,7 +69,13 @@ pub fn write_last_seen(dir: &Path, version: &str) -> std::io::Result<()> {
     let tmp = dir.join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
     let written = (|| {
         // `create_new` never follows a link; a leftover of a crash is removed once.
-        let open = || std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp);
+        let open = || {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)
+        };
         let mut out = match open() {
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                 std::fs::remove_file(&tmp)?;
@@ -101,7 +115,12 @@ pub struct StartDecision {
 ///
 /// The version is remembered when the card is *shown* (not when it is dismissed), so
 /// a card is never shown twice even if Patina is closed with it open.
-pub fn decide(last_seen: Option<&str>, used_before: bool, current: &str, releases: &[Release]) -> StartDecision {
+pub fn decide(
+    last_seen: Option<&str>,
+    used_before: bool,
+    current: &str,
+    releases: &[Release],
+) -> StartDecision {
     let remember = last_seen != Some(current);
     let show = match last_seen {
         Some(seen) => changelog::entries_since_in(releases, Some(seen), current),
@@ -114,14 +133,27 @@ pub fn decide(last_seen: Option<&str>, used_before: bool, current: &str, release
 /// The start-up check: reads the remembered version from `dir`, decides and writes.
 /// Without a folder nothing can be remembered, so nothing is shown. A failure to
 /// write is logged and the card is shown anyway.
-pub fn on_start(dir: Option<&Path>, used_before: bool, current: &str, releases: &[Release]) -> Vec<Release> {
+pub fn on_start(
+    dir: Option<&Path>,
+    used_before: bool,
+    current: &str,
+    releases: &[Release],
+) -> Vec<Release> {
     let Some(dir) = dir else {
         return Vec::new();
     };
-    let decision = decide(read_last_seen(dir).as_deref(), used_before, current, releases);
+    let decision = decide(
+        read_last_seen(dir).as_deref(),
+        used_before,
+        current,
+        releases,
+    );
     if decision.remember {
         if let Err(err) = write_last_seen(dir, current) {
-            log::warn!("could not remember the version for \"What's new\": {}", err.kind());
+            log::warn!(
+                "could not remember the version for \"What's new\": {}",
+                err.kind()
+            );
         }
     }
     decision.show
@@ -185,7 +217,12 @@ const LINE_STEP: f32 = 40.0;
 
 impl State {
     pub fn new(releases: Vec<Release>) -> Self {
-        Self { releases, scroll_id: Id::unique(), viewport: None, focus: focus::Ring::starting_at(0) }
+        Self {
+            releases,
+            scroll_id: Id::unique(),
+            viewport: None,
+            focus: focus::Ring::starting_at(0),
+        }
     }
 
     #[cfg(test)]
@@ -202,7 +239,11 @@ impl State {
         match command {
             KeyCommand::Line(lines) => Some(lines as f32 * dim::scaled(LINE_STEP)),
             // A page is a little less than the visible part, so one line of context stays.
-            KeyCommand::Page(pages) => Some(pages as f32 * (self.viewport.unwrap_or(dim::scaled(300.0)) - dim::scaled(LINE_STEP)).max(dim::scaled(LINE_STEP))),
+            KeyCommand::Page(pages) => Some(
+                pages as f32
+                    * (self.viewport.unwrap_or(dim::scaled(300.0)) - dim::scaled(LINE_STEP))
+                        .max(dim::scaled(LINE_STEP)),
+            ),
             _ => None,
         }
     }
@@ -230,20 +271,39 @@ fn item_view<'a>(item: &str) -> Element<'a, Msg> {
         .map(|(run, style)| match style {
             Style::Plain => span(run).color(t.text_secondary),
             Style::Bold => span(run).color(t.text).font(fonts::UI_SEMIBOLD),
-            Style::Code => span(run).color(t.text_icon).font(fonts::TERMINAL_FONT).size(dim::font_small()),
+            Style::Code => span(run)
+                .color(t.text_icon)
+                .font(fonts::TERMINAL_FONT)
+                .size(dim::font_small()),
         })
         .collect();
-    let body = rich_text::<(), Msg, iced::Theme, iced::Renderer>(spans).size(dim::font_ui()).width(Length::Fill);
-    row![text("•").size(dim::font_ui()).color(t.verdigris_text).width(Length::Fixed(dim::space_xl())), body].into()
+    let body = rich_text::<(), Msg, iced::Theme, iced::Renderer>(spans)
+        .size(dim::font_ui())
+        .width(Length::Fill);
+    row![
+        text("•")
+            .size(dim::font_ui())
+            .color(t.verdigris_text)
+            .width(Length::Fixed(dim::space_xl())),
+        body
+    ]
+    .into()
 }
 
 fn release_view<'a>(release: &Release) -> Element<'a, Msg> {
     let t = theme::tokens();
-    let mut heading = row![text(release.version.clone()).size(dim::font_heading()).font(fonts::UI_SEMIBOLD).color(t.text)]
-        .spacing(dim::space_l())
-        .align_y(iced::Alignment::Center);
+    let mut heading = row![text(release.version.clone())
+        .size(dim::font_heading())
+        .font(fonts::UI_SEMIBOLD)
+        .color(t.text)]
+    .spacing(dim::space_l())
+    .align_y(iced::Alignment::Center);
     if let Some(date) = &release.date {
-        heading = heading.push(text(date.clone()).size(dim::font_small()).color(t.text_weak));
+        heading = heading.push(
+            text(date.clone())
+                .size(dim::font_small())
+                .color(t.text_weak),
+        );
     }
     let mut content = column![heading].spacing(dim::space_m());
     for section in &release.sections {
@@ -251,31 +311,64 @@ fn release_view<'a>(release: &Release) -> Element<'a, Msg> {
         if !section.kind.is_empty() {
             block = block.push(overlay::section_label(&kind_label(&section.kind)));
         }
-        block = block.push(column(section.items.iter().map(|item| item_view(item))).spacing(dim::scaled(5.0)));
+        block = block.push(
+            column(section.items.iter().map(|item| item_view(item))).spacing(dim::scaled(5.0)),
+        );
         content = content.push(block);
     }
     content.into()
 }
 
 impl State {
-    fn panel(&self, width: f32, list_height: f32, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
-        let title = fill(tr("What's new in Patina {version}"), &[("version", env!("CARGO_PKG_VERSION"))]);
-        let mut header = column![overlay::title_sized(title, dim::font_title())].spacing(dim::space_xs());
+    fn panel(
+        &self,
+        width: f32,
+        list_height: f32,
+        anim: f32,
+        shown: Option<usize>,
+    ) -> Element<'_, Msg> {
+        let title = fill(
+            tr("What's new in Patina {version}"),
+            &[("version", env!("CARGO_PKG_VERSION"))],
+        );
+        let mut header =
+            column![overlay::title_sized(title, dim::font_title())].spacing(dim::space_xs());
         if i18n::language() != i18n::Lang::En {
             header = header.push(overlay::hint(tr("The release notes are in English.")));
         }
         let releases = column(self.releases.iter().map(release_view)).spacing(dim::scaled(22.0));
-        let list = scrollable(container(releases).padding(iced::Padding { right: dim::space_xl(), ..iced::Padding::ZERO }).width(Length::Fill))
-            .direction(theme::scroll_vertical())
-            .id(self.scroll_id.clone())
-            .on_scroll(|viewport| Msg::Scrolled(viewport.bounds().height));
+        let list = scrollable(
+            container(releases)
+                .padding(iced::Padding {
+                    right: dim::space_xl(),
+                    ..iced::Padding::ZERO
+                })
+                .width(Length::Fill),
+        )
+        .direction(theme::scroll_vertical())
+        .id(self.scroll_id.clone())
+        .on_scroll(|viewport| Msg::Scrolled(viewport.bounds().height));
         let list = container(list).max_height(list_height);
-        let hints = row![overlay::key_hint("↑↓", tr("scroll")), overlay::key_hint("Esc", tr("close"))].spacing(dim::scaled(14.0));
+        let hints = row![
+            overlay::key_hint("↑↓", tr("scroll")),
+            overlay::key_hint("Esc", tr("close"))
+        ]
+        .spacing(dim::scaled(14.0));
         let radius = dim::radius_button_large();
-        let close = focus::scoped(Scope::WhatsNew, shown, || focus::control(overlay::action(tr("Close"), ButtonKind::Primary, Some(Msg::Close)), Spec::press(Some(Msg::Close)), radius));
-        let footer = row![hints, iced::widget::space::horizontal(), close].align_y(iced::Alignment::Center);
+        let close = focus::scoped(Scope::WhatsNew, shown, || {
+            focus::control(
+                overlay::action(tr("Close"), ButtonKind::Primary, Some(Msg::Close)),
+                Spec::press(Some(Msg::Close)),
+                radius,
+            )
+        });
+        let footer =
+            row![hints, iced::widget::space::horizontal(), close].align_y(iced::Alignment::Center);
         let content = column![header, list, footer].spacing(dim::scaled(18.0));
-        overlay::card(content, CardKind::Panel, anim).padding(dim::scaled(22.0)).width(Length::Fixed(width)).into()
+        overlay::card(content, CardKind::Panel, anim)
+            .padding(dim::scaled(22.0))
+            .width(Length::Fixed(width))
+            .into()
     }
 
     /// The modal card over the whole window.
@@ -283,8 +376,14 @@ impl State {
         responsive(move |window| {
             let width = dim::scaled(560.0).min((window.width - 2.0 * dim::scaled(24.0)).max(0.0));
             // The card's other parts (title, footer, padding, gaps) and the margin to the window edge.
-            let list_height = (window.height - dim::scaled(2.0 * 40.0 + 170.0)).max(dim::scaled(80.0));
-            overlay::modal(self.panel(width, list_height, anim, shown), Place::Center, Some(Msg::Close), anim)
+            let list_height =
+                (window.height - dim::scaled(2.0 * 40.0 + 170.0)).max(dim::scaled(80.0));
+            overlay::modal(
+                self.panel(width, list_height, anim, shown),
+                Place::Center,
+                Some(Msg::Close),
+                anim,
+            )
         })
         .into()
     }
@@ -299,11 +398,15 @@ mod tests {
     }
 
     fn versions(releases: &[Release]) -> Vec<&str> {
-        releases.iter().map(|release| release.version.as_str()).collect()
+        releases
+            .iter()
+            .map(|release| release.version.as_str())
+            .collect()
     }
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("patina-whatsnew-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("patina-whatsnew-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -316,17 +419,37 @@ mod tests {
         assert_eq!(versions(&decision.show), ["0.6.0", "0.5.1"]);
         assert!(decision.remember);
         // Remembered and the same: nothing, nothing to write.
-        assert_eq!(decide(Some("0.6.0"), true, "0.6.0", &releases), StartDecision { show: Vec::new(), remember: false });
+        assert_eq!(
+            decide(Some("0.6.0"), true, "0.6.0", &releases),
+            StartDecision {
+                show: Vec::new(),
+                remember: false
+            }
+        );
         // Nothing remembered but used before (an update from an older Patina): the current notes.
         let decision = decide(None, true, "0.6.0", &releases);
         assert_eq!(versions(&decision.show), ["0.6.0"]);
         assert!(decision.remember);
         // The very first start: nothing is new.
-        assert_eq!(decide(None, false, "0.6.0", &releases), StartDecision { show: Vec::new(), remember: true });
+        assert_eq!(
+            decide(None, false, "0.6.0", &releases),
+            StartDecision {
+                show: Vec::new(),
+                remember: true
+            }
+        );
         // A downgrade shows nothing but is remembered.
-        assert_eq!(decide(Some("0.7.0"), true, "0.6.0", &releases), StartDecision { show: Vec::new(), remember: true });
+        assert_eq!(
+            decide(Some("0.7.0"), true, "0.6.0", &releases),
+            StartDecision {
+                show: Vec::new(),
+                remember: true
+            }
+        );
         // A remembered version that exists beats "used before": no current-only fallback.
-        assert!(decide(Some("0.6.0"), false, "0.6.0", &releases).show.is_empty());
+        assert!(decide(Some("0.6.0"), false, "0.6.0", &releases)
+            .show
+            .is_empty());
     }
 
     #[test]
@@ -344,7 +467,8 @@ mod tests {
         // Nothing else is left in the folder.
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         // A looser file is made private again by the next write.
-        std::fs::set_permissions(dir.join(FILE_NAME), std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(dir.join(FILE_NAME), std::fs::Permissions::from_mode(0o644))
+            .unwrap();
         write_last_seen(&dir, "0.6.0").unwrap();
         assert_eq!(mode(&dir.join(FILE_NAME)), 0o600);
         let _ = std::fs::remove_dir_all(&dir);
@@ -355,7 +479,16 @@ mod tests {
         let dir = temp_dir("broken");
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(read_last_seen(&dir), None, "no file");
-        for content in ["", "\n", "garbage", "0.6", "0.6.0\n0.7.0", "0.6.0; rm -rf", "\u{0}0.6.0", &"9".repeat(500)] {
+        for content in [
+            "",
+            "\n",
+            "garbage",
+            "0.6",
+            "0.6.0\n0.7.0",
+            "0.6.0; rm -rf",
+            "\u{0}0.6.0",
+            &"9".repeat(500),
+        ] {
             std::fs::write(dir.join(FILE_NAME), content).unwrap();
             assert_eq!(read_last_seen(&dir), None, "{content:?}");
         }
@@ -385,17 +518,29 @@ mod tests {
         assert!(on_start(Some(&dir), true, "0.6.0", &releases).is_empty());
         // An older version was remembered: the card, once.
         write_last_seen(&dir, "0.5.1").unwrap();
-        assert_eq!(versions(&on_start(Some(&dir), true, "0.6.0", &releases)), ["0.6.0"]);
+        assert_eq!(
+            versions(&on_start(Some(&dir), true, "0.6.0", &releases)),
+            ["0.6.0"]
+        );
         assert_eq!(read_last_seen(&dir).as_deref(), Some("0.6.0"));
-        assert!(on_start(Some(&dir), true, "0.6.0", &releases).is_empty(), "shown once");
+        assert!(
+            on_start(Some(&dir), true, "0.6.0", &releases).is_empty(),
+            "shown once"
+        );
         // An update from a version that did not remember anything.
         std::fs::remove_file(dir.join(FILE_NAME)).unwrap();
-        assert_eq!(versions(&on_start(Some(&dir), true, "0.6.0", &releases)), ["0.6.0"]);
+        assert_eq!(
+            versions(&on_start(Some(&dir), true, "0.6.0", &releases)),
+            ["0.6.0"]
+        );
         // No folder: nothing can be remembered, nothing is shown.
         assert!(on_start(None, true, "0.6.0", &releases).is_empty());
         // A folder that cannot be written: the card is shown anyway, nothing panics.
         let blocked = dir.join(FILE_NAME).join("inside");
-        assert_eq!(versions(&on_start(Some(&blocked), true, "0.6.0", &releases)), ["0.6.0"]);
+        assert_eq!(
+            versions(&on_start(Some(&blocked), true, "0.6.0", &releases)),
+            ["0.6.0"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -413,21 +558,36 @@ mod tests {
         assert_eq!(key(Named::End), Some(KeyCommand::End));
         assert_eq!(key(Named::Tab), None, "Tab belongs to the focus ring");
         assert_eq!(key(Named::Space), None);
-        assert_eq!(key_command(&Key::Named(Named::ArrowDown), Modifiers::CTRL), None);
+        assert_eq!(
+            key_command(&Key::Named(Named::ArrowDown), Modifiers::CTRL),
+            None
+        );
         assert_eq!(key_command(&Key::Character("a".into()), none), None);
     }
 
     #[test]
     fn scroll_steps_scale_with_the_page() {
         let mut state = State::new(releases());
-        assert_eq!(state.scroll_amount(KeyCommand::Line(1)), Some(dim::scaled(40.0)));
-        assert_eq!(state.scroll_amount(KeyCommand::Line(-1)), Some(-dim::scaled(40.0)));
+        assert_eq!(
+            state.scroll_amount(KeyCommand::Line(1)),
+            Some(dim::scaled(40.0))
+        );
+        assert_eq!(
+            state.scroll_amount(KeyCommand::Line(-1)),
+            Some(-dim::scaled(40.0))
+        );
         assert_eq!(state.scroll_amount(KeyCommand::Home), None);
         let unknown = state.scroll_amount(KeyCommand::Page(1)).unwrap();
         assert!(unknown > 0.0);
         state.set_viewport(500.0);
-        assert_eq!(state.scroll_amount(KeyCommand::Page(1)), Some(500.0 - dim::scaled(40.0)));
-        assert_eq!(state.scroll_amount(KeyCommand::Page(-1)), Some(-(500.0 - dim::scaled(40.0))));
+        assert_eq!(
+            state.scroll_amount(KeyCommand::Page(1)),
+            Some(500.0 - dim::scaled(40.0))
+        );
+        assert_eq!(
+            state.scroll_amount(KeyCommand::Page(-1)),
+            Some(-(500.0 - dim::scaled(40.0)))
+        );
         // A tiny viewport still moves.
         state.set_viewport(1.0);
         assert!(state.scroll_amount(KeyCommand::Page(1)).unwrap() >= dim::scaled(40.0));
@@ -456,7 +616,10 @@ mod tests {
     #[test]
     fn german_entries_exist() {
         i18n::set_language(i18n::Lang::De);
-        assert_eq!(tr("What's new in Patina {version}"), "Neuigkeiten in Patina {version}");
+        assert_eq!(
+            tr("What's new in Patina {version}"),
+            "Neuigkeiten in Patina {version}"
+        );
         assert_eq!(kind_label("Added"), "Hinzugefügt");
         assert_eq!(kind_label("Fixed"), "Behoben");
         assert_eq!(kind_label("Custom"), "Custom");

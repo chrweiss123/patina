@@ -251,7 +251,10 @@ mod tests {
         assert_eq!(dest("ssh root@web01"), hu("web01", Some("root")));
         assert_eq!(dest("ssh -l root web01"), hu("web01", Some("root")));
         assert_eq!(dest("ssh -lroot web01"), hu("web01", Some("root")));
-        assert_eq!(dest("ssh ssh://admin@web01:2222"), hu("web01", Some("admin")));
+        assert_eq!(
+            dest("ssh ssh://admin@web01:2222"),
+            hu("web01", Some("admin"))
+        );
         assert_eq!(dest("ssh ssh://[::1]:22"), hu("::1", None));
         assert_eq!(dest("ssh"), None);
         assert_eq!(dest("sshd -D"), None);
@@ -260,10 +263,19 @@ mod tests {
 
     #[test]
     fn ssh_options_with_values_are_skipped() {
-        assert_eq!(dest("ssh -p 2222 -i /home/u/.ssh/id -J jump web01"), hu("web01", None));
-        assert_eq!(dest("ssh -vA -p2222 -L 8080:localhost:80 web01"), hu("web01", None));
+        assert_eq!(
+            dest("ssh -p 2222 -i /home/u/.ssh/id -J jump web01"),
+            hu("web01", None)
+        );
+        assert_eq!(
+            dest("ssh -vA -p2222 -L 8080:localhost:80 web01"),
+            hu("web01", None)
+        );
         assert_eq!(dest("ssh -F cfg -E log -c aes -m hmac -b 10.0.0.1 -e none -S sock -w 1 -W x:1 -B eth0 -R 9:x:9 -D 1080 -I pkcs -P tag web01"), hu("web01", None));
-        assert_eq!(dest("ssh -46CTtx -o ServerAliveInterval=5 web01"), hu("web01", None));
+        assert_eq!(
+            dest("ssh -46CTtx -o ServerAliveInterval=5 web01"),
+            hu("web01", None)
+        );
         assert_eq!(dest("ssh -tp 22 web01"), hu("web01", None));
         // Value missing: no host.
         assert_eq!(dest("ssh -p"), None);
@@ -273,9 +285,20 @@ mod tests {
     fn ssh_user_first_one_wins() {
         assert_eq!(dest("ssh -l a b@web01"), hu("web01", Some("a")));
         assert_eq!(dest("ssh b@web01 -l a"), hu("web01", Some("b")));
-        assert_eq!(dest("ssh -o User=deploy web01"), hu("web01", Some("deploy")));
+        assert_eq!(
+            dest("ssh -o User=deploy web01"),
+            hu("web01", Some("deploy"))
+        );
         assert_eq!(dest("ssh -oUser=deploy web01"), hu("web01", Some("deploy")));
-        assert_eq!(ssh_destination(&["ssh".into(), "-o".into(), "user deploy".into(), "web01".into()]), hu("web01", Some("deploy")));
+        assert_eq!(
+            ssh_destination(&[
+                "ssh".into(),
+                "-o".into(),
+                "user deploy".into(),
+                "web01".into()
+            ]),
+            hu("web01", Some("deploy"))
+        );
         // `user@` splits at the last `@`.
         assert_eq!(dest("ssh a@b@web01"), hu("web01", None));
     }
@@ -304,7 +327,10 @@ mod tests {
         assert_eq!(dest("ssh host:22"), None);
         // An invalid user is dropped, the host stays.
         assert_eq!(dest("ssh -l -x web01"), hu("web01", None));
-        assert_eq!(ssh_destination(&["ssh".into(), "a b@web01".into()]), hu("web01", None));
+        assert_eq!(
+            ssh_destination(&["ssh".into(), "a b@web01".into()]),
+            hu("web01", None)
+        );
     }
 
     #[test]
@@ -312,10 +338,22 @@ mod tests {
         assert_eq!(dest("tsh ssh node1"), hu("node1", None));
         assert_eq!(dest("tsh ssh root@node1"), hu("node1", Some("root")));
         assert_eq!(dest("tsh ssh -l root node1"), hu("node1", Some("root")));
-        assert_eq!(dest("tsh ssh --login=root node1"), hu("node1", Some("root")));
-        assert_eq!(dest("tsh ssh --login root node1"), hu("node1", Some("root")));
-        assert_eq!(dest("tsh --proxy proxy.example.org:443 ssh -A -p 22 --cluster main node1 ls -la"), hu("node1", None));
-        assert_eq!(dest("tsh -d ssh --no-relogin -t --request-reason why node1"), hu("node1", None));
+        assert_eq!(
+            dest("tsh ssh --login=root node1"),
+            hu("node1", Some("root"))
+        );
+        assert_eq!(
+            dest("tsh ssh --login root node1"),
+            hu("node1", Some("root"))
+        );
+        assert_eq!(
+            dest("tsh --proxy proxy.example.org:443 ssh -A -p 22 --cluster main node1 ls -la"),
+            hu("node1", None)
+        );
+        assert_eq!(
+            dest("tsh -d ssh --no-relogin -t --request-reason why node1"),
+            hu("node1", None)
+        );
         assert_eq!(dest("tsh ssh -lroot node1"), hu("node1", Some("root")));
         assert_eq!(dest("tsh ssh -l=root node1"), hu("node1", Some("root")));
         assert_eq!(dest("tsh ssh -- node1"), hu("node1", None));
@@ -329,7 +367,19 @@ mod tests {
 
     #[test]
     fn never_panics_on_odd_input() {
-        for line in ["ssh -", "ssh --", "ssh - x", "ssh -ä x", "ssh @", "ssh ssh://", "ssh ssh://[", "tsh -", "tsh --", "tsh ssh -l", "tsh --login"] {
+        for line in [
+            "ssh -",
+            "ssh --",
+            "ssh - x",
+            "ssh -ä x",
+            "ssh @",
+            "ssh ssh://",
+            "ssh ssh://[",
+            "tsh -",
+            "tsh --",
+            "tsh ssh -l",
+            "tsh --login",
+        ] {
             let _ = dest(line);
         }
         assert_eq!(ssh_destination(&[]), None);

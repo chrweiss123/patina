@@ -36,7 +36,11 @@ pub struct Pending {
 
 impl Pending {
     pub fn new(text: &str, uri: &str, why: Why) -> Self {
-        Self { uri: uri.to_owned(), text: urlhost::truncate_middle(&urlhost::printable(text), TEXT_CHARS), why }
+        Self {
+            uri: uri.to_owned(),
+            text: urlhost::truncate_middle(&urlhost::printable(text), TEXT_CHARS),
+            why,
+        }
     }
 
     /// The host of the target for display (punycode for internationalised names).
@@ -65,9 +69,18 @@ pub enum Msg {
 pub fn question(pending: &Pending) -> String {
     let host = pending.host();
     match pending.why {
-        Why::TextDiffers => fill(tr("This link shows “{text}” but leads to {host}. Open anyway?"), &[("text", &pending.text), ("host", &host)]),
-        Why::IdnHost => fill(tr("This link leads to {host}, a name with non-ASCII characters. Open anyway?"), &[("host", &host)]),
-        Why::UserInfo => fill(tr("This link has a user name in front of the host and leads to {host}. Open anyway?"), &[("host", &host)]),
+        Why::TextDiffers => fill(
+            tr("This link shows “{text}” but leads to {host}. Open anyway?"),
+            &[("text", &pending.text), ("host", &host)],
+        ),
+        Why::IdnHost => fill(
+            tr("This link leads to {host}, a name with non-ASCII characters. Open anyway?"),
+            &[("host", &host)],
+        ),
+        Why::UserInfo => fill(
+            tr("This link has a user name in front of the host and leads to {host}. Open anyway?"),
+            &[("host", &host)],
+        ),
     }
 }
 
@@ -76,28 +89,54 @@ pub fn dialog(pending: &Pending, anim: f32, shown: Option<usize>) -> Element<'_,
     let t = theme::tokens();
     let header = row![
         overlay::icon_tile(Glyph::Warning, PillKind::Live),
-        text(question(pending)).size(theme::dim::font_heading()).font(crate::fonts::UI_SEMIBOLD).width(Length::Fill),
+        text(question(pending))
+            .size(theme::dim::font_heading())
+            .font(crate::fonts::UI_SEMIBOLD)
+            .width(Length::Fill),
     ]
     .spacing(theme::dim::space_l())
     .align_y(iced::Alignment::Center);
     let mut content = column![header].spacing(theme::dim::scaled(14.0));
-    content = content.push(text(tr("The link leads to:")).size(theme::dim::font_ui()).color(t.text_secondary));
-    let target = text(pending.target()).size(theme::dim::font_small()).font(crate::fonts::TERMINAL_FONT).color(t.text_icon);
-    content = content.push(overlay::inset(target).padding([theme::dim::space_m(), theme::dim::space_l()]).width(Length::Fill));
+    content = content.push(
+        text(tr("The link leads to:"))
+            .size(theme::dim::font_ui())
+            .color(t.text_secondary),
+    );
+    let target = text(pending.target())
+        .size(theme::dim::font_small())
+        .font(crate::fonts::TERMINAL_FONT)
+        .color(t.text_icon);
+    content = content.push(
+        overlay::inset(target)
+            .padding([theme::dim::space_m(), theme::dim::space_l()])
+            .width(Length::Fill),
+    );
     if urlhost::is_idn(urlhost::split(&pending.uri).host) {
-        content = content.push(overlay::hint(tr("The host name is shown in punycode so that look-alike letters can be told apart.")));
+        content = content.push(overlay::hint(tr(
+            "The host name is shown in punycode so that look-alike letters can be told apart.",
+        )));
     }
     content = content.push(overlay::hint(tr("Enter cancels.")));
     let radius = theme::dim::radius_button_large();
     let buttons = focus::scoped(Scope::LinkConfirm, shown, || {
         row![
             iced::widget::space::horizontal(),
-            focus::control(overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)), Spec::press(Some(Msg::Cancel)), radius),
-            focus::control(overlay::action(tr("Open anyway"), ButtonKind::Danger, Some(Msg::Open)), Spec::press(Some(Msg::Open)), radius),
+            focus::control(
+                overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
+                Spec::press(Some(Msg::Cancel)),
+                radius
+            ),
+            focus::control(
+                overlay::action(tr("Open anyway"), ButtonKind::Danger, Some(Msg::Open)),
+                Spec::press(Some(Msg::Open)),
+                radius
+            ),
         ]
         .spacing(theme::dim::space_m())
     });
-    let card = overlay::card(content.push(buttons), CardKind::Panel, anim).padding(theme::dim::scaled(22.0)).width(Length::Fixed(theme::dim::confirm_width()));
+    let card = overlay::card(content.push(buttons), CardKind::Panel, anim)
+        .padding(theme::dim::scaled(22.0))
+        .width(Length::Fixed(theme::dim::confirm_width()));
     overlay::modal(card, Place::Center, Some(Msg::Cancel), anim)
 }
 
@@ -110,18 +149,33 @@ mod tests {
         use crate::i18n::{set_language, Lang};
         let pending = Pending::new("click", "https://paypal.com:x@evil.example/", Why::UserInfo);
         let english = question(&pending);
-        assert!(english.contains("user name") && english.contains("evil.example") && !english.contains("paypal"), "{english}");
+        assert!(
+            english.contains("user name")
+                && english.contains("evil.example")
+                && !english.contains("paypal"),
+            "{english}"
+        );
         assert_eq!(pending.target(), "https://…@evil.example/");
         set_language(Lang::De);
         let german = question(&pending);
         set_language(Lang::En);
-        assert!(german.contains("Benutzername") && german.contains("evil.example"), "{german}");
+        assert!(
+            german.contains("Benutzername") && german.contains("evil.example"),
+            "{german}"
+        );
     }
 
     #[test]
     fn the_question_names_the_shown_text_and_the_real_host() {
-        let pending = Pending::new("https://paypal.com", "https://evil.example/login?x=1", Why::TextDiffers);
-        assert_eq!(question(&pending), "This link shows “https://paypal.com” but leads to evil.example. Open anyway?");
+        let pending = Pending::new(
+            "https://paypal.com",
+            "https://evil.example/login?x=1",
+            Why::TextDiffers,
+        );
+        assert_eq!(
+            question(&pending),
+            "This link shows “https://paypal.com” but leads to evil.example. Open anyway?"
+        );
         assert_eq!(pending.target(), "https://evil.example/login?x=1");
     }
 
@@ -131,14 +185,25 @@ mod tests {
         assert_eq!(pending.host(), "xn--80ak6aa92e.com");
         assert_eq!(pending.target(), "https://xn--80ak6aa92e.com/");
         assert!(question(&pending).contains("xn--80ak6aa92e.com"));
-        assert!(!question(&pending).contains('а'), "the look-alike letters are not shown");
+        assert!(
+            !question(&pending).contains('а'),
+            "the look-alike letters are not shown"
+        );
     }
 
     #[test]
     fn the_text_is_plain_visible_and_short() {
-        let pending = Pending::new("a\u{202e}b\x1b[2Jc\n", "https://example.com/", Why::TextDiffers);
+        let pending = Pending::new(
+            "a\u{202e}b\x1b[2Jc\n",
+            "https://example.com/",
+            Why::TextDiffers,
+        );
         assert_eq!(pending.text, "a\\u{202e}b\\u{1b}[2Jc ");
-        let long = Pending::new(&"x".repeat(500), &format!("https://example.com/{}", "y".repeat(1000)), Why::TextDiffers);
+        let long = Pending::new(
+            &"x".repeat(500),
+            &format!("https://example.com/{}", "y".repeat(1000)),
+            Why::TextDiffers,
+        );
         assert_eq!(long.text.chars().count(), TEXT_CHARS);
         assert_eq!(long.target().chars().count(), TARGET_CHARS);
         assert!(long.target().starts_with("https://example.com/"));
@@ -147,7 +212,11 @@ mod tests {
     #[test]
     fn the_card_builds_in_every_scheme_and_scales() {
         use crate::colors::{self, Scheme};
-        let pending = Pending::new("https://paypal.com", "https://evil.example/", Why::TextDiffers);
+        let pending = Pending::new(
+            "https://paypal.com",
+            "https://evil.example/",
+            Why::TextDiffers,
+        );
         let idn = Pending::new("click", "https://аррӏе.com/", Why::IdnHost);
         for (scheme, percent) in crate::schemes::all_cases() {
             colors::set_scheme(scheme);
@@ -164,7 +233,11 @@ mod tests {
     #[test]
     fn the_german_catalog_covers_the_card() {
         crate::i18n::set_language(crate::i18n::Lang::De);
-        let pending = Pending::new("https://paypal.com", "https://evil.example/", Why::TextDiffers);
+        let pending = Pending::new(
+            "https://paypal.com",
+            "https://evil.example/",
+            Why::TextDiffers,
+        );
         let asked = question(&pending);
         assert!(asked.contains("führt"), "{asked}");
         assert_eq!(tr("Open anyway"), "Trotzdem öffnen");

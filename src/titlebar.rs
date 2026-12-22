@@ -8,8 +8,8 @@
 
 use crate::anim;
 use crate::fonts;
-use crate::icons::{glyph_canvas, Glyph};
 use crate::i18n::{fill, tr};
+use crate::icons::{glyph_canvas, Glyph};
 use crate::notify::TabMark;
 use crate::theme::{self, dim, ButtonKind};
 use iced::mouse::Interaction;
@@ -18,7 +18,9 @@ use iced::widget::canvas::{Cache, Canvas, Geometry, LineCap, LineJoin, Path, Pro
 use iced::widget::scrollable::{self, AbsoluteOffset, Scrollbar};
 use iced::widget::{button, container, mouse_area, responsive, row, stack, text, Space};
 use iced::window::Direction;
-use iced::{Background, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
+use iced::{
+    Background, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme,
+};
 
 /// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
@@ -71,7 +73,12 @@ fn top_corner() -> f32 {
 /// Where the menu of profiles opens: below the "+" button (window coordinates).
 pub fn profile_menu_origin(window_width: f32, tab_count: usize) -> iced::Point {
     let strip = strip_layout(window_width, tab_count);
-    let x = dim::bar_pad_left() + dim::logo() + dim::bar_gap() + dim::tabs_inset() + strip.viewport + dim::tab_gap();
+    let x = dim::bar_pad_left()
+        + dim::logo()
+        + dim::bar_gap()
+        + dim::tabs_inset()
+        + strip.viewport
+        + dim::tab_gap();
     iced::Point::new(x, dim::header_height() - dim::space_xs())
 }
 
@@ -79,10 +86,26 @@ pub fn profile_menu_origin(window_width: f32, tab_count: usize) -> iced::Point {
 const STRIP_ID: &str = "tab-strip";
 
 /// Brand colours of the logo mark (they do not change with the colour scheme).
-const LOGO_TILE: Color = Color::from_rgb(0x2a as f32 / 255.0, 0x1f as f32 / 255.0, 0x1a as f32 / 255.0);
-const LOGO_PROMPT: Color = Color::from_rgb(0x6f as f32 / 255.0, 0xbf as f32 / 255.0, 0xaa as f32 / 255.0);
-const LOGO_DOT: Color = Color::from_rgb(0x4f as f32 / 255.0, 0xa2 as f32 / 255.0, 0x8e as f32 / 255.0);
-const LOGO_CURSOR: Color = Color::from_rgb(0xb8 as f32 / 255.0, 0x73 as f32 / 255.0, 0x33 as f32 / 255.0);
+const LOGO_TILE: Color = Color::from_rgb(
+    0x2a as f32 / 255.0,
+    0x1f as f32 / 255.0,
+    0x1a as f32 / 255.0,
+);
+const LOGO_PROMPT: Color = Color::from_rgb(
+    0x6f as f32 / 255.0,
+    0xbf as f32 / 255.0,
+    0xaa as f32 / 255.0,
+);
+const LOGO_DOT: Color = Color::from_rgb(
+    0x4f as f32 / 255.0,
+    0xa2 as f32 / 255.0,
+    0x8e as f32 / 255.0,
+);
+const LOGO_CURSOR: Color = Color::from_rgb(
+    0xb8 as f32 / 255.0,
+    0x73 as f32 / 255.0,
+    0x33 as f32 / 255.0,
+);
 
 /// What the header bar reports.
 #[derive(Clone, Debug)]
@@ -248,7 +271,11 @@ pub fn strip_layout(window_width: f32, tab_count: usize) -> StripLayout {
     let available = (window_width - chrome_width()).max(0.0);
     let tab_width = ((available - gaps) / count).clamp(dim::tab_min_width(), dim::tab_max_width());
     let content = count * tab_width + gaps;
-    StripLayout { tab_width, viewport: content.min(available), content }
+    StripLayout {
+        tab_width,
+        viewport: content.min(available),
+        content,
+    }
 }
 
 impl StripLayout {
@@ -288,13 +315,24 @@ pub fn wheel_delta(delta: ScrollDelta) -> f32 {
 
 /// Task that scrolls the tab strip to `offset`.
 pub fn scroll_strip<M: Send + 'static>(offset: f32) -> iced::Task<M> {
-    iced::widget::operation::scroll_to(STRIP_ID, AbsoluteOffset { x: Some(offset), y: Some(0.0) })
+    iced::widget::operation::scroll_to(
+        STRIP_ID,
+        AbsoluteOffset {
+            x: Some(offset),
+            y: Some(0.0),
+        },
+    )
 }
 
 /// Width available for a tab's title: the tab minus its padding, the status
 /// dot, the close slot and the gaps between them.
 fn title_width(tab_width: f32) -> f32 {
-    tab_width - dim::tab_padding_x() - dim::space_m() - dim::status_dot() - 2.0 * dim::space_m() - dim::tab_close_button()
+    tab_width
+        - dim::tab_padding_x()
+        - dim::space_m()
+        - dim::status_dot()
+        - 2.0 * dim::space_m()
+        - dim::tab_close_button()
 }
 
 /// The logo mark, drawn as vectors in the design's 256-unit grid.
@@ -304,18 +342,31 @@ pub struct Logo {
 
 impl Logo {
     pub fn new() -> Self {
-        Self { cache: Cache::new() }
+        Self {
+            cache: Cache::new(),
+        }
     }
 }
 
 impl<M> Program<M> for Logo {
     type State = ();
 
-    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: iced::mouse::Cursor) -> Vec<Geometry> {
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &Renderer,
+        _: &Theme,
+        bounds: Rectangle,
+        _: iced::mouse::Cursor,
+    ) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let k = bounds.width / 256.0;
             let p = |x: f32, y: f32| Point::new(x * k, y * k);
-            let tile = Path::rounded_rectangle(p(8.0, 8.0), Size::new(240.0 * k, 240.0 * k), (56.0 * k).into());
+            let tile = Path::rounded_rectangle(
+                p(8.0, 8.0),
+                Size::new(240.0 * k, 240.0 * k),
+                (56.0 * k).into(),
+            );
             frame.fill(&tile, LOGO_TILE);
             frame.fill(&Path::circle(p(196.0, 54.0), 11.0 * k), LOGO_DOT);
             let chevron = Path::new(|b| {
@@ -329,7 +380,11 @@ impl<M> Program<M> for Logo {
                 .with_line_cap(LineCap::Round)
                 .with_line_join(LineJoin::Round);
             frame.stroke(&chevron, stroke);
-            let cursor = Path::rounded_rectangle(p(132.0, 152.0), Size::new(60.0 * k, 20.0 * k), (4.0 * k).into());
+            let cursor = Path::rounded_rectangle(
+                p(132.0, 152.0),
+                Size::new(60.0 * k, 20.0 * k),
+                (4.0 * k).into(),
+            );
             frame.fill(&cursor, LOGO_CURSOR);
         });
         vec![geometry]
@@ -337,7 +392,14 @@ impl<M> Program<M> for Logo {
 }
 
 /// Square button with a drawn icon; `radius` is half the size for round ones.
-fn icon_button(glyph: Glyph, size: f32, kind: ButtonKind, radius: f32, color: Color, event: Event) -> Element<'static, Event> {
+fn icon_button(
+    glyph: Glyph,
+    size: f32,
+    kind: ButtonKind,
+    radius: f32,
+    color: Color,
+    event: Event,
+) -> Element<'static, Event> {
     button(glyph_canvas(glyph, color, None, size, size))
         .padding(0)
         .width(size)
@@ -353,15 +415,40 @@ fn broadcast_button(info: Option<BroadcastInfo>) -> Element<'static, Event> {
     let t = theme::tokens();
     let radius = dim::radius_button_large();
     let Some(info) = info else {
-        return icon_button(Glyph::Broadcast, dim::header_button(), ButtonKind::Ghost, radius, t.text_tertiary, Event::ToggleBroadcast);
+        return icon_button(
+            Glyph::Broadcast,
+            dim::header_button(),
+            ButtonKind::Ghost,
+            radius,
+            t.text_tertiary,
+            Event::ToggleBroadcast,
+        );
     };
-    let label = fill(tr("Broadcast · {n} of {total}"), &[("n", &info.targets.to_string()), ("total", &info.total.to_string())]);
-    let room = dim::broadcast_wide() - 2.0 * dim::broadcast_padding() - dim::broadcast_icon() - dim::space_m();
+    let label = fill(
+        tr("Broadcast · {n} of {total}"),
+        &[
+            ("n", &info.targets.to_string()),
+            ("total", &info.total.to_string()),
+        ],
+    );
+    let room = dim::broadcast_wide()
+        - 2.0 * dim::broadcast_padding()
+        - dim::broadcast_icon()
+        - dim::space_m();
     // Semibold is a little wider than the estimate's regular weight.
     let label = fit_title(&label, room / 1.05, dim::font_ui());
     let content = row![
-        glyph_canvas(Glyph::Broadcast, t.copper_text_strong, Some(dim::broadcast_icon()), dim::broadcast_icon(), dim::broadcast_icon()),
-        text(label).size(dim::font_ui()).font(fonts::UI_SEMIBOLD).wrapping(text::Wrapping::None),
+        glyph_canvas(
+            Glyph::Broadcast,
+            t.copper_text_strong,
+            Some(dim::broadcast_icon()),
+            dim::broadcast_icon(),
+            dim::broadcast_icon()
+        ),
+        text(label)
+            .size(dim::font_ui())
+            .font(fonts::UI_SEMIBOLD)
+            .wrapping(text::Wrapping::None),
     ]
     .spacing(dim::space_m())
     .height(Length::Fill)
@@ -371,7 +458,10 @@ fn broadcast_button(info: Option<BroadcastInfo>) -> Element<'static, Event> {
         .width(dim::broadcast_wide())
         .height(dim::header_button())
         .on_press(Event::ToggleBroadcast)
-        .style(theme::button_style_with_radius(ButtonKind::SoftCopper, radius))
+        .style(theme::button_style_with_radius(
+            ButtonKind::SoftCopper,
+            radius,
+        ))
         .into()
 }
 
@@ -388,7 +478,10 @@ fn status_dot(status: TabStatus) -> Element<'static, Event> {
         .height(size)
         .style(move |_| container::Style {
             background: Some(Background::Color(color)),
-            border: Border { radius: (size / 2.0).into(), ..Border::default() },
+            border: Border {
+                radius: (size / 2.0).into(),
+                ..Border::default()
+            },
             ..container::Style::default()
         })
         .into()
@@ -434,9 +527,23 @@ fn tab_look(t: &theme::Tokens, state: TabState) -> TabLook {
     let (rest_fill, rest_border) = if state.dragged {
         (t.fill_subtle, t.verdigris_border_soft)
     } else {
-        (anim::mix(Color { a: 0.0, ..t.fill_subtle }, t.fill_subtle, state.hover), Color::TRANSPARENT)
+        (
+            anim::mix(
+                Color {
+                    a: 0.0,
+                    ..t.fill_subtle
+                },
+                t.fill_subtle,
+                state.hover,
+            ),
+            Color::TRANSPARENT,
+        )
     };
-    let active_border = if state.broadcasting { t.copper_border_soft } else { t.line };
+    let active_border = if state.broadcasting {
+        t.copper_border_soft
+    } else {
+        t.line
+    };
     let background = anim::mix(rest_fill, t.card, state.select);
     TabLook {
         background: (background.a > 0.0).then_some(background),
@@ -453,7 +560,11 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     let show_close = active || hovered;
     let label = text(fit_title(&tab.title, title_width(width), dim::font_ui()))
         .size(dim::font_ui())
-        .font(if active { fonts::UI_MEDIUM } else { fonts::UI_FONT })
+        .font(if active {
+            fonts::UI_MEDIUM
+        } else {
+            fonts::UI_FONT
+        })
         .wrapping(text::Wrapping::None)
         .color(if active {
             t.text
@@ -465,7 +576,14 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     let label = container(label).width(Length::Fill).clip(true);
     let close_size = dim::tab_close_button();
     let close: Element<'static, Event> = if show_close {
-        icon_button(Glyph::TabClose, close_size, ButtonKind::Ghost, dim::radius_small(), t.text_tertiary, Event::CloseTab(tab.id))
+        icon_button(
+            Glyph::TabClose,
+            close_size,
+            ButtonKind::Ghost,
+            dim::radius_small(),
+            t.text_tertiary,
+            Event::CloseTab(tab.id),
+        )
     } else if let Some(mark) = tab.finished.filter(|_| !active) {
         finished_mark(mark, close_size)
     } else {
@@ -473,10 +591,20 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     };
     let content = row![status_dot(tab.status()), label, close]
         .spacing(dim::space_m())
-        .padding(Padding { top: 0.0, right: dim::space_m(), bottom: 0.0, left: dim::tab_padding_x() })
+        .padding(Padding {
+            top: 0.0,
+            right: dim::space_m(),
+            bottom: 0.0,
+            left: dim::tab_padding_x(),
+        })
         .align_y(iced::Alignment::Center)
         .height(Length::Fill);
-    let state = TabState { hover: tab.hover, select: tab.select, dragged, broadcasting: tab.broadcasting };
+    let state = TabState {
+        hover: tab.hover,
+        select: tab.select,
+        dragged,
+        broadcasting: tab.broadcasting,
+    };
     let body = container(content)
         .width(width)
         .height(dim::tab_height())
@@ -486,8 +614,16 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
             shadow.color = anim::scale_alpha(shadow.color, look.shadow);
             container::Style {
                 background: look.background.map(Background::Color),
-                border: Border { color: look.border, width: dim::border_width(), radius: dim::radius_button_large().into() },
-                shadow: if look.shadow > 0.0 { shadow } else { iced::Shadow::default() },
+                border: Border {
+                    color: look.border,
+                    width: dim::border_width(),
+                    radius: dim::radius_button_large().into(),
+                },
+                shadow: if look.shadow > 0.0 {
+                    shadow
+                } else {
+                    iced::Shadow::default()
+                },
                 ..container::Style::default()
             }
         });
@@ -508,7 +644,12 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
     let mut tabs = row![]
         .spacing(dim::tab_gap())
-        .padding(Padding { top: dim::strip_margin(), right: 0.0, bottom: dim::strip_margin(), left: 0.0 })
+        .padding(Padding {
+            top: dim::strip_margin(),
+            right: 0.0,
+            bottom: dim::strip_margin(),
+            left: 0.0,
+        })
         .align_y(iced::Alignment::Center);
     for tab in bar.tabs {
         tabs = tabs.push(tab_view(bar, tab, layout.tab_width));
@@ -516,44 +657,102 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     // The strip scrolls (wheel handling is in `Bar` below); "+" stays next to it.
     let strip = iced::widget::scrollable(tabs)
         .id(STRIP_ID)
-        .direction(scrollable::Direction::Horizontal(Scrollbar::new().width(0).scroller_width(0).margin(0)))
+        .direction(scrollable::Direction::Horizontal(
+            Scrollbar::new().width(0).scroller_width(0).margin(0),
+        ))
         .width(layout.viewport)
         .height(dim::tab_height() + 2.0 * dim::strip_margin())
         .on_scroll(|viewport| Event::Scrolled(viewport.absolute_offset().x));
-    let plus = icon_button(Glyph::Plus, dim::new_tab_button(), ButtonKind::Ghost, dim::radius_button(), t.text_tertiary, Event::NewTab);
+    let plus = icon_button(
+        Glyph::Plus,
+        dim::new_tab_button(),
+        ButtonKind::Ghost,
+        dim::radius_button(),
+        t.text_tertiary,
+        Event::NewTab,
+    );
     // A right click on "+" opens the menu of profiles as well.
     let plus = mouse_area(plus).on_right_press(Event::NewTabMenu);
     let menu_size = dim::new_tab_menu_button();
-    let profiles = button(glyph_canvas(Glyph::ChevronDown, t.text_tertiary, Some(dim::scaled(12.0)), menu_size, dim::new_tab_button()))
-        .padding(0)
-        .width(menu_size)
-        .height(dim::new_tab_button())
-        .on_press(Event::NewTabMenu)
-        .style(theme::button_style_with_radius(ButtonKind::Ghost, dim::radius_button()));
+    let profiles = button(glyph_canvas(
+        Glyph::ChevronDown,
+        t.text_tertiary,
+        Some(dim::scaled(12.0)),
+        menu_size,
+        dim::new_tab_button(),
+    ))
+    .padding(0)
+    .width(menu_size)
+    .height(dim::new_tab_button())
+    .on_press(Event::NewTabMenu)
+    .style(theme::button_style_with_radius(
+        ButtonKind::Ghost,
+        dim::radius_button(),
+    ));
     // "+" and its arrow touch: one button in two parts.
     let plus = row![plus, profiles];
     let tabs = row![strip, plus, Space::new().width(Length::Fill)]
         .spacing(dim::tab_gap())
-        .padding(Padding { left: dim::tabs_inset(), ..Padding::ZERO })
+        .padding(Padding {
+            left: dim::tabs_inset(),
+            ..Padding::ZERO
+        })
         .align_y(iced::Alignment::Center);
     let header_button = dim::header_button();
     let radius = dim::radius_button_large();
     let search = if bar.search_open {
-        icon_button(Glyph::Search, header_button, ButtonKind::Soft, radius, t.verdigris_text, Event::OpenSearch)
+        icon_button(
+            Glyph::Search,
+            header_button,
+            ButtonKind::Soft,
+            radius,
+            t.verdigris_text,
+            Event::OpenSearch,
+        )
     } else {
-        icon_button(Glyph::Search, header_button, ButtonKind::Ghost, radius, t.text_tertiary, Event::OpenSearch)
+        icon_button(
+            Glyph::Search,
+            header_button,
+            ButtonKind::Ghost,
+            radius,
+            t.text_tertiary,
+            Event::OpenSearch,
+        )
     };
-    let settings = icon_button(Glyph::Gear, header_button, ButtonKind::Ghost, radius, t.text_tertiary, Event::OpenSettings);
+    let settings = icon_button(
+        Glyph::Gear,
+        header_button,
+        ButtonKind::Ghost,
+        radius,
+        t.text_tertiary,
+        Event::OpenSettings,
+    );
     let divider = container(
         container(Space::new())
             .width(dim::border_width())
             .height(dim::bar_divider_height())
-            .style(|_| container::Style { background: Some(Background::Color(theme::tokens().line_divider)), ..container::Style::default() }),
+            .style(|_| container::Style {
+                background: Some(Background::Color(theme::tokens().line_divider)),
+                ..container::Style::default()
+            }),
     )
     .padding([0.0, dim::bar_divider_margin()]);
     let round = dim::radius_pill();
-    let window_button = |glyph: Glyph, event: Event| icon_button(glyph, dim::window_button(), ButtonKind::Secondary, round, t.text_icon, event);
-    let maximize = if bar.maximized { Glyph::Restore } else { Glyph::Maximize };
+    let window_button = |glyph: Glyph, event: Event| {
+        icon_button(
+            glyph,
+            dim::window_button(),
+            ButtonKind::Secondary,
+            round,
+            t.text_icon,
+            event,
+        )
+    };
+    let maximize = if bar.maximized {
+        Glyph::Restore
+    } else {
+        Glyph::Maximize
+    };
     let controls = row![
         search,
         broadcast_button(bar.broadcast),
@@ -567,31 +766,94 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     .align_y(iced::Alignment::Center);
     let content = row![logo, tabs.width(Length::Fill), controls]
         .spacing(dim::bar_gap())
-        .padding(Padding { top: 0.0, right: dim::bar_pad_right(), bottom: 0.0, left: dim::bar_pad_left() })
+        .padding(Padding {
+            top: 0.0,
+            right: dim::bar_pad_right(),
+            bottom: 0.0,
+            left: dim::bar_pad_left(),
+        })
         .align_y(iced::Alignment::Center)
         .height(dim::header_height());
-    let styled = container(content).width(Length::Fill).height(dim::header_height()).style(theme::container_style(theme::Surface::Window, 0.0));
+    let styled = container(content)
+        .width(Length::Fill)
+        .height(dim::header_height())
+        .style(theme::container_style(theme::Surface::Window, 0.0));
     // Anything the elements do not handle themselves drags the window.
-    mouse_area(styled).on_press(Event::BarPress).on_scroll(Event::Wheel).into()
+    mouse_area(styled)
+        .on_press(Event::BarPress)
+        .on_scroll(Event::Wheel)
+        .into()
 }
 
 /// The zones for resizing the window in a window of `size`: four corner
 /// squares and four edge strips between them. Corners come first.
 fn resize_zones(size: Size) -> [(Direction, Rectangle, Interaction); 8] {
-    let rect = |x: f32, y: f32, width: f32, height: f32| Rectangle { x, y, width: width.max(0.0), height: height.max(0.0) };
+    let rect = |x: f32, y: f32, width: f32, height: f32| Rectangle {
+        x,
+        y,
+        width: width.max(0.0),
+        height: height.max(0.0),
+    };
     let (w, h) = (size.width, size.height);
     let top = top_corner();
     let top_w = w - 2.0 * top;
     let side_h = h - top - dim::resize_corner();
     [
-        (Direction::NorthWest, rect(0.0, 0.0, top, top), Interaction::ResizingDiagonallyDown),
-        (Direction::NorthEast, rect(w - top, 0.0, top, top), Interaction::ResizingDiagonallyUp),
-        (Direction::SouthWest, rect(0.0, h - dim::resize_corner(), dim::resize_corner(), dim::resize_corner()), Interaction::ResizingDiagonallyUp),
-        (Direction::SouthEast, rect(w - dim::resize_corner(), h - dim::resize_corner(), dim::resize_corner(), dim::resize_corner()), Interaction::ResizingDiagonallyDown),
-        (Direction::North, rect(top, 0.0, top_w, dim::resize_edge()), Interaction::ResizingVertically),
-        (Direction::South, rect(dim::resize_corner(), h - dim::resize_edge(), w - 2.0 * dim::resize_corner(), dim::resize_edge()), Interaction::ResizingVertically),
-        (Direction::West, rect(0.0, top, dim::resize_edge(), side_h), Interaction::ResizingHorizontally),
-        (Direction::East, rect(w - dim::resize_edge(), top, dim::resize_edge(), side_h), Interaction::ResizingHorizontally),
+        (
+            Direction::NorthWest,
+            rect(0.0, 0.0, top, top),
+            Interaction::ResizingDiagonallyDown,
+        ),
+        (
+            Direction::NorthEast,
+            rect(w - top, 0.0, top, top),
+            Interaction::ResizingDiagonallyUp,
+        ),
+        (
+            Direction::SouthWest,
+            rect(
+                0.0,
+                h - dim::resize_corner(),
+                dim::resize_corner(),
+                dim::resize_corner(),
+            ),
+            Interaction::ResizingDiagonallyUp,
+        ),
+        (
+            Direction::SouthEast,
+            rect(
+                w - dim::resize_corner(),
+                h - dim::resize_corner(),
+                dim::resize_corner(),
+                dim::resize_corner(),
+            ),
+            Interaction::ResizingDiagonallyDown,
+        ),
+        (
+            Direction::North,
+            rect(top, 0.0, top_w, dim::resize_edge()),
+            Interaction::ResizingVertically,
+        ),
+        (
+            Direction::South,
+            rect(
+                dim::resize_corner(),
+                h - dim::resize_edge(),
+                w - 2.0 * dim::resize_corner(),
+                dim::resize_edge(),
+            ),
+            Interaction::ResizingVertically,
+        ),
+        (
+            Direction::West,
+            rect(0.0, top, dim::resize_edge(), side_h),
+            Interaction::ResizingHorizontally,
+        ),
+        (
+            Direction::East,
+            rect(w - dim::resize_edge(), top, dim::resize_edge(), side_h),
+            Interaction::ResizingHorizontally,
+        ),
     ]
 }
 
@@ -602,17 +864,24 @@ pub fn resize_edges(enabled: bool) -> Element<'static, Event> {
         return Space::new().width(Length::Fill).height(Length::Fill).into();
     }
     responsive(|size| {
-        let zones = resize_zones(size).into_iter().map(|(direction, area, interaction)| {
-            let handle = mouse_area(Space::new().width(area.width).height(area.height))
-                .on_press(Event::Resize(direction))
-                .interaction(interaction);
-            Element::from(
-                container(handle)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .padding(Padding { top: area.y, left: area.x, right: 0.0, bottom: 0.0 }),
-            )
-        });
+        let zones = resize_zones(size)
+            .into_iter()
+            .map(|(direction, area, interaction)| {
+                let handle = mouse_area(Space::new().width(area.width).height(area.height))
+                    .on_press(Event::Resize(direction))
+                    .interaction(interaction);
+                Element::from(
+                    container(handle)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .padding(Padding {
+                            top: area.y,
+                            left: area.x,
+                            right: 0.0,
+                            bottom: 0.0,
+                        }),
+                )
+            });
         stack(zones).width(Length::Fill).height(Length::Fill).into()
     })
     .into()
@@ -640,7 +909,10 @@ mod tests {
         let short = fit_title(title, 100.0, 13.0);
         assert!(short.ends_with('…'));
         assert!(short.chars().count() < title.chars().count());
-        assert!(text_width(&short, 13.0) <= 100.0, "{short:?} is wider than 100 px");
+        assert!(
+            text_width(&short, 13.0) <= 100.0,
+            "{short:?} is wider than 100 px"
+        );
         // Never cuts inside a multi-byte character.
         let umlauts = fit_title("äöüäöüäöüäöüäöü", 60.0, 13.0);
         assert!(umlauts.ends_with('…'));
@@ -675,7 +947,12 @@ mod tests {
     }
 
     fn state(hover: f32, select: f32, dragged: bool) -> TabState {
-        TabState { hover, select, dragged, broadcasting: false }
+        TabState {
+            hover,
+            select,
+            dragged,
+            broadcasting: false,
+        }
     }
 
     #[test]
@@ -683,16 +960,34 @@ mod tests {
         let t = theme::tokens();
         // Idle, hovered, dragged, active (also hovered): the looks of the unanimated tabs.
         let idle = tab_look(t, state(0.0, 0.0, false));
-        assert_eq!((idle.background, idle.border, idle.shadow), (None, Color::TRANSPARENT, 0.0));
+        assert_eq!(
+            (idle.background, idle.border, idle.shadow),
+            (None, Color::TRANSPARENT, 0.0)
+        );
         let hovered = tab_look(t, state(1.0, 0.0, false));
-        assert_eq!((hovered.background, hovered.border, hovered.shadow), (Some(t.fill_subtle), Color::TRANSPARENT, 0.0));
+        assert_eq!(
+            (hovered.background, hovered.border, hovered.shadow),
+            (Some(t.fill_subtle), Color::TRANSPARENT, 0.0)
+        );
         let dragged = tab_look(t, state(0.0, 0.0, true));
-        assert_eq!((dragged.background, dragged.border), (Some(t.fill_subtle), t.verdigris_border_soft));
+        assert_eq!(
+            (dragged.background, dragged.border),
+            (Some(t.fill_subtle), t.verdigris_border_soft)
+        );
         for hover in [0.0, 1.0] {
             let active = tab_look(t, state(hover, 1.0, false));
-            assert_eq!((active.background, active.border, active.shadow), (Some(t.card), t.line, 1.0));
+            assert_eq!(
+                (active.background, active.border, active.shadow),
+                (Some(t.card), t.line, 1.0)
+            );
         }
-        let broadcasting = tab_look(t, TabState { broadcasting: true, ..state(0.0, 1.0, false) });
+        let broadcasting = tab_look(
+            t,
+            TabState {
+                broadcasting: true,
+                ..state(0.0, 1.0, false)
+            },
+        );
         assert_eq!(broadcasting.border, t.copper_border_soft);
     }
 
@@ -703,12 +998,23 @@ mod tests {
         let background = half.background.expect("a fill appears");
         assert!(background.a > 0.0 && background.a < t.card.a.max(1.0));
         assert!(half.shadow > 0.0 && half.shadow < 1.0);
-        let hover = tab_look(t, state(0.5, 0.0, false)).background.expect("hover fill");
+        let hover = tab_look(t, state(0.5, 0.0, false))
+            .background
+            .expect("hover fill");
         assert!(hover.a > 0.0 && hover.a < t.fill_subtle.a);
     }
 
     fn label(live: bool, grouped: bool, broadcasting: bool) -> TabLabel {
-        TabLabel { id: 1, title: String::new(), live, grouped, broadcasting, hover: 0.0, select: 0.0, finished: None }
+        TabLabel {
+            id: 1,
+            title: String::new(),
+            live,
+            grouped,
+            broadcasting,
+            hover: 0.0,
+            select: 0.0,
+            finished: None,
+        }
     }
 
     #[test]
@@ -723,7 +1029,10 @@ mod tests {
 
     /// Direction of the resize zone under `point`, if any.
     fn hit_test(point: Point, size: Size) -> Option<Direction> {
-        resize_zones(size).into_iter().find(|(_, area, _)| area.contains(point)).map(|(direction, _, _)| direction)
+        resize_zones(size)
+            .into_iter()
+            .find(|(_, area, _)| area.contains(point))
+            .map(|(direction, _, _)| direction)
     }
 
     #[test]
@@ -746,24 +1055,43 @@ mod tests {
         assert_eq!(at(400.0, 300.0), "None");
         assert_eq!(at(400.0, dim::resize_edge() + 1.0), "None");
         assert_eq!(at(dim::resize_edge() + 1.0, 300.0), "None");
-        assert_eq!(at(dim::resize_corner() + 1.0, dim::resize_corner() + 1.0), "None");
+        assert_eq!(
+            at(dim::resize_corner() + 1.0, dim::resize_corner() + 1.0),
+            "None"
+        );
         assert_eq!(at(top + 1.0, top + 1.0), "None");
-        assert_eq!(at(799.0 - dim::resize_corner(), 599.0 - dim::resize_corner()), "None");
+        assert_eq!(
+            at(799.0 - dim::resize_corner(), 599.0 - dim::resize_corner()),
+            "None"
+        );
     }
 
     /// Bounds of the logo and all buttons in a bar of `width` with the wide
     /// broadcast button, as `view` lays them out (padding, gaps, centred).
     fn bar_controls(width: f32) -> Vec<Rectangle> {
-        let centred = |x: f32, w: f32, h: f32| Rectangle { x, y: (dim::header_height() - h) / 2.0, width: w, height: h };
+        let centred = |x: f32, w: f32, h: f32| Rectangle {
+            x,
+            y: (dim::header_height() - h) / 2.0,
+            width: w,
+            height: h,
+        };
         let mut controls = vec![centred(dim::bar_pad_left(), dim::logo(), dim::logo())];
         let mut right = width - dim::bar_pad_right();
         for _ in 0..WINDOW_BUTTONS as usize {
-            controls.push(centred(right - dim::window_button(), dim::window_button(), dim::window_button()));
+            controls.push(centred(
+                right - dim::window_button(),
+                dim::window_button(),
+                dim::window_button(),
+            ));
             right -= dim::window_button() + dim::bar_gap();
         }
         right -= dim::border_width() + 2.0 * dim::bar_divider_margin() + dim::bar_gap();
         for wide in [false, true, false] {
-            let w = if wide { dim::broadcast_wide() } else { dim::header_button() };
+            let w = if wide {
+                dim::broadcast_wide()
+            } else {
+                dim::header_button()
+            };
             controls.push(centred(right - w, w, dim::header_button()));
             right -= w + dim::bar_gap();
         }
@@ -776,7 +1104,10 @@ mod tests {
             let zones = resize_zones(Size::new(width, 600.0));
             for control in bar_controls(width) {
                 for (direction, zone, _) in &zones {
-                    assert!(zone.intersection(&control).is_none(), "{direction:?} zone {zone:?} overlaps {control:?}");
+                    assert!(
+                        zone.intersection(&control).is_none(),
+                        "{direction:?} zone {zone:?} overlaps {control:?}"
+                    );
                 }
             }
         }
@@ -791,10 +1122,17 @@ mod tests {
     #[test]
     fn chrome_width_matches_the_bar_layout() {
         // Outer row: padding, logo, tab row, controls and the two gaps between them.
-        let outer = dim::bar_pad_left() + dim::bar_pad_right() + dim::logo() + controls_width() + 2.0 * dim::bar_gap();
+        let outer = dim::bar_pad_left()
+            + dim::bar_pad_right()
+            + dim::logo()
+            + controls_width()
+            + 2.0 * dim::bar_gap();
         assert_eq!(controls_width(), 3.0 * 34.0 + 13.0 + 3.0 * 26.0 + 6.0 * 6.0);
         // Tab row `[strip, + with its arrow, filler]`: the inset, the "+" button, its arrow and two gaps.
-        let tab_row = dim::tabs_inset() + dim::new_tab_button() + dim::new_tab_menu_button() + 2.0 * dim::tab_gap();
+        let tab_row = dim::tabs_inset()
+            + dim::new_tab_button()
+            + dim::new_tab_menu_button()
+            + 2.0 * dim::tab_gap();
         assert_eq!(chrome_width(), outer + tab_row + broadcast_extra());
         // The strip leaves room for the broadcast button in its wide form.
         assert!(bar_controls(1000.0).iter().all(|c| c.x >= 0.0));
@@ -806,11 +1144,18 @@ mod tests {
         let total = dim::bar_pad_left()
             + dim::logo()
             + dim::bar_gap()
-            + (dim::tabs_inset() + layout.viewport + 2.0 * dim::tab_gap() + dim::new_tab_button() + dim::new_tab_menu_button())
+            + (dim::tabs_inset()
+                + layout.viewport
+                + 2.0 * dim::tab_gap()
+                + dim::new_tab_button()
+                + dim::new_tab_menu_button())
             + dim::bar_gap()
             + wide_controls
             + dim::bar_pad_right();
-        assert!((total - width).abs() < 0.01, "total {total} vs window {width}");
+        assert!(
+            (total - width).abs() < 0.01,
+            "total {total} vs window {width}"
+        );
     }
 
     #[test]
@@ -822,9 +1167,16 @@ mod tests {
 
     #[test]
     fn broadcast_label_fits_the_wide_button() {
-        let room = dim::broadcast_wide() - 2.0 * dim::broadcast_padding() - dim::broadcast_icon() - dim::space_m();
+        let room = dim::broadcast_wide()
+            - 2.0 * dim::broadcast_padding()
+            - dim::broadcast_icon()
+            - dim::space_m();
         for label in ["Broadcast · 3 of 4", "Broadcast · 12 von 12"] {
-            assert!(text_width(label, 13.0) * 1.05 <= room, "{label} needs {} of {room}", text_width(label, 13.0));
+            assert!(
+                text_width(label, 13.0) * 1.05 <= room,
+                "{label} needs {} of {room}",
+                text_width(label, 13.0)
+            );
         }
     }
 
@@ -879,9 +1231,15 @@ mod tests {
         // Left of the viewport: its left edge lines up.
         assert_eq!(layout.ensure_visible(offset, 2), 2.0 * step);
         // Last tab: clamped to the end.
-        assert_eq!(layout.ensure_visible(0.0, 19), layout.content - layout.viewport);
+        assert_eq!(
+            layout.ensure_visible(0.0, 19),
+            layout.content - layout.viewport
+        );
         // A stale offset beyond the end is repaired.
-        assert_eq!(layout.ensure_visible(1.0e6, 19), layout.content - layout.viewport);
+        assert_eq!(
+            layout.ensure_visible(1.0e6, 19),
+            layout.content - layout.viewport
+        );
     }
 
     #[test]
@@ -892,24 +1250,41 @@ mod tests {
             dim::with_ui_scale(percent, || {
                 let factor = percent as f32 / 100.0;
                 // The chrome is the sum of scaled parts, so it stays within rounding (half a pixel each) of the proportional value.
-                assert!((chrome_width() - base_chrome * factor).abs() <= 12.0, "{percent}: {}", chrome_width());
+                assert!(
+                    (chrome_width() - base_chrome * factor).abs() <= 12.0,
+                    "{percent}: {}",
+                    chrome_width()
+                );
                 // The header still fits the smallest window at that scale, with at least one tab.
-                assert!(chrome_width() + dim::tab_min_width() <= dim::scaled(640.0), "{percent}");
+                assert!(
+                    chrome_width() + dim::tab_min_width() <= dim::scaled(640.0),
+                    "{percent}"
+                );
                 // The tab strip keeps its limits in step with the scale.
                 let layout = strip_layout(dim::scaled(1400.0), 3);
                 assert_eq!(layout.tab_width, dim::tab_max_width());
-                assert_eq!(strip_layout(dim::scaled(1000.0), 20).tab_width, dim::tab_min_width());
+                assert_eq!(
+                    strip_layout(dim::scaled(1000.0), 20).tab_width,
+                    dim::tab_min_width()
+                );
                 // Grab zones scale and stay disjoint.
                 assert!(dim::resize_edge() >= (base_edge * factor).floor());
                 let zones = resize_zones(Size::new(dim::scaled(800.0), dim::scaled(600.0)));
                 for (i, (_, a, _)) in zones.iter().enumerate() {
                     for (_, b, _) in &zones[i + 1..] {
-                        assert!(a.intersection(b).is_none(), "{percent}: {a:?} overlaps {b:?}");
+                        assert!(
+                            a.intersection(b).is_none(),
+                            "{percent}: {a:?} overlaps {b:?}"
+                        );
                     }
                 }
             });
         }
-        assert_eq!(chrome_width(), base_chrome, "the scale is restored afterwards");
+        assert_eq!(
+            chrome_width(),
+            base_chrome,
+            "the scale is restored afterwards"
+        );
     }
 
     #[test]

@@ -52,14 +52,24 @@ pub struct State {
 
 impl State {
     pub fn new(position: Point, profiles: &Profiles) -> Self {
-        Self { position, items: items(profiles), highlight: None }
+        Self {
+            position,
+            items: items(profiles),
+            highlight: None,
+        }
     }
 }
 
 /// The program of a profile for the second column: the file name of the shell.
 fn summary(shell: &str) -> String {
     let shell = shell.trim();
-    std::path::Path::new(shell).file_name().and_then(|name| name.to_str()).unwrap_or(shell).chars().take(24).collect()
+    std::path::Path::new(shell)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(shell)
+        .chars()
+        .take(24)
+        .collect()
 }
 
 /// The rows: the built-in profile first, then the stored ones in their order.
@@ -100,7 +110,11 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
     }
     let count = state.items.len();
     if count == 0 {
-        return if matches!(key, Key::Named(Named::Escape)) { Step::Close } else { Step::Other };
+        return if matches!(key, Key::Named(Named::Escape)) {
+            Step::Close
+        } else {
+            Step::Other
+        };
     }
     match key {
         Key::Named(Named::Escape) => Step::Close,
@@ -109,7 +123,11 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
             Step::Moved
         }
         Key::Named(Named::ArrowUp) => {
-            state.highlight = Some(state.highlight.map_or(count - 1, |index| (index + count - 1) % count));
+            state.highlight = Some(
+                state
+                    .highlight
+                    .map_or(count - 1, |index| (index + count - 1) % count),
+            );
             Step::Moved
         }
         Key::Named(Named::Home) => {
@@ -120,10 +138,12 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
             state.highlight = Some(count - 1);
             Step::Moved
         }
-        Key::Named(Named::Enter | Named::Space) => match state.highlight.and_then(|index| state.items.get(index)) {
-            Some(item) => Step::Choose(item.name.clone()),
-            None => Step::Other,
-        },
+        Key::Named(Named::Enter | Named::Space) => {
+            match state.highlight.and_then(|index| state.items.get(index)) {
+                Some(item) => Step::Choose(item.name.clone()),
+                None => Step::Other,
+            }
+        }
         _ => Step::Other,
     }
 }
@@ -133,7 +153,10 @@ pub fn visible(count: usize, highlight: Option<usize>) -> std::ops::Range<usize>
     if count <= MAX_ROWS {
         return 0..count;
     }
-    let first = highlight.unwrap_or(0).saturating_sub(MAX_ROWS - 1).min(count - MAX_ROWS);
+    let first = highlight
+        .unwrap_or(0)
+        .saturating_sub(MAX_ROWS - 1)
+        .min(count - MAX_ROWS);
     first..first + MAX_ROWS
 }
 
@@ -152,16 +175,26 @@ pub fn overlay<'a>(state: &'a State, anim: f32) -> Element<'a, Message> {
         let height = rows.len() as f32 * dim::menu_row_height() + 2.0 * padding();
         let x = state.position.x.min(window.width - width()).max(0.0);
         let y = state.position.y.min(window.height - height).max(0.0);
-        let list = column(rows.map(|index| row_of(&state.items[index], state.highlight == Some(index)))).spacing(0);
+        let list =
+            column(rows.map(|index| row_of(&state.items[index], state.highlight == Some(index))))
+                .spacing(0);
         let card = overlay::card(list, CardKind::Menu, anim)
             .padding(padding())
             .width(Length::Fixed(width()))
             .height(Length::Fixed(height));
         let positioned = container(opaque(card))
-            .padding(Padding { top: y, left: x, right: 0.0, bottom: 0.0 })
+            .padding(Padding {
+                top: y,
+                left: x,
+                right: 0.0,
+                bottom: 0.0,
+            })
             .width(Length::Fill)
             .height(Length::Fill);
-        mouse_area(positioned).on_press(Message::Close).on_right_press(Message::Close).into()
+        mouse_area(positioned)
+            .on_press(Message::Close)
+            .on_right_press(Message::Close)
+            .into()
     })
     .into()
 }
@@ -172,16 +205,27 @@ fn row_of(item: &Item, highlighted: bool) -> Element<'_, Message> {
     let mark: Element<'_, Message> = if item.is_default {
         icons::icon(Glyph::Check, t.verdigris_text, dim::scaled(15.0))
     } else {
-        container(text("")).width(Length::Fixed(dim::scaled(15.0))).into()
+        container(text(""))
+            .width(Length::Fixed(dim::scaled(15.0)))
+            .into()
     };
     let mut content = row![
         mark,
-        text(item.label.as_str()).size(dim::font_ui()).color(t.text).width(Length::Fill).wrapping(text::Wrapping::None),
+        text(item.label.as_str())
+            .size(dim::font_ui())
+            .color(t.text)
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::None),
     ]
     .spacing(dim::scaled(10.0))
     .align_y(iced::Alignment::Center);
     if !item.detail.is_empty() {
-        content = content.push(text(item.detail.as_str()).size(dim::font_caption()).color(t.text_weak).wrapping(text::Wrapping::None));
+        content = content.push(
+            text(item.detail.as_str())
+                .size(dim::font_caption())
+                .color(t.text_weak)
+                .wrapping(text::Wrapping::None),
+        );
     }
     button(container(content).center_y(Length::Fill))
         .on_press(Message::Choose(item.name.clone()))
@@ -199,7 +243,14 @@ mod tests {
 
     fn profiles(names: &[&str]) -> Profiles {
         Profiles {
-            list: names.iter().map(|name| Profile { name: (*name).to_owned(), shell: "/usr/bin/zsh".into(), ..Profile::default() }).collect(),
+            list: names
+                .iter()
+                .map(|name| Profile {
+                    name: (*name).to_owned(),
+                    shell: "/usr/bin/zsh".into(),
+                    ..Profile::default()
+                })
+                .collect(),
             default: String::new(),
         }
     }
@@ -212,7 +263,13 @@ mod tests {
     fn the_built_in_profile_comes_first_and_the_default_is_marked() {
         let mut list = profiles(&["Work", "Play"]);
         let built = items(&list);
-        assert_eq!(built.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["Default", "Work", "Play"]);
+        assert_eq!(
+            built
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Default", "Work", "Play"]
+        );
         assert!(built[0].is_default && !built[1].is_default && !built[2].is_default);
         assert_eq!(built[1].detail, "zsh");
         assert_eq!(built[0].detail, "");
@@ -246,7 +303,10 @@ mod tests {
         assert_eq!(press(&mut state, Named::Enter), Step::Choose("Play".into()));
         assert_eq!(press(&mut state, Named::Space), Step::Choose("Play".into()));
         assert_eq!(press(&mut state, Named::Home), Step::Moved);
-        assert_eq!(press(&mut state, Named::Enter), Step::Choose("Default".into()));
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::Choose("Default".into())
+        );
         assert_eq!(press(&mut state, Named::Escape), Step::Close);
         assert_eq!(press(&mut state, Named::Tab), Step::Other);
         // Up from nothing starts at the last row.
@@ -254,7 +314,10 @@ mod tests {
         assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
         assert_eq!(state.highlight, Some(1));
         // Shortcuts with Ctrl, Alt or Super are not the menu's.
-        assert_eq!(key(&mut state, &Key::Named(Named::ArrowDown), Modifiers::CTRL), Step::Other);
+        assert_eq!(
+            key(&mut state, &Key::Named(Named::ArrowDown), Modifiers::CTRL),
+            Step::Other
+        );
     }
 
     #[test]

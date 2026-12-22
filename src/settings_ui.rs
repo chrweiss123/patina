@@ -20,10 +20,9 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, responsive, row, scrollable, space, text};
 use iced::{Alignment, Background, Border, Element, Length, Size, Subscription, Task};
 
-use crate::theme::{self, dim, ButtonKind};
 use crate::config::{
-    CursorShapeSetting, GroupLayout, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE, MAX_SCROLLBACK_LINES,
-    MIN_FONT_SIZE,
+    CursorShapeSetting, GroupLayout, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE,
+    MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
 };
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
@@ -36,6 +35,7 @@ use crate::settings_keys;
 use crate::settings_pages;
 use crate::settings_profiles;
 use crate::settings_snippets;
+use crate::theme::{self, dim, ButtonKind};
 
 /// Id of the scrollable around a page.
 const PAGE_SCROLL: &str = "settings-page";
@@ -230,7 +230,10 @@ pub enum Message {
 
 /// What the application has to do after a dialog message.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(clippy::large_enum_variant, reason = "a short-lived return value, never stored or collected")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a short-lived return value, never stored or collected"
+)]
 pub enum Outcome {
     Nothing,
     Close,
@@ -304,13 +307,16 @@ impl State {
     /// field then shows the old value again).
     fn commit_ui_scale(&mut self, current: &Settings) -> Option<Settings> {
         let percent = parse_ui_scale(&self.edits.ui_scale.take()?)?;
-        (percent != current.appearance.ui_scale).then(|| Change::UiScale(percent).applied_to(current))
+        (percent != current.appearance.ui_scale)
+            .then(|| Change::UiScale(percent).applied_to(current))
     }
 
     /// Is slot `index` of the last view the interface size field?
     fn is_ui_scale_field(index: Option<usize>, slots: &[focus::Slot]) -> bool {
         let field = iced::widget::Id::from(UI_SCALE_FIELD);
-        index.and_then(|index| slots.get(index)).is_some_and(|slot| slot.text.as_ref() == Some(&field))
+        index
+            .and_then(|index| slots.get(index))
+            .is_some_and(|slot| slot.text.as_ref() == Some(&field))
     }
 
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
@@ -319,14 +325,21 @@ impl State {
             Message::FieldSubmitted => Outcome::Nothing,
             Message::FieldFocused(id) => {
                 let slots = focus::slots(Scope::Settings);
-                if let Some(index) = slots.iter().position(|slot| slot.text.as_ref() == Some(&id)) {
+                if let Some(index) = slots
+                    .iter()
+                    .position(|slot| slot.text.as_ref() == Some(&id))
+                {
                     self.focus.set(index, &slots);
                 }
                 // Another field got the focus: the interface size field was left.
-                let left = (id != iced::widget::Id::from(UI_SCALE_FIELD)).then(|| self.commit_ui_scale(current)).flatten();
+                let left = (id != iced::widget::Id::from(UI_SCALE_FIELD))
+                    .then(|| self.commit_ui_scale(current))
+                    .flatten();
                 left.map_or(Outcome::Nothing, Outcome::Apply)
             }
-            Message::FieldBlurred | Message::UiScaleSubmit => self.commit_ui_scale(current).map_or(Outcome::Nothing, Outcome::Apply),
+            Message::FieldBlurred | Message::UiScaleSubmit => self
+                .commit_ui_scale(current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
             Message::UiScaleInput(text) => {
                 self.edits.ui_scale = Some(text);
                 Outcome::Nothing
@@ -337,7 +350,12 @@ impl State {
                 // The page that is shown already stays as it is (an unsaved editor, the selected entry).
                 let changed = category != self.category;
                 // The controls of the new page are others; only a move within the category list keeps the ring.
-                if changed && self.focus.current().is_none_or(|index| index >= Category::ALL.len()) {
+                if changed
+                    && self
+                        .focus
+                        .current()
+                        .is_none_or(|index| index >= Category::ALL.len())
+                {
                     self.focus.reset();
                 }
                 self.category = category;
@@ -369,22 +387,35 @@ impl State {
                 let base = self.flush_pending(current);
                 Outcome::Apply(change.applied_to(base.as_ref().unwrap_or(current)))
             }
-            Message::Hosts(msg) => self.hosts.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
-            Message::Profiles(msg) => self.profiles.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
-            Message::Snippets(msg) => self.snippets.update(msg, current).map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Hosts(msg) => self
+                .hosts
+                .update(msg, current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Profiles(msg) => self
+                .profiles
+                .update(msg, current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Snippets(msg) => self
+                .snippets
+                .update(msg, current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
-                parsed.map_or(Outcome::Nothing, |size| Outcome::Apply(Change::FontSize(size).applied_to(current)))
+                parsed.map_or(Outcome::Nothing, |size| {
+                    Outcome::Apply(Change::FontSize(size).applied_to(current))
+                })
             }
-            Message::Keys(msg) => {
-                settings_keys::update(&mut self.keys, msg, keymap)
-                    .map_or(Outcome::Nothing, |keys| Outcome::Apply(Change::Keys(keys).applied_to(current)))
-            }
+            Message::Keys(msg) => settings_keys::update(&mut self.keys, msg, keymap)
+                .map_or(Outcome::Nothing, |keys| {
+                    Outcome::Apply(Change::Keys(keys).applied_to(current))
+                }),
             Message::ScrollbackInput(text) => {
                 let parsed = parse_scrollback(&text);
                 self.edits.scrollback = Some(text);
-                parsed.map_or(Outcome::Nothing, |lines| Outcome::Apply(Change::ScrollbackLines(lines).applied_to(current)))
+                parsed.map_or(Outcome::Nothing, |lines| {
+                    Outcome::Apply(Change::ScrollbackLines(lines).applied_to(current))
+                })
             }
         }
     }
@@ -419,11 +450,21 @@ impl State {
     }
 
     /// The modal dialog over the whole window.
-    pub fn view<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, anim: f32) -> Element<'a, Message> {
+    pub fn view<'a>(
+        &'a self,
+        settings: &'a Settings,
+        keymap: &'a Keymap,
+        anim: f32,
+    ) -> Element<'a, Message> {
         responsive(move |window| {
             let size = panel_size(window);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
-            overlay::modal(self.panel(settings, keymap, size, anim), Place::Center, Some(Message::Close), anim)
+            overlay::modal(
+                self.panel(settings, keymap, size, anim),
+                Place::Center,
+                Some(Message::Close),
+                anim,
+            )
         })
         .into()
     }
@@ -434,33 +475,58 @@ impl State {
         let group = focus::new_group();
         let items = Category::ALL.map(|category| {
             let selected = category == self.category;
-            let icon_color = if selected { t.verdigris_text } else { t.text_secondary };
-            let label = text(category.label()).size(dim::font_ui()).font(if selected { fonts::UI_MEDIUM } else { fonts::UI_FONT });
-            let content = row![icons::icon(category.glyph(), icon_color, dim::scaled(16.0)), label]
-                .spacing(dim::space_m() + dim::space_xxs())
-                .align_y(Alignment::Center);
+            let icon_color = if selected {
+                t.verdigris_text
+            } else {
+                t.text_secondary
+            };
+            let label = text(category.label())
+                .size(dim::font_ui())
+                .font(if selected {
+                    fonts::UI_MEDIUM
+                } else {
+                    fonts::UI_FONT
+                });
+            let content = row![
+                icons::icon(category.glyph(), icon_color, dim::scaled(16.0)),
+                label
+            ]
+            .spacing(dim::space_m() + dim::space_xxs())
+            .align_y(Alignment::Center);
             let item = button(container(content).center_y(Length::Fill))
                 .width(Length::Fill)
                 .height(Length::Fixed(dim::scaled(36.0)))
                 .padding([0.0, dim::scaled(10.0)])
                 .on_press(Message::Select(category))
                 .style(move |_theme, status| category_style(selected, status));
-            focus::control(item, Spec::radio(group, selected, Message::Select(category)), dim::radius_button_large())
+            focus::control(
+                item,
+                Spec::radio(group, selected, Message::Select(category)),
+                dim::radius_button_large(),
+            )
         });
         let radius = dim::radius_card_large() - dim::border_width();
-        container(
-            column![
-                container(overlay::title(tr("Settings"))).padding(iced::Padding { bottom: dim::scaled(14.0), left: dim::scaled(10.0), right: dim::scaled(10.0), top: 0.0 }),
-                column(items).spacing(dim::space_xxs()),
-            ],
-        )
+        container(column![
+            container(overlay::title(tr("Settings"))).padding(iced::Padding {
+                bottom: dim::scaled(14.0),
+                left: dim::scaled(10.0),
+                right: dim::scaled(10.0),
+                top: 0.0
+            }),
+            column(items).spacing(dim::space_xxs()),
+        ])
         .padding([dim::scaled(18.0), dim::scaled(10.0)])
         .width(Length::Fixed(dim::settings_sidebar_width()))
         .height(Length::Fill)
         .style(move |_| container::Style {
             background: Some(Background::Color(theme::tokens().inset)),
             border: Border {
-                radius: iced::border::Radius { top_left: radius, bottom_left: radius, top_right: 0.0, bottom_right: 0.0 },
+                radius: iced::border::Radius {
+                    top_left: radius,
+                    bottom_left: radius,
+                    top_right: 0.0,
+                    bottom_right: 0.0,
+                },
                 ..Border::default()
             },
             ..container::Style::default()
@@ -468,14 +534,22 @@ impl State {
         .into()
     }
 
-    fn panel<'a>(&'a self, settings: &'a Settings, keymap: &'a Keymap, size: Size, anim: f32) -> Element<'a, Message> {
+    fn panel<'a>(
+        &'a self,
+        settings: &'a Settings,
+        keymap: &'a Keymap,
+        size: Size,
+        anim: f32,
+    ) -> Element<'a, Message> {
         // The controls register for the keyboard focus in the order they are built:
         // the category list, the page, then the close button.
         focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
             let page: Element<'a, Message> = match self.category {
                 Category::General => settings_pages::general(settings),
-                Category::Appearance => settings_pages::appearance(settings, &self.edits, &self.fonts),
+                Category::Appearance => {
+                    settings_pages::appearance(settings, &self.edits, &self.fonts)
+                }
                 Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
                 Category::Profiles => settings_profiles::view(&self.profiles, settings),
                 Category::Snippets => settings_snippets::view(&self.snippets, settings),
@@ -486,25 +560,56 @@ impl State {
             let body: Element<'a, Message> = if self.category == Category::Keys {
                 page
             } else {
-                scrollable(container(page).padding(iced::Padding { right: dim::space_l(), ..iced::Padding::ZERO }).width(Length::Fill))
-                    .id(PAGE_SCROLL)
-                    .direction(theme::scroll_vertical())
-                    .height(Length::Fill)
-                    .style(theme::scrollbar_style)
-                    .into()
+                scrollable(
+                    container(page)
+                        .padding(iced::Padding {
+                            right: dim::space_l(),
+                            ..iced::Padding::ZERO
+                        })
+                        .width(Length::Fill),
+                )
+                .id(PAGE_SCROLL)
+                .direction(theme::scroll_vertical())
+                .height(Length::Fill)
+                .style(theme::scrollbar_style)
+                .into()
             };
-            let close = button(container(icons::icon(Glyph::Close, theme::tokens().text_tertiary, dim::scaled(30.0))).center(Length::Fill))
-                .padding(0)
-                .width(Length::Fixed(dim::scaled(30.0)))
-                .height(Length::Fixed(dim::scaled(30.0)))
-                .on_press(Message::Close)
-                .style(theme::button_style_with_radius(ButtonKind::Secondary, dim::radius_button()));
-            let close = focus::control(close, Spec::press(Some(Message::Close)), dim::radius_button());
-            let title = row![overlay::title_sized(self.category.label(), dim::font_title()), space::horizontal(), close]
-                .align_y(Alignment::Center);
+            let close = button(
+                container(icons::icon(
+                    Glyph::Close,
+                    theme::tokens().text_tertiary,
+                    dim::scaled(30.0),
+                ))
+                .center(Length::Fill),
+            )
+            .padding(0)
+            .width(Length::Fixed(dim::scaled(30.0)))
+            .height(Length::Fixed(dim::scaled(30.0)))
+            .on_press(Message::Close)
+            .style(theme::button_style_with_radius(
+                ButtonKind::Secondary,
+                dim::radius_button(),
+            ));
+            let close = focus::control(
+                close,
+                Spec::press(Some(Message::Close)),
+                dim::radius_button(),
+            );
+            let title = row![
+                overlay::title_sized(self.category.label(), dim::font_title()),
+                space::horizontal(),
+                close
+            ]
+            .align_y(Alignment::Center);
             let footer = overlay::hint(fill(
                 tr("Changes apply immediately and are saved to {path}"),
-                &[("path", &config_location(crate::config::config_path().as_deref(), std::env::var_os("HOME").as_deref().map(Path::new)))],
+                &[(
+                    "path",
+                    &config_location(
+                        crate::config::config_path().as_deref(),
+                        std::env::var_os("HOME").as_deref().map(Path::new),
+                    ),
+                )],
             ));
             let content = column![title, body, footer]
                 .spacing(dim::space_xxl())
@@ -550,20 +655,36 @@ impl State {
         };
         let (message, task) = match effect {
             Effect::Ignored => (None, Task::none()),
-            Effect::Moved => (None, self.focus.current().map_or_else(Task::none, |index| moved(self, index))),
+            Effect::Moved => (
+                None,
+                self.focus
+                    .current()
+                    .map_or_else(Task::none, |index| moved(self, index)),
+            ),
             Effect::Press(index) => (self.activation(index), Task::none()),
             Effect::Choose(index) => (self.activation(index), moved(self, index)),
             Effect::Adjust(index, delta) => (self.adjustment(index, delta), Task::none()),
         };
         // Leaving the interface size field with the keyboard applies what was typed there.
-        let left = Self::is_ui_scale_field(before, &slots) && self.focus.current() != before && self.edits.ui_scale.is_some();
-        (if left { message.or(Some(Message::UiScaleSubmit)) } else { message }, task)
+        let left = Self::is_ui_scale_field(before, &slots)
+            && self.focus.current() != before
+            && self.edits.ui_scale.is_some();
+        (
+            if left {
+                message.or(Some(Message::UiScaleSubmit))
+            } else {
+                message
+            },
+            task,
+        )
     }
 
     /// The message slot `index` sends when pressed. The shortcut page's controls speak
     /// their own message type.
     fn activation(&self, index: usize) -> Option<Message> {
-        focus::press::<Message>(Scope::Settings, index).or_else(|| focus::press::<settings_keys::Msg>(Scope::Settings, index).map(Message::Keys))
+        focus::press::<Message>(Scope::Settings, index).or_else(|| {
+            focus::press::<settings_keys::Msg>(Scope::Settings, index).map(Message::Keys)
+        })
     }
 
     fn adjustment(&self, index: usize, delta: i32) -> Option<Message> {
@@ -590,14 +711,20 @@ impl State {
 pub fn panel_size(window: Size) -> Size {
     let preferred = preferred_size();
     Size::new(
-        preferred.width.min((window.width - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
-        preferred.height.min((window.height - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
+        preferred
+            .width
+            .min((window.width - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
+        preferred
+            .height
+            .min((window.height - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
     )
 }
 
 /// The config file as shown in the footer: `~` for the home folder, a note when there is none.
 pub fn config_location(path: Option<&Path>, home: Option<&Path>) -> String {
-    let Some(path) = path else { return tr("the config file").to_owned() };
+    let Some(path) = path else {
+        return tr("the config file").to_owned();
+    };
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
@@ -617,7 +744,10 @@ fn category_style(selected: bool, status: button::Status) -> button::Style {
     button::Style {
         background,
         text_color,
-        border: Border { radius: dim::radius_button_large().into(), ..Border::default() },
+        border: Border {
+            radius: dim::radius_button_large().into(),
+            ..Border::default()
+        },
         ..button::Style::default()
     }
 }
@@ -632,8 +762,15 @@ pub fn parse_font_size(text: &str) -> Option<f32> {
 /// within `UI_SCALE_MIN..=UI_SCALE_MAX`.
 pub fn parse_ui_scale(text: &str) -> Option<u32> {
     let text = text.trim();
-    let percent: u32 = text.strip_suffix('%').unwrap_or(text).trim_end().parse().ok()?;
-    (dim::UI_SCALE_MIN..=dim::UI_SCALE_MAX).contains(&percent).then_some(percent)
+    let percent: u32 = text
+        .strip_suffix('%')
+        .unwrap_or(text)
+        .trim_end()
+        .parse()
+        .ok()?;
+    (dim::UI_SCALE_MIN..=dim::UI_SCALE_MAX)
+        .contains(&percent)
+        .then_some(percent)
 }
 
 /// A scrollback length typed by the user: a whole number within the allowed range.
@@ -659,57 +796,171 @@ mod tests {
         let base = Settings::default();
         type Expect = Box<dyn Fn(&mut Settings)>;
         let cases: Vec<(Change, Expect)> = vec![
-            (Change::Language(LanguageSetting::German), Box::new(|s| s.general.language = LanguageSetting::German)),
-            (Change::CheckUpdates(false), Box::new(|s| s.general.check_updates = false)),
-            (Change::RestoreSession(false), Box::new(|s| s.general.restore_session = false)),
-            (Change::Animations(false), Box::new(|s| s.general.animations = false)),
-            (Change::LogLevel(crate::config::LogLevelSetting::Trace), Box::new(|s| s.general.log_level = crate::config::LogLevelSetting::Trace)),
-            (Change::Scheme(SchemeSetting::PatinaLight), Box::new(|s| s.appearance.scheme = SchemeSetting::PatinaLight)),
-            (Change::Scheme(SchemeSetting::System), Box::new(|s| s.appearance.scheme = SchemeSetting::System)),
+            (
+                Change::Language(LanguageSetting::German),
+                Box::new(|s| s.general.language = LanguageSetting::German),
+            ),
+            (
+                Change::CheckUpdates(false),
+                Box::new(|s| s.general.check_updates = false),
+            ),
+            (
+                Change::RestoreSession(false),
+                Box::new(|s| s.general.restore_session = false),
+            ),
+            (
+                Change::Animations(false),
+                Box::new(|s| s.general.animations = false),
+            ),
+            (
+                Change::LogLevel(crate::config::LogLevelSetting::Trace),
+                Box::new(|s| s.general.log_level = crate::config::LogLevelSetting::Trace),
+            ),
+            (
+                Change::Scheme(SchemeSetting::PatinaLight),
+                Box::new(|s| s.appearance.scheme = SchemeSetting::PatinaLight),
+            ),
+            (
+                Change::Scheme(SchemeSetting::System),
+                Box::new(|s| s.appearance.scheme = SchemeSetting::System),
+            ),
             (
                 Change::FontFamily(Some("Hack".into())),
                 Box::new(|s| s.appearance.font_family = Some("Hack".into())),
             ),
-            (Change::FontSize(18.0), Box::new(|s| s.appearance.font_size = 18.0)),
-            (Change::UiScale(130), Box::new(|s| s.appearance.ui_scale = 130)),
-            (Change::CursorShape(CursorShapeSetting::Beam), Box::new(|s| s.terminal.cursor_shape = CursorShapeSetting::Beam)),
-            (Change::CursorBlink(true), Box::new(|s| s.terminal.cursor_blink = true)),
-            (Change::ScrollbackLines(500), Box::new(|s| s.terminal.scrollback_lines = 500)),
-            (Change::CopyOnSelect(true), Box::new(|s| s.terminal.copy_on_select = true)),
-            (Change::ShellIntegration(false), Box::new(|s| s.shell.integration = false)),
-            (Change::NotifyEnabled(false), Box::new(|s| s.notifications.enabled = false)),
-            (Change::NotifyAfterSecs(90), Box::new(|s| s.notifications.finished_after_secs = 90)),
-            (Change::RecordingFolder("/tmp/x".into()), Box::new(|s| s.recording.folder = "/tmp/x".into())),
-            (Change::HostsSshConfig(false), Box::new(|s| s.hosts.ssh_config = false)),
-            (Change::HostsLists(false), Box::new(|s| s.hosts.lists = false)),
-            (Change::HostsHistory(false), Box::new(|s| s.hosts.history = false)),
-            (Change::HostsTeleport(false), Box::new(|s| s.hosts.teleport = false)),
+            (
+                Change::FontSize(18.0),
+                Box::new(|s| s.appearance.font_size = 18.0),
+            ),
+            (
+                Change::UiScale(130),
+                Box::new(|s| s.appearance.ui_scale = 130),
+            ),
+            (
+                Change::CursorShape(CursorShapeSetting::Beam),
+                Box::new(|s| s.terminal.cursor_shape = CursorShapeSetting::Beam),
+            ),
+            (
+                Change::CursorBlink(true),
+                Box::new(|s| s.terminal.cursor_blink = true),
+            ),
+            (
+                Change::ScrollbackLines(500),
+                Box::new(|s| s.terminal.scrollback_lines = 500),
+            ),
+            (
+                Change::CopyOnSelect(true),
+                Box::new(|s| s.terminal.copy_on_select = true),
+            ),
+            (
+                Change::ShellIntegration(false),
+                Box::new(|s| s.shell.integration = false),
+            ),
+            (
+                Change::NotifyEnabled(false),
+                Box::new(|s| s.notifications.enabled = false),
+            ),
+            (
+                Change::NotifyAfterSecs(90),
+                Box::new(|s| s.notifications.finished_after_secs = 90),
+            ),
+            (
+                Change::RecordingFolder("/tmp/x".into()),
+                Box::new(|s| s.recording.folder = "/tmp/x".into()),
+            ),
+            (
+                Change::HostsSshConfig(false),
+                Box::new(|s| s.hosts.ssh_config = false),
+            ),
+            (
+                Change::HostsLists(false),
+                Box::new(|s| s.hosts.lists = false),
+            ),
+            (
+                Change::HostsHistory(false),
+                Box::new(|s| s.hosts.history = false),
+            ),
+            (
+                Change::HostsTeleport(false),
+                Box::new(|s| s.hosts.teleport = false),
+            ),
             (Change::HostsPerTab(30), Box::new(|s| s.hosts.per_tab = 30)),
-            (Change::HostsLayout(GroupLayout::SingleTab), Box::new(|s| s.hosts.layout = GroupLayout::SingleTab)),
-            (Change::HostsKeepEnded(false), Box::new(|s| s.hosts.keep_ended_connections = false)),
-            (Change::BroadcastGroupsDefault(false), Box::new(|s| s.broadcast.groups_default = false)),
-            (Change::LivePattern("prod-*".into()), Box::new(|s| s.broadcast.live_pattern = "prod-*".into())),
-            (Change::ConfirmCommands(vec!["dd".into()]), Box::new(|s| s.broadcast.confirm_commands = vec!["dd".into()])),
+            (
+                Change::HostsLayout(GroupLayout::SingleTab),
+                Box::new(|s| s.hosts.layout = GroupLayout::SingleTab),
+            ),
+            (
+                Change::HostsKeepEnded(false),
+                Box::new(|s| s.hosts.keep_ended_connections = false),
+            ),
+            (
+                Change::BroadcastGroupsDefault(false),
+                Box::new(|s| s.broadcast.groups_default = false),
+            ),
+            (
+                Change::LivePattern("prod-*".into()),
+                Box::new(|s| s.broadcast.live_pattern = "prod-*".into()),
+            ),
+            (
+                Change::ConfirmCommands(vec!["dd".into()]),
+                Box::new(|s| s.broadcast.confirm_commands = vec!["dd".into()]),
+            ),
         ];
         for (change, expected) in cases {
             let mut want = base.clone();
             expected(&mut want);
-            assert_eq!(apply(&mut state, Message::Set(change.clone()), &base), want, "{change:?}");
+            assert_eq!(
+                apply(&mut state, Message::Set(change.clone()), &base),
+                want,
+                "{change:?}"
+            );
         }
-        let keys = [("copy".to_owned(), "ctrl+alt+k".to_owned())].into_iter().collect::<std::collections::BTreeMap<_, _>>();
+        let keys = [("copy".to_owned(), "ctrl+alt+k".to_owned())]
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
         let mut want = base.clone();
         want.keys = keys.clone();
-        assert_eq!(apply(&mut state, Message::Set(Change::Keys(keys)), &base), want);
+        assert_eq!(
+            apply(&mut state, Message::Set(Change::Keys(keys)), &base),
+            want
+        );
     }
 
     #[test]
     fn changes_are_limited_to_the_valid_range() {
         let base = Settings::default();
-        assert_eq!(Change::FontSize(500.0).applied_to(&base).appearance.font_size, MAX_FONT_SIZE);
-        assert_eq!(Change::FontSize(1.0).applied_to(&base).appearance.font_size, MIN_FONT_SIZE);
-        assert_eq!(Change::ScrollbackLines(u32::MAX).applied_to(&base).terminal.scrollback_lines, MAX_SCROLLBACK_LINES);
-        assert_eq!(Change::NotifyAfterSecs(0).applied_to(&base).notifications.finished_after_secs, 1);
-        assert_eq!(Change::NotifyAfterSecs(u32::MAX).applied_to(&base).notifications.finished_after_secs, 3600);
+        assert_eq!(
+            Change::FontSize(500.0)
+                .applied_to(&base)
+                .appearance
+                .font_size,
+            MAX_FONT_SIZE
+        );
+        assert_eq!(
+            Change::FontSize(1.0).applied_to(&base).appearance.font_size,
+            MIN_FONT_SIZE
+        );
+        assert_eq!(
+            Change::ScrollbackLines(u32::MAX)
+                .applied_to(&base)
+                .terminal
+                .scrollback_lines,
+            MAX_SCROLLBACK_LINES
+        );
+        assert_eq!(
+            Change::NotifyAfterSecs(0)
+                .applied_to(&base)
+                .notifications
+                .finished_after_secs,
+            1
+        );
+        assert_eq!(
+            Change::NotifyAfterSecs(u32::MAX)
+                .applied_to(&base)
+                .notifications
+                .finished_after_secs,
+            3600
+        );
     }
 
     #[test]
@@ -734,13 +985,45 @@ mod tests {
         let mut state = State::new();
         let settings = Settings::default();
         // Invalid input: nothing is applied, but the text stays visible with its hint.
-        assert_eq!(state.update(Message::ScrollbackInput("12x".into()), &settings, &Keymap::default()), Outcome::Nothing);
+        assert_eq!(
+            state.update(
+                Message::ScrollbackInput("12x".into()),
+                &settings,
+                &Keymap::default()
+            ),
+            Outcome::Nothing
+        );
         assert_eq!(state.edits.scrollback.as_deref(), Some("12x"));
-        assert_eq!(state.update(Message::ScrollbackInput("100001".into()), &settings, &Keymap::default()), Outcome::Nothing);
-        assert_eq!(state.update(Message::FontSizeInput("".into()), &settings, &Keymap::default()), Outcome::Nothing);
-        assert_eq!(state.update(Message::FontSizeInput("40".into()), &settings, &Keymap::default()), Outcome::Nothing);
+        assert_eq!(
+            state.update(
+                Message::ScrollbackInput("100001".into()),
+                &settings,
+                &Keymap::default()
+            ),
+            Outcome::Nothing
+        );
+        assert_eq!(
+            state.update(
+                Message::FontSizeInput("".into()),
+                &settings,
+                &Keymap::default()
+            ),
+            Outcome::Nothing
+        );
+        assert_eq!(
+            state.update(
+                Message::FontSizeInput("40".into()),
+                &settings,
+                &Keymap::default()
+            ),
+            Outcome::Nothing
+        );
         // Valid input applies at once.
-        let new = apply(&mut state, Message::ScrollbackInput("250".into()), &settings);
+        let new = apply(
+            &mut state,
+            Message::ScrollbackInput("250".into()),
+            &settings,
+        );
         assert_eq!(new.terminal.scrollback_lines, 250);
         let new = apply(&mut state, Message::FontSizeInput("20".into()), &settings);
         assert_eq!(new.appearance.font_size, 20.0);
@@ -754,8 +1037,19 @@ mod tests {
     /// Types into the command list of the hosts page (replacing its text).
     fn type_commands(state: &mut State, text: &str, settings: &Settings) {
         use iced::widget::text_editor::{Action, Edit};
-        for action in [Action::SelectAll, Action::Edit(Edit::Delete), Action::Edit(Edit::Paste(std::sync::Arc::new(text.into())))] {
-            assert_eq!(state.update(Message::Hosts(settings_hosts::Msg::Commands(action)), settings, &Keymap::default()), Outcome::Nothing);
+        for action in [
+            Action::SelectAll,
+            Action::Edit(Edit::Delete),
+            Action::Edit(Edit::Paste(std::sync::Arc::new(text.into()))),
+        ] {
+            assert_eq!(
+                state.update(
+                    Message::Hosts(settings_hosts::Msg::Commands(action)),
+                    settings,
+                    &Keymap::default()
+                ),
+                Outcome::Nothing
+            );
         }
     }
 
@@ -763,8 +1057,18 @@ mod tests {
     fn hosts_page_text_is_applied_when_leaving_the_page_or_closing() {
         let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
         let settings = Settings::default();
-        assert_eq!(state.update(Message::Select(Category::Hosts), &settings, &Keymap::default()), Outcome::Nothing);
-        assert_eq!(state.hosts.pattern, "-live-", "the page shows the current values");
+        assert_eq!(
+            state.update(
+                Message::Select(Category::Hosts),
+                &settings,
+                &Keymap::default()
+            ),
+            Outcome::Nothing
+        );
+        assert_eq!(
+            state.hosts.pattern, "-live-",
+            "the page shows the current values"
+        );
         type_commands(&mut state, "halt\n", &settings);
         // Leaving the page applies the pending edit.
         let new = apply(&mut state, Message::Select(Category::General), &settings);
@@ -776,10 +1080,24 @@ mod tests {
         assert!(!toggled.hosts.teleport);
         assert_eq!(toggled.broadcast.confirm_commands, ["dd"]);
         // Closing hands over what is still pending.
-        let _ = state.update(Message::Hosts(settings_hosts::Msg::PatternInput("prod-*".into())), &toggled, &Keymap::default());
-        assert_eq!(state.subscription().units(), 1, "a timer runs while an edit is pending");
-        assert_eq!(state.update(Message::Close, &toggled, &Keymap::default()), Outcome::Close);
-        assert_eq!(state.finish(&toggled).map(|s| s.broadcast.live_pattern), Some("prod-*".to_owned()));
+        let _ = state.update(
+            Message::Hosts(settings_hosts::Msg::PatternInput("prod-*".into())),
+            &toggled,
+            &Keymap::default(),
+        );
+        assert_eq!(
+            state.subscription().units(),
+            1,
+            "a timer runs while an edit is pending"
+        );
+        assert_eq!(
+            state.update(Message::Close, &toggled, &Keymap::default()),
+            Outcome::Close
+        );
+        assert_eq!(
+            state.finish(&toggled).map(|s| s.broadcast.live_pattern),
+            Some("prod-*".to_owned())
+        );
         assert_eq!(state.finish(&toggled), None);
         assert_eq!(state.subscription().units(), 0);
     }
@@ -787,9 +1105,19 @@ mod tests {
     #[test]
     fn close_and_select() {
         let mut state = State::new();
-        assert_eq!(state.update(Message::Select(Category::Terminal), &Settings::default(), &Keymap::default()), Outcome::Nothing);
+        assert_eq!(
+            state.update(
+                Message::Select(Category::Terminal),
+                &Settings::default(),
+                &Keymap::default()
+            ),
+            Outcome::Nothing
+        );
         assert_eq!(state.category, Category::Terminal);
-        assert_eq!(state.update(Message::Close, &Settings::default(), &Keymap::default()), Outcome::Close);
+        assert_eq!(
+            state.update(Message::Close, &Settings::default(), &Keymap::default()),
+            Outcome::Close
+        );
     }
 
     #[test]
@@ -799,7 +1127,21 @@ mod tests {
         assert_eq!(parse_ui_scale("150%"), Some(150));
         assert_eq!(parse_ui_scale("150 %"), Some(150));
         assert_eq!(parse_ui_scale("200"), Some(200));
-        for bad in ["", " ", "%", "abc", "69", "201", "-100", "1.5", "120.0", "1e2", "99999999999", "1 20", "%120"] {
+        for bad in [
+            "",
+            " ",
+            "%",
+            "abc",
+            "69",
+            "201",
+            "-100",
+            "1.5",
+            "120.0",
+            "1e2",
+            "99999999999",
+            "1 20",
+            "%120",
+        ] {
             assert_eq!(parse_ui_scale(bad), None, "{bad:?}");
         }
     }
@@ -810,8 +1152,14 @@ mod tests {
         let settings = Settings::default();
         let mut state = state();
         // Typing alone changes nothing (each key would rescale the dialog under the cursor).
-        assert_eq!(state.update(Message::UiScaleInput("15".into()), &settings, &keymap), Outcome::Nothing);
-        assert_eq!(state.update(Message::UiScaleInput("150".into()), &settings, &keymap), Outcome::Nothing);
+        assert_eq!(
+            state.update(Message::UiScaleInput("15".into()), &settings, &keymap),
+            Outcome::Nothing
+        );
+        assert_eq!(
+            state.update(Message::UiScaleInput("150".into()), &settings, &keymap),
+            Outcome::Nothing
+        );
         // Enter applies it, and the field shows the setting again.
         let applied = apply(&mut state, Message::UiScaleSubmit, &settings);
         assert_eq!(applied.appearance.ui_scale, 150);
@@ -819,31 +1167,79 @@ mod tests {
         // Invalid or out of range: the old value comes back, nothing is applied.
         for bad in ["abc", "69", "201", ""] {
             let _ = state.update(Message::UiScaleInput(bad.into()), &applied, &keymap);
-            assert_eq!(state.update(Message::UiScaleSubmit, &applied, &keymap), Outcome::Nothing, "{bad:?}");
+            assert_eq!(
+                state.update(Message::UiScaleSubmit, &applied, &keymap),
+                Outcome::Nothing,
+                "{bad:?}"
+            );
             assert_eq!(state.edits.ui_scale, None, "{bad:?}");
         }
         // The same value again is no change.
         let _ = state.update(Message::UiScaleInput("150".into()), &applied, &keymap);
-        assert_eq!(state.update(Message::UiScaleSubmit, &applied, &keymap), Outcome::Nothing);
+        assert_eq!(
+            state.update(Message::UiScaleSubmit, &applied, &keymap),
+            Outcome::Nothing
+        );
         // A click elsewhere (no field focused, or another field) applies it as well.
         let _ = state.update(Message::UiScaleInput("90".into()), &applied, &keymap);
-        assert_eq!(apply(&mut state, Message::FieldBlurred, &applied).appearance.ui_scale, 90);
+        assert_eq!(
+            apply(&mut state, Message::FieldBlurred, &applied)
+                .appearance
+                .ui_scale,
+            90
+        );
         let _ = state.update(Message::UiScaleInput("110".into()), &applied, &keymap);
-        assert_eq!(apply(&mut state, Message::FieldFocused("font-size".into()), &applied).appearance.ui_scale, 110);
+        assert_eq!(
+            apply(
+                &mut state,
+                Message::FieldFocused("font-size".into()),
+                &applied
+            )
+            .appearance
+            .ui_scale,
+            110
+        );
         // A click into the field itself is no leaving.
         let _ = state.update(Message::UiScaleInput("120".into()), &applied, &keymap);
-        assert_eq!(state.update(Message::FieldFocused(UI_SCALE_FIELD.into()), &applied, &keymap), Outcome::Nothing);
+        assert_eq!(
+            state.update(
+                Message::FieldFocused(UI_SCALE_FIELD.into()),
+                &applied,
+                &keymap
+            ),
+            Outcome::Nothing
+        );
         assert_eq!(state.edits.ui_scale.as_deref(), Some("120"));
         // Another page, closing the dialog, or a button take it along.
-        assert_eq!(apply(&mut state, Message::Select(Category::Terminal), &applied).appearance.ui_scale, 120);
+        assert_eq!(
+            apply(&mut state, Message::Select(Category::Terminal), &applied)
+                .appearance
+                .ui_scale,
+            120
+        );
         let _ = state.update(Message::UiScaleInput("130".into()), &applied, &keymap);
-        assert_eq!(state.finish(&applied).map(|s| s.appearance.ui_scale), Some(130));
+        assert_eq!(
+            state.finish(&applied).map(|s| s.appearance.ui_scale),
+            Some(130)
+        );
         let _ = state.update(Message::UiScaleInput("140".into()), &applied, &keymap);
-        let both = apply(&mut state, Message::Set(Change::CopyOnSelect(true)), &applied);
-        assert_eq!((both.appearance.ui_scale, both.terminal.copy_on_select), (140, true));
+        let both = apply(
+            &mut state,
+            Message::Set(Change::CopyOnSelect(true)),
+            &applied,
+        );
+        assert_eq!(
+            (both.appearance.ui_scale, both.terminal.copy_on_select),
+            (140, true)
+        );
         // The stepper buttons replace what was typed.
         let _ = state.update(Message::UiScaleInput("180".into()), &applied, &keymap);
-        assert_eq!(apply(&mut state, Message::Set(Change::UiScale(160)), &applied).appearance.ui_scale, 160);
+        assert_eq!(
+            apply(&mut state, Message::Set(Change::UiScale(160)), &applied)
+                .appearance
+                .ui_scale,
+            160
+        );
         assert_eq!(state.edits.ui_scale, None);
     }
 
@@ -853,20 +1249,37 @@ mod tests {
         let settings = Settings::default();
         let mut state = state();
         let slots = slots_of(&mut state, Category::Appearance, &settings);
-        let field = slots.iter().position(|slot| slot.text == Some(UI_SCALE_FIELD.into())).expect("the field has a slot");
+        let field = slots
+            .iter()
+            .position(|slot| slot.text == Some(UI_SCALE_FIELD.into()))
+            .expect("the field has a slot");
         state.focus.set(field, &slots);
         assert!(state.focus.in_text());
         let _ = state.update(Message::UiScaleInput("175".into()), &settings, &keymap);
         // Keys inside the field (arrows, Enter) leave the ring where it is: nothing is sent for them.
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowUp),
+            Modifiers::empty(),
+        );
         assert_eq!(message, None);
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::empty());
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::Tab),
+            Modifiers::empty(),
+        );
         assert_eq!(message, Some(Message::UiScaleSubmit));
         assert_ne!(state.focus.current(), Some(field));
-        assert_eq!(apply(&mut state, Message::UiScaleSubmit, &settings).appearance.ui_scale, 175);
+        assert_eq!(
+            apply(&mut state, Message::UiScaleSubmit, &settings)
+                .appearance
+                .ui_scale,
+            175
+        );
         // Shift+Tab back into the field and out again without typing: nothing to apply.
         state.focus.set(field, &slots);
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::SHIFT);
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::Tab),
+            Modifiers::SHIFT,
+        );
         assert_eq!(message, None);
         // Escape gives up what was typed.
         state.focus.set(field, &slots);
@@ -893,12 +1306,33 @@ mod tests {
             let mut state = state();
             let slots = slots_of(&mut state, category, &settings);
             let n = Category::ALL.len();
-            assert!(slots[..n].iter().all(|slot| slot.kind == focus::Kind::Radio && slot.group == slots[0].group), "{category:?}");
-            let chosen: Vec<_> = slots[..n].iter().enumerate().filter(|(_, slot)| slot.tab_stop).map(|(i, _)| i).collect();
-            assert_eq!(chosen, [Category::ALL.iter().position(|c| *c == category).unwrap()], "one tab stop: the shown category");
+            assert!(
+                slots[..n]
+                    .iter()
+                    .all(|slot| slot.kind == focus::Kind::Radio && slot.group == slots[0].group),
+                "{category:?}"
+            );
+            let chosen: Vec<_> = slots[..n]
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| slot.tab_stop)
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(
+                chosen,
+                [Category::ALL.iter().position(|c| *c == category).unwrap()],
+                "one tab stop: the shown category"
+            );
             let last = slots.last().unwrap();
-            assert_eq!(last.kind, focus::Kind::Press, "{category:?}: the close button is last");
-            assert_eq!(focus::press::<Message>(Scope::Settings, slots.len() - 1), Some(Message::Close));
+            assert_eq!(
+                last.kind,
+                focus::Kind::Press,
+                "{category:?}: the close button is last"
+            );
+            assert_eq!(
+                focus::press::<Message>(Scope::Settings, slots.len() - 1),
+                Some(Message::Close)
+            );
             assert!(slots.len() > n + 1, "{category:?} has controls");
         }
     }
@@ -909,23 +1343,45 @@ mod tests {
         for category in Category::ALL {
             let mut state = state();
             let slots = slots_of(&mut state, category, &settings);
-            let stops: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].tab_stop && slots[i].enabled).collect();
+            let stops: Vec<usize> = (0..slots.len())
+                .filter(|&i| slots[i].tab_stop && slots[i].enabled)
+                .collect();
             state.focus.reset();
             let mut seen = Vec::new();
             for _ in 0..stops.len() {
-                let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::empty());
+                let _ = state.key(
+                    &Key::Named(iced::keyboard::key::Named::Tab),
+                    Modifiers::empty(),
+                );
                 seen.push(state.focus.current().unwrap());
                 state.rebuild(&settings, &Keymap::default());
             }
             assert_eq!(seen, stops, "{category:?}");
-            assert_eq!(state.focus.shown(), stops.last().copied(), "the ring is shown on the focused control");
+            assert_eq!(
+                state.focus.shown(),
+                stops.last().copied(),
+                "the ring is shown on the focused control"
+            );
             // One more Tab wraps to the first; Shift+Tab goes back to the last.
-            let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::empty());
+            let _ = state.key(
+                &Key::Named(iced::keyboard::key::Named::Tab),
+                Modifiers::empty(),
+            );
             assert_eq!(state.focus.current(), Some(stops[0]), "{category:?}");
-            let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::SHIFT);
+            let _ = state.key(
+                &Key::Named(iced::keyboard::key::Named::Tab),
+                Modifiers::SHIFT,
+            );
             assert_eq!(state.focus.current(), stops.last().copied(), "{category:?}");
-            let _ = state.key(&Key::Named(iced::keyboard::key::Named::Tab), Modifiers::SHIFT);
-            assert_eq!(state.focus.current(), Some(stops[stops.len() - 2]), "{category:?}");
+            let _ = state.key(
+                &Key::Named(iced::keyboard::key::Named::Tab),
+                Modifiers::SHIFT,
+            );
+            assert_eq!(
+                state.focus.current(),
+                Some(stops[stops.len() - 2]),
+                "{category:?}"
+            );
         }
     }
 
@@ -933,23 +1389,48 @@ mod tests {
     fn every_page_has_the_kinds_of_controls_the_design_shows() {
         let settings = Settings::default();
         let mut state = state();
-        let count = |slots: &[focus::Slot], kind: focus::Kind| slots.iter().filter(|slot| slot.kind == kind).count();
+        let count = |slots: &[focus::Slot], kind: focus::Kind| {
+            slots.iter().filter(|slot| slot.kind == kind).count()
+        };
         let general = slots_of(&mut state, Category::General, &settings);
         // Language (3) and log level (5) segments, three switches.
-        assert_eq!(count(&general, focus::Kind::Radio) - Category::ALL.len(), 3 + 5);
-        assert_eq!(count(&general, focus::Kind::Press), 3 + 1, "three switches and the close button");
+        assert_eq!(
+            count(&general, focus::Kind::Radio) - Category::ALL.len(),
+            3 + 5
+        );
+        assert_eq!(
+            count(&general, focus::Kind::Press),
+            3 + 1,
+            "three switches and the close button"
+        );
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
             count(&appearance, focus::Kind::Radio) - Category::ALL.len(),
             crate::settings_pages::scheme_choices().len(),
             "a card for every scheme and for following the system"
         );
-        assert_eq!(count(&appearance, focus::Kind::Text), 2, "the font size and the interface size");
-        assert_eq!(count(&appearance, focus::Kind::Adjust), 3, "font choice, font size, interface size");
+        assert_eq!(
+            count(&appearance, focus::Kind::Text),
+            2,
+            "the font size and the interface size"
+        );
+        assert_eq!(
+            count(&appearance, focus::Kind::Adjust),
+            3,
+            "font choice, font size, interface size"
+        );
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
-        assert_eq!(count(&terminal, focus::Kind::Adjust), 2, "scrollback and notification delay");
+        assert_eq!(
+            count(&terminal, focus::Kind::Adjust),
+            2,
+            "scrollback and notification delay"
+        );
         let keys = slots_of(&mut state, Category::Keys, &settings);
-        assert_eq!(count(&keys, focus::Kind::List), crate::keymap::Action::ALL.len(), "one chord field per action");
+        assert_eq!(
+            count(&keys, focus::Kind::List),
+            crate::keymap::Action::ALL.len(),
+            "one chord field per action"
+        );
     }
 
     #[test]
@@ -959,41 +1440,108 @@ mod tests {
         let slots = slots_of(&mut state, Category::General, &settings);
         // Language: the chosen segment is the tab stop; Right chooses the next one.
         let language: Vec<usize> = (0..slots.len())
-            .filter(|&i| matches!(focus::press::<Message>(Scope::Settings, i), Some(Message::Set(Change::Language(_)))))
+            .filter(|&i| {
+                matches!(
+                    focus::press::<Message>(Scope::Settings, i),
+                    Some(Message::Set(Change::Language(_)))
+                )
+            })
             .collect();
         assert_eq!(language.len(), 3);
         state.focus.set(language[0], &slots);
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowRight), Modifiers::empty());
-        assert_eq!(message, Some(Message::Set(Change::Language(LanguageSetting::English))));
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowRight),
+            Modifiers::empty(),
+        );
+        assert_eq!(
+            message,
+            Some(Message::Set(Change::Language(LanguageSetting::English)))
+        );
         assert_eq!(state.focus.current(), Some(language[1]));
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
-        assert_eq!(message, Some(Message::Set(Change::Language(LanguageSetting::Auto))));
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowLeft), Modifiers::empty());
-        assert_eq!(message, Some(Message::Set(Change::Language(LanguageSetting::German))), "wraps");
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowUp),
+            Modifiers::empty(),
+        );
+        assert_eq!(
+            message,
+            Some(Message::Set(Change::Language(LanguageSetting::Auto)))
+        );
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowLeft),
+            Modifiers::empty(),
+        );
+        assert_eq!(
+            message,
+            Some(Message::Set(Change::Language(LanguageSetting::German))),
+            "wraps"
+        );
 
         // The sidebar: Down shows the next page and keeps the ring in the sidebar.
         state.focus.set(0, &slots);
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowDown), Modifiers::empty());
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowDown),
+            Modifiers::empty(),
+        );
         assert_eq!(message, Some(Message::Select(Category::Appearance)));
-        assert_eq!(state.update(Message::Select(Category::Appearance), &settings, &Keymap::default()), Outcome::Nothing);
-        assert_eq!(state.focus.current(), Some(1), "the ring stays on the category list");
+        assert_eq!(
+            state.update(
+                Message::Select(Category::Appearance),
+                &settings,
+                &Keymap::default()
+            ),
+            Outcome::Nothing
+        );
+        assert_eq!(
+            state.focus.current(),
+            Some(1),
+            "the ring stays on the category list"
+        );
         // A page change by the mouse forgets a ring that was inside the old page.
         state.focus.set(8, &slots);
-        let _ = state.update(Message::Select(Category::Terminal), &settings, &Keymap::default());
+        let _ = state.update(
+            Message::Select(Category::Terminal),
+            &settings,
+            &Keymap::default(),
+        );
         assert_eq!(state.focus.current(), None);
 
         // Steppers: Left and Down make less, Right and Up more.
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
-        let scrollback = terminal.iter().position(|slot| slot.kind == focus::Kind::Adjust).unwrap();
+        let scrollback = terminal
+            .iter()
+            .position(|slot| slot.kind == focus::Kind::Adjust)
+            .unwrap();
         state.focus.set(scrollback, &terminal);
-        let (more, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowRight), Modifiers::empty());
-        assert_eq!(more, Some(Message::Set(Change::ScrollbackLines(settings.terminal.scrollback_lines + 1000))));
-        let (less, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowDown), Modifiers::empty());
-        assert_eq!(less, Some(Message::Set(Change::ScrollbackLines(settings.terminal.scrollback_lines - 1000))));
-        let (up, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
+        let (more, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowRight),
+            Modifiers::empty(),
+        );
+        assert_eq!(
+            more,
+            Some(Message::Set(Change::ScrollbackLines(
+                settings.terminal.scrollback_lines + 1000
+            )))
+        );
+        let (less, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowDown),
+            Modifiers::empty(),
+        );
+        assert_eq!(
+            less,
+            Some(Message::Set(Change::ScrollbackLines(
+                settings.terminal.scrollback_lines - 1000
+            )))
+        );
+        let (up, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowUp),
+            Modifiers::empty(),
+        );
         assert_eq!(up, more);
         // Enter on a stepper does nothing.
-        let (none, _) = state.key(&Key::Named(iced::keyboard::key::Named::Enter), Modifiers::empty());
+        let (none, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::Enter),
+            Modifiers::empty(),
+        );
         assert_eq!(none, None);
     }
 
@@ -1016,26 +1564,73 @@ mod tests {
         let mut state = state();
         let slots = slots_of(&mut state, Category::Appearance, &settings);
         let cards: Vec<usize> = (0..slots.len())
-            .filter(|&i| matches!(focus::press::<Message>(Scope::Settings, i), Some(Message::Set(Change::Scheme(_)))))
+            .filter(|&i| {
+                matches!(
+                    focus::press::<Message>(Scope::Settings, i),
+                    Some(Message::Set(Change::Scheme(_)))
+                )
+            })
             .collect();
         let choices = crate::settings_pages::scheme_choices();
         assert_eq!(cards.len(), choices.len());
-        assert_eq!(choices.len(), schemes::BUILT_IN.len() + 1 + 2, "the built-ins, following the system, two custom schemes");
-        assert_eq!(choices[2].0, crate::config::SchemeSetting::System, "Patina Dark, Patina Light, then system");
-        assert_eq!(choices.last().unwrap().1, "Grid grid-b", "custom schemes come last");
-        assert!(slots[cards[0]].tab_stop && cards[1..].iter().all(|&i| !slots[i].tab_stop), "Tab stops at the chosen card only");
+        assert_eq!(
+            choices.len(),
+            schemes::BUILT_IN.len() + 1 + 2,
+            "the built-ins, following the system, two custom schemes"
+        );
+        assert_eq!(
+            choices[2].0,
+            crate::config::SchemeSetting::System,
+            "Patina Dark, Patina Light, then system"
+        );
+        assert_eq!(
+            choices.last().unwrap().1,
+            "Grid grid-b",
+            "custom schemes come last"
+        );
+        assert!(
+            slots[cards[0]].tab_stop && cards[1..].iter().all(|&i| !slots[i].tab_stop),
+            "Tab stops at the chosen card only"
+        );
         // Right and Down move forward through the cards, Left and Up back; the ends wrap.
         state.focus.set(cards[0], &slots);
         for (n, (setting, _)) in choices.iter().enumerate().skip(1) {
-            let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowRight), Modifiers::empty());
-            assert_eq!(message, Some(Message::Set(Change::Scheme(*setting))), "card {n}");
+            let (message, _) = state.key(
+                &Key::Named(iced::keyboard::key::Named::ArrowRight),
+                Modifiers::empty(),
+            );
+            assert_eq!(
+                message,
+                Some(Message::Set(Change::Scheme(*setting))),
+                "card {n}"
+            );
         }
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowDown), Modifiers::empty());
-        assert_eq!(message, Some(Message::Set(Change::Scheme(choices[0].0))), "wraps to the first card");
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowLeft), Modifiers::empty());
-        assert_eq!(message, Some(Message::Set(Change::Scheme(choices.last().unwrap().0))), "and back to the last");
-        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
-        assert_eq!(message, Some(Message::Set(Change::Scheme(choices[choices.len() - 2].0))));
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowDown),
+            Modifiers::empty(),
+        );
+        assert_eq!(
+            message,
+            Some(Message::Set(Change::Scheme(choices[0].0))),
+            "wraps to the first card"
+        );
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowLeft),
+            Modifiers::empty(),
+        );
+        assert_eq!(
+            message,
+            Some(Message::Set(Change::Scheme(choices.last().unwrap().0))),
+            "and back to the last"
+        );
+        let (message, _) = state.key(
+            &Key::Named(iced::keyboard::key::Named::ArrowUp),
+            Modifiers::empty(),
+        );
+        assert_eq!(
+            message,
+            Some(Message::Set(Change::Scheme(choices[choices.len() - 2].0)))
+        );
         // The page builds with the longer grid in every scheme (it scrolls).
         for scheme in schemes::BUILT_IN {
             crate::colors::set_scheme(scheme);
@@ -1073,7 +1668,18 @@ mod tests {
     #[test]
     fn categories_come_in_the_specified_order() {
         let labels: Vec<_> = Category::ALL.iter().map(|c| c.label()).collect();
-        assert_eq!(labels, ["General", "Appearance", "Terminal", "Profiles", "Snippets", "Hosts & Broadcast", "Keyboard shortcuts"]);
+        assert_eq!(
+            labels,
+            [
+                "General",
+                "Appearance",
+                "Terminal",
+                "Profiles",
+                "Snippets",
+                "Hosts & Broadcast",
+                "Keyboard shortcuts"
+            ]
+        );
     }
 
     #[test]
@@ -1090,7 +1696,11 @@ mod tests {
                 let _ = state.view(&settings, &keymap, 1.0);
                 let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
             }
-            state.edits = Edits { font_size: Some("x".into()), scrollback: Some("-1".into()), ui_scale: Some("5".into()) };
+            state.edits = Edits {
+                font_size: Some("x".into()),
+                scrollback: Some("-1".into()),
+                ui_scale: Some("5".into()),
+            };
             let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
@@ -1126,9 +1736,21 @@ mod tests {
     #[test]
     fn config_location_uses_the_home_shorthand() {
         let home = Path::new("/home/a");
-        assert_eq!(config_location(Some(Path::new("/home/a/.config/patina/config.toml")), Some(home)), "~/.config/patina/config.toml");
-        assert_eq!(config_location(Some(Path::new("/etc/patina/config.toml")), Some(home)), "/etc/patina/config.toml");
-        assert_eq!(config_location(Some(Path::new("/home/a/.config/patina/config.toml")), None), "/home/a/.config/patina/config.toml");
+        assert_eq!(
+            config_location(
+                Some(Path::new("/home/a/.config/patina/config.toml")),
+                Some(home)
+            ),
+            "~/.config/patina/config.toml"
+        );
+        assert_eq!(
+            config_location(Some(Path::new("/etc/patina/config.toml")), Some(home)),
+            "/etc/patina/config.toml"
+        );
+        assert_eq!(
+            config_location(Some(Path::new("/home/a/.config/patina/config.toml")), None),
+            "/home/a/.config/patina/config.toml"
+        );
         assert_eq!(config_location(None, Some(home)), "the config file");
     }
 

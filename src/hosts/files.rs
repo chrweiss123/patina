@@ -23,7 +23,10 @@ pub fn state_file(name: &str) -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let dir = crate::session_state::state_dir_from(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))?;
+    let dir = crate::session_state::state_dir_from(
+        std::env::var_os("XDG_STATE_HOME"),
+        std::env::var_os("HOME"),
+    )?;
     Some(dir.join(name))
 }
 
@@ -32,7 +35,9 @@ pub fn state_file(name: &str) -> Option<PathBuf> {
 /// end) is an error.
 pub fn read_bounded(path: &Path, max: u64) -> io::Result<Option<String>> {
     match fs::metadata(path) {
-        Ok(meta) if !meta.is_file() => return Err(io::Error::other(crate::i18n::tr("not a regular file"))),
+        Ok(meta) if !meta.is_file() => {
+            return Err(io::Error::other(crate::i18n::tr("not a regular file")))
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         _ => {}
     }
@@ -46,7 +51,9 @@ pub fn read_bounded(path: &Path, max: u64) -> io::Result<Option<String>> {
     if bytes.len() as u64 > max {
         return Err(io::Error::other(crate::i18n::tr("the file is too large")));
     }
-    String::from_utf8(bytes).map(Some).map_err(|_| io::Error::other(crate::i18n::tr("the file is not valid UTF-8")))
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| io::Error::other(crate::i18n::tr("the file is not valid UTF-8")))
 }
 
 /// Makes the temp file names unique within the process.
@@ -62,12 +69,28 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .filter(|dir| !dir.as_os_str().is_empty())
         .ok_or_else(|| io::Error::other("file has no directory"))?;
     // `mode` only applies to directories this call creates.
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    let name = path.file_name().map_or_else(|| "hosts".into(), |name| name.to_string_lossy().into_owned());
-    let temp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let name = path.file_name().map_or_else(
+        || "hosts".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let temp = dir.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let result: io::Result<()> = (|| {
-        let open = || fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp);
+        let open = || {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temp)
+        };
         let mut file = match open() {
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
                 fs::remove_file(&temp)?;
@@ -98,8 +121,11 @@ pub mod test_support {
     impl TempDir {
         pub fn new() -> Self {
             static COUNTER: AtomicU32 = AtomicU32::new(0);
-            let dir = std::env::temp_dir()
-                .join(format!("patina-hosts-test-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            let dir = std::env::temp_dir().join(format!(
+                "patina-hosts-test-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -159,7 +185,10 @@ mod tests {
         std::os::unix::fs::symlink(&target, &path).unwrap();
         write_atomic(&path, b"new").unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
-        assert!(!fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        assert!(!fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 
     #[test]
@@ -168,7 +197,10 @@ mod tests {
         let path = temp.0.join("f");
         assert!(read_bounded(&path, 10).unwrap().is_none());
         fs::write(&path, "0123456789").unwrap();
-        assert_eq!(read_bounded(&path, 10).unwrap().as_deref(), Some("0123456789"));
+        assert_eq!(
+            read_bounded(&path, 10).unwrap().as_deref(),
+            Some("0123456789")
+        );
         assert!(read_bounded(&path, 9).is_err());
         fs::write(&path, b"\xff\xfe").unwrap();
         assert!(read_bounded(&path, 10).is_err());

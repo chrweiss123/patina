@@ -33,7 +33,9 @@ pub enum Event {
     /// The pointer moved into another cell, with the button held (if any).
     Motion(Option<Button>),
     /// One notch of the wheel away from the user (up) or towards the user (down).
-    Wheel { up: bool },
+    Wheel {
+        up: bool,
+    },
 }
 
 /// Whether a program owns the mouse: it asked for mouse reports, Shift (the
@@ -41,13 +43,19 @@ pub enum Event {
 /// view is not scrolled back (what the pointer shows is then not the screen
 /// the program drew) and the program is still running (a mode that was left
 /// behind must not swallow the clicks of an ended pane).
-pub fn program_owns_mouse(mode: TermMode, shift: bool, display_offset: usize, running: bool) -> bool {
+pub fn program_owns_mouse(
+    mode: TermMode,
+    shift: bool,
+    display_offset: usize,
+    running: bool,
+) -> bool {
     running && !shift && display_offset == 0 && mode.intersects(TermMode::MOUSE_MODE)
 }
 
 /// The report for a pane that gained or lost the keyboard focus (mode 1004).
 pub fn focus_report(mode: TermMode, focused: bool) -> Option<&'static [u8]> {
-    mode.contains(TermMode::FOCUS_IN_OUT).then_some(if focused { b"\x1b[I" } else { b"\x1b[O" })
+    mode.contains(TermMode::FOCUS_IN_OUT)
+        .then_some(if focused { b"\x1b[I" } else { b"\x1b[O" })
 }
 
 /// The largest cell value of the classic encoding: 255 - 32.
@@ -64,7 +72,13 @@ const UTF8_MAX: usize = 2015;
 /// The encoding is SGR (`CSI < b ; x ; y M/m`) with 1006, otherwise the classic
 /// `CSI M` followed by three bytes (`b + 32`, `x + 32`, `y + 32`), as UTF-8 with
 /// 1005. Cells beyond the range of the classic encodings are not reported.
-pub fn encode(mode: TermMode, event: Event, modifiers: Modifiers, column: usize, row: usize) -> Option<Vec<u8>> {
+pub fn encode(
+    mode: TermMode,
+    event: Event,
+    modifiers: Modifiers,
+    column: usize,
+    row: usize,
+) -> Option<Vec<u8>> {
     if column == 0 || row == 0 || !mode.intersects(TermMode::MOUSE_MODE) {
         return None;
     }
@@ -128,14 +142,29 @@ mod tests {
     const MOTION: TermMode = TermMode::MOUSE_MOTION;
     const SGR: TermMode = TermMode::SGR_MOUSE;
 
-    fn send(mode: TermMode, event: Event, modifiers: Modifiers, column: usize, row: usize) -> Option<Vec<u8>> {
+    fn send(
+        mode: TermMode,
+        event: Event,
+        modifiers: Modifiers,
+        column: usize,
+        row: usize,
+    ) -> Option<Vec<u8>> {
         encode(mode, event, modifiers, column, row)
     }
 
     #[test]
     fn nothing_without_a_mouse_mode() {
-        for mode in [TermMode::empty(), SGR, TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL, TermMode::UTF8_MOUSE] {
-            for event in [Event::Press(Button::Left), Event::Release(Button::Left), Event::Wheel { up: true }] {
+        for mode in [
+            TermMode::empty(),
+            SGR,
+            TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL,
+            TermMode::UTF8_MOUSE,
+        ] {
+            for event in [
+                Event::Press(Button::Left),
+                Event::Release(Button::Left),
+                Event::Wheel { up: true },
+            ] {
                 assert_eq!(send(mode, event, NONE, 1, 1), None, "{mode:?} {event:?}");
             }
         }
@@ -144,23 +173,50 @@ mod tests {
     #[test]
     fn classic_press_and_release() {
         // CSI M, button + 32, column + 32, row + 32.
-        assert_eq!(send(CLICK, Event::Press(Button::Left), NONE, 1, 1), Some(vec![0x1b, b'[', b'M', 32, 33, 33]));
-        assert_eq!(send(CLICK, Event::Press(Button::Middle), NONE, 5, 7), Some(vec![0x1b, b'[', b'M', 33, 37, 39]));
-        assert_eq!(send(CLICK, Event::Press(Button::Right), NONE, 5, 7), Some(vec![0x1b, b'[', b'M', 34, 37, 39]));
+        assert_eq!(
+            send(CLICK, Event::Press(Button::Left), NONE, 1, 1),
+            Some(vec![0x1b, b'[', b'M', 32, 33, 33])
+        );
+        assert_eq!(
+            send(CLICK, Event::Press(Button::Middle), NONE, 5, 7),
+            Some(vec![0x1b, b'[', b'M', 33, 37, 39])
+        );
+        assert_eq!(
+            send(CLICK, Event::Press(Button::Right), NONE, 5, 7),
+            Some(vec![0x1b, b'[', b'M', 34, 37, 39])
+        );
         // Release: button 3 whichever button it was.
         for button in [Button::Left, Button::Middle, Button::Right] {
-            assert_eq!(send(CLICK, Event::Release(button), NONE, 5, 7), Some(vec![0x1b, b'[', b'M', 35, 37, 39]));
+            assert_eq!(
+                send(CLICK, Event::Release(button), NONE, 5, 7),
+                Some(vec![0x1b, b'[', b'M', 35, 37, 39])
+            );
         }
     }
 
     #[test]
     fn sgr_press_and_release() {
-        assert_eq!(send(CLICK | SGR, Event::Press(Button::Left), NONE, 1, 1), Some(b"\x1b[<0;1;1M".to_vec()));
-        assert_eq!(send(CLICK | SGR, Event::Press(Button::Middle), NONE, 12, 3), Some(b"\x1b[<1;12;3M".to_vec()));
-        assert_eq!(send(CLICK | SGR, Event::Press(Button::Right), NONE, 12, 3), Some(b"\x1b[<2;12;3M".to_vec()));
+        assert_eq!(
+            send(CLICK | SGR, Event::Press(Button::Left), NONE, 1, 1),
+            Some(b"\x1b[<0;1;1M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK | SGR, Event::Press(Button::Middle), NONE, 12, 3),
+            Some(b"\x1b[<1;12;3M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK | SGR, Event::Press(Button::Right), NONE, 12, 3),
+            Some(b"\x1b[<2;12;3M".to_vec())
+        );
         // The release keeps its button and ends with a lower case m.
-        assert_eq!(send(CLICK | SGR, Event::Release(Button::Left), NONE, 12, 3), Some(b"\x1b[<0;12;3m".to_vec()));
-        assert_eq!(send(CLICK | SGR, Event::Release(Button::Right), NONE, 12, 3), Some(b"\x1b[<2;12;3m".to_vec()));
+        assert_eq!(
+            send(CLICK | SGR, Event::Release(Button::Left), NONE, 12, 3),
+            Some(b"\x1b[<0;12;3m".to_vec())
+        );
+        assert_eq!(
+            send(CLICK | SGR, Event::Release(Button::Right), NONE, 12, 3),
+            Some(b"\x1b[<2;12;3m".to_vec())
+        );
     }
 
     #[test]
@@ -174,10 +230,22 @@ mod tests {
 
     #[test]
     fn wheel_buttons() {
-        assert_eq!(send(CLICK | SGR, Event::Wheel { up: true }, NONE, 5, 7), Some(b"\x1b[<64;5;7M".to_vec()));
-        assert_eq!(send(CLICK | SGR, Event::Wheel { up: false }, NONE, 5, 7), Some(b"\x1b[<65;5;7M".to_vec()));
-        assert_eq!(send(CLICK, Event::Wheel { up: true }, NONE, 5, 7), Some(vec![0x1b, b'[', b'M', 96, 37, 39]));
-        assert_eq!(send(CLICK, Event::Wheel { up: false }, NONE, 5, 7), Some(vec![0x1b, b'[', b'M', 97, 37, 39]));
+        assert_eq!(
+            send(CLICK | SGR, Event::Wheel { up: true }, NONE, 5, 7),
+            Some(b"\x1b[<64;5;7M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK | SGR, Event::Wheel { up: false }, NONE, 5, 7),
+            Some(b"\x1b[<65;5;7M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK, Event::Wheel { up: true }, NONE, 5, 7),
+            Some(vec![0x1b, b'[', b'M', 96, 37, 39])
+        );
+        assert_eq!(
+            send(CLICK, Event::Wheel { up: false }, NONE, 5, 7),
+            Some(vec![0x1b, b'[', b'M', 97, 37, 39])
+        );
     }
 
     #[test]
@@ -185,11 +253,26 @@ mod tests {
         let drag = Event::Motion(Some(Button::Left));
         assert_eq!(send(CLICK | SGR, drag, NONE, 4, 5), None);
         // Motion adds 32 to the button.
-        assert_eq!(send(DRAG | SGR, drag, NONE, 4, 5), Some(b"\x1b[<32;4;5M".to_vec()));
-        assert_eq!(send(MOTION | SGR, drag, NONE, 4, 5), Some(b"\x1b[<32;4;5M".to_vec()));
-        assert_eq!(send(DRAG | SGR, Event::Motion(Some(Button::Middle)), NONE, 4, 5), Some(b"\x1b[<33;4;5M".to_vec()));
-        assert_eq!(send(DRAG | SGR, Event::Motion(Some(Button::Right)), NONE, 4, 5), Some(b"\x1b[<34;4;5M".to_vec()));
-        assert_eq!(send(DRAG, drag, NONE, 4, 5), Some(vec![0x1b, b'[', b'M', 64, 36, 37]));
+        assert_eq!(
+            send(DRAG | SGR, drag, NONE, 4, 5),
+            Some(b"\x1b[<32;4;5M".to_vec())
+        );
+        assert_eq!(
+            send(MOTION | SGR, drag, NONE, 4, 5),
+            Some(b"\x1b[<32;4;5M".to_vec())
+        );
+        assert_eq!(
+            send(DRAG | SGR, Event::Motion(Some(Button::Middle)), NONE, 4, 5),
+            Some(b"\x1b[<33;4;5M".to_vec())
+        );
+        assert_eq!(
+            send(DRAG | SGR, Event::Motion(Some(Button::Right)), NONE, 4, 5),
+            Some(b"\x1b[<34;4;5M".to_vec())
+        );
+        assert_eq!(
+            send(DRAG, drag, NONE, 4, 5),
+            Some(vec![0x1b, b'[', b'M', 64, 36, 37])
+        );
     }
 
     #[test]
@@ -198,41 +281,104 @@ mod tests {
         assert_eq!(send(CLICK | SGR, moved, NONE, 4, 5), None);
         assert_eq!(send(DRAG | SGR, moved, NONE, 4, 5), None);
         // No button: 3 + 32.
-        assert_eq!(send(MOTION | SGR, moved, NONE, 4, 5), Some(b"\x1b[<35;4;5M".to_vec()));
-        assert_eq!(send(MOTION, moved, NONE, 4, 5), Some(vec![0x1b, b'[', b'M', 67, 36, 37]));
+        assert_eq!(
+            send(MOTION | SGR, moved, NONE, 4, 5),
+            Some(b"\x1b[<35;4;5M".to_vec())
+        );
+        assert_eq!(
+            send(MOTION, moved, NONE, 4, 5),
+            Some(vec![0x1b, b'[', b'M', 67, 36, 37])
+        );
     }
 
     #[test]
     fn modifiers_add_to_the_button() {
         let press = Event::Press(Button::Left);
-        assert_eq!(send(CLICK | SGR, press, Modifiers::SHIFT, 1, 1), Some(b"\x1b[<4;1;1M".to_vec()));
-        assert_eq!(send(CLICK | SGR, press, Modifiers::ALT, 1, 1), Some(b"\x1b[<8;1;1M".to_vec()));
-        assert_eq!(send(CLICK | SGR, press, Modifiers::CTRL, 1, 1), Some(b"\x1b[<16;1;1M".to_vec()));
-        assert_eq!(send(CLICK | SGR, press, Modifiers::all(), 1, 1), Some(b"\x1b[<28;1;1M".to_vec()));
         assert_eq!(
-            send(CLICK | SGR, Event::Release(Button::Right), Modifiers::CTRL, 1, 1),
+            send(CLICK | SGR, press, Modifiers::SHIFT, 1, 1),
+            Some(b"\x1b[<4;1;1M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK | SGR, press, Modifiers::ALT, 1, 1),
+            Some(b"\x1b[<8;1;1M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK | SGR, press, Modifiers::CTRL, 1, 1),
+            Some(b"\x1b[<16;1;1M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK | SGR, press, Modifiers::all(), 1, 1),
+            Some(b"\x1b[<28;1;1M".to_vec())
+        );
+        assert_eq!(
+            send(
+                CLICK | SGR,
+                Event::Release(Button::Right),
+                Modifiers::CTRL,
+                1,
+                1
+            ),
             Some(b"\x1b[<18;1;1m".to_vec())
         );
-        assert_eq!(send(DRAG | SGR, Event::Motion(Some(Button::Left)), Modifiers::ALT, 1, 1), Some(b"\x1b[<40;1;1M".to_vec()));
-        assert_eq!(send(CLICK | SGR, Event::Wheel { up: true }, Modifiers::CTRL, 1, 1), Some(b"\x1b[<80;1;1M".to_vec()));
+        assert_eq!(
+            send(
+                DRAG | SGR,
+                Event::Motion(Some(Button::Left)),
+                Modifiers::ALT,
+                1,
+                1
+            ),
+            Some(b"\x1b[<40;1;1M".to_vec())
+        );
+        assert_eq!(
+            send(
+                CLICK | SGR,
+                Event::Wheel { up: true },
+                Modifiers::CTRL,
+                1,
+                1
+            ),
+            Some(b"\x1b[<80;1;1M".to_vec())
+        );
         // Classic: the modifiers are in the button byte as well.
-        assert_eq!(send(CLICK, press, Modifiers::CTRL, 1, 1), Some(vec![0x1b, b'[', b'M', 32 + 16, 33, 33]));
-        assert_eq!(send(CLICK, Event::Release(Button::Left), Modifiers::ALT, 1, 1), Some(vec![0x1b, b'[', b'M', 32 + 3 + 8, 33, 33]));
+        assert_eq!(
+            send(CLICK, press, Modifiers::CTRL, 1, 1),
+            Some(vec![0x1b, b'[', b'M', 32 + 16, 33, 33])
+        );
+        assert_eq!(
+            send(CLICK, Event::Release(Button::Left), Modifiers::ALT, 1, 1),
+            Some(vec![0x1b, b'[', b'M', 32 + 3 + 8, 33, 33])
+        );
         // The logo key is not part of the protocol.
-        assert_eq!(send(CLICK | SGR, press, Modifiers::LOGO, 1, 1), Some(b"\x1b[<0;1;1M".to_vec()));
+        assert_eq!(
+            send(CLICK | SGR, press, Modifiers::LOGO, 1, 1),
+            Some(b"\x1b[<0;1;1M".to_vec())
+        );
     }
 
     #[test]
     fn classic_encoding_stops_at_column_223() {
         let press = Event::Press(Button::Left);
-        assert_eq!(send(CLICK, press, NONE, 223, 223), Some(vec![0x1b, b'[', b'M', 32, 255, 255]));
+        assert_eq!(
+            send(CLICK, press, NONE, 223, 223),
+            Some(vec![0x1b, b'[', b'M', 32, 255, 255])
+        );
         assert_eq!(send(CLICK, press, NONE, 224, 1), None);
         assert_eq!(send(CLICK, press, NONE, 1, 224), None);
-        assert_eq!(send(CLICK, Event::Motion(Some(Button::Left)), NONE, 300, 1), None);
+        assert_eq!(
+            send(CLICK, Event::Motion(Some(Button::Left)), NONE, 300, 1),
+            None
+        );
         assert_eq!(send(MOTION, Event::Wheel { up: true }, NONE, 1, 1000), None);
         // SGR has no limit.
-        assert_eq!(send(CLICK | SGR, press, NONE, 224, 1000), Some(b"\x1b[<0;224;1000M".to_vec()));
-        assert_eq!(send(CLICK | SGR, press, NONE, 5000, 5000), Some(b"\x1b[<0;5000;5000M".to_vec()));
+        assert_eq!(
+            send(CLICK | SGR, press, NONE, 224, 1000),
+            Some(b"\x1b[<0;224;1000M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK | SGR, press, NONE, 5000, 5000),
+            Some(b"\x1b[<0;5000;5000M".to_vec())
+        );
     }
 
     #[test]
@@ -240,29 +386,56 @@ mod tests {
         let mode = CLICK | TermMode::UTF8_MOUSE;
         let press = Event::Press(Button::Left);
         // Small values are single bytes, as in the classic encoding.
-        assert_eq!(send(mode, press, NONE, 5, 7), Some(vec![0x1b, b'[', b'M', 32, 37, 39]));
+        assert_eq!(
+            send(mode, press, NONE, 5, 7),
+            Some(vec![0x1b, b'[', b'M', 32, 37, 39])
+        );
         // 100 + 32 = 132 = U+0084: two bytes.
-        assert_eq!(send(mode, press, NONE, 100, 1), Some(vec![0x1b, b'[', b'M', 32, 0xc2, 0x84, 33]));
+        assert_eq!(
+            send(mode, press, NONE, 100, 1),
+            Some(vec![0x1b, b'[', b'M', 32, 0xc2, 0x84, 33])
+        );
         // 223 + 32 = 255 = U+00FF.
-        assert_eq!(send(mode, press, NONE, 223, 1), Some(vec![0x1b, b'[', b'M', 32, 0xc3, 0xbf, 33]));
-        assert_eq!(send(mode, press, NONE, 2015, 1).map(|b| b.len()), Some(3 + 1 + 2 + 1));
+        assert_eq!(
+            send(mode, press, NONE, 223, 1),
+            Some(vec![0x1b, b'[', b'M', 32, 0xc3, 0xbf, 33])
+        );
+        assert_eq!(
+            send(mode, press, NONE, 2015, 1).map(|b| b.len()),
+            Some(3 + 1 + 2 + 1)
+        );
         assert_eq!(send(mode, press, NONE, 2016, 1), None);
         // SGR wins when both are set.
-        assert_eq!(send(mode | SGR, press, NONE, 100, 1), Some(b"\x1b[<0;100;1M".to_vec()));
+        assert_eq!(
+            send(mode | SGR, press, NONE, 100, 1),
+            Some(b"\x1b[<0;100;1M".to_vec())
+        );
     }
 
     #[test]
     fn focus_is_only_reported_when_asked_for() {
         assert_eq!(focus_report(TermMode::empty(), true), None);
         assert_eq!(focus_report(CLICK | SGR, false), None);
-        assert_eq!(focus_report(TermMode::FOCUS_IN_OUT, true), Some(&b"\x1b[I"[..]));
-        assert_eq!(focus_report(TermMode::FOCUS_IN_OUT | CLICK, false), Some(&b"\x1b[O"[..]));
+        assert_eq!(
+            focus_report(TermMode::FOCUS_IN_OUT, true),
+            Some(&b"\x1b[I"[..])
+        );
+        assert_eq!(
+            focus_report(TermMode::FOCUS_IN_OUT | CLICK, false),
+            Some(&b"\x1b[O"[..])
+        );
     }
 
     #[test]
     fn cells_count_from_one() {
-        assert_eq!(send(CLICK | SGR, Event::Press(Button::Left), NONE, 0, 1), None);
-        assert_eq!(send(CLICK | SGR, Event::Press(Button::Left), NONE, 1, 0), None);
+        assert_eq!(
+            send(CLICK | SGR, Event::Press(Button::Left), NONE, 0, 1),
+            None
+        );
+        assert_eq!(
+            send(CLICK | SGR, Event::Press(Button::Left), NONE, 1, 0),
+            None
+        );
     }
 
     #[test]
@@ -273,7 +446,12 @@ mod tests {
         assert!(owns(MOTION, false, 0, true));
         // No mouse mode: the terminal keeps the mouse (also with other modes set).
         assert!(!owns(TermMode::empty(), false, 0, true));
-        assert!(!owns(SGR | TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL, false, 0, true));
+        assert!(!owns(
+            SGR | TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL,
+            false,
+            0,
+            true
+        ));
         // Shift gives the mouse back.
         assert!(!owns(CLICK | SGR, true, 0, true));
         // Scrolled back: what is shown is not the program's screen.

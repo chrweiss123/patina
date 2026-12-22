@@ -75,19 +75,29 @@ impl Snippets {
 
     /// Whether `name` is taken by a snippet other than the one at `except`.
     pub fn name_taken(&self, name: &str, except: Option<usize>) -> bool {
-        self.list.iter().enumerate().any(|(index, snippet)| Some(index) != except && same_name(&snippet.name, name))
+        self.list
+            .iter()
+            .enumerate()
+            .any(|(index, snippet)| Some(index) != except && same_name(&snippet.name, name))
     }
 
     /// A free name starting with `base`: `base`, `base 2`, `base 3`, ...
     pub fn free_name(&self, base: &str) -> String {
         let base = sanitize_name(base).unwrap_or_else(|| "Snippet".to_owned());
         let fits = |number: usize| -> String {
-            let suffix = if number == 1 { String::new() } else { format!(" {number}") };
+            let suffix = if number == 1 {
+                String::new()
+            } else {
+                format!(" {number}")
+            };
             let room = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
             let head: String = base.chars().take(room).collect();
             format!("{}{suffix}", head.trim_end())
         };
-        (1..).map(fits).find(|name| !self.name_taken(name, None)).expect("a number is free")
+        (1..)
+            .map(fits)
+            .find(|name| !self.name_taken(name, None))
+            .expect("a number is free")
     }
 
     /// Adds a new snippet with the starter text; returns its index (`None`: the list is full).
@@ -96,7 +106,12 @@ impl Snippets {
             return None;
         }
         let name = self.free_name(tr("New snippet"));
-        self.list.push(Snippet { name, description: String::new(), text: STARTER_TEXT.to_owned(), enter: false });
+        self.list.push(Snippet {
+            name,
+            description: String::new(),
+            text: STARTER_TEXT.to_owned(),
+            enter: false,
+        });
         Some(self.list.len() - 1)
     }
 
@@ -133,7 +148,9 @@ impl Snippets {
 
     /// Moves the snippet at `index` one place up (`delta < 0`) or down; returns its new index.
     pub fn shift(&mut self, index: usize, delta: isize) -> Option<usize> {
-        let target = index.checked_add_signed(delta).filter(|target| *target < self.list.len() && index < self.list.len())?;
+        let target = index
+            .checked_add_signed(delta)
+            .filter(|target| *target < self.list.len() && index < self.list.len())?;
         self.list.swap(index, target);
         Some(target)
     }
@@ -177,7 +194,12 @@ fn one_line(raw: &str, max: usize) -> String {
         .filter(|c| !c.is_control() && !crate::palette_entries::is_bidi_format(*c))
         .collect();
     let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    joined.chars().take(max).collect::<String>().trim_end().to_owned()
+    joined
+        .chars()
+        .take(max)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
 }
 
 /// A name made harmless for one line (see [`one_line`]); `None` if nothing is left.
@@ -196,13 +218,19 @@ fn name_ok(name: &str) -> bool {
     let trimmed = name.trim();
     !trimmed.is_empty()
         && trimmed.chars().count() <= MAX_NAME_CHARS
-        && !trimmed.chars().any(|c| c.is_control() || crate::palette_entries::is_bidi_format(c))
+        && !trimmed
+            .chars()
+            .any(|c| c.is_control() || crate::palette_entries::is_bidi_format(c))
 }
 
 /// The text of the editor as it is stored: `\r\n` and `\r` become `\n`, control characters
 /// other than line breaks and tabs are removed.
 pub fn clean_text(raw: &str) -> String {
-    raw.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
+    raw.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
 }
 
 /// Why a text cannot be stored.
@@ -253,8 +281,12 @@ pub enum Segment {
 /// `_`, `-` or spaces (ASCII letters and digits).
 pub fn valid_placeholder_name(name: &str) -> bool {
     let mut chars = name.chars();
-    let first = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
-    first && name.chars().count() <= MAX_PLACEHOLDER_CHARS && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' '))
+    let first = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    first
+        && name.chars().count() <= MAX_PLACEHOLDER_CHARS
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' '))
 }
 
 /// Splits a text into plain text and placeholders. `{{name}}` is a placeholder when the name
@@ -268,8 +300,13 @@ pub fn segments(text: &str) -> Vec<Segment> {
         let open = at + found;
         let after = open + 2;
         // The closing braces must come soon: a name is short (blanks around it do not count much).
-        let window_end = text[after..].char_indices().nth(MAX_PLACEHOLDER_CHARS + 16).map_or(text.len(), |(index, _)| after + index);
-        let name = text[after..window_end].find("}}").map(|close| (&text[after..after + close], after + close + 2));
+        let window_end = text[after..]
+            .char_indices()
+            .nth(MAX_PLACEHOLDER_CHARS + 16)
+            .map_or(text.len(), |(index, _)| after + index);
+        let name = text[after..window_end]
+            .find("}}")
+            .map(|close| (&text[after..after + close], after + close + 2));
         match name {
             Some((inner, end)) if valid_placeholder_name(inner.trim()) => {
                 literal.push_str(&text[at..open]);
@@ -352,7 +389,10 @@ pub struct Insertion {
 
 /// The insertion for `snippet` with the given placeholder values.
 pub fn insertion(snippet: &Snippet, values: &HashMap<String, String>) -> Insertion {
-    Insertion { text: render(&snippet.text, values), enter: snippet.enter }
+    Insertion {
+        text: render(&snippet.text, values),
+        enter: snippet.enter,
+    }
 }
 
 /// One line of plain text that shows `insertion`: line breaks as `↵`, tabs as `⇥`, other control
@@ -384,7 +424,13 @@ pub fn hint_of(snippet: &Snippet) -> String {
     if !description.is_empty() {
         return description;
     }
-    snippet.text.lines().map(str::trim).find(|line| !line.is_empty()).map(crate::palette_entries::plain).unwrap_or_default()
+    snippet
+        .text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(crate::palette_entries::plain)
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -476,7 +522,10 @@ impl Parsed {
             ));
         }
         if self.over_limit > 0 {
-            notices.push(fill(tr("There are more than {count} snippets; the rest is ignored."), &[("count", &MAX_SNIPPETS.to_string())]));
+            notices.push(fill(
+                tr("There are more than {count} snippets; the rest is ignored."),
+                &[("count", &MAX_SNIPPETS.to_string())],
+            ));
         }
         notices
     }
@@ -569,7 +618,13 @@ fn finish(raw: &mut Option<Raw>, parsed: &mut Parsed, names: &mut HashSet<String
     };
     // A control character other than a line break or a tab is not cleaned away here: the entry is dropped.
     let cleaned = clean_text(&text);
-    if cleaned.chars().count() != text.replace("\r\n", "\n").replace('\r', "\n").chars().count() {
+    if cleaned.chars().count()
+        != text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .chars()
+            .count()
+    {
         return fault(Fault::Text);
     }
     match check_text(&cleaned) {
@@ -595,7 +650,12 @@ fn finish(raw: &mut Option<Raw>, parsed: &mut Parsed, names: &mut HashSet<String
         parsed.over_limit += 1;
         return;
     }
-    parsed.snippets.list.push(Snippet { name, description, text: cleaned, enter });
+    parsed.snippets.list.push(Snippet {
+        name,
+        description,
+        text: cleaned,
+        enter,
+    });
 }
 
 /// The text of the file for a list of snippets.
@@ -617,7 +677,10 @@ pub fn serialize_capped(snippets: &Snippets) -> (String, usize) {
         let mut entry = String::from("\n[[snippet]]\n");
         entry.push_str(&format!("name = {}\n", config::quote(&snippet.name)));
         if !snippet.description.is_empty() {
-            entry.push_str(&format!("description = {}\n", config::quote(&snippet.description)));
+            entry.push_str(&format!(
+                "description = {}\n",
+                config::quote(&snippet.description)
+            ));
         }
         entry.push_str(&format!("text = {}\n", config::quote(&snippet.text)));
         entry.push_str(&format!("enter = {}\n", snippet.enter));
@@ -653,10 +716,20 @@ pub struct Loaded {
 pub fn reload_from(path: &Path) -> Reload {
     let bytes = match config::read_capped_to(path, MAX_FILE_BYTES) {
         // A folder that is a file (a broken config folder) holds no snippets file either; saving says so.
-        Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Reload::Missing,
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Reload::Missing
+        }
         Err(err) => {
             log::warn!("the snippets file could not be read: {:?}", err.kind());
-            return Reload::Unusable(fill(tr("The snippets file could not be read: {error}"), &[("error", &err.to_string())]));
+            return Reload::Unusable(fill(
+                tr("The snippets file could not be read: {error}"),
+                &[("error", &err.to_string())],
+            ));
         }
         Ok(bytes) => bytes,
     };
@@ -666,21 +739,40 @@ pub fn reload_from(path: &Path) -> Reload {
     }
     let Ok(text) = String::from_utf8(bytes) else {
         log::warn!("the snippets file is not UTF-8 text");
-        return Reload::Unusable(tr("The snippets file is not valid UTF-8 text and was ignored.").to_owned());
+        return Reload::Unusable(
+            tr("The snippets file is not valid UTF-8 text and was ignored.").to_owned(),
+        );
     };
     let parsed = parse(&text);
     if parsed.syntax_errors > 0 && parsed.entries == 0 {
         log::warn!("{}", parsed.log_line());
-        return Reload::Unusable(tr("The snippets file could not be understood; the snippets stay as they are.").to_owned());
+        return Reload::Unusable(
+            tr("The snippets file could not be understood; the snippets stay as they are.")
+                .to_owned(),
+        );
     }
     let log = parsed.lossy().then(|| parsed.log_line());
-    Reload::Loaded(Loaded { notices: parsed.notices(), log, snippets: parsed.snippets })
+    Reload::Loaded(Loaded {
+        notices: parsed.notices(),
+        log,
+        snippets: parsed.snippets,
+    })
 }
 
 /// Atomic, protected save (see `config::save_protected`): a file whose content could not be
 /// kept is copied to `snippets.toml.bak` first. The file gets mode 600, its folder 700.
-pub fn save(path: &Path, snippets: &Snippets, backups: &mut config::Backups) -> Result<config::Saved, config::SaveError> {
-    config::save_protected(path, backups, MAX_FILE_BYTES, |text| parse(text).lossy(), |file| std::io::Write::write_all(file, serialize_capped(snippets).0.as_bytes()))
+pub fn save(
+    path: &Path,
+    snippets: &Snippets,
+    backups: &mut config::Backups,
+) -> Result<config::Saved, config::SaveError> {
+    config::save_protected(
+        path,
+        backups,
+        MAX_FILE_BYTES,
+        |text| parse(text).lossy(),
+        |file| std::io::Write::write_all(file, serialize_capped(snippets).0.as_bytes()),
+    )
 }
 
 #[cfg(test)]
@@ -689,11 +781,19 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn snippet(name: &str, text: &str, enter: bool) -> Snippet {
-        Snippet { name: name.to_owned(), description: String::new(), text: text.to_owned(), enter }
+        Snippet {
+            name: name.to_owned(),
+            description: String::new(),
+            text: text.to_owned(),
+            enter,
+        }
     }
 
     fn values(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
     }
 
     fn text_seg(text: &str) -> Segment {
@@ -708,7 +808,8 @@ mod tests {
 
     impl TempDir {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("patina-snippets-{name}-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("patina-snippets-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -725,14 +826,24 @@ mod tests {
 
     #[test]
     fn placeholders_are_found_between_text() {
-        assert_eq!(segments("ssh {{user}}@{{host}}"), [text_seg("ssh "), ph("user"), text_seg("@"), ph("host")]);
+        assert_eq!(
+            segments("ssh {{user}}@{{host}}"),
+            [text_seg("ssh "), ph("user"), text_seg("@"), ph("host")]
+        );
         assert_eq!(segments("{{a}}{{b}}"), [ph("a"), ph("b")], "adjacent");
         assert_eq!(segments("plain"), [text_seg("plain")]);
         assert_eq!(segments(""), Vec::<Segment>::new());
-        assert_eq!(segments("{{ spaced name }}"), [ph("spaced name")], "blanks around the name are ignored");
+        assert_eq!(
+            segments("{{ spaced name }}"),
+            [ph("spaced name")],
+            "blanks around the name are ignored"
+        );
         assert_eq!(segments("{{_x-1 y}}"), [ph("_x-1 y")]);
         assert_eq!(segments("ü{{ä}}"), [text_seg("ü{{ä}}")], "only ASCII names");
-        assert_eq!(segments("日本{{a}}語"), [text_seg("日本"), ph("a"), text_seg("語")]);
+        assert_eq!(
+            segments("日本{{a}}語"),
+            [text_seg("日本"), ph("a"), text_seg("語")]
+        );
     }
 
     #[test]
@@ -742,16 +853,29 @@ mod tests {
         assert_eq!(segments("a {{ b"), [text_seg("a {{ b")]);
         assert_eq!(segments("{{}}"), [text_seg("{{}}")]);
         assert_eq!(segments("{{  }}"), [text_seg("{{  }}")]);
-        assert_eq!(segments("{{1abc}}"), [text_seg("{{1abc}}")], "must not start with a digit");
+        assert_eq!(
+            segments("{{1abc}}"),
+            [text_seg("{{1abc}}")],
+            "must not start with a digit"
+        );
         assert_eq!(segments("{{a.b}}"), [text_seg("{{a.b}}")]);
         assert_eq!(segments("{{a}b}}"), [text_seg("{{a}b}}")]);
         // Nested and extra braces.
         assert_eq!(segments("{{{x}}}"), [text_seg("{"), ph("x"), text_seg("}")]);
-        assert_eq!(segments("{{{{x}}}}"), [text_seg("{{"), ph("x"), text_seg("}}")]);
+        assert_eq!(
+            segments("{{{{x}}}}"),
+            [text_seg("{{"), ph("x"), text_seg("}}")]
+        );
         assert_eq!(segments("{{a{{b}}"), [text_seg("{{a"), ph("b")]);
-        assert_eq!(segments("}}{{a}}{{"), [text_seg("}}"), ph("a"), text_seg("{{")]);
+        assert_eq!(
+            segments("}}{{a}}{{"),
+            [text_seg("}}"), ph("a"), text_seg("{{")]
+        );
         // A shell variable is not a placeholder.
-        assert_eq!(segments("echo ${HOME} ${{x}}"), [text_seg("echo ${HOME} $"), ph("x")]);
+        assert_eq!(
+            segments("echo ${HOME} ${{x}}"),
+            [text_seg("echo ${HOME} $"), ph("x")]
+        );
     }
 
     #[test]
@@ -763,7 +887,13 @@ mod tests {
         assert_eq!(segments(&text), [text_seg(&text)]);
         // Very long runs without a match stay linear and keep all text.
         let big = "{{".repeat(20_000);
-        let joined: String = segments(&big).into_iter().map(|s| match s { Segment::Text(t) => t, Segment::Placeholder(n) => n }).collect();
+        let joined: String = segments(&big)
+            .into_iter()
+            .map(|s| match s {
+                Segment::Text(t) => t,
+                Segment::Placeholder(n) => n,
+            })
+            .collect();
         assert_eq!(joined, big);
         let many = "{{a}}".repeat(5_000);
         assert_eq!(placeholders(&many), ["a"]);
@@ -771,9 +901,16 @@ mod tests {
 
     #[test]
     fn a_placeholder_used_twice_is_asked_once() {
-        assert_eq!(placeholders("{{b}} {{a}} {{b}} {{c}} {{a}}"), ["b", "a", "c"]);
+        assert_eq!(
+            placeholders("{{b}} {{a}} {{b}} {{c}} {{a}}"),
+            ["b", "a", "c"]
+        );
         assert!(placeholders("no placeholders").is_empty());
-        assert_eq!(placeholders("{{A}} {{a}}"), ["A", "a"], "names are case sensitive");
+        assert_eq!(
+            placeholders("{{A}} {{a}}"),
+            ["A", "a"],
+            "names are case sensitive"
+        );
     }
 
     #[test]
@@ -785,7 +922,11 @@ mod tests {
         assert_eq!(cut.chars().count(), MAX_VALUE_CHARS);
         let plain = "x".repeat(5 * 1024 * 1024);
         assert_eq!(sanitize_value(&plain), ("x".repeat(MAX_VALUE_CHARS), true));
-        assert!(started.elapsed() < std::time::Duration::from_secs(1), "took {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "took {:?}",
+            started.elapsed()
+        );
         // Exactly the limit is not a change.
         assert!(!sanitize_value(&"y".repeat(MAX_VALUE_CHARS)).1);
     }
@@ -793,11 +934,26 @@ mod tests {
     #[test]
     fn values_are_cleaned_and_inserted_verbatim() {
         assert_eq!(sanitize_value("plain"), ("plain".to_owned(), false));
-        assert_eq!(sanitize_value("a\tb"), ("a\tb".to_owned(), false), "a tab stays");
+        assert_eq!(
+            sanitize_value("a\tb"),
+            ("a\tb".to_owned(), false),
+            "a tab stays"
+        );
         assert_eq!(sanitize_value("a\nb\r\nc"), ("abc".to_owned(), true));
-        assert_eq!(sanitize_value("x\u{1b}[31my\u{7f}z\u{0}"), ("x[31myz".to_owned(), true));
-        assert_eq!(sanitize_value("a\u{202e}b"), ("ab".to_owned(), true), "bidi controls go");
-        assert_eq!(sanitize_value("'; rm -rf / #"), ("'; rm -rf / #".to_owned(), false), "no shell escaping");
+        assert_eq!(
+            sanitize_value("x\u{1b}[31my\u{7f}z\u{0}"),
+            ("x[31myz".to_owned(), true)
+        );
+        assert_eq!(
+            sanitize_value("a\u{202e}b"),
+            ("ab".to_owned(), true),
+            "bidi controls go"
+        );
+        assert_eq!(
+            sanitize_value("'; rm -rf / #"),
+            ("'; rm -rf / #".to_owned(), false),
+            "no shell escaping"
+        );
         assert_eq!(sanitize_value("ünï ✓"), ("ünï ✓".to_owned(), false));
         let long = "x".repeat(MAX_VALUE_CHARS + 10);
         let (cut, changed) = sanitize_value(&long);
@@ -811,9 +967,15 @@ mod tests {
         let text = render(&s.text, &values(&[("file", "a b.txt"), ("host", "web01")]));
         assert_eq!(text, "scp a b.txt web01:a b.txt # ");
         // A value is not scanned again.
-        assert_eq!(render("echo {{a}}", &values(&[("a", "{{b}}"), ("b", "no")])), "echo {{b}}");
+        assert_eq!(
+            render("echo {{a}}", &values(&[("a", "{{b}}"), ("b", "no")])),
+            "echo {{b}}"
+        );
         // A value with a line break cannot add a command, even if it was not cleaned before.
-        assert_eq!(render("echo {{a}}", &values(&[("a", "1\nrm -rf /\r\u{1b}")])), "echo 1rm -rf /");
+        assert_eq!(
+            render("echo {{a}}", &values(&[("a", "1\nrm -rf /\r\u{1b}")])),
+            "echo 1rm -rf /"
+        );
         // Text the user wrote keeps its line breaks.
         assert_eq!(render("a\nb {{x}}\n", &values(&[("x", "1")])), "a\nb 1\n");
         // Without placeholders the text is unchanged.
@@ -823,14 +985,28 @@ mod tests {
     #[test]
     fn insertion_carries_the_enter_flag() {
         let s = snippet("x", "ls {{dir}}", true);
-        assert_eq!(insertion(&s, &values(&[("dir", "/tmp")])), Insertion { text: "ls /tmp".into(), enter: true });
+        assert_eq!(
+            insertion(&s, &values(&[("dir", "/tmp")])),
+            Insertion {
+                text: "ls /tmp".into(),
+                enter: true
+            }
+        );
         let s = snippet("x", "ls", false);
         assert!(!insertion(&s, &HashMap::new()).enter);
     }
 
     #[test]
     fn the_preview_is_one_plain_line() {
-        let line = |text: &str, enter, max| preview_line(&Insertion { text: text.to_owned(), enter }, max);
+        let line = |text: &str, enter, max| {
+            preview_line(
+                &Insertion {
+                    text: text.to_owned(),
+                    enter,
+                },
+                max,
+            )
+        };
         assert_eq!(line("a\nb\tc", false, 50), "a↵b⇥c");
         assert_eq!(line("ls", true, 50), "ls ⏎");
         assert_eq!(line("a\u{1b}[31mb\u{202e}", false, 50), "a[31mb");
@@ -857,9 +1033,15 @@ mod tests {
         assert_eq!(sanitize_name("  a \t b\n"), Some("a b".to_owned()));
         assert_eq!(sanitize_name("\u{1b}\u{202e}"), None);
         assert_eq!(sanitize_name(""), None);
-        assert_eq!(sanitize_name(&"x".repeat(100)).unwrap().chars().count(), MAX_NAME_CHARS);
+        assert_eq!(
+            sanitize_name(&"x".repeat(100)).unwrap().chars().count(),
+            MAX_NAME_CHARS
+        );
         assert_eq!(sanitize_description("a\nb"), "a b");
-        assert_eq!(sanitize_description(&"y".repeat(500)).chars().count(), MAX_DESCRIPTION_CHARS);
+        assert_eq!(
+            sanitize_description(&"y".repeat(500)).chars().count(),
+            MAX_DESCRIPTION_CHARS
+        );
     }
 
     #[test]
@@ -869,11 +1051,20 @@ mod tests {
         assert_eq!(check_text(""), Err(TextProblem::Empty));
         assert_eq!(check_text(" \n\t"), Err(TextProblem::Empty));
         assert_eq!(check_text(&"x".repeat(MAX_TEXT_BYTES)), Ok(()));
-        assert_eq!(check_text(&"x".repeat(MAX_TEXT_BYTES + 1)), Err(TextProblem::TooLong));
-        let many: String = (0..=MAX_PLACEHOLDERS).map(|i| format!("{{{{p{i}}}}}")).collect();
+        assert_eq!(
+            check_text(&"x".repeat(MAX_TEXT_BYTES + 1)),
+            Err(TextProblem::TooLong)
+        );
+        let many: String = (0..=MAX_PLACEHOLDERS)
+            .map(|i| format!("{{{{p{i}}}}}"))
+            .collect();
         assert_eq!(check_text(&many), Err(TextProblem::TooManyPlaceholders));
         let same: String = (0..50).map(|_| "{{p}}").collect();
-        assert_eq!(check_text(&same), Ok(()), "the same placeholder twice counts once");
+        assert_eq!(
+            check_text(&same),
+            Ok(()),
+            "the same placeholder twice counts once"
+        );
     }
 
     #[test]
@@ -881,7 +1072,10 @@ mod tests {
         let mut list = Snippets::default();
         let a = list.add_new().unwrap();
         let b = list.add_new().unwrap();
-        assert_eq!((list.list[a].name.as_str(), list.list[b].name.as_str()), ("New snippet", "New snippet 2"));
+        assert_eq!(
+            (list.list[a].name.as_str(), list.list[b].name.as_str()),
+            ("New snippet", "New snippet 2")
+        );
         assert_eq!(list.list[a].text, STARTER_TEXT);
         assert_eq!(check_text(&list.list[a].text), Ok(()));
         let copy = list.duplicate(a).unwrap();
@@ -891,7 +1085,11 @@ mod tests {
         // Renaming: taken names (any case) and empty names are refused.
         assert_eq!(list.rename(a, "NEW SNIPPET 2"), Err(NameProblem::Taken));
         assert_eq!(list.rename(a, "  "), Err(NameProblem::Empty));
-        assert_eq!(list.rename(a, "New snippet"), Ok(()), "its own name is fine");
+        assert_eq!(
+            list.rename(a, "New snippet"),
+            Ok(()),
+            "its own name is fine"
+        );
         assert_eq!(list.rename(a, "  Disk\tusage "), Ok(()));
         assert_eq!(list.list[a].name, "Disk usage");
         // Moving.
@@ -905,14 +1103,20 @@ mod tests {
         assert!(!list.remove(99));
         assert_eq!(list.list.len(), 2);
         // The list is limited.
-        let mut full = Snippets { list: (0..MAX_SNIPPETS).map(|i| snippet(&format!("s{i}"), "x", false)).collect() };
+        let mut full = Snippets {
+            list: (0..MAX_SNIPPETS)
+                .map(|i| snippet(&format!("s{i}"), "x", false))
+                .collect(),
+        };
         assert_eq!(full.add_new(), None);
         assert_eq!(full.duplicate(0), None);
         full.list.push(snippet("extra", "x", false));
         full.limited();
         assert_eq!(full.list.len(), MAX_SNIPPETS);
         // A free name keeps within the limit of characters.
-        let long = Snippets { list: vec![snippet(&"n".repeat(MAX_NAME_CHARS), "x", false)] };
+        let long = Snippets {
+            list: vec![snippet(&"n".repeat(MAX_NAME_CHARS), "x", false)],
+        };
         assert!(long.free_name(&"n".repeat(MAX_NAME_CHARS)).chars().count() <= MAX_NAME_CHARS);
     }
 
@@ -922,9 +1126,19 @@ mod tests {
     fn the_file_round_trips_escapes_newlines_quotes_and_unicode() {
         let list = Snippets {
             list: vec![
-                Snippet { name: "Quote \"q\" and \\ back".into(), description: "Ünï ✓ — 日本".into(), text: "echo \"a\\b\"\n\tindented\n# not a comment\n[[snippet]]\n".into(), enter: true },
+                Snippet {
+                    name: "Quote \"q\" and \\ back".into(),
+                    description: "Ünï ✓ — 日本".into(),
+                    text: "echo \"a\\b\"\n\tindented\n# not a comment\n[[snippet]]\n".into(),
+                    enter: true,
+                },
                 snippet("Plain", "ls -la", false),
-                Snippet { name: "Placeholders".into(), description: String::new(), text: "scp {{file}} {{host}}:~".into(), enter: false },
+                Snippet {
+                    name: "Placeholders".into(),
+                    description: String::new(),
+                    text: "scp {{file}} {{host}}:~".into(),
+                    enter: false,
+                },
             ],
         };
         let text = serialize(&list);
@@ -939,7 +1153,12 @@ mod tests {
 
     #[test]
     fn an_empty_or_comment_only_file_has_no_snippets() {
-        for text in ["", "\n\n", "# only a comment\n", &serialize(&Snippets::default())] {
+        for text in [
+            "",
+            "\n\n",
+            "# only a comment\n",
+            &serialize(&Snippets::default()),
+        ] {
             let parsed = parse(text);
             assert!(parsed.snippets.list.is_empty());
             assert!(!parsed.lossy());
@@ -954,7 +1173,15 @@ mod tests {
         assert!(!parsed.lossy());
         assert_eq!(parsed.snippets.list.len(), 2);
         assert_eq!(parsed.snippets.list[0], snippet("Disk", "df -h", false));
-        assert_eq!(parsed.snippets.list[1], Snippet { name: "B".into(), description: "desc".into(), text: "a\nb".into(), enter: true });
+        assert_eq!(
+            parsed.snippets.list[1],
+            Snippet {
+                name: "B".into(),
+                description: "desc".into(),
+                text: "a\nb".into(),
+                enter: true
+            }
+        );
         // A BOM and Windows line ends are fine.
         let parsed = parse(&format!("\u{feff}{}", text.replace('\n', "\r\n")));
         assert_eq!(parsed.snippets.list.len(), 2);
@@ -964,7 +1191,9 @@ mod tests {
     fn broken_entries_are_dropped_and_counted_never_a_crash() {
         let long_name = "n".repeat(MAX_NAME_CHARS + 1);
         let long_text = "t".repeat(MAX_TEXT_BYTES + 1);
-        let many: String = (0..=MAX_PLACEHOLDERS).map(|i| format!("{{{{p{i}}}}}")).collect();
+        let many: String = (0..=MAX_PLACEHOLDERS)
+            .map(|i| format!("{{{{p{i}}}}}"))
+            .collect();
         let text = format!(
             "[[snippet]]\nname = \"ok\"\ntext = \"fine\"\n\
              [[snippet]]\nname = \"\"\ntext = \"empty name\"\n\
@@ -982,7 +1211,12 @@ mod tests {
              [[snippet]]\nname = \"last\"\ntext = \"survives\"\n"
         );
         let parsed = parse(&text);
-        let names: Vec<&str> = parsed.snippets.list.iter().map(|s| s.name.as_str()).collect();
+        let names: Vec<&str> = parsed
+            .snippets
+            .list
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
         assert_eq!(names, ["ok", "last"]);
         assert_eq!(parsed.dropped(), 12);
         assert!(parsed.lossy());
@@ -998,7 +1232,15 @@ mod tests {
     fn syntax_errors_unknown_sections_and_keys_are_counted() {
         let text = "version = 1\n[[snippet]]\nname = \"a\"\ntext = \"x\"\nnonsense\nname = \"again\"\ncolor = \"red\"\n[other]\nx = 1\n[[profile]]\nname = \"p\"\n[[snippet]]\nname = \"b\"\ntext = \"\"\"\nx\n\"\"\"\n";
         let parsed = parse(text);
-        assert_eq!(parsed.snippets.list.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(
+            parsed
+                .snippets
+                .list
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["a"]
+        );
         assert!(parsed.syntax_errors >= 2, "{}", parsed.syntax_errors);
         assert!(parsed.unknown >= 4);
         assert!(parsed.lossy());
@@ -1015,7 +1257,8 @@ mod tests {
         assert_eq!(parsed.snippets.list.len(), MAX_SNIPPETS);
         assert_eq!(parsed.over_limit, 5);
         assert!(parsed.notices().iter().any(|n| n.contains("200")));
-        let dup = "[[snippet]]\nname = \"a\"\ntext = \"1\"\n[[snippet]]\nname = \"A\"\ntext = \"2\"\n";
+        let dup =
+            "[[snippet]]\nname = \"a\"\ntext = \"1\"\n[[snippet]]\nname = \"A\"\ntext = \"2\"\n";
         let parsed = parse(dup);
         assert_eq!(parsed.snippets.list.len(), 1);
         assert_eq!(parsed.snippets.list[0].text, "1");
@@ -1045,9 +1288,17 @@ mod tests {
     fn saving_writes_a_private_file_atomically_and_reading_it_back_works() {
         let temp = TempDir::new("save");
         let path = temp.0.join("patina").join("snippets.toml");
-        let list = Snippets { list: vec![snippet("A", "echo a", true), snippet("B", "echo {{x}}", false)] };
+        let list = Snippets {
+            list: vec![
+                snippet("A", "echo a", true),
+                snippet("B", "echo {{x}}", false),
+            ],
+        };
         let mut backups = config::Backups::default();
-        assert_eq!(save(&path, &list, &mut backups).unwrap(), config::Saved::Written);
+        assert_eq!(
+            save(&path, &list, &mut backups).unwrap(),
+            config::Saved::Written
+        );
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(path.parent().unwrap()), 0o700);
         match reload_from(&path) {
@@ -1058,7 +1309,10 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // No temporary file is left behind.
-        let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
         assert_eq!(leftovers, ["snippets.toml"]);
         // A symbolic link in the way is replaced, not followed.
         let target = temp.0.join("target.txt");
@@ -1076,14 +1330,33 @@ mod tests {
         let path = temp.0.join("snippets.toml");
         std::fs::write(&path, "[[snippet]]\nname = \"a\"\ntext = \"x\"\n[[snippet]]\nname = \"a\"\ntext = \"dup\"\n# my note\nbroken line\n").unwrap();
         let mut backups = config::Backups::default();
-        let saved = save(&path, &Snippets { list: vec![snippet("a", "x", false)] }, &mut backups).unwrap();
+        let saved = save(
+            &path,
+            &Snippets {
+                list: vec![snippet("a", "x", false)],
+            },
+            &mut backups,
+        )
+        .unwrap();
         let backup = temp.0.join("snippets.toml.bak");
         assert_eq!(saved, config::Saved::BackedUp(backup.clone()));
-        assert!(std::fs::read_to_string(&backup).unwrap().contains("my note"));
+        assert!(std::fs::read_to_string(&backup)
+            .unwrap()
+            .contains("my note"));
         assert_eq!(mode(&backup), 0o600);
         // A clean file needs no backup.
         std::fs::remove_file(&backup).unwrap();
-        assert_eq!(save(&path, &Snippets { list: vec![snippet("a", "y", false)] }, &mut backups).unwrap(), config::Saved::Written);
+        assert_eq!(
+            save(
+                &path,
+                &Snippets {
+                    list: vec![snippet("a", "y", false)]
+                },
+                &mut backups
+            )
+            .unwrap(),
+            config::Saved::Written
+        );
         assert!(!backup.exists());
     }
 
@@ -1092,7 +1365,11 @@ mod tests {
         let temp = TempDir::new("broken");
         let path = temp.0.join("snippets.toml");
         assert_eq!(reload_from(&path), Reload::Missing);
-        std::fs::write(&path, "[[snippet]]\nname = \"good\"\ntext = \"x\"\n[[snippet]]\nname = \"\"\ntext = \"y\"\n").unwrap();
+        std::fs::write(
+            &path,
+            "[[snippet]]\nname = \"good\"\ntext = \"x\"\n[[snippet]]\nname = \"\"\ntext = \"y\"\n",
+        )
+        .unwrap();
         match reload_from(&path) {
             Reload::Loaded(loaded) => {
                 assert_eq!(loaded.snippets.list.len(), 1);
@@ -1112,7 +1389,10 @@ mod tests {
         // A directory instead of a file does not crash either.
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(matches!(reload_from(&path), Reload::Unusable(_) | Reload::Missing));
+        assert!(matches!(
+            reload_from(&path),
+            Reload::Unusable(_) | Reload::Missing
+        ));
     }
 
     /// 150 snippets of 8 KB are more than the 1 MiB of the config file but a legal list: they are read back.
@@ -1122,7 +1402,11 @@ mod tests {
     fn large_lists_fit_and_the_writer_never_exceeds_the_limit() {
         let temp = TempDir::new("large");
         let path = temp.0.join("snippets.toml");
-        let big = Snippets { list: (0..150).map(|i| snippet(&format!("S{i}"), &"x".repeat(MAX_TEXT_BYTES), false)).collect() };
+        let big = Snippets {
+            list: (0..150)
+                .map(|i| snippet(&format!("S{i}"), &"x".repeat(MAX_TEXT_BYTES), false))
+                .collect(),
+        };
         let (text, omitted) = serialize_capped(&big);
         assert_eq!((omitted, text.len() > (1 << 20)), (0, true));
         save(&path, &big, &mut config::Backups::default()).unwrap();
@@ -1130,12 +1414,22 @@ mod tests {
             Reload::Loaded(loaded) => assert_eq!(loaded.snippets.list.len(), 150),
             other => panic!("{other:?}"),
         }
-        let worst = Snippets { list: (0..MAX_SNIPPETS).map(|i| snippet(&format!("W{i}"), &"a\n".repeat(MAX_TEXT_BYTES / 2), false)).collect() };
+        let worst = Snippets {
+            list: (0..MAX_SNIPPETS)
+                .map(|i| snippet(&format!("W{i}"), &"a\n".repeat(MAX_TEXT_BYTES / 2), false))
+                .collect(),
+        };
         let (text, omitted) = serialize_capped(&worst);
-        assert!(omitted > 0 && text.len() as u64 <= MAX_FILE_BYTES, "{omitted} {}", text.len());
+        assert!(
+            omitted > 0 && text.len() as u64 <= MAX_FILE_BYTES,
+            "{omitted} {}",
+            text.len()
+        );
         save(&path, &worst, &mut config::Backups::default()).unwrap();
         match reload_from(&path) {
-            Reload::Loaded(loaded) => assert_eq!(loaded.snippets.list.len(), MAX_SNIPPETS - omitted),
+            Reload::Loaded(loaded) => {
+                assert_eq!(loaded.snippets.list.len(), MAX_SNIPPETS - omitted)
+            }
             other => panic!("{other:?}"),
         }
     }
@@ -1148,7 +1442,11 @@ mod tests {
         assert_eq!(parsed.snippets.list.len(), 1);
         assert_eq!(parsed.snippets.list[0].text, "a\tb");
         let parsed = parse("[[snippet]]\nname = \"A\"\ntext = \"echo a\"\n[[snippet.extra]]\nname = \"B\"\ntext = \"echo b\"\ntext = \"x\"\n");
-        assert_eq!(parsed.snippets.list.len(), 1, "the keys of the broken header are not added to entry A");
+        assert_eq!(
+            parsed.snippets.list.len(),
+            1,
+            "the keys of the broken header are not added to entry A"
+        );
         assert_eq!(parsed.snippets.list[0].text, "echo a");
         assert!(parsed.lossy());
     }
@@ -1161,6 +1459,9 @@ mod tests {
             assert_eq!(path.file_name().unwrap(), "snippets.toml");
             assert_eq!(path.parent(), config.parent());
         }
-        assert_eq!(path_beside(Path::new("/a/b/config.toml")), Path::new("/a/b/snippets.toml"));
+        assert_eq!(
+            path_beside(Path::new("/a/b/config.toml")),
+            Path::new("/a/b/snippets.toml")
+        );
     }
 }

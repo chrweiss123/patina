@@ -251,7 +251,9 @@ impl Action {
             Action::NextTab => ctrl(ChordKey::Named(NamedKey::PageDown)),
             Action::PrevTab => ctrl(ChordKey::Named(NamedKey::PageUp)),
             Action::MoveTabLeft => Chord::new(true, true, false, ChordKey::Named(NamedKey::PageUp)),
-            Action::MoveTabRight => Chord::new(true, true, false, ChordKey::Named(NamedKey::PageDown)),
+            Action::MoveTabRight => {
+                Chord::new(true, true, false, ChordKey::Named(NamedKey::PageDown))
+            }
             Action::SplitBelow => ctrl_shift('o'),
             Action::SplitBeside => ctrl_shift('e'),
             Action::ClosePane => ctrl_shift('w'),
@@ -385,20 +387,31 @@ impl NamedKey {
                 return Some(NamedKey::F(n));
             }
         }
-        Self::NAMES.iter().find(|(_, config, _)| *config == name).map(|(key, _, _)| *key)
+        Self::NAMES
+            .iter()
+            .find(|(_, config, _)| *config == name)
+            .map(|(key, _, _)| *key)
     }
 
     fn config_name(self) -> String {
         match self {
             NamedKey::F(n) => format!("f{n}"),
-            other => Self::NAMES.iter().find(|(key, _, _)| *key == other).map_or("", |(_, c, _)| c).to_owned(),
+            other => Self::NAMES
+                .iter()
+                .find(|(key, _, _)| *key == other)
+                .map_or("", |(_, c, _)| c)
+                .to_owned(),
         }
     }
 
     fn display_name(self) -> String {
         match self {
             NamedKey::F(n) => format!("F{n}"),
-            other => Self::NAMES.iter().find(|(key, _, _)| *key == other).map_or("", |(_, _, d)| d).to_owned(),
+            other => Self::NAMES
+                .iter()
+                .find(|(key, _, _)| *key == other)
+                .map_or("", |(_, _, d)| d)
+                .to_owned(),
         }
     }
 }
@@ -490,12 +503,18 @@ impl Conflict {
     /// Message in the current UI language.
     pub fn message(self) -> String {
         match self {
-            Conflict::Reserved(Reserved::FixedKey) => tr("This key is reserved and cannot be used.").to_owned(),
-            Conflict::Reserved(Reserved::NeedsModifier) => tr("Shortcuts need Ctrl or Alt.").to_owned(),
+            Conflict::Reserved(Reserved::FixedKey) => {
+                tr("This key is reserved and cannot be used.").to_owned()
+            }
+            Conflict::Reserved(Reserved::NeedsModifier) => {
+                tr("Shortcuts need Ctrl or Alt.").to_owned()
+            }
             Conflict::Reserved(Reserved::ControlCode) => {
                 tr("This combination is a terminal control code and cannot be used.").to_owned()
             }
-            Conflict::Taken(action) => tr("Already used by \"{action}\".").replace("{action}", action.label()),
+            Conflict::Taken(action) => {
+                tr("Already used by \"{action}\".").replace("{action}", action.label())
+            }
         }
     }
 }
@@ -515,7 +534,12 @@ impl Chord {
             }
             named => (named, shift),
         };
-        Chord { ctrl, shift, alt, key }
+        Chord {
+            ctrl,
+            shift,
+            alt,
+            key,
+        }
     }
 
     /// Parses `ctrl+shift+t` style text (case-insensitive).
@@ -537,7 +561,11 @@ impl Chord {
             ("", text.as_str())
         };
         let (mut ctrl, mut shift, mut alt) = (false, false, false);
-        let parts = if modifier_part.is_empty() { Vec::new() } else { modifier_part.split('+').map(str::trim).collect() };
+        let parts = if modifier_part.is_empty() {
+            Vec::new()
+        } else {
+            modifier_part.split('+').map(str::trim).collect()
+        };
         for part in parts {
             let flag = match part {
                 "ctrl" | "control" => &mut ctrl,
@@ -559,7 +587,9 @@ impl Chord {
         }
         let key = if let Some(named) = NamedKey::parse(key_part) {
             ChordKey::Named(named)
-        } else if let Some((symbol, _, _)) = SYMBOLS.iter().find(|(_, config, _)| *config == key_part) {
+        } else if let Some((symbol, _, _)) =
+            SYMBOLS.iter().find(|(_, config, _)| *config == key_part)
+        {
             ChordKey::Char(*symbol)
         } else if key_part == "equals" {
             ChordKey::Char('+')
@@ -588,8 +618,16 @@ impl Chord {
 
     fn format(&self, display: bool) -> String {
         let mut parts: Vec<String> = Vec::new();
-        let names = if display { ["Ctrl", "Shift", "Alt"] } else { ["ctrl", "shift", "alt"] };
-        for (set, name) in [(self.ctrl, names[0]), (self.shift, names[1]), (self.alt, names[2])] {
+        let names = if display {
+            ["Ctrl", "Shift", "Alt"]
+        } else {
+            ["ctrl", "shift", "alt"]
+        };
+        for (set, name) in [
+            (self.ctrl, names[0]),
+            (self.shift, names[1]),
+            (self.alt, names[2]),
+        ] {
             if set {
                 parts.push(name.to_owned());
             }
@@ -621,14 +659,21 @@ impl Chord {
             Key::Named(named) => ChordKey::Named(NamedKey::from_iced(*named)?),
             Key::Unidentified => return None,
         };
-        Some(Chord::new(modifiers.control(), modifiers.shift(), modifiers.alt(), key))
+        Some(Chord::new(
+            modifiers.control(),
+            modifiers.shift(),
+            modifiers.alt(),
+            key,
+        ))
     }
 
     /// Checks the reservation rules from the module docs.
     pub fn check_assignable(&self) -> Result<(), Reserved> {
         match self.key {
             ChordKey::Named(NamedKey::Escape | NamedKey::Enter) => return Err(Reserved::FixedKey),
-            ChordKey::Char('c') if self.alt && !self.ctrl && !self.shift => return Err(Reserved::FixedKey),
+            ChordKey::Char('c') if self.alt && !self.ctrl && !self.shift => {
+                return Err(Reserved::FixedKey)
+            }
             _ => {}
         }
         if !self.ctrl && !self.alt && !matches!(self.key, ChordKey::Named(NamedKey::F(_))) {
@@ -636,7 +681,9 @@ impl Chord {
         }
         // The keys `keys::encode` turns into a control code with Ctrl alone.
         let control_code = match self.key {
-            ChordKey::Char(c) => is_letter(c) || matches!(c, '2'..='8' | '@' | '[' | '\\' | ']' | '^' | '/' | '?'),
+            ChordKey::Char(c) => {
+                is_letter(c) || matches!(c, '2'..='8' | '@' | '[' | '\\' | ']' | '^' | '/' | '?')
+            }
             ChordKey::Named(named) => named == NamedKey::Space,
         };
         if self.ctrl && !self.shift && !self.alt && control_code {
@@ -669,12 +716,17 @@ pub struct Keymap {
 
 impl Default for Keymap {
     fn default() -> Self {
-        Keymap { chords: Action::ALL.map(Action::default_chord) }
+        Keymap {
+            chords: Action::ALL.map(Action::default_chord),
+        }
     }
 }
 
 fn index(action: Action) -> usize {
-    Action::ALL.iter().position(|a| *a == action).expect("every action is in ALL")
+    Action::ALL
+        .iter()
+        .position(|a| *a == action)
+        .expect("every action is in ALL")
 }
 
 impl Keymap {
@@ -691,7 +743,10 @@ impl Keymap {
                 continue;
             };
             match Chord::parse(text) {
-                Err(err) => notices.push(format!("Invalid shortcut for \"{}\" ({err}); using the default.", action.id())),
+                Err(err) => notices.push(format!(
+                    "Invalid shortcut for \"{}\" ({err}); using the default.",
+                    action.id()
+                )),
                 Ok(chord) => match chord.check_assignable() {
                     Err(_) => notices.push(format!(
                         "Shortcut \"{text}\" for \"{}\" is reserved; using the default.",
@@ -711,7 +766,11 @@ impl Keymap {
                     if keymap.chord(*first) != keymap.chord(*second) {
                         continue;
                     }
-                    let victim = if keymap.is_default(*second) { *first } else { *second };
+                    let victim = if keymap.is_default(*second) {
+                        *first
+                    } else {
+                        *second
+                    };
                     notices.push(format!(
                         "Shortcut \"{}\" is used twice; \"{}\" uses its default again.",
                         keymap.chord(victim),
@@ -740,7 +799,11 @@ impl Keymap {
                 continue;
             }
             let new = action.default_chord();
-            let taken = |chord: Chord| Action::ALL.into_iter().any(|other| other != action && self.chord(other) == chord);
+            let taken = |chord: Chord| {
+                Action::ALL
+                    .into_iter()
+                    .any(|other| other != action && self.chord(other) == chord)
+            };
             if let Ok(old) = Chord::parse(old) {
                 if taken(new) && !taken(old) {
                     self.chords[index(action)] = old;
@@ -760,7 +823,9 @@ impl Keymap {
 
     /// The other action that already uses `chord`, if any.
     pub fn conflict(&self, action: Action, chord: &Chord) -> Option<Action> {
-        Action::ALL.into_iter().find(|other| *other != action && self.chord(*other) == *chord)
+        Action::ALL
+            .into_iter()
+            .find(|other| *other != action && self.chord(*other) == *chord)
     }
 
     /// Assigns a chord; refuses reserved chords and chords used by another action.
@@ -792,21 +857,36 @@ impl Keymap {
         Action::ALL
             .into_iter()
             .filter(|action| !self.is_default(*action))
-            .map(|action| (action.id().to_owned(), self.chord(action).to_config_string()))
+            .map(|action| {
+                (
+                    action.id().to_owned(),
+                    self.chord(action).to_config_string(),
+                )
+            })
             .collect()
     }
 
     /// The action bound to a key event; `text` is the text the key produced.
-    pub fn action_for(&self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Option<Action> {
+    pub fn action_for(
+        &self,
+        key: &Key,
+        modifiers: Modifiers,
+        text: Option<&str>,
+    ) -> Option<Action> {
         let chord = Chord::from_event(key, modifiers)?;
         // Shift is dropped for symbols, so Ctrl+Shift+- would match Ctrl+Minus. If
         // the shifted key gives a control code (Ctrl+_ = 0x1f, the readline undo;
         // Ctrl+{ = ESC; Ctrl+~ = 0x1e), the terminal gets it instead.
-        let shifted_symbol = modifiers.control() && modifiers.shift() && matches!(chord.key, ChordKey::Char(_)) && !chord.shift;
+        let shifted_symbol = modifiers.control()
+            && modifiers.shift()
+            && matches!(chord.key, ChordKey::Char(_))
+            && !chord.shift;
         if shifted_symbol && crate::keys::control_char(text).is_some() {
             return None;
         }
-        Action::ALL.into_iter().find(|action| self.chord(*action) == chord)
+        Action::ALL
+            .into_iter()
+            .find(|action| self.chord(*action) == chord)
     }
 }
 
@@ -846,7 +926,10 @@ mod tests {
             assert_eq!(chord(text).to_config_string(), text);
         }
         assert_eq!(chord("Ctrl+Shift+T").to_config_string(), "ctrl+shift+t");
-        assert_eq!(chord(" CTRL + SHIFT + PageUp ").to_config_string(), "ctrl+shift+pageup");
+        assert_eq!(
+            chord(" CTRL + SHIFT + PageUp ").to_config_string(),
+            "ctrl+shift+pageup"
+        );
         assert_eq!(chord("control+x"), chord("ctrl+x"));
         // The plus key itself, literal and spelled out.
         assert_eq!(chord("ctrl++"), chord("ctrl+plus"));
@@ -890,9 +973,24 @@ mod tests {
             .map(|c| character(&c.to_string()))
             .collect();
         for named in [
-            Named::ArrowLeft, Named::ArrowRight, Named::ArrowUp, Named::ArrowDown, Named::PageUp,
-            Named::PageDown, Named::Home, Named::End, Named::Insert, Named::Delete, Named::Backspace,
-            Named::Space, Named::Tab, Named::Enter, Named::Escape, Named::F1, Named::F7, Named::F12,
+            Named::ArrowLeft,
+            Named::ArrowRight,
+            Named::ArrowUp,
+            Named::ArrowDown,
+            Named::PageUp,
+            Named::PageDown,
+            Named::Home,
+            Named::End,
+            Named::Insert,
+            Named::Delete,
+            Named::Backspace,
+            Named::Space,
+            Named::Tab,
+            Named::Enter,
+            Named::Escape,
+            Named::F1,
+            Named::F7,
+            Named::F12,
         ] {
             keys.push(Key::Named(named));
         }
@@ -913,7 +1011,11 @@ mod tests {
                     continue;
                 };
                 let text = event_chord.to_config_string();
-                assert_eq!(Chord::parse(&text), Ok(event_chord), "{key:?} {modifiers:?} -> {text:?}");
+                assert_eq!(
+                    Chord::parse(&text),
+                    Ok(event_chord),
+                    "{key:?} {modifiers:?} -> {text:?}"
+                );
                 checked += 1;
             }
         }
@@ -926,12 +1028,24 @@ mod tests {
         let minus = character("-");
         // Ctrl+Shift+- produces Ctrl+_ (0x1f): readline undo, not zoom out.
         assert_eq!(keymap.action_for(&minus, CS, Some("\u{1f}")), None);
-        assert_eq!(keymap.action_for(&minus, CS, Some("_")), Some(Action::ZoomOut));
-        assert_eq!(keymap.action_for(&minus, Modifiers::CTRL, Some("-")), Some(Action::ZoomOut));
+        assert_eq!(
+            keymap.action_for(&minus, CS, Some("_")),
+            Some(Action::ZoomOut)
+        );
+        assert_eq!(
+            keymap.action_for(&minus, Modifiers::CTRL, Some("-")),
+            Some(Action::ZoomOut)
+        );
         // Ctrl+Shift+= (US) gives "+", no control code: still zoom in.
-        assert_eq!(keymap.action_for(&character("="), CS, Some("+")), Some(Action::ZoomIn));
+        assert_eq!(
+            keymap.action_for(&character("="), CS, Some("+")),
+            Some(Action::ZoomIn)
+        );
         // Letters keep their shortcuts even though Ctrl+Shift+C produces ETX.
-        assert_eq!(keymap.action_for(&character("c"), CS, Some("\u{3}")), Some(Action::Copy));
+        assert_eq!(
+            keymap.action_for(&character("c"), CS, Some("\u{3}")),
+            Some(Action::Copy)
+        );
     }
 
     #[test]
@@ -952,28 +1066,59 @@ mod tests {
             let control = ((letter as u8 - b'a' + 1) as char).to_string();
             for key in [letter.to_string(), letter.to_ascii_uppercase().to_string()] {
                 for text in [Some(control.as_str()), Some(key.as_str()), None] {
-                    assert_eq!(keymap.action_for(&character(&key), CS, text), Some(action), "{key:?} {text:?}");
+                    assert_eq!(
+                        keymap.action_for(&character(&key), CS, text),
+                        Some(action),
+                        "{key:?} {text:?}"
+                    );
                 }
             }
         }
-        assert_eq!(keymap.action_for(&character("f"), CS, Some("\u{6}")), Some(Action::Search));
+        assert_eq!(
+            keymap.action_for(&character("f"), CS, Some("\u{6}")),
+            Some(Action::Search)
+        );
     }
 
     #[test]
     fn word_editing_shortcuts() {
         let keymap = Keymap::default();
         let key = |named, modifiers| pressed(&keymap, Key::Named(named), modifiers);
-        assert_eq!(key(Named::Backspace, Modifiers::CTRL), Some(Action::DeleteWordLeft));
-        assert_eq!(key(Named::Delete, Modifiers::CTRL), Some(Action::DeleteWordRight));
-        assert_eq!(key(Named::ArrowLeft, Modifiers::CTRL), Some(Action::WordLeft));
-        assert_eq!(key(Named::ArrowRight, Modifiers::CTRL), Some(Action::WordRight));
+        assert_eq!(
+            key(Named::Backspace, Modifiers::CTRL),
+            Some(Action::DeleteWordLeft)
+        );
+        assert_eq!(
+            key(Named::Delete, Modifiers::CTRL),
+            Some(Action::DeleteWordRight)
+        );
+        assert_eq!(
+            key(Named::ArrowLeft, Modifiers::CTRL),
+            Some(Action::WordLeft)
+        );
+        assert_eq!(
+            key(Named::ArrowRight, Modifiers::CTRL),
+            Some(Action::WordRight)
+        );
         // Other modifiers keep their own meaning (Alt+Left moves the focus).
-        for named in [Named::Backspace, Named::Delete, Named::ArrowLeft, Named::ArrowRight] {
+        for named in [
+            Named::Backspace,
+            Named::Delete,
+            Named::ArrowLeft,
+            Named::ArrowRight,
+        ] {
             assert_eq!(key(named, Modifiers::empty()), None, "{named:?}");
             assert_eq!(key(named, CS), None, "{named:?}");
-            assert_eq!(key(named, Modifiers::CTRL | Modifiers::ALT), None, "{named:?}");
+            assert_eq!(
+                key(named, Modifiers::CTRL | Modifiers::ALT),
+                None,
+                "{named:?}"
+            );
         }
-        assert_eq!(key(Named::ArrowLeft, Modifiers::ALT), Some(Action::FocusLeft));
+        assert_eq!(
+            key(Named::ArrowLeft, Modifiers::ALT),
+            Some(Action::FocusLeft)
+        );
         // The readline sequences.
         assert_eq!(Action::DeleteWordLeft.shell_bytes(), Some(&b"\x1b\x7f"[..]));
         assert_eq!(Action::DeleteWordRight.shell_bytes(), Some(&b"\x1bd"[..]));
@@ -981,15 +1126,30 @@ mod tests {
         assert_eq!(Action::WordRight.shell_bytes(), Some(&b"\x1bf"[..]));
         assert_eq!(Action::Copy.shell_bytes(), None);
         // Config names and display form.
-        assert_eq!(Action::DeleteWordLeft.default_chord().to_config_string(), "ctrl+backspace");
-        assert_eq!(Action::DeleteWordRight.default_chord().to_string(), "Ctrl+Delete");
-        assert_eq!(Action::WordLeft.default_chord().to_config_string(), "ctrl+left");
+        assert_eq!(
+            Action::DeleteWordLeft.default_chord().to_config_string(),
+            "ctrl+backspace"
+        );
+        assert_eq!(
+            Action::DeleteWordRight.default_chord().to_string(),
+            "Ctrl+Delete"
+        );
+        assert_eq!(
+            Action::WordLeft.default_chord().to_config_string(),
+            "ctrl+left"
+        );
         assert_eq!(Action::from_id("word_right"), Some(Action::WordRight));
         // Changeable like every other shortcut; the old chord is free afterwards.
         let mut keymap = Keymap::default();
         keymap.set(Action::WordLeft, chord("alt+b")).unwrap();
-        assert_eq!(pressed(&keymap, character("b"), Modifiers::ALT), Some(Action::WordLeft));
-        assert_eq!(pressed(&keymap, Key::Named(Named::ArrowLeft), Modifiers::CTRL), None);
+        assert_eq!(
+            pressed(&keymap, character("b"), Modifiers::ALT),
+            Some(Action::WordLeft)
+        );
+        assert_eq!(
+            pressed(&keymap, Key::Named(Named::ArrowLeft), Modifiers::CTRL),
+            None
+        );
         let (restored, notices) = Keymap::from_overrides(&keymap.overrides());
         assert!(notices.is_empty(), "{notices:?}");
         assert_eq!(restored, keymap);
@@ -1010,7 +1170,17 @@ mod tests {
         assert_eq!(Chord::parse("   "), Err(ParseError::Empty));
         assert_eq!(Chord::parse("ctrl"), Err(ParseError::ModifierOnly));
         assert_eq!(Chord::parse("ctrl+shift"), Err(ParseError::ModifierOnly));
-        for bad in ["ctrl+", "ctrl+shift+", "ctrl++x", "ctrl+ctrl+x", "ctrl+banana", "ctrl+f13", "ctrl+ab", "foo+x", "ctrl+shift+alt"] {
+        for bad in [
+            "ctrl+",
+            "ctrl+shift+",
+            "ctrl++x",
+            "ctrl+ctrl+x",
+            "ctrl+banana",
+            "ctrl+f13",
+            "ctrl+ab",
+            "foo+x",
+            "ctrl+shift+alt",
+        ] {
             assert!(Chord::parse(bad).is_err(), "{bad}");
         }
     }
@@ -1042,12 +1212,32 @@ mod tests {
             ("h", Action::ConnectToHost),
         ] {
             // Upper and lower case both arrive depending on the layout.
-            assert_eq!(pressed(&keymap, character(letter), CS), Some(action), "{letter}");
-            assert_eq!(pressed(&keymap, character(&letter.to_uppercase()), CS), Some(action), "{letter}");
+            assert_eq!(
+                pressed(&keymap, character(letter), CS),
+                Some(action),
+                "{letter}"
+            );
+            assert_eq!(
+                pressed(&keymap, character(&letter.to_uppercase()), CS),
+                Some(action),
+                "{letter}"
+            );
             // Without Shift or with Alt added it is plain terminal input.
-            assert_eq!(pressed(&keymap, character(letter), Modifiers::CTRL), None, "{letter}");
-            assert_eq!(pressed(&keymap, character(letter), CS | Modifiers::ALT), None, "{letter}");
-            assert_eq!(pressed(&keymap, character(letter), Modifiers::empty()), None, "{letter}");
+            assert_eq!(
+                pressed(&keymap, character(letter), Modifiers::CTRL),
+                None,
+                "{letter}"
+            );
+            assert_eq!(
+                pressed(&keymap, character(letter), CS | Modifiers::ALT),
+                None,
+                "{letter}"
+            );
+            assert_eq!(
+                pressed(&keymap, character(letter), Modifiers::empty()),
+                None,
+                "{letter}"
+            );
         }
     }
 
@@ -1056,7 +1246,10 @@ mod tests {
         let keymap = Keymap::default();
         let page = |named, modifiers| pressed(&keymap, Key::Named(named), modifiers);
         assert_eq!(page(Named::PageUp, Modifiers::CTRL), Some(Action::PrevTab));
-        assert_eq!(page(Named::PageDown, Modifiers::CTRL), Some(Action::NextTab));
+        assert_eq!(
+            page(Named::PageDown, Modifiers::CTRL),
+            Some(Action::NextTab)
+        );
         assert_eq!(page(Named::PageUp, CS), Some(Action::MoveTabLeft));
         assert_eq!(page(Named::PageDown, CS), Some(Action::MoveTabRight));
         assert_eq!(page(Named::PageUp, Modifiers::empty()), None);
@@ -1068,13 +1261,28 @@ mod tests {
     fn focus_shortcuts_need_exactly_alt() {
         let keymap = Keymap::default();
         let arrow = |named, modifiers| pressed(&keymap, Key::Named(named), modifiers);
-        assert_eq!(arrow(Named::ArrowLeft, Modifiers::ALT), Some(Action::FocusLeft));
-        assert_eq!(arrow(Named::ArrowRight, Modifiers::ALT), Some(Action::FocusRight));
+        assert_eq!(
+            arrow(Named::ArrowLeft, Modifiers::ALT),
+            Some(Action::FocusLeft)
+        );
+        assert_eq!(
+            arrow(Named::ArrowRight, Modifiers::ALT),
+            Some(Action::FocusRight)
+        );
         assert_eq!(arrow(Named::ArrowUp, Modifiers::ALT), Some(Action::FocusUp));
-        assert_eq!(arrow(Named::ArrowDown, Modifiers::ALT), Some(Action::FocusDown));
+        assert_eq!(
+            arrow(Named::ArrowDown, Modifiers::ALT),
+            Some(Action::FocusDown)
+        );
         assert_eq!(arrow(Named::ArrowLeft, Modifiers::empty()), None);
-        assert_eq!(arrow(Named::ArrowLeft, Modifiers::ALT | Modifiers::CTRL), None);
-        assert_eq!(arrow(Named::ArrowLeft, Modifiers::ALT | Modifiers::SHIFT), None);
+        assert_eq!(
+            arrow(Named::ArrowLeft, Modifiers::ALT | Modifiers::CTRL),
+            None
+        );
+        assert_eq!(
+            arrow(Named::ArrowLeft, Modifiers::ALT | Modifiers::SHIFT),
+            None
+        );
         // Alt plus a character is never a focus move.
         assert_eq!(pressed(&keymap, character("x"), Modifiers::ALT), None);
     }
@@ -1083,7 +1291,11 @@ mod tests {
     fn zoom_matches_layout_variants() {
         let keymap = Keymap::default();
         let ctrl = |text: &str, shift: bool| {
-            pressed(&keymap, character(text), if shift { CS } else { Modifiers::CTRL })
+            pressed(
+                &keymap,
+                character(text),
+                if shift { CS } else { Modifiers::CTRL },
+            )
         };
         // "+" own key (German layout, numpad), "=" and Shift+"=" (other layouts).
         for (text, shift) in [("+", false), ("+", true), ("=", false), ("=", true)] {
@@ -1095,8 +1307,14 @@ mod tests {
         assert_eq!(ctrl("0", false), Some(Action::ZoomReset));
         assert_eq!(ctrl("0", true), Some(Action::ZoomReset));
         assert_eq!(pressed(&keymap, character("+"), Modifiers::empty()), None);
-        assert_eq!(pressed(&keymap, character("+"), Modifiers::CTRL | Modifiers::ALT), None);
-        assert_eq!(pressed(&keymap, character(","), Modifiers::CTRL), Some(Action::OpenSettings));
+        assert_eq!(
+            pressed(&keymap, character("+"), Modifiers::CTRL | Modifiers::ALT),
+            None
+        );
+        assert_eq!(
+            pressed(&keymap, character(","), Modifiers::CTRL),
+            Some(Action::OpenSettings)
+        );
     }
 
     #[test]
@@ -1104,7 +1322,10 @@ mod tests {
         let keymap = Keymap::default();
         assert_eq!(pressed(&keymap, Key::Unidentified, Modifiers::CTRL), None);
         assert_eq!(pressed(&keymap, Key::Named(Named::Shift), CS), None);
-        assert_eq!(pressed(&keymap, Key::Named(Named::Control), Modifiers::CTRL), None);
+        assert_eq!(
+            pressed(&keymap, Key::Named(Named::Control), Modifiers::CTRL),
+            None
+        );
         assert_eq!(pressed(&keymap, character("ab"), CS), None);
     }
 
@@ -1140,10 +1361,29 @@ mod tests {
         assert_eq!(reserved("ctrl+c"), Err(Reserved::ControlCode));
         assert_eq!(reserved("ctrl+bracketleft"), Err(Reserved::ControlCode));
         // Everything else that `keys::encode` turns into a control code with Ctrl alone.
-        for text in ["ctrl+space", "ctrl+2", "ctrl+5", "ctrl+8", "ctrl+slash", "ctrl+@", "ctrl+^", "ctrl+?", "ctrl+backslash"] {
+        for text in [
+            "ctrl+space",
+            "ctrl+2",
+            "ctrl+5",
+            "ctrl+8",
+            "ctrl+slash",
+            "ctrl+@",
+            "ctrl+^",
+            "ctrl+?",
+            "ctrl+backslash",
+        ] {
             assert_eq!(reserved(text), Err(Reserved::ControlCode), "{text}");
         }
-        for text in ["ctrl+shift+space", "ctrl+alt+space", "ctrl+alt+2", "ctrl+1", "ctrl+9", "ctrl+0", "ctrl+#", "ctrl+<"] {
+        for text in [
+            "ctrl+shift+space",
+            "ctrl+alt+space",
+            "ctrl+alt+2",
+            "ctrl+1",
+            "ctrl+9",
+            "ctrl+0",
+            "ctrl+#",
+            "ctrl+<",
+        ] {
             assert_eq!(reserved(text), Ok(()), "{text}");
         }
         assert_eq!(reserved("f5"), Ok(()));
@@ -1172,8 +1412,15 @@ mod tests {
         let mut keymap = Keymap::default();
         let paste = Action::Paste.default_chord();
         assert_eq!(keymap.conflict(Action::Copy, &paste), Some(Action::Paste));
-        assert_eq!(keymap.conflict(Action::Paste, &paste), None, "an action never conflicts with itself");
-        assert_eq!(keymap.set(Action::Copy, paste), Err(Conflict::Taken(Action::Paste)));
+        assert_eq!(
+            keymap.conflict(Action::Paste, &paste),
+            None,
+            "an action never conflicts with itself"
+        );
+        assert_eq!(
+            keymap.set(Action::Copy, paste),
+            Err(Conflict::Taken(Action::Paste))
+        );
         assert!(keymap.is_default(Action::Copy));
         assert!(Conflict::Taken(Action::Paste).message().contains("Paste"));
 
@@ -1181,11 +1428,18 @@ mod tests {
         assert_eq!(keymap.set(Action::Copy, free), Ok(()));
         assert_eq!(keymap.chord(Action::Copy), free);
         assert_eq!(pressed(&keymap, character("k"), CS), Some(Action::Copy));
-        assert_eq!(pressed(&keymap, character("c"), CS), None, "the old chord is free now");
+        assert_eq!(
+            pressed(&keymap, character("c"), CS),
+            None,
+            "the old chord is free now"
+        );
         // Setting the same chord again is fine.
         assert_eq!(keymap.set(Action::Copy, free), Ok(()));
         // The freed default can go to another action.
-        assert_eq!(keymap.set(Action::Search, Action::Copy.default_chord()), Ok(()));
+        assert_eq!(
+            keymap.set(Action::Search, Action::Copy.default_chord()),
+            Ok(())
+        );
     }
 
     #[test]
@@ -1208,7 +1462,9 @@ mod tests {
 
         // Resetting an action whose default chord is held by another one resets that one too.
         keymap.set(Action::Copy, chord("ctrl+shift+k")).unwrap();
-        keymap.set(Action::Paste, Action::Copy.default_chord()).unwrap();
+        keymap
+            .set(Action::Paste, Action::Copy.default_chord())
+            .unwrap();
         keymap.reset(Action::Copy);
         assert!(keymap.is_default(Action::Copy) && keymap.is_default(Action::Paste));
     }
@@ -1218,7 +1474,9 @@ mod tests {
         let mut keymap = Keymap::default();
         keymap.set(Action::NewTab, chord("ctrl+alt+n")).unwrap();
         keymap.set(Action::ZoomIn, chord("ctrl+period")).unwrap();
-        keymap.set(Action::FocusLeft, chord("ctrl+alt+left")).unwrap();
+        keymap
+            .set(Action::FocusLeft, chord("ctrl+alt+left"))
+            .unwrap();
         let (restored, notices) = Keymap::from_overrides(&keymap.overrides());
         assert!(notices.is_empty(), "{notices:?}");
         assert_eq!(restored, keymap);
@@ -1230,14 +1488,23 @@ mod tests {
         let (keymap, notices) = Keymap::from_overrides(&BTreeMap::new());
         assert!(notices.is_empty());
         assert_eq!(keymap.chord(Action::MaximizePane), chord("ctrl+shift+x"));
-        assert_eq!(pressed(&keymap, character("x"), CS), Some(Action::MaximizePane));
+        assert_eq!(
+            pressed(&keymap, character("x"), CS),
+            Some(Action::MaximizePane)
+        );
         assert_eq!(pressed(&keymap, character("z"), CS), None);
-        let (keymap, notices) = Keymap::from_overrides(&BTreeMap::from([("new_tab".to_owned(), "ctrl+alt+t".to_owned())]));
+        let (keymap, notices) = Keymap::from_overrides(&BTreeMap::from([(
+            "new_tab".to_owned(),
+            "ctrl+alt+t".to_owned(),
+        )]));
         assert!(notices.is_empty());
         assert_eq!(keymap.chord(Action::MaximizePane), chord("ctrl+shift+x"));
         // A shortcut of the user's own for this action stays, whatever it is (even the old default).
         for own in ["ctrl+alt+m", "ctrl+shift+z"] {
-            let (keymap, notices) = Keymap::from_overrides(&BTreeMap::from([("maximize_pane".to_owned(), own.to_owned())]));
+            let (keymap, notices) = Keymap::from_overrides(&BTreeMap::from([(
+                "maximize_pane".to_owned(),
+                own.to_owned(),
+            )]));
             assert!(notices.is_empty(), "{notices:?}");
             assert_eq!(keymap.chord(Action::MaximizePane), chord(own));
         }
@@ -1249,7 +1516,10 @@ mod tests {
         assert_eq!(keymap.chord(Action::SplitBelow), chord("ctrl+shift+x"));
         assert_eq!(keymap.chord(Action::MaximizePane), chord("ctrl+shift+z"));
         let saved = keymap.overrides();
-        assert_eq!(saved.get("maximize_pane").map(String::as_str), Some("ctrl+shift+z"));
+        assert_eq!(
+            saved.get("maximize_pane").map(String::as_str),
+            Some("ctrl+shift+z")
+        );
         let (again, notices) = Keymap::from_overrides(&saved);
         assert!(notices.is_empty());
         assert_eq!(again, keymap);
@@ -1326,12 +1596,26 @@ mod tests {
         let default = Action::ConnectToHost.default_chord();
         assert_eq!(default, chord("ctrl+shift+h"));
         assert_eq!(default.check_assignable(), Ok(()));
-        assert_eq!(pressed(&keymap, character("h"), CS), Some(Action::ConnectToHost));
-        assert_eq!(Action::from_id("connect_to_host"), Some(Action::ConnectToHost));
+        assert_eq!(
+            pressed(&keymap, character("h"), CS),
+            Some(Action::ConnectToHost)
+        );
+        assert_eq!(
+            Action::from_id("connect_to_host"),
+            Some(Action::ConnectToHost)
+        );
         let mut changed = keymap.clone();
-        changed.set(Action::ConnectToHost, chord("ctrl+alt+h")).unwrap();
+        changed
+            .set(Action::ConnectToHost, chord("ctrl+alt+h"))
+            .unwrap();
         assert_eq!(pressed(&changed, character("h"), CS), None);
-        assert_eq!(changed.overrides().get("connect_to_host").map(String::as_str), Some("ctrl+alt+h"));
+        assert_eq!(
+            changed
+                .overrides()
+                .get("connect_to_host")
+                .map(String::as_str),
+            Some("ctrl+alt+h")
+        );
     }
 
     #[test]
@@ -1340,13 +1624,30 @@ mod tests {
         let default = Action::CommandPalette.default_chord();
         assert_eq!(default, chord("ctrl+shift+p"));
         assert_eq!(default.check_assignable(), Ok(()));
-        assert_eq!(pressed(&keymap, character("p"), CS), Some(Action::CommandPalette));
-        assert_eq!(pressed(&keymap, character("P"), CS), Some(Action::CommandPalette));
-        assert_eq!(Action::from_id("command_palette"), Some(Action::CommandPalette));
+        assert_eq!(
+            pressed(&keymap, character("p"), CS),
+            Some(Action::CommandPalette)
+        );
+        assert_eq!(
+            pressed(&keymap, character("P"), CS),
+            Some(Action::CommandPalette)
+        );
+        assert_eq!(
+            Action::from_id("command_palette"),
+            Some(Action::CommandPalette)
+        );
         let mut changed = keymap.clone();
-        changed.set(Action::CommandPalette, chord("ctrl+alt+k")).unwrap();
+        changed
+            .set(Action::CommandPalette, chord("ctrl+alt+k"))
+            .unwrap();
         assert_eq!(pressed(&changed, character("p"), CS), None);
-        assert_eq!(changed.overrides().get("command_palette").map(String::as_str), Some("ctrl+alt+k"));
+        assert_eq!(
+            changed
+                .overrides()
+                .get("command_palette")
+                .map(String::as_str),
+            Some("ctrl+alt+k")
+        );
     }
 
     #[test]

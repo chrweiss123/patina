@@ -97,7 +97,15 @@ fn is_edge_punctuation(c: char) -> bool {
 
 /// The ideographic and fullwidth full stops that browsers read like `.`.
 fn dots_to_ascii(text: &str) -> String {
-    text.chars().map(|c| if matches!(c, '\u{3002}' | '\u{ff0e}' | '\u{ff61}') { '.' } else { c }).collect()
+    text.chars()
+        .map(|c| {
+            if matches!(c, '\u{3002}' | '\u{ff0e}' | '\u{ff61}') {
+                '.'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// Does the piece start like a web address (`http://`, `https://`, `www.`)?
@@ -109,7 +117,12 @@ fn starts_like_address(word: &str) -> bool {
 /// Is `host` a dotted-quad IPv4 address (four decimal numbers 0–255)?
 fn is_ipv4(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
-    labels.len() == 4 && labels.iter().all(|label| (1..=3).contains(&label.len()) && label.bytes().all(|b| b.is_ascii_digit()) && label.parse::<u16>().is_ok_and(|n| n <= 255))
+    labels.len() == 4
+        && labels.iter().all(|label| {
+            (1..=3).contains(&label.len())
+                && label.bytes().all(|b| b.is_ascii_digit())
+                && label.parse::<u16>().is_ok_and(|n| n <= 255)
+        })
 }
 
 /// The parts of a piece of text that can be an address: from a `scheme://` on (the text before it is cut at
@@ -136,7 +149,12 @@ fn ipv6_literals(text: &str) -> Vec<String> {
         let after = &rest[open + 1..];
         let Some(close) = after.find(']') else { break };
         let inner = &after[..close];
-        if inner.contains(':') && inner.len() <= 45 && inner.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.')) {
+        if inner.contains(':')
+            && inner.len() <= 45
+            && inner
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.'))
+        {
             found.push(format!("[{}]", inner.to_ascii_lowercase()));
         }
         rest = &after[close + 1..];
@@ -156,14 +174,22 @@ fn looks_like_domain(text: &str) -> bool {
     }
     let host = parts.host.trim_end_matches('.');
     let labels: Vec<&str> = host.split('.').collect();
-    if labels.len() < 2 || labels.iter().any(|label| label.is_empty() || label.starts_with('-') || label.ends_with('-')) {
+    if labels.len() < 2
+        || labels
+            .iter()
+            .any(|label| label.is_empty() || label.starts_with('-') || label.ends_with('-'))
+    {
         return false;
     }
-    if !labels.iter().all(|label| label.chars().all(|c| c.is_alphanumeric() || c == '-')) {
+    if !labels
+        .iter()
+        .all(|label| label.chars().all(|c| c.is_alphanumeric() || c == '-'))
+    {
         return false;
     }
     let last = labels[labels.len() - 1];
-    last.chars().count() >= 2 && (last.chars().all(char::is_alphabetic) || last.to_ascii_lowercase().starts_with("xn--"))
+    last.chars().count() >= 2
+        && (last.chars().all(char::is_alphabetic) || last.to_ascii_lowercase().starts_with("xn--"))
 }
 
 /// The hosts that the visible text claims to be. Every piece of the text (cut at white space, quotes and
@@ -187,7 +213,11 @@ pub fn claimed_hosts(text: &str) -> Vec<String> {
                 continue;
             }
             let parts = urlhost::split(word);
-            if starts_like_address(word) || !parts.prefix.is_empty() || looks_like_domain(word) || (parts.userinfo.is_empty() && is_ipv4(parts.host)) {
+            if starts_like_address(word)
+                || !parts.prefix.is_empty()
+                || looks_like_domain(word)
+                || (parts.userinfo.is_empty() && is_ipv4(parts.host))
+            {
                 claim(comparable(parts.host));
             }
         }
@@ -258,7 +288,9 @@ pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
     let (first, last) = piece_containing(grid, line);
     let cells = joined_cells(grid, first, last);
     let at = Pos::new(line, col);
-    let index = cells.iter().position(|cell| cell.first() <= at && at <= cell.last())?;
+    let index = cells
+        .iter()
+        .position(|cell| cell.first() <= at && at <= cell.last())?;
     let link = cell_link(grid, &cells[index])?;
     let same = |cell: &LineCell| cell_link(grid, cell).is_some_and(|other| other == link);
     let mut start = index;
@@ -269,9 +301,17 @@ pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
     while end + 1 < cells.len() && same(&cells[end + 1]) {
         end += 1;
     }
-    let text: String = cells[start..=end].iter().map(|cell| cell.c).take(MAX_TEXT_CHARS).collect();
+    let text: String = cells[start..=end]
+        .iter()
+        .map(|cell| cell.c)
+        .take(MAX_TEXT_CHARS)
+        .collect();
     Some(Span {
-        link: Link { start: cells[start].first(), end: cells[end].last(), url: link.uri().to_owned() },
+        link: Link {
+            start: cells[start].first(),
+            end: cells[end].last(),
+            url: link.uri().to_owned(),
+        },
         text: text.trim().to_owned(),
     })
 }
@@ -279,7 +319,10 @@ pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
 /// Is there a usable hyperlink on this cell? (Cheap: no allocation, no scanning.)
 pub fn has_link<T>(term: &Term<T>, line: i32, col: usize) -> bool {
     let grid = term.grid();
-    line >= grid.topmost_line().0 && line <= grid.bottommost_line().0 && col < grid.columns() && usable(&grid[Line(line)][Column(col)]).is_some()
+    line >= grid.topmost_line().0
+        && line <= grid.bottommost_line().0
+        && col < grid.columns()
+        && usable(&grid[Line(line)][Column(col)]).is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -294,7 +337,14 @@ pub fn pill_text(uri: &str, max_chars: usize) -> String {
 
 /// Which side of the pane the pill sits on: bottom left, unless the pointer is in
 /// that corner (the pill would hide what it points at), then bottom right.
-pub fn pill_on_left(pointer_x: f32, pointer_y: f32, pane_width: f32, pane_height: f32, pill_width: f32, pill_height: f32) -> bool {
+pub fn pill_on_left(
+    pointer_x: f32,
+    pointer_y: f32,
+    pane_width: f32,
+    pane_height: f32,
+    pill_width: f32,
+    pill_height: f32,
+) -> bool {
     let margin = 8.0;
     let in_row = pointer_y >= pane_height - pill_height - 2.0 * margin;
     !(in_row && pointer_x <= pill_width + 2.0 * margin && pill_width + 2.0 * margin <= pane_width)
@@ -346,7 +396,10 @@ mod tests {
     fn targets_over_the_byte_limit_are_ignored() {
         let long = format!("https://example.org/{}", "a".repeat(MAX_URI_BYTES));
         assert!(!accept(&long));
-        let fits = format!("https://example.org/{}", "a".repeat(MAX_URI_BYTES - "https://example.org/".len()));
+        let fits = format!(
+            "https://example.org/{}",
+            "a".repeat(MAX_URI_BYTES - "https://example.org/".len())
+        );
         assert_eq!(fits.len(), MAX_URI_BYTES);
         assert!(accept(&fits));
         // Multi-byte characters count in bytes.
@@ -380,27 +433,75 @@ mod tests {
             ("\"https://example.com\"", "https://example.com/", Open),
             ("(https://example.com)", "https://example.com/", Open),
             // The text shows another host.
-            ("https://paypal.com", "https://evil.example/", Ask(TextDiffers)),
+            (
+                "https://paypal.com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
             ("paypal.com", "https://evil.example/", Ask(TextDiffers)),
-            ("www.paypal.com/login", "https://evil.example/", Ask(TextDiffers)),
-            ("Visit https://paypal.com now", "https://evil.example/", Ask(TextDiffers)),
-            ("https://example.com", "https://example.com.evil.example/", Ask(TextDiffers)),
-            ("https://example.com", "https://sub.example.com/", Ask(TextDiffers)),
+            (
+                "www.paypal.com/login",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "Visit https://paypal.com now",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "https://example.com",
+                "https://example.com.evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "https://example.com",
+                "https://sub.example.com/",
+                Ask(TextDiffers),
+            ),
             ("example.com", "https://notexample.com/", Ask(TextDiffers)),
-            ("https://example.com/", "http://example.org/", Ask(TextDiffers)),
-            ("README.md", "https://github.com/x/README.md", Ask(TextDiffers)),
-            ("https://a.com and https://b.com", "https://a.com/", Ask(TextDiffers)),
+            (
+                "https://example.com/",
+                "http://example.org/",
+                Ask(TextDiffers),
+            ),
+            (
+                "README.md",
+                "https://github.com/x/README.md",
+                Ask(TextDiffers),
+            ),
+            (
+                "https://a.com and https://b.com",
+                "https://a.com/",
+                Ask(TextDiffers),
+            ),
             // User information tricks: the real host is after the @.
             // (A target with user information always asks: see "has a user name" below.)
-            ("https://good.com@evil.com", "https://good.com@evil.com/", Ask(UserInfo)),
-            ("https://good.com", "https://good.com@evil.com/", Ask(TextDiffers)),
-            ("https://good.com", "https://evil.com@good.com/", Ask(UserInfo)),
+            (
+                "https://good.com@evil.com",
+                "https://good.com@evil.com/",
+                Ask(UserInfo),
+            ),
+            (
+                "https://good.com",
+                "https://good.com@evil.com/",
+                Ask(TextDiffers),
+            ),
+            (
+                "https://good.com",
+                "https://evil.com@good.com/",
+                Ask(UserInfo),
+            ),
             ("https://good.com", "https://good.com\\@evil.com/", Open),
             // IP literals: only the text matters.
             ("click", "http://192.168.0.1/", Open),
             // A bare IP address is not read as a domain name in the text; the same address is honest anyway.
             ("192.168.0.1", "http://192.168.0.1/x", Open),
-            ("http://192.168.0.2/", "http://192.168.0.1/x", Ask(TextDiffers)),
+            (
+                "http://192.168.0.2/",
+                "http://192.168.0.1/x",
+                Ask(TextDiffers),
+            ),
             ("https://paypal.com", "http://[::1]/", Ask(TextDiffers)),
             // Internationalised hosts always ask.
             ("click", "https://аррӏе.com/", Ask(IdnHost)),
@@ -409,35 +510,99 @@ mod tests {
             ("apple.com", "https://аррӏе.com/", Ask(TextDiffers)),
             ("https://аррӏе.com", "https://аррӏе.com/", Ask(IdnHost)),
             // A claim anywhere in a sentence, with punctuation around it.
-            ("Log in at paypal.com", "https://evil.example/", Ask(TextDiffers)),
-            ("Log in at paypal.com.", "https://evil.example/", Ask(TextDiffers)),
+            (
+                "Log in at paypal.com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "Log in at paypal.com.",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
             ("paypal.com!", "https://evil.example/", Ask(TextDiffers)),
             ("(paypal.com)", "https://evil.example/", Ask(TextDiffers)),
-            ("paypal.com, bank.example", "https://paypal.com/", Ask(TextDiffers)),
-            ("see \"paypal.com\"; thanks", "https://evil.example/", Ask(TextDiffers)),
-            ("Go to <paypal.com/login>", "https://evil.example/", Ask(TextDiffers)),
-            ("Sign in: paypal.com/login?x=1", "https://evil.example/", Ask(TextDiffers)),
-            ("Sign in:paypal.com", "https://evil.example/", Ask(TextDiffers)),
-            ("ftp://paypal.com/x", "https://evil.example/", Ask(TextDiffers)),
+            (
+                "paypal.com, bank.example",
+                "https://paypal.com/",
+                Ask(TextDiffers),
+            ),
+            (
+                "see \"paypal.com\"; thanks",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "Go to <paypal.com/login>",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "Sign in: paypal.com/login?x=1",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "Sign in:paypal.com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "ftp://paypal.com/x",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
             ("Log in at paypal.com", "https://paypal.com/", Open),
-            ("Log in at paypal.com or www.paypal.com.", "https://paypal.com/", Open),
+            (
+                "Log in at paypal.com or www.paypal.com.",
+                "https://paypal.com/",
+                Open,
+            ),
             // The ideographic, fullwidth and halfwidth full stops are dots.
-            ("paypal\u{3002}com", "https://evil.example/", Ask(TextDiffers)),
-            ("paypal\u{ff0e}com", "https://evil.example/", Ask(TextDiffers)),
-            ("paypal\u{ff61}com", "https://evil.example/", Ask(TextDiffers)),
-            ("https://paypal\u{3002}com/", "https://evil.example/", Ask(TextDiffers)),
+            (
+                "paypal\u{3002}com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal\u{ff0e}com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal\u{ff61}com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "https://paypal\u{3002}com/",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
             ("paypal\u{3002}com", "https://paypal.com/", Open),
             // A bare IP address is a claim too.
             ("8.8.8.8", "https://evil.example/", Ask(TextDiffers)),
-            ("Server 8.8.8.8:443 ok", "https://evil.example/", Ask(TextDiffers)),
+            (
+                "Server 8.8.8.8:443 ok",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
             ("8.8.8.8", "http://8.8.8.8/", Open),
             ("[2001:db8::1]", "https://evil.example/", Ask(TextDiffers)),
-            ("Go to [2001:db8::1]:8080/x", "https://evil.example/", Ask(TextDiffers)),
+            (
+                "Go to [2001:db8::1]:8080/x",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
             ("[2001:db8::1]", "http://[2001:db8::1]/", Open),
             ("(8.8.8.8)", "https://evil.example/", Ask(TextDiffers)),
             // Not host names: version numbers, numbers, lists, short words.
             ("1.2.3", "https://example.com/", Open),
-            ("version 1.2.3-beta.1 released", "https://example.com/", Open),
+            (
+                "version 1.2.3-beta.1 released",
+                "https://example.com/",
+                Open,
+            ),
             ("300.1.1.1", "https://example.com/", Open),
             ("1.2.3.4.5", "https://example.com/", Open),
             ("3.14 and 2.71", "https://example.com/", Open),
@@ -471,9 +636,18 @@ mod tests {
 
     #[test]
     fn uppercase_trailing_dot_and_ports_do_not_matter() {
-        assert_eq!(decide("EXAMPLE.COM", "https://example.com:8443/"), Verdict::Open);
-        assert_eq!(decide("example.com.", "https://EXAMPLE.com./"), Verdict::Open);
-        assert_eq!(decide("https://example.com:1/", "https://example.com:2/"), Verdict::Open);
+        assert_eq!(
+            decide("EXAMPLE.COM", "https://example.com:8443/"),
+            Verdict::Open
+        );
+        assert_eq!(
+            decide("example.com.", "https://EXAMPLE.com./"),
+            Verdict::Open
+        );
+        assert_eq!(
+            decide("https://example.com:1/", "https://example.com:2/"),
+            Verdict::Open
+        );
     }
 
     #[test]
@@ -497,7 +671,10 @@ mod tests {
     fn a_claim_beyond_the_old_limit_is_still_seen() {
         let padded = format!("{} Log in at paypal.com", "word ".repeat(300));
         assert!(padded.chars().count() > 512 && padded.chars().count() < MAX_TEXT_CHARS);
-        assert_eq!(decide(&padded, "https://evil.example/"), Verdict::Ask(Why::TextDiffers));
+        assert_eq!(
+            decide(&padded, "https://evil.example/"),
+            Verdict::Ask(Why::TextDiffers)
+        );
         assert_eq!(decide(&padded, "https://paypal.com/"), Verdict::Open);
         // Far beyond the limit nothing is scanned (and nothing is slow).
         let huge = format!("{} paypal.com", "x ".repeat(MAX_TEXT_CHARS));
@@ -509,8 +686,14 @@ mod tests {
 
     #[test]
     fn claimed_hosts_lists_every_claim_once() {
-        assert_eq!(claimed_hosts("paypal.com https://www.paypal.com 8.8.8.8 [::1] paypal.com"), ["paypal.com", "8.8.8.8", "[::1]"]);
-        assert_eq!(claimed_hosts("see https://good.com@evil.com now"), ["evil.com"]);
+        assert_eq!(
+            claimed_hosts("paypal.com https://www.paypal.com 8.8.8.8 [::1] paypal.com"),
+            ["paypal.com", "8.8.8.8", "[::1]"]
+        );
+        assert_eq!(
+            claimed_hosts("see https://good.com@evil.com now"),
+            ["evil.com"]
+        );
         assert!(claimed_hosts("nothing here, 1.2.3").is_empty());
     }
 
@@ -518,8 +701,14 @@ mod tests {
 
     #[test]
     fn the_pill_shows_the_real_target_made_safe() {
-        assert_eq!(pill_text("https://example.com/a", 80), "https://example.com/a");
-        assert_eq!(pill_text("https://аррӏе.com/login", 80), "https://xn--80ak6aa92e.com/login");
+        assert_eq!(
+            pill_text("https://example.com/a", 80),
+            "https://example.com/a"
+        );
+        assert_eq!(
+            pill_text("https://аррӏе.com/login", 80),
+            "https://xn--80ak6aa92e.com/login"
+        );
         let long = format!("https://example.com/{}", "x".repeat(300));
         let shown = pill_text(&long, 50);
         assert_eq!(shown.chars().count(), 50);
@@ -533,20 +722,35 @@ mod tests {
         for max in [8, 20, 30, 50, 100] {
             let shown = pill_text(&tricky, max);
             assert!(shown.contains("evil.example") || max < 28, "{max}: {shown}");
-            assert!(!shown.contains("paypal.com"), "{max}: user information is not shown: {shown}");
+            assert!(
+                !shown.contains("paypal.com"),
+                "{max}: user information is not shown: {shown}"
+            );
         }
-        assert_eq!(pill_text("https://user@evil.example:8443/a", 80), "https://…@evil.example:8443/a");
+        assert_eq!(
+            pill_text("https://user@evil.example:8443/a", 80),
+            "https://…@evil.example:8443/a"
+        );
         // A path that is too long gives way, not the host.
         let long_path = format!("https://evil.example/{}", "p".repeat(200));
         let shown = pill_text(&long_path, 40);
-        assert!(shown.starts_with("https://evil.example/") && shown.chars().count() <= 40, "{shown}");
+        assert!(
+            shown.starts_with("https://evil.example/") && shown.chars().count() <= 40,
+            "{shown}"
+        );
         // A host longer than the room loses its start.
         let long_host = format!("https://{}.example.com/", "sub".repeat(40));
         let shown = pill_text(&long_host, 30);
-        assert!(shown.starts_with("https://…") && shown.ends_with("example.com"), "{shown}");
+        assert!(
+            shown.starts_with("https://…") && shown.ends_with("example.com"),
+            "{shown}"
+        );
         assert!(shown.chars().count() <= 30);
         // Percent-encoded and internationalised hosts are shown decoded, in punycode.
-        assert_eq!(pill_text("https://a%D0%B0pple.com/x", 80), "https://xn--apple-4ve.com/x");
+        assert_eq!(
+            pill_text("https://a%D0%B0pple.com/x", 80),
+            "https://xn--apple-4ve.com/x"
+        );
     }
 
     #[test]
@@ -568,11 +772,21 @@ mod tests {
 
     #[test]
     fn a_program_link_is_found_on_all_its_cells() {
-        let term = term_with(3, 40, &format!("see {} ok\r\n", osc8("https://example.com/a", None, "the docs")));
+        let term = term_with(
+            3,
+            40,
+            &format!(
+                "see {} ok\r\n",
+                osc8("https://example.com/a", None, "the docs")
+            ),
+        );
         let span = span_at(&term, 0, 4).expect("link at its first cell");
         assert_eq!(span.link.url, "https://example.com/a");
         assert_eq!(span.text, "the docs");
-        assert_eq!((span.link.start, span.link.end), (Pos::new(0, 4), Pos::new(0, 11)));
+        assert_eq!(
+            (span.link.start, span.link.end),
+            (Pos::new(0, 4), Pos::new(0, 11))
+        );
         assert_eq!(span_at(&term, 0, 11).as_ref(), Some(&span));
         assert!(span_at(&term, 0, 3).is_none());
         assert!(span_at(&term, 0, 12).is_none());
@@ -583,7 +797,13 @@ mod tests {
 
     #[test]
     fn ignored_targets_are_plain_text() {
-        for uri in ["file:///etc/passwd", "javascript:alert(1)", "ssh://host", "data:text/html,x", "relative/path"] {
+        for uri in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ssh://host",
+            "data:text/html,x",
+            "relative/path",
+        ] {
             let term = term_with(3, 40, &format!("{}\r\n", osc8(uri, None, "text")));
             assert!(span_at(&term, 0, 1).is_none(), "{uri}");
             assert!(!has_link(&term, 0, 1), "{uri}");
@@ -594,12 +814,26 @@ mod tests {
     fn a_link_that_wraps_is_one_span() {
         // 20 columns: "0123456789 " + 30 characters of link text wrap over three rows.
         let text = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123";
-        let term = term_with(5, 20, &format!("0123456789 {}\r\n", osc8("https://example.com/", None, text)));
+        let term = term_with(
+            5,
+            20,
+            &format!(
+                "0123456789 {}\r\n",
+                osc8("https://example.com/", None, text)
+            ),
+        );
         let first = span_at(&term, 0, 11).expect("first row");
         assert_eq!(first.text, text);
-        assert_eq!((first.link.start, first.link.end), (Pos::new(0, 11), Pos::new(2, 0)));
+        assert_eq!(
+            (first.link.start, first.link.end),
+            (Pos::new(0, 11), Pos::new(2, 0))
+        );
         for (line, col) in [(0, 19), (1, 0), (1, 19)] {
-            assert_eq!(span_at(&term, line, col).as_ref(), Some(&first), "({line}, {col})");
+            assert_eq!(
+                span_at(&term, line, col).as_ref(),
+                Some(&first),
+                "({line}, {col})"
+            );
         }
         assert!(span_at(&term, 0, 10).is_none());
     }
@@ -607,41 +841,83 @@ mod tests {
     #[test]
     fn neighbouring_links_with_the_same_target_stay_apart_unless_they_share_an_id() {
         // Without an id every OSC 8 is its own link, even for the same target.
-        let two = format!("{}{}\r\n", osc8("https://example.com/", None, "ab"), osc8("https://example.com/", None, "cd"));
+        let two = format!(
+            "{}{}\r\n",
+            osc8("https://example.com/", None, "ab"),
+            osc8("https://example.com/", None, "cd")
+        );
         let term = term_with(2, 20, &two);
         assert_eq!(span_at(&term, 0, 0).unwrap().text, "ab");
         assert_eq!(span_at(&term, 0, 2).unwrap().text, "cd");
         // The same id and target: one link.
-        let same = format!("{}{}\r\n", osc8("https://example.com/", Some("x"), "ab"), osc8("https://example.com/", Some("x"), "cd"));
+        let same = format!(
+            "{}{}\r\n",
+            osc8("https://example.com/", Some("x"), "ab"),
+            osc8("https://example.com/", Some("x"), "cd")
+        );
         let term = term_with(2, 20, &same);
         assert_eq!(span_at(&term, 0, 0).unwrap().text, "abcd");
         assert_eq!(span_at(&term, 0, 3), span_at(&term, 0, 0));
         // Different ids with the same target: two links.
-        let apart = format!("{}{}\r\n", osc8("https://example.com/", Some("x"), "ab"), osc8("https://example.com/", Some("y"), "cd"));
+        let apart = format!(
+            "{}{}\r\n",
+            osc8("https://example.com/", Some("x"), "ab"),
+            osc8("https://example.com/", Some("y"), "cd")
+        );
         let term = term_with(2, 20, &apart);
         assert_eq!(span_at(&term, 0, 0).unwrap().text, "ab");
         assert_eq!(span_at(&term, 0, 2).unwrap().text, "cd");
         // Different targets: two links.
-        let other = format!("{}{}\r\n", osc8("https://example.com/", Some("x"), "ab"), osc8("https://example.org/", Some("x"), "cd"));
+        let other = format!(
+            "{}{}\r\n",
+            osc8("https://example.com/", Some("x"), "ab"),
+            osc8("https://example.org/", Some("x"), "cd")
+        );
         let term = term_with(2, 20, &other);
-        assert_eq!(span_at(&term, 0, 1).unwrap().link.url, "https://example.com/");
-        assert_eq!(span_at(&term, 0, 2).unwrap().link.url, "https://example.org/");
+        assert_eq!(
+            span_at(&term, 0, 1).unwrap().link.url,
+            "https://example.com/"
+        );
+        assert_eq!(
+            span_at(&term, 0, 2).unwrap().link.url,
+            "https://example.org/"
+        );
     }
 
     #[test]
     fn wide_characters_belong_to_the_link_with_both_columns() {
-        let term = term_with(2, 20, &format!("x{}y\r\n", osc8("https://example.com/", None, "\u{65e5}\u{672c}")));
+        let term = term_with(
+            2,
+            20,
+            &format!(
+                "x{}y\r\n",
+                osc8("https://example.com/", None, "\u{65e5}\u{672c}")
+            ),
+        );
         let span = span_at(&term, 0, 2).expect("second column of the first wide character");
         assert_eq!(span.text, "\u{65e5}\u{672c}");
-        assert_eq!((span.link.start, span.link.end), (Pos::new(0, 1), Pos::new(0, 4)));
+        assert_eq!(
+            (span.link.start, span.link.end),
+            (Pos::new(0, 1), Pos::new(0, 4))
+        );
         assert!(span_at(&term, 0, 5).is_none());
     }
 
     #[test]
     fn the_visible_text_is_what_the_cells_show() {
-        let term = term_with(2, 60, &format!("{}\r\n", osc8("https://evil.example/", None, "https://paypal.com")));
+        let term = term_with(
+            2,
+            60,
+            &format!(
+                "{}\r\n",
+                osc8("https://evil.example/", None, "https://paypal.com")
+            ),
+        );
         let span = span_at(&term, 0, 0).unwrap();
         assert_eq!(span.text, "https://paypal.com");
-        assert_eq!(decide(&span.text, &span.link.url), Verdict::Ask(Why::TextDiffers));
+        assert_eq!(
+            decide(&span.text, &span.link.url),
+            Verdict::Ask(Why::TextDiffers)
+        );
     }
 }

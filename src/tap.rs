@@ -293,8 +293,18 @@ impl TapPty {
         wake_rx.set_nonblocking(true)?;
         let wake = wake_rx.try_clone()?;
         let file = pty.file().try_clone()?;
-        let sink = PtySink { term, blocks, listener, wake_tx, wake_rx };
-        Ok(Self { pty, reader: TapReader::new(file, sink).with_recorder(recorder), wake })
+        let sink = PtySink {
+            term,
+            blocks,
+            listener,
+            wake_tx,
+            wake_rx,
+        };
+        Ok(Self {
+            pty,
+            reader: TapReader::new(file, sink).with_recorder(recorder),
+            wake,
+        })
     }
 }
 
@@ -302,7 +312,12 @@ impl EventedReadWrite for TapPty {
     type Reader = TapReader<File, PtySink>;
     type Writer = File;
 
-    unsafe fn register(&mut self, poll: &Arc<Poller>, interest: PollEvent, mode: PollMode) -> io::Result<()> {
+    unsafe fn register(
+        &mut self,
+        poll: &Arc<Poller>,
+        interest: PollEvent,
+        mode: PollMode,
+    ) -> io::Result<()> {
         // SAFETY: the sources outlive their registration (they are removed in `deregister`
         // before the event loop drops them), as the trait demands.
         unsafe {
@@ -312,7 +327,12 @@ impl EventedReadWrite for TapPty {
         }
     }
 
-    fn reregister(&mut self, poll: &Arc<Poller>, interest: PollEvent, mode: PollMode) -> io::Result<()> {
+    fn reregister(
+        &mut self,
+        poll: &Arc<Poller>,
+        interest: PollEvent,
+        mode: PollMode,
+    ) -> io::Result<()> {
         self.pty.reregister(poll, interest, mode)
     }
 
@@ -372,7 +392,10 @@ mod tests {
     impl Sink for TestSink {
         fn resolve(&mut self, mark: Mark, _at: Instant) {
             let mut world = self.0.borrow_mut();
-            assert!(!world.locked, "the mark is resolved while the loop holds the terminal");
+            assert!(
+                !world.locked,
+                "the mark is resolved while the loop holds the terminal"
+            );
             let parsed = world.parsed.len();
             world.marks.push((mark, parsed));
         }
@@ -438,7 +461,10 @@ mod tests {
                 held = true;
                 world.borrow_mut().locked = true;
             }
-            world.borrow_mut().parsed.extend_from_slice(&buf[..unprocessed]);
+            world
+                .borrow_mut()
+                .parsed
+                .extend_from_slice(&buf[..unprocessed]);
             unprocessed = 0;
         }
         world.borrow_mut().locked = false;
@@ -464,10 +490,16 @@ mod tests {
                 break;
             }
             // After the exit there is a single pass; it must bring everything.
-            assert!(!exited || round == 0, "the pass of an ended child left data behind");
+            assert!(
+                !exited || round == 0,
+                "the pass of an ended child left data behind"
+            );
             pass(&mut reader, &world, busy);
         }
-        assert!(reader.inner.0.is_empty() && reader.pending.is_empty(), "everything was delivered");
+        assert!(
+            reader.inner.0.is_empty() && reader.pending.is_empty(),
+            "everything was delivered"
+        );
         let result = std::mem::take(&mut *world.borrow_mut());
         result
     }
@@ -489,7 +521,11 @@ mod tests {
             let world = run(&[stream], busy);
             assert_eq!(
                 marks(&world),
-                [(Mark::PromptStart, 3 + 8), (Mark::PromptEnd, 3 + 8 + 2 + 8), (Mark::Finished(Some(3)), 3 + 8 + 2 + 8 + 5 + 10)],
+                [
+                    (Mark::PromptStart, 3 + 8),
+                    (Mark::PromptEnd, 3 + 8 + 2 + 8),
+                    (Mark::Finished(Some(3)), 3 + 8 + 2 + 8 + 5 + 10)
+                ],
                 "busy {busy}"
             );
         }
@@ -516,7 +552,9 @@ mod tests {
         // Many marks in one read, and more data than the buffer holds.
         let mut stream = Vec::new();
         for n in 0..50 {
-            stream.extend_from_slice(format!("line {n}\r\n\x1b]133;A\x07$ \x1b]133;B\x07").as_bytes());
+            stream.extend_from_slice(
+                format!("line {n}\r\n\x1b]133;A\x07$ \x1b]133;B\x07").as_bytes(),
+            );
         }
         stream.extend(std::iter::repeat_n(b'z', 5000));
         let world = run(&[&stream], 2);
@@ -535,7 +573,9 @@ mod tests {
     fn after_the_child_ended_one_pass_brings_everything() {
         let mut stream = Vec::new();
         for n in 0..20 {
-            stream.extend_from_slice(format!("out {n}\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07").as_bytes());
+            stream.extend_from_slice(
+                format!("out {n}\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07").as_bytes(),
+            );
         }
         stream.extend_from_slice(b"Connection closed.\r\n");
         for busy in [0, 2] {
@@ -569,7 +609,10 @@ mod tests {
         let got = reader.read(&mut buf).unwrap();
         world.borrow_mut().parsed.extend_from_slice(&buf[..got]);
         assert!(got < stream.len(), "the read was cut at the mark");
-        assert!(world.borrow().wake_requested, "a wake-up was requested together with the mark");
+        assert!(
+            world.borrow().wake_requested,
+            "a wake-up was requested together with the mark"
+        );
         // The next passes bring the mark and the rest.
         for _ in 0..10 {
             pass(&mut reader, &world, 0);
@@ -641,7 +684,10 @@ mod tests {
         let during = reads.load(std::sync::atomic::Ordering::Relaxed);
         drop(held);
         thread.join().unwrap();
-        assert!(during < 20, "the loop tried to read {during} times while the terminal was busy");
+        assert!(
+            during < 20,
+            "the loop tried to read {during} times while the terminal was busy"
+        );
     }
 
     /// A writer into memory that the test can look into.
@@ -665,9 +711,11 @@ mod tests {
             let world = Rc::new(RefCell::new(World::default()));
             let slot = recorder::Slot::new(|| {});
             let buffer = Buffer::default();
-            let recording = recorder::start(&slot, Box::new(buffer.clone()), String::new(), false).unwrap();
+            let recording =
+                recorder::start(&slot, Box::new(buffer.clone()), String::new(), false).unwrap();
             let pipe = Pipe(stream.chunks(chunk).map(<[u8]>::to_vec).collect());
-            let mut reader = TapReader::new(pipe, TestSink(world.clone())).with_recorder(slot.clone());
+            let mut reader =
+                TapReader::new(pipe, TestSink(world.clone())).with_recorder(slot.clone());
             for _ in 0..10_000 {
                 if reader.inner.0.is_empty() && !world.borrow().wake_requested {
                     break;
@@ -680,7 +728,10 @@ mod tests {
             // ... and the recording is its plain text.
             assert_eq!(recording.stop(), None);
             let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
-            assert!(text.starts_with("plain bold$ ls\nout\ntail\n# Recording ended "), "chunk {chunk}: {text:?}");
+            assert!(
+                text.starts_with("plain bold$ ls\nout\ntail\n# Recording ended "),
+                "chunk {chunk}: {text:?}"
+            );
         }
     }
 

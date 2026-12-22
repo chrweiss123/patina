@@ -86,7 +86,7 @@ const DANGER_LIGHT: Rgb = rgb(0x9c, 0x25, 0x17);
 /// Normal ANSI colors are darker than their bright variants, and all of them
 /// stay ≥ 4.5:1 even on the (tinted, darker) selection.
 pub static PATINA_LIGHT: Palette = Palette {
-    foreground: rgb(0x2a, 0x1f, 0x1a), // the logo's tile color
+    foreground: rgb(0x2a, 0x1f, 0x1a),      // the logo's tile color
     background: rgb_hex(theme::PANE_LIGHT), // the pane color (the logo's "light")
     cursor: COPPER_LIGHT,
     selection: rgb(0xcf, 0xe2, 0xd9), // pale verdigris tint
@@ -123,7 +123,9 @@ pub fn set_scheme(scheme: Scheme) {
 
 /// The active scheme.
 pub fn scheme() -> Scheme {
-    CURRENT.read().map_or(Scheme::PatinaDark, |current| *current)
+    CURRENT
+        .read()
+        .map_or(Scheme::PatinaDark, |current| *current)
 }
 
 /// The active palette.
@@ -187,7 +189,8 @@ pub fn scheme_from_hints(
     gtk_theme_env: Option<&str>,
     gtk_theme_setting: impl FnOnce() -> Option<String>,
 ) -> Scheme {
-    scheme_from_known_hints(color_scheme, gtk_theme_env, gtk_theme_setting).unwrap_or(Scheme::PatinaDark)
+    scheme_from_known_hints(color_scheme, gtk_theme_env, gtk_theme_setting)
+        .unwrap_or(Scheme::PatinaDark)
 }
 
 /// Like [`scheme_from_hints`], but `None` when the answer depends on a `gsettings`
@@ -206,7 +209,8 @@ pub(crate) fn scheme_from_known_hints(
     }
     match color_scheme.map(gsettings_value) {
         None => None,
-        Some("default") => gtk_theme_setting().map(|name| scheme_from_gtk_theme(&name).unwrap_or(Scheme::PatinaDark)),
+        Some("default") => gtk_theme_setting()
+            .map(|name| scheme_from_gtk_theme(&name).unwrap_or(Scheme::PatinaDark)),
         Some(_) => Some(Scheme::PatinaDark),
     }
 }
@@ -221,7 +225,9 @@ const SYSTEM_RECHECK_MIN_SPACING: Duration = Duration::from_secs(20);
 /// slow or failing query never flips the scheme.
 pub fn detect_system_scheme_checked() -> Option<Scheme> {
     if let Some(code) = crate::portal::read_color_scheme() {
-        return crate::portal::scheme_for(code, std::env::var("GTK_THEME").ok().as_deref(), || gsettings_get("gtk-theme"));
+        return crate::portal::scheme_for(code, std::env::var("GTK_THEME").ok().as_deref(), || {
+            gsettings_get("gtk-theme")
+        });
     }
     scheme_from_known_hints(
         gsettings_get("color-scheme").as_deref(),
@@ -233,7 +239,9 @@ pub fn detect_system_scheme_checked() -> Option<Scheme> {
 /// May the desktop be asked now? Not while a question is still out, and not
 /// sooner than [`SYSTEM_RECHECK_MIN_SPACING`] after the last one.
 pub fn recheck_due(last_asked: Option<Instant>, in_flight: bool, now: Instant) -> bool {
-    !in_flight && last_asked.is_none_or(|last| now.saturating_duration_since(last) >= SYSTEM_RECHECK_MIN_SPACING)
+    !in_flight
+        && last_asked
+            .is_none_or(|last| now.saturating_duration_since(last) >= SYSTEM_RECHECK_MIN_SPACING)
 }
 
 /// The scheme to switch to after an answer, if it differs from the active one.
@@ -267,7 +275,12 @@ pub(crate) fn gsettings_get(key: &str) -> Option<String> {
         }
     }
     let mut output = String::new();
-    child.stdout.take()?.take(256).read_to_string(&mut output).ok()?;
+    child
+        .stdout
+        .take()?
+        .take(256)
+        .read_to_string(&mut output)
+        .ok()?;
     Some(output)
 }
 
@@ -349,7 +362,11 @@ mod tests {
         let lum = |c: Rgb| {
             let lin = |v: u8| {
                 let v = f64::from(v) / 255.0;
-                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
             };
             0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
         };
@@ -371,33 +388,67 @@ mod tests {
             let ratio = contrast(p.ansi[8], p.background);
             assert!(ratio >= 3.0, "{name}: ANSI 8: contrast {ratio:.2} < 3.0");
             // Black (0) and bright white (15) are the extremes: text-like on one scheme.
-            let extreme = if name == "dark" { p.ansi[15] } else { p.ansi[0] };
-            assert!(contrast(extreme, p.background) >= 4.5, "{name}: text-like ANSI color");
-            assert!(contrast(p.foreground, p.background) >= 7.0, "{name}: foreground");
+            let extreme = if name == "dark" {
+                p.ansi[15]
+            } else {
+                p.ansi[0]
+            };
+            assert!(
+                contrast(extreme, p.background) >= 4.5,
+                "{name}: text-like ANSI color"
+            );
+            assert!(
+                contrast(p.foreground, p.background) >= 7.0,
+                "{name}: foreground"
+            );
         }
     }
 
     #[test]
     fn terminal_base_colors_are_readable() {
         for (name, p) in SCHEMES {
-            assert!(contrast(p.foreground, p.background) >= 7.0, "{name}: foreground");
+            assert!(
+                contrast(p.foreground, p.background) >= 7.0,
+                "{name}: foreground"
+            );
         }
     }
 
     #[test]
     fn selection_and_search_keep_text_readable() {
         for (name, p) in SCHEMES {
-            assert!(contrast(p.foreground, p.selection) >= 7.0, "{name}: text on selection");
+            assert!(
+                contrast(p.foreground, p.selection) >= 7.0,
+                "{name}: text on selection"
+            );
             // The selection must stand out from the page.
-            assert!(contrast(p.selection, p.background) >= 1.15, "{name}: selection visible");
+            assert!(
+                contrast(p.selection, p.background) >= 1.15,
+                "{name}: selection visible"
+            );
             for i in colored() {
                 let ratio = contrast(p.ansi[i], p.selection);
-                assert!(ratio >= 4.5, "{name}: ANSI {i} on selection: contrast {ratio:.2} < 4.5");
+                assert!(
+                    ratio >= 4.5,
+                    "{name}: ANSI {i} on selection: contrast {ratio:.2} < 4.5"
+                );
             }
-            assert!(contrast(p.foreground, p.search_match) >= 4.5, "{name}: search match");
-            assert!(contrast(p.background, p.search_match_active) >= 4.5, "{name}: active match");
-            assert!(contrast(p.background, p.cursor) >= 4.5, "{name}: text under cursor");
-            assert!(contrast(p.cursor, p.background) >= 3.0, "{name}: cursor visible");
+            assert!(
+                contrast(p.foreground, p.search_match) >= 4.5,
+                "{name}: search match"
+            );
+            assert!(
+                contrast(p.background, p.search_match_active) >= 4.5,
+                "{name}: active match"
+            );
+            assert!(
+                contrast(p.background, p.cursor) >= 4.5,
+                "{name}: text under cursor"
+            );
+            assert!(
+                contrast(p.cursor, p.background) >= 3.0,
+                "{name}: cursor visible"
+            );
         }
     }
 
@@ -409,16 +460,32 @@ mod tests {
             let max = r.max(g).max(b);
             let min = r.min(g).min(b);
             let d = max - min;
-            let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+            let h = if max == r {
+                ((g - b) / d).rem_euclid(6.0)
+            } else if max == g {
+                (b - r) / d + 2.0
+            } else {
+                (r - g) / d + 4.0
+            };
             h * 60.0
         };
         // (index, hue from, to) in degrees
-        let ranges = [(1, 0.0, 20.0), (2, 90.0, 140.0), (3, 38.0, 60.0), (4, 200.0, 235.0), (5, 295.0, 335.0), (6, 150.0, 180.0)];
+        let ranges = [
+            (1, 0.0, 20.0),
+            (2, 90.0, 140.0),
+            (3, 38.0, 60.0),
+            (4, 200.0, 235.0),
+            (5, 295.0, 335.0),
+            (6, 150.0, 180.0),
+        ];
         for (name, p) in SCHEMES {
             for (i, lo, hi) in ranges {
                 for idx in [i, i + 8] {
                     let h = hue(p.ansi[idx]);
-                    assert!(h >= lo && h <= hi, "{name}: ANSI {idx}: hue {h:.0}° outside {lo}–{hi}°");
+                    assert!(
+                        h >= lo && h <= hi,
+                        "{name}: ANSI {idx}: hue {h:.0}° outside {lo}–{hi}°"
+                    );
                 }
             }
         }
@@ -453,20 +520,38 @@ mod tests {
 
     #[test]
     fn gsettings_output_parsing() {
-        assert_eq!(parse_gsettings_color_scheme("'prefer-dark'\n"), Some(Scheme::PatinaDark));
-        assert_eq!(parse_gsettings_color_scheme("'prefer-light'\n"), Some(Scheme::PatinaLight));
+        assert_eq!(
+            parse_gsettings_color_scheme("'prefer-dark'\n"),
+            Some(Scheme::PatinaDark)
+        );
+        assert_eq!(
+            parse_gsettings_color_scheme("'prefer-light'\n"),
+            Some(Scheme::PatinaLight)
+        );
         assert_eq!(parse_gsettings_color_scheme("'default'\n"), None);
-        assert_eq!(parse_gsettings_color_scheme("prefer-dark"), Some(Scheme::PatinaDark));
+        assert_eq!(
+            parse_gsettings_color_scheme("prefer-dark"),
+            Some(Scheme::PatinaDark)
+        );
         assert_eq!(parse_gsettings_color_scheme(""), None);
         assert_eq!(parse_gsettings_color_scheme("No such schema"), None);
     }
 
     #[test]
     fn gtk_theme_names() {
-        assert_eq!(scheme_from_gtk_theme("'Adwaita'\n"), Some(Scheme::PatinaLight));
-        assert_eq!(scheme_from_gtk_theme("'Adwaita-dark'\n"), Some(Scheme::PatinaDark));
+        assert_eq!(
+            scheme_from_gtk_theme("'Adwaita'\n"),
+            Some(Scheme::PatinaLight)
+        );
+        assert_eq!(
+            scheme_from_gtk_theme("'Adwaita-dark'\n"),
+            Some(Scheme::PatinaDark)
+        );
         assert_eq!(scheme_from_gtk_theme("Yaru-DARK"), Some(Scheme::PatinaDark));
-        assert_eq!(scheme_from_gtk_theme("Adwaita:dark"), Some(Scheme::PatinaDark));
+        assert_eq!(
+            scheme_from_gtk_theme("Adwaita:dark"),
+            Some(Scheme::PatinaDark)
+        );
         assert_eq!(scheme_from_gtk_theme("Yaru"), Some(Scheme::PatinaLight));
         assert_eq!(scheme_from_gtk_theme("''\n"), None);
         assert_eq!(scheme_from_gtk_theme("  "), None);
@@ -480,17 +565,35 @@ mod tests {
         let theme = |name: &'static str| move || Some(name.to_owned());
         let unused = || -> Option<String> { panic!("gtk-theme must not be queried") };
         // An explicit color-scheme wins.
-        assert_eq!(scheme_from_hints(Some("'prefer-light'"), Some("Adwaita:dark"), unused), L);
-        assert_eq!(scheme_from_hints(Some("'prefer-dark'"), Some("Adwaita"), unused), D);
+        assert_eq!(
+            scheme_from_hints(Some("'prefer-light'"), Some("Adwaita:dark"), unused),
+            L
+        );
+        assert_eq!(
+            scheme_from_hints(Some("'prefer-dark'"), Some("Adwaita"), unused),
+            D
+        );
         // $GTK_THEME comes next.
         assert_eq!(scheme_from_hints(None, Some("Adwaita:dark"), unused), D);
         assert_eq!(scheme_from_hints(None, Some("Adwaita-DARK"), unused), D);
         assert_eq!(scheme_from_hints(None, Some("Adwaita"), unused), L);
-        assert_eq!(scheme_from_hints(Some("'default'\n"), Some("Adwaita-dark"), unused), D);
+        assert_eq!(
+            scheme_from_hints(Some("'default'\n"), Some("Adwaita-dark"), unused),
+            D
+        );
         // GNOME "Light" writes 'default': the gtk-theme setting decides.
-        assert_eq!(scheme_from_hints(Some("'default'\n"), None, theme("'Adwaita'\n")), L);
-        assert_eq!(scheme_from_hints(Some("'default'\n"), Some(""), theme("'Adwaita'\n")), L);
-        assert_eq!(scheme_from_hints(Some("'default'\n"), None, theme("'Adwaita-dark'\n")), D);
+        assert_eq!(
+            scheme_from_hints(Some("'default'\n"), None, theme("'Adwaita'\n")),
+            L
+        );
+        assert_eq!(
+            scheme_from_hints(Some("'default'\n"), Some(""), theme("'Adwaita'\n")),
+            L
+        );
+        assert_eq!(
+            scheme_from_hints(Some("'default'\n"), None, theme("'Adwaita-dark'\n")),
+            D
+        );
         // No usable hint: dark.
         assert_eq!(scheme_from_hints(Some("'default'"), None, none), D);
         assert_eq!(scheme_from_hints(Some("'default'"), None, theme("''")), D);
@@ -507,16 +610,37 @@ mod tests {
         let unused = || -> Option<String> { panic!("gtk-theme must not be queried") };
         let theme = |name: &'static str| move || Some(name.to_owned());
         // Answers.
-        assert_eq!(scheme_from_known_hints(Some("'prefer-light'"), None, unused), Some(L));
-        assert_eq!(scheme_from_known_hints(Some("'prefer-dark'"), None, unused), Some(D));
-        assert_eq!(scheme_from_known_hints(Some("'default'"), None, theme("'Adwaita'")), Some(L));
-        assert_eq!(scheme_from_known_hints(Some("'default'"), None, theme("''")), Some(D));
-        assert_eq!(scheme_from_known_hints(Some("something else"), None, unused), Some(D));
-        assert_eq!(scheme_from_known_hints(None, Some("Adwaita"), unused), Some(L));
+        assert_eq!(
+            scheme_from_known_hints(Some("'prefer-light'"), None, unused),
+            Some(L)
+        );
+        assert_eq!(
+            scheme_from_known_hints(Some("'prefer-dark'"), None, unused),
+            Some(D)
+        );
+        assert_eq!(
+            scheme_from_known_hints(Some("'default'"), None, theme("'Adwaita'")),
+            Some(L)
+        );
+        assert_eq!(
+            scheme_from_known_hints(Some("'default'"), None, theme("''")),
+            Some(D)
+        );
+        assert_eq!(
+            scheme_from_known_hints(Some("something else"), None, unused),
+            Some(D)
+        );
+        assert_eq!(
+            scheme_from_known_hints(None, Some("Adwaita"), unused),
+            Some(L)
+        );
         // The tool gave no answer: unknown, not dark.
         assert_eq!(scheme_from_known_hints(None, None, unused), None);
         assert_eq!(scheme_from_known_hints(None, Some(""), unused), None);
-        assert_eq!(scheme_from_known_hints(Some("'default'"), None, || None), None);
+        assert_eq!(
+            scheme_from_known_hints(Some("'default'"), None, || None),
+            None
+        );
         // The startup detection still falls back to dark.
         assert_eq!(scheme_from_hints(None, None, unused), D);
         assert_eq!(scheme_from_hints(Some("'default'"), None, || None), D);
@@ -544,7 +668,11 @@ mod tests {
         assert!(!recheck_due(Some(base), false, at(19)));
         assert!(recheck_due(Some(base), false, at(20)));
         // The regular interval is longer than the spacing, so every tick is let through.
-        assert!(recheck_due(Some(base), false, base + SYSTEM_RECHECK_INTERVAL));
+        assert!(recheck_due(
+            Some(base),
+            false,
+            base + SYSTEM_RECHECK_INTERVAL
+        ));
     }
 
     #[test]
@@ -571,6 +699,9 @@ mod tests {
         let mut colors = Colors::default();
         assert_eq!(resolve(Color::Spec(rgb(1, 2, 3)), &colors), rgb(1, 2, 3));
         colors[NamedColor::Red] = Some(rgb(9, 9, 9));
-        assert_eq!(resolve(Color::Named(NamedColor::Red), &colors), rgb(9, 9, 9));
+        assert_eq!(
+            resolve(Color::Named(NamedColor::Red), &colors),
+            rgb(9, 9, 9)
+        );
     }
 }

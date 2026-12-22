@@ -58,7 +58,10 @@ pub struct Scanner {
 
 impl Default for Scanner {
     fn default() -> Self {
-        Self { state: State::Ground, body: Vec::with_capacity(MAX_BODY) }
+        Self {
+            state: State::Ground,
+            body: Vec::with_capacity(MAX_BODY),
+        }
     }
 }
 
@@ -158,14 +161,23 @@ fn exit_code(param: Option<&[u8]>) -> Option<Option<i32>> {
         let mut value: i32 = 0;
         for digit in param {
             // Saturate instead of overflowing on absurdly long numbers.
-            value = value.saturating_mul(10).saturating_add(i32::from(digit - b'0')).min(MAX_EXIT);
+            value = value
+                .saturating_mul(10)
+                .saturating_add(i32::from(digit - b'0'))
+                .min(MAX_EXIT);
         }
         return Some(Some(value));
     }
     // Options such as `aid=1`: not an exit code, but not malformed either.
-    let is_option = param.iter().position(|&byte| byte == b'=').is_some_and(|eq| {
-        eq > 0 && param[..eq].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-    });
+    let is_option = param
+        .iter()
+        .position(|&byte| byte == b'=')
+        .is_some_and(|eq| {
+            eq > 0
+                && param[..eq]
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        });
     is_option.then_some(None)
 }
 
@@ -200,7 +212,12 @@ mod tests {
         let stream = b"$ \x1b]133;A\x07\x1b[32mprompt\x1b[0m\x1b]133;B\x07ls\r\n\x1b]133;C\x07file\r\n\x1b]133;D;2\x07";
         assert_eq!(
             marks(stream),
-            [Mark::PromptStart, Mark::PromptEnd, Mark::OutputStart, Mark::Finished(Some(2))]
+            [
+                Mark::PromptStart,
+                Mark::PromptEnd,
+                Mark::OutputStart,
+                Mark::Finished(Some(2))
+            ]
         );
     }
 
@@ -228,7 +245,11 @@ mod tests {
                     rest = &rest[end..];
                 }
             }
-            assert_eq!(found, [Mark::Finished(Some(42)), Mark::PromptStart], "split at {split}");
+            assert_eq!(
+                found,
+                [Mark::Finished(Some(42)), Mark::PromptStart],
+                "split at {split}"
+            );
         }
         let mut scanner = Scanner::new();
         let mut found = Vec::new();
@@ -244,10 +265,22 @@ mod tests {
     fn exit_codes_are_strict_and_clamped() {
         assert_eq!(marks(b"\x1b]133;D;255\x07"), [Mark::Finished(Some(255))]);
         assert_eq!(marks(b"\x1b]133;D;256\x07"), [Mark::Finished(Some(255))]);
-        assert_eq!(marks(b"\x1b]133;D;99999999999999999999\x07"), [Mark::Finished(Some(255))]);
+        assert_eq!(
+            marks(b"\x1b]133;D;99999999999999999999\x07"),
+            [Mark::Finished(Some(255))]
+        );
         assert_eq!(marks(b"\x1b]133;D;007\x07"), [Mark::Finished(Some(7))]);
         // Not digits: the sequence is ignored.
-        for bad in [&b"D;-1"[..], b"D;+1", b"D;1x", b"D;0x10", b"D;abc", b"D;1.5", b"D; 1", b"D;="] {
+        for bad in [
+            &b"D;-1"[..],
+            b"D;+1",
+            b"D;1x",
+            b"D;0x10",
+            b"D;abc",
+            b"D;1.5",
+            b"D; 1",
+            b"D;=",
+        ] {
             let mut stream = b"\x1b]133;".to_vec();
             stream.extend_from_slice(bad);
             stream.push(7);
@@ -286,7 +319,10 @@ mod tests {
         // A sequence that is cut short by something else does not leave the scanner confused.
         assert_eq!(marks(b"\x1b]133;A\x1b[0m\x1b]133;B\x07"), [Mark::PromptEnd]);
         assert_eq!(marks(b"\x1b]133;\x01\x1b]133;C\x07"), [Mark::OutputStart]);
-        assert_eq!(marks(b"\x1b]133;D;1\r\n\x1b]133;D;2\x07"), [Mark::Finished(Some(2))]);
+        assert_eq!(
+            marks(b"\x1b]133;D;1\r\n\x1b]133;D;2\x07"),
+            [Mark::Finished(Some(2))]
+        );
         assert_eq!(marks(b"\x1b\x1b]133;A\x07"), [Mark::PromptStart]);
     }
 
@@ -303,7 +339,10 @@ mod tests {
         let mut scanner = Scanner::new();
         assert_eq!(scanner.scan(&endless), None);
         assert!(scanner.body.len() <= MAX_BODY);
-        assert_eq!(scanner.scan(b"\r\n\x1b]133;C\x07"), Some((10, Mark::OutputStart)));
+        assert_eq!(
+            scanner.scan(b"\r\n\x1b]133;C\x07"),
+            Some((10, Mark::OutputStart))
+        );
     }
 
     #[test]
@@ -333,7 +372,10 @@ mod tests {
                 for piece in [&input[..cut], &input[cut..]] {
                     let mut rest = piece;
                     while let Some((end, mark)) = scanner.scan(rest) {
-                        assert!((1..=rest.len()).contains(&end), "offset {end} outside the piece");
+                        assert!(
+                            (1..=rest.len()).contains(&end),
+                            "offset {end} outside the piece"
+                        );
                         found.push(mark);
                         rest = &rest[end..];
                     }

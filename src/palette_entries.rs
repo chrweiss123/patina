@@ -11,8 +11,8 @@
 //! same code as the shortcut, menu or button of that feature (so the live warning,
 //! the confirmations and the host checks apply unchanged).
 
-use crate::i18n::{self, fill, tr, tr_in};
 use crate::config::SchemeSetting;
+use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
 use crate::settings_ui::Category;
 use crate::titlebar::TabId;
@@ -213,15 +213,26 @@ pub(crate) fn is_bidi_format(c: char) -> bool {
 /// * focusing the bars needs a bar.
 pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
     match action {
-        Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight | Action::CommandPalette => false,
+        Action::DeleteWordLeft
+        | Action::DeleteWordRight
+        | Action::WordLeft
+        | Action::WordRight
+        | Action::CommandPalette => false,
         // The snippets are listed themselves; "Snippets…" is the shortcut and menu way to this list.
         Action::OpenSnippets => false,
         Action::PrevPrompt | Action::NextPrompt => snapshot.can_jump_prompts,
         Action::Copy => snapshot.has_selection,
-        Action::NextTab | Action::PrevTab | Action::MoveTabLeft | Action::MoveTabRight => snapshot.tabs.len() > 1,
-        Action::FocusLeft | Action::FocusRight | Action::FocusUp | Action::FocusDown => snapshot.several_panes,
+        Action::NextTab | Action::PrevTab | Action::MoveTabLeft | Action::MoveTabRight => {
+            snapshot.tabs.len() > 1
+        }
+        Action::FocusLeft | Action::FocusRight | Action::FocusUp | Action::FocusDown => {
+            snapshot.several_panes
+        }
         Action::MaximizePane => snapshot.several_panes || snapshot.maximised,
-        Action::MovePaneLeft | Action::MovePaneRight | Action::MovePaneUp | Action::MovePaneDown => snapshot.several_panes && !snapshot.maximised,
+        Action::MovePaneLeft
+        | Action::MovePaneRight
+        | Action::MovePaneUp
+        | Action::MovePaneDown => snapshot.several_panes && !snapshot.maximised,
         Action::FocusBars => snapshot.bars,
         _ => true,
     }
@@ -244,7 +255,10 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
 
 fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let other = i18n::other_language();
-    for action in Action::ALL.into_iter().filter(|action| action_offered(*action, snapshot)) {
+    for action in Action::ALL
+        .into_iter()
+        .filter(|action| action_offered(*action, snapshot))
+    {
         out.push(PaletteEntry {
             id: format!("action:{}", action.id()),
             kind: Kind::Action,
@@ -262,7 +276,11 @@ fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let Some(active) = snapshot.recording else {
         return;
     };
-    let english = if active { "Stop recording" } else { "Record output" };
+    let english = if active {
+        "Stop recording"
+    } else {
+        "Record output"
+    };
     let other = i18n::other_language();
     out.push(PaletteEntry {
         id: "recording:toggle".to_owned(),
@@ -280,12 +298,19 @@ fn profiles(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let other = i18n::other_language();
     for profile in snapshot.profiles.iter().take(MAX_PROFILES) {
         let label = plain(&profile.label);
-        let alt_label = if profile.name == crate::profiles::BUILTIN_NAME { tr_in(other, crate::profiles::BUILTIN_NAME).to_owned() } else { label.clone() };
+        let alt_label = if profile.name == crate::profiles::BUILTIN_NAME {
+            tr_in(other, crate::profiles::BUILTIN_NAME).to_owned()
+        } else {
+            label.clone()
+        };
         out.push(PaletteEntry {
             id: format!("profile:{}", profile.name),
             kind: Kind::Profile,
             title: fill(tr("New tab: {name}"), &[("name", &label)]),
-            alt_title: Some(fill(tr_in(other, "New tab: {name}"), &[("name", &alt_label)])),
+            alt_title: Some(fill(
+                tr_in(other, "New tab: {name}"),
+                &[("name", &alt_label)],
+            )),
             hint: profile.is_default.then(|| tr("default profile").to_owned()),
             shortcut: None,
             command: Command::NewTabWithProfile(profile.name.clone()),
@@ -314,7 +339,11 @@ fn snippets(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
 
 fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     for tab in snapshot.tabs.iter().take(MAX_TABS) {
-        let mut hint = tab.detail.as_deref().map(plain).filter(|detail| !detail.is_empty());
+        let mut hint = tab
+            .detail
+            .as_deref()
+            .map(plain)
+            .filter(|detail| !detail.is_empty());
         if tab.active {
             hint = Some(match hint {
                 Some(detail) => format!("{detail} · {}", tr("current tab")),
@@ -341,7 +370,10 @@ fn settings_pages(out: &mut Vec<PaletteEntry>) {
             id: format!("settings:{page}"),
             kind: Kind::Settings,
             title: fill(tr("Settings: {page}"), &[("page", category.label())]),
-            alt_title: Some(fill(tr_in(other, "Settings: {page}"), &[("page", tr_in(other, page))])),
+            alt_title: Some(fill(
+                tr_in(other, "Settings: {page}"),
+                &[("page", tr_in(other, page))],
+            )),
             hint: None,
             shortcut: None,
             command: Command::SettingsPage(category),
@@ -364,7 +396,10 @@ fn host_lists(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             id: format!("list:{}", list.name),
             kind: Kind::HostList,
             title: fill(tr("Open host list: {name}"), &[("name", &name)]),
-            alt_title: Some(fill(tr_in(other, "Open host list: {name}"), &[("name", &name)])),
+            alt_title: Some(fill(
+                tr_in(other, "Open host list: {name}"),
+                &[("name", &name)],
+            )),
             hint: Some(hint),
             shortcut: None,
             command: Command::OpenHostList(list.name.clone()),
@@ -378,12 +413,19 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     for (setting, name) in crate::settings_pages::scheme_choices() {
         let name = plain(&name);
         // The name of "follow the system" is a text of its own, the others are proper names.
-        let alt_name = if setting == SchemeSetting::System { tr_in(other, "Follow system").to_owned() } else { name.clone() };
+        let alt_name = if setting == SchemeSetting::System {
+            tr_in(other, "Follow system").to_owned()
+        } else {
+            name.clone()
+        };
         out.push(PaletteEntry {
             id: format!("scheme:{}", setting.id()),
             kind: Kind::Scheme,
             title: fill(tr("Color scheme: {name}"), &[("name", &name)]),
-            alt_title: Some(fill(tr_in(other, "Color scheme: {name}"), &[("name", &alt_name)])),
+            alt_title: Some(fill(
+                tr_in(other, "Color scheme: {name}"),
+                &[("name", &alt_name)],
+            )),
             hint: (setting == snapshot.scheme).then(|| tr("in use").to_owned()),
             shortcut: None,
             command: Command::SetScheme(setting.id().to_owned()),
@@ -429,10 +471,29 @@ mod tests {
         Snapshot {
             keymap,
             tabs: vec![
-                TabInfo { id: 3, title: "bash".into(), detail: None, active: true },
-                TabInfo { id: 9, title: "DNS live (1/2)".into(), detail: Some("DNS live".into()), active: false },
+                TabInfo {
+                    id: 3,
+                    title: "bash".into(),
+                    detail: None,
+                    active: true,
+                },
+                TabInfo {
+                    id: 9,
+                    title: "DNS live (1/2)".into(),
+                    detail: Some("DNS live".into()),
+                    active: false,
+                },
             ],
-            lists: vec![ListInfo { name: "DNS live".into(), hosts: 3 }, ListInfo { name: "Solo".into(), hosts: 1 }],
+            lists: vec![
+                ListInfo {
+                    name: "DNS live".into(),
+                    hosts: 3,
+                },
+                ListInfo {
+                    name: "Solo".into(),
+                    hosts: 1,
+                },
+            ],
             can_jump_prompts: true,
             has_selection: true,
             several_panes: true,
@@ -440,12 +501,26 @@ mod tests {
             bars: true,
             recording: Some(false),
             profiles: vec![
-                ProfileInfo { name: "Default".into(), label: "Default".into(), is_default: true },
-                ProfileInfo { name: "Work".into(), label: "Work".into(), is_default: false },
+                ProfileInfo {
+                    name: "Default".into(),
+                    label: "Default".into(),
+                    is_default: true,
+                },
+                ProfileInfo {
+                    name: "Work".into(),
+                    label: "Work".into(),
+                    is_default: false,
+                },
             ],
             snippets: vec![
-                SnippetInfo { name: "Disk usage".into(), hint: "df -h".into() },
-                SnippetInfo { name: "Copy to host".into(), hint: "Copies a file".into() },
+                SnippetInfo {
+                    name: "Disk usage".into(),
+                    hint: "df -h".into(),
+                },
+                SnippetInfo {
+                    name: "Copy to host".into(),
+                    hint: "Copies a file".into(),
+                },
             ],
             scheme: SchemeSetting::PatinaDark,
         }
@@ -460,15 +535,25 @@ mod tests {
         let keymap = Keymap::default();
         let entries = build(&snapshot(&keymap));
         for action in Action::ALL {
-            let offered = entries.iter().any(|entry| entry.command == Command::Action(action));
+            let offered = entries
+                .iter()
+                .any(|entry| entry.command == Command::Action(action));
             let expected = !matches!(
                 action,
-                Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight | Action::CommandPalette | Action::OpenSnippets
+                Action::DeleteWordLeft
+                    | Action::DeleteWordRight
+                    | Action::WordLeft
+                    | Action::WordRight
+                    | Action::CommandPalette
+                    | Action::OpenSnippets
             );
             assert_eq!(offered, expected, "{action:?}");
         }
         // New actions appear without touching the palette: the list is driven by `Action::ALL`.
-        let actions = entries.iter().filter(|entry| entry.kind == Kind::Action).count();
+        let actions = entries
+            .iter()
+            .filter(|entry| entry.kind == Kind::Action)
+            .count();
         assert_eq!(actions, Action::ALL.len() - 6);
     }
 
@@ -481,20 +566,44 @@ mod tests {
         state.several_panes = false;
         state.tabs.truncate(1);
         let entries = build(&state);
-        let has = |action: Action| entries.iter().any(|entry| entry.command == Command::Action(action));
+        let has = |action: Action| {
+            entries
+                .iter()
+                .any(|entry| entry.command == Command::Action(action))
+        };
         for hidden in [
-            Action::PrevPrompt, Action::NextPrompt, Action::Copy, Action::NextTab, Action::PrevTab, Action::MoveTabLeft,
-            Action::MoveTabRight, Action::FocusLeft, Action::FocusRight, Action::FocusUp, Action::FocusDown, Action::MaximizePane,
+            Action::PrevPrompt,
+            Action::NextPrompt,
+            Action::Copy,
+            Action::NextTab,
+            Action::PrevTab,
+            Action::MoveTabLeft,
+            Action::MoveTabRight,
+            Action::FocusLeft,
+            Action::FocusRight,
+            Action::FocusUp,
+            Action::FocusDown,
+            Action::MaximizePane,
         ] {
             assert!(!has(hidden), "{hidden:?}");
         }
-        for shown in [Action::NewTab, Action::SplitBelow, Action::Paste, Action::Search, Action::ConnectToHost, Action::OpenSettings, Action::ToggleBroadcast] {
+        for shown in [
+            Action::NewTab,
+            Action::SplitBelow,
+            Action::Paste,
+            Action::Search,
+            Action::ConnectToHost,
+            Action::OpenSettings,
+            Action::ToggleBroadcast,
+        ] {
             assert!(has(shown), "{shown:?}");
         }
         // A maximised pane can always be brought back, even if the count says otherwise.
         state.maximised = true;
         let entries = build(&state);
-        assert!(entries.iter().any(|entry| entry.command == Command::Action(Action::MaximizePane)));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.command == Command::Action(Action::MaximizePane)));
     }
 
     #[test]
@@ -502,14 +611,31 @@ mod tests {
         let mut keymap = Keymap::default();
         let entries = build(&snapshot(&keymap));
         let shortcut = |entries: &[PaletteEntry], action: Action| {
-            entries.iter().find(|entry| entry.command == Command::Action(action)).and_then(|entry| entry.shortcut.clone())
+            entries
+                .iter()
+                .find(|entry| entry.command == Command::Action(action))
+                .and_then(|entry| entry.shortcut.clone())
         };
-        assert_eq!(shortcut(&entries, Action::NewTab).as_deref(), Some("Ctrl+Shift+T"));
-        keymap.set(Action::NewTab, crate::keymap::Chord::parse("ctrl+alt+n").unwrap()).unwrap();
+        assert_eq!(
+            shortcut(&entries, Action::NewTab).as_deref(),
+            Some("Ctrl+Shift+T")
+        );
+        keymap
+            .set(
+                Action::NewTab,
+                crate::keymap::Chord::parse("ctrl+alt+n").unwrap(),
+            )
+            .unwrap();
         let entries = build(&snapshot(&keymap));
-        assert_eq!(shortcut(&entries, Action::NewTab).as_deref(), Some("Ctrl+Alt+N"));
+        assert_eq!(
+            shortcut(&entries, Action::NewTab).as_deref(),
+            Some("Ctrl+Alt+N")
+        );
         // Entries of other kinds have no shortcut.
-        assert!(entries.iter().filter(|entry| entry.kind != Kind::Action).all(|entry| entry.shortcut.is_none()));
+        assert!(entries
+            .iter()
+            .filter(|entry| entry.kind != Kind::Action)
+            .all(|entry| entry.shortcut.is_none()));
     }
 
     #[test]
@@ -520,7 +646,13 @@ mod tests {
         let mut sorted = kinds.clone();
         sorted.sort();
         assert_eq!(kinds, sorted);
-        assert_eq!(entries.iter().filter(|entry| entry.kind == Kind::Settings).count(), Category::ALL.len());
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.kind == Kind::Settings)
+                .count(),
+            Category::ALL.len()
+        );
     }
 
     #[test]
@@ -528,8 +660,14 @@ mod tests {
         let keymap = Keymap::default();
         let entries = build(&snapshot(&keymap));
         for category in Category::ALL {
-            let entry = entries.iter().find(|entry| entry.command == Command::SettingsPage(category)).expect("one entry per page");
-            assert_eq!(entry.title, format!("Settings: {}", category.english_label()));
+            let entry = entries
+                .iter()
+                .find(|entry| entry.command == Command::SettingsPage(category))
+                .expect("one entry per page");
+            assert_eq!(
+                entry.title,
+                format!("Settings: {}", category.english_label())
+            );
         }
     }
 
@@ -537,10 +675,19 @@ mod tests {
     fn tabs_show_title_and_group_or_host() {
         let keymap = Keymap::default();
         let entries = build(&snapshot(&keymap));
-        let tabs: Vec<&PaletteEntry> = entries.iter().filter(|entry| entry.kind == Kind::Tab).collect();
+        let tabs: Vec<&PaletteEntry> = entries
+            .iter()
+            .filter(|entry| entry.kind == Kind::Tab)
+            .collect();
         assert_eq!(tabs.len(), 2);
-        assert_eq!((tabs[0].title.as_str(), tabs[0].hint.as_deref()), ("bash", Some("current tab")));
-        assert_eq!((tabs[1].title.as_str(), tabs[1].hint.as_deref()), ("DNS live (1/2)", Some("DNS live")));
+        assert_eq!(
+            (tabs[0].title.as_str(), tabs[0].hint.as_deref()),
+            ("bash", Some("current tab"))
+        );
+        assert_eq!(
+            (tabs[1].title.as_str(), tabs[1].hint.as_deref()),
+            ("DNS live (1/2)", Some("DNS live"))
+        );
         assert_eq!(tabs[1].command, Command::SwitchTab(9));
     }
 
@@ -548,18 +695,37 @@ mod tests {
     fn host_lists_open_the_dialog_with_the_list() {
         let keymap = Keymap::default();
         let entries = build(&snapshot(&keymap));
-        let lists: Vec<&PaletteEntry> = entries.iter().filter(|entry| entry.kind == Kind::HostList).collect();
+        let lists: Vec<&PaletteEntry> = entries
+            .iter()
+            .filter(|entry| entry.kind == Kind::HostList)
+            .collect();
         assert_eq!(lists.len(), 2);
         assert_eq!(lists[0].title, "Open host list: DNS live");
         assert_eq!(lists[0].hint.as_deref(), Some("3 hosts"));
         assert_eq!(lists[0].command, Command::OpenHostList("DNS live".into()));
         assert_eq!(lists[1].hint.as_deref(), Some("1 host"));
         // The command carries the list's real name, not the shown text.
-        let odd = Snapshot { lists: vec![ListInfo { name: "a\u{1b}[31m\nb".into(), hosts: 2 }], ..snapshot(&keymap) };
+        let odd = Snapshot {
+            lists: vec![ListInfo {
+                name: "a\u{1b}[31m\nb".into(),
+                hosts: 2,
+            }],
+            ..snapshot(&keymap)
+        };
         let entries = build(&odd);
-        let entry = entries.iter().find(|entry| entry.kind == Kind::HostList).unwrap();
-        assert!(!entry.title.chars().any(char::is_control), "{:?}", entry.title);
-        assert_eq!(entry.command, Command::OpenHostList("a\u{1b}[31m\nb".into()));
+        let entry = entries
+            .iter()
+            .find(|entry| entry.kind == Kind::HostList)
+            .unwrap();
+        assert!(
+            !entry.title.chars().any(char::is_control),
+            "{:?}",
+            entry.title
+        );
+        assert_eq!(
+            entry.command,
+            Command::OpenHostList("a\u{1b}[31m\nb".into())
+        );
     }
 
     #[test]
@@ -575,11 +741,19 @@ mod tests {
         // Odd tab titles never reach the list as they are.
         let keymap = Keymap::default();
         let state = Snapshot {
-            tabs: vec![TabInfo { id: 1, title: "x\u{7}\u{202e}y".into(), detail: Some("h\u{0}ost".into()), active: false }],
+            tabs: vec![TabInfo {
+                id: 1,
+                title: "x\u{7}\u{202e}y".into(),
+                detail: Some("h\u{0}ost".into()),
+                active: false,
+            }],
             ..snapshot(&keymap)
         };
         let entries = build(&state);
-        let tab = entries.iter().find(|entry| entry.kind == Kind::Tab).unwrap();
+        let tab = entries
+            .iter()
+            .find(|entry| entry.kind == Kind::Tab)
+            .unwrap();
         assert_eq!(tab.title, "xy");
         assert_eq!(tab.hint.as_deref(), Some("host"));
     }
@@ -588,15 +762,31 @@ mod tests {
     fn recording_is_offered_as_start_or_stop_depending_on_the_pane() {
         let keymap = Keymap::default();
         let find = |recording: Option<bool>| {
-            let entries = build(&Snapshot { recording, ..snapshot(&keymap) });
-            entries.into_iter().filter(|entry| entry.command == Command::ToggleRecording).collect::<Vec<_>>()
+            let entries = build(&Snapshot {
+                recording,
+                ..snapshot(&keymap)
+            });
+            entries
+                .into_iter()
+                .filter(|entry| entry.command == Command::ToggleRecording)
+                .collect::<Vec<_>>()
         };
         let start = find(Some(false));
-        assert_eq!(start.len(), 1, "exactly one entry, never a second one for the same thing");
-        assert_eq!((start[0].title.as_str(), start[0].alt_title.as_deref()), ("Record output", Some("Ausgabe aufzeichnen")));
+        assert_eq!(
+            start.len(),
+            1,
+            "exactly one entry, never a second one for the same thing"
+        );
+        assert_eq!(
+            (start[0].title.as_str(), start[0].alt_title.as_deref()),
+            ("Record output", Some("Ausgabe aufzeichnen"))
+        );
         let stop = find(Some(true));
         assert_eq!(stop.len(), 1);
-        assert_eq!((stop[0].title.as_str(), stop[0].alt_title.as_deref()), ("Stop recording", Some("Aufzeichnung beenden")));
+        assert_eq!(
+            (stop[0].title.as_str(), stop[0].alt_title.as_deref()),
+            ("Stop recording", Some("Aufzeichnung beenden"))
+        );
         assert_eq!(start[0].id, stop[0].id, "one id for the recent list");
         // A pane that cannot be recorded (no process) offers nothing.
         assert!(find(None).is_empty());
@@ -608,58 +798,120 @@ mod tests {
     fn every_snippet_gets_an_entry_with_its_hint_and_runs_by_name() {
         let keymap = Keymap::default();
         let entries = build(&snapshot(&keymap));
-        let found: Vec<_> = entries.iter().filter(|entry| entry.kind == Kind::Snippet).collect();
+        let found: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.kind == Kind::Snippet)
+            .collect();
         assert_eq!(found.len(), 2);
-        assert_eq!((found[0].title.as_str(), found[0].hint.as_deref()), ("Disk usage", Some("df -h")));
-        assert_eq!(found[0].command, Command::InsertSnippet("Disk usage".into()));
+        assert_eq!(
+            (found[0].title.as_str(), found[0].hint.as_deref()),
+            ("Disk usage", Some("df -h"))
+        );
+        assert_eq!(
+            found[0].command,
+            Command::InsertSnippet("Disk usage".into())
+        );
         assert_eq!(found[1].hint.as_deref(), Some("Copies a file"));
         assert_eq!(found[0].id, "snippet:Disk usage");
         // The kind's tag finds them (in both languages).
         assert!(found[0].secondary_texts().contains(&"Snippet"));
         // Names and hints with control characters are cleaned for the list; the command keeps the real name.
-        let odd = Snapshot { snippets: vec![SnippetInfo { name: "a\u{1b}[31m\nb".into(), hint: "x\u{7}\u{202e}y".into() }], ..snapshot(&keymap) };
-        let entry = build(&odd).into_iter().find(|entry| entry.kind == Kind::Snippet).unwrap();
-        assert!(!entry.title.contains('\u{1b}') && !entry.title.contains('\n'), "{:?}", entry.title);
+        let odd = Snapshot {
+            snippets: vec![SnippetInfo {
+                name: "a\u{1b}[31m\nb".into(),
+                hint: "x\u{7}\u{202e}y".into(),
+            }],
+            ..snapshot(&keymap)
+        };
+        let entry = build(&odd)
+            .into_iter()
+            .find(|entry| entry.kind == Kind::Snippet)
+            .unwrap();
+        assert!(
+            !entry.title.contains('\u{1b}') && !entry.title.contains('\n'),
+            "{:?}",
+            entry.title
+        );
         assert_eq!(entry.hint.as_deref(), Some("xy"));
-        assert_eq!(entry.command, Command::InsertSnippet("a\u{1b}[31m\nb".into()));
+        assert_eq!(
+            entry.command,
+            Command::InsertSnippet("a\u{1b}[31m\nb".into())
+        );
         // A name that is nothing but control characters is not offered; none at all: nothing.
-        let blank = Snapshot { snippets: vec![SnippetInfo { name: "\u{1b}".into(), hint: String::new() }], ..snapshot(&keymap) };
-        assert!(!build(&blank).iter().any(|entry| entry.kind == Kind::Snippet));
-        let none = Snapshot { snippets: vec![], ..snapshot(&keymap) };
+        let blank = Snapshot {
+            snippets: vec![SnippetInfo {
+                name: "\u{1b}".into(),
+                hint: String::new(),
+            }],
+            ..snapshot(&keymap)
+        };
+        assert!(!build(&blank)
+            .iter()
+            .any(|entry| entry.kind == Kind::Snippet));
+        let none = Snapshot {
+            snippets: vec![],
+            ..snapshot(&keymap)
+        };
         assert!(!build(&none).iter().any(|entry| entry.kind == Kind::Snippet));
         // They come after the profiles and before the tabs.
         let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
-        let first = order.iter().position(|kind| *kind == Kind::Snippet).unwrap();
+        let first = order
+            .iter()
+            .position(|kind| *kind == Kind::Snippet)
+            .unwrap();
         assert!(order[..first].iter().all(|kind| *kind <= Kind::Profile));
         assert!(order[first + 2..].iter().all(|kind| *kind > Kind::Snippet));
         // "Snippets…" itself is not listed as an action (the snippets are).
-        assert!(!entries.iter().any(|entry| entry.command == Command::Action(Action::OpenSnippets)));
+        assert!(!entries
+            .iter()
+            .any(|entry| entry.command == Command::Action(Action::OpenSnippets)));
     }
 
     #[test]
     fn every_scheme_gets_a_color_scheme_entry_that_names_its_setting() {
         let keymap = Keymap::default();
         let entries = build(&snapshot(&keymap));
-        let found: Vec<_> = entries.iter().filter(|entry| entry.kind == Kind::Scheme).collect();
+        let found: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.kind == Kind::Scheme)
+            .collect();
         let want = crate::settings_pages::scheme_choices();
         assert_eq!(found.len(), want.len());
         assert_eq!(found[0].title, "Color scheme: Patina Dark");
         assert_eq!(found[0].command, Command::SetScheme("patina-dark".into()));
-        assert_eq!(found[0].hint.as_deref(), Some("in use"), "the active scheme is marked");
+        assert_eq!(
+            found[0].hint.as_deref(),
+            Some("in use"),
+            "the active scheme is marked"
+        );
         assert!(found[1..].iter().all(|entry| entry.hint.is_none()));
-        let graphite = found.iter().find(|entry| entry.id == "scheme:graphite").unwrap();
+        let graphite = found
+            .iter()
+            .find(|entry| entry.id == "scheme:graphite")
+            .unwrap();
         assert_eq!(graphite.title, "Color scheme: Graphite");
         assert_eq!(graphite.command, Command::SetScheme("graphite".into()));
-        let system = found.iter().find(|entry| entry.command == Command::SetScheme("system".into())).unwrap();
+        let system = found
+            .iter()
+            .find(|entry| entry.command == Command::SetScheme("system".into()))
+            .unwrap();
         assert_eq!(system.title, "Color scheme: Follow system");
         // They come after the settings pages and before the host lists.
         let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
         let first = order.iter().position(|kind| *kind == Kind::Scheme).unwrap();
         assert!(order[..first].iter().all(|kind| *kind <= Kind::Settings));
-        assert!(order[first + found.len()..].iter().all(|kind| *kind > Kind::Scheme));
+        assert!(order[first + found.len()..]
+            .iter()
+            .all(|kind| *kind > Kind::Scheme));
         // The marked one follows the setting in use.
-        let other = build(&Snapshot { scheme: SchemeSetting::from_scheme(crate::schemes::Scheme::Paper), ..snapshot(&keymap) });
-        let marked: Vec<_> = other.iter().filter(|entry| entry.hint.as_deref() == Some("in use")).collect();
+        let other = build(&Snapshot {
+            scheme: SchemeSetting::from_scheme(crate::schemes::Scheme::Paper),
+            ..snapshot(&keymap)
+        });
+        let marked: Vec<_> = other
+            .iter()
+            .filter(|entry| entry.hint.as_deref() == Some("in use"))
+            .collect();
         assert_eq!(marked.len(), 1);
         assert_eq!(marked[0].id, "scheme:paper");
     }
@@ -672,28 +924,73 @@ mod tests {
         let de = build(&snapshot(&keymap));
         i18n::set_language(i18n::Lang::En);
         let german = de.iter().find(|entry| entry.id == "scheme:system").unwrap();
-        assert!(german.title.starts_with("Farbschema: "), "{:?}", german.title);
-        assert!(german.alt_title.as_deref().is_some_and(|alt| alt.starts_with("Color scheme: ")));
+        assert!(
+            german.title.starts_with("Farbschema: "),
+            "{:?}",
+            german.title
+        );
+        assert!(german
+            .alt_title
+            .as_deref()
+            .is_some_and(|alt| alt.starts_with("Color scheme: ")));
         let english = en.iter().find(|entry| entry.id == "scheme:system").unwrap();
-        assert!(english.alt_title.as_deref().is_some_and(|alt| alt.starts_with("Farbschema")));
+        assert!(english
+            .alt_title
+            .as_deref()
+            .is_some_and(|alt| alt.starts_with("Farbschema")));
     }
 
     #[test]
     fn counts_are_capped() {
         let keymap = Keymap::default();
         let state = Snapshot {
-            tabs: (0..500).map(|id| TabInfo { id, title: format!("t{id}"), detail: None, active: false }).collect(),
-            lists: (0..500).map(|n| ListInfo { name: format!("l{n}"), hosts: 1 }).collect(),
+            tabs: (0..500)
+                .map(|id| TabInfo {
+                    id,
+                    title: format!("t{id}"),
+                    detail: None,
+                    active: false,
+                })
+                .collect(),
+            lists: (0..500)
+                .map(|n| ListInfo {
+                    name: format!("l{n}"),
+                    hosts: 1,
+                })
+                .collect(),
             ..snapshot(&keymap)
         };
         let entries = build(&state);
-        assert_eq!(entries.iter().filter(|entry| entry.kind == Kind::Tab).count(), MAX_TABS);
-        assert_eq!(entries.iter().filter(|entry| entry.kind == Kind::HostList).count(), MAX_LISTS);
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.kind == Kind::Tab)
+                .count(),
+            MAX_TABS
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.kind == Kind::HostList)
+                .count(),
+            MAX_LISTS
+        );
         let many = Snapshot {
-            snippets: (0..500).map(|n| SnippetInfo { name: format!("s{n}"), hint: String::new() }).collect(),
+            snippets: (0..500)
+                .map(|n| SnippetInfo {
+                    name: format!("s{n}"),
+                    hint: String::new(),
+                })
+                .collect(),
             ..snapshot(&keymap)
         };
-        assert_eq!(build(&many).iter().filter(|entry| entry.kind == Kind::Snippet).count(), MAX_SNIPPETS);
+        assert_eq!(
+            build(&many)
+                .iter()
+                .filter(|entry| entry.kind == Kind::Snippet)
+                .count(),
+            MAX_SNIPPETS
+        );
     }
 
     #[test]
@@ -712,11 +1009,20 @@ mod tests {
     fn german_titles_are_searchable_in_english_and_the_other_way_round() {
         let keymap = Keymap::default();
         let entries = build(&snapshot(&keymap));
-        let copy = entries.iter().find(|entry| entry.command == Command::Action(Action::Copy)).unwrap();
+        let copy = entries
+            .iter()
+            .find(|entry| entry.command == Command::Action(Action::Copy))
+            .unwrap();
         assert_eq!(copy.title, "Copy");
         assert_eq!(copy.alt_title.as_deref(), Some("Kopieren"));
-        let page = entries.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
-        assert_eq!(page.alt_title.as_deref(), Some("Einstellungen: Darstellung"));
+        let page = entries
+            .iter()
+            .find(|entry| entry.command == Command::SettingsPage(Category::Appearance))
+            .unwrap();
+        assert_eq!(
+            page.alt_title.as_deref(),
+            Some("Einstellungen: Darstellung")
+        );
         assert!(page.secondary_texts().contains(&"Settings"));
     }
 
@@ -724,27 +1030,59 @@ mod tests {
     fn every_profile_gets_a_new_tab_entry() {
         let keymap = Keymap::default();
         let entries = build(&snapshot(&keymap));
-        let profile_entries: Vec<_> = entries.iter().filter(|entry| entry.kind == Kind::Profile).collect();
-        assert_eq!(ids(&entries).iter().filter(|id| id.starts_with("profile:")).count(), 2);
+        let profile_entries: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.kind == Kind::Profile)
+            .collect();
+        assert_eq!(
+            ids(&entries)
+                .iter()
+                .filter(|id| id.starts_with("profile:"))
+                .count(),
+            2
+        );
         assert_eq!(profile_entries[0].title, "New tab: Default");
-        assert_eq!(profile_entries[0].command, Command::NewTabWithProfile("Default".into()));
+        assert_eq!(
+            profile_entries[0].command,
+            Command::NewTabWithProfile("Default".into())
+        );
         assert_eq!(profile_entries[0].hint.as_deref(), Some("default profile"));
         assert_eq!(profile_entries[1].title, "New tab: Work");
         assert_eq!(profile_entries[1].hint, None);
         // They come between the recording entry and the tabs.
         let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
-        let first = order.iter().position(|kind| *kind == Kind::Profile).unwrap();
+        let first = order
+            .iter()
+            .position(|kind| *kind == Kind::Profile)
+            .unwrap();
         assert!(order[..first].iter().all(|kind| *kind <= Kind::Profile));
-        assert!(order[first..].iter().skip(2).all(|kind| *kind > Kind::Profile));
+        assert!(order[first..]
+            .iter()
+            .skip(2)
+            .all(|kind| *kind > Kind::Profile));
         // Names with control characters are cleaned for the title; the command keeps the real name.
         let odd = Snapshot {
-            profiles: vec![ProfileInfo { name: "a\u{1b}[31m\nb".into(), label: "a\u{1b}[31m\nb".into(), is_default: false }],
+            profiles: vec![ProfileInfo {
+                name: "a\u{1b}[31m\nb".into(),
+                label: "a\u{1b}[31m\nb".into(),
+                is_default: false,
+            }],
             ..snapshot(&keymap)
         };
-        let entry = build(&odd).into_iter().find(|entry| entry.kind == Kind::Profile).unwrap();
-        assert!(!entry.title.contains('\u{1b}') && !entry.title.contains('\n'), "{:?}", entry.title);
+        let entry = build(&odd)
+            .into_iter()
+            .find(|entry| entry.kind == Kind::Profile)
+            .unwrap();
+        assert!(
+            !entry.title.contains('\u{1b}') && !entry.title.contains('\n'),
+            "{:?}",
+            entry.title
+        );
         // No profiles at all (a snapshot without any): nothing is offered.
-        let none = Snapshot { profiles: vec![], ..snapshot(&keymap) };
+        let none = Snapshot {
+            profiles: vec![],
+            ..snapshot(&keymap)
+        };
         assert!(build(&none).iter().all(|entry| entry.kind != Kind::Profile));
     }
 
@@ -762,10 +1100,17 @@ mod tests {
         set_language(Lang::De);
         // The built-in profile's label is translated by the app that builds the snapshot.
         let german = Snapshot {
-            profiles: vec![ProfileInfo { name: "Default".into(), label: crate::profiles::builtin_label().into(), is_default: true }],
+            profiles: vec![ProfileInfo {
+                name: "Default".into(),
+                label: crate::profiles::builtin_label().into(),
+                is_default: true,
+            }],
             ..snapshot(&keymap)
         };
-        let entry = build(&german).into_iter().find(|entry| entry.id == "profile:Default").unwrap();
+        let entry = build(&german)
+            .into_iter()
+            .find(|entry| entry.id == "profile:Default")
+            .unwrap();
         assert_eq!(entry.title, "Neuer Tab: Standard");
         assert_eq!(entry.alt_title.as_deref(), Some("New tab: Default"));
         assert_eq!(entry.hint.as_deref(), Some("Standardprofil"));

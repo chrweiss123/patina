@@ -105,7 +105,10 @@ pub struct Notifications {
 
 impl Default for Notifications {
     fn default() -> Self {
-        Self { enabled: true, finished_after_secs: DEFAULT_FINISHED_AFTER_SECS }
+        Self {
+            enabled: true,
+            finished_after_secs: DEFAULT_FINISHED_AFTER_SECS,
+        }
     }
 }
 
@@ -277,7 +280,10 @@ impl SchemeSetting {
             SchemeSetting::Named(scheme) => match schemes::current_version(scheme) {
                 Some(now) => (Self::from_scheme(now), false),
                 None => match schemes::placeholder(scheme.id()) {
-                    Some(stand_in) => (SchemeSetting::Named(stand_in), !schemes::is_placeholder(scheme)),
+                    Some(stand_in) => (
+                        SchemeSetting::Named(stand_in),
+                        !schemes::is_placeholder(scheme),
+                    ),
                     None => (SchemeSetting::PatinaDark, true),
                 },
             },
@@ -294,7 +300,9 @@ impl SchemeSetting {
     /// The built-in settings plus "system" (for tests).
     #[cfg(test)]
     pub fn built_in() -> Vec<SchemeSetting> {
-        std::iter::once(SchemeSetting::System).chain(schemes::BUILT_IN.iter().copied().map(Self::from_scheme)).collect()
+        std::iter::once(SchemeSetting::System)
+            .chain(schemes::BUILT_IN.iter().copied().map(Self::from_scheme))
+            .collect()
     }
 }
 
@@ -308,13 +316,24 @@ pub enum CursorShapeSetting {
 
 impl Default for General {
     fn default() -> Self {
-        Self { language: LanguageSetting::Auto, check_updates: true, restore_session: true, animations: true, log_level: LogLevelSetting::Info }
+        Self {
+            language: LanguageSetting::Auto,
+            check_updates: true,
+            restore_session: true,
+            animations: true,
+            log_level: LogLevelSetting::Info,
+        }
     }
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { scheme: SchemeSetting::PatinaDark, font_family: None, font_size: DEFAULT_FONT_SIZE, ui_scale: UI_SCALE_DEFAULT }
+        Self {
+            scheme: SchemeSetting::PatinaDark,
+            font_family: None,
+            font_size: DEFAULT_FONT_SIZE,
+            ui_scale: UI_SCALE_DEFAULT,
+        }
     }
 }
 
@@ -398,10 +417,17 @@ impl Settings {
         self.appearance.font_size = clamp_font_size(self.appearance.font_size);
         self.appearance.ui_scale = crate::theme::dim::clamp_ui_scale(self.appearance.ui_scale);
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES);
-        self.hosts.per_tab = self.hosts.per_tab.clamp(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB);
-        self.notifications.finished_after_secs =
-            self.notifications.finished_after_secs.clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
-        self.broadcast.confirm_commands.truncate(MAX_CONFIRM_COMMANDS);
+        self.hosts.per_tab = self
+            .hosts
+            .per_tab
+            .clamp(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB);
+        self.notifications.finished_after_secs = self
+            .notifications
+            .finished_after_secs
+            .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
+        self.broadcast
+            .confirm_commands
+            .truncate(MAX_CONFIRM_COMMANDS);
         self.profiles.limited();
         self.snippets.limited();
         self
@@ -410,7 +436,11 @@ impl Settings {
 
 /// Limits a font size to the allowed range (NaN and infinity give the default).
 pub fn clamp_font_size(size: f32) -> f32 {
-    if size.is_finite() { size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE) } else { DEFAULT_FONT_SIZE }
+    if size.is_finite() {
+        size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+    } else {
+        DEFAULT_FONT_SIZE
+    }
 }
 
 /// Stable file identifiers of the enum settings.
@@ -453,7 +483,10 @@ pub struct LoadReport {
 
 /// Outcome of re-reading the file while the program runs.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(clippy::large_enum_variant, reason = "a short-lived return value, never stored or collected")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a short-lived return value, never stored or collected"
+)]
 pub enum Reload {
     /// The file does not exist (any more): keep the current settings.
     Missing,
@@ -468,12 +501,22 @@ pub enum Reload {
 
 /// `$XDG_CONFIG_HOME/patina/config.toml`, default `~/.config/patina/config.toml`.
 pub fn config_path() -> Option<PathBuf> {
-    path_from(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
+    path_from(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
 }
 
-fn path_from(xdg_config_home: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+fn path_from(
+    xdg_config_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
     // Per the XDG spec, a relative XDG_CONFIG_HOME is invalid and ignored; a relative HOME is no home.
-    Some(crate::envpath::config_home_from(xdg_config_home, home)?.join("patina").join("config.toml"))
+    Some(
+        crate::envpath::config_home_from(xdg_config_home, home)?
+            .join("patina")
+            .join("config.toml"),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -491,7 +534,10 @@ pub fn parse(text: &str) -> LoadReport {
 pub fn load_from(path: &Path) -> LoadReport {
     match reload_from(path, &Settings::default()) {
         Reload::Missing => LoadReport::default(),
-        Reload::Unusable(notice) => LoadReport { settings: Settings::default(), notices: vec![notice] },
+        Reload::Unusable(notice) => LoadReport {
+            settings: Settings::default(),
+            notices: vec![notice],
+        },
         Reload::Loaded(report) => report,
     }
 }
@@ -502,7 +548,10 @@ pub fn reload_from(path: &Path, current: &Settings) -> Reload {
     let bytes = match read_capped(path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Reload::Missing,
         Err(err) => {
-            return Reload::Unusable(tr("The config file could not be read: {error}").replace("{error}", &err.to_string()))
+            return Reload::Unusable(
+                tr("The config file could not be read: {error}")
+                    .replace("{error}", &err.to_string()),
+            )
         }
         Ok(bytes) => bytes,
     };
@@ -510,11 +559,16 @@ pub fn reload_from(path: &Path, current: &Settings) -> Reload {
         return Reload::Unusable(tr("The config file is too large and was ignored.").to_owned());
     }
     let Ok(text) = String::from_utf8(bytes) else {
-        return Reload::Unusable(tr("The config file is not valid UTF-8 text and was ignored.").to_owned());
+        return Reload::Unusable(
+            tr("The config file is not valid UTF-8 text and was ignored.").to_owned(),
+        );
     };
     let parsed = parse_onto(&text, current);
     if parsed.syntax_errors > 0 && parsed.recognized == 0 {
-        return Reload::Unusable(tr("The config file could not be understood; the settings stay as they are.").to_owned());
+        return Reload::Unusable(
+            tr("The config file could not be understood; the settings stay as they are.")
+                .to_owned(),
+        );
     }
     Reload::Loaded(parsed.report)
 }
@@ -540,7 +594,10 @@ pub fn poll(paths: Vec<PathBuf>) -> Subscription<()> {
     Subscription::run_with(paths, ticks)
 }
 
-#[allow(clippy::ptr_arg, reason = "`Subscription::run_with` hands over its data as `&Vec<PathBuf>`")]
+#[allow(
+    clippy::ptr_arg,
+    reason = "`Subscription::run_with` hands over its data as `&Vec<PathBuf>`"
+)]
 fn ticks(paths: &Vec<PathBuf>) -> impl Stream<Item = ()> {
     let (tx, rx) = mpsc::unbounded();
     let paths = paths.clone();
@@ -631,7 +688,9 @@ pub(crate) fn parse_line(line: &str) -> Option<Line<'_>> {
         let (text, rest) = parse_string(rest)?;
         (Value::Str(text), rest)
     } else {
-        let end = rest.find(|c: char| c.is_whitespace() || c == '#').unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == '#')
+            .unwrap_or(rest.len());
         (parse_scalar(&rest[..end])?, &rest[end..])
     };
     only_comment(rest).then_some(Line::Pair(key, value))
@@ -649,7 +708,10 @@ pub(crate) fn scan_array(first: &str, following: &[&str]) -> Result<(Vec<String>
     let mut items = Vec::new();
     // True right after `[` or a comma: an item or `]` may follow, but no comma.
     let mut want_item = true;
-    for (offset, line) in std::iter::once(first).chain(following.iter().copied()).enumerate() {
+    for (offset, line) in std::iter::once(first)
+        .chain(following.iter().copied())
+        .enumerate()
+    {
         // On the opening line, a failure resumes at the next line.
         let failed = offset.saturating_sub(1);
         let mut rest = line;
@@ -659,7 +721,11 @@ pub(crate) fn scan_array(first: &str, following: &[&str]) -> Result<(Vec<String>
                 break;
             }
             if let Some(after) = rest.strip_prefix(']') {
-                return if only_comment(after) { Ok((items, offset)) } else { Err(offset) };
+                return if only_comment(after) {
+                    Ok((items, offset))
+                } else {
+                    Err(offset)
+                };
             }
             if let Some(after) = rest.strip_prefix(',') {
                 if want_item {
@@ -703,14 +769,24 @@ fn parse_scalar(token: &str) -> Option<Value> {
         "" => return None,
         _ => {}
     }
-    if !token.chars().all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E')) {
+    if !token
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E'))
+    {
         return None;
     }
-    if token.chars().all(|c| c.is_ascii_digit() || matches!(c, '+' | '-')) {
+    if token
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-'))
+    {
         return token.parse().ok().map(Value::Int);
     }
     // Rejects `inf` and overflow; `NaN` cannot get here (letters are filtered above).
-    token.parse::<f32>().ok().filter(|f| f.is_finite()).map(Value::Float)
+    token
+        .parse::<f32>()
+        .ok()
+        .filter(|f| f.is_finite())
+        .map(Value::Float)
 }
 
 /// Parses a `"basic"` or `'literal'` string at the start of `input`; returns the text and the rest.
@@ -785,7 +861,11 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
     let mut section = String::new();
     // Unknown sections are reported once; their content is skipped.
     let mut skipping = false;
-    let lines: Vec<&str> = text.strip_prefix('\u{feff}').unwrap_or(text).lines().collect();
+    let lines: Vec<&str> = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .collect();
     let mut index = 0;
     while index < lines.len() {
         let number = index + 1;
@@ -816,7 +896,10 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
                 reader.syntax_errors += 1;
                 reader.dropped += 1;
                 let number = number.to_string();
-                reader.notice(tr("Config file, line {line}: not understood and ignored.").replace("{line}", &number));
+                reader.notice(
+                    tr("Config file, line {line}: not understood and ignored.")
+                        .replace("{line}", &number),
+                );
             }
             // `ArrayStart` has been turned into a pair (or an error) above.
             Some(Line::Blank | Line::ArrayStart(..)) => {}
@@ -825,7 +908,8 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
                 skipping = name != "profile";
                 if skipping {
                     reader.dropped += 1;
-                    reader.notice(tr("Unknown section [[{name}]] ignored.").replace("{name}", &name));
+                    reader
+                        .notice(tr("Unknown section [[{name}]] ignored.").replace("{name}", &name));
                 } else {
                     reader.profiles_seen += 1;
                     reader.profile = Some(RawProfile::default());
@@ -834,8 +918,18 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
             }
             Some(Line::Table(name)) => {
                 reader.finish_profile();
-                skipping =
-                    !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys" | "hosts" | "broadcast" | "shell" | "notifications" | "recording");
+                skipping = !matches!(
+                    name.as_str(),
+                    "general"
+                        | "appearance"
+                        | "terminal"
+                        | "keys"
+                        | "hosts"
+                        | "broadcast"
+                        | "shell"
+                        | "notifications"
+                        | "recording"
+                );
                 if skipping {
                     reader.dropped += 1;
                     reader.notice(tr("Unknown section [{name}] ignored.").replace("{name}", &name));
@@ -856,7 +950,10 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
     reader.finish_profile();
     reader.check_default_profile();
     Parsed {
-        report: LoadReport { settings: reader.out, notices: reader.notices },
+        report: LoadReport {
+            settings: reader.out,
+            notices: reader.notices,
+        },
         syntax_errors: reader.syntax_errors,
         recognized: reader.recognized,
         dropped: reader.dropped,
@@ -901,7 +998,9 @@ impl Reader<'_> {
     }
 
     fn invalid(&mut self, name: &str) {
-        self.notice(tr("Setting '{name}' has an invalid value and was ignored.").replace("{name}", name));
+        self.notice(
+            tr("Setting '{name}' has an invalid value and was ignored.").replace("{name}", name),
+        );
     }
 
     fn limited(&mut self, name: &str, limit: &str) {
@@ -913,10 +1012,17 @@ impl Reader<'_> {
     }
 
     fn pair(&mut self, section: &str, key: &str, value: Value) {
-        let name = if section.is_empty() { key.to_owned() } else { format!("{section}.{key}") };
+        let name = if section.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{section}.{key}")
+        };
         if !self.seen.insert(name.clone()) {
             self.dropped += 1;
-            self.notice(tr("Setting '{name}' appears more than once; the later one is ignored.").replace("{name}", &name));
+            self.notice(
+                tr("Setting '{name}' appears more than once; the later one is ignored.")
+                    .replace("{name}", &name),
+            );
             return;
         }
         if section == "keys" {
@@ -939,15 +1045,22 @@ impl Reader<'_> {
                 true
             }
             ("general", "language") => {
-                self.out.general.language = self.choice(&name, &value, LanguageSetting::from_id, base.general.language);
+                self.out.general.language = self.choice(
+                    &name,
+                    &value,
+                    LanguageSetting::from_id,
+                    base.general.language,
+                );
                 true
             }
             ("general", "check_updates") => {
-                self.out.general.check_updates = self.boolean(&name, &value, base.general.check_updates);
+                self.out.general.check_updates =
+                    self.boolean(&name, &value, base.general.check_updates);
                 true
             }
             ("general", "restore_session") => {
-                self.out.general.restore_session = self.boolean(&name, &value, base.general.restore_session);
+                self.out.general.restore_session =
+                    self.boolean(&name, &value, base.general.restore_session);
                 true
             }
             ("general", "animations") => {
@@ -965,7 +1078,12 @@ impl Reader<'_> {
                 true
             }
             ("general", "log_level") => {
-                self.out.general.log_level = self.choice(&name, &value, LogLevelSetting::from_id, base.general.log_level);
+                self.out.general.log_level = self.choice(
+                    &name,
+                    &value,
+                    LogLevelSetting::from_id,
+                    base.general.log_level,
+                );
                 true
             }
             ("appearance", "scheme") => {
@@ -983,19 +1101,31 @@ impl Reader<'_> {
                             // Not a scheme id at all: the current value stays. The file's value would be lost on
                             // the next save, so that save makes a backup first.
                             self.dropped += 1;
-                            self.notice(tr("The color scheme '{name}' was not found and is not used.").replace("{name}", &shown_name(text)));
+                            self.notice(
+                                tr("The color scheme '{name}' was not found and is not used.")
+                                    .replace("{name}", &shown_name(text)),
+                            );
                             base.appearance.scheme
                         }
                     },
-                    _ => self.choice(&name, &value, SchemeSetting::from_id, base.appearance.scheme),
+                    _ => self.choice(
+                        &name,
+                        &value,
+                        SchemeSetting::from_id,
+                        base.appearance.scheme,
+                    ),
                 };
                 true
             }
             ("appearance", "font_family") => {
                 match &value {
-                    Value::Str(family) if family.chars().count() <= MAX_TEXT_LEN && !family.chars().any(char::is_control) => {
+                    Value::Str(family)
+                        if family.chars().count() <= MAX_TEXT_LEN
+                            && !family.chars().any(char::is_control) =>
+                    {
                         let family = family.trim();
-                        self.out.appearance.font_family = (!family.is_empty()).then(|| family.to_owned());
+                        self.out.appearance.font_family =
+                            (!family.is_empty()).then(|| family.to_owned());
                     }
                     _ => {
                         self.invalid(&name);
@@ -1028,7 +1158,8 @@ impl Reader<'_> {
             ("appearance", "ui_scale") => {
                 self.out.appearance.ui_scale = match value {
                     Value::Int(percent) => {
-                        let clamped = percent.clamp(i64::from(UI_SCALE_MIN), i64::from(UI_SCALE_MAX));
+                        let clamped =
+                            percent.clamp(i64::from(UI_SCALE_MIN), i64::from(UI_SCALE_MAX));
                         if clamped != percent {
                             self.limited(&name, &clamped.to_string());
                         }
@@ -1042,11 +1173,17 @@ impl Reader<'_> {
                 true
             }
             ("terminal", "cursor_shape") => {
-                self.out.terminal.cursor_shape = self.choice(&name, &value, CursorShapeSetting::from_id, base.terminal.cursor_shape);
+                self.out.terminal.cursor_shape = self.choice(
+                    &name,
+                    &value,
+                    CursorShapeSetting::from_id,
+                    base.terminal.cursor_shape,
+                );
                 true
             }
             ("terminal", "cursor_blink") => {
-                self.out.terminal.cursor_blink = self.boolean(&name, &value, base.terminal.cursor_blink);
+                self.out.terminal.cursor_blink =
+                    self.boolean(&name, &value, base.terminal.cursor_blink);
                 true
             }
             ("terminal", "scrollback_lines") => {
@@ -1066,7 +1203,8 @@ impl Reader<'_> {
                 true
             }
             ("terminal", "copy_on_select") => {
-                self.out.terminal.copy_on_select = self.boolean(&name, &value, base.terminal.copy_on_select);
+                self.out.terminal.copy_on_select =
+                    self.boolean(&name, &value, base.terminal.copy_on_select);
                 true
             }
             ("shell", "integration") => {
@@ -1074,13 +1212,17 @@ impl Reader<'_> {
                 true
             }
             ("notifications", "enabled") => {
-                self.out.notifications.enabled = self.boolean(&name, &value, base.notifications.enabled);
+                self.out.notifications.enabled =
+                    self.boolean(&name, &value, base.notifications.enabled);
                 true
             }
             ("notifications", "finished_after_secs") => {
                 self.out.notifications.finished_after_secs = match value {
                     Value::Int(secs) => {
-                        let clamped = secs.clamp(i64::from(MIN_FINISHED_AFTER_SECS), i64::from(MAX_FINISHED_AFTER_SECS));
+                        let clamped = secs.clamp(
+                            i64::from(MIN_FINISHED_AFTER_SECS),
+                            i64::from(MAX_FINISHED_AFTER_SECS),
+                        );
                         if clamped != secs {
                             self.limited(&name, &clamped.to_string());
                         }
@@ -1122,7 +1264,8 @@ impl Reader<'_> {
             ("hosts", "per_tab") => {
                 self.out.hosts.per_tab = match value {
                     Value::Int(count) => {
-                        let clamped = count.clamp(i64::from(MIN_HOSTS_PER_TAB), i64::from(MAX_HOSTS_PER_TAB));
+                        let clamped =
+                            count.clamp(i64::from(MIN_HOSTS_PER_TAB), i64::from(MAX_HOSTS_PER_TAB));
                         if clamped != count {
                             self.limited(&name, &clamped.to_string());
                         }
@@ -1136,15 +1279,18 @@ impl Reader<'_> {
                 true
             }
             ("hosts", "layout") => {
-                self.out.hosts.layout = self.choice(&name, &value, GroupLayout::from_id, base.hosts.layout);
+                self.out.hosts.layout =
+                    self.choice(&name, &value, GroupLayout::from_id, base.hosts.layout);
                 true
             }
             ("hosts", "keep_ended_connections") => {
-                self.out.hosts.keep_ended_connections = self.boolean(&name, &value, base.hosts.keep_ended_connections);
+                self.out.hosts.keep_ended_connections =
+                    self.boolean(&name, &value, base.hosts.keep_ended_connections);
                 true
             }
             ("broadcast", "groups_default") => {
-                self.out.broadcast.groups_default = self.boolean(&name, &value, base.broadcast.groups_default);
+                self.out.broadcast.groups_default =
+                    self.boolean(&name, &value, base.broadcast.groups_default);
                 true
             }
             ("broadcast", "live_pattern") => {
@@ -1160,8 +1306,12 @@ impl Reader<'_> {
             ("broadcast", "confirm_commands") => {
                 self.out.broadcast.confirm_commands = match value {
                     Value::Array(items) if items.iter().all(|item| usable_text(item)) => {
-                        let mut commands: Vec<String> =
-                            items.iter().map(|item| item.trim()).filter(|item| !item.is_empty()).map(String::from).collect();
+                        let mut commands: Vec<String> = items
+                            .iter()
+                            .map(|item| item.trim())
+                            .filter(|item| !item.is_empty())
+                            .map(String::from)
+                            .collect();
                         if commands.len() > MAX_CONFIRM_COMMANDS {
                             commands.truncate(MAX_CONFIRM_COMMANDS);
                             self.dropped += 1;
@@ -1199,7 +1349,13 @@ impl Reader<'_> {
         }
     }
 
-    fn choice<T>(&mut self, name: &str, value: &Value, parse: fn(&str) -> Option<T>, fallback: T) -> T {
+    fn choice<T>(
+        &mut self,
+        name: &str,
+        value: &Value,
+        parse: fn(&str) -> Option<T>,
+        fallback: T,
+    ) -> T {
         match value {
             Value::Str(text) => parse(text.trim()).unwrap_or_else(|| {
                 self.invalid(name);
@@ -1220,7 +1376,10 @@ impl Reader<'_> {
         if !raw.seen.insert(key.to_owned()) {
             self.dropped += 1;
             let name = format!("profile.{key}");
-            self.notice(tr("Setting '{name}' appears more than once; the later one is ignored.").replace("{name}", &name));
+            self.notice(
+                tr("Setting '{name}' appears more than once; the later one is ignored.")
+                    .replace("{name}", &name),
+            );
             return;
         }
         let slot = match key {
@@ -1260,7 +1419,10 @@ impl Reader<'_> {
             ));
             return;
         }
-        let mut profile = Profile { name: name.clone(), ..Profile::default() };
+        let mut profile = Profile {
+            name: name.clone(),
+            ..Profile::default()
+        };
         let bad = |this: &mut Self, key: &str| {
             // The value is not kept: a rewrite of the file would lose it.
             this.dropped += 1;
@@ -1270,7 +1432,10 @@ impl Reader<'_> {
             ));
         };
         let path_text = |value: &Value| match value {
-            Value::Str(text) if text.chars().count() <= profiles::MAX_PATH_CHARS && !text.chars().any(char::is_control) => {
+            Value::Str(text)
+                if text.chars().count() <= profiles::MAX_PATH_CHARS
+                    && !text.chars().any(char::is_control) =>
+            {
                 Some(text.trim().to_owned())
             }
             _ => None,
@@ -1289,7 +1454,10 @@ impl Reader<'_> {
         }
         if let Some(value) = &raw.args {
             match value {
-                Value::Array(items) if items.len() <= profiles::MAX_ARGS && items.iter().all(|arg| profiles::arg_ok(arg)) => {
+                Value::Array(items)
+                    if items.len() <= profiles::MAX_ARGS
+                        && items.iter().all(|arg| profiles::arg_ok(arg)) =>
+                {
                     profile.args = items.clone();
                 }
                 _ => bad(self, "args"),
@@ -1327,7 +1495,10 @@ impl Reader<'_> {
             _ => None,
         };
         let Some(name) = name else {
-            self.notice(fill(tr("Profile {number} has no valid name and was ignored."), &[("number", &number)]));
+            self.notice(fill(
+                tr("Profile {number} has no valid name and was ignored."),
+                &[("number", &number)],
+            ));
             return None;
         };
         if profiles::is_reserved(&name) {
@@ -1335,7 +1506,10 @@ impl Reader<'_> {
             return None;
         }
         if self.out.profiles.name_taken(&name, None) {
-            self.notice(fill(tr("Profile “{name}” appears more than once; the later one is ignored."), &[("name", &name)]));
+            self.notice(fill(
+                tr("Profile “{name}” appears more than once; the later one is ignored."),
+                &[("name", &name)],
+            ));
             return None;
         }
         Some(name)
@@ -1365,7 +1539,14 @@ impl Reader<'_> {
                 },
                 Err(problem) => {
                     self.dropped += 1;
-                    let key = item.split_once('=').map(|(key, _)| key.trim()).filter(|key| key.len() <= 64 && (profiles::check_env(key, "").is_ok() || profiles::is_denied_key(key)));
+                    let key = item
+                        .split_once('=')
+                        .map(|(key, _)| key.trim())
+                        .filter(|key| {
+                            key.len() <= 64
+                                && (profiles::check_env(key, "").is_ok()
+                                    || profiles::is_denied_key(key))
+                        });
                     let text = match (problem, key) {
                         (profiles::EnvProblem::Denied, Some(key)) => fill(
                             tr("Profile “{name}”: the variable {key} is not allowed and was left out."),
@@ -1404,14 +1585,19 @@ impl Reader<'_> {
     /// An entry of `[keys]`: action ID → chord. The chord itself is checked by the keymap.
     fn shortcut(&mut self, action: &str, name: &str, value: Value) {
         self.recognized += 1;
-        let usable = |text: &str| !text.is_empty() && text.chars().count() <= 64 && !text.chars().any(char::is_control);
+        let usable = |text: &str| {
+            !text.is_empty() && text.chars().count() <= 64 && !text.chars().any(char::is_control)
+        };
         match value {
             Value::Str(chord) if usable(&chord) && usable(action) => {
                 if self.out.keys.len() < MAX_KEY_ENTRIES {
                     self.out.keys.insert(action.to_owned(), chord);
                 } else {
                     self.dropped += 1;
-                    self.notice(tr("Too many shortcuts in the config file; the rest is ignored.").to_owned());
+                    self.notice(
+                        tr("Too many shortcuts in the config file; the rest is ignored.")
+                            .to_owned(),
+                    );
                 }
             }
             _ => {
@@ -1437,29 +1623,65 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("version = {SCHEMA_VERSION}\n\n"));
 
     out.push_str("[general]\n");
-    out.push_str(&format!("language = {}\n", quote(settings.general.language.id())));
-    out.push_str(&format!("check_updates = {}\n", settings.general.check_updates));
-    out.push_str(&format!("restore_session = {}\n", settings.general.restore_session));
+    out.push_str(&format!(
+        "language = {}\n",
+        quote(settings.general.language.id())
+    ));
+    out.push_str(&format!(
+        "check_updates = {}\n",
+        settings.general.check_updates
+    ));
+    out.push_str(&format!(
+        "restore_session = {}\n",
+        settings.general.restore_session
+    ));
     out.push_str(&format!("animations = {}\n", settings.general.animations));
-    out.push_str(&format!("log_level = {}\n", quote(settings.general.log_level.id())));
+    out.push_str(&format!(
+        "log_level = {}\n",
+        quote(settings.general.log_level.id())
+    ));
     if !settings.profiles.default.is_empty() {
-        out.push_str(&format!("default_profile = {}\n", quote(&settings.profiles.default)));
+        out.push_str(&format!(
+            "default_profile = {}\n",
+            quote(&settings.profiles.default)
+        ));
     }
     out.push('\n');
 
     out.push_str("[appearance]\n");
-    out.push_str(&format!("scheme = {}\n", quote(settings.appearance.scheme.id())));
+    out.push_str(&format!(
+        "scheme = {}\n",
+        quote(settings.appearance.scheme.id())
+    ));
     if let Some(family) = &settings.appearance.font_family {
         out.push_str(&format!("font_family = {}\n", quote(family)));
     }
-    out.push_str(&format!("font_size = {}\n", float(clamp_font_size(settings.appearance.font_size))));
-    out.push_str(&format!("ui_scale = {}\n\n", crate::theme::dim::clamp_ui_scale(settings.appearance.ui_scale)));
+    out.push_str(&format!(
+        "font_size = {}\n",
+        float(clamp_font_size(settings.appearance.font_size))
+    ));
+    out.push_str(&format!(
+        "ui_scale = {}\n\n",
+        crate::theme::dim::clamp_ui_scale(settings.appearance.ui_scale)
+    ));
 
     out.push_str("[terminal]\n");
-    out.push_str(&format!("cursor_shape = {}\n", quote(settings.terminal.cursor_shape.id())));
-    out.push_str(&format!("cursor_blink = {}\n", settings.terminal.cursor_blink));
-    out.push_str(&format!("scrollback_lines = {}\n", settings.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES)));
-    out.push_str(&format!("copy_on_select = {}\n\n", settings.terminal.copy_on_select));
+    out.push_str(&format!(
+        "cursor_shape = {}\n",
+        quote(settings.terminal.cursor_shape.id())
+    ));
+    out.push_str(&format!(
+        "cursor_blink = {}\n",
+        settings.terminal.cursor_blink
+    ));
+    out.push_str(&format!(
+        "scrollback_lines = {}\n",
+        settings.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES)
+    ));
+    out.push_str(&format!(
+        "copy_on_select = {}\n\n",
+        settings.terminal.copy_on_select
+    ));
 
     out.push_str("[shell]\n");
     out.push_str(&format!("integration = {}\n\n", settings.shell.integration));
@@ -1469,11 +1691,16 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("enabled = {}\n", notifications.enabled));
     out.push_str(&format!(
         "finished_after_secs = {}\n\n",
-        notifications.finished_after_secs.clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS)
+        notifications
+            .finished_after_secs
+            .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS)
     ));
 
     out.push_str("[recording]\n");
-    out.push_str(&format!("folder = {}\n\n", quote(&settings.recording.folder)));
+    out.push_str(&format!(
+        "folder = {}\n\n",
+        quote(&settings.recording.folder)
+    ));
 
     let hosts = &settings.hosts;
     out.push_str("[hosts]\n");
@@ -1481,21 +1708,35 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("lists = {}\n", hosts.lists));
     out.push_str(&format!("history = {}\n", hosts.history));
     out.push_str(&format!("teleport = {}\n", hosts.teleport));
-    out.push_str(&format!("per_tab = {}\n", hosts.per_tab.clamp(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB)));
+    out.push_str(&format!(
+        "per_tab = {}\n",
+        hosts.per_tab.clamp(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB)
+    ));
     out.push_str(&format!("layout = {}\n", quote(hosts.layout.id())));
-    out.push_str(&format!("keep_ended_connections = {}\n\n", hosts.keep_ended_connections));
+    out.push_str(&format!(
+        "keep_ended_connections = {}\n\n",
+        hosts.keep_ended_connections
+    ));
 
     let broadcast = &settings.broadcast;
     out.push_str("[broadcast]\n");
     out.push_str(&format!("groups_default = {}\n", broadcast.groups_default));
-    out.push_str(&format!("live_pattern = {}\n", quote(&broadcast.live_pattern)));
-    let commands = &broadcast.confirm_commands[..broadcast.confirm_commands.len().min(MAX_CONFIRM_COMMANDS)];
+    out.push_str(&format!(
+        "live_pattern = {}\n",
+        quote(&broadcast.live_pattern)
+    ));
+    let commands =
+        &broadcast.confirm_commands[..broadcast.confirm_commands.len().min(MAX_CONFIRM_COMMANDS)];
     out.push_str(&format!("confirm_commands = {}\n", array(commands)));
 
     if !settings.keys.is_empty() {
         out.push_str("\n[keys]\n");
         for (action, chord) in &settings.keys {
-            let action = if is_bare_key(action) { action.clone() } else { quote(action) };
+            let action = if is_bare_key(action) {
+                action.clone()
+            } else {
+                quote(action)
+            };
             out.push_str(&format!("{action} = {}\n", quote(chord)));
         }
     }
@@ -1507,7 +1748,11 @@ pub fn serialize(settings: &Settings) -> String {
         out.push_str(&format!("cwd = {}\n", quote(&profile.cwd)));
         let scheme = profile.scheme.map_or("global", SchemeSetting::id);
         out.push_str(&format!("scheme = {}\n", quote(scheme)));
-        let env: Vec<String> = profile.env.iter().map(|(key, value)| format!("{key}={value}")).collect();
+        let env: Vec<String> = profile
+            .env
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect();
         out.push_str(&format!("env = {}\n", array(&env)));
     }
     out
@@ -1534,7 +1779,11 @@ fn array(items: &[String]) -> String {
 /// A float that is read back as a float (always with a decimal point).
 fn float(value: f32) -> String {
     let text = value.to_string();
-    if text.contains(['.', 'e', 'E']) { text } else { format!("{text}.0") }
+    if text.contains(['.', 'e', 'E']) {
+        text
+    } else {
+        format!("{text}.0")
+    }
 }
 
 pub(crate) fn quote(text: &str) -> String {
@@ -1631,14 +1880,22 @@ impl SaveError {
 
 /// `config.toml` → `config.toml.bak` next to it.
 pub fn backup_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().map_or_else(|| "config.toml".into(), std::ffi::OsStr::to_os_string);
+    let mut name = path
+        .file_name()
+        .map_or_else(|| "config.toml".into(), std::ffi::OsStr::to_os_string);
     name.push(".bak");
     path.with_file_name(name)
 }
 
 /// Saves the settings; first backs up a file that would lose content (see above).
 pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
-    save_protected(path, backups, MAX_FILE_BYTES, |text| parse_onto(text, &Settings::default()).dropped > 0, |file| file.write_all(serialize(settings).as_bytes()))
+    save_protected(
+        path,
+        backups,
+        MAX_FILE_BYTES,
+        |text| parse_onto(text, &Settings::default()).dropped > 0,
+        |file| file.write_all(serialize(settings).as_bytes()),
+    )
 }
 
 /// The protected save of every file Patina rewrites (see above): `loses` says whether a file's
@@ -1658,7 +1915,9 @@ pub(crate) fn save_protected(
             if backups.written.contains(&backup) && fs::symlink_metadata(&backup).is_ok() {
                 return Err(SaveError::BackupInUse(backup));
             }
-            write_atomic(&backup, |out| io::copy(&mut fs::File::open(path)?, out).map(drop))?;
+            write_atomic(&backup, |out| {
+                io::copy(&mut fs::File::open(path)?, out).map(drop)
+            })?;
         }
         if !backups.written.contains(&backup) {
             backups.written.push(backup.clone());
@@ -1692,7 +1951,9 @@ pub(crate) fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
 /// Reads at most `limit + 1` bytes.
 pub(crate) fn read_capped_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -1715,7 +1976,8 @@ fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
         if read == 0 {
             return Ok(b.read(&mut right[..1])? == 0);
         }
-        b.read_exact(&mut right[..read]).map_err(|_| io::Error::other("file changed while comparing"))?;
+        b.read_exact(&mut right[..read])
+            .map_err(|_| io::Error::other("file changed while comparing"))?;
         if left[..read] != right[..read] {
             return Ok(false);
         }
@@ -1734,20 +1996,39 @@ static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
 /// Atomic write: temp file (mode 600) in the same directory, then rename. A
 /// symbolic link at `path` is replaced, never followed. The directory gets mode
 /// 700, also when it already existed.
-pub(crate) fn write_atomic(path: &Path, write: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn write_atomic(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     if let Some(dir) = dir {
         // `mode` only applies to directories this call creates.
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     let dir = dir.unwrap_or(Path::new("."));
-    let name = path.file_name().map_or_else(|| "config".into(), |name| name.to_string_lossy().into_owned());
-    let temp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let name = path.file_name().map_or_else(
+        || "config".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let temp = dir.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let result: io::Result<()> = (|| {
         // `create_new` never follows a symbolic link. A leftover with the same name
         // (crash plus PID reuse) is removed once; removing a link does not follow it either.
-        let open = || fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp);
+        let open = || {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temp)
+        };
         let mut file = match open() {
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
                 fs::remove_file(&temp)?;
@@ -1781,8 +2062,11 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             static COUNTER: AtomicU32 = AtomicU32::new(0);
-            let dir = std::env::temp_dir()
-                .join(format!("patina-config-test-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            let dir = std::env::temp_dir().join(format!(
+                "patina-config-test-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }
@@ -1813,10 +2097,17 @@ mod tests {
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
         settings.terminal.copy_on_select = true;
-        settings.notifications = Notifications { enabled: false, finished_after_secs: 75 };
+        settings.notifications = Notifications {
+            enabled: false,
+            finished_after_secs: 75,
+        };
         settings.recording.folder = "/home/me/Logs \"term\"".to_owned();
-        settings.keys.insert("new-tab".to_owned(), "ctrl+alt+t".to_owned());
-        settings.keys.insert("weird id \"stuff\"".to_owned(), "ctrl+shift+\\".to_owned());
+        settings
+            .keys
+            .insert("new-tab".to_owned(), "ctrl+alt+t".to_owned());
+        settings
+            .keys
+            .insert("weird id \"stuff\"".to_owned(), "ctrl+shift+\\".to_owned());
         settings.hosts = Hosts {
             ssh_config: false,
             lists: false,
@@ -1829,7 +2120,11 @@ mod tests {
         settings.broadcast = Broadcast {
             groups_default: false,
             live_pattern: "prod-*, *.live.example.com".to_owned(),
-            confirm_commands: vec!["rm -rf".to_owned(), "say \"hi\" # not a comment".to_owned(), "a, b ] c".to_owned()],
+            confirm_commands: vec![
+                "rm -rf".to_owned(),
+                "say \"hi\" # not a comment".to_owned(),
+                "a, b ] c".to_owned(),
+            ],
         };
         settings
     }
@@ -1837,8 +2132,25 @@ mod tests {
     #[test]
     fn defaults_match_the_contract() {
         let settings = Settings::default();
-        assert_eq!(settings.general, General { language: LanguageSetting::Auto, check_updates: true, restore_session: true, animations: true, log_level: LogLevelSetting::Info });
-        assert_eq!(settings.appearance, Appearance { scheme: SchemeSetting::PatinaDark, font_family: None, font_size: 14.0, ui_scale: 100 });
+        assert_eq!(
+            settings.general,
+            General {
+                language: LanguageSetting::Auto,
+                check_updates: true,
+                restore_session: true,
+                animations: true,
+                log_level: LogLevelSetting::Info
+            }
+        );
+        assert_eq!(
+            settings.appearance,
+            Appearance {
+                scheme: SchemeSetting::PatinaDark,
+                font_family: None,
+                font_size: 14.0,
+                ui_scale: 100
+            }
+        );
         assert_eq!(settings.terminal.scrollback_lines, 10_000);
         assert_eq!(settings.terminal.cursor_shape, CursorShapeSetting::Block);
         assert!(!settings.terminal.cursor_blink && !settings.terminal.copy_on_select);
@@ -1850,16 +2162,36 @@ mod tests {
         assert!(hosts.keep_ended_connections);
         assert!(settings.broadcast.groups_default);
         assert_eq!(settings.broadcast.live_pattern, "-live-");
-        assert_eq!(settings.broadcast.confirm_commands, default_confirm_commands());
+        assert_eq!(
+            settings.broadcast.confirm_commands,
+            default_confirm_commands()
+        );
         let commands = default_confirm_commands();
         for required in [
-            "rm -rf", "reboot", "shutdown", "poweroff", "systemctl stop", "systemctl restart", "systemctl disable",
-            "dnf remove", "yum remove", "apt remove", "apt-get remove", "apt purge", "mkfs", "dd",
+            "rm -rf",
+            "reboot",
+            "shutdown",
+            "poweroff",
+            "systemctl stop",
+            "systemctl restart",
+            "systemctl disable",
+            "dnf remove",
+            "yum remove",
+            "apt remove",
+            "apt-get remove",
+            "apt purge",
+            "mkfs",
+            "dd",
         ] {
-            assert!(commands.iter().any(|command| command == required), "{required}");
+            assert!(
+                commands.iter().any(|command| command == required),
+                "{required}"
+            );
         }
         // Every built-in entry survives the reader's checks unchanged.
-        assert!(commands.iter().all(|command| usable_text(command) && command.trim() == command));
+        assert!(commands
+            .iter()
+            .all(|command| usable_text(command) && command.trim() == command));
         assert!(commands.len() <= MAX_CONFIRM_COMMANDS);
     }
 
@@ -1871,21 +2203,29 @@ mod tests {
                    [terminal]\ncursor_shape = \"block\"\ncursor_blink = false\nscrollback_lines = 10000\n\
                    copy_on_select = false\n\n[keys]\nnew_tab = \"ctrl+shift+t\"\n";
         let parsed = parse_onto(old, &Settings::default());
-        assert!(parsed.report.notices.is_empty(), "{:?}", parsed.report.notices);
+        assert!(
+            parsed.report.notices.is_empty(),
+            "{:?}",
+            parsed.report.notices
+        );
         assert_eq!(parsed.dropped, 0);
         assert_eq!(parsed.report.settings.hosts, Hosts::default());
         assert_eq!(parsed.report.settings.broadcast, Broadcast::default());
         let temp = TempDir::new();
         let path = temp.0.join("config.toml");
         fs::write(&path, old).unwrap();
-        assert_eq!(save(&path, &custom(), &mut Backups::default()).unwrap(), Saved::Written);
+        assert_eq!(
+            save(&path, &custom(), &mut Backups::default()).unwrap(),
+            Saved::Written
+        );
         assert!(!backup_path(&path).exists());
         assert_eq!(load_from(&path).settings, custom());
     }
 
     #[test]
     fn hosts_and_broadcast_sections() {
-        let text = "[hosts]\nssh_config = false\nteleport = false\nper_tab = 4\nlayout = \"SINGLE_TAB\"\n\
+        let text =
+            "[hosts]\nssh_config = false\nteleport = false\nper_tab = 4\nlayout = \"SINGLE_TAB\"\n\
                     keep_ended_connections = false\n\
                     [broadcast]\ngroups_default = false\nlive_pattern = \"  prod-*  \"\n\
                     confirm_commands = [\"rm -rf\", ' reboot ', \"\"]\n";
@@ -1902,7 +2242,13 @@ mod tests {
         assert_eq!(s.broadcast.confirm_commands, ["rm -rf", "reboot"]);
 
         // A removed key means the default list; an explicit empty array means none.
-        assert_eq!(parse("[broadcast]\ngroups_default = true\n").settings.broadcast.confirm_commands, default_confirm_commands());
+        assert_eq!(
+            parse("[broadcast]\ngroups_default = true\n")
+                .settings
+                .broadcast
+                .confirm_commands,
+            default_confirm_commands()
+        );
         let report = parse("[broadcast]\nconfirm_commands = []\nlive_pattern = \"\"\n");
         assert!(report.notices.is_empty(), "{:?}", report.notices);
         assert!(report.settings.broadcast.confirm_commands.is_empty());
@@ -1926,23 +2272,48 @@ mod tests {
         let mut current = Settings::default();
         current.broadcast.confirm_commands = vec!["dd".to_owned()];
         let long = "x".repeat(MAX_TEXT_LEN + 1);
-        for bad in ["[\"ok\", \"tab\\there\"]".to_owned(), format!("[\"{long}\"]")] {
-            let parsed = parse_onto(&format!("[broadcast]\nconfirm_commands = {bad}\n"), &current);
-            assert_eq!(parsed.report.settings.broadcast.confirm_commands, ["dd"], "{bad}");
+        for bad in [
+            "[\"ok\", \"tab\\there\"]".to_owned(),
+            format!("[\"{long}\"]"),
+        ] {
+            let parsed = parse_onto(
+                &format!("[broadcast]\nconfirm_commands = {bad}\n"),
+                &current,
+            );
+            assert_eq!(
+                parsed.report.settings.broadcast.confirm_commands,
+                ["dd"],
+                "{bad}"
+            );
             assert_eq!(parsed.report.notices.len(), 1, "{bad}");
             assert_eq!(parsed.dropped, 0, "{bad}: an invalid value needs no backup");
         }
-        let parsed = parse_onto(&format!("[broadcast]\nlive_pattern = \"{long}\"\n"), &current);
+        let parsed = parse_onto(
+            &format!("[broadcast]\nlive_pattern = \"{long}\"\n"),
+            &current,
+        );
         assert_eq!(parsed.report.settings.broadcast.live_pattern, "-live-");
         assert_eq!(parsed.report.notices.len(), 1);
     }
 
     #[test]
     fn hosts_per_tab_is_limited() {
-        for (value, expected, notices) in [("0", 1, 1), ("-3", 1, 1), ("1", 1, 0), ("64", 64, 0), ("65", 64, 1), ("99999999999", 64, 1)] {
+        for (value, expected, notices) in [
+            ("0", 1, 1),
+            ("-3", 1, 1),
+            ("1", 1, 0),
+            ("64", 64, 0),
+            ("65", 64, 1),
+            ("99999999999", 64, 1),
+        ] {
             let report = parse(&format!("[hosts]\nper_tab = {value}\n"));
             assert_eq!(report.settings.hosts.per_tab, expected, "{value}");
-            assert_eq!(report.notices.len(), notices, "{value}: {:?}", report.notices);
+            assert_eq!(
+                report.notices.len(),
+                notices,
+                "{value}: {:?}",
+                report.notices
+            );
         }
         let mut settings = Settings::default();
         settings.hosts.per_tab = 0;
@@ -1955,9 +2326,18 @@ mod tests {
     fn arrays_of_strings() {
         let get = |text: &str| {
             let report = parse(&format!("[broadcast]\n{text}\n[hosts]\nper_tab = 3\n"));
-            (report.settings.broadcast.confirm_commands, report.settings.hosts.per_tab, report.notices)
+            (
+                report.settings.broadcast.confirm_commands,
+                report.settings.hosts.per_tab,
+                report.notices,
+            )
         };
-        let strings = |items: &[&str]| items.iter().map(|item| item.to_string()).collect::<Vec<_>>();
+        let strings = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| item.to_string())
+                .collect::<Vec<_>>()
+        };
         let good = [
             ("confirm_commands = [\"a\",\"b\"]", strings(&["a", "b"])),
             ("confirm_commands = [ \"a\" , 'b\\c' , ] # trailing comma", strings(&["a", "b\\c"])),
@@ -1990,13 +2370,23 @@ mod tests {
         for text in bad {
             let (commands, per_tab, notices) = get(text);
             assert_eq!(commands, default_confirm_commands(), "{text:?}");
-            assert_eq!(per_tab, 3, "{text:?}: the [hosts] table after it is still read");
-            assert!(!notices.is_empty() && notices.len() <= 3, "{text:?}: {notices:?}");
+            assert_eq!(
+                per_tab, 3,
+                "{text:?}: the [hosts] table after it is still read"
+            );
+            assert!(
+                !notices.is_empty() && notices.len() <= 3,
+                "{text:?}: {notices:?}"
+            );
         }
         // Unterminated at the end of the file.
         let report = parse("[broadcast]\nconfirm_commands = [\n\"a\",\n# no end\n");
         assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
-        assert!(report.notices[0].contains('2'), "the line of the key: {:?}", report.notices);
+        assert!(
+            report.notices[0].contains('2'),
+            "the line of the key: {:?}",
+            report.notices
+        );
         // Notices name the line the array starts on; later lines keep their numbers.
         let report = parse("[broadcast]\nconfirm_commands = [\n\"a\",\n]\nnonsense\n");
         assert_eq!(report.notices.len(), 1);
@@ -2009,9 +2399,17 @@ mod tests {
 
     #[test]
     fn too_many_confirm_commands_are_cut() {
-        let items: Vec<String> = (0..MAX_CONFIRM_COMMANDS + 5).map(|n| format!("\"cmd{n}\"")).collect();
-        let report = parse(&format!("[broadcast]\nconfirm_commands = [{}]\n", items.join(",\n")));
-        assert_eq!(report.settings.broadcast.confirm_commands.len(), MAX_CONFIRM_COMMANDS);
+        let items: Vec<String> = (0..MAX_CONFIRM_COMMANDS + 5)
+            .map(|n| format!("\"cmd{n}\""))
+            .collect();
+        let report = parse(&format!(
+            "[broadcast]\nconfirm_commands = [{}]\n",
+            items.join(",\n")
+        ));
+        assert_eq!(
+            report.settings.broadcast.confirm_commands.len(),
+            MAX_CONFIRM_COMMANDS
+        );
         assert_eq!(report.settings.broadcast.confirm_commands[0], "cmd0");
         assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
         assert!(report.notices[0].contains("broadcast.confirm_commands"));
@@ -2019,7 +2417,12 @@ mod tests {
 
     #[test]
     fn empty_and_comment_only_files_give_defaults() {
-        for text in ["", "\n\n", "# nothing here\n   # indented\n", "\u{feff}version = 1\n"] {
+        for text in [
+            "",
+            "\n\n",
+            "# nothing here\n   # indented\n",
+            "\u{feff}version = 1\n",
+        ] {
             let report = parse(text);
             assert_eq!(report.settings, Settings::default(), "{text:?}");
             assert!(report.notices.is_empty(), "{text:?}: {:?}", report.notices);
@@ -2029,10 +2432,23 @@ mod tests {
     #[test]
     fn shell_integration_setting_is_read_and_defaults_to_on() {
         assert!(parse("").settings.shell.integration);
-        assert!(!parse("[shell]\nintegration = false\n").settings.shell.integration);
-        assert!(parse("[shell]\nintegration = true\n").settings.shell.integration);
+        assert!(
+            !parse("[shell]\nintegration = false\n")
+                .settings
+                .shell
+                .integration
+        );
+        assert!(
+            parse("[shell]\nintegration = true\n")
+                .settings
+                .shell
+                .integration
+        );
         let report = parse("[shell]\nintegration = \"no\"\n");
-        assert!(report.settings.shell.integration, "an invalid value gives the default");
+        assert!(
+            report.settings.shell.integration,
+            "an invalid value gives the default"
+        );
         assert_eq!(report.notices.len(), 1);
         assert!(report.notices[0].contains("shell.integration"));
         // Round trip, and the section is no unknown one.
@@ -2058,14 +2474,21 @@ mod tests {
         let report = parse("[recording]\nfolder = 5\n");
         assert_eq!(report.settings.recording.folder, "");
         assert_eq!(report.notices.len(), 1);
-        assert!(report.notices[0].contains("recording.folder"), "{:?}", report.notices);
+        assert!(
+            report.notices[0].contains("recording.folder"),
+            "{:?}",
+            report.notices
+        );
         let report = parse("[recording]\nfolder = \"a\\u0007b\"\n");
         assert_eq!(report.settings.recording.folder, "");
         assert_eq!(report.notices.len(), 1);
         let mut settings = Settings::default();
         settings.recording.folder = "/data/\"x\"".to_owned();
         let text = serialize(&settings);
-        assert!(text.contains("[recording]\nfolder = \"/data/\\\"x\\\"\"\n"), "{text}");
+        assert!(
+            text.contains("[recording]\nfolder = \"/data/\\\"x\\\"\"\n"),
+            "{text}"
+        );
         assert_eq!(parse(&text).settings.recording.folder, "/data/\"x\"");
         assert!(serialize(&Settings::default()).contains("[recording]\nfolder = \"\"\n"));
     }
@@ -2081,10 +2504,16 @@ mod tests {
         assert_eq!(report.settings.notifications.finished_after_secs, 45);
         // Out of range values are limited, wrong types give the defaults.
         let report = parse("[notifications]\nfinished_after_secs = 0\n");
-        assert_eq!(report.settings.notifications.finished_after_secs, MIN_FINISHED_AFTER_SECS);
+        assert_eq!(
+            report.settings.notifications.finished_after_secs,
+            MIN_FINISHED_AFTER_SECS
+        );
         assert_eq!(report.notices.len(), 1);
         let report = parse("[notifications]\nfinished_after_secs = 99999\n");
-        assert_eq!(report.settings.notifications.finished_after_secs, MAX_FINISHED_AFTER_SECS);
+        assert_eq!(
+            report.settings.notifications.finished_after_secs,
+            MAX_FINISHED_AFTER_SECS
+        );
         let report = parse("[notifications]\nfinished_after_secs = \"soon\"\nenabled = 3\n");
         assert_eq!(report.settings.notifications, Notifications::default());
         assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
@@ -2092,7 +2521,13 @@ mod tests {
         let report = parse("[notifications]\nfinished_after_secs = 2.5\n");
         assert_eq!(report.settings.notifications.finished_after_secs, 10);
         // Round trip.
-        let mut settings = Settings { notifications: Notifications { enabled: false, finished_after_secs: 90 }, ..Settings::default() };
+        let mut settings = Settings {
+            notifications: Notifications {
+                enabled: false,
+                finished_after_secs: 90,
+            },
+            ..Settings::default()
+        };
         let text = serialize(&settings);
         assert!(text.contains("[notifications]\nenabled = false\nfinished_after_secs = 90\n"));
         let report = parse(&text);
@@ -2107,16 +2542,29 @@ mod tests {
     #[test]
     fn log_level_setting_is_read_and_defaults_to_info() {
         assert_eq!(parse("").settings.general.log_level, LogLevelSetting::Info);
-        assert_eq!(Settings::default().general.log_level, LogLevelSetting::default());
+        assert_eq!(
+            Settings::default().general.log_level,
+            LogLevelSetting::default()
+        );
         for level in LogLevelSetting::ALL {
             let report = parse(&format!("[general]\nlog_level = \"{}\"\n", level.id()));
             assert_eq!(report.settings.general.log_level, *level);
             assert!(report.notices.is_empty());
         }
-        assert_eq!(parse("[general]\nlog_level = \"TRACE\"\n").settings.general.log_level, LogLevelSetting::Trace);
+        assert_eq!(
+            parse("[general]\nlog_level = \"TRACE\"\n")
+                .settings
+                .general
+                .log_level,
+            LogLevelSetting::Trace
+        );
         for bad in ["\"loud\"", "3", "true"] {
             let report = parse(&format!("[general]\nlog_level = {bad}\n"));
-            assert_eq!(report.settings.general.log_level, LogLevelSetting::Info, "{bad}");
+            assert_eq!(
+                report.settings.general.log_level,
+                LogLevelSetting::Info,
+                "{bad}"
+            );
             assert_eq!(report.notices.len(), 1, "{bad}");
         }
         assert!(serialize(&Settings::default()).contains("log_level = \"info\"\n"));
@@ -2125,9 +2573,17 @@ mod tests {
     #[test]
     fn animations_setting_is_read_and_defaults_to_on() {
         assert!(parse("").settings.general.animations);
-        assert!(!parse("[general]\nanimations = false\n").settings.general.animations);
+        assert!(
+            !parse("[general]\nanimations = false\n")
+                .settings
+                .general
+                .animations
+        );
         let report = parse("[general]\nanimations = \"yes\"\n");
-        assert!(report.settings.general.animations, "an invalid value gives the default");
+        assert!(
+            report.settings.general.animations,
+            "an invalid value gives the default"
+        );
         assert_eq!(report.notices.len(), 1);
         assert!(serialize(&Settings::default()).contains("animations = true\n"));
     }
@@ -2158,7 +2614,10 @@ mod tests {
         assert_eq!(s.appearance.scheme, SchemeSetting::PatinaLight);
         assert_eq!(s.terminal.scrollback_lines, 500);
         assert_eq!(s.keys.get("new-tab").map(String::as_str), Some("ctrl+t"));
-        assert_eq!(s.keys.get("split-below").map(String::as_str), Some("ctrl+o"));
+        assert_eq!(
+            s.keys.get("split-below").map(String::as_str),
+            Some("ctrl+o")
+        );
     }
 
     #[test]
@@ -2179,14 +2638,25 @@ mod tests {
         assert_eq!(report.settings.appearance.font_size, MAX_FONT_SIZE);
         assert_eq!(report.settings.terminal.scrollback_lines, 0);
         assert_eq!(report.notices.len(), 2);
-        let report = parse("[appearance]\nfont_size = 1\n[terminal]\nscrollback_lines = 99999999999\n");
+        let report =
+            parse("[appearance]\nfont_size = 1\n[terminal]\nscrollback_lines = 99999999999\n");
         assert_eq!(report.settings.appearance.font_size, MIN_FONT_SIZE);
-        assert_eq!(report.settings.terminal.scrollback_lines, MAX_SCROLLBACK_LINES);
+        assert_eq!(
+            report.settings.terminal.scrollback_lines,
+            MAX_SCROLLBACK_LINES
+        );
         // Values at the limits are fine.
-        let report = parse("[appearance]\nfont_size = 8.0\n[terminal]\nscrollback_lines = 100000\n");
+        let report =
+            parse("[appearance]\nfont_size = 8.0\n[terminal]\nscrollback_lines = 100000\n");
         assert!(report.notices.is_empty());
         // Huge float: parsed as infinity → invalid, not a limit.
-        assert_eq!(parse("[appearance]\nfont_size = 1e999\n").settings.appearance.font_size, DEFAULT_FONT_SIZE);
+        assert_eq!(
+            parse("[appearance]\nfont_size = 1e999\n")
+                .settings
+                .appearance
+                .font_size,
+            DEFAULT_FONT_SIZE
+        );
     }
 
     #[test]
@@ -2198,11 +2668,26 @@ mod tests {
         let report = parse("[appearance]\nui_scale = 500\n");
         assert_eq!(report.settings.appearance.ui_scale, UI_SCALE_MAX);
         assert_eq!(report.notices.len(), 1);
-        assert_eq!(parse("[appearance]\nui_scale = 10\n").settings.appearance.ui_scale, UI_SCALE_MIN);
+        assert_eq!(
+            parse("[appearance]\nui_scale = 10\n")
+                .settings
+                .appearance
+                .ui_scale,
+            UI_SCALE_MIN
+        );
         let report = parse("[appearance]\nui_scale = \"big\"\n");
-        assert_eq!(report.settings.appearance.ui_scale, 100, "an invalid value gives the default");
+        assert_eq!(
+            report.settings.appearance.ui_scale, 100,
+            "an invalid value gives the default"
+        );
         assert_eq!(report.notices.len(), 1);
-        assert_eq!(parse("[appearance]\nui_scale = 1.5\n").settings.appearance.ui_scale, 100);
+        assert_eq!(
+            parse("[appearance]\nui_scale = 1.5\n")
+                .settings
+                .appearance
+                .ui_scale,
+            100
+        );
         assert!(serialize(&Settings::default()).contains("ui_scale = 100\n"));
         let mut settings = Settings::default();
         settings.appearance.ui_scale = 9999;
@@ -2225,19 +2710,27 @@ mod tests {
     #[test]
     fn unknown_keys_sections_and_duplicates_are_reported() {
         let report = parse("colour = 1\n[general]\nlanguage = \"de\"\nfoo = 1\nlanguage = \"en\"\n[nonsense]\na = 1\nb = 2\n");
-        assert_eq!(report.settings.general.language, LanguageSetting::German, "first wins");
+        assert_eq!(
+            report.settings.general.language,
+            LanguageSetting::German,
+            "first wins"
+        );
         // colour, general.foo, duplicate language, [nonsense] (its keys stay silent)
         assert_eq!(report.notices.len(), 4, "{:?}", report.notices);
     }
 
     #[test]
     fn unknown_version_uses_known_keys_and_warns() {
-        let report = parse("version = 7\n[general]\ncheck_updates = false\nfuture_thing = 1\n[future]\nx = 1\n");
+        let report = parse(
+            "version = 7\n[general]\ncheck_updates = false\nfuture_thing = 1\n[future]\nx = 1\n",
+        );
         assert!(!report.settings.general.check_updates);
         assert_eq!(report.notices.len(), 3, "{:?}", report.notices);
         assert!(report.notices[0].contains('7'));
         // Missing version is fine; a broken one is reported.
-        assert!(parse("[general]\ncheck_updates = true\n").notices.is_empty());
+        assert!(parse("[general]\ncheck_updates = true\n")
+            .notices
+            .is_empty());
         assert_eq!(parse("version = \"one\"\n").notices.len(), 1);
         assert_eq!(parse("version = 0\n").notices.len(), 1);
     }
@@ -2253,9 +2746,18 @@ mod tests {
     #[test]
     fn string_escapes() {
         let text = "[appearance]\nfont_family = \"a b\\\\c\\\"d\\u00e4\\u0041\"\n";
-        assert_eq!(parse(text).settings.appearance.font_family.as_deref(), Some("a b\\c\"d\u{e4}A"));
+        assert_eq!(
+            parse(text).settings.appearance.font_family.as_deref(),
+            Some("a b\\c\"d\u{e4}A")
+        );
         // Bad escapes, surrogates and raw control characters are syntax errors.
-        for bad in ["\"\\q\"", "\"\\uD800\"", "\"\\u12\"", "\"a\u{1}b\"", "\"abc"] {
+        for bad in [
+            "\"\\q\"",
+            "\"\\uD800\"",
+            "\"\\u12\"",
+            "\"a\u{1}b\"",
+            "\"abc",
+        ] {
             let report = parse(&format!("[appearance]\nfont_family = {bad}\n"));
             assert_eq!(report.notices.len(), 1, "{bad:?}");
             assert_eq!(report.settings.appearance.font_family, None, "{bad:?}");
@@ -2264,7 +2766,11 @@ mod tests {
         let mut settings = Settings::default();
         settings.appearance.font_family = Some("x\u{1}\u{7f}\n\r\"y".to_owned());
         let text = serialize(&settings);
-        assert!(!text.contains('\u{1}') && !text.contains('\u{7f}') && text.matches('\n').count() == text.lines().count());
+        assert!(
+            !text.contains('\u{1}')
+                && !text.contains('\u{7f}')
+                && text.matches('\n').count() == text.lines().count()
+        );
         assert_eq!(parse(&text).settings.appearance.font_family, None);
         let mut settings = Settings::default();
         settings.appearance.font_family = Some("quote\" back\\slash".to_owned());
@@ -2317,38 +2823,73 @@ mod tests {
             assert!(report.notices.len() <= MAX_NOTICES);
         }
         // Pseudo-random byte soup from a simple generator (deterministic).
-        let alphabet: Vec<char> = "[]=\"'\\#.+-eE0123456789 \t\n\rabcdefxyz_é{}ntu".chars().collect();
+        let alphabet: Vec<char> = "[]=\"'\\#.+-eE0123456789 \t\n\rabcdefxyz_é{}ntu"
+            .chars()
+            .collect();
         let mut state = 0x2545_f491_4f6c_dd1du64;
         for _ in 0..2000 {
             let mut text = String::new();
             for _ in 0..(state % 120) {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 text.push(alphabet[(state >> 33) as usize % alphabet.len()]);
             }
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             let report = parse(&text);
             // Whatever came out must be valid, and writing it back loses nothing.
-            assert_eq!(report.settings.clone().clamped(), report.settings, "{text:?}");
-            assert_eq!(parse(&serialize(&report.settings)).settings, report.settings, "{text:?}");
-            assert_eq!(parse_onto(&serialize(&report.settings), &Settings::default()).dropped, 0, "{text:?}");
+            assert_eq!(
+                report.settings.clone().clamped(),
+                report.settings,
+                "{text:?}"
+            );
+            assert_eq!(
+                parse(&serialize(&report.settings)).settings,
+                report.settings,
+                "{text:?}"
+            );
+            assert_eq!(
+                parse_onto(&serialize(&report.settings), &Settings::default()).dropped,
+                0,
+                "{text:?}"
+            );
         }
     }
 
     #[test]
     fn path_resolution() {
         let p = |x: Option<&str>, h: Option<&str>| path_from(x.map(Into::into), h.map(Into::into));
-        assert_eq!(p(Some("/x/cfg"), Some("/home/u")), Some(PathBuf::from("/x/cfg/patina/config.toml")));
-        assert_eq!(p(None, Some("/home/u")), Some(PathBuf::from("/home/u/.config/patina/config.toml")));
-        assert_eq!(p(Some(""), Some("/home/u")), Some(PathBuf::from("/home/u/.config/patina/config.toml")));
-        assert_eq!(p(Some("relative"), Some("/home/u")), Some(PathBuf::from("/home/u/.config/patina/config.toml")));
+        assert_eq!(
+            p(Some("/x/cfg"), Some("/home/u")),
+            Some(PathBuf::from("/x/cfg/patina/config.toml"))
+        );
+        assert_eq!(
+            p(None, Some("/home/u")),
+            Some(PathBuf::from("/home/u/.config/patina/config.toml"))
+        );
+        assert_eq!(
+            p(Some(""), Some("/home/u")),
+            Some(PathBuf::from("/home/u/.config/patina/config.toml"))
+        );
+        assert_eq!(
+            p(Some("relative"), Some("/home/u")),
+            Some(PathBuf::from("/home/u/.config/patina/config.toml"))
+        );
         assert_eq!(p(None, None), None);
         assert_eq!(p(None, Some("")), None);
-        assert_eq!(p(None, Some("relative/home")), None, "a relative HOME would put the file under the current directory");
+        assert_eq!(
+            p(None, Some("relative/home")),
+            None,
+            "a relative HOME would put the file under the current directory"
+        );
         assert_eq!(p(Some("relative"), Some("relative/home")), None);
         // A value that is not UTF-8 is still a path.
         use std::os::unix::ffi::OsStringExt;
         let raw = std::ffi::OsString::from_vec(b"/home/caf\xe9".to_vec());
-        assert_eq!(path_from(None, Some(raw.clone())), Some(PathBuf::from(raw).join(".config/patina/config.toml")));
+        assert_eq!(
+            path_from(None, Some(raw.clone())),
+            Some(PathBuf::from(raw).join(".config/patina/config.toml"))
+        );
     }
 
     #[test]
@@ -2388,7 +2929,10 @@ mod tests {
         std::os::unix::fs::symlink(&target, &path).unwrap();
         save_to(&path, &Settings::default()).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "precious");
-        assert!(!fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        assert!(!fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert!(fs::read_to_string(&path).unwrap().contains("[general]"));
     }
 
@@ -2412,7 +2956,9 @@ mod tests {
         // one of them a symbolic link that must not be followed.
         let next = TEMP_COUNTER.load(Ordering::Relaxed);
         for n in next..next + 32 {
-            let stale = temp.0.join(format!(".config.toml.{}.{n}.tmp", std::process::id()));
+            let stale = temp
+                .0
+                .join(format!(".config.toml.{}.{n}.tmp", std::process::id()));
             if n == next {
                 std::os::unix::fs::symlink(&victim, &stale).unwrap();
             } else {
@@ -2428,15 +2974,37 @@ mod tests {
     #[test]
     fn save_backs_up_a_file_it_cannot_keep() {
         let cases: Vec<(&str, Vec<u8>)> = vec![
-            ("latin-1 byte", b"[appearance]\nfont_family = \"Caf\xe9 Mono\"\n".to_vec()),
-            ("too large", [b"version = 1\n".as_slice(), vec![b'#'; MAX_FILE_BYTES as usize].as_slice()].concat()),
+            (
+                "latin-1 byte",
+                b"[appearance]\nfont_family = \"Caf\xe9 Mono\"\n".to_vec(),
+            ),
+            (
+                "too large",
+                [
+                    b"version = 1\n".as_slice(),
+                    vec![b'#'; MAX_FILE_BYTES as usize].as_slice(),
+                ]
+                .concat(),
+            ),
             ("only syntax errors", b"this is not toml\n[[[\n".to_vec()),
-            ("underscore number", b"[terminal]\nscrollback_lines = 1_000\ncursor_blink = true\n".to_vec()),
-            ("array", b"[general]\ncheck_updates = false\nlanguages = [\"de\", \"en\"]\n".to_vec()),
-            ("newer schema", b"version = 2\n[general]\ncheck_updates = false\n".to_vec()),
+            (
+                "underscore number",
+                b"[terminal]\nscrollback_lines = 1_000\ncursor_blink = true\n".to_vec(),
+            ),
+            (
+                "array",
+                b"[general]\ncheck_updates = false\nlanguages = [\"de\", \"en\"]\n".to_vec(),
+            ),
+            (
+                "newer schema",
+                b"version = 2\n[general]\ncheck_updates = false\n".to_vec(),
+            ),
             ("unknown setting", b"[general]\ncolour = \"red\"\n".to_vec()),
             ("unknown section", b"[profiles]\nname = \"work\"\n".to_vec()),
-            ("duplicate", b"[general]\ncheck_updates = false\ncheck_updates = true\n".to_vec()),
+            (
+                "duplicate",
+                b"[general]\ncheck_updates = false\ncheck_updates = true\n".to_vec(),
+            ),
         ];
         for (case, original) in cases {
             let temp = TempDir::new();
@@ -2447,12 +3015,19 @@ mod tests {
             let saved = save(&path, &custom(), &mut backups).unwrap();
             let backup = temp.0.join("patina").join("config.toml.bak");
             assert_eq!(saved, Saved::BackedUp(backup.clone()), "{case}");
-            assert!(saved.notice().unwrap().contains("config.toml.bak"), "{case}");
+            assert!(
+                saved.notice().unwrap().contains("config.toml.bak"),
+                "{case}"
+            );
             assert_eq!(fs::read(&backup).unwrap(), original, "{case}");
             assert_eq!(mode(&backup), 0o600, "{case}");
             assert_eq!(load_from(&path).settings, custom(), "{case}");
             // The rewritten file is Patina's own: the next save needs no backup.
-            assert_eq!(save(&path, &Settings::default(), &mut backups).unwrap(), Saved::Written, "{case}");
+            assert_eq!(
+                save(&path, &Settings::default(), &mut backups).unwrap(),
+                Saved::Written,
+                "{case}"
+            );
             assert_eq!(fs::read(&backup).unwrap(), original, "{case}");
         }
     }
@@ -2462,10 +3037,23 @@ mod tests {
         let temp = TempDir::new();
         let path = temp.0.join("config.toml");
         let mut backups = Backups::default();
-        assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::Written, "missing");
-        for text in ["", "# just a comment\n", "[appearance]\nfont_size = \"big\"\n[general]\nlanguage = \"klingon\"\n", "version = 0\n"] {
+        assert_eq!(
+            save(&path, &custom(), &mut backups).unwrap(),
+            Saved::Written,
+            "missing"
+        );
+        for text in [
+            "",
+            "# just a comment\n",
+            "[appearance]\nfont_size = \"big\"\n[general]\nlanguage = \"klingon\"\n",
+            "version = 0\n",
+        ] {
             fs::write(&path, text).unwrap();
-            assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::Written, "{text:?}");
+            assert_eq!(
+                save(&path, &custom(), &mut backups).unwrap(),
+                Saved::Written,
+                "{text:?}"
+            );
         }
         assert!(!backup_path(&path).exists());
     }
@@ -2480,25 +3068,37 @@ mod tests {
         fs::write(&backup, "older run").unwrap();
         fs::write(&path, "first = broken\n").unwrap();
         let mut backups = Backups::default();
-        assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::BackedUp(backup.clone()));
+        assert_eq!(
+            save(&path, &custom(), &mut backups).unwrap(),
+            Saved::BackedUp(backup.clone())
+        );
         assert_eq!(fs::read_to_string(&backup).unwrap(), "first = broken\n");
 
         // Broken again in the same run: refused, both files stay as they are.
         fs::write(&path, "second = broken\n").unwrap();
         let err = save(&path, &custom(), &mut backups).unwrap_err();
-        assert!(matches!(&err, SaveError::BackupInUse(p) if *p == backup), "{err:?}");
+        assert!(
+            matches!(&err, SaveError::BackupInUse(p) if *p == backup),
+            "{err:?}"
+        );
         assert!(err.notice().contains("config.toml.bak"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "second = broken\n");
         assert_eq!(fs::read_to_string(&backup).unwrap(), "first = broken\n");
 
         // Once the backup is moved away, the save goes through with a fresh backup.
         fs::rename(&backup, temp.0.join("kept.bak")).unwrap();
-        assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::BackedUp(backup.clone()));
+        assert_eq!(
+            save(&path, &custom(), &mut backups).unwrap(),
+            Saved::BackedUp(backup.clone())
+        );
         assert_eq!(fs::read_to_string(&backup).unwrap(), "second = broken\n");
 
         // A backup that already holds exactly the file is fine (e.g. after a failed write).
         fs::write(&path, "second = broken\n").unwrap();
-        assert_eq!(save(&path, &custom(), &mut backups).unwrap(), Saved::BackedUp(backup.clone()));
+        assert_eq!(
+            save(&path, &custom(), &mut backups).unwrap(),
+            Saved::BackedUp(backup.clone())
+        );
         assert_eq!(load_from(&path).settings, custom());
     }
 
@@ -2520,14 +3120,22 @@ mod tests {
         // A file where the directory should be.
         let blocker = temp.0.join("blocker");
         fs::write(&blocker, "x").unwrap();
-        assert!(save_to(&blocker.join("patina").join("config.toml"), &Settings::default()).is_err());
+        assert!(save_to(
+            &blocker.join("patina").join("config.toml"),
+            &Settings::default()
+        )
+        .is_err());
     }
 
     #[test]
     fn load_handles_missing_big_and_binary_files() {
         let temp = TempDir::new();
         let path = temp.0.join("config.toml");
-        assert_eq!(load_from(&path), LoadReport::default(), "missing file is normal");
+        assert_eq!(
+            load_from(&path),
+            LoadReport::default(),
+            "missing file is normal"
+        );
         assert_eq!(reload_from(&path, &Settings::default()), Reload::Missing);
 
         fs::write(&path, vec![b'#'; (MAX_FILE_BYTES + 10) as usize]).unwrap();
@@ -2551,18 +3159,30 @@ mod tests {
         let mut current = Settings::default();
         current.appearance.font_size = 20.0;
         current.general.check_updates = false;
-        current.keys.insert("new-tab".to_owned(), "ctrl+t".to_owned());
+        current
+            .keys
+            .insert("new-tab".to_owned(), "ctrl+t".to_owned());
         fs::write(&path, "[appearance]\nfont_size = \"x\"\n[general]\ncheck_updates = 5\nrestore_session = false\n[keys]\nnew-tab = 3\n").unwrap();
-        let Reload::Loaded(report) = reload_from(&path, &current) else { panic!("expected a loaded file") };
+        let Reload::Loaded(report) = reload_from(&path, &current) else {
+            panic!("expected a loaded file")
+        };
         assert_eq!(report.settings.appearance.font_size, 20.0);
         assert!(!report.settings.general.check_updates);
-        assert!(!report.settings.general.restore_session, "valid values are applied");
-        assert_eq!(report.settings.keys.get("new-tab").map(String::as_str), Some("ctrl+t"));
+        assert!(
+            !report.settings.general.restore_session,
+            "valid values are applied"
+        );
+        assert_eq!(
+            report.settings.keys.get("new-tab").map(String::as_str),
+            Some("ctrl+t")
+        );
         assert_eq!(report.notices.len(), 3);
 
         // A missing key means the default (the user removed the line).
         fs::write(&path, "[general]\nrestore_session = false\n").unwrap();
-        let Reload::Loaded(report) = reload_from(&path, &current) else { panic!("expected a loaded file") };
+        let Reload::Loaded(report) = reload_from(&path, &current) else {
+            panic!("expected a loaded file")
+        };
         assert_eq!(report.settings.appearance.font_size, DEFAULT_FONT_SIZE);
 
         // Nothing usable at all: keep everything.
@@ -2611,10 +3231,19 @@ mod tests {
         let mut seen = None;
         assert!(changed(&mut seen, two(at(1, 1), None)));
         assert!(!changed(&mut seen, two(at(1, 1), None)));
-        assert!(changed(&mut seen, two(at(1, 1), at(5, 3))), "the second file appeared");
+        assert!(
+            changed(&mut seen, two(at(1, 1), at(5, 3))),
+            "the second file appeared"
+        );
         assert!(!changed(&mut seen, two(at(1, 1), at(5, 3))));
-        assert!(changed(&mut seen, two(at(1, 1), at(6, 3))), "the second file was edited");
-        assert!(changed(&mut seen, two(at(2, 1), at(6, 3))), "the first file was edited");
+        assert!(
+            changed(&mut seen, two(at(1, 1), at(6, 3))),
+            "the second file was edited"
+        );
+        assert!(
+            changed(&mut seen, two(at(2, 1), at(6, 3))),
+            "the first file was edited"
+        );
     }
 
     #[test]
@@ -2623,17 +3252,46 @@ mod tests {
         for scheme in crate::schemes::BUILT_IN {
             let text = format!("version = 1\n[appearance]\nscheme = \"{}\"\n", scheme.id());
             let settings = parse(&text).settings;
-            assert_eq!(settings.appearance.scheme, SchemeSetting::from_scheme(scheme), "{}", scheme.id());
+            assert_eq!(
+                settings.appearance.scheme,
+                SchemeSetting::from_scheme(scheme),
+                "{}",
+                scheme.id()
+            );
             assert_eq!(settings.appearance.scheme.scheme(), Some(scheme));
             let written = serialize(&settings);
-            assert!(written.contains(&format!("scheme = \"{}\"", scheme.id())), "{written}");
+            assert!(
+                written.contains(&format!("scheme = \"{}\"", scheme.id())),
+                "{written}"
+            );
             assert_eq!(parse(&written).settings, settings);
         }
         // The old values keep working, in any case; the Patina schemes are never `Named`.
-        assert_eq!(parse("[appearance]\nscheme = \"patina-light\"\n").settings.appearance.scheme, SchemeSetting::PatinaLight);
-        assert_eq!(parse("[appearance]\nscheme = \"System\"\n").settings.appearance.scheme, SchemeSetting::System);
-        assert_eq!(SchemeSetting::from_scheme(Scheme::PatinaDark), SchemeSetting::PatinaDark);
-        assert_eq!(parse("[appearance]\nscheme = \"Deep-Blue\"\n").settings.appearance.scheme, SchemeSetting::Named(Scheme::DeepBlue));
+        assert_eq!(
+            parse("[appearance]\nscheme = \"patina-light\"\n")
+                .settings
+                .appearance
+                .scheme,
+            SchemeSetting::PatinaLight
+        );
+        assert_eq!(
+            parse("[appearance]\nscheme = \"System\"\n")
+                .settings
+                .appearance
+                .scheme,
+            SchemeSetting::System
+        );
+        assert_eq!(
+            SchemeSetting::from_scheme(Scheme::PatinaDark),
+            SchemeSetting::PatinaDark
+        );
+        assert_eq!(
+            parse("[appearance]\nscheme = \"Deep-Blue\"\n")
+                .settings
+                .appearance
+                .scheme,
+            SchemeSetting::Named(Scheme::DeepBlue)
+        );
         assert_eq!(SchemeSetting::System.scheme(), None);
     }
 
@@ -2642,12 +3300,33 @@ mod tests {
         let mut current = Settings::default();
         current.appearance.scheme = SchemeSetting::from_scheme(crate::schemes::Scheme::Paper);
         let parsed = parse_onto("[appearance]\nscheme = \"patina-dakr\"\n", &current);
-        assert_eq!(parsed.report.settings.appearance.scheme, current.appearance.scheme, "a reload keeps the running scheme");
-        assert_eq!(parsed.report.notices.len(), 1, "{:?}", parsed.report.notices);
-        assert!(parsed.report.notices[0].contains("patina-dakr"), "{:?}", parsed.report.notices);
-        assert_eq!(parsed.dropped, 1, "the typo would be lost by a rewrite: that save needs a backup");
+        assert_eq!(
+            parsed.report.settings.appearance.scheme, current.appearance.scheme,
+            "a reload keeps the running scheme"
+        );
+        assert_eq!(
+            parsed.report.notices.len(),
+            1,
+            "{:?}",
+            parsed.report.notices
+        );
+        assert!(
+            parsed.report.notices[0].contains("patina-dakr"),
+            "{:?}",
+            parsed.report.notices
+        );
+        assert_eq!(
+            parsed.dropped, 1,
+            "the typo would be lost by a rewrite: that save needs a backup"
+        );
         // At start there is nothing running: the default.
-        assert_eq!(parse("[appearance]\nscheme = \"patina-dakr\"\n").settings.appearance.scheme, SchemeSetting::PatinaDark);
+        assert_eq!(
+            parse("[appearance]\nscheme = \"patina-dakr\"\n")
+                .settings
+                .appearance
+                .scheme,
+            SchemeSetting::PatinaDark
+        );
         // Odd characters in the name cannot spoil the notice.
         let report = parse("[appearance]\nscheme = \"a\\u001b[31mb\"\n");
         assert!(report.notices[0].contains("a[31mb") && !report.notices[0].contains('\u{1b}'));
@@ -2663,17 +3342,38 @@ mod tests {
         let text = "[appearance]\nscheme = \"custom:not-there\"\n[[profile]]\nname = \"P\"\nscheme = \"custom:not-there\"\n";
         let parsed = parse_onto(text, &Settings::default());
         assert_eq!(parsed.dropped, 0, "nothing is lost");
-        assert_eq!(parsed.report.notices.len(), 1, "{:?}", parsed.report.notices);
+        assert_eq!(
+            parsed.report.notices.len(),
+            1,
+            "{:?}",
+            parsed.report.notices
+        );
         let settings = &parsed.report.settings;
         assert_eq!(settings.appearance.scheme.id(), "custom:not-there");
-        assert_eq!(settings.profiles.list[0].scheme.map(SchemeSetting::id), Some("custom:not-there"));
+        assert_eq!(
+            settings.profiles.list[0].scheme.map(SchemeSetting::id),
+            Some("custom:not-there")
+        );
         // It looks like Patina Dark meanwhile.
-        assert_eq!(settings.appearance.scheme.scheme().unwrap().tokens(), crate::schemes::Scheme::PatinaDark.tokens());
+        assert_eq!(
+            settings.appearance.scheme.scheme().unwrap().tokens(),
+            crate::schemes::Scheme::PatinaDark.tokens()
+        );
         let written = serialize(settings);
-        assert_eq!(written.matches("scheme = \"custom:not-there\"").count(), 2, "{written}");
+        assert_eq!(
+            written.matches("scheme = \"custom:not-there\"").count(),
+            2,
+            "{written}"
+        );
         assert_eq!(parse_onto(&written, &Settings::default()).dropped, 0);
         // Ids that cannot be a custom scheme get no stand-in.
-        assert_eq!(parse("[appearance]\nscheme = \"custom:bad name\"\n").settings.appearance.scheme, SchemeSetting::PatinaDark);
+        assert_eq!(
+            parse("[appearance]\nscheme = \"custom:bad name\"\n")
+                .settings
+                .appearance
+                .scheme,
+            SchemeSetting::PatinaDark
+        );
     }
 
     #[test]
@@ -2691,35 +3391,61 @@ mod tests {
         let text = "[appearance]\nscheme = \"custom:cfgtest\"\n[[profile]]\nname = \"P\"\nscheme = \"CUSTOM:CfgTest\"\n";
         let report = parse(text);
         assert!(report.notices.is_empty(), "{:?}", report.notices);
-        assert_eq!(report.settings.appearance.scheme, SchemeSetting::Named(custom));
-        assert_eq!(report.settings.profiles.list[0].scheme, Some(SchemeSetting::Named(custom)));
+        assert_eq!(
+            report.settings.appearance.scheme,
+            SchemeSetting::Named(custom)
+        );
+        assert_eq!(
+            report.settings.profiles.list[0].scheme,
+            Some(SchemeSetting::Named(custom))
+        );
         assert!(serialize(&report.settings).contains("scheme = \"custom:cfgtest\""));
         schemes::set_custom(Vec::new());
         let gone = parse(text);
         // The id stays configured (shown as Patina Dark); the real scheme is picked up again when it is back.
         assert_eq!(gone.settings.appearance.scheme.id(), "custom:cfgtest");
-        assert_ne!(gone.settings.appearance.scheme, SchemeSetting::Named(custom));
-        assert_eq!(gone.settings.profiles.list[0].scheme.map(SchemeSetting::id), Some("custom:cfgtest"));
+        assert_ne!(
+            gone.settings.appearance.scheme,
+            SchemeSetting::Named(custom)
+        );
+        assert_eq!(
+            gone.settings.profiles.list[0].scheme.map(SchemeSetting::id),
+            Some("custom:cfgtest")
+        );
         assert_eq!(gone.notices.len(), 1, "{:?}", gone.notices);
         assert!(serialize(&gone.settings).contains("scheme = \"custom:cfgtest\""));
         let (refreshed, just_gone) = gone.settings.appearance.scheme.refreshed_keeping_id();
-        assert_eq!((refreshed, just_gone), (gone.settings.appearance.scheme, false), "a stand-in stays a stand-in");
+        assert_eq!(
+            (refreshed, just_gone),
+            (gone.settings.appearance.scheme, false),
+            "a stand-in stays a stand-in"
+        );
         schemes::set_custom(vec![custom]);
-        assert_eq!(gone.settings.appearance.scheme.refreshed_keeping_id(), (SchemeSetting::Named(custom), false));
+        assert_eq!(
+            gone.settings.appearance.scheme.refreshed_keeping_id(),
+            (SchemeSetting::Named(custom), false)
+        );
         let (stand_in, just_gone) = SchemeSetting::Named(custom).refreshed_keeping_id();
         assert!(!just_gone, "still there");
         assert_eq!(stand_in, SchemeSetting::Named(custom));
         schemes::set_custom(Vec::new());
         let (stand_in, just_gone) = SchemeSetting::Named(custom).refreshed_keeping_id();
-        assert!(just_gone && stand_in.id() == "custom:cfgtest", "{stand_in:?}");
+        assert!(
+            just_gone && stand_in.id() == "custom:cfgtest",
+            "{stand_in:?}"
+        );
     }
 
     /// Values of a profile that are not kept would be lost by the next save: that save makes a backup first.
     /// A literal tab inside a quoted string is valid TOML; other raw control characters are not.
     #[test]
     fn a_literal_tab_is_allowed_in_strings() {
-        assert!(matches!(parse_line("a = \"x\ty\""), Some(Line::Pair(_, Value::Str(text))) if text == "x\ty"));
-        assert!(matches!(parse_line("a = 'x\ty'"), Some(Line::Pair(_, Value::Str(text))) if text == "x\ty"));
+        assert!(
+            matches!(parse_line("a = \"x\ty\""), Some(Line::Pair(_, Value::Str(text))) if text == "x\ty")
+        );
+        assert!(
+            matches!(parse_line("a = 'x\ty'"), Some(Line::Pair(_, Value::Str(text))) if text == "x\ty")
+        );
         assert!(parse_line("a = \"x\u{1}y\"").is_none());
         assert!(parse_line("a = \"x\u{7f}y\"").is_none());
         assert!(parse_line("a = \"x\ny\"").is_none());
@@ -2730,12 +3456,26 @@ mod tests {
     fn keys_after_a_broken_header_are_skipped() {
         let text = "[general]\nlanguage = \"de\"\n[general.extra]\nlanguage = \"en\"\ncheck_updates = false\n[appearance]\nui_scale = 120\n";
         let parsed = parse_onto(text, &Settings::default());
-        assert_eq!(parsed.report.settings.general.language, LanguageSetting::German);
-        assert!(parsed.report.settings.general.check_updates, "not taken from the broken section");
-        assert_eq!(parsed.report.settings.appearance.ui_scale, 120, "the next valid header works again");
+        assert_eq!(
+            parsed.report.settings.general.language,
+            LanguageSetting::German
+        );
+        assert!(
+            parsed.report.settings.general.check_updates,
+            "not taken from the broken section"
+        );
+        assert_eq!(
+            parsed.report.settings.appearance.ui_scale, 120,
+            "the next valid header works again"
+        );
         assert!(parsed.dropped > 0 && parsed.syntax_errors == 1);
         // The same for a profile that a broken array header would start.
-        let parsed = parse_onto(&profile_file("[[profile]]\nname = \"A\"\n[[profile.x]]\nname = \"B\"\nshell = \"/bin/zsh\"\n"), &Settings::default());
+        let parsed = parse_onto(
+            &profile_file(
+                "[[profile]]\nname = \"A\"\n[[profile.x]]\nname = \"B\"\nshell = \"/bin/zsh\"\n",
+            ),
+            &Settings::default(),
+        );
         let list = &parsed.report.settings.profiles.list;
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].shell, "");
@@ -2743,7 +3483,9 @@ mod tests {
 
     #[test]
     fn invalid_profile_values_count_as_dropped() {
-        let many_env: String = (0..=profiles::MAX_ENV_VARS).map(|i| format!("\"V{i}=x\", ")).collect();
+        let many_env: String = (0..=profiles::MAX_ENV_VARS)
+            .map(|i| format!("\"V{i}=x\", "))
+            .collect();
         for (case, entry) in [
             ("args", "args = \"not an array\""),
             ("shell", "shell = 5"),
@@ -2754,11 +3496,21 @@ mod tests {
             ("duplicate env", "env = [\"A=1\", \"A=2\"]"),
             ("env type", "env = \"A=1\""),
         ] {
-            let parsed = parse_onto(&profile_file(&format!("[[profile]]\nname = \"P\"\n{entry}\n")), &Settings::default());
+            let parsed = parse_onto(
+                &profile_file(&format!("[[profile]]\nname = \"P\"\n{entry}\n")),
+                &Settings::default(),
+            );
             assert_eq!(parsed.dropped, 1, "{case}");
-            assert_eq!(parsed.report.settings.profiles.list.len(), 1, "{case}: the profile itself is kept");
+            assert_eq!(
+                parsed.report.settings.profiles.list.len(),
+                1,
+                "{case}: the profile itself is kept"
+            );
         }
-        let parsed = parse_onto(&profile_file(&format!("[[profile]]\nname = \"P\"\nenv = [{many_env}]\n")), &Settings::default());
+        let parsed = parse_onto(
+            &profile_file(&format!("[[profile]]\nname = \"P\"\nenv = [{many_env}]\n")),
+            &Settings::default(),
+        );
         assert_eq!(parsed.dropped, 1, "more variables than the limit");
         // Good profiles cost nothing.
         let parsed = parse_onto(&profile_file("[[profile]]\nname = \"P\"\nshell = \"/bin/sh\"\nargs = [\"-l\"]\nenv = [\"A=1\", \"B=2\"]\nscheme = \"paper\"\n"), &Settings::default());
@@ -2767,9 +3519,17 @@ mod tests {
 
     #[test]
     fn too_many_confirm_commands_count_as_dropped() {
-        let items: Vec<String> = (0..=MAX_CONFIRM_COMMANDS).map(|i| format!("\"cmd{i}\"")).collect();
-        let parsed = parse_onto(&format!("[broadcast]\nconfirm_commands = [{}]\n", items.join(", ")), &Settings::default());
-        assert_eq!(parsed.report.settings.broadcast.confirm_commands.len(), MAX_CONFIRM_COMMANDS);
+        let items: Vec<String> = (0..=MAX_CONFIRM_COMMANDS)
+            .map(|i| format!("\"cmd{i}\""))
+            .collect();
+        let parsed = parse_onto(
+            &format!("[broadcast]\nconfirm_commands = [{}]\n", items.join(", ")),
+            &Settings::default(),
+        );
+        assert_eq!(
+            parsed.report.settings.broadcast.confirm_commands.len(),
+            MAX_CONFIRM_COMMANDS
+        );
         assert_eq!(parsed.dropped, 1);
     }
 
@@ -2778,11 +3538,22 @@ mod tests {
         use crate::schemes::Scheme;
         let report = parse(&profile_file("[[profile]]\nname = \"A\"\nscheme = \"high-contrast\"\n[[profile]]\nname = \"B\"\nscheme = \"paper\"\n[[profile]]\nname = \"C\"\nscheme = \"nope\"\n"));
         let list = &report.settings.profiles.list;
-        assert_eq!(list[0].scheme, Some(SchemeSetting::Named(Scheme::HighContrast)));
+        assert_eq!(
+            list[0].scheme,
+            Some(SchemeSetting::Named(Scheme::HighContrast))
+        );
         assert_eq!(list[1].scheme, Some(SchemeSetting::Named(Scheme::Paper)));
         assert_eq!(list[2].scheme, None);
-        assert_eq!(report.notices.len(), 1, "an unknown scheme is reported: {:?}", report.notices);
-        assert_eq!(parse(&serialize(&report.settings)).settings.profiles.list[0].scheme, list[0].scheme);
+        assert_eq!(
+            report.notices.len(),
+            1,
+            "an unknown scheme is reported: {:?}",
+            report.notices
+        );
+        assert_eq!(
+            parse(&serialize(&report.settings)).settings.profiles.list[0].scheme,
+            list[0].scheme
+        );
     }
 
     #[test]
@@ -2799,7 +3570,10 @@ mod tests {
         for layout in GroupLayout::ALL {
             assert_eq!(GroupLayout::from_id(layout.id()), Some(*layout));
         }
-        assert_eq!(LanguageSetting::from_id("DE"), Some(LanguageSetting::German));
+        assert_eq!(
+            LanguageSetting::from_id("DE"),
+            Some(LanguageSetting::German)
+        );
         assert_eq!(LanguageSetting::from_id(""), None);
     }
 
@@ -2839,12 +3613,27 @@ cursor_blink = true
         assert_eq!(profiles.list[0].args, ["-l", "a b"]);
         assert_eq!(profiles.list[0].cwd, "~/work");
         assert_eq!(profiles.list[0].scheme, Some(SchemeSetting::PatinaLight));
-        assert_eq!(profiles.list[0].env, [("EDITOR".to_owned(), "vim".to_owned()), ("FOO".to_owned(), "a=b".to_owned())]);
-        assert_eq!(profiles.list[1], Profile { name: "Plain".into(), ..Profile::default() });
+        assert_eq!(
+            profiles.list[0].env,
+            [
+                ("EDITOR".to_owned(), "vim".to_owned()),
+                ("FOO".to_owned(), "a=b".to_owned())
+            ]
+        );
+        assert_eq!(
+            profiles.list[1],
+            Profile {
+                name: "Plain".into(),
+                ..Profile::default()
+            }
+        );
         // A table after the entries is still read as a table.
         assert!(report.settings.terminal.cursor_blink);
         // And back.
-        assert_eq!(parse(&serialize(&report.settings)).settings, report.settings);
+        assert_eq!(
+            parse(&serialize(&report.settings)).settings,
+            report.settings
+        );
         assert!(serialize(&report.settings).contains("[[profile]]\nname = \"Work\""));
         // No profiles: nothing is written for them.
         let plain = serialize(&Settings::default());
@@ -2900,16 +3689,37 @@ ui_scale = 130
         );
         let report = parse(&text);
         // Entries that could be used: the first one, and the one with wrong types (its name is fine).
-        let names: Vec<&str> = report.settings.profiles.list.iter().map(|profile| profile.name.as_str()).collect();
+        let names: Vec<&str> = report
+            .settings
+            .profiles
+            .list
+            .iter()
+            .map(|profile| profile.name.as_str())
+            .collect();
         assert_eq!(names, ["Good", "Typed"]);
         let typed = &report.settings.profiles.list[1];
-        assert_eq!((typed.shell.as_str(), typed.args.len(), typed.cwd.as_str(), typed.scheme, typed.env.len()), ("", 0, "", None, 0));
+        assert_eq!(
+            (
+                typed.shell.as_str(),
+                typed.args.len(),
+                typed.cwd.as_str(),
+                typed.scheme,
+                typed.env.len()
+            ),
+            ("", 0, "", None, 0)
+        );
         // The rest of the file is read.
         assert_eq!(report.settings.appearance.ui_scale, 130);
         assert_eq!(report.settings.general.language, LanguageSetting::English);
         // Every problem is reported, none of them panics; the notices stay bounded.
         let notices = report.notices.join("\n");
-        for needle in ["no valid name", "built-in profile", "more than once", "Unknown section [[other]]", "not understood"] {
+        for needle in [
+            "no valid name",
+            "built-in profile",
+            "more than once",
+            "Unknown section [[other]]",
+            "not understood",
+        ] {
             assert!(notices.contains(needle), "{needle}: {notices}");
         }
         assert!(report.notices.len() <= MAX_NOTICES);
@@ -2936,51 +3746,118 @@ env = [
         );
         let report = parse(&text);
         let env = &report.settings.profiles.list[0].env;
-        assert_eq!(env, &[("OK".to_owned(), "again".to_owned()), ("LONG".to_owned(), "aaaa".to_owned())]);
+        assert_eq!(
+            env,
+            &[
+                ("OK".to_owned(), "again".to_owned()),
+                ("LONG".to_owned(), "aaaa".to_owned())
+            ]
+        );
         let notices = report.notices.join("\n");
-        assert!(notices.contains("LD_PRELOAD") && notices.contains("ZDOTDIR"), "{notices}");
-        assert!(!notices.contains("evil.so") && !notices.contains("secret"), "{notices}");
+        assert!(
+            notices.contains("LD_PRELOAD") && notices.contains("ZDOTDIR"),
+            "{notices}"
+        );
+        assert!(
+            !notices.contains("evil.so") && !notices.contains("secret"),
+            "{notices}"
+        );
         assert!(notices.contains("not valid"), "{notices}");
         // Too many variables: the first ones are used.
         let many: String = (0..40).map(|n| format!("    \"V{n}=x\",\n")).collect();
-        let report = parse(&profile_file(&format!("[[profile]]\nname = \"Many\"\nenv = [\n{many}]\n")));
-        assert_eq!(report.settings.profiles.list[0].env.len(), profiles::MAX_ENV_VARS);
-        assert!(report.notices.iter().any(|notice| notice.contains("more than 32 variables")), "{:?}", report.notices);
+        let report = parse(&profile_file(&format!(
+            "[[profile]]\nname = \"Many\"\nenv = [\n{many}]\n"
+        )));
+        assert_eq!(
+            report.settings.profiles.list[0].env.len(),
+            profiles::MAX_ENV_VARS
+        );
+        assert!(
+            report
+                .notices
+                .iter()
+                .any(|notice| notice.contains("more than 32 variables")),
+            "{:?}",
+            report.notices
+        );
         // A value that is too long.
         let long = "x".repeat(2000);
-        let report = parse(&profile_file(&format!("[[profile]]\nname = \"L\"\nenv = [\"A={long}\"]\n")));
+        let report = parse(&profile_file(&format!(
+            "[[profile]]\nname = \"L\"\nenv = [\"A={long}\"]\n"
+        )));
         assert!(report.settings.profiles.list[0].env.is_empty());
     }
 
     #[test]
     fn profile_names_are_cleaned_and_unknown_defaults_fall_back() {
-        let report = parse(&profile_file("[[profile]]\nname = \"  A\\u001b[1m  \\u202eB \"\n"));
+        let report = parse(&profile_file(
+            "[[profile]]\nname = \"  A\\u001b[1m  \\u202eB \"\n",
+        ));
         assert_eq!(report.settings.profiles.list[0].name, "A[1m B");
         let long = "n".repeat(100);
         let report = parse(&profile_file(&format!("[[profile]]\nname = \"{long}\"\n")));
-        assert_eq!(report.settings.profiles.list[0].name.chars().count(), profiles::MAX_NAME_CHARS);
+        assert_eq!(
+            report.settings.profiles.list[0].name.chars().count(),
+            profiles::MAX_NAME_CHARS
+        );
 
-        let report = parse(&profile_file("default_profile = \"Nope\"\n[[profile]]\nname = \"Work\"\n"));
+        let report = parse(&profile_file(
+            "default_profile = \"Nope\"\n[[profile]]\nname = \"Work\"\n",
+        ));
         assert_eq!(report.settings.profiles.default, "");
-        assert_eq!(report.settings.profiles.default_name(), profiles::BUILTIN_NAME);
-        assert!(report.notices.iter().any(|notice| notice.contains("“Nope” does not exist")), "{:?}", report.notices);
+        assert_eq!(
+            report.settings.profiles.default_name(),
+            profiles::BUILTIN_NAME
+        );
+        assert!(
+            report
+                .notices
+                .iter()
+                .any(|notice| notice.contains("“Nope” does not exist")),
+            "{:?}",
+            report.notices
+        );
         // A wrong type keeps what was there before; a known one is read.
-        let report = parse(&profile_file("default_profile = 5\n[[profile]]\nname = \"Work\"\n"));
+        let report = parse(&profile_file(
+            "default_profile = 5\n[[profile]]\nname = \"Work\"\n",
+        ));
         assert_eq!(report.settings.profiles.default, "");
-        assert!(report.notices.iter().any(|notice| notice.contains("default_profile")), "{:?}", report.notices);
+        assert!(
+            report
+                .notices
+                .iter()
+                .any(|notice| notice.contains("default_profile")),
+            "{:?}",
+            report.notices
+        );
         // "global" and an empty scheme mean no scheme of its own.
         let report = parse(&profile_file("[[profile]]\nname = \"A\"\nscheme = \"global\"\n[[profile]]\nname = \"B\"\nscheme = \"system\"\n[[profile]]\nname = \"C\"\nscheme = \"\"\n"));
-        let schemes: Vec<_> = report.settings.profiles.list.iter().map(|profile| profile.scheme).collect();
+        let schemes: Vec<_> = report
+            .settings
+            .profiles
+            .list
+            .iter()
+            .map(|profile| profile.scheme)
+            .collect();
         assert_eq!(schemes, [None, Some(SchemeSetting::System), None]);
         assert!(report.notices.is_empty(), "{:?}", report.notices);
     }
 
     #[test]
     fn too_many_profiles_are_cut_off() {
-        let entries: String = (0..70).map(|n| format!("[[profile]]\nname = \"P{n}\"\n")).collect();
+        let entries: String = (0..70)
+            .map(|n| format!("[[profile]]\nname = \"P{n}\"\n"))
+            .collect();
         let report = parse(&profile_file(&entries));
         assert_eq!(report.settings.profiles.list.len(), profiles::MAX_PROFILES);
-        assert!(report.notices.iter().any(|notice| notice.contains("more than 64 profiles")), "{:?}", report.notices);
+        assert!(
+            report
+                .notices
+                .iter()
+                .any(|notice| notice.contains("more than 64 profiles")),
+            "{:?}",
+            report.notices
+        );
     }
 
     #[test]
@@ -2989,10 +3866,20 @@ env = [
         settings.profiles.list.push(Profile {
             name: "Üñí \"q\" \\ ✓".into(),
             shell: "/opt/my shell/zsh".into(),
-            args: vec!["a b".into(), "it's".into(), "\"x\"".into(), "back\\slash".into(), String::new()],
+            args: vec![
+                "a b".into(),
+                "it's".into(),
+                "\"x\"".into(),
+                "back\\slash".into(),
+                String::new(),
+            ],
             cwd: "~/ä dir".into(),
             scheme: Some(SchemeSetting::System),
-            env: vec![("A".into(), "x # y [z]".into()), ("B".into(), "tab\tin".into()), ("C".into(), String::new())],
+            env: vec![
+                ("A".into(), "x # y [z]".into()),
+                ("B".into(), "tab\tin".into()),
+                ("C".into(), String::new()),
+            ],
         });
         settings.profiles.default = "Üñí \"q\" \\ ✓".into();
         let text = serialize(&settings);
@@ -3003,11 +3890,16 @@ env = [
 
     #[test]
     fn saving_a_file_with_profiles_keeps_the_profiles_and_needs_no_backup() {
-        let dir = std::env::temp_dir().join(format!("patina-config-profiles-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("patina-config-profiles-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("config.toml");
         let mut settings = Settings::default();
-        settings.profiles.list.push(Profile { name: "Work".into(), shell: "/bin/sh".into(), ..Profile::default() });
+        settings.profiles.list.push(Profile {
+            name: "Work".into(),
+            shell: "/bin/sh".into(),
+            ..Profile::default()
+        });
         save_to(&path, &settings).unwrap();
         // A file that is understood completely is replaced without a backup.
         let mut backups = Backups::default();

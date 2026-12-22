@@ -33,7 +33,10 @@ pub struct Blink {
 
 impl Blink {
     pub fn new(now: Instant) -> Self {
-        Self { on: true, changed: now }
+        Self {
+            on: true,
+            changed: now,
+        }
     }
 
     /// Whether the cursor is drawn.
@@ -275,7 +278,10 @@ mod tests {
         assert_eq!(options.default_cursor_shape, CursorShape::Beam);
         assert_eq!(options.scrollback_lines, 123);
         settings.terminal.cursor_shape = CursorShapeSetting::Underline;
-        assert_eq!(term_options(&settings).default_cursor_shape, CursorShape::Underline);
+        assert_eq!(
+            term_options(&settings).default_cursor_shape,
+            CursorShape::Underline
+        );
     }
 
     #[test]
@@ -300,7 +306,14 @@ mod tests {
     /// An app with default settings, no config file and no remembered session.
     fn app() -> App {
         let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        App::build(Some(shell), None, config::LoadReport::default(), None, false).0
+        App::build(
+            Some(shell),
+            None,
+            config::LoadReport::default(),
+            None,
+            false,
+        )
+        .0
     }
 
     fn change(app: &mut App, edit: impl FnOnce(&mut Settings)) {
@@ -314,7 +327,9 @@ mod tests {
         Message::Key(keyboard::Event::KeyPressed {
             key: key.clone(),
             modified_key: key,
-            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
             location: keyboard::Location::Standard,
             modifiers: Modifiers::empty(),
             text: None,
@@ -334,7 +349,10 @@ mod tests {
     }
 
     fn all_panes(app: &App) -> Vec<&crate::Pane> {
-        app.tabs.iter().flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane)).collect()
+        app.tabs
+            .iter()
+            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+            .collect()
     }
 
     #[test]
@@ -342,15 +360,28 @@ mod tests {
         let mut app = app();
         let _ = app.update(Message::Title(crate::titlebar::Event::NewTab));
         assert_eq!(app.tabs.len(), 2);
-        change(&mut app, |s| s.terminal.cursor_shape = CursorShapeSetting::Underline);
+        change(&mut app, |s| {
+            s.terminal.cursor_shape = CursorShapeSetting::Underline
+        });
         for pane in all_panes(&app) {
-            assert_eq!(pane.session.term.lock().cursor_style().shape, CursorShape::Underline);
+            assert_eq!(
+                pane.session.term.lock().cursor_style().shape,
+                CursorShape::Underline
+            );
         }
         // A new session starts with the setting as well.
         let _ = app.update(Message::Title(crate::titlebar::Event::NewTab));
-        assert_eq!(app.focused().session.term.lock().cursor_style().shape, CursorShape::Underline);
-        change(&mut app, |s| s.terminal.cursor_shape = CursorShapeSetting::Block);
-        assert_eq!(app.focused().session.term.lock().cursor_style().shape, CursorShape::Block);
+        assert_eq!(
+            app.focused().session.term.lock().cursor_style().shape,
+            CursorShape::Underline
+        );
+        change(&mut app, |s| {
+            s.terminal.cursor_shape = CursorShapeSetting::Block
+        });
+        assert_eq!(
+            app.focused().session.term.lock().cursor_style().shape,
+            CursorShape::Block
+        );
     }
 
     #[test]
@@ -358,24 +389,38 @@ mod tests {
         let mut app = app();
         let _ = app.update(Message::Title(crate::titlebar::Event::NewTab));
         for pane in all_panes(&app) {
-            pane.session.write(b"seq 1 400; echo done-$((6*7))\n".as_slice());
+            pane.session
+                .write(b"seq 1 400; echo done-$((6*7))\n".as_slice());
         }
-        assert!(wait_until(|| all_panes(&app).iter().all(|p| p.session.visible_text().contains("done-42"))));
-        assert!(all_panes(&app).iter().all(|p| p.session.term.lock().history_size() > 100));
+        assert!(wait_until(|| all_panes(&app)
+            .iter()
+            .all(|p| p.session.visible_text().contains("done-42"))));
+        assert!(all_panes(&app)
+            .iter()
+            .all(|p| p.session.term.lock().history_size() > 100));
 
         change(&mut app, |s| s.terminal.scrollback_lines = 25);
-        assert!(all_panes(&app).iter().all(|p| p.session.term.lock().history_size() == 25));
+        assert!(all_panes(&app)
+            .iter()
+            .all(|p| p.session.term.lock().history_size() == 25));
 
         // Sessions started later use the setting from the beginning.
         let _ = app.update(Message::Title(crate::titlebar::Event::NewTab));
-        app.focused().session.write(b"seq 1 400; echo done-$((6*7))\n".as_slice());
-        assert!(wait_until(|| app.focused().session.visible_text().contains("done-42")));
+        app.focused()
+            .session
+            .write(b"seq 1 400; echo done-$((6*7))\n".as_slice());
+        assert!(wait_until(|| app
+            .focused()
+            .session
+            .visible_text()
+            .contains("done-42")));
         assert_eq!(app.focused().session.term.lock().history_size(), 25);
     }
 
     #[test]
     fn scrollback_is_applied_at_startup() {
-        let dir = std::env::temp_dir().join(format!("patina-fx-test-{}-startup", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("patina-fx-test-{}-startup", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("patina").join("config.toml");
         let mut settings = Settings::default();
@@ -388,19 +433,32 @@ mod tests {
         let term = app.focused().session.term.lock();
         assert_eq!(term.cursor_style().shape, CursorShape::Beam);
         drop(term);
-        app.focused().session.write(b"seq 1 100; echo done-$((6*7))\n".as_slice());
-        assert!(wait_until(|| app.focused().session.visible_text().contains("done-42")));
+        app.focused()
+            .session
+            .write(b"seq 1 100; echo done-$((6*7))\n".as_slice());
+        assert!(wait_until(|| app
+            .focused()
+            .session
+            .visible_text()
+            .contains("done-42")));
         assert_eq!(app.focused().session.term.lock().history_size(), 12);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Selects everything in the focused pane and finishes the "mouse selection".
     fn finish_selection(app: &mut App) -> usize {
-        app.focused().session.write(b"echo sel-$((6*7))\n".as_slice());
-        assert!(wait_until(|| app.focused().session.visible_text().contains("sel-42")));
+        app.focused()
+            .session
+            .write(b"echo sel-$((6*7))\n".as_slice());
+        assert!(wait_until(|| app
+            .focused()
+            .session
+            .visible_text()
+            .contains("sel-42")));
         app.focused().session.select_all();
         let id = app.focused().id;
-        app.update(Message::View(id, ViewEvent::Select(Selecting::End))).units()
+        app.update(Message::View(id, ViewEvent::Select(Selecting::End)))
+            .units()
     }
 
     #[test]
@@ -408,21 +466,44 @@ mod tests {
         let mut app = app();
         assert_eq!(finish_selection(&mut app), 1, "primary selection only");
         change(&mut app, |s| s.terminal.copy_on_select = true);
-        assert_eq!(finish_selection(&mut app), 2, "primary selection and clipboard");
+        assert_eq!(
+            finish_selection(&mut app),
+            2,
+            "primary selection and clipboard"
+        );
     }
 
     #[test]
     fn multi_click_and_select_all_follow_copy_on_select() {
         let mut app = app();
-        app.focused().session.write(b"echo word-$((6*7))\n".as_slice());
-        assert!(wait_until(|| app.focused().session.visible_text().contains("word-42")));
+        app.focused()
+            .session
+            .write(b"echo word-$((6*7))\n".as_slice());
+        assert!(wait_until(|| app
+            .focused()
+            .session
+            .visible_text()
+            .contains("word-42")));
         let id = app.focused().id;
-        let select_all = |app: &mut App| app.update(Message::Menu(menu::Message::Choose(crate::keymap::Action::SelectAll))).units();
+        let select_all = |app: &mut App| {
+            app.update(Message::Menu(menu::Message::Choose(
+                crate::keymap::Action::SelectAll,
+            )))
+            .units()
+        };
         let double_click = |app: &mut App| {
             let point = Point::new(Line(1), Column(1));
             let kind = SelectionType::Semantic;
-            let _ = app.update(Message::View(id, ViewEvent::Select(Selecting::Start { kind, point, side: Side::Left })));
-            app.update(Message::View(id, ViewEvent::Select(Selecting::End))).units()
+            let _ = app.update(Message::View(
+                id,
+                ViewEvent::Select(Selecting::Start {
+                    kind,
+                    point,
+                    side: Side::Left,
+                }),
+            ));
+            app.update(Message::View(id, ViewEvent::Select(Selecting::End)))
+                .units()
         };
         assert_eq!(select_all(&mut app), 1);
         assert_eq!(double_click(&mut app), 1);
@@ -434,7 +515,11 @@ mod tests {
     #[test]
     fn blink_runs_only_when_wanted_and_restarts_on_input() {
         let mut app = app();
-        assert_eq!(app.blink_subscription().units(), 0, "no timer while blinking is off");
+        assert_eq!(
+            app.blink_subscription().units(),
+            0,
+            "no timer while blinking is off"
+        );
         // Off: ticks change nothing.
         std::thread::sleep(BLINK_INTERVAL);
         let _ = app.update(Message::BlinkTick);
@@ -480,16 +565,24 @@ mod tests {
     fn unknown_font_falls_back_with_a_notice() {
         let mut app = app();
         let before = app.metrics;
-        change(&mut app, |s| s.appearance.font_family = Some("No Such Family 4711".into()));
+        change(&mut app, |s| {
+            s.appearance.font_family = Some("No Such Family 4711".into())
+        });
         assert_eq!(app.fx.family(), None);
         assert_eq!(app.metrics.width, before.width);
         assert_eq!(app.notices.len(), 1);
-        assert!(app.notices[0].contains("No Such Family 4711"), "{:?}", app.notices);
+        assert!(
+            app.notices[0].contains("No Such Family 4711"),
+            "{:?}",
+            app.notices
+        );
         // The same request again does not pile up notices.
         change(&mut app, |s| s.terminal.cursor_blink = true);
         assert_eq!(app.notices.len(), 1);
         // A usable family is taken over, `None` returns to the bundled font.
-        change(&mut app, |s| s.appearance.font_family = Some("DejaVu Sans Mono".into()));
+        change(&mut app, |s| {
+            s.appearance.font_family = Some("DejaVu Sans Mono".into())
+        });
         assert_eq!(app.fx.family(), Some("DejaVu Sans Mono"));
         change(&mut app, |s| s.appearance.font_family = None);
         assert_eq!(app.fx.family(), None);
@@ -499,28 +592,39 @@ mod tests {
     fn changing_the_font_resizes_the_panes_of_all_tabs() {
         // Needs a second installed family that is not as wide as the bundled one.
         let candidates: Vec<String> = {
-            let mut fonts = iced::advanced::graphics::text::font_system().write().unwrap();
-            let mut names: Vec<String> =
-                fonts.raw().db().faces().filter_map(|f| f.families.first().map(|(n, _)| n.clone())).collect();
+            let mut fonts = iced::advanced::graphics::text::font_system()
+                .write()
+                .unwrap();
+            let mut names: Vec<String> = fonts
+                .raw()
+                .db()
+                .faces()
+                .filter_map(|f| f.families.first().map(|(n, _)| n.clone()))
+                .collect();
             names.sort();
             names.dedup();
             names
         };
         let default_width = measure_cell(14.0).width;
-        let Some(other) = candidates
-            .iter()
-            .find(|name| measure_family(Some(name), 14.0).is_some_and(|m| (m.width - default_width).abs() > 0.5))
-        else {
+        let Some(other) = candidates.iter().find(|name| {
+            measure_family(Some(name), 14.0).is_some_and(|m| (m.width - default_width).abs() > 0.5)
+        }) else {
             eprintln!("skipped: no installed font with a different width");
             return;
         };
 
         let mut app = app();
         let first = app.focused().id;
-        let _ = app.update(Message::View(first, ViewEvent::Resized(Size::new(800.0, 400.0))));
+        let _ = app.update(Message::View(
+            first,
+            ViewEvent::Resized(Size::new(800.0, 400.0)),
+        ));
         let _ = app.update(Message::Title(crate::titlebar::Event::NewTab));
         let second = app.focused().id;
-        let _ = app.update(Message::View(second, ViewEvent::Resized(Size::new(800.0, 400.0))));
+        let _ = app.update(Message::View(
+            second,
+            ViewEvent::Resized(Size::new(800.0, 400.0)),
+        ));
         let _ = app.update(Message::Title(crate::titlebar::Event::SelectTab(1)));
         let before = app.metrics;
 
@@ -531,7 +635,10 @@ mod tests {
         let expected = crate::grid_size(Size::new(800.0, 400.0), app.metrics);
         for pane in all_panes(&app) {
             let size = pane.session.window_size();
-            assert_eq!((usize::from(size.num_cols), usize::from(size.num_lines)), (expected.columns, expected.lines));
+            assert_eq!(
+                (usize::from(size.num_cols), usize::from(size.num_lines)),
+                (expected.columns, expected.lines)
+            );
             assert_eq!(f32::from(size.cell_width), app.metrics.width.trunc());
         }
         // Zooming keeps the family.

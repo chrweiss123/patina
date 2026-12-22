@@ -338,7 +338,9 @@ impl Stripper {
         if !matches!(final_byte, b'h' | b'l') || self.params.first() != Some(&b'?') {
             return;
         }
-        let switches = self.params[1..].split(|byte| *byte == b';').any(|mode| matches!(mode, b"47" | b"1047" | b"1049"));
+        let switches = self.params[1..]
+            .split(|byte| *byte == b';')
+            .any(|mode| matches!(mode, b"47" | b"1047" | b"1049"));
         if !switches {
             return;
         }
@@ -385,12 +387,23 @@ pub struct Env {
 
 impl Env {
     pub fn from_process() -> Self {
-        let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-        Self { home: var("HOME"), xdg_config_home: var("XDG_CONFIG_HOME"), xdg_documents_dir: var("XDG_DOCUMENTS_DIR") }
+        let var = |name: &str| {
+            std::env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        Self {
+            home: var("HOME"),
+            xdg_config_home: var("XDG_CONFIG_HOME"),
+            xdg_documents_dir: var("XDG_DOCUMENTS_DIR"),
+        }
     }
 
     fn config_home(&self) -> Option<PathBuf> {
-        self.xdg_config_home.clone().filter(|dir| dir.is_absolute()).or_else(|| self.home.as_ref().map(|home| home.join(".config")))
+        self.xdg_config_home
+            .clone()
+            .filter(|dir| dir.is_absolute())
+            .or_else(|| self.home.as_ref().map(|home| home.join(".config")))
     }
 }
 
@@ -405,9 +418,15 @@ pub fn parse_user_dirs(text: &str, home: Option<&Path>) -> Option<PathBuf> {
         let rest = rest.trim();
         let value = match rest.strip_prefix('"') {
             Some(quoted) => &quoted[..quoted.find('"')?],
-            None => rest.strip_prefix('\'').and_then(|quoted| quoted.split('\'').next()).unwrap_or(rest),
+            None => rest
+                .strip_prefix('\'')
+                .and_then(|quoted| quoted.split('\'').next())
+                .unwrap_or(rest),
         };
-        let path = if let Some(tail) = value.strip_prefix("${HOME}").or_else(|| value.strip_prefix("$HOME")) {
+        let path = if let Some(tail) = value
+            .strip_prefix("${HOME}")
+            .or_else(|| value.strip_prefix("$HOME"))
+        {
             if !(tail.is_empty() || tail.starts_with('/')) {
                 return None;
             }
@@ -415,7 +434,9 @@ pub fn parse_user_dirs(text: &str, home: Option<&Path>) -> Option<PathBuf> {
         } else {
             PathBuf::from(value)
         };
-        if value.contains('$') && !(value.starts_with("$HOME") || value.starts_with("${HOME}")) || path.to_string_lossy().contains('$') {
+        if value.contains('$') && !(value.starts_with("$HOME") || value.starts_with("${HOME}"))
+            || path.to_string_lossy().contains('$')
+        {
             return None;
         }
         return path.is_absolute().then_some(path);
@@ -426,7 +447,11 @@ pub fn parse_user_dirs(text: &str, home: Option<&Path>) -> Option<PathBuf> {
 /// The documents folder: `XDG_DOCUMENTS_DIR`, else the entry of `user-dirs.dirs`, else `~/Documents`.
 pub fn documents_dir(env: &Env) -> Option<PathBuf> {
     let home = env.home.as_deref().filter(|home| home.is_absolute());
-    if let Some(dir) = env.xdg_documents_dir.as_ref().filter(|dir| dir.is_absolute()) {
+    if let Some(dir) = env
+        .xdg_documents_dir
+        .as_ref()
+        .filter(|dir| dir.is_absolute())
+    {
         return Some(dir.clone());
     }
     let from_file = env
@@ -442,7 +467,11 @@ pub fn documents_dir(env: &Env) -> Option<PathBuf> {
 fn read_small(path: &Path) -> Option<String> {
     use std::io::Read;
     let mut text = String::new();
-    File::open(path).ok()?.take(64 * 1024).read_to_string(&mut text).ok()?;
+    File::open(path)
+        .ok()?
+        .take(64 * 1024)
+        .read_to_string(&mut text)
+        .ok()?;
     Some(text)
 }
 
@@ -470,7 +499,11 @@ pub fn resolve_folder(setting: &str, env: &Env) -> (Option<PathBuf>, Option<Fold
         return (folder, problem);
     }
     let expanded = match setting.strip_prefix("~/") {
-        Some(rest) => env.home.as_ref().filter(|home| home.is_absolute()).map(|home| home.join(rest)),
+        Some(rest) => env
+            .home
+            .as_ref()
+            .filter(|home| home.is_absolute())
+            .map(|home| home.join(rest)),
         None => Some(PathBuf::from(setting)),
     };
     match expanded.filter(|path| path.is_absolute()) {
@@ -492,7 +525,11 @@ pub fn folder_setting_is_absolute(setting: &str) -> bool {
 pub fn display_path(path: &Path, home: Option<&Path>) -> String {
     if let Some(home) = home.filter(|home| home.is_absolute() && *home != Path::new("/")) {
         if let Ok(rest) = path.strip_prefix(home) {
-            return if rest.as_os_str().is_empty() { "~".to_owned() } else { format!("~/{}", rest.display()) };
+            return if rest.as_os_str().is_empty() {
+                "~".to_owned()
+            } else {
+                format!("~/{}", rest.display())
+            };
         }
     }
     path.display().to_string()
@@ -506,7 +543,13 @@ pub fn sanitize_label(label: &str) -> String {
     }
     let mut out: String = label
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
         .take(MAX_LABEL)
         .collect();
     if out.starts_with(['.', '-']) {
@@ -517,7 +560,11 @@ pub fn sanitize_label(label: &str) -> String {
 
 /// `<label>-<YYYYmmdd-HHMMSS>.log` (UTC).
 pub fn file_name(label: &str, unix_secs: u64) -> String {
-    format!("{}-{}.log", sanitize_label(label), logging::file_stamp(unix_secs))
+    format!(
+        "{}-{}.log",
+        sanitize_label(label),
+        logging::file_stamp(unix_secs)
+    )
 }
 
 /// Creates the folder (mode 0700 where it is new) and a new file in it. An existing file
@@ -533,15 +580,27 @@ pub fn create_file(folder: &Path, name: &str) -> io::Result<(File, PathBuf)> {
         None => (name, String::new()),
     };
     for attempt in 1..=100 {
-        let candidate = if attempt == 1 { name.to_owned() } else { format!("{stem}-{attempt}{extension}") };
+        let candidate = if attempt == 1 {
+            name.to_owned()
+        } else {
+            format!("{stem}-{attempt}{extension}")
+        };
         let path = folder.join(candidate);
-        match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
             Ok(file) => return Ok((file, path)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(err),
         }
     }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "too many files with this name"))
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "too many files with this name",
+    ))
 }
 
 /// The first lines of a log: what was recorded, where and since when.
@@ -570,7 +629,10 @@ pub fn footer(ended: u64) -> String {
 
 /// A name or host as one safe line of the header.
 fn one_line(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control() && !is_dropped(*c)).take(120).collect()
+    text.chars()
+        .filter(|c| !c.is_control() && !is_dropped(*c))
+        .take(120)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -670,28 +732,41 @@ pub struct Recording {
 
 /// Starts writing to `out`: the writer thread gets the header first. `alt_screen`: a
 /// full-screen program has the screen right now (the first line is its marker).
-pub fn start(slot: &Arc<Slot>, out: Box<dyn Write + Send>, header: String, alt_screen: bool) -> io::Result<Recording> {
+pub fn start(
+    slot: &Arc<Slot>,
+    out: Box<dyn Write + Send>,
+    header: String,
+    alt_screen: bool,
+) -> io::Result<Recording> {
     let (tx, rx) = mpsc::channel::<Msg>();
     let pending = Arc::new(AtomicUsize::new(0));
     {
-        let mut guard = slot.feed.lock().map_err(|_| io::Error::other("recorder state unavailable"))?;
+        let mut guard = slot
+            .feed
+            .lock()
+            .map_err(|_| io::Error::other("recorder state unavailable"))?;
         if guard.is_some() {
             return Err(io::Error::other("already recording"));
         }
-        *guard = Some(Feed { tx, pending: pending.clone() });
+        *guard = Some(Feed {
+            tx,
+            pending: pending.clone(),
+        });
     }
     slot.failed.store(false, Ordering::Release);
     if let Ok(mut failure) = slot.failure.lock() {
         *failure = None;
     }
     let writer_slot = slot.clone();
-    let join = std::thread::Builder::new().name("patina-recorder".into()).spawn(move || {
-        if let Err(err) = write_loop(rx, out, &header, alt_screen, &pending, &writer_slot) {
-            writer_slot.fail(reason_of(&err));
-            writer_slot.close(false);
-            (writer_slot.wake)();
-        }
-    });
+    let join = std::thread::Builder::new()
+        .name("patina-recorder".into())
+        .spawn(move || {
+            if let Err(err) = write_loop(rx, out, &header, alt_screen, &pending, &writer_slot) {
+                writer_slot.fail(reason_of(&err));
+                writer_slot.close(false);
+                (writer_slot.wake)();
+            }
+        });
     let join = match join {
         Ok(join) => join,
         Err(err) => {
@@ -700,7 +775,10 @@ pub fn start(slot: &Arc<Slot>, out: Box<dyn Write + Send>, header: String, alt_s
         }
     };
     slot.active.store(true, Ordering::Release);
-    Ok(Recording { slot: slot.clone(), join: Some(join) })
+    Ok(Recording {
+        slot: slot.clone(),
+        join: Some(join),
+    })
 }
 
 /// The kind of an I/O error, without a path or other details.
@@ -729,14 +807,15 @@ fn write_loop(
     let mut text = String::new();
     let mut at_line_start = true;
     let mut last_flush = Instant::now();
-    let mut write = |out: &mut io::BufWriter<Box<dyn Write + Send>>, text: &mut String| -> io::Result<()> {
-        if !text.is_empty() {
-            out.write_all(text.as_bytes())?;
-            at_line_start = text.ends_with('\n');
-            text.clear();
-        }
-        Ok(())
-    };
+    let mut write =
+        |out: &mut io::BufWriter<Box<dyn Write + Send>>, text: &mut String| -> io::Result<()> {
+            if !text.is_empty() {
+                out.write_all(text.as_bytes())?;
+                at_line_start = text.ends_with('\n');
+                text.clear();
+            }
+            Ok(())
+        };
     loop {
         match rx.recv_timeout(FLUSH_EVERY) {
             Ok(Msg::Data(bytes)) => {
@@ -770,7 +849,11 @@ fn write_loop(
 impl Recording {
     /// Why the recording ended on its own (disk full, output too fast), if it did.
     pub fn failure(&self) -> Option<String> {
-        self.slot.failed.load(Ordering::Acquire).then(|| self.slot.reason()).flatten()
+        self.slot
+            .failed
+            .load(Ordering::Acquire)
+            .then(|| self.slot.reason())
+            .flatten()
     }
 
     /// Whether the recording ended on its own.
@@ -832,19 +915,31 @@ mod tests {
 
     #[test]
     fn colours_and_cursor_movement_are_dropped() {
-        assert_eq!(strip(b"\x1b[1;31mred\x1b[0m plain \x1b[38;2;1;2;3mtrue\x1b[m\n"), "red plain true\n");
+        assert_eq!(
+            strip(b"\x1b[1;31mred\x1b[0m plain \x1b[38;2;1;2;3mtrue\x1b[m\n"),
+            "red plain true\n"
+        );
         assert_eq!(strip(b"a\x1b[2Ab\x1b[10;5Hc\x1b[Kd\x1b[2Je\n"), "abcde\n");
         assert_eq!(strip(b"x\x1b[?25ly\x1b[?25h\n"), "xy\n");
-        assert_eq!(strip(b"\x1b(Bq\x1b)0w\x1b#8e\x1b7r\x1b8t\x1b=y\x1b>u\n"), "qwertyu\n");
+        assert_eq!(
+            strip(b"\x1b(Bq\x1b)0w\x1b#8e\x1b7r\x1b8t\x1b=y\x1b>u\n"),
+            "qwertyu\n"
+        );
     }
 
     #[test]
     fn strings_end_with_bel_or_st() {
         assert_eq!(strip(b"a\x1b]0;window title\x07b\n"), "ab\n");
         assert_eq!(strip(b"a\x1b]0;window title\x1b\\b\n"), "ab\n");
-        assert_eq!(strip(b"a\x1b]8;;https://example.org\x1b\\link\x1b]8;;\x1b\\b\n"), "alinkb\n");
+        assert_eq!(
+            strip(b"a\x1b]8;;https://example.org\x1b\\link\x1b]8;;\x1b\\b\n"),
+            "alinkb\n"
+        );
         assert_eq!(strip(b"a\x1bP1$r0m\x1b\\b\n"), "ab\n");
-        assert_eq!(strip(b"a\x1b_Gi=1;data\x1b\\b\x1b^privacy\x1b\\c\x1bXsos\x1b\\d\n"), "abcd\n");
+        assert_eq!(
+            strip(b"a\x1b_Gi=1;data\x1b\\b\x1b^privacy\x1b\\c\x1bXsos\x1b\\d\n"),
+            "abcd\n"
+        );
         // BEL does not end a DCS string.
         assert_eq!(strip(b"a\x1bPabc\x07def\x1b\\b\n"), "ab\n");
         // A new escape inside a string starts a new sequence.
@@ -861,7 +956,11 @@ mod tests {
         stream.extend_from_slice(b"\x07b\n");
         let text = strip(&stream);
         // The string is cut off at the limit; what follows it is text (the tail of the title).
-        assert!(text.starts_with('a') && text.ends_with("b\n"), "{}", text.len());
+        assert!(
+            text.starts_with('a') && text.ends_with("b\n"),
+            "{}",
+            text.len()
+        );
         assert!(text.len() < 200, "{}", text.len());
         // Within the limit it is swallowed completely.
         let mut ok = b"a\x1b]0;".to_vec();
@@ -893,7 +992,11 @@ mod tests {
         let whole = strip(stream);
         assert!(whole.contains("café ✓ 😀"), "{whole:?}");
         for split in 1..stream.len() {
-            assert_eq!(strip_all(&[&stream[..split], &stream[split..]]), whole, "split at {split}");
+            assert_eq!(
+                strip_all(&[&stream[..split], &stream[split..]]),
+                whole,
+                "split at {split}"
+            );
         }
         let singles: Vec<&[u8]> = stream.chunks(1).collect();
         assert_eq!(strip_all(&singles), whole);
@@ -949,12 +1052,24 @@ mod tests {
     #[test]
     fn full_screen_programs_are_marked_and_not_recorded() {
         let marker = format!("{ALT_SCREEN_MARKER}\n");
-        assert_eq!(strip(b"before\n\x1b[?1049hvim screen\r\n\x1b[2J text\x1b[?1049lafter\n"), format!("before\n{marker}after\n"));
+        assert_eq!(
+            strip(b"before\n\x1b[?1049hvim screen\r\n\x1b[2J text\x1b[?1049lafter\n"),
+            format!("before\n{marker}after\n")
+        );
         // An unfinished line is closed before the marker.
-        assert_eq!(strip(b"$ vim\x1b[?1049hx\x1b[?1049l$ \n"), format!("$ vim\n{marker}$ \n"));
+        assert_eq!(
+            strip(b"$ vim\x1b[?1049hx\x1b[?1049l$ \n"),
+            format!("$ vim\n{marker}$ \n")
+        );
         // Once per switch; several mode numbers in one sequence; the older numbers too.
-        assert_eq!(strip(b"\x1b[?1049h\x1b[?1049hxx\x1b[?1049l\x1b[?47h\x1b[?47l\n"), format!("{marker}{marker}\n"));
-        assert_eq!(strip(b"\x1b[?25;1049hxx\x1b[?1047lok\n"), format!("{marker}ok\n"));
+        assert_eq!(
+            strip(b"\x1b[?1049h\x1b[?1049hxx\x1b[?1049l\x1b[?47h\x1b[?47l\n"),
+            format!("{marker}{marker}\n")
+        );
+        assert_eq!(
+            strip(b"\x1b[?25;1049hxx\x1b[?1047lok\n"),
+            format!("{marker}ok\n")
+        );
         // Other private modes are no switch.
         assert_eq!(strip(b"a\x1b[?2004hb\x1b[?1004lc\n"), "abc\n");
         // Still in the full-screen program at the end: nothing more is written.
@@ -965,9 +1080,15 @@ mod tests {
     fn a_full_reset_leaves_the_alternate_screen() {
         let marker = ALT_SCREEN_MARKER;
         // A program killed without leaving its screen, then `reset`: the rest is recorded again.
-        assert_eq!(strip(b"$ vim\x1b[?1049hjunk\x1bcback\r\nmore\n"), format!("$ vim\n{marker}\nback\nmore\n"));
+        assert_eq!(
+            strip(b"$ vim\x1b[?1049hjunk\x1bcback\r\nmore\n"),
+            format!("$ vim\n{marker}\nback\nmore\n")
+        );
         // Also when the sequence is split between reads, and for a recording that began in the program.
-        assert_eq!(strip_all(&[b"\x1b[?1049hx\x1b", b"cok\n"]), format!("{marker}\nok\n"));
+        assert_eq!(
+            strip_all(&[b"\x1b[?1049hx\x1b", b"cok\n"]),
+            format!("{marker}\nok\n")
+        );
         let mut stripper = Stripper::new(true);
         let mut out = String::new();
         stripper.feed(b"junk\x1bcback\n", &mut out);
@@ -989,24 +1110,48 @@ mod tests {
     // ---- folder ----
 
     fn env(home: Option<&str>, config: Option<&str>, documents: Option<&str>) -> Env {
-        Env { home: home.map(PathBuf::from), xdg_config_home: config.map(PathBuf::from), xdg_documents_dir: documents.map(PathBuf::from) }
+        Env {
+            home: home.map(PathBuf::from),
+            xdg_config_home: config.map(PathBuf::from),
+            xdg_documents_dir: documents.map(PathBuf::from),
+        }
     }
 
     #[test]
     fn user_dirs_file_is_parsed_without_a_shell() {
         let home = Some(Path::new("/home/me"));
         let parse = |text: &str| parse_user_dirs(text, home);
-        assert_eq!(parse("XDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n"), Some(PathBuf::from("/home/me/Dokumente")));
-        assert_eq!(parse("# comment\nXDG_DESKTOP_DIR=\"$HOME/Desk\"\nXDG_DOCUMENTS_DIR=\"${HOME}/Docs\"\n"), Some(PathBuf::from("/home/me/Docs")));
-        assert_eq!(parse("XDG_DOCUMENTS_DIR=\"/data/docs\"\n"), Some(PathBuf::from("/data/docs")));
-        assert_eq!(parse("  XDG_DOCUMENTS_DIR='/data/single'\n"), Some(PathBuf::from("/data/single")));
-        assert_eq!(parse("XDG_DOCUMENTS_DIR=\"$HOME\"\n"), Some(PathBuf::from("/home/me")));
+        assert_eq!(
+            parse("XDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n"),
+            Some(PathBuf::from("/home/me/Dokumente"))
+        );
+        assert_eq!(
+            parse(
+                "# comment\nXDG_DESKTOP_DIR=\"$HOME/Desk\"\nXDG_DOCUMENTS_DIR=\"${HOME}/Docs\"\n"
+            ),
+            Some(PathBuf::from("/home/me/Docs"))
+        );
+        assert_eq!(
+            parse("XDG_DOCUMENTS_DIR=\"/data/docs\"\n"),
+            Some(PathBuf::from("/data/docs"))
+        );
+        assert_eq!(
+            parse("  XDG_DOCUMENTS_DIR='/data/single'\n"),
+            Some(PathBuf::from("/data/single"))
+        );
+        assert_eq!(
+            parse("XDG_DOCUMENTS_DIR=\"$HOME\"\n"),
+            Some(PathBuf::from("/home/me"))
+        );
         // Other variables, command substitution, relative paths and a missing home are not accepted.
         assert_eq!(parse("XDG_DOCUMENTS_DIR=\"$OTHER/Docs\"\n"), None);
         assert_eq!(parse("XDG_DOCUMENTS_DIR=\"$HOMEx/Docs\"\n"), None);
         assert_eq!(parse("XDG_DOCUMENTS_DIR=\"/data/$(id)\"\n"), None);
         assert_eq!(parse("XDG_DOCUMENTS_DIR=\"Docs\"\n"), None);
-        assert_eq!(parse_user_dirs("XDG_DOCUMENTS_DIR=\"$HOME/Docs\"\n", None), None);
+        assert_eq!(
+            parse_user_dirs("XDG_DOCUMENTS_DIR=\"$HOME/Docs\"\n", None),
+            None
+        );
         assert_eq!(parse("XDG_DOCUMENTS_DIR=\"unterminated\n"), None);
         assert_eq!(parse("XDG_MUSIC_DIR=\"$HOME/Music\"\n"), None);
         assert_eq!(parse(""), None);
@@ -1027,53 +1172,124 @@ mod tests {
         let home = base.join("home");
         let (home_s, config_s) = (home.to_str().unwrap(), config.to_str().unwrap());
         // Nothing set: ~/Documents.
-        assert_eq!(documents_dir(&env(Some(home_s), Some(config_s), None)), Some(home.join("Documents")));
+        assert_eq!(
+            documents_dir(&env(Some(home_s), Some(config_s), None)),
+            Some(home.join("Documents"))
+        );
         // The file.
-        std::fs::write(config.join("user-dirs.dirs"), "XDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n").unwrap();
-        assert_eq!(documents_dir(&env(Some(home_s), Some(config_s), None)), Some(home.join("Dokumente")));
+        std::fs::write(
+            config.join("user-dirs.dirs"),
+            "XDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            documents_dir(&env(Some(home_s), Some(config_s), None)),
+            Some(home.join("Dokumente"))
+        );
         // The variable wins.
-        assert_eq!(documents_dir(&env(Some(home_s), Some(config_s), Some("/elsewhere"))), Some(PathBuf::from("/elsewhere")));
+        assert_eq!(
+            documents_dir(&env(Some(home_s), Some(config_s), Some("/elsewhere"))),
+            Some(PathBuf::from("/elsewhere"))
+        );
         // A relative variable is ignored.
-        assert_eq!(documents_dir(&env(Some(home_s), Some(config_s), Some("rel"))), Some(home.join("Dokumente")));
+        assert_eq!(
+            documents_dir(&env(Some(home_s), Some(config_s), Some("rel"))),
+            Some(home.join("Dokumente"))
+        );
         // "No documents folder" (pointing at the home) falls back to ~/Documents.
-        std::fs::write(config.join("user-dirs.dirs"), "XDG_DOCUMENTS_DIR=\"$HOME/\"\n").unwrap();
-        assert_eq!(documents_dir(&env(Some(home_s), Some(config_s), None)), Some(home.join("Documents")));
+        std::fs::write(
+            config.join("user-dirs.dirs"),
+            "XDG_DOCUMENTS_DIR=\"$HOME/\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            documents_dir(&env(Some(home_s), Some(config_s), None)),
+            Some(home.join("Documents"))
+        );
         // Without the config variable the file is looked for in ~/.config.
         let dot_config = home.join(".config");
         std::fs::create_dir_all(&dot_config).unwrap();
-        std::fs::write(dot_config.join("user-dirs.dirs"), "XDG_DOCUMENTS_DIR=\"$HOME/Papiere\"\n").unwrap();
-        assert_eq!(documents_dir(&env(Some(home_s), None, None)), Some(home.join("Papiere")));
+        std::fs::write(
+            dot_config.join("user-dirs.dirs"),
+            "XDG_DOCUMENTS_DIR=\"$HOME/Papiere\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            documents_dir(&env(Some(home_s), None, None)),
+            Some(home.join("Papiere"))
+        );
         // No home at all: nowhere to go.
         assert_eq!(documents_dir(&env(None, None, None)), None);
-        assert_eq!(default_folder(&env(Some(home_s), None, Some("/d"))), Some(PathBuf::from("/d/patina-protokolle")));
+        assert_eq!(
+            default_folder(&env(Some(home_s), None, Some("/d"))),
+            Some(PathBuf::from("/d/patina-protokolle"))
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn the_folder_setting_must_be_absolute() {
         let e = env(Some("/home/me"), Some("/nonexistent-config"), Some("/docs"));
-        assert_eq!(resolve_folder("", &e), (Some(PathBuf::from("/docs/patina-protokolle")), None));
-        assert_eq!(resolve_folder("   ", &e), (Some(PathBuf::from("/docs/patina-protokolle")), None));
-        assert_eq!(resolve_folder("/var/logs/term", &e), (Some(PathBuf::from("/var/logs/term")), None));
-        assert_eq!(resolve_folder("~/logs", &e), (Some(PathBuf::from("/home/me/logs")), None));
+        assert_eq!(
+            resolve_folder("", &e),
+            (Some(PathBuf::from("/docs/patina-protokolle")), None)
+        );
+        assert_eq!(
+            resolve_folder("   ", &e),
+            (Some(PathBuf::from("/docs/patina-protokolle")), None)
+        );
+        assert_eq!(
+            resolve_folder("/var/logs/term", &e),
+            (Some(PathBuf::from("/var/logs/term")), None)
+        );
+        assert_eq!(
+            resolve_folder("~/logs", &e),
+            (Some(PathBuf::from("/home/me/logs")), None)
+        );
         let (folder, problem) = resolve_folder("relative/dir", &e);
         assert_eq!(folder, Some(PathBuf::from("/docs/patina-protokolle")));
-        assert_eq!(problem, Some(FolderProblem::NotAbsolute("relative/dir".into())));
-        assert!(matches!(resolve_folder("../x", &e).1, Some(FolderProblem::NotAbsolute(_))));
-        assert!(matches!(resolve_folder("~/x", &env(None, None, Some("/docs"))).1, Some(FolderProblem::NotAbsolute(_))));
-        assert_eq!(resolve_folder("", &env(None, None, None)), (None, Some(FolderProblem::NoFolder)));
+        assert_eq!(
+            problem,
+            Some(FolderProblem::NotAbsolute("relative/dir".into()))
+        );
+        assert!(matches!(
+            resolve_folder("../x", &e).1,
+            Some(FolderProblem::NotAbsolute(_))
+        ));
+        assert!(matches!(
+            resolve_folder("~/x", &env(None, None, Some("/docs"))).1,
+            Some(FolderProblem::NotAbsolute(_))
+        ));
+        assert_eq!(
+            resolve_folder("", &env(None, None, None)),
+            (None, Some(FolderProblem::NoFolder))
+        );
     }
 
     #[test]
     fn paths_are_shown_with_a_tilde_and_settings_are_checked() {
         let home = Some(Path::new("/home/me"));
-        assert_eq!(display_path(Path::new("/home/me/Documents/patina-protokolle"), home), "~/Documents/patina-protokolle");
+        assert_eq!(
+            display_path(Path::new("/home/me/Documents/patina-protokolle"), home),
+            "~/Documents/patina-protokolle"
+        );
         assert_eq!(display_path(Path::new("/home/me"), home), "~");
-        assert_eq!(display_path(Path::new("/home/meer/x"), home), "/home/meer/x");
+        assert_eq!(
+            display_path(Path::new("/home/meer/x"), home),
+            "/home/meer/x"
+        );
         assert_eq!(display_path(Path::new("/srv/x"), home), "/srv/x");
         assert_eq!(display_path(Path::new("/srv/x"), None), "/srv/x");
-        assert!(folder_setting_is_absolute("") && folder_setting_is_absolute(" /a ") && folder_setting_is_absolute("~/a"));
-        assert!(!folder_setting_is_absolute("a/b") && !folder_setting_is_absolute("~") && !folder_setting_is_absolute("./x"));
+        assert!(
+            folder_setting_is_absolute("")
+                && folder_setting_is_absolute(" /a ")
+                && folder_setting_is_absolute("~/a")
+        );
+        assert!(
+            !folder_setting_is_absolute("a/b")
+                && !folder_setting_is_absolute("~")
+                && !folder_setting_is_absolute("./x")
+        );
     }
 
     // ---- file ----
@@ -1095,7 +1311,10 @@ mod tests {
             let name = file_name(label, 0);
             assert!(!name.contains('/') && !name.starts_with('.'), "{name}");
         }
-        assert_eq!(file_name("web-01", 1_798_000_000), "web-01-20261223-042640.log");
+        assert_eq!(
+            file_name("web-01", 1_798_000_000),
+            "web-01-20261223-042640.log"
+        );
     }
 
     #[test]
@@ -1106,9 +1325,22 @@ mod tests {
         let (mut file, path) = create_file(&folder, "x-1.log").unwrap();
         file.write_all(b"first").unwrap();
         assert_eq!(path, folder.join("x-1.log"));
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
-        assert_eq!(std::fs::metadata(base.join("a")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(base.join("a"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
         // The same name: a numbered file, the first is untouched.
         let (mut second, path2) = create_file(&folder, "x-1.log").unwrap();
         second.write_all(b"second").unwrap();
@@ -1125,7 +1357,10 @@ mod tests {
         file.write_all(b"new").unwrap();
         assert_eq!(path, folder.join("y-1-2.log"));
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "precious");
-        assert!(!std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        assert!(!std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         let (_file, path) = create_file(&folder, "z-1.log").unwrap();
         assert_eq!(path, folder.join("z-1-2.log"));
         assert!(!base.join("does-not-exist").exists());
@@ -1146,7 +1381,10 @@ mod tests {
         // Control characters of a name never break the header apart.
         let odd = header(Some("a\nb\u{1b}[31m\u{202e}c"), None, 0);
         assert_eq!(odd.lines().nth(1), Some("# Pane: ab[31mc"));
-        assert_eq!(footer(1_798_000_000), "# Recording ended 2026-12-23T04:26:40Z\n");
+        assert_eq!(
+            footer(1_798_000_000),
+            "# Recording ended 2026-12-23T04:26:40Z\n"
+        );
     }
 
     // ---- the writer ----
@@ -1174,9 +1412,12 @@ mod tests {
     fn no_wake() -> (Arc<Slot>, Arc<AtomicUsize>) {
         let wakes = Arc::new(AtomicUsize::new(0));
         let counter = wakes.clone();
-        (Slot::new(move || {
-            counter.fetch_add(1, Ordering::SeqCst);
-        }), wakes)
+        (
+            Slot::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }),
+            wakes,
+        )
     }
 
     fn feed(slot: &Slot, bytes: &[u8]) {
@@ -1187,15 +1428,27 @@ mod tests {
     fn a_recording_has_header_text_and_footer() {
         let (slot, _) = no_wake();
         let sink = Memory::default();
-        let recording = start(&slot, Box::new(sink.clone()), header(Some("p"), None, 0), false).unwrap();
+        let recording = start(
+            &slot,
+            Box::new(sink.clone()),
+            header(Some("p"), None, 0),
+            false,
+        )
+        .unwrap();
         feed(&slot, b"\x1b[32mhello\x1b[0m\r\nwor");
         feed(&slot, b"ld");
         assert_eq!(recording.stop(), None);
         let text = sink.text();
-        assert!(text.starts_with("# Patina output log\n# Pane: p\n# Started: 1970-01-01T00:00:00Z\n"), "{text}");
+        assert!(
+            text.starts_with("# Patina output log\n# Pane: p\n# Started: 1970-01-01T00:00:00Z\n"),
+            "{text}"
+        );
         let body = text.split_once("\n\n").unwrap().1;
         // The unfinished last line is closed before the footer.
-        assert!(body.starts_with("hello\nworld\n# Recording ended 20"), "{body:?}");
+        assert!(
+            body.starts_with("hello\nworld\n# Recording ended 20"),
+            "{body:?}"
+        );
         assert!(body.ends_with("Z\n"));
         // After the stop nothing more is taken.
         feed(&slot, b"late");
@@ -1209,7 +1462,11 @@ mod tests {
         let recording = start(&slot, Box::new(sink.clone()), String::new(), false).unwrap();
         feed(&slot, b"line\n");
         drop(recording);
-        assert!(sink.text().starts_with("line\n# Recording ended "), "{}", sink.text());
+        assert!(
+            sink.text().starts_with("line\n# Recording ended "),
+            "{}",
+            sink.text()
+        );
     }
 
     #[test]
@@ -1228,7 +1485,12 @@ mod tests {
         let recording = start(&slot, Box::new(sink.clone()), String::new(), true).unwrap();
         feed(&slot, b"vim stuff");
         recording.stop();
-        assert!(sink.text().starts_with(&format!("{ALT_SCREEN_MARKER}\n# Recording ended")), "{}", sink.text());
+        assert!(
+            sink.text()
+                .starts_with(&format!("{ALT_SCREEN_MARKER}\n# Recording ended")),
+            "{}",
+            sink.text()
+        );
     }
 
     /// A writer that fails after a number of bytes.
@@ -1303,14 +1565,24 @@ mod tests {
     fn a_stalled_disk_never_stalls_the_reader_and_overflow_stops_the_recording() {
         let (slot, wakes) = no_wake();
         let release = Arc::new(AtomicBool::new(false));
-        let recording = start(&slot, Box::new(Slow(release.clone())), "head\n".into(), false).unwrap();
+        let recording = start(
+            &slot,
+            Box::new(Slow(release.clone())),
+            "head\n".into(),
+            false,
+        )
+        .unwrap();
         // Flood far beyond the limit while the writer is blocked: every call returns at once.
         let started = Instant::now();
         let chunk = vec![b'y'; 1 << 20];
         for _ in 0..40 {
             slot.feed(&chunk);
         }
-        assert!(started.elapsed() < Duration::from_secs(5), "feeding took {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "feeding took {:?}",
+            started.elapsed()
+        );
         // The overflow was noticed by the slot (through the failure callback given to feed) and the GUI woken.
         assert!(wakes.load(Ordering::SeqCst) >= 1);
         assert!(!slot.active.load(Ordering::SeqCst));

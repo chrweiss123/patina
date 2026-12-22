@@ -13,8 +13,11 @@ use crate::anim;
 use crate::fonts;
 use crate::icons::{self, Glyph};
 use crate::theme::{self, dim, ButtonKind, PillKind, Surface};
-use iced::widget::{button, column, container, mouse_area, opaque, row, space, text, text_editor, text_input, toggler, Container};
 use iced::widget::text::IntoFragment;
+use iced::widget::{
+    button, column, container, mouse_area, opaque, row, space, text, text_editor, text_input,
+    toggler, Container,
+};
 use iced::{alignment, Background, Border, Color, Element, Length, Padding};
 
 // ---- Card and modal layer ----
@@ -52,7 +55,11 @@ impl CardKind {
 
 /// The card: card colour, 1 px line border, rounded, with the shadow of its kind.
 /// `anim` is the appearance progress (0..1, eased); at 1 the card is fully drawn.
-pub fn card<'a, M: 'a>(content: impl Into<Element<'a, M>>, kind: CardKind, anim: f32) -> Container<'a, M> {
+pub fn card<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    kind: CardKind,
+    anim: f32,
+) -> Container<'a, M> {
     let style = theme::container_style(kind.surface(), kind.radius());
     container(content).style(move |theme| faded(style(theme), anim))
 }
@@ -68,8 +75,14 @@ pub fn faded(style: container::Style, anim: f32) -> container::Style {
             Background::Color(color) => Background::Color(anim::scale_alpha(color, anim)),
             other => other,
         }),
-        border: Border { color: anim::scale_alpha(style.border.color, anim), ..style.border },
-        shadow: iced::Shadow { color: anim::scale_alpha(style.shadow.color, anim), ..style.shadow },
+        border: Border {
+            color: anim::scale_alpha(style.border.color, anim),
+            ..style.border
+        },
+        shadow: iced::Shadow {
+            color: anim::scale_alpha(style.shadow.color, anim),
+            ..style.shadow
+        },
         ..style
     }
 }
@@ -93,7 +106,12 @@ pub enum Place {
 /// beside the card; `None` keeps the dialog open (a pasted list must not be
 /// lost by accident). While `anim` (0..1) is below 1 the scrim is fading in and
 /// the card slides a few pixels down into place; at 1 the layer is the plain one.
-pub fn modal<'a, M: Clone + 'a>(card: impl Into<Element<'a, M>>, place: Place, on_dismiss: Option<M>, anim: f32) -> Element<'a, M> {
+pub fn modal<'a, M: Clone + 'a>(
+    card: impl Into<Element<'a, M>>,
+    place: Place,
+    on_dismiss: Option<M>,
+    anim: f32,
+) -> Element<'a, M> {
     let layer = container(opaque(card))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -115,8 +133,14 @@ pub fn modal<'a, M: Clone + 'a>(card: impl Into<Element<'a, M>>, place: Place, o
 pub fn layer_padding(place: Place, anim: f32) -> Padding {
     let slide = anim::slide_offset(anim);
     match place {
-        Place::Center => Padding { top: 2.0 * slide, ..Padding::ZERO },
-        Place::Top(offset) => Padding { top: dim::scaled(offset) + slide, ..Padding::ZERO },
+        Place::Center => Padding {
+            top: 2.0 * slide,
+            ..Padding::ZERO
+        },
+        Place::Top(offset) => Padding {
+            top: dim::scaled(offset) + slide,
+            ..Padding::ZERO
+        },
     }
 }
 
@@ -124,7 +148,10 @@ pub fn layer_padding(place: Place, anim: f32) -> Padding {
 
 /// Dialog title: Inter SemiBold.
 pub fn title<'a, M: 'a>(label: impl IntoFragment<'a>) -> Element<'a, M> {
-    text(label).size(dim::font_heading()).font(fonts::UI_SEMIBOLD).into()
+    text(label)
+        .size(dim::font_heading())
+        .font(fonts::UI_SEMIBOLD)
+        .into()
 }
 
 /// Dialog title at a given size (the host list dialog's is a little larger).
@@ -134,12 +161,19 @@ pub fn title_sized<'a, M: 'a>(label: impl IntoFragment<'a>, size: f32) -> Elemen
 
 /// Small upper-case heading above a group of fields.
 pub fn section_label<'a, M: 'a>(label: &str) -> Element<'a, M> {
-    text(label.to_uppercase()).size(dim::font_small()).font(fonts::UI_SEMIBOLD).color(theme::tokens().text_tertiary).into()
+    text(label.to_uppercase())
+        .size(dim::font_small())
+        .font(fonts::UI_SEMIBOLD)
+        .color(theme::tokens().text_tertiary)
+        .into()
 }
 
 /// Secondary text below a title or field.
 pub fn hint<'a, M: 'a>(label: impl IntoFragment<'a>) -> Element<'a, M> {
-    text(label).size(dim::font_small()).color(theme::tokens().text_tertiary).into()
+    text(label)
+        .size(dim::font_small())
+        .color(theme::tokens().text_tertiary)
+        .into()
 }
 
 /// Hint text in a given colour (warnings, errors).
@@ -151,8 +185,13 @@ pub fn hint_colored<'a, M: 'a>(label: impl IntoFragment<'a>, color: Color) -> El
 pub fn key_hint<'a, M: 'a>(key: &str, action: &str) -> Element<'a, M> {
     let t = theme::tokens();
     row![
-        text(key.to_owned()).size(dim::font_small()).font(fonts::UI_MEDIUM).color(t.text_icon),
-        text(action.to_owned()).size(dim::font_small()).color(t.text_tertiary),
+        text(key.to_owned())
+            .size(dim::font_small())
+            .font(fonts::UI_MEDIUM)
+            .color(t.text_icon),
+        text(action.to_owned())
+            .size(dim::font_small())
+            .color(t.text_tertiary),
     ]
     .spacing(dim::space_xs())
     .into()
@@ -165,7 +204,10 @@ pub fn divider<'a, M: 'a>() -> Element<'a, M> {
     container(space::horizontal())
         .width(Length::Fill)
         .height(Length::Fixed(dim::border_width()))
-        .style(|_theme| container::Style { background: Some(Background::Color(theme::tokens().line_divider)), ..container::Style::default() })
+        .style(|_theme| container::Style {
+            background: Some(Background::Color(theme::tokens().line_divider)),
+            ..container::Style::default()
+        })
         .into()
 }
 
@@ -173,7 +215,10 @@ pub fn divider<'a, M: 'a>() -> Element<'a, M> {
 pub fn inset_style(radius: f32) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(theme::tokens().inset)),
-        border: Border { radius: radius.into(), ..Border::default() },
+        border: Border {
+            radius: radius.into(),
+            ..Border::default()
+        },
         ..container::Style::default()
     }
 }
@@ -187,7 +232,15 @@ pub fn inset<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Container<'a, M> 
 pub fn footer_style(card_radius: f32) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(theme::tokens().inset)),
-        border: Border { radius: iced::border::Radius { top_left: 0.0, top_right: 0.0, bottom_right: card_radius, bottom_left: card_radius }, ..Border::default() },
+        border: Border {
+            radius: iced::border::Radius {
+                top_left: 0.0,
+                top_right: 0.0,
+                bottom_right: card_radius,
+                bottom_left: card_radius,
+            },
+            ..Border::default()
+        },
         ..container::Style::default()
     }
 }
@@ -221,7 +274,10 @@ pub fn icon_tile<'a, M: 'a>(glyph: Glyph, kind: PillKind) -> Element<'a, M> {
         .center_y(Length::Fixed(dim::scaled(size)))
         .style(move |_| container::Style {
             background: Some(Background::Color(background)),
-            border: Border { radius: dim::scaled(10.0).into(), ..Border::default() },
+            border: Border {
+                radius: dim::scaled(10.0).into(),
+                ..Border::default()
+            },
             ..container::Style::default()
         })
         .into()
@@ -230,13 +286,35 @@ pub fn icon_tile<'a, M: 'a>(glyph: Glyph, kind: PillKind) -> Element<'a, M> {
 // ---- Buttons ----
 
 /// A dialog button (36 px high, radius 9). `None`: disabled.
-pub fn action<'a, M: Clone + 'a>(label: impl IntoFragment<'a>, kind: ButtonKind, on_press: Option<M>) -> Element<'a, M> {
-    sized_action(label, kind, on_press, dim::control_height(), dim::radius_button_large(), dim::space_xl())
+pub fn action<'a, M: Clone + 'a>(
+    label: impl IntoFragment<'a>,
+    kind: ButtonKind,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    sized_action(
+        label,
+        kind,
+        on_press,
+        dim::control_height(),
+        dim::radius_button_large(),
+        dim::space_xl(),
+    )
 }
 
 /// A compact button (30 px high, radius 8) for bars and footers.
-pub fn compact_action<'a, M: Clone + 'a>(label: impl IntoFragment<'a>, kind: ButtonKind, on_press: Option<M>) -> Element<'a, M> {
-    sized_action(label, kind, on_press, dim::scaled(30.0), dim::radius_button(), dim::space_l())
+pub fn compact_action<'a, M: Clone + 'a>(
+    label: impl IntoFragment<'a>,
+    kind: ButtonKind,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    sized_action(
+        label,
+        kind,
+        on_press,
+        dim::scaled(30.0),
+        dim::radius_button(),
+        dim::space_l(),
+    )
 }
 
 fn sized_action<'a, M: Clone + 'a>(
@@ -247,7 +325,11 @@ fn sized_action<'a, M: Clone + 'a>(
     radius: f32,
     padding_x: f32,
 ) -> Element<'a, M> {
-    let font = if kind == ButtonKind::Secondary || kind == ButtonKind::Ghost { fonts::UI_MEDIUM } else { fonts::UI_SEMIBOLD };
+    let font = if kind == ButtonKind::Secondary || kind == ButtonKind::Ghost {
+        fonts::UI_MEDIUM
+    } else {
+        fonts::UI_SEMIBOLD
+    };
     button(container(text(label).size(dim::font_ui()).font(font)).center_y(Length::Fill))
         .padding([0.0, padding_x])
         .height(Length::Fixed(height))
@@ -264,7 +346,10 @@ pub fn icon_action<'a, M: Clone + 'a>(glyph: Glyph, color: Color, on_press: M) -
         .width(Length::Fixed(dim::scaled(size)))
         .height(Length::Fixed(dim::scaled(size)))
         .on_press(on_press)
-        .style(theme::button_style_with_radius(ButtonKind::Ghost, dim::scaled(7.0)))
+        .style(theme::button_style_with_radius(
+            ButtonKind::Ghost,
+            dim::scaled(7.0),
+        ))
         .into()
 }
 
@@ -292,7 +377,11 @@ pub fn input_style(radius: f32) -> impl Fn(&iced::Theme, text_input::Status) -> 
         );
         text_input::Style {
             background: Background::Color(background),
-            border: Border { color: line, width: dim::border_width(), radius: radius.into() },
+            border: Border {
+                color: line,
+                width: dim::border_width(),
+                radius: radius.into(),
+            },
             icon: t.text_tertiary,
             placeholder: t.text_weak,
             value: t.text,
@@ -315,14 +404,20 @@ pub fn bare_input_style(_: &iced::Theme, _: text_input::Status) -> text_input::S
 }
 
 /// A multi-line editor in the look of [`input_style`], darker (the pasted list).
-pub fn editor_style(radius: f32) -> impl Fn(&iced::Theme, text_editor::Status) -> text_editor::Style {
+pub fn editor_style(
+    radius: f32,
+) -> impl Fn(&iced::Theme, text_editor::Status) -> text_editor::Style {
     move |_, status| {
         let t = theme::tokens();
         let focused = matches!(status, text_editor::Status::Focused { .. });
         text_editor::Style {
             background: Background::Color(t.inset),
             border: Border {
-                color: if focused { t.verdigris_border_soft } else { t.line },
+                color: if focused {
+                    t.verdigris_border_soft
+                } else {
+                    t.line
+                },
                 width: dim::border_width(),
                 radius: radius.into(),
             },
@@ -340,7 +435,11 @@ pub fn field_frame_style(radius: f32, focused: bool) -> impl Fn(&iced::Theme) ->
         let (background, line) = input_colors(focused, false);
         container::Style {
             background: Some(Background::Color(background)),
-            border: Border { color: line, width: dim::border_width(), radius: radius.into() },
+            border: Border {
+                color: line,
+                width: dim::border_width(),
+                radius: radius.into(),
+            },
             ..container::Style::default()
         }
     }
@@ -350,7 +449,10 @@ pub fn field_frame_style(radius: f32, focused: bool) -> impl Fn(&iced::Theme) ->
 
 /// Style of a selectable list row (menu entry, picker row): transparent, verdigris-soft
 /// when highlighted or hovered.
-pub fn row_style(highlighted: bool, radius: f32) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+pub fn row_style(
+    highlighted: bool,
+    radius: f32,
+) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_, status| {
         let t = theme::tokens();
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -358,7 +460,10 @@ pub fn row_style(highlighted: bool, radius: f32) -> impl Fn(&iced::Theme, button
         button::Style {
             background: (highlighted || hovered).then_some(Background::Color(t.verdigris_soft)),
             text_color: if disabled { t.text_weak } else { t.text },
-            border: Border { radius: radius.into(), ..Border::default() },
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
             ..button::Style::default()
         }
     }
@@ -367,7 +472,15 @@ pub fn row_style(highlighted: bool, radius: f32) -> impl Fn(&iced::Theme, button
 /// The selection mark of a list row: an 18 px rounded box, filled with a check when selected.
 pub fn checkbox_mark<'a, M: 'a>(selected: bool) -> Element<'a, M> {
     let size = dim::scaled(18.0);
-    let check: Element<'a, M> = if selected { icons::icon(Glyph::Check, theme::tokens().on_verdigris, dim::scaled(12.0)) } else { space::horizontal().into() };
+    let check: Element<'a, M> = if selected {
+        icons::icon(
+            Glyph::Check,
+            theme::tokens().on_verdigris,
+            dim::scaled(12.0),
+        )
+    } else {
+        space::horizontal().into()
+    };
     container(check)
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
@@ -379,7 +492,11 @@ pub fn checkbox_mark<'a, M: 'a>(selected: bool) -> Element<'a, M> {
                 background: selected.then_some(Background::Color(t.verdigris)),
                 border: Border {
                     color: if selected { t.verdigris } else { t.text_weak },
-                    width: if selected { 0.0 } else { dim::scaled_hairline(1.5) },
+                    width: if selected {
+                        0.0
+                    } else {
+                        dim::scaled_hairline(1.5)
+                    },
                     radius: dim::scaled(5.0).into(),
                 },
                 ..container::Style::default()
@@ -390,14 +507,20 @@ pub fn checkbox_mark<'a, M: 'a>(selected: bool) -> Element<'a, M> {
 
 /// The knob of a switch that is on: warm white, unless the accent is too light for that.
 fn knob_on(t: &theme::Tokens) -> Color {
-    if crate::schemes::contrast_ratio(theme::DARK.text, t.verdigris) >= 2.0 { theme::DARK.text } else { t.on_verdigris }
+    if crate::schemes::contrast_ratio(theme::DARK.text, t.verdigris) >= 2.0 {
+        theme::DARK.text
+    } else {
+        t.on_verdigris
+    }
 }
 
 /// Style of a switch: verdigris when on, a neutral track when off.
 pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style {
     let t = theme::tokens();
     let on = match status {
-        toggler::Status::Active { is_toggled } | toggler::Status::Hovered { is_toggled } | toggler::Status::Disabled { is_toggled } => is_toggled,
+        toggler::Status::Active { is_toggled }
+        | toggler::Status::Hovered { is_toggled }
+        | toggler::Status::Disabled { is_toggled } => is_toggled,
     };
     toggler::Style {
         background: Background::Color(if on { t.verdigris } else { t.fill_button_hover }),
@@ -416,11 +539,19 @@ pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style 
 
 /// A switch without a label (settings rows put the label beside it).
 pub fn switch_bare<'a, M: 'a>(on: bool, on_toggle: impl Fn(bool) -> M + 'a) -> Element<'a, M> {
-    toggler(on).on_toggle(on_toggle).size(dim::scaled(20.0)).style(switch_style).into()
+    toggler(on)
+        .on_toggle(on_toggle)
+        .size(dim::scaled(20.0))
+        .style(switch_style)
+        .into()
 }
 
 /// A labelled switch.
-pub fn switch<'a, M: 'a>(on: bool, label: impl IntoFragment<'a>, on_toggle: impl Fn(bool) -> M + 'a) -> Element<'a, M> {
+pub fn switch<'a, M: 'a>(
+    on: bool,
+    label: impl IntoFragment<'a>,
+    on_toggle: impl Fn(bool) -> M + 'a,
+) -> Element<'a, M> {
     toggler(on)
         .label(label)
         .on_toggle(on_toggle)
@@ -457,7 +588,11 @@ pub fn bar<'a, M: 'a>(content: impl Into<Element<'a, M>>, kind: BarKind) -> Cont
             container::Style {
                 background: Some(Background::Color(background)),
                 text_color: Some(t.text),
-                border: Border { color: line, width: dim::border_width(), radius: dim::radius_card().into() },
+                border: Border {
+                    color: line,
+                    width: dim::border_width(),
+                    radius: dim::radius_card().into(),
+                },
                 ..container::Style::default()
             }
         })
@@ -465,12 +600,26 @@ pub fn bar<'a, M: 'a>(content: impl Into<Element<'a, M>>, kind: BarKind) -> Cont
 
 /// The bar's row: message on the left (filling), the buttons right.
 pub fn bar_row<'a, M: 'a>(message: Element<'a, M>, buttons: Vec<Element<'a, M>>) -> Element<'a, M> {
-    row![message].extend(buttons).spacing(dim::space_m()).align_y(alignment::Vertical::Center).into()
+    row![message]
+        .extend(buttons)
+        .spacing(dim::space_m())
+        .align_y(alignment::Vertical::Center)
+        .into()
 }
 
 /// A labelled field: small secondary label above the field.
-pub fn labeled<'a, M: 'a>(label: impl IntoFragment<'a>, field: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    column![text(label).size(dim::font_small()).color(theme::tokens().text_tertiary), field.into()].spacing(dim::space_xs()).into()
+pub fn labeled<'a, M: 'a>(
+    label: impl IntoFragment<'a>,
+    field: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    column![
+        text(label)
+            .size(dim::font_small())
+            .color(theme::tokens().text_tertiary),
+        field.into()
+    ]
+    .spacing(dim::space_xs())
+    .into()
 }
 
 #[cfg(test)]
@@ -483,7 +632,13 @@ mod tests {
         assert_eq!(faded(style, 1.0), style);
         assert_eq!(scrim(1.0), theme::scrim_style(&iced::Theme::Dark));
         assert_eq!(layer_padding(Place::Center, 1.0), Padding::ZERO);
-        assert_eq!(layer_padding(Place::Top(80.0), 1.0), Padding { top: dim::scaled(80.0), ..Padding::ZERO });
+        assert_eq!(
+            layer_padding(Place::Top(80.0), 1.0),
+            Padding {
+                top: dim::scaled(80.0),
+                ..Padding::ZERO
+            }
+        );
     }
 
     #[test]
@@ -497,9 +652,13 @@ mod tests {
         assert_eq!(start.border.radius, style.border.radius);
         assert_eq!(start.shadow.offset, style.shadow.offset);
         let half = faded(style, 0.5);
-        assert!(matches!(half.background, Some(Background::Color(color)) if color.a > 0.0 && color.a < 1.0));
+        assert!(
+            matches!(half.background, Some(Background::Color(color)) if color.a > 0.0 && color.a < 1.0)
+        );
         let scrim_half = scrim(0.5);
-        assert!(matches!(scrim_half.background, Some(Background::Color(color)) if color.a < theme::tokens().scrim.a));
+        assert!(
+            matches!(scrim_half.background, Some(Background::Color(color)) if color.a < theme::tokens().scrim.a)
+        );
     }
 
     #[test]
@@ -507,7 +666,9 @@ mod tests {
         let start = layer_padding(Place::Center, 0.0);
         let middle = layer_padding(Place::Center, 0.5);
         assert!(start.top > middle.top && middle.top > 0.0);
-        assert!(layer_padding(Place::Top(80.0), 0.0).top > layer_padding(Place::Top(80.0), 1.0).top);
+        assert!(
+            layer_padding(Place::Top(80.0), 0.0).top > layer_padding(Place::Top(80.0), 1.0).top
+        );
     }
 
     #[test]
@@ -516,10 +677,20 @@ mod tests {
         for scheme in BUILT_IN {
             let t = scheme.tokens();
             let knob = knob_on(t);
-            assert!(contrast_ratio(knob, t.verdigris) >= 2.0, "{}: knob on the accent fill", scheme.id());
+            assert!(
+                contrast_ratio(knob, t.verdigris) >= 2.0,
+                "{}: knob on the accent fill",
+                scheme.id()
+            );
         }
         // The Patina schemes keep their warm white knob.
-        assert_eq!(knob_on(crate::schemes::Scheme::PatinaLight.tokens()), theme::DARK.text);
-        assert_eq!(knob_on(crate::schemes::Scheme::PatinaDark.tokens()), theme::DARK.text);
+        assert_eq!(
+            knob_on(crate::schemes::Scheme::PatinaLight.tokens()),
+            theme::DARK.text
+        );
+        assert_eq!(
+            knob_on(crate::schemes::Scheme::PatinaDark.tokens()),
+            theme::DARK.text
+        );
     }
 }
