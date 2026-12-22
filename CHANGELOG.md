@@ -8,6 +8,25 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [0.7.1] - 2026-12-22
+
+### Added
+
+- The context menu opens from the keyboard: the Menu key or Shift+F10 (new rebindable shortcut `context_menu`) shows it at the text cursor, or in the middle of the pane when the cursor is hidden. The same key closes it again.
+- Icon-only buttons (header bar, tabs, search bar, dialogs, settings) show a short tooltip with their name and keyboard shortcut, in English and German; rebound shortcuts show the new keys.
+
+### Changed
+
+- The `user@host` in the prompt is bold coloured text instead of a pill (verdigris, copper for root, red for live hosts; verdigris turns grey while its command runs), with at least 4.5:1 contrast on every scheme. The pill in the pane's header stays. The setting is now called "Highlight user@host in the prompt".
+
+### Fixed
+
+- A prompt of several rows keeps its highlighted `user@host` when the window is resized, instead of only at the next prompt.
+- Without shell integration, text left on the row before a bare `$` prompt no longer counts as `user@host`.
+- bash: the shell integration's marks survive `source ~/.bashrc` (bash 5.1 or newer), and sourcing the integration again no longer adds its hooks twice.
+- The "Open hosts" dialog keeps what you typed when a close question (window, protected tab) comes up in the meantime.
+- "Copy" is greyed out, and the copy shortcut does nothing, when the selection holds only empty cells or spaces.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added
