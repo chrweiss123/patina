@@ -163,15 +163,19 @@ cancels.
   also keeps the mouse while the view is scrolled back and in a pane whose
   process has ended. The application keypad (DECKPAM) and focus reports
   (mode 1004) are supported as well.
-- Ctrl+click on an `http`/`https` address opens it in the browser.
+- Ctrl+click on an `http`/`https` address opens it in the browser; holding Ctrl over it
+  shows its real target at the bottom edge of the pane. An address with a user name in
+  front of the host or with a non-ASCII host asks first, as program links do. Hidden text
+  (SGR 8) ends an address, so what opens is what is shown.
 - Links that programs send (OSC 8, e.g. `ls --hyperlink`, `gcc`, `ripgrep`) are underlined
   subtly. Hover one to see its real target at the bottom edge of the pane (long
   addresses shortened in the path, never in the host; non-ASCII host names in punycode) and the whole link
   underlined; Ctrl+click opens it. Only `http` and `https` targets that pass the same check
   as plain addresses count; everything else (`file:`, `javascript:`, `ssh:`, …) is plain
   text. Patina asks first ("Open anyway?", Cancel is the default) if anything in the link
-  text (any word, such as "Log in at paypal.com", also with punctuation around it, an IP
-  address or an `[IPv6]` literal) looks like an address of another host than the target,
+  text (any word, such as "Log in at paypal.com", also with punctuation around it or cut
+  into several links, an IP address or an `[IPv6]` literal; text glued to the link counts,
+  hidden text does not) looks like an address of another host than the target,
   if the target host has non-ASCII characters (or `%` escapes), or if the target has a user
   name in front of the host (`https://name@host/`). As with plain addresses, nothing is clickable while a program uses the mouse
   (hold Shift to get it back).
@@ -292,7 +296,9 @@ integration). The files come from `assets/shell-integration/` (compiled in) and 
 written on demand to `$XDG_RUNTIME_DIR/patina/shell-integration/`
 (else `$XDG_STATE_HOME/patina/…`, by default `~/.local/state/patina/…`) with
 mode 600 in directories with mode 700; an identical file is not rewritten, so
-no packaging step is needed. The scripts keep `$?`, your `PROMPT_COMMAND` /
+no packaging step is needed. Every directory on the way must be yours and not
+writable by others (the runtime directory must be private); otherwise the next
+place is tried, and without one the shell starts without integration. The scripts keep `$?`, your `PROMPT_COMMAND` /
 `PS1` / prompt functions, do nothing twice (also in nested shells) and only act
 when `TERM_PROGRAM=patina` (Patina sets it, together with
 `TERM_PROGRAM_VERSION`, in every pane). They do not use bash-preexec; the bash
