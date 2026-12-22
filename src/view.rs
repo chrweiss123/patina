@@ -664,7 +664,7 @@ fn paint_block_lines(frame: &mut Frame, plan: &blocks::Plan, metrics: CellMetric
 }
 
 /// Width of a text in the interface font.
-fn ui_text_width(text: &str, size: f32) -> f32 {
+pub(crate) fn ui_text_width(text: &str, size: f32) -> f32 {
     let paragraph = Paragraph::with_text(CoreText {
         content: text,
         bounds: Size::INFINITE,

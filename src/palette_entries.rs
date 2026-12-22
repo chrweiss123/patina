@@ -115,6 +115,8 @@ pub struct Snapshot<'a> {
     pub has_selection: bool,
     /// The visible tab has more than one pane.
     pub several_panes: bool,
+    /// A pane of the visible tab is maximised.
+    pub maximised: bool,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -146,7 +148,8 @@ fn is_bidi_format(c: char) -> bool {
 ///   not commands: never offered;
 /// * the palette itself: never offered (it is open);
 /// * prompt jumps need command marks; Copy needs a selection;
-/// * next/previous/move tab need a second tab; focus moves need a second pane.
+/// * next/previous/move tab need a second tab; focus moves need a second pane;
+/// * maximising needs a second pane (or a maximised one, to bring the others back).
 pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
     match action {
         Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight | Action::CommandPalette => false,
@@ -154,6 +157,7 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
         Action::Copy => snapshot.has_selection,
         Action::NextTab | Action::PrevTab | Action::MoveTabLeft | Action::MoveTabRight => snapshot.tabs.len() > 1,
         Action::FocusLeft | Action::FocusRight | Action::FocusUp | Action::FocusDown => snapshot.several_panes,
+        Action::MaximizePane => snapshot.several_panes || snapshot.maximised,
         _ => true,
     }
 }
@@ -275,6 +279,7 @@ mod tests {
             can_jump_prompts: true,
             has_selection: true,
             several_panes: true,
+            maximised: false,
         }
     }
 
@@ -311,13 +316,17 @@ mod tests {
         let has = |action: Action| entries.iter().any(|entry| entry.command == Command::Action(action));
         for hidden in [
             Action::PrevPrompt, Action::NextPrompt, Action::Copy, Action::NextTab, Action::PrevTab, Action::MoveTabLeft,
-            Action::MoveTabRight, Action::FocusLeft, Action::FocusRight, Action::FocusUp, Action::FocusDown,
+            Action::MoveTabRight, Action::FocusLeft, Action::FocusRight, Action::FocusUp, Action::FocusDown, Action::MaximizePane,
         ] {
             assert!(!has(hidden), "{hidden:?}");
         }
         for shown in [Action::NewTab, Action::SplitBelow, Action::Paste, Action::Search, Action::ConnectToHost, Action::OpenSettings, Action::ToggleBroadcast] {
             assert!(has(shown), "{shown:?}");
         }
+        // A maximised pane can always be brought back, even if the count says otherwise.
+        state.maximised = true;
+        let entries = build(&state);
+        assert!(entries.iter().any(|entry| entry.command == Command::Action(Action::MaximizePane)));
     }
 
     #[test]

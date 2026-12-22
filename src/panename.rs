@@ -2,7 +2,7 @@
 //! Pane names: sanitising, the inline rename state and the header row (pills
 //! and name) above the terminal canvas of a pane.
 
-use iced::widget::{container, row, text, text_input};
+use iced::widget::{container, mouse_area, row, text, text_input};
 use iced::{Element, Length};
 
 use crate::i18n::tr;
@@ -57,15 +57,21 @@ pub struct Strip<'a, M> {
     pub focused: bool,
     /// The broadcast pill, while the tab broadcasts.
     pub broadcast: Option<Element<'a, M>>,
+    /// The pane is shown alone in its tab: its "maximised" pill, which restores the
+    /// layout when clicked, sends this message.
+    pub maximised: Option<M>,
+    /// Pressing the name starts dragging the pane (sends this message); `None` while
+    /// the pane cannot be moved (it is maximised, or alone in its tab).
+    pub drag: Option<M>,
 }
 
-/// The header row above the terminal: pills first (broadcast, live), then the
+/// The header row above the terminal: pills first (broadcast, live, maximised), then the
 /// name. Without pills the name itself is a pill (verdigris when focused);
 /// next to pills it is plain text, as in the drafts. While renaming, the input
 /// field takes the name's place. The row keeps its height either way.
 pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMsg) -> M + 'a) -> Element<'a, M> {
-    let Strip { name, rename, live, focused, broadcast } = strip;
-    let with_pills = live || broadcast.is_some();
+    let Strip { name, rename, live, focused, broadcast, maximised, drag } = strip;
+    let with_pills = live || broadcast.is_some() || maximised.is_some();
     let size = theme::dim::font_small();
     let name_element: Option<Element<'a, M>> = match rename {
         Some(state) => Some(
@@ -90,10 +96,20 @@ pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMs
             }
         }),
     };
+    // The name is the handle for moving the pane.
+    let name_element = match (name_element, drag, rename.is_some()) {
+        (Some(element), Some(message), false) => {
+            Some(mouse_area(element).on_press(message).interaction(iced::mouse::Interaction::Grab).into())
+        }
+        (element, _, _) => element,
+    };
     let mut items: Vec<Element<'a, M>> = Vec::new();
     items.extend(broadcast);
     if live {
         items.push(crate::guard::live_tag());
+    }
+    if let Some(restore) = maximised {
+        items.push(maximised_pill(restore));
     }
     items.extend(name_element);
     container(row(items).spacing(theme::dim::space_s()).align_y(iced::Alignment::Center))
@@ -101,6 +117,14 @@ pub fn strip<'a, M: Clone + 'a>(strip: Strip<'a, M>, on_rename: impl Fn(RenameMs
         .height(Length::Fixed(theme::dim::pane_strip_row()))
         .align_y(iced::alignment::Vertical::Center)
         .into()
+}
+
+/// The "maximised" pill; a click on it brings the other panes back.
+fn maximised_pill<'a, M: Clone + 'a>(restore: M) -> Element<'a, M> {
+    let pill = container(text(tr("maximised")).size(theme::dim::font_caption()).font(crate::fonts::UI_SEMIBOLD))
+        .padding(theme::pill_padding())
+        .style(theme::pill_style(theme::PillKind::Verdigris));
+    mouse_area(pill).on_press(restore).interaction(iced::mouse::Interaction::Pointer).into()
 }
 
 fn rename_style(_theme: &iced::Theme, status: text_input::Status) -> text_input::Style {

@@ -80,6 +80,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+O            | Split pane below                               | `split_below`   |
 | Ctrl+Shift+E            | Split pane to the right                        | `split_beside`  |
 | Ctrl+Shift+W            | Close pane (the last one: tab, then window)    | `close_pane`    |
+| Ctrl+Shift+Z            | Maximise the pane / bring the others back      | `maximize_pane` |
 | Alt+Left / Right / Up / Down | Focus neighboring pane                    | `focus_left`, `focus_right`, `focus_up`, `focus_down` |
 | Ctrl+Shift+C            | Copy selection                                 | `copy`          |
 | Ctrl+Shift+V            | Paste                                          | `paste`         |
@@ -114,7 +115,15 @@ cancels.
 
 - Drag selects (double click: word, triple click: line). The selection goes
   into the primary selection; middle click pastes it.
-- A click focuses a pane. Dividers between panes can be dragged. The mouse
+- A click focuses a pane. Dividers between panes can be dragged.
+  Drag a pane by its name pill to move it: drop it on the left, right, top or
+  bottom quarter of another pane to place it beside that pane, or on the middle
+  to swap the two. Esc cancels. Only named panes show the pill (Ctrl+Shift+R),
+  and it only moves panes within their tab. Ctrl+Shift+Z (or the command
+  palette) shows one pane alone in its tab: the others keep running (and stay in
+  a broadcast) but are hidden, with a "maximised" pill (click it to restore).
+  Moving the focus, closing the pane or splitting brings the layout back; it is
+  not saved. The mouse
   wheel scrolls the history.
 - Right click opens the context menu (copy, paste, select all, search, split,
   rename pane, close pane, open host list, settings; while broadcasting also

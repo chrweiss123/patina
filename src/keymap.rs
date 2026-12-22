@@ -83,11 +83,13 @@ pub enum Action {
     NextPrompt,
     /// Open the command palette.
     CommandPalette,
+    /// Show only the focused pane in its tab, or bring the others back.
+    MaximizePane,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 32] = [
+    pub const ALL: [Action; 33] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -120,6 +122,7 @@ impl Action {
         Action::PrevPrompt,
         Action::NextPrompt,
         Action::CommandPalette,
+        Action::MaximizePane,
     ];
 
     /// Stable id used as key in the config map.
@@ -157,6 +160,7 @@ impl Action {
             Action::PrevPrompt => "prev_prompt",
             Action::NextPrompt => "next_prompt",
             Action::CommandPalette => "command_palette",
+            Action::MaximizePane => "maximize_pane",
         }
     }
 
@@ -199,6 +203,7 @@ impl Action {
             Action::PrevPrompt => "Previous prompt",
             Action::NextPrompt => "Next prompt",
             Action::CommandPalette => "Command palette",
+            Action::MaximizePane => "Maximise pane",
         }
     }
 
@@ -245,6 +250,7 @@ impl Action {
             Action::PrevPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Up)),
             Action::NextPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Down)),
             Action::CommandPalette => ctrl_shift('p'),
+            Action::MaximizePane => ctrl_shift('z'),
         }
     }
 

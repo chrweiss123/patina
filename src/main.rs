@@ -26,6 +26,8 @@ mod overlay;
 mod palette;
 mod palette_entries;
 mod palette_match;
+mod panedrag;
+mod panelayout;
 mod panename;
 mod picker;
 mod search;
@@ -219,6 +221,12 @@ struct Tab {
 }
 
 impl Tab {
+    /// Whether the header row of `handle` shows a pill because of the tab: its broadcast
+    /// pill, or the pill of the maximised pane.
+    fn pills_for(&self, handle: pane_grid::Pane) -> bool {
+        self.broadcast || self.panes.maximized() == Some(handle)
+    }
+
     fn new(id: TabId, panes: pane_grid::State<Pane>, focus: pane_grid::Pane) -> Self {
         Self { id, panes, focus, group: None, title: None, broadcast: false, input_line: None }
     }
@@ -249,6 +257,8 @@ struct App {
     hovered_tab: Option<TabId>,
     /// Tab that is currently being dragged with the mouse.
     dragging_tab: Option<TabId>,
+    /// A pane being moved by its name (pressed, or dragged past the threshold).
+    pane_drag: Option<panedrag::Drag>,
     window_width: f32,
     window_height: f32,
     maximized: bool,
@@ -368,6 +378,16 @@ enum Message {
     Title(titlebar::Event),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
+    /// The button went down on a pane's name: a click or the start of a drag.
+    PaneDragPress(PaneId),
+    /// The pointer moved (window coordinates) while a pane name is pressed.
+    PaneDragMove(iced::Point),
+    /// The button was released while a pane name is pressed.
+    PaneDragRelease,
+    /// What the drop overlay of a pane sees under the pointer.
+    PaneDrop(panedrag::Msg),
+    /// The "maximised" pill was clicked: bring the other panes back.
+    PaneRestore,
     /// New window size.
     WindowResized(Size),
     /// Is the window maximised?
@@ -522,6 +542,7 @@ impl App {
             menu: None,
             hovered_tab: None,
             dragging_tab: None,
+            pane_drag: None,
             window_width: scaled_size(INITIAL_SIZE).width,
             window_height: scaled_size(INITIAL_SIZE).height,
             maximized: false,
@@ -777,6 +798,10 @@ impl App {
         }
         let old = tab.panes.get(tab.focus).map(|pane| pane.id);
         tab.focus = handle;
+        // Focusing another pane than the maximised one brings the others back.
+        if panelayout::settle_maximise(&mut tab.panes, handle) {
+            tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
+        }
         let new = tab.panes.get(handle).map(|pane| pane.id);
         if let Some(id) = old {
             self.report_focus(id, false);
@@ -875,8 +900,89 @@ impl App {
                     pane.cache.clear();
                 }
             }
+            // Closing the maximised pane restores the layout by itself; a single pane left
+            // is not "maximised" any more.
+            if panelayout::settle_maximise(&mut tab.panes, tab.focus) {
+                tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
+            }
         }
         Task::none()
+    }
+
+    /// Shows only the focused pane of the visible tab, or brings the other panes back.
+    /// The sessions of hidden panes keep running; nothing is resized for them (they are
+    /// not laid out while hidden, so their terminals keep their last size).
+    fn toggle_maximise(&mut self) {
+        self.pane_drag = None;
+        let metrics = self.metrics;
+        let tab = self.tab_mut();
+        let (broadcasting, focus) = (tab.broadcast, tab.focus);
+        let before = tab.panes.maximized();
+        if panelayout::toggle_maximise(&mut tab.panes, focus) == panelayout::Maximise::Unchanged {
+            return;
+        }
+        let after = tab.panes.maximized();
+        // The "maximised" pill adds or removes the header row of unnamed panes.
+        for handle in [before, after].into_iter().flatten() {
+            if let Some(pane) = tab.panes.get_mut(handle) {
+                let had_strip = pane.has_strip(broadcasting || before == Some(handle));
+                pane.strip_changed(had_strip, broadcasting || after == Some(handle), metrics);
+            }
+        }
+        tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
+    }
+
+    /// The button went down on the name of pane `id`: the pane gets the focus; a drag
+    /// starts once the pointer moves (see `panedrag.rs`). Nothing while maximised.
+    fn press_pane_name(&mut self, id: PaneId) {
+        let Some((index, handle)) = self.locate(id) else {
+            return;
+        };
+        if index != self.active || self.tab().panes.maximized().is_some() || self.tab().panes.len() < 2 {
+            return;
+        }
+        self.set_focus(handle);
+        self.input_line_focused = false;
+        self.pane_drag = Some(panedrag::Drag::press(self.tab().id, id));
+    }
+
+    /// The button was released after a press on a pane name: a click only focuses (done at
+    /// the press); a drag over a zone moves or swaps the panes.
+    fn release_pane_name(&mut self) {
+        let Some(drag) = self.pane_drag.take() else {
+            return;
+        };
+        let panedrag::Outcome::Drop { pane, onto, zone } = drag.release() else {
+            return;
+        };
+        let Some(index) = self.tab_index(drag.tab) else {
+            return;
+        };
+        let (Some((from_tab, from)), Some((to_tab, to))) = (self.locate(pane), self.locate(onto)) else {
+            return;
+        };
+        // Within one tab only.
+        if from_tab != index || to_tab != index {
+            return;
+        }
+        let tab = &mut self.tabs[index];
+        if panelayout::drop_pane(&mut tab.panes, from, to, zone) {
+            tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
+        }
+    }
+
+    /// Drops a drag whose pane or tab is gone, or that cannot go on any more
+    /// (another tab was selected, the pane was maximised).
+    fn check_pane_drag(&mut self) {
+        let Some(drag) = self.pane_drag else {
+            return;
+        };
+        let valid = self.tab_index(drag.tab) == Some(self.active)
+            && self.tab().panes.maximized().is_none()
+            && self.locate(drag.pane).is_some_and(|(index, _)| index == self.active);
+        if !valid {
+            self.pane_drag = None;
+        }
     }
 
     /// Opens a tab with a shell in the working directory of the active pane.
@@ -1035,6 +1141,7 @@ impl App {
         let animations_before = self.settings.general.animations;
         let scale_before = theme::dim::ui_scale();
         let task = self.update_message(message);
+        self.check_pane_drag();
         self.commit_stale_renames();
         let task = Task::batch([task, self.sync_animations(animations_before), self.sync_window_limits(scale_before)]);
         let after = self.tab_view_state();
@@ -1296,6 +1403,11 @@ impl App {
             }) => {
                 self.modifiers = modifiers;
                 let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
+                // Escape drops a pane that is being moved (nothing changes).
+                if self.pane_drag.is_some() && matches!(key, Key::Named(Named::Escape)) {
+                    self.pane_drag = None;
+                    return Task::none();
+                }
                 // Input of the settings dialog's own fields (including the Escape that
                 // only leaves a field); nothing for the terminal behind it.
                 if self.settings_dialog.is_some() {
@@ -1377,6 +1489,19 @@ impl App {
             Message::GridResized(event) => self.tab_mut().panes.resize(event.split, event.ratio),
             Message::Title(event) => return self.update_title(event),
             Message::TabDragEnd => self.dragging_tab = None,
+            Message::PaneDragPress(id) => self.press_pane_name(id),
+            Message::PaneDragMove(point) => {
+                if let Some(drag) = &mut self.pane_drag {
+                    drag.moved(point);
+                }
+            }
+            Message::PaneDragRelease => self.release_pane_name(),
+            Message::PaneDrop(panedrag::Msg::Hover(id, zone)) => {
+                if let Some(drag) = &mut self.pane_drag {
+                    drag.hover(id, zone);
+                }
+            }
+            Message::PaneRestore => self.toggle_maximise(),
             Message::WindowResized(size) => {
                 self.window_width = size.width;
                 self.window_height = size.height;
@@ -1481,6 +1606,7 @@ impl App {
             Action::SplitBelow => self.split_focused(Axis::Horizontal),
             Action::SplitBeside => self.split_focused(Axis::Vertical),
             Action::ClosePane => return self.close_pane(self.tab().focus),
+            Action::MaximizePane => self.toggle_maximise(),
             Action::FocusLeft => self.focus_neighbor(Direction::Left),
             Action::FocusRight => self.focus_neighbor(Direction::Right),
             Action::FocusUp => self.focus_neighbor(Direction::Up),
@@ -1534,7 +1660,8 @@ impl App {
         }
     }
 
-    /// Moves the focus to the neighboring pane in the visible tab, if there is one.
+    /// Moves the focus to the neighboring pane in the visible tab, if there is one. Moving away from a maximised pane
+    /// shows all panes again first (the neighbour is found in the full layout), as tmux does.
     fn focus_neighbor(&mut self, direction: Direction) {
         let tab = self.tab();
         if let Some(next) = tab.panes.adjacent(tab.focus, direction) {
@@ -1592,6 +1719,11 @@ impl App {
 
     /// `keypad`: the application keypad final byte if the key is a keypad key (`keys::keypad_final`).
     fn key_pressed(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>, keypad: Option<u8>) -> Task<Message> {
+        // Escape drops a pane that is being moved by its name (nothing changes).
+        if self.pane_drag.is_some() && matches!(key, Key::Named(Named::Escape)) {
+            self.pane_drag = None;
+            return Task::none();
+        }
         if self.settings_dialog.is_some() {
             return self.dialog_key(key, modifiers, text);
         }
@@ -1857,7 +1989,7 @@ impl App {
             let _ = self.update_search(id, SearchMsg::Close);
         }
         let metrics = self.metrics;
-        let broadcasting = self.tab().broadcast;
+        let broadcasting = self.tab().pills_for(self.tab().focus);
         let pane = self.focused_mut();
         let had_strip = pane.has_strip(broadcasting);
         let rename = pane.rename.get_or_insert_with(|| RenameState::new(pane.name.as_deref()));
@@ -1900,7 +2032,7 @@ impl App {
     /// (empty text clears the name).
     fn finish_rename(&mut self, id: PaneId, apply: bool) {
         let metrics = self.metrics;
-        let broadcasting = self.locate(id).is_some_and(|(index, _)| self.tabs[index].broadcast);
+        let broadcasting = self.locate(id).is_some_and(|(index, handle)| self.tabs[index].pills_for(handle));
         let Some(pane) = self.pane_mut(id) else {
             return;
         };
@@ -2042,7 +2174,11 @@ impl App {
             || tab.panes.iter().filter(|(_, pane)| pane.status == connection::Status::Disconnected).count() > 1;
         let now = Instant::now();
         let appear = |key: anim::Key| self.anims.value(key, now, 1.0);
-        let grid = PaneGrid::new(&tab.panes, |handle, pane, _maximized| {
+        let several = tab.panes.len() > 1;
+        // While a pane is dragged by its name, every pane of the tab gets the drop overlay.
+        let dragged = self.pane_drag.filter(|drag| drag.is_active() && drag.tab == tab.id);
+        let dragged_name = dragged.and_then(|drag| self.pane_by_id(drag.pane)).map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()));
+        let grid = PaneGrid::new(&tab.panes, |handle, pane, maximized| {
             let focused = handle == tab.focus;
             let terminal = TerminalView {
                 pane: pane.id,
@@ -2061,7 +2197,7 @@ impl App {
                 .map(move |event| Message::View(id, event));
             // The header row (pills, name) only exists with a name, a live mark, a
             // broadcast or while renaming; the canvas shrinks by it.
-            let canvas: Element<'_, Message> = if pane.has_strip(tab.broadcast) {
+            let canvas: Element<'_, Message> = if pane.has_strip(tab.broadcast || maximized) {
                 let broadcast = tab
                     .broadcast
                     .then(|| Element::from(broadcast::badge(id, pane.broadcast_excluded)).map(Message::Broadcast));
@@ -2072,6 +2208,9 @@ impl App {
                         live: pane.live,
                         focused,
                         broadcast,
+                        maximised: maximized.then_some(Message::PaneRestore),
+                        // Only a pane of a tab with others can be moved, and not while one is maximised.
+                        drag: (several && tab.panes.maximized().is_none()).then_some(Message::PaneDragPress(id)),
                     },
                     move |msg| Message::Rename(id, msg),
                 );
@@ -2120,6 +2259,14 @@ impl App {
                     stack![body, overlay].into()
                 }
                 None => body.into(),
+            };
+            let content: Element<'_, Message> = match &dragged_name {
+                Some(label) => {
+                    let overlay = panedrag::Overlay { pane: pane.id, source: dragged.is_some_and(|drag| drag.pane == pane.id), label: label.clone() };
+                    let overlay = Element::from(Canvas::new(overlay).width(Length::Fill).height(Length::Fill)).map(Message::PaneDrop);
+                    stack![content, overlay].into()
+                }
+                None => content,
             };
             pane_grid::Content::new(content)
         })
@@ -2306,6 +2453,14 @@ impl App {
             subscriptions.push(iced::event::listen_with(|event, _status, _window| {
                 matches!(event, iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)))
                     .then_some(Message::TabDragEnd)
+            }));
+        }
+        // A pane name is pressed: follow the pointer and the release anywhere in the window.
+        if self.pane_drag.is_some() {
+            subscriptions.push(iced::event::listen_with(|event, _status, _window| match event {
+                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Message::PaneDragMove(position)),
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Message::PaneDragRelease),
+                _ => None,
             }));
         }
         subscriptions.push(self.blink_subscription());
@@ -2845,8 +3000,9 @@ impl App {
         let pattern = self.settings.broadcast.live_pattern.clone();
         let metrics = self.metrics;
         for tab in &mut self.tabs {
-            let broadcasting = tab.broadcast;
-            for (_, pane) in tab.panes.iter_mut() {
+            let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
+            for (handle, pane) in tab.panes.iter_mut() {
+                let broadcasting = broadcast || maximised == Some(*handle);
                 let Some(host) = pane.host.as_deref() else {
                     continue;
                 };
@@ -2905,9 +3061,11 @@ impl App {
         for i in self.scope_tabs(index) {
             let tab = &mut self.tabs[i];
             // The broadcast pill adds or removes the header row of unnamed panes.
-            for (_, pane) in tab.panes.iter_mut() {
-                let had_strip = pane.has_strip(tab.broadcast);
-                pane.strip_changed(had_strip, on, metrics);
+            let (was, maximised) = (tab.broadcast, tab.panes.maximized());
+            for (handle, pane) in tab.panes.iter_mut() {
+                let shown = maximised == Some(*handle);
+                let had_strip = pane.has_strip(was || shown);
+                pane.strip_changed(had_strip, on || shown, metrics);
             }
             tab.broadcast = on;
             if !on {
@@ -3311,6 +3469,7 @@ impl App {
             can_jump_prompts: self.focused().session.can_jump_prompts(),
             has_selection: self.focused().session.selection_text().is_some(),
             several_panes: self.tab().panes.len() > 1,
+            maximised: self.tab().panes.maximized().is_some(),
         }
     }
 
@@ -6872,5 +7031,268 @@ mod tests {
         let _ = app.connect_pane(bad_id);
         assert_eq!(status_of(&app, bad_id), connection::Status::Disconnected);
         assert!(app.notices.iter().any(|notice| notice.contains("Invalid host name")), "{:?}", app.notices);
+    }
+
+    // ---- Maximised pane and moving panes by their name ----
+
+    /// A tab with `n` panes (each split beside the focused one); the last one is focused.
+    fn app_with_panes(n: usize) -> App {
+        let mut app = app();
+        for _ in 1..n {
+            let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBeside)));
+        }
+        assert_eq!(app.tab().panes.len(), n);
+        app
+    }
+
+    fn drag_to(app: &mut App, name_of: PaneId, onto: PaneId, zone: panelayout::Zone) {
+        let _ = app.update(Message::PaneDragPress(name_of));
+        let _ = app.update(Message::PaneDragMove(iced::Point::new(100.0, 100.0)));
+        let _ = app.update(Message::PaneDragMove(iced::Point::new(300.0, 100.0)));
+        let _ = app.update(Message::PaneDrop(panedrag::Msg::Hover(onto, Some(zone))));
+        let _ = app.update(Message::PaneDragRelease);
+    }
+
+    #[test]
+    fn maximise_shortcut_toggles_the_focused_pane() {
+        let mut app = app_with_panes(3);
+        let focus = app.tab().focus;
+        let before = tab_panes(&app, 0);
+        chord(&mut app, "Z");
+        assert_eq!(app.tab().panes.maximized(), Some(focus));
+        assert!(app.focused().has_strip(false) || app.tab().pills_for(focus));
+        // Layout, focus and the sessions are untouched.
+        assert_eq!(tab_panes(&app, 0), before);
+        assert_eq!(app.tab().focus, focus);
+        assert_eq!(app.tab().panes.len(), 3);
+        let _ = app.view();
+        chord(&mut app, "Z");
+        assert_eq!(app.tab().panes.maximized(), None);
+        assert_eq!(tab_panes(&app, 0), before);
+        let _ = app.view();
+    }
+
+    #[test]
+    fn a_lone_pane_is_not_maximised() {
+        let mut app = app();
+        chord(&mut app, "Z");
+        assert_eq!(app.tab().panes.maximized(), None);
+        assert!(!app.pane_drag.is_some());
+    }
+
+    #[test]
+    fn closing_or_splitting_while_maximised_restores_the_layout() {
+        let mut app = app_with_panes(3);
+        chord(&mut app, "Z");
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBelow)));
+        assert_eq!(app.tab().panes.maximized(), None, "a new pane is never hidden");
+        assert_eq!(app.tab().panes.len(), 4);
+
+        chord(&mut app, "Z");
+        assert!(app.tab().panes.maximized().is_some());
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::ClosePane)));
+        assert_eq!(app.tab().panes.maximized(), None);
+        assert_eq!(app.tab().panes.len(), 3);
+    }
+
+    #[test]
+    fn moving_the_focus_from_a_maximised_pane_shows_all_panes_again() {
+        let mut app = app_with_panes(2);
+        chord(&mut app, "Z");
+        let right = app.tab().focus;
+        alt_arrow(&mut app, Named::ArrowLeft);
+        assert_eq!(app.tab().panes.maximized(), None);
+        assert_ne!(app.tab().focus, right);
+        // Nowhere to go: stays maximised.
+        chord(&mut app, "Z");
+        alt_arrow(&mut app, Named::ArrowLeft);
+        assert!(app.tab().panes.maximized().is_some());
+    }
+
+    #[test]
+    fn a_pane_closed_behind_a_maximised_one_leaves_it_until_one_is_left() {
+        let mut app = app_with_panes(3);
+        chord(&mut app, "Z");
+        let shown = app.tab().focus;
+        let hidden: Vec<pane_grid::Pane> = app.tab().panes.iter().map(|(h, _)| *h).filter(|h| *h != shown).collect();
+        let _ = app.close_pane(hidden[0]);
+        assert_eq!(app.tab().panes.maximized(), Some(shown));
+        let _ = app.close_pane(hidden[1]);
+        assert_eq!(app.tab().panes.len(), 1);
+        assert_eq!(app.tab().panes.maximized(), None, "a lone pane is not maximised");
+    }
+
+    #[test]
+    fn maximise_belongs_to_the_tab_and_survives_a_tab_switch() {
+        let mut app = app_with_panes(2);
+        chord(&mut app, "Z");
+        chord(&mut app, "T");
+        assert_eq!(app.tabs[1].panes.maximized(), None);
+        named_key(&mut app, Named::PageUp, Modifiers::CTRL);
+        assert_eq!(app.active, 0);
+        assert!(app.tab().panes.maximized().is_some());
+    }
+
+    #[test]
+    fn hidden_panes_keep_their_size_and_stay_in_the_broadcast() {
+        let mut app = app_with_panes(2);
+        let sizes: Vec<_> = app.tab().panes.iter().map(|(_, p)| (p.session.window_size().num_cols, p.area)).collect();
+        chord(&mut app, "B");
+        chord(&mut app, "Z");
+        let _ = app.view();
+        let after: Vec<_> = app.tab().panes.iter().map(|(_, p)| (p.session.window_size().num_cols, p.area)).collect();
+        // Nothing is resized for the hidden pane; the maximised one waits for its canvas to report.
+        let hidden = app.tab().panes.iter().position(|(h, _)| *h != app.tab().focus).unwrap();
+        assert_eq!(sizes[hidden].0, after[hidden].0);
+        // Broadcast still goes to every pane of the tab, hidden or not.
+        assert_eq!(app.input_targets(Origin::InputLine(app.tab().id)).len(), 2);
+        assert!(app.tab().broadcast);
+    }
+
+    #[test]
+    fn maximising_does_not_change_what_is_saved() {
+        let mut app = app_with_panes(3);
+        let full = app.snapshot();
+        chord(&mut app, "Z");
+        let hidden = app.snapshot();
+        assert_eq!(serde_json::to_string(&full).unwrap(), serde_json::to_string(&hidden).unwrap());
+        // A restored session shows the normal layout.
+        let restored = serde_json::to_string(&hidden).unwrap();
+        assert!(!restored.contains("maxim"), "{restored}");
+    }
+
+    #[test]
+    fn maximise_is_offered_with_several_panes_only() {
+        let mut app = app();
+        let offered = |app: &App| {
+            palette_entries::build(&app.palette_snapshot()).iter().any(|e| e.command == palette_entries::Command::Action(Action::MaximizePane))
+        };
+        assert!(!offered(&app));
+        let _ = app.update(Message::Menu(menu::Message::Choose(Action::SplitBeside)));
+        assert!(offered(&app));
+        chord(&mut app, "Z");
+        assert!(offered(&app));
+    }
+
+    #[test]
+    fn a_pane_dragged_by_its_name_swaps_or_moves() {
+        let mut app = app_with_panes(3);
+        let ids = tab_panes(&app, 0);
+        let focus = app.tab().focus;
+        // Centre: swap the first and the last.
+        drag_to(&mut app, ids[0], ids[2], panelayout::Zone::Center);
+        let now = tab_panes(&app, 0);
+        assert_eq!(now, vec![ids[2], ids[1], ids[0]]);
+        assert!(app.pane_drag.is_none());
+        // The dragged pane has the focus; the sessions are the same ones.
+        assert_eq!(app.focused().id, ids[0]);
+        let _ = focus;
+        // Edge: the first goes below the last one.
+        drag_to(&mut app, now[0], now[2], panelayout::Zone::Edge(panelayout::Side::Bottom));
+        let moved = tab_panes(&app, 0);
+        assert_eq!(moved.len(), 3);
+        let mut sorted = moved.clone();
+        sorted.sort_unstable();
+        let mut expected = ids.clone();
+        expected.sort_unstable();
+        assert_eq!(sorted, expected, "every pane exactly once");
+        assert!(app.tab().panes.iter().all(|(_, p)| p.session.has_process()), "no process was restarted");
+        let _ = app.view();
+    }
+
+    #[test]
+    fn a_click_on_the_name_only_focuses() {
+        let mut app = app_with_panes(2);
+        let ids = tab_panes(&app, 0);
+        let before = tab_panes(&app, 0);
+        let _ = app.update(Message::PaneDragPress(ids[0]));
+        assert_eq!(app.focused().id, ids[0]);
+        assert!(app.pane_drag.is_some());
+        // A tiny movement stays a click.
+        let _ = app.update(Message::PaneDragMove(iced::Point::new(10.0, 10.0)));
+        let _ = app.update(Message::PaneDragMove(iced::Point::new(12.0, 11.0)));
+        let _ = app.update(Message::PaneDragRelease);
+        assert!(app.pane_drag.is_none());
+        assert_eq!(tab_panes(&app, 0), before);
+    }
+
+    #[test]
+    fn escape_and_drops_outside_cancel_a_drag() {
+        let mut app = app_with_panes(2);
+        let ids = tab_panes(&app, 0);
+        let _ = app.update(Message::PaneDragPress(ids[0]));
+        let _ = app.update(Message::PaneDragMove(iced::Point::new(0.0, 0.0)));
+        let _ = app.update(Message::PaneDragMove(iced::Point::new(200.0, 0.0)));
+        let _ = app.update(Message::PaneDrop(panedrag::Msg::Hover(ids[1], Some(panelayout::Zone::Center))));
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.pane_drag.is_none());
+        let _ = app.update(Message::PaneDragRelease);
+        assert_eq!(tab_panes(&app, 0), ids);
+        // On itself, or on nothing: no change.
+        drag_to(&mut app, ids[0], ids[0], panelayout::Zone::Center);
+        assert_eq!(tab_panes(&app, 0), ids);
+        let _ = app.update(Message::PaneDragPress(ids[0]));
+        let _ = app.update(Message::PaneDragMove(iced::Point::new(0.0, 0.0)));
+        let _ = app.update(Message::PaneDragMove(iced::Point::new(200.0, 0.0)));
+        let _ = app.update(Message::PaneDragRelease);
+        assert_eq!(tab_panes(&app, 0), ids);
+    }
+
+    #[test]
+    fn no_drag_while_maximised_or_after_a_tab_switch_or_alone() {
+        let mut app = app();
+        let only = app.focused().id;
+        let _ = app.update(Message::PaneDragPress(only));
+        assert!(app.pane_drag.is_none(), "a lone pane has nowhere to go");
+
+        let mut app = app_with_panes(2);
+        let ids = tab_panes(&app, 0);
+        chord(&mut app, "Z");
+        let _ = app.update(Message::PaneDragPress(ids[0]));
+        assert!(app.pane_drag.is_none());
+        chord(&mut app, "Z");
+
+        let _ = app.update(Message::PaneDragPress(ids[0]));
+        assert!(app.pane_drag.is_some());
+        chord(&mut app, "T");
+        assert!(app.pane_drag.is_none(), "another tab ends the drag");
+    }
+
+    #[test]
+    fn a_dragged_pane_that_closes_ends_the_drag() {
+        let mut app = app_with_panes(2);
+        let ids = tab_panes(&app, 0);
+        let _ = app.update(Message::PaneDragPress(ids[0]));
+        let handle = app.locate(ids[0]).unwrap().1;
+        let _ = app.close_pane(handle);
+        let _ = app.update(Message::PaneDragRelease);
+        assert!(app.pane_drag.is_none());
+        assert_eq!(app.tab().panes.len(), 1);
+    }
+
+    #[test]
+    fn maximised_and_drag_views_build_in_both_schemes() {
+        let cases = [(colors::Scheme::PatinaDark, 100), (colors::Scheme::PatinaLight, 100), (colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)];
+        for (scheme, percent) in cases {
+            colors::set_scheme(scheme);
+            theme::dim::set_ui_scale(percent);
+            let mut app = app_with_panes(3);
+            let ids = tab_panes(&app, 0);
+            let _ = app.update(Message::PaneDragPress(ids[0]));
+            let _ = app.update(Message::PaneDragMove(iced::Point::new(0.0, 0.0)));
+            let _ = app.update(Message::PaneDragMove(iced::Point::new(50.0, 0.0)));
+            assert!(app.pane_drag.is_some_and(|d| d.is_active()));
+            let _ = app.view();
+            let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+            chord(&mut app, "Z");
+            let _ = app.view();
+            // With a broadcast pill, a live mark and a name next to the maximised pill.
+            chord(&mut app, "B");
+            app.focused_mut().live = true;
+            app.focused_mut().name = Some("web".into());
+            let _ = app.view();
+        }
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        theme::dim::set_ui_scale(100);
     }
 }

@@ -399,6 +399,7 @@ mod tests {
             can_jump_prompts: true,
             has_selection: true,
             several_panes: true,
+            maximised: false,
         })
     }
 
@@ -668,6 +669,7 @@ mod tests {
             can_jump_prompts: false,
             has_selection: false,
             several_panes: false,
+            maximised: false,
         });
         let page = built.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
         assert_eq!(page.title, "Einstellungen: Darstellung");

@@ -4,4 +4,6 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     ("Rename pane", "Pane umbenennen"),
     ("Pane name", "Name des Panes"),
+    ("Maximise pane", "Pane maximieren"),
+    ("maximised", "maximiert"),
 ];
