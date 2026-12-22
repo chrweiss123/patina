@@ -250,13 +250,13 @@ pub fn terminal(data: &[u8]) {
     // What drawing and hovering look at.
     let ids = {
         let term = session.term.lock();
-        // The prompt's user@host, as the app reads it after output and draws its pills.
+        // The prompt's user@host, as the app reads it after output and colours it.
         let mut prompt = crate::userhost::Tracker::default();
         let _ = prompt.refresh(&*term, session.blocks());
-        for pill in prompt.pills(&*term, "-live-", false) {
+        for tint in prompt.tints(&*term, "-live-", false) {
             assert!(
-                pill.row < size.lines && pill.first < pill.last && pill.last <= size.columns,
-                "a pill outside the grid: {pill:?}"
+                tint.row < size.lines && tint.first < tint.last && tint.last <= size.columns,
+                "a coloured name outside the grid: {tint:?}"
             );
         }
         let mut blocks = blocks::lock(session.blocks());

@@ -3807,8 +3807,7 @@ impl App {
                         usize::from(current.num_lines),
                     )
                 {
-                    pane.session.resize(grid, cell_pixels(metrics));
-                    pane.search_after_reflow();
+                    pane.resize_grid(grid, metrics);
                 }
                 pane.cache.clear();
             }
@@ -5814,8 +5813,8 @@ impl App {
 
     /// Follows the setting for the prompt's `user@host`: switched off, every pane forgets what
     /// its prompts showed (and loses the header row if nothing else needs it); on, every pane
-    /// looks at its prompt right away. The pills are drawn again either way (the live pattern
-    /// decides their colour).
+    /// looks at its prompt right away. The prompts' names are drawn again either way (the live
+    /// pattern decides their colour).
     fn apply_user_host(&mut self) {
         let enabled = self.settings.terminal.highlight_user_host;
         let metrics = self.metrics;
@@ -5823,7 +5822,7 @@ impl App {
             let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
             for (handle, pane) in tab.panes.iter_mut() {
                 let broadcasting = broadcast || maximised == Some(*handle);
-                if pane.prompt.has_pills() {
+                if pane.prompt.has_tints() {
                     pane.cache.clear();
                 }
                 if enabled {
@@ -7434,7 +7433,8 @@ impl Pane {
         }
         if had_strip != self.has_strip(broadcasting) {
             self.strip_changed(had_strip, broadcasting, metrics);
-            // The new row resized the grid (see `search_after_reflow`): look again now.
+            // The new row resized the grid (see `resize_grid`); a look the busy terminal
+            // put off is made now.
             if self.prompt_due {
                 self.look_at_prompt();
             }
@@ -7477,8 +7477,7 @@ impl Pane {
                 usize::from(current.num_lines),
             )
         {
-            self.session.resize(grid, cell_pixels(metrics));
-            self.search_after_reflow();
+            self.resize_grid(grid, metrics);
         }
     }
 
@@ -7494,20 +7493,37 @@ impl Pane {
                 f32::from(current.num_lines) * old.height,
             )
         };
-        self.session.resize(grid_size(area, new), cell_pixels(new));
-        self.search_after_reflow();
+        self.resize_grid(grid_size(area, new), new);
         self.cache.clear();
     }
 
-    /// A resize rewraps the lines and renumbers them; an open search must find its
-    /// matches again right away, not only with the next output. The prompt is looked at
-    /// again too (a wider grid moves the rows its pills are on; `userhost::Tracker::refresh`).
-    fn search_after_reflow(&mut self) {
+    /// Gives the grid a new size and reports it to the shell. A resize rewraps the lines and
+    /// renumbers them; an open search must find its matches again right away, not only with
+    /// the next output. The prompt is looked at right before and right after it, with the
+    /// terminal locked throughout (`userhost::Tracker::before_resize`): a prompt of several
+    /// rows keeps its coloured `user@host`, and no output can come in between.
+    fn resize_grid(&mut self, grid: GridSize, metrics: CellMetrics) {
+        if self.prompt.header_row() {
+            let blocks = Arc::clone(self.session.blocks());
+            let prompt = &mut self.prompt;
+            let mut changed = false;
+            self.session
+                .resize_watched(grid, cell_pixels(metrics), |term, resized| {
+                    changed |= if resized {
+                        prompt.refresh(term, &blocks)
+                    } else {
+                        prompt.before_resize(term, &blocks)
+                    };
+                });
+            self.prompt_due = false;
+            if changed {
+                self.cache.clear();
+            }
+        } else {
+            self.session.resize(grid, cell_pixels(metrics));
+        }
         if let Some(search) = &mut self.search {
             search.reflowed(&self.session.term.lock());
-        }
-        if self.prompt.header_row() {
-            self.prompt_due = true;
         }
     }
 }

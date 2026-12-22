@@ -449,6 +449,27 @@ impl Session {
         }
     }
 
+    /// Like [`Session::resize`]; `look` sees the terminal right before (`false`) and right
+    /// after (`true`) the resize, which keeps it locked in between: no output comes between
+    /// the two looks.
+    pub fn resize_watched(
+        &mut self,
+        size: GridSize,
+        cell: (u16, u16),
+        mut look: impl FnMut(&Term<Listener>, bool),
+    ) {
+        self.window_size = window_size(size, cell);
+        {
+            let mut term = self.term.lock();
+            look(&term, false);
+            term.resize(size);
+            look(&term, true);
+        }
+        if let Some(io) = &mut self.io {
+            io.notifier.on_resize(self.window_size);
+        }
+    }
+
     /// Current working directory of the shell (for new panes), if it can be determined.
     pub fn working_directory(&self) -> Option<PathBuf> {
         std::fs::read_link(format!("/proc/{}/cwd", self.io.as_ref()?.child_pid)).ok()

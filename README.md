@@ -313,7 +313,8 @@ place is tried, and without one the shell starts without integration. The script
 `PS1` / prompt functions, do nothing twice (also in nested shells) and only act
 when `TERM_PROGRAM=patina` (Patina sets it, together with
 `TERM_PROGRAM_VERSION`, in every pane). They do not use bash-preexec; the bash
-script needs bash 4.4 or newer. Over ssh nothing is installed on the remote
+script needs bash 4.4 or newer, and with bash 5.1 or newer its marks survive a
+`source ~/.bashrc` that sets `PS1` and `PROMPT_COMMAND` anew. Over ssh nothing is installed on the remote
 side; a remote shell that prints the same sequences is recognised as well.
 
 ### Notifications
@@ -342,10 +343,11 @@ notification per pane every 5 seconds and five per minute are sent.
 
 ### user@host in the prompt
 
-Setting **Terminal, Shell, Highlight user@host** (`[terminal]
+Setting **Terminal, Shell, Highlight user@host in the prompt** (`[terminal]
 highlight_user_host`, on by default). The `user@host` of the newest prompt
-gets a pill behind it in the terminal and is shown in the pane's header row
-next to its name: verdigris, copper for root (user `root` or a `#` prompt),
+is drawn in bold colour in the terminal (no background; at least 4.5:1 on
+every scheme) and is shown in the pane's header row next to its name:
+verdigris, copper for root (user `root` or a `#` prompt),
 red for a live host (the same `live_pattern` as the LIVE mark, matched
 against the host name the prompt shows, often the short one). In a pane
 opened as a live host every prompt is red. It follows `sudo -i`, `su`, `ssh`
@@ -356,7 +358,10 @@ and `exit`: the newest prompt decides.
 - Elsewhere (ssh, tsh, root shells) only the line the cursor is on counts,
   only left of the cursor, and only if it ends there like a prompt:
   `[user@host dir]$ `, `user@host:dir$ `, `user@host dir # ` (also `%`, `>`;
-  a `(venv) ` in front is fine). Text in the middle of the output never matches.
+  a `(venv) ` in front is fine). Text in the middle of the output never matches,
+  nor does a prompt after text that output left on the row (`chris@laptop:~`
+  before a bare `$ `), as far as Patina saw that text before the prompt came.
+- Resizing the window keeps the highlight, also for prompts of several rows.
 - While a command runs, or once the prompt is not recognised, the label may be
   out of date: verdigris turns grey until the next recognised prompt (copper
   and red stay).
