@@ -148,9 +148,17 @@ pub(crate) fn error_hint<'a>(message: String) -> Element<'a, Message> {
 }
 
 pub(crate) fn switch<'a>(on: bool, change: impl Fn(bool) -> Change + 'a) -> Element<'a, Message> {
+    switch_with(on, move |value| Message::Set(change(value)))
+}
+
+/// A switch that sends a message of its page.
+pub(crate) fn switch_with<'a>(
+    on: bool,
+    message: impl Fn(bool) -> Message + 'a,
+) -> Element<'a, Message> {
     // Enter and Space flip the switch like a click does.
-    let flipped = Message::Set(change(!on));
-    let toggler = overlay::switch_bare(on, move |value| Message::Set(change(value)));
+    let flipped = message(!on);
+    let toggler = overlay::switch_bare(on, message);
     focus::control(toggler, Spec::press(Some(flipped)), dim::scaled(10.0))
 }
 
@@ -373,6 +381,48 @@ pub(crate) fn button_of<'a>(
         Spec::press(on_press),
         dim::radius_button(),
     )
+}
+
+/// A hint line in the weak colour.
+pub(crate) fn muted<'a>(content: String) -> Element<'a, Message> {
+    overlay::hint(content)
+}
+
+/// A row of a list on a settings page (snippets, layouts): the name, a hint at the right in
+/// the weak colour. A keyboard stop of `group`; pressing it sends `message`.
+pub(crate) fn list_row<'a>(
+    group: u32,
+    message: Message,
+    name: String,
+    hint: String,
+    selected: bool,
+) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let content = row![
+        container(
+            text(name)
+                .size(dim::font_ui())
+                .wrapping(text::Wrapping::None)
+        )
+        .width(Length::FillPortion(1)),
+        container(
+            text(hint)
+                .size(dim::font_caption())
+                .color(t.text_weak)
+                .wrapping(text::Wrapping::None)
+        )
+        .width(Length::FillPortion(1)),
+    ]
+    .spacing(dim::space_l())
+    .align_y(iced::Alignment::Center);
+    let radius = dim::radius_button();
+    let item = button(container(content).center_y(Length::Fill))
+        .on_press(message.clone())
+        .width(Length::Fill)
+        .height(Length::Fixed(dim::menu_row_height()))
+        .padding([0.0, dim::scaled(10.0)])
+        .style(overlay::row_style(selected, radius));
+    focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
 
 /// An entry of a pick list: the value and the text shown for it.
@@ -1085,14 +1135,27 @@ pub fn terminal<'a>(
         section(Some(tr("Scrollback and selection")), history),
         section(
             Some(tr("Shell")),
-            vec![setting(
-                tr("Shell integration").to_owned(),
-                Some(
-                    tr("Marks prompts and commands in new bash, zsh and fish panes (separators, exit marker, duration; jump with Ctrl+Shift+Up/Down). Only plain local shells are set up; applies to new panes.")
-                        .to_owned(),
+            vec![
+                setting(
+                    tr("Shell integration").to_owned(),
+                    Some(
+                        tr("Marks prompts and commands in new bash, zsh and fish panes (separators, exit marker, duration; jump with Ctrl+Shift+Up/Down). Only plain local shells are set up; applies to new panes.")
+                            .to_owned(),
+                    ),
+                    switch(settings.shell.integration, Change::ShellIntegration),
                 ),
-                switch(settings.shell.integration, Change::ShellIntegration),
-            )],
+                setting(
+                    tr("Highlight user@host").to_owned(),
+                    Some(
+                        tr("Marks user@host in the prompt (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts.")
+                            .to_owned(),
+                    ),
+                    switch(
+                        settings.terminal.highlight_user_host,
+                        Change::HighlightUserHost,
+                    ),
+                ),
+            ],
         ),
         section(Some(tr("Notifications")), notification_rows(settings)),
         section(Some(tr("Recording")), crate::settings_hosts::recording_rows(hosts, settings)),

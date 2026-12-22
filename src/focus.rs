@@ -273,6 +273,8 @@ pub enum Scope {
     WhatsNew,
     Bars,
     SnippetCard,
+    /// The question before protected tabs are closed.
+    CloseConfirm,
 }
 
 /// What a control sends when it is activated or adjusted.

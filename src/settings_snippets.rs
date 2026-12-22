@@ -19,7 +19,7 @@ use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, error_hint, field, page, section, setting, switch, SaveTimer,
+    button_of, error_hint, field, list_row, muted, page, section, setting, switch, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::snippets::{self, Snippets};
@@ -270,10 +270,6 @@ fn msg(msg: Msg) -> Message {
     Message::Snippets(msg)
 }
 
-fn muted<'a>(content: String) -> Element<'a, Message> {
-    overlay::hint(content)
-}
-
 fn action_button<'a>(
     label: &'static str,
     on_press: Option<Msg>,
@@ -307,7 +303,7 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
     for (index, snippet) in snippets.list.iter().enumerate() {
         rows.push(list_row(
             group,
-            index,
+            msg(Msg::Select(index)),
             snippet.name.clone(),
             snippets::hint_of(snippet),
             state.selected == Some(index),
@@ -374,42 +370,6 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
         .spacing(dim::space_m())
         .into()],
     )
-}
-
-fn list_row<'a>(
-    group: u32,
-    index: usize,
-    name: String,
-    hint: String,
-    selected: bool,
-) -> Element<'a, Message> {
-    let t = theme::tokens();
-    let content = row![
-        container(
-            text(name)
-                .size(dim::font_ui())
-                .wrapping(text::Wrapping::None)
-        )
-        .width(Length::FillPortion(1)),
-        container(
-            text(hint)
-                .size(dim::font_caption())
-                .color(t.text_weak)
-                .wrapping(text::Wrapping::None)
-        )
-        .width(Length::FillPortion(1)),
-    ]
-    .spacing(dim::space_l())
-    .align_y(iced::Alignment::Center);
-    let message = msg(Msg::Select(index));
-    let radius = dim::radius_button();
-    let item = iced::widget::button(container(content).center_y(Length::Fill))
-        .on_press(message.clone())
-        .width(Length::Fill)
-        .height(Length::Fixed(dim::menu_row_height()))
-        .padding([0.0, dim::scaled(10.0)])
-        .style(overlay::row_style(selected, radius));
-    focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
 
 fn editor_section<'a>(

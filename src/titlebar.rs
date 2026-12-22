@@ -16,7 +16,8 @@ use iced::mouse::Interaction;
 use iced::mouse::ScrollDelta;
 use iced::widget::canvas::{Cache, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
 use iced::widget::scrollable::{self, AbsoluteOffset, Scrollbar};
-use iced::widget::{button, container, mouse_area, responsive, row, stack, text, Space};
+use iced::widget::text_input;
+use iced::widget::{button, container, float, mouse_area, responsive, row, stack, text, Space};
 use iced::window::Direction;
 use iced::{
     Background, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme,
@@ -71,14 +72,8 @@ fn top_corner() -> f32 {
 }
 
 /// Where the menu of profiles opens: below the "+" button (window coordinates).
-pub fn profile_menu_origin(window_width: f32, tab_count: usize) -> iced::Point {
-    let strip = strip_layout(window_width, tab_count);
-    let x = dim::bar_pad_left()
-        + dim::logo()
-        + dim::bar_gap()
-        + dim::tabs_inset()
-        + strip.viewport
-        + dim::tab_gap();
+pub fn profile_menu_origin(strip: &StripLayout) -> iced::Point {
+    let x = strip_origin() + strip.viewport + dim::tab_gap();
     iced::Point::new(x, dim::header_height() - dim::space_xs())
 }
 
@@ -112,9 +107,19 @@ const LOGO_CURSOR: Color = Color::from_rgb(
 pub enum Event {
     /// Tab clicked (also the start of a drag).
     SelectTab(TabId),
+    /// The button was let go over a tab (the end of a click or a drag).
+    TabRelease,
     CloseTab(TabId),
     /// Pointer enters a tab or leaves all of them.
     HoverTab(Option<TabId>),
+    /// Double click on a tab: rename it.
+    RenameTab(TabId),
+    /// Right click on a tab: its menu.
+    TabMenu(TabId),
+    /// The text of the tab's rename field changed.
+    RenameInput(String),
+    /// Enter in the tab's rename field.
+    RenameCommit,
     NewTab,
     /// The arrow beside "+" (or a right click on it): choose the profile of the new tab.
     NewTabMenu,
@@ -153,6 +158,24 @@ pub struct TabLabel {
     pub select: f32,
     /// A long command finished here while the tab was in the background.
     pub finished: Option<TabMark>,
+    /// Pinned: narrow, at the left, only the status dot and the name.
+    pub pinned: bool,
+    /// Drawn this far (pixels) right of its slot: the lifted tab under the pointer, or a tab
+    /// still sliding into its new slot. 0 at rest.
+    pub shift: f32,
+    /// The tab is lifted out of the strip (dragged): its slot shows the insert mark.
+    pub lifted: bool,
+    /// The colour the user marked the tab with.
+    pub color: Option<crate::session_state::TabColor>,
+    /// Closing the tab asks first: a lock beside the name.
+    pub protected: bool,
+}
+
+/// The inline field while a tab is renamed.
+pub struct TabRename<'a> {
+    pub tab: TabId,
+    pub id: &'a iced::widget::Id,
+    pub value: &'a str,
 }
 
 /// The colour of a tab's status dot.
@@ -195,7 +218,7 @@ pub struct Bar<'a> {
     pub tabs: &'a [TabLabel],
     pub active: TabId,
     pub hovered: Option<TabId>,
-    /// Tab currently being moved with the mouse.
+    /// Tab currently pressed or moved with the mouse.
     pub dragging: Option<TabId>,
     pub window_width: f32,
     pub maximized: bool,
@@ -203,6 +226,8 @@ pub struct Bar<'a> {
     pub broadcast: Option<BroadcastInfo>,
     /// The focused pane's search bar is open.
     pub search_open: bool,
+    /// A tab is being renamed.
+    pub rename: Option<TabRename<'a>>,
 }
 
 /// Rough advance of a character in Inter, in em. Slightly generous, so a
@@ -255,24 +280,40 @@ pub fn fit_title(title: &str, max_width: f32, size: f32) -> String {
 /// Geometry of the tab strip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StripLayout {
-    /// Width of one tab.
+    /// Width of one unpinned tab.
     pub tab_width: f32,
+    /// Width of one pinned tab (narrow: status dot and name).
+    pub pinned_width: f32,
+    /// Number of pinned tabs (they come first).
+    pub pinned: usize,
     /// Visible width of the strip.
     pub viewport: f32,
     /// Total width of all tabs.
     pub content: f32,
 }
 
-/// Tabs share the available space evenly, between `TAB_MIN_WIDTH` and
-/// `TAB_MAX_WIDTH`; what does not fit scrolls.
-pub fn strip_layout(window_width: f32, tab_count: usize) -> StripLayout {
-    let count = tab_count.max(1) as f32;
+/// Pinned tabs have a fixed narrow width; the others share the rest of the available
+/// space evenly, between `TAB_MIN_WIDTH` and `TAB_MAX_WIDTH`; what does not fit scrolls.
+pub fn strip_layout(window_width: f32, tab_count: usize, pinned: usize) -> StripLayout {
+    let tab_count = tab_count.max(1);
+    let pinned = pinned.min(tab_count);
+    let count = tab_count as f32;
     let gaps = (count - 1.0) * dim::tab_gap();
     let available = (window_width - chrome_width()).max(0.0);
-    let tab_width = ((available - gaps) / count).clamp(dim::tab_min_width(), dim::tab_max_width());
-    let content = count * tab_width + gaps;
+    let pinned_width = dim::tab_pinned_width();
+    let pinned_room = pinned as f32 * pinned_width;
+    let others = (tab_count - pinned) as f32;
+    let tab_width = if others > 0.0 {
+        ((available - gaps - pinned_room) / others)
+            .clamp(dim::tab_min_width(), dim::tab_max_width())
+    } else {
+        dim::tab_max_width()
+    };
+    let content = pinned_room + others * tab_width + gaps;
     StripLayout {
         tab_width,
+        pinned_width,
+        pinned,
         viewport: content.min(available),
         content,
     }
@@ -289,10 +330,27 @@ impl StripLayout {
         offset.clamp(0.0, self.max_offset())
     }
 
+    /// Width of the tab at `index`.
+    pub fn slot_width(&self, index: usize) -> f32 {
+        if index < self.pinned {
+            self.pinned_width
+        } else {
+            self.tab_width
+        }
+    }
+
+    /// Left edge of the tab at `index` in strip coordinates.
+    pub fn slot_left(&self, index: usize) -> f32 {
+        let gap = dim::tab_gap();
+        let pinned = index.min(self.pinned) as f32;
+        let others = index.saturating_sub(self.pinned) as f32;
+        pinned * (self.pinned_width + gap) + others * (self.tab_width + gap)
+    }
+
     /// The smallest scroll from `offset` that shows the tab at `index` completely.
     pub fn ensure_visible(&self, offset: f32, index: usize) -> f32 {
-        let left = index as f32 * (self.tab_width + dim::tab_gap());
-        let right = left + self.tab_width;
+        let left = self.slot_left(index);
+        let right = left + self.slot_width(index);
         let offset = self.clamp(offset);
         let target = if left < offset {
             left
@@ -303,6 +361,16 @@ impl StripLayout {
         };
         self.clamp(target)
     }
+}
+
+/// Left edge of the tab strip in window coordinates (before scrolling).
+fn strip_origin() -> f32 {
+    dim::bar_pad_left() + dim::logo() + dim::bar_gap() + dim::tabs_inset()
+}
+
+/// A window x position in strip coordinates, with the strip scrolled by `scroll`.
+pub fn strip_x(window_x: f32, scroll: f32) -> f32 {
+    window_x - strip_origin() + scroll
 }
 
 /// Offset change for a wheel event: wheel down (negative `y`) scrolls right.
@@ -333,6 +401,12 @@ fn title_width(tab_width: f32) -> f32 {
         - dim::status_dot()
         - 2.0 * dim::space_m()
         - dim::tab_close_button()
+}
+
+/// Width available for a pinned tab's name: the tab minus its padding, the status dot and
+/// the gap after it.
+fn pinned_title_width(tab_width: f32) -> f32 {
+    tab_width - dim::tab_padding_x() - dim::space_m() - dim::status_dot() - dim::space_m()
 }
 
 /// The logo mark, drawn as vectors in the design's 256-unit grid.
@@ -557,8 +631,18 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     let active = tab.id == bar.active;
     let dragged = bar.dragging == Some(tab.id);
     let hovered = bar.hovered == Some(tab.id);
-    let show_close = active || hovered;
-    let label = text(fit_title(&tab.title, title_width(width), dim::font_ui()))
+    // A pinned tab has no close button (closing it takes its menu or the shortcut).
+    let show_close = (active || hovered) && !tab.pinned;
+    let room = if tab.pinned {
+        pinned_title_width(width)
+    } else {
+        title_width(width)
+    } - if tab.protected {
+        dim::scaled(12.0) + dim::space_m()
+    } else {
+        0.0
+    };
+    let label = text(fit_title(&tab.title, room, dim::font_ui()))
         .size(dim::font_ui())
         .font(if active {
             fonts::UI_MEDIUM
@@ -573,7 +657,27 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         } else {
             t.text_tertiary
         });
-    let label = container(label).width(Length::Fill).clip(true);
+    let label: Element<'static, Event> = match bar.rename.as_ref().filter(|r| r.tab == tab.id) {
+        Some(rename) => text_input(tr("Tab name"), rename.value)
+            .id(rename.id.clone())
+            .on_input(Event::RenameInput)
+            .on_submit(Event::RenameCommit)
+            .size(dim::font_ui())
+            .padding([dim::scaled(1.0), dim::space_xs()])
+            .width(Length::Fill)
+            .style(rename_style)
+            .into(),
+        None => container(label).width(Length::Fill).clip(true).into(),
+    };
+    let lock = tab.protected.then(|| {
+        Element::from(glyph_canvas(
+            Glyph::Lock,
+            t.text_tertiary,
+            Some(dim::scaled(12.0)),
+            dim::scaled(12.0),
+            dim::scaled(12.0),
+        ))
+    });
     let close_size = dim::tab_close_button();
     let close: Element<'static, Event> = if show_close {
         icon_button(
@@ -589,7 +693,12 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     } else {
         Space::new().width(close_size).height(close_size).into()
     };
-    let content = row![status_dot(tab.status()), label, close]
+    let mut content = row![status_dot(tab.status()), label];
+    content = content.extend(lock);
+    if !tab.pinned {
+        content = content.push(close);
+    }
+    let content = content
         .spacing(dim::space_m())
         .padding(Padding {
             top: 0.0,
@@ -627,12 +736,117 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
                 ..container::Style::default()
             }
         });
-    mouse_area(body)
+    let body: Element<'static, Event> = match tab.color {
+        Some(color) => stack![body, color_mark(color, width)].into(),
+        None => body.into(),
+    };
+    let area = mouse_area(body)
         .on_press(Event::SelectTab(tab.id))
-        .on_middle_press(Event::CloseTab(tab.id))
+        .on_release(Event::TabRelease)
+        .on_double_click(Event::RenameTab(tab.id))
+        .on_right_press(Event::TabMenu(tab.id))
         .on_enter(Event::HoverTab(Some(tab.id)))
         .on_exit(Event::HoverTab(None))
-        .interaction(Interaction::Pointer)
+        .interaction(Interaction::Pointer);
+    // A middle click closes an unpinned tab; a pinned one is not closed by accident.
+    let area = if tab.pinned {
+        area
+    } else {
+        area.on_middle_press(Event::CloseTab(tab.id))
+    };
+    lifted(area.into(), tab, width)
+}
+
+/// The colour the user marked a tab with: a short bar at its bottom edge.
+fn color_mark(color: crate::session_state::TabColor, width: f32) -> Element<'static, Event> {
+    let inset = dim::radius_button_large();
+    let thickness = dim::scaled_hairline(3.0);
+    let bar = container(Space::new())
+        .width((width - 2.0 * inset).max(0.0))
+        .height(thickness)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(crate::tabmenu::color_of(color))),
+            border: Border {
+                radius: (thickness / 2.0).into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    container(bar)
+        .width(width)
+        .height(dim::tab_height())
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Bottom)
+        .padding(Padding {
+            bottom: dim::scaled(2.0),
+            ..Padding::ZERO
+        })
+        .into()
+}
+
+fn rename_style(_: &Theme, status: text_input::Status) -> text_input::Style {
+    let t = theme::tokens();
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    text_input::Style {
+        background: Background::Color(t.fill_faint),
+        border: Border {
+            color: if focused { t.verdigris_border } else { t.line },
+            width: dim::border_width(),
+            radius: dim::radius_small().into(),
+        },
+        icon: t.text_tertiary,
+        placeholder: t.text_weak,
+        value: t.text,
+        selection: t.verdigris_soft_strong,
+    }
+}
+
+/// How far (design pixels) a dragged tab is lifted above the strip.
+const LIFT_PX: f32 = 2.0;
+
+/// A tab in its slot: as it is at rest; drawn `shift` pixels to the side while it slides;
+/// lifted with a shadow over the insert mark in its slot while it is dragged.
+fn lifted(
+    tab_element: Element<'static, Event>,
+    tab: &TabLabel,
+    width: f32,
+) -> Element<'static, Event> {
+    let shift = tab.shift;
+    if tab.lifted {
+        let lift = dim::scaled(LIFT_PX);
+        let floating = float(tab_element)
+            .translate(move |_, _| iced::Vector::new(shift, -lift))
+            .style(|_| float::Style {
+                shadow: theme::shadow_tab_lifted(),
+                shadow_border_radius: dim::radius_button_large().into(),
+            });
+        stack![insert_mark(width), floating].into()
+    } else if shift != 0.0 {
+        float(tab_element)
+            .translate(move |_, _| iced::Vector::new(shift, 0.0))
+            .into()
+    } else {
+        tab_element
+    }
+}
+
+/// Where the dragged tab lands: its slot, outlined.
+fn insert_mark(width: f32) -> Element<'static, Event> {
+    container(Space::new())
+        .width(width)
+        .height(dim::tab_height())
+        .style(|_| {
+            let t = theme::tokens();
+            container::Style {
+                background: Some(Background::Color(t.verdigris_soft)),
+                border: Border {
+                    color: t.verdigris_border_soft,
+                    width: dim::border_width(),
+                    radius: dim::radius_button_large().into(),
+                },
+                ..container::Style::default()
+            }
+        })
         .into()
 }
 
@@ -640,7 +854,8 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
 /// broadcast and settings, and the round window buttons.
 pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let t = theme::tokens();
-    let layout = strip_layout(bar.window_width, bar.tabs.len());
+    let pinned = bar.tabs.iter().take_while(|tab| tab.pinned).count();
+    let layout = strip_layout(bar.window_width, bar.tabs.len(), pinned);
     let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
     let mut tabs = row![]
         .spacing(dim::tab_gap())
@@ -651,8 +866,8 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
             left: 0.0,
         })
         .align_y(iced::Alignment::Center);
-    for tab in bar.tabs {
-        tabs = tabs.push(tab_view(bar, tab, layout.tab_width));
+    for (index, tab) in bar.tabs.iter().enumerate() {
+        tabs = tabs.push(tab_view(bar, tab, layout.slot_width(index)));
     }
     // The strip scrolls (wheel handling is in `Bar` below); "+" stays next to it.
     let strip = iced::widget::scrollable(tabs)
@@ -938,12 +1153,12 @@ mod tests {
 
     #[test]
     fn more_tabs_mean_less_room_for_titles() {
-        let one = title_width(strip_layout(1200.0, 1).tab_width);
-        let many = title_width(strip_layout(1200.0, 12).tab_width);
+        let one = title_width(strip_layout(1200.0, 1, 0).tab_width);
+        let many = title_width(strip_layout(1200.0, 12, 0).tab_width);
         assert!(many < one);
         assert!(many > 0.0);
         // With one tab the maximum width limits, not the window.
-        assert_eq!(one, title_width(strip_layout(3000.0, 1).tab_width));
+        assert_eq!(one, title_width(strip_layout(3000.0, 1, 0).tab_width));
     }
 
     fn state(hover: f32, select: f32, dragged: bool) -> TabState {
@@ -1014,6 +1229,11 @@ mod tests {
             hover: 0.0,
             select: 0.0,
             finished: None,
+            pinned: false,
+            shift: 0.0,
+            lifted: false,
+            color: None,
+            protected: false,
         }
     }
 
@@ -1137,7 +1357,7 @@ mod tests {
         // The strip leaves room for the broadcast button in its wide form.
         assert!(bar_controls(1000.0).iter().all(|c| c.x >= 0.0));
         let width = 1000.0;
-        let layout = strip_layout(width, 30);
+        let layout = strip_layout(width, 30, 0);
         assert!(layout.content > layout.viewport);
         let wide_controls = controls_width() + broadcast_extra();
         // Everything in the row with the strip at full size and the wide broadcast button.
@@ -1201,7 +1421,7 @@ mod tests {
 
     #[test]
     fn few_tabs_fit_without_scrolling() {
-        let layout = strip_layout(1400.0, 3);
+        let layout = strip_layout(1400.0, 3, 0);
         assert_eq!(layout.tab_width, dim::tab_max_width());
         assert_eq!(layout.viewport, layout.content);
         assert_eq!(layout.clamp(500.0), 0.0);
@@ -1209,7 +1429,7 @@ mod tests {
 
     #[test]
     fn many_tabs_keep_their_minimum_width_and_scroll() {
-        let layout = strip_layout(1000.0, 20);
+        let layout = strip_layout(1000.0, 20, 0);
         assert_eq!(layout.tab_width, dim::tab_min_width());
         assert!(layout.content > layout.viewport);
         assert!(layout.viewport <= 1000.0 - chrome_width() + 0.01);
@@ -1220,7 +1440,7 @@ mod tests {
 
     #[test]
     fn active_tab_is_scrolled_into_view() {
-        let layout = strip_layout(1000.0, 20);
+        let layout = strip_layout(1000.0, 20, 0);
         let step = layout.tab_width + dim::tab_gap();
         // Already visible: no change.
         assert_eq!(layout.ensure_visible(0.0, 0), 0.0);
@@ -1243,6 +1463,31 @@ mod tests {
     }
 
     #[test]
+    fn pinned_tabs_are_narrow_and_come_first() {
+        let layout = strip_layout(1400.0, 4, 2);
+        let gap = dim::tab_gap();
+        assert_eq!(layout.slot_width(0), dim::tab_pinned_width());
+        assert_eq!(layout.slot_width(2), layout.tab_width);
+        assert!(layout.tab_width > layout.pinned_width);
+        assert_eq!(layout.slot_left(1), dim::tab_pinned_width() + gap);
+        assert_eq!(
+            layout.slot_left(3),
+            2.0 * (dim::tab_pinned_width() + gap) + layout.tab_width + gap
+        );
+        assert_eq!(
+            layout.content,
+            layout.slot_left(3) + layout.tab_width,
+            "the content ends with the last tab"
+        );
+        // Only pinned tabs: no room is shared out.
+        let only = strip_layout(1400.0, 2, 5);
+        assert_eq!(only.pinned, 2);
+        assert_eq!(only.content, 2.0 * dim::tab_pinned_width() + gap);
+        // Window coordinates to strip coordinates.
+        assert_eq!(strip_x(strip_origin() + 30.0, 12.0), 42.0);
+    }
+
+    #[test]
     fn header_geometry_follows_the_interface_scale() {
         let base_chrome = chrome_width();
         let base_edge = dim::resize_edge();
@@ -1261,10 +1506,10 @@ mod tests {
                     "{percent}"
                 );
                 // The tab strip keeps its limits in step with the scale.
-                let layout = strip_layout(dim::scaled(1400.0), 3);
+                let layout = strip_layout(dim::scaled(1400.0), 3, 0);
                 assert_eq!(layout.tab_width, dim::tab_max_width());
                 assert_eq!(
-                    strip_layout(dim::scaled(1000.0), 20).tab_width,
+                    strip_layout(dim::scaled(1000.0), 20, 0).tab_width,
                     dim::tab_min_width()
                 );
                 // Grab zones scale and stay disjoint.

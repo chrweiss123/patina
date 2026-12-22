@@ -112,6 +112,8 @@ pub enum Key {
     PasteConfirm,
     RunConfirm,
     LinkConfirm,
+    /// The question before protected tabs are closed.
+    CloseConfirm,
     WhatsNew,
     SnippetCard,
     Menu,
@@ -121,6 +123,8 @@ pub enum Key {
     TabHover(u64),
     /// How much a tab is the active one (0..1).
     TabSelect(u64),
+    /// How far (pixels) a tab still has to slide to its slot in the strip.
+    TabShift(u64),
 }
 
 /// The transitions in flight.
@@ -164,11 +168,33 @@ impl<K: Hash + Eq + Copy> Anims<K> {
         );
     }
 
+    /// Moves `key` from `from` to `to` (whatever it was before). Does nothing while disabled.
+    pub fn animate_from(&mut self, key: K, now: Instant, duration: Duration, from: f32, to: f32) {
+        if !self.enabled {
+            return;
+        }
+        self.running.insert(
+            key,
+            Transition {
+                start: now,
+                duration,
+                from,
+                to,
+            },
+        );
+    }
+
     /// The value of `key` at `now`; `resting` when nothing is in flight for it.
     pub fn value(&self, key: K, now: Instant, resting: f32) -> f32 {
         self.running
             .get(&key)
             .map_or(resting, |transition| transition.value(now))
+    }
+
+    /// Ends the transitions in flight whose key matches at once: their values jump to the
+    /// resting value the caller passes.
+    pub fn settle(&mut self, mut matches: impl FnMut(&K) -> bool) {
+        self.running.retain(|key, _| !matches(key));
     }
 
     /// Forgets the transitions that have finished.
@@ -336,6 +362,26 @@ mod tests {
             "no jump when reversing"
         );
         assert_eq!(anims.value(Key::TabHover(1), at(base, 140), 0.0), 0.0);
+    }
+
+    #[test]
+    fn settling_ends_only_the_matching_transitions() {
+        let base = Instant::now();
+        let mut anims = Anims::<Key>::new(true);
+        anims.animate_to(Key::TabHover(1), base, TAB_DURATION, 1.0, 0.0);
+        anims.animate_to(Key::Menu, base, OVERLAY_DURATION, 1.0, 0.0);
+        anims.settle(|key| matches!(key, Key::TabHover(_)));
+        assert_eq!(
+            anims.value(Key::TabHover(1), base, 1.0),
+            1.0,
+            "jumps to rest"
+        );
+        assert!(
+            anims.value(Key::Menu, base, 1.0) < 1.0,
+            "the menu still fades"
+        );
+        anims.settle(|_| true);
+        assert!(!anims.is_active());
     }
 
     #[test]

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The small menu at the "+" button: one row per profile; a choice opens a new tab with it.
+//! The small menu at the "+" button: one row per profile (a choice opens a new tab with it),
+//! then one row per saved layout (a choice opens its tabs).
 //!
 //! The menu is a card like the context menu. The keyboard works like there: Up and
 //! Down move the highlight (wrapping), Home and End jump, Enter and Space choose, Escape
-//! closes. The logic is pure (`State`, `key`); `overlay` only draws it.
+//! closes. With more than [`MAX_ROWS`] rows the card shows a window of them with a scroll
+//! bar at its right edge; the mouse wheel moves the window, the highlight takes it along.
+//! The logic is pure (`State`, `key`, `scroll`); `overlay` only draws it.
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -11,24 +14,39 @@ use iced::widget::{button, column, container, mouse_area, opaque, responsive, ro
 use iced::{Element, Length, Padding, Point, Size};
 
 use crate::icons::{self, Glyph};
+use crate::layouts::{self, Layouts};
 use crate::overlay::{self, CardKind};
 use crate::profiles::{self, Profiles};
 use crate::theme::{self, dim};
 
-/// Most rows shown at once; with more profiles the rows around the highlight are shown.
+/// Most rows shown at once; with more rows a window of them is shown.
 pub const MAX_ROWS: usize = 12;
 
 /// A row of the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
-    /// The profile's name (the built-in one: [`profiles::BUILTIN_NAME`]).
+    /// The profile's name (the built-in one: [`profiles::BUILTIN_NAME`]) or the layout's.
     pub name: String,
     /// What the row shows as the name.
     pub label: String,
-    /// The program the profile starts, briefly (empty: the user's shell).
+    /// The program the profile starts, briefly (empty: the user's shell); for a layout its
+    /// number of tabs.
     pub detail: String,
     /// New tabs use this profile.
     pub is_default: bool,
+    /// The row is a saved layout, not a profile.
+    pub layout: bool,
+}
+
+impl Item {
+    /// What choosing the row does.
+    fn choice(&self) -> Message {
+        if self.layout {
+            Message::OpenLayout(self.name.clone())
+        } else {
+            Message::Choose(self.name.clone())
+        }
+    }
 }
 
 /// What the menu sends.
@@ -38,6 +56,10 @@ pub enum Message {
     Close,
     /// Open a tab with the profile of this name.
     Choose(String),
+    /// Open the saved layout of this name.
+    OpenLayout(String),
+    /// The mouse wheel over the menu: rows to move the window by (down is positive).
+    Scroll(i32),
 }
 
 /// The open menu.
@@ -48,6 +70,8 @@ pub struct State {
     pub items: Vec<Item>,
     /// The row the keyboard is on.
     pub highlight: Option<usize>,
+    /// The first row shown (see [`visible`]).
+    pub first: usize,
 }
 
 impl State {
@@ -56,7 +80,26 @@ impl State {
             position,
             items: items(profiles),
             highlight: None,
+            first: 0,
         }
+    }
+
+    /// The menu with a row per saved layout after the profiles.
+    pub fn with_layouts(mut self, layouts: &Layouts) -> Self {
+        self.items.extend(
+            layouts
+                .list
+                .iter()
+                .take(layouts::MAX_LAYOUTS)
+                .map(|layout| Item {
+                    name: layout.name.clone(),
+                    label: crate::palette_entries::plain(&layout.name),
+                    detail: layouts::tabs_text(layout.tabs.len()),
+                    is_default: false,
+                    layout: true,
+                }),
+        );
+        self
     }
 }
 
@@ -80,12 +123,14 @@ pub fn items(profiles: &Profiles) -> Vec<Item> {
         label: profiles::builtin_label().to_owned(),
         detail: String::new(),
         is_default: default == profiles::BUILTIN_NAME,
+        layout: false,
     }];
     items.extend(profiles.list.iter().map(|profile| Item {
         name: profile.name.clone(),
         label: profile.name.clone(),
         detail: summary(&profile.shell),
         is_default: profile.name == default,
+        layout: false,
     }));
     items
 }
@@ -97,8 +142,10 @@ pub enum Step {
     Other,
     /// Moved the highlight; the menu stays.
     Moved,
-    /// Enter or Space on a row.
+    /// Enter or Space on a profile.
     Choose(String),
+    /// Enter or Space on a layout.
+    OpenLayout(String),
     /// Escape.
     Close,
 }
@@ -116,47 +163,62 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
             Step::Other
         };
     }
-    match key {
-        Key::Named(Named::Escape) => Step::Close,
-        Key::Named(Named::ArrowDown) => {
-            state.highlight = Some(state.highlight.map_or(0, |index| (index + 1) % count));
-            Step::Moved
-        }
-        Key::Named(Named::ArrowUp) => {
-            state.highlight = Some(
-                state
-                    .highlight
-                    .map_or(count - 1, |index| (index + count - 1) % count),
-            );
-            Step::Moved
-        }
-        Key::Named(Named::Home) => {
-            state.highlight = Some(0);
-            Step::Moved
-        }
-        Key::Named(Named::End) => {
-            state.highlight = Some(count - 1);
-            Step::Moved
-        }
+    let highlight = match key {
+        Key::Named(Named::Escape) => return Step::Close,
+        Key::Named(Named::ArrowDown) => state.highlight.map_or(0, |index| (index + 1) % count),
+        Key::Named(Named::ArrowUp) => state
+            .highlight
+            .map_or(count - 1, |index| (index + count - 1) % count),
+        Key::Named(Named::Home) => 0,
+        Key::Named(Named::End) => count - 1,
         Key::Named(Named::Enter | Named::Space) => {
-            match state.highlight.and_then(|index| state.items.get(index)) {
+            return match state.highlight.and_then(|index| state.items.get(index)) {
+                Some(item) if item.layout => Step::OpenLayout(item.name.clone()),
                 Some(item) => Step::Choose(item.name.clone()),
                 None => Step::Other,
-            }
+            };
         }
-        _ => Step::Other,
+        _ => return Step::Other,
+    };
+    state.highlight = Some(highlight);
+    // The window follows the highlight.
+    if highlight < state.first {
+        state.first = highlight;
+    } else if highlight >= state.first + MAX_ROWS {
+        state.first = highlight + 1 - MAX_ROWS;
+    }
+    Step::Moved
+}
+
+/// Moves the window of shown rows by `rows` (the mouse wheel), within the list.
+pub fn scroll(state: &mut State, rows: i32) {
+    let last = state.items.len().saturating_sub(MAX_ROWS);
+    let first = i64::try_from(state.first).unwrap_or(i64::MAX) + i64::from(rows);
+    state.first = usize::try_from(first.max(0)).unwrap_or(0).min(last);
+}
+
+/// Rows for a wheel movement: a line is a row, pixels count in rows (at least one).
+pub fn wheel_rows(delta: iced::mouse::ScrollDelta) -> i32 {
+    let y = match delta {
+        iced::mouse::ScrollDelta::Lines { y, .. } => y,
+        iced::mouse::ScrollDelta::Pixels { y, .. } => y / dim::menu_row_height(),
+    };
+    // Turning the wheel away (positive) shows the rows above.
+    if y > 0.0 {
+        -(y.ceil().min(f32::from(i16::MAX)) as i32)
+    } else if y < 0.0 {
+        (-y).ceil().min(f32::from(i16::MAX)) as i32
+    } else {
+        0
     }
 }
 
-/// The rows to show: all of them, or `MAX_ROWS` around the highlight.
-pub fn visible(count: usize, highlight: Option<usize>) -> std::ops::Range<usize> {
+/// The rows to show: all of them, or `MAX_ROWS` from `first` on.
+pub fn visible(count: usize, first: usize) -> std::ops::Range<usize> {
     if count <= MAX_ROWS {
         return 0..count;
     }
-    let first = highlight
-        .unwrap_or(0)
-        .saturating_sub(MAX_ROWS - 1)
-        .min(count - MAX_ROWS);
+    let first = first.min(count - MAX_ROWS);
     first..first + MAX_ROWS
 }
 
@@ -171,13 +233,25 @@ fn padding() -> f32 {
 /// The menu as a layer over the whole window; a click outside closes it.
 pub fn overlay<'a>(state: &'a State, anim: f32) -> Element<'a, Message> {
     responsive(move |window: Size| {
-        let rows = visible(state.items.len(), state.highlight);
-        let height = rows.len() as f32 * dim::menu_row_height() + 2.0 * padding();
+        let count = state.items.len();
+        let rows = visible(count, state.first);
+        let shown = rows.len();
+        let height = shown as f32 * dim::menu_row_height() + 2.0 * padding();
         let x = state.position.x.min(window.width - width()).max(0.0);
         let y = state.position.y.min(window.height - height).max(0.0);
+        let first = rows.start;
         let list =
             column(rows.map(|index| row_of(&state.items[index], state.highlight == Some(index))))
-                .spacing(0);
+                .spacing(0)
+                .width(Length::Fill);
+        let list: Element<'_, Message> = if shown < count {
+            row![list, scroll_bar(first, shown, count)]
+                .spacing(dim::space_xxs())
+                .into()
+        } else {
+            list.into()
+        };
+        let list = mouse_area(list).on_scroll(|delta| Message::Scroll(wheel_rows(delta)));
         let card = overlay::card(list, CardKind::Menu, anim)
             .padding(padding())
             .width(Length::Fixed(width()))
@@ -199,10 +273,44 @@ pub fn overlay<'a>(state: &'a State, anim: f32) -> Element<'a, Message> {
     .into()
 }
 
-/// One row: a check mark for the default, the name, the program at the right in the weak colour.
+/// A thin bar at the right edge that shows which part of the list is in view (the hint that
+/// there are more rows).
+fn scroll_bar<'a>(first: usize, shown: usize, count: usize) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let track = shown as f32 * dim::menu_row_height();
+    let count = count.max(1) as f32;
+    let thumb = (track * shown as f32 / count)
+        .max(dim::scaled(16.0))
+        .min(track);
+    let top = ((track - thumb) * first as f32 / (count - shown as f32).max(1.0)).max(0.0);
+    let width = dim::scaled(3.0);
+    let thumb_color = t.text_weak;
+    column![
+        iced::widget::Space::new().height(Length::Fixed(top)),
+        container(iced::widget::Space::new())
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(thumb))
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(thumb_color)),
+                border: iced::Border {
+                    radius: (width / 2.0).into(),
+                    ..iced::Border::default()
+                },
+                ..container::Style::default()
+            }),
+    ]
+    .width(Length::Fixed(width))
+    .height(Length::Fixed(track))
+    .into()
+}
+
+/// One row: a check mark for the default profile (a split mark for a layout), the name, the
+/// program (the number of tabs) at the right in the weak colour.
 fn row_of(item: &Item, highlighted: bool) -> Element<'_, Message> {
     let t = theme::tokens();
-    let mark: Element<'_, Message> = if item.is_default {
+    let mark: Element<'_, Message> = if item.layout {
+        icons::icon(Glyph::SplitBeside, t.text_weak, dim::scaled(15.0))
+    } else if item.is_default {
         icons::icon(Glyph::Check, t.verdigris_text, dim::scaled(15.0))
     } else {
         container(text(""))
@@ -228,7 +336,7 @@ fn row_of(item: &Item, highlighted: bool) -> Element<'_, Message> {
         );
     }
     button(container(content).center_y(Length::Fill))
-        .on_press(Message::Choose(item.name.clone()))
+        .on_press(item.choice())
         .width(Length::Fill)
         .height(Length::Fixed(dim::menu_row_height()))
         .padding([0.0, dim::scaled(10.0)])
@@ -321,14 +429,116 @@ mod tests {
     }
 
     #[test]
-    fn long_lists_show_a_window_around_the_highlight() {
-        assert_eq!(visible(3, None), 0..3);
-        assert_eq!(visible(MAX_ROWS, Some(5)), 0..MAX_ROWS);
-        assert_eq!(visible(30, None), 0..MAX_ROWS);
-        assert_eq!(visible(30, Some(5)), 0..MAX_ROWS);
-        let range = visible(30, Some(20));
-        assert!(range.contains(&20) && range.len() == MAX_ROWS);
-        assert_eq!(visible(30, Some(29)), 18..30);
+    fn layouts_follow_the_profiles_and_open_by_name() {
+        use crate::layouts::{SavedLayout, SavedTab};
+        use crate::session_state::Layout as Tree;
+        use crate::session_state::TabOptions;
+        let pane = Tree::Pane {
+            cwd: None,
+            name: None,
+            launch: None,
+            excluded: false,
+            profile: None,
+        };
+        let layout = |name: &str, tabs: usize| SavedLayout {
+            id: crate::layouts::LayoutId::fresh(),
+            name: name.to_owned(),
+            active: 0,
+            tabs: vec![
+                SavedTab {
+                    options: TabOptions::default(),
+                    focus: 0,
+                    tree: pane.clone(),
+                };
+                tabs
+            ],
+        };
+        let layouts = Layouts {
+            list: vec![layout("Ops", 2), layout("Work", 1)],
+            start: String::new(),
+        };
+        let mut state = State::new(Point::ORIGIN, &profiles(&["Work"])).with_layouts(&layouts);
+        let shown: Vec<_> = state
+            .items
+            .iter()
+            .map(|item| (item.name.as_str(), item.layout, item.detail.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Default", false, ""),
+                ("Work", false, "zsh"),
+                ("Ops", true, "2 tabs"),
+                ("Work", true, "1 tab")
+            ]
+        );
+        // A layout with the name of a profile is still the layout.
+        assert_eq!(press(&mut state, Named::End), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::OpenLayout("Work".into())
+        );
+        assert_eq!(state.items[3].choice(), Message::OpenLayout("Work".into()));
+        assert_eq!(state.items[1].choice(), Message::Choose("Work".into()));
+        assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::OpenLayout("Ops".into())
+        );
+        assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
+        assert_eq!(press(&mut state, Named::Enter), Step::Choose("Work".into()));
+        // Without layouts the menu is the profiles alone.
+        let plain = State::new(Point::ORIGIN, &profiles(&[])).with_layouts(&Layouts::default());
+        assert_eq!(plain.items.len(), 1);
+        let _ = crate::view::measure_cell(14.0);
+        let _ = overlay(&state, 1.0);
+    }
+
+    #[test]
+    fn long_lists_show_a_window_that_the_highlight_and_the_wheel_move() {
+        assert_eq!(visible(3, 0), 0..3);
+        assert_eq!(visible(MAX_ROWS, 5), 0..MAX_ROWS);
+        assert_eq!(visible(30, 0), 0..MAX_ROWS);
+        assert_eq!(visible(30, 29), 18..30, "never past the end");
+        let names: Vec<String> = (0..29).map(|n| format!("P{n}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut state = State::new(Point::ORIGIN, &profiles(&names));
+        assert_eq!(state.items.len(), 30);
+        // The keyboard takes the window along.
+        assert_eq!(press(&mut state, Named::End), Step::Moved);
+        assert_eq!(visible(30, state.first), 18..30);
+        assert_eq!(press(&mut state, Named::Home), Step::Moved);
+        assert_eq!(visible(30, state.first), 0..MAX_ROWS);
+        let range = (0..20).fold(0..0, |_, _| {
+            press(&mut state, Named::ArrowDown);
+            visible(30, state.first)
+        });
+        assert!(range.contains(&19) && range.len() == MAX_ROWS);
+        // The wheel reaches every row without keys, and stops at the ends.
+        state.first = 0;
+        scroll(&mut state, 5);
+        assert_eq!(state.first, 5);
+        scroll(&mut state, 100);
+        assert_eq!(visible(30, state.first), 18..30);
+        scroll(&mut state, -100);
+        assert_eq!(state.first, 0);
+        // Turning the wheel down shows the rows below.
+        use iced::mouse::ScrollDelta;
+        assert_eq!(wheel_rows(ScrollDelta::Lines { x: 0.0, y: -1.0 }), 1);
+        assert_eq!(wheel_rows(ScrollDelta::Lines { x: 0.0, y: 2.0 }), -2);
+        assert_eq!(wheel_rows(ScrollDelta::Lines { x: 3.0, y: 0.0 }), 0);
+        assert_eq!(wheel_rows(ScrollDelta::Pixels { x: 0.0, y: -1.0 }), 1);
+        assert_eq!(
+            wheel_rows(ScrollDelta::Lines {
+                x: 0.0,
+                y: f32::NAN
+            }),
+            0
+        );
+        // A short list does not scroll.
+        let mut short = State::new(Point::ORIGIN, &profiles(&["Work"]));
+        scroll(&mut short, 3);
+        assert_eq!(short.first, 0);
     }
 
     #[test]
@@ -341,9 +551,10 @@ mod tests {
             colors::set_scheme(scheme);
             for scale in [70, 200] {
                 theme::dim::with_ui_scale(scale, || {
-                    for highlight in [None, Some(0), Some(39)] {
+                    for (highlight, first) in [(None, 0), (Some(0), 0), (Some(39), 29)] {
                         let mut state = State::new(Point::new(10.0, 40.0), &profiles(&names));
                         state.highlight = highlight;
+                        state.first = first;
                         let _ = overlay(&state, 1.0);
                     }
                 });

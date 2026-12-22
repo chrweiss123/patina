@@ -55,8 +55,8 @@ const MAX_TABS: usize = 256;
 const MAX_PANES_PER_TAB: usize = 256;
 const MAX_DEPTH: usize = 100;
 const MAX_PATH_BYTES: usize = 4096;
-const MIN_RATIO: f32 = 0.1;
-const MAX_RATIO: f32 = 0.9;
+pub(crate) const MIN_RATIO: f32 = 0.1;
+pub(crate) const MAX_RATIO: f32 = 0.9;
 const FILE_NAME: &str = "session.json";
 const DIR_NAME: &str = "patina";
 
@@ -89,6 +89,87 @@ pub struct TabSnap {
         deserialize_with = "lenient"
     )]
     pub group: Option<GroupSnap>,
+    /// What the user set for the tab: name, colour, pinned, protected (keys `tab_name`,
+    /// `tab_color`, `pinned`, `protected`; all optional).
+    #[serde(flatten)]
+    pub options: TabOptions,
+}
+
+/// The user's settings of a tab. Added to format version 1 as optional fields: files
+/// without them load as plain tabs; a value of the wrong shape counts as absent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabOptions {
+    /// Name given by the user (`None`: the automatic title).
+    #[serde(
+        rename = "tab_name",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    pub name: Option<String>,
+    #[serde(
+        rename = "tab_color",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    pub color: Option<TabColor>,
+    /// Pinned tabs come first in the strip.
+    #[serde(
+        default,
+        skip_serializing_if = "is_false",
+        deserialize_with = "lenient"
+    )]
+    pub pinned: bool,
+    /// Closing asks first.
+    #[serde(
+        default,
+        skip_serializing_if = "is_false",
+        deserialize_with = "lenient"
+    )]
+    pub protected: bool,
+}
+
+impl TabOptions {
+    /// The options as they are kept: the name cleaned (`panename::sanitize_name`).
+    pub fn sanitized(self) -> Self {
+        Self {
+            name: self
+                .name
+                .as_deref()
+                .and_then(crate::panename::sanitize_name),
+            ..self
+        }
+    }
+}
+
+/// The colour a tab can be marked with: a few of the theme's accent colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabColor {
+    Verdigris,
+    Copper,
+    Blue,
+    Red,
+}
+
+impl TabColor {
+    pub const ALL: [TabColor; 4] = [
+        TabColor::Verdigris,
+        TabColor::Copper,
+        TabColor::Blue,
+        TabColor::Red,
+    ];
+
+    /// English name (the translation key).
+    pub fn english_label(self) -> &'static str {
+        match self {
+            TabColor::Verdigris => "Verdigris",
+            TabColor::Copper => "Copper",
+            TabColor::Blue => "Blue",
+            TabColor::Red => "Red",
+        }
+    }
 }
 
 /// Membership of a tab in a host group.
@@ -280,6 +361,25 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+impl From<PaneSnap> for Layout {
+    fn from(pane: PaneSnap) -> Self {
+        let PaneSnap {
+            cwd,
+            name,
+            launch,
+            excluded,
+            profile,
+        } = pane;
+        Self::Pane {
+            cwd,
+            name,
+            launch,
+            excluded,
+            profile,
+        }
+    }
+}
+
 impl From<Axis> for SplitAxis {
     fn from(axis: Axis) -> Self {
         match axis {
@@ -310,22 +410,27 @@ impl Layout {
                 a: Box::new(Self::from_node(a, leaf)),
                 b: Box::new(Self::from_node(b, leaf)),
             },
-            pane_grid::Node::Pane(pane) => {
-                let PaneSnap {
-                    cwd,
-                    name,
-                    launch,
-                    excluded,
-                    profile,
-                } = leaf(*pane);
-                Self::Pane {
-                    cwd,
-                    name,
-                    launch,
-                    excluded,
-                    profile,
-                }
-            }
+            pane_grid::Node::Pane(pane) => leaf(*pane).into(),
+        }
+    }
+
+    /// The data of a leaf (a split has none: the default).
+    pub(crate) fn pane(&self) -> PaneSnap {
+        match self {
+            Self::Pane {
+                cwd,
+                name,
+                launch,
+                excluded,
+                profile,
+            } => PaneSnap {
+                cwd: cwd.clone(),
+                name: name.clone(),
+                launch: launch.clone(),
+                excluded: *excluded,
+                profile: profile.clone(),
+            },
+            Self::Split { .. } => PaneSnap::default(),
         }
     }
 
@@ -337,20 +442,7 @@ impl Layout {
         make: &mut dyn FnMut(PaneSnap) -> Option<T>,
     ) -> Option<Configuration<T>> {
         match self {
-            Self::Pane {
-                cwd,
-                name,
-                launch,
-                excluded,
-                profile,
-            } => make(PaneSnap {
-                cwd: cwd.clone(),
-                name: name.clone(),
-                launch: launch.clone(),
-                excluded: *excluded,
-                profile: profile.clone(),
-            })
-            .map(Configuration::Pane),
+            Self::Pane { .. } => make(self.pane()).map(Configuration::Pane),
             Self::Split { axis, ratio, a, b } => {
                 let a = a.to_configuration(make);
                 let b = b.to_configuration(make);
@@ -452,6 +544,7 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
             focus,
             layout,
             group,
+            options: tab.options.sanitized(),
         });
     }
     if tabs.is_empty() {
@@ -469,6 +562,10 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     }
     if ungrouped > 0 {
         eprintln!("Session: {ungrouped} tabs come back without their host group (the saved group is incomplete or inconsistent)");
+    }
+    let unpinned = unpin_after_unpinned(tabs.iter_mut().map(|tab| &mut tab.options));
+    if unpinned > 0 {
+        eprintln!("Session: {unpinned} tabs come back unpinned (pinned tabs must come first)");
     }
     let active = wanted - dropped_before.min(wanted);
     let active = if active < tabs.len() { active } else { 0 };
@@ -489,36 +586,17 @@ fn sanitize_layout(
         return None;
     }
     match layout {
-        Layout::Pane {
-            cwd,
-            name,
-            launch,
-            excluded,
-            profile,
-        } => {
+        leaf @ Layout::Pane { .. } => {
             *panes += 1;
             if *panes > MAX_PANES_PER_TAB {
                 return None;
             }
-            let launch = launch.filter(|launch| {
-                let valid = launch.is_valid();
-                *dropped_launches += usize::from(!valid);
-                valid
-            });
-            Some(Layout::Pane {
-                cwd: cwd.and_then(valid_cwd),
-                name: name.as_deref().and_then(crate::panename::sanitize_name),
-                launch,
-                excluded,
-                profile: profile.as_deref().and_then(crate::profiles::sanitize_name),
-            })
+            let pane = leaf.pane();
+            *dropped_launches += usize::from(pane.launch.as_ref().is_some_and(|l| !l.is_valid()));
+            Some(clean_pane(pane).into())
         }
         Layout::Split { axis, ratio, a, b } => {
-            let ratio = if ratio.is_finite() {
-                ratio.clamp(MIN_RATIO, MAX_RATIO)
-            } else {
-                0.5
-            };
+            let ratio = clamp_ratio(ratio);
             let a = sanitize_layout(*a, depth + 1, panes, dropped_launches)?;
             let b = sanitize_layout(*b, depth + 1, panes, dropped_launches)?;
             Some(Layout::Split {
@@ -529,6 +607,48 @@ fn sanitize_layout(
             })
         }
     }
+}
+
+/// The data of a pane as it may be restored: a directory, names and a connection that would
+/// not pass the checks are left out (also the check of `layouts.rs`).
+pub(crate) fn clean_pane(pane: PaneSnap) -> PaneSnap {
+    PaneSnap {
+        cwd: pane.cwd.and_then(valid_cwd),
+        name: pane
+            .name
+            .as_deref()
+            .and_then(crate::panename::sanitize_name),
+        launch: pane.launch.filter(LaunchSnap::is_valid),
+        excluded: pane.excluded,
+        profile: pane
+            .profile
+            .as_deref()
+            .and_then(crate::profiles::sanitize_name),
+    }
+}
+
+/// A split ratio within its limits (one that is not a number: half and half).
+pub(crate) fn clamp_ratio(ratio: f32) -> f32 {
+    if ratio.is_finite() {
+        ratio.clamp(MIN_RATIO, MAX_RATIO)
+    } else {
+        0.5
+    }
+}
+
+/// Pinned tabs come first (as in the tab strip): a pinned tab after an unpinned one is not
+/// pinned. Returns how many lost their pin.
+pub(crate) fn unpin_after_unpinned<'a>(options: impl Iterator<Item = &'a mut TabOptions>) -> usize {
+    let mut unpinned = 0;
+    let mut seen_unpinned = false;
+    for options in options {
+        if options.pinned && seen_unpinned {
+            options.pinned = false;
+            unpinned += 1;
+        }
+        seen_unpinned |= !options.pinned;
+    }
+    unpinned
 }
 
 /// A group name as shown: like a pane name (no control characters, trimmed),
@@ -575,8 +695,9 @@ fn valid_groups(tabs: &[TabSnap]) -> Vec<Vec<usize>> {
         .collect()
 }
 
-/// A working directory must be an absolute path without control characters.
-fn valid_cwd(path: String) -> Option<String> {
+/// A working directory must be an absolute path without control characters (also the check
+/// of `layouts.rs`).
+pub(crate) fn valid_cwd(path: String) -> Option<String> {
     let ok = path.len() <= MAX_PATH_BYTES
         && path.starts_with('/')
         && !path.chars().any(char::is_control);
@@ -730,12 +851,14 @@ mod tests {
             active: 1,
             tabs: vec![
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 0,
                     layout: pane("/usr", None),
                 },
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 2,
@@ -817,6 +940,7 @@ mod tests {
         // Many tabs: the first MAX_TABS are kept, in order.
         let tabs: Vec<TabSnap> = (0..MAX_TABS + 44)
             .map(|i| TabSnap {
+                options: TabOptions::default(),
                 title: None,
                 group: None,
                 focus: 0,
@@ -854,12 +978,14 @@ mod tests {
             active: 1,
             tabs: vec![
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: MAX_DEPTH,
                     layout: chain,
                 },
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 200,
@@ -955,6 +1081,94 @@ mod tests {
         assert_eq!(sanitize(back), Some(snapshot));
     }
 
+    fn tab_with(options: TabOptions) -> TabSnap {
+        TabSnap {
+            title: None,
+            focus: 0,
+            layout: pane("/tmp", None),
+            group: None,
+            options,
+        }
+    }
+
+    #[test]
+    fn tab_options_are_saved_and_read_back() {
+        let options = TabOptions {
+            name: Some("Logs".to_owned()),
+            color: Some(TabColor::Copper),
+            pinned: true,
+            protected: true,
+        };
+        let snapshot = Snapshot::new(
+            0,
+            vec![tab_with(options.clone()), tab_with(TabOptions::default())],
+        );
+        let json = serde_json::to_string(&snapshot).unwrap();
+        assert!(json.contains("\"tab_name\":\"Logs\""), "{json}");
+        assert!(json.contains("\"tab_color\":\"copper\""), "{json}");
+        assert!(json.contains("\"pinned\":true") && json.contains("\"protected\":true"));
+        // Plain tabs write none of the fields.
+        assert_eq!(json.matches("pinned").count(), 1, "{json}");
+        let back: Snapshot = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, snapshot);
+        assert_eq!(sanitize(back).unwrap().tabs[0].options, options);
+    }
+
+    #[test]
+    fn tab_options_of_older_files_and_wrong_shapes_count_as_absent() {
+        let old = r#"{"version":1,"active":0,"tabs":[{"layout":{"type":"pane"}}]}"#;
+        let snapshot: Snapshot = serde_json::from_str(old).unwrap();
+        assert_eq!(snapshot.tabs[0].options, TabOptions::default());
+        let odd = r#"{"version":1,"active":0,"tabs":[{"layout":{"type":"pane"},
+            "tab_name":7,"tab_color":"purple","pinned":"yes","protected":null}]}"#;
+        let snapshot: Snapshot = serde_json::from_str(odd).unwrap();
+        assert_eq!(snapshot.tabs[0].options, TabOptions::default());
+    }
+
+    #[test]
+    fn tab_names_are_cleaned_and_pinned_tabs_come_first() {
+        let hostile = TabOptions {
+            name: Some(format!("  a\u{202e}b\x1b[31m{}  ", "x".repeat(300))),
+            ..TabOptions::default()
+        };
+        let blank = TabOptions {
+            name: Some(" \t ".to_owned()),
+            ..TabOptions::default()
+        };
+        let pinned = TabOptions {
+            pinned: true,
+            ..TabOptions::default()
+        };
+        let snapshot = Snapshot::new(
+            0,
+            vec![
+                tab_with(pinned.clone()),
+                tab_with(hostile),
+                tab_with(blank),
+                tab_with(pinned.clone()),
+            ],
+        );
+        let clean = sanitize(snapshot).unwrap();
+        let name = clean.tabs[1].options.name.clone().unwrap();
+        assert!(name.starts_with("ab[31m"), "{name:?}");
+        assert!(!name
+            .chars()
+            .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
+        assert_eq!(name.chars().count(), crate::panename::MAX_NAME_CHARS);
+        assert_eq!(
+            clean.tabs[2].options.name, None,
+            "blank: the automatic title"
+        );
+        let pins: Vec<bool> = clean.tabs.iter().map(|tab| tab.options.pinned).collect();
+        assert_eq!(
+            pins,
+            [true, false, false, false],
+            "a pinned tab after others is not pinned"
+        );
+        // Sanitising again changes nothing.
+        assert_eq!(sanitize(clean.clone()), Some(clean));
+    }
+
     #[test]
     fn sanitize_clamps_and_cleans() {
         let layout = split(
@@ -972,6 +1186,7 @@ mod tests {
             version: VERSION,
             active: 9,
             tabs: vec![TabSnap {
+                options: TabOptions::default(),
                 title: None,
                 group: None,
                 focus: 7,
@@ -1024,6 +1239,7 @@ mod tests {
             version: VERSION,
             active: 0,
             tabs: vec![TabSnap {
+                options: TabOptions::default(),
                 title: None,
                 group: None,
                 focus: 0,
@@ -1045,6 +1261,7 @@ mod tests {
         // Too many tabs: cut off.
         let tabs = (0..MAX_TABS + 10)
             .map(|_| TabSnap {
+                options: TabOptions::default(),
                 title: None,
                 group: None,
                 focus: 0,
@@ -1072,24 +1289,28 @@ mod tests {
             active: 3,
             tabs: vec![
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 0,
                     layout: chain,
                 },
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 0,
                     layout: wide,
                 },
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 0,
                     layout: pane("/a", None),
                 },
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 0,
@@ -1173,6 +1394,7 @@ mod tests {
 
     fn group_tab(key: u64, name: &str, layout: Layout) -> TabSnap {
         TabSnap {
+            options: TabOptions::default(),
             title: Some(format!("{name} tab")),
             group: Some(GroupSnap::new(key, name)),
             focus: 0,
@@ -1190,6 +1412,7 @@ mod tests {
     /// A tab built by hand with arbitrary group numbers (as a hostile file could).
     fn raw_group_tab(key: u64, name: &str, index: usize, count: usize) -> TabSnap {
         TabSnap {
+            options: TabOptions::default(),
             title: Some(format!("t{key}/{index}")),
             group: Some(GroupSnap {
                 key,
@@ -1263,6 +1486,7 @@ mod tests {
             2,
             vec![
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 0,
@@ -1357,6 +1581,7 @@ mod tests {
         let snapshot = Snapshot::new(
             0,
             vec![TabSnap {
+                options: TabOptions::default(),
                 title: None,
                 group: None,
                 focus: 1,
@@ -1478,6 +1703,7 @@ mod tests {
                 group_tab(7, "web", pane("/", None)),
                 group_tab(3, "db", pane("/", None)),
                 TabSnap {
+                    options: TabOptions::default(),
                     title: None,
                     group: None,
                     focus: 0,
@@ -1629,6 +1855,7 @@ mod tests {
         let snapshot = Snapshot::new(
             0,
             vec![TabSnap {
+                options: TabOptions::default(),
                 title: None,
                 group: None,
                 focus: 0,

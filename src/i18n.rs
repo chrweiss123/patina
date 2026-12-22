@@ -22,6 +22,7 @@ mod de_hostdialog;
 mod de_hosts;
 mod de_keymap;
 mod de_keysui;
+mod de_layouts;
 mod de_links;
 mod de_palette;
 mod de_panes;
@@ -31,10 +32,11 @@ mod de_recording;
 mod de_schemes;
 mod de_settings;
 mod de_snippets;
+mod de_tabs;
 mod de_terminal;
 mod de_whatsnew;
 
-const TABLES: [&[(&str, &str)]; 23] = [
+const TABLES: [&[(&str, &str)]; 25] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -57,7 +59,9 @@ const TABLES: [&[(&str, &str)]; 23] = [
     de_profiles::ENTRIES,
     de_links::ENTRIES,
     de_snippets::ENTRIES,
+    de_layouts::ENTRIES,
     de_schemes::ENTRIES,
+    de_tabs::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,6 +303,8 @@ pub(crate) mod tests {
             include_str!("guard.rs"),
             include_str!("palette.rs"),
             include_str!("palette_entries.rs"),
+            include_str!("tabmenu.rs"),
+            include_str!("settings_layouts.rs"),
         ] {
             let source = join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {
@@ -315,6 +321,38 @@ pub(crate) mod tests {
                     entry.label
                 );
             }
+        }
+        // The tab menu's rows, colours and buttons.
+        for key in [
+            "Rename tab",
+            "Pin tab",
+            "Unpin tab",
+            "Protect tab",
+            "Unprotect tab",
+            "Duplicate tab",
+            "Close other tabs",
+            "Close tabs to the right",
+            "Close tab",
+            "Keep tab",
+            "Close window",
+            "Close tabs",
+            "Cancel",
+        ] {
+            assert!(has_german(key), "missing German text: {key}");
+        }
+        for color in crate::session_state::TabColor::ALL {
+            assert!(
+                has_german(color.english_label()),
+                "missing German text: {color:?}"
+            );
+        }
+        for key in [
+            "Save tab as layout…",
+            "Save window as layout…",
+            "Layouts",
+            "Saved layout",
+        ] {
+            assert!(has_german(key), "missing German text: {key}");
         }
         for key in ["Update now", "Later", "Close"] {
             assert!(has_german(key), "missing German text: {key}");

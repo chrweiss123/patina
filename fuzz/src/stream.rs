@@ -3,7 +3,8 @@
 //! the OSC 133 scanner (`tap.rs`, `osc133.rs`), the terminal core's parser and terminal
 //! with Patina's configuration and event listener (`session.rs`: OSC 52 off), the
 //! command blocks (`blocks.rs`), and what the GUI does with the events and the grid
-//! afterwards (titles, colour and size answers, finished commands, OSC 8 links).
+//! afterwards (titles, colour and size answers, finished commands, OSC 8 links, the
+//! prompt's `user@host` and its pills).
 //!
 //! The event loop of the core is replaced by a copy of its read/parse cycle (the same
 //! as in the tests of `tap.rs`), so everything runs on one thread and the input alone
@@ -249,6 +250,15 @@ pub fn terminal(data: &[u8]) {
     // What drawing and hovering look at.
     let ids = {
         let term = session.term.lock();
+        // The prompt's user@host, as the app reads it after output and draws its pills.
+        let mut prompt = crate::userhost::Tracker::default();
+        let _ = prompt.refresh(&*term, session.blocks());
+        for pill in prompt.pills(&*term, "-live-", false) {
+            assert!(
+                pill.row < size.lines && pill.first < pill.last && pill.last <= size.columns,
+                "a pill outside the grid: {pill:?}"
+            );
+        }
         let mut blocks = blocks::lock(session.blocks());
         let _ = blocks.plan_for(&*term);
         // The finished blocks on screen, found the way the context menu finds them (`view.rs`).

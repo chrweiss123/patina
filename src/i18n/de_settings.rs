@@ -59,6 +59,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Also copy to the clipboard when text is selected (the primary selection is always set).",
         "Beim Markieren auch in die Zwischenablage kopieren (die Primary-Selection wird immer gesetzt).",
     ),
+    ("Highlight user@host", "user@host hervorheben"),
+    (
+        "Marks user@host in the prompt (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts.",
+        "Hinterlegt user@host im Prompt (Grünspan; Kupfer für root, Rot auf Live-Hosts) und zeigt es in der Kopfzeile des Panes. Nur ein Farbhinweis: Ausgaben können nie etwas auslösen, und die Rückfrage vor gefährlichen Befehlen gilt nur für Panes, die als Live-Host geöffnet wurden.",
+    ),
     // Hosts & Broadcast
     ("Hosts & Broadcast", "Hosts & Broadcast"),
     ("Sources", "Quellen"),

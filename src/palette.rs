@@ -569,7 +569,9 @@ mod tests {
             recording: Some(false),
             profiles: Vec::new(),
             snippets: Vec::new(),
+            layouts: Vec::new(),
             scheme: Default::default(),
+            tab: Default::default(),
         })
     }
 
@@ -955,7 +957,9 @@ mod tests {
                     hint: String::new(),
                 },
             ],
+            layouts: Vec::new(),
             scheme: Default::default(),
+            tab: Default::default(),
         })
     }
 
@@ -1030,7 +1034,9 @@ mod tests {
             recording: Some(false),
             profiles: Vec::new(),
             snippets: Vec::new(),
+            layouts: Vec::new(),
             scheme: Default::default(),
+            tab: Default::default(),
         });
         let page = built
             .iter()

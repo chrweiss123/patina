@@ -95,11 +95,15 @@ pub enum Action {
     FocusBars,
     /// Choose a snippet to insert (the command palette, showing only snippets).
     OpenSnippets,
+    /// Rename the visible tab (inline, in the tab strip).
+    RenameTab,
+    /// Close the visible tab with all its panes (a protected tab asks first).
+    CloseTab,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 39] = [
+    pub const ALL: [Action; 41] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -139,6 +143,8 @@ impl Action {
         Action::MovePaneDown,
         Action::FocusBars,
         Action::OpenSnippets,
+        Action::RenameTab,
+        Action::CloseTab,
     ];
 
     /// Stable id used as key in the config map.
@@ -183,6 +189,8 @@ impl Action {
             Action::MovePaneDown => "move_pane_down",
             Action::FocusBars => "focus_bars",
             Action::OpenSnippets => "open_snippets",
+            Action::RenameTab => "rename_tab",
+            Action::CloseTab => "close_tab",
         }
     }
 
@@ -232,6 +240,8 @@ impl Action {
             Action::MovePaneDown => "Move pane down",
             Action::FocusBars => "Focus the notice bar",
             Action::OpenSnippets => "Snippets…",
+            Action::RenameTab => "Rename tab",
+            Action::CloseTab => "Close tab",
         }
     }
 
@@ -288,6 +298,10 @@ impl Action {
             Action::MovePaneDown => ctrl_shift_alt(NamedKey::Down),
             Action::FocusBars => ctrl_shift('n'),
             Action::OpenSnippets => ctrl_shift('s'),
+            // F2 renames and Ctrl+F4 closes a tab in many programs; with Ctrl the plain keys
+            // stay with the programs in the terminal.
+            Action::RenameTab => ctrl(ChordKey::Named(NamedKey::F(2))),
+            Action::CloseTab => ctrl(ChordKey::Named(NamedKey::F(4))),
         }
     }
 

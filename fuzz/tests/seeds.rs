@@ -132,6 +132,11 @@ fn snippets() {
 }
 
 #[test]
+fn layouts() {
+    run("layouts", patina_fuzz::layouts_toml);
+}
+
+#[test]
 fn theme() {
     run("theme", patina_fuzz::theme_file);
 }
@@ -149,4 +154,9 @@ fn link_guard() {
 #[test]
 fn chord() {
     run("chord", patina_fuzz::chord);
+}
+
+#[test]
+fn prompt() {
+    run("prompt", patina_fuzz::prompt);
 }

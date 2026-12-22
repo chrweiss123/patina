@@ -15,8 +15,8 @@ Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
 - [Colour schemes](#colour-schemes) (seven built in, your own as small TOML files),
   bundled fonts (Inter, JetBrains Mono, DejaVu Sans Mono), adjustable interface size
 - [Command blocks](#command-blocks) with shell integration, a
-  [command palette](#command-palette), [profiles](#profiles) and
-  [snippets](#snippets)
+  [command palette](#command-palette), [profiles](#profiles),
+  [snippets](#snippets) and [saved layouts](#saved-layouts)
 - Mouse support for programs, safe [links](#mouse), maximise and move panes,
   [notifications](#notifications) for long commands, [recording](#recording-output)
 - Usable [with the keyboard](#keyboard-operation), in English and German,
@@ -100,6 +100,8 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+PageUp             | Previous tab                                   | `prev_tab`      |
 | Ctrl+Shift+PageUp       | Move tab left                                  | `move_tab_left` |
 | Ctrl+Shift+PageDown     | Move tab right                                 | `move_tab_right`|
+| Ctrl+F2                 | Rename tab                                     | `rename_tab`    |
+| Ctrl+F4                 | Close tab                                      | `close_tab`     |
 | Ctrl+Shift+O            | Split pane below                               | `split_below`   |
 | Ctrl+Shift+E            | Split pane to the right                        | `split_beside`  |
 | Ctrl+Shift+W            | Close pane (the last one: tab, then window)    | `close_pane`    |
@@ -186,6 +188,14 @@ cancels.
   over the tab bar to scroll when there are many tabs. A dot in front of each
   tab title shows its state: green for an ordinary tab, copper for a host
   group or broadcasting tab, red for a tab with live hosts (red wins).
+- Drag a tab to move it (Esc cancels). Double click (or Ctrl+F2) renames it;
+  an empty name brings the automatic title back. Right click opens the tab menu:
+  rename, colour, pin, protect, duplicate, close others / to the right, close.
+  Pinned tabs stay narrow at the left and only move among each other. A
+  protected tab (lock icon) asks before it closes, also when its shell exits
+  or the window closes. Duplicating copies the layout, directories and
+  profiles; host panes start disconnected. Name, colour, pinned and protected
+  are saved with the session.
 - Panes can be named: context menu "Rename pane" or Ctrl+Shift+R. The name is
   shown as a small pill at the top of the pane and replaces the tab title
   that the shell would set.
@@ -328,6 +338,34 @@ shown by running `notify-send` (libnotify) directly, never through a shell, with
 fixed options and `--` before the texts, on its own thread and stopped after 3
 seconds; if it is not installed or fails, nothing happens. At most one
 notification per pane every 5 seconds and five per minute are sent.
+
+### user@host in the prompt
+
+Setting **Terminal, Shell, Highlight user@host** (`[terminal]
+highlight_user_host`, on by default). The `user@host` of the newest prompt
+gets a pill behind it in the terminal and is shown in the pane's header row
+next to its name: verdigris, copper for root (user `root` or a `#` prompt),
+red for a live host (the same `live_pattern` as the LIVE mark, matched
+against the host name the prompt shows, often the short one). In a pane
+opened as a live host every prompt is red. It follows `sudo -i`, `su`, `ssh`
+and `exit`: the newest prompt decides.
+
+- With shell integration the prompt's rows are known exactly, and a prompt
+  without `user@host` clears the label.
+- Elsewhere (ssh, tsh, root shells) only the line the cursor is on counts,
+  only left of the cursor, and only if it ends there like a prompt:
+  `[user@host dir]$ `, `user@host:dir$ `, `user@host dir # ` (also `%`, `>`;
+  a `(venv) ` in front is fine). Text in the middle of the output never matches.
+- While a command runs, or once the prompt is not recognised, the label may be
+  out of date: verdigris turns grey until the next recognised prompt (copper
+  and red stay).
+
+Output can only colour: nothing is clickable, nothing runs, nothing connects.
+User and host must pass the same checks as hosts Patina connects to, and are
+length-limited. A program can print something that looks like a prompt, so
+the label is a hint, not a proof. Red after a typed `ssh` is a colour only:
+the confirmation before dangerous commands applies only to panes opened as
+live hosts (from the host list).
 
 ## Recording output
 
@@ -491,6 +529,55 @@ text = "scp {{file}} {{user}}@{{host}}:~/"
 [[snippet]]
 name = "Two steps"
 text = "cd {{folder}}\nls -la\n"
+```
+
+## Saved layouts
+
+A layout is a tab or a whole window kept under a name: its tabs, splits with
+their ratios, and per pane the working directory, name and profile, plus the
+tab names and tab options. Host panes keep only host, user and ssh or tsh.
+
+* Save one from the [command palette](#command-palette): "Save tab as
+  layout…" or "Save window as layout…". The settings then show it under
+  **Settings, Layouts**, with the cursor in its name.
+* Open one from the palette ("Open layout: …") or the menu at "+". Its tabs
+  are added after the ones there are. Host panes open disconnected and show
+  "Connect"; nothing connects by itself.
+* **Settings, Layouts**: rename, delete (asks first), and choose what the
+  first window opens **on start**: the last session (default), a start layout,
+  or both (the start layout, then the other tabs of the last session). With
+  both, the start layout's tabs open as saved at every start: changes in them
+  are kept only by saving the layout again. A second window always starts with
+  one fresh tab.
+* They live in `$XDG_CONFIG_HOME/patina/layouts.toml` (mode 600, written
+  atomically; at most 100 layouts, 64 tabs and 256 panes each); the start
+  layout is `general.on_start` and `general.start_layout` in `config.toml`.
+  A layout with anything doubtful in it is left out with one notice, and the
+  file is kept as `layouts.toml.bak` before Patina rewrites it.
+* A pane with a profile starts that profile's program when the layout opens,
+  so only use a `layouts.toml` from someone else after reading it.
+
+```toml
+[[layout]]
+name = "Ops"
+active = 0                    # the tab shown after opening
+
+[[layout.tab]]
+name = "api"                  # optional
+color = "copper"              # optional: verdigris, copper, blue, red
+pinned = true                 # optional; protected = true asks before closing
+split = "beside 0.5 pane below 0.3 pane pane"
+
+[[layout.tab.pane]]           # one per "pane", in order
+cwd = "/srv/api"
+
+[[layout.tab.pane]]
+host = "web01"
+user = "admin"
+connect = "ssh"               # or "tsh"
+
+[[layout.tab.pane]]
+profile = "Work"
 ```
 
 ## Groups and broadcast
@@ -729,6 +816,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Shell integration      | on / off (command blocks; takes effect for new panes) |
 | Terminal           | Notify when long commands finish | on / off, and the minimum duration in seconds (10; 1 to 3600) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
+| Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](#userhost-in-the-prompt)) |
 | Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](#recording-output)) |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](#profiles)) |
 | Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter (see [Snippets](#snippets)) |
@@ -789,6 +877,8 @@ version = 1
 language = "auto"          # "auto", "en", "de"
 check_updates = true
 restore_session = true
+on_start = "session"       # "session", "layout", "both"; see Saved layouts
+start_layout = ""          # name of the start layout
 animations = true          # subtle fades; see Troubleshooting
 default_profile = ""       # name of the profile for new tabs; empty = built-in Default
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
@@ -804,6 +894,7 @@ cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
+highlight_user_host = true # pill behind the prompt's user@host, label in the pane header
 
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
@@ -984,6 +1075,9 @@ overridden under Settings, General, Language.
   question, live host guard, bracketed paste), a typed value can never add a
   line break or control character, they are stored in plain text (keep
   secrets out) and never logged (see [Snippets](#snippets)).
+- The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
+  is read from the screen text only; it colours a pill and the header label and
+  never triggers anything.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No

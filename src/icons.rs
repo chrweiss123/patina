@@ -40,6 +40,10 @@ pub enum Glyph {
     Server,
     /// Snippets: angle brackets with a slash.
     Snippet,
+    /// A padlock: a protected tab.
+    Lock,
+    /// A pushpin: pinning a tab.
+    Pin,
 }
 
 impl Glyph {
@@ -66,6 +70,7 @@ impl Glyph {
             | Glyph::Keyboard
             | Glyph::Server
             | Glyph::Snippet => (16.0, 2.0),
+            Glyph::Lock | Glyph::Pin => (15.0, 2.0),
         }
     }
 }
@@ -325,6 +330,41 @@ impl<M> Program<M> for GlyphProgram {
                 line(&mut frame, (15.0, 7.0), (20.0, 12.0));
                 line(&mut frame, (20.0, 12.0), (15.0, 17.0));
                 line(&mut frame, (13.5, 6.0), (10.5, 18.0));
+            }
+            Glyph::Lock => {
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(5.0, 11.0),
+                        Size::new(14.0 * k, 10.0 * k),
+                        (2.0 * k).into(),
+                    ),
+                    stroke,
+                );
+                let shackle = Path::new(|b| {
+                    b.move_to(p(8.0, 11.0));
+                    b.line_to(p(8.0, 7.5));
+                    b.arc(canvas::path::Arc {
+                        center: p(12.0, 7.5),
+                        radius: 4.0 * k,
+                        start_angle: Radians(std::f32::consts::PI),
+                        end_angle: Radians(2.0 * std::f32::consts::PI),
+                    });
+                    b.line_to(p(16.0, 11.0));
+                });
+                frame.stroke(&shackle, stroke);
+            }
+            Glyph::Pin => {
+                let head = Path::new(|b| {
+                    b.move_to(p(9.0, 3.5));
+                    b.line_to(p(15.0, 3.5));
+                    b.line_to(p(14.0, 9.0));
+                    b.line_to(p(17.5, 13.5));
+                    b.line_to(p(6.5, 13.5));
+                    b.line_to(p(10.0, 9.0));
+                    b.close();
+                });
+                frame.stroke(&head, stroke);
+                line(&mut frame, (12.0, 13.5), (12.0, 20.5));
             }
             Glyph::Server => {
                 for top in [4.0, 13.0] {

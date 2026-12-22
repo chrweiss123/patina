@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Parsers of short texts: the pasted host list ("Open hosts"), the ssh/tsh command line a
-//! pane runs, the OSC 8 link guard with its URL helpers, and shortcuts (chords).
+//! pane runs, the OSC 8 link guard with its URL helpers, shortcuts (chords) and the
+//! `user@host` of shell prompts.
 
 use std::collections::BTreeMap;
 
@@ -9,6 +10,7 @@ use crate::hyperlinks::{self, Verdict};
 use crate::keymap::{Action, Chord, Keymap};
 use crate::links;
 use crate::urlhost;
+use crate::userhost;
 
 /// `text` as UTF-8, or `None` (the program never reads anything else from these places).
 fn utf8(data: &[u8]) -> Option<&str> {
@@ -238,4 +240,60 @@ pub fn chord(data: &[u8]) {
         notices.is_empty(),
         "the written shortcuts give notices: {notices:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The user@host of prompts
+// ---------------------------------------------------------------------------
+
+/// Input: one line per text left of a cursor (or row of a marked prompt). Whatever is found
+/// is exactly `user@host` at the reported place, with names Patina would accept as a host and
+/// a user, and a plain, bounded label; the strict form only matches a line that ends with a
+/// prompt character (and at most one space).
+pub fn prompt(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    for line in text.split('\n') {
+        let chars: Vec<char> = line.chars().collect();
+        let strict = userhost::parse_prompt(&chars);
+        if let Some(found) = &strict {
+            let end = line.strip_suffix(' ').unwrap_or(line);
+            assert!(
+                end.ends_with(['$', '#', '%', '>']),
+                "a prompt that does not end at the cursor: {line:?}"
+            );
+            assert!(
+                !chars[found.end..].contains(&'@'),
+                "a second name after the prompt's: {line:?}"
+            );
+        }
+        for found in [strict, userhost::parse_marked(&chars)].into_iter().flatten() {
+            assert!(
+                found.start < found.end && found.end <= chars.len(),
+                "bad span in {line:?}"
+            );
+            let shown: String = chars[found.start..found.end].iter().collect();
+            let identity = &found.identity;
+            assert_eq!(
+                shown,
+                format!("{}@{}", identity.user, identity.host),
+                "the span is not the name: {line:?}"
+            );
+            assert!(
+                hosts::validate_user(&identity.user) && hosts::validate_host(&identity.host),
+                "invalid name accepted: {identity:?}"
+            );
+            assert!(identity.user.chars().count() <= userhost::MAX_USER_CHARS);
+            assert!(identity.host.chars().count() <= userhost::MAX_HOST_CHARS);
+            assert!(identity.root || identity.user != "root", "root not seen: {identity:?}");
+            let label = identity.label();
+            assert!(
+                label.chars().count() <= userhost::MAX_LABEL_CHARS
+                    && !label.chars().any(crate::cleantext::is_hidden),
+                "label not plain or too long: {label:?}"
+            );
+            let _ = userhost::tone(identity, "-live-, prod-*", false);
+        }
+    }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The files Patina reads: `config.toml`, `session.json`, `hosts.toml`, `snippets.toml`
-//! and custom colour scheme files. Like the program, the targets only take UTF-8 text
+//! The files Patina reads: `config.toml`, `session.json`, `hosts.toml`, `snippets.toml`,
+//! `layouts.toml` and custom colour scheme files. Like the program, the targets only take UTF-8 text
 //! (anything else is refused before parsing). Where Patina also writes the file, what
 //! it writes must read back to the same value.
 
@@ -9,6 +9,7 @@ use iced::widget::pane_grid;
 use crate::config;
 use crate::hosts::lists;
 use crate::keymap::Keymap;
+use crate::layouts;
 use crate::schemes::CUSTOM_PREFIX;
 use crate::session_state::{self, Layout, Snapshot};
 use crate::snippets;
@@ -124,6 +125,33 @@ pub fn snippets_toml(data: &[u8]) {
             snippets::parse(&written).snippets,
             parsed.snippets,
             "the written snippets do not read back:\n{written}"
+        );
+    }
+}
+
+/// `layouts.toml`: parse, write, parse again; every layout opens as a valid session, unchanged.
+pub fn layouts_toml(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let parsed = layouts::parse(text);
+    let _ = parsed.notices();
+    let _ = parsed.log_line();
+    for layout in &parsed.layouts.list {
+        let _ = layout.summary();
+        let snapshot = layout.to_snapshot();
+        assert_eq!(
+            session_state::sanitize(snapshot.clone()),
+            Some(snapshot),
+            "a layout does not open as it was read"
+        );
+    }
+    let (written, omitted) = layouts::serialize_capped(&parsed.layouts);
+    if omitted == 0 {
+        assert_eq!(
+            layouts::parse(&written).layouts,
+            parsed.layouts,
+            "the written layouts do not read back:\n{written}"
         );
     }
 }

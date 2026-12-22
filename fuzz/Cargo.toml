@@ -90,6 +90,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "layouts"
+path = "fuzz_targets/layouts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "theme"
 path = "fuzz_targets/theme.rs"
 test = false
@@ -113,6 +120,13 @@ bench = false
 [[bin]]
 name = "chord"
 path = "fuzz_targets/chord.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "prompt"
+path = "fuzz_targets/prompt.rs"
 test = false
 doc = false
 bench = false
