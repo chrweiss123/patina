@@ -499,8 +499,8 @@ pub fn install(available: &Available) -> Result<(), String> {
     check_format(&available.kind, &data)?;
     match &available.kind {
         InstallKind::AppImage(target) => replace_file(target, &data),
-        InstallKind::Deb => install_package(&data, &asset.name, "apt", &["install", "-y"]),
-        InstallKind::Rpm => install_package(&data, &asset.name, "dnf", &["install", "-y"]),
+        InstallKind::Deb => install_package(&data, &asset.name, APT, &["install", "-y"]),
+        InstallKind::Rpm => install_package(&data, &asset.name, DNF, &["install", "-y"]),
         InstallKind::Arch | InstallKind::Manual => Err(tr("Self-update not possible").to_owned()),
     }
 }
@@ -559,8 +559,25 @@ fn replace_file(target: &Path, data: &[u8]) -> Result<(), String> {
     })
 }
 
-/// Stores the verified package in a private directory and has `pkexec` install it.
+/// The programs that install a package as root, by absolute path: pkexec looks a bare name
+/// up in the caller's `PATH`, where a program of the same user could stand in for the real one
+/// and get root rights the moment the password is typed.
+const PKEXEC: &str = "/usr/bin/pkexec";
+const APT: &str = "/usr/bin/apt";
+const DNF: &str = "/usr/bin/dnf";
+
+/// Stores the verified package in a private directory and has `pkexec` install it with
+/// `tool` (an absolute path).
 fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> Result<(), String> {
+    if let Some(missing) = [PKEXEC, tool]
+        .into_iter()
+        .find(|program| !Path::new(program).is_file())
+    {
+        return Err(fill(
+            tr("{program} was not found. Install the package by hand."),
+            &[("program", missing)],
+        ));
+    }
     let dir = private_cache_dir()?;
     let path = dir.join(file_name);
     let write = || -> std::io::Result<()> {
@@ -582,7 +599,7 @@ fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> R
         )
     })?;
 
-    let status = Command::new("pkexec")
+    let status = Command::new(PKEXEC)
         .arg(tool)
         .args(args)
         .arg(&path)
@@ -988,6 +1005,18 @@ mod tests {
             "trusted comment: Patina v9.9.9",
         );
         assert!(verify_with(TEST_KEY, DATA, &mangled, "v9.9.9").is_err());
+    }
+
+    #[test]
+    fn packages_are_installed_by_programs_with_an_absolute_path() {
+        for program in [PKEXEC, APT, DNF] {
+            assert!(Path::new(program).is_absolute(), "{program}");
+        }
+        // A missing program: an error before anything is written or started.
+        let error = install_package(b"x", "p.deb", "/nonexistent/apt", &["install"]).unwrap_err();
+        assert!(error.contains("was not found"), "{error}");
+        // pkexec itself is not looked up in PATH either.
+        assert!(!include_str!("updater.rs").contains(concat!("Command::new(\"", "pkexec")));
     }
 
     #[test]

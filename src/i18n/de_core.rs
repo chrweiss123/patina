@@ -98,6 +98,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "pkexec could not be started ({error}). {manual}",
         "pkexec konnte nicht gestartet werden ({error}). {manual}",
     ),
+    (
+        "{program} was not found. Install the package by hand.",
+        "{program} wurde nicht gefunden. Installiere das Paket von Hand.",
+    ),
     ("HOME is not set", "HOME ist nicht gesetzt"),
     (
         "{path} cannot be created: {error}",
