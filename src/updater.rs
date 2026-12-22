@@ -249,7 +249,7 @@ pub fn is_newer(offered: &str, than: &str) -> bool {
 }
 
 /// Splits `X.Y.Z`; anything else (e.g. with suffixes) is rejected.
-fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.split('.');
     let mut next = || -> Option<u64> {
         let part = parts.next()?;

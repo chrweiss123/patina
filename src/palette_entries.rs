@@ -30,6 +30,8 @@ pub enum Kind {
     Tab,
     Settings,
     HostList,
+    /// Information about Patina itself ("What's new").
+    Info,
 }
 
 impl Kind {
@@ -40,6 +42,7 @@ impl Kind {
             Kind::Tab => Some(tr("Tab")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
+            Kind::Info => None,
         }
     }
 
@@ -50,6 +53,7 @@ impl Kind {
             Kind::Tab => Some("Tab"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
+            Kind::Info => None,
         }
     }
 }
@@ -65,6 +69,8 @@ pub enum Command {
     OpenHostList(String),
     /// Show a tab.
     SwitchTab(TabId),
+    /// The "What's new" card (the latest releases).
+    WhatsNew,
 }
 
 /// One line of the palette.
@@ -138,7 +144,7 @@ pub fn plain(raw: &str) -> String {
 }
 
 /// Characters that reorder or hide text (embeddings, overrides, isolates, marks).
-fn is_bidi_format(c: char) -> bool {
+pub(crate) fn is_bidi_format(c: char) -> bool {
     matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
@@ -175,6 +181,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     tabs(snapshot, &mut entries);
     settings_pages(&mut entries);
     host_lists(snapshot, &mut entries);
+    info(&mut entries);
     entries
 }
 
@@ -251,6 +258,19 @@ fn host_lists(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             command: Command::OpenHostList(list.name.clone()),
         });
     }
+}
+
+/// "What's new": always offered.
+fn info(out: &mut Vec<PaletteEntry>) {
+    out.push(PaletteEntry {
+        id: "info:whats_new".to_owned(),
+        kind: Kind::Info,
+        title: tr("What's new").to_owned(),
+        alt_title: Some(tr_in(i18n::other_language(), "What's new").to_owned()),
+        hint: None,
+        shortcut: None,
+        command: Command::WhatsNew,
+    });
 }
 
 impl PaletteEntry {

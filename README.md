@@ -52,6 +52,17 @@ after a restart.
 Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. This is Patina's only network connection;
 there is no telemetry.
 
+### What's new
+
+After an update Patina shows a card once with the changes since the version you
+used before (Esc or Enter closes it, the arrow keys, Page Up/Down, Home and End
+scroll). Open it again any time from the command palette ("What's new"); it then
+shows the current and the previous release. The notes are the built-in
+[`CHANGELOG.md`](CHANGELOG.md) (English only; nothing is fetched from the
+network). The version it was last shown for is kept in `last-seen-version` in the
+state folder (`$XDG_STATE_HOME/patina`, mode 600). A first start shows nothing,
+since nothing is new.
+
 ## Building
 
 Requires Rust (≥ 1.90) and a C compiler (for `ring`). Graphics and window
@@ -356,6 +367,7 @@ query the entries you ran last come first.
   for the shell, not commands.
 - A host list opens the "Open hosts" dialog filled with that list; nothing
   connects until you press "Open" (see below).
+- "What's new" shows the release notes (see Updates).
 
 ### Open a host list
 

@@ -4,6 +4,7 @@
 mod anim;
 mod blocks;
 mod boxdraw;
+mod changelog;
 mod broadcast;
 mod colors;
 mod config;
@@ -48,9 +49,10 @@ mod tap;
 mod theme;
 mod titlebar;
 mod updater;
+mod whatsnew;
 mod view;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -338,6 +340,8 @@ struct App {
     palette: Option<palette::State>,
     /// The palette entries run most recently (kept while Patina runs).
     palette_mru: palette::Mru,
+    /// The open "What's new" card, otherwise `None`.
+    whats_new: Option<whatsnew::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -454,6 +458,8 @@ enum Message {
     Picker(picker::Msg),
     /// Message from the command palette.
     Palette(palette::Msg),
+    /// Message from the "What's new" card.
+    WhatsNew(whatsnew::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
     /// A button of the bar of an ended or disconnected connection.
@@ -551,6 +557,8 @@ impl App {
         state_file: Option<PathBuf>,
         restore: bool,
     ) -> (Self, Task<Message>) {
+        // Whether Patina has run before (a config or session file exists): decides the "What's new" card.
+        let used_before = state_file.as_deref().is_some_and(Path::exists) || config_path.as_deref().is_some_and(Path::exists);
         let config::LoadReport { settings, notices } = report;
         apply_language(settings.general.language);
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
@@ -619,6 +627,7 @@ impl App {
             picker: None,
             palette: None,
             palette_mru: palette::Mru::default(),
+            whats_new: None,
             anims: anim::Anims::new(false),
             anim_seen: AnimSeen::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
@@ -656,6 +665,8 @@ impl App {
         // Nothing animates at startup; later changes are compared with this state.
         app.anim_seen.active = app.tab().id;
         app.anims.set_enabled(app.animations_wanted());
+        // Tests have no state folder (they open the card themselves).
+        app.check_whats_new(logging::state_dir().as_deref(), used_before, env!("CARGO_PKG_VERSION"));
         (app, Task::stream(events))
     }
 
@@ -1351,6 +1362,7 @@ impl App {
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
             Message::Palette(message) => return self.palette_message(message),
+            Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Guard(message) => return self.guard_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::ConfigPoll => {
@@ -1524,6 +1536,9 @@ impl App {
                 if self.pending_run.is_some() {
                     return self.run_confirmation_key(&key, modifiers);
                 }
+                if self.whats_new.is_some() {
+                    return self.whats_new_key(&key, modifiers);
+                }
                 // The "Open hosts" dialog: its fields take the keys; Escape (which a text
                 // field captures) still cancels the dialog.
                 if self.host_dialog.is_some() {
@@ -1587,7 +1602,7 @@ impl App {
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
-                if self.picker.is_some() || self.palette.is_some() || self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() {
+                if self.picker.is_some() || self.palette.is_some() || self.whats_new.is_some() || self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() {
                     return Task::none();
                 }
                 let source = self.focused().id;
@@ -1935,6 +1950,10 @@ impl App {
         // The live host confirmation is modal: Ctrl+Enter runs, Enter and Escape cancel.
         if self.pending_run.is_some() {
             return self.run_confirmation_key(key, modifiers);
+        }
+        // The "What's new" card is modal too: Esc and Enter close it, the arrow keys scroll it.
+        if self.whats_new.is_some() {
+            return self.whats_new_key(key, modifiers);
         }
         if self.host_dialog.is_some() {
             return self.host_dialog_key(key, modifiers);
@@ -2595,6 +2614,9 @@ impl App {
         }
         if let Some(palette) = &self.palette {
             layers.push(palette.view(appear(anim::Key::Palette)).map(Message::Palette));
+        }
+        if let Some(card) = &self.whats_new {
+            layers.push(card.view(appear(anim::Key::WhatsNew), card.focus.shown()).map(Message::WhatsNew));
         }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = &self.settings_dialog {
@@ -3886,11 +3908,90 @@ impl App {
                 self.settings_message(settings_ui::Message::Select(category))
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
+            Command::WhatsNew => self.open_whats_new(),
             Command::SwitchTab(id) => {
                 if let Some(index) = self.tab_index(id) {
                     self.select_tab(index);
                 }
                 Task::none()
+            }
+        }
+    }
+}
+
+/// The "What's new" card.
+impl App {
+    /// The start-up check (see `whatsnew::decide`): opens the card if the version changed.
+    /// `dir` is the state folder (`None`: nothing can be remembered, nothing is shown).
+    fn check_whats_new(&mut self, dir: Option<&Path>, used_before: bool, current: &str) {
+        let releases = whatsnew::on_start(dir, used_before, current, &changelog::embedded());
+        if !releases.is_empty() {
+            self.menu = None;
+            self.whats_new = Some(whatsnew::State::new(releases));
+        }
+    }
+
+    /// Opens the card by hand: the current release and the one before it.
+    fn open_whats_new(&mut self) -> Task<Message> {
+        let releases = changelog::latest(env!("CARGO_PKG_VERSION"), whatsnew::MANUAL_RELEASES);
+        if releases.is_empty() {
+            return Task::none();
+        }
+        self.menu = None;
+        self.input_line_focused = false;
+        focus::clear(focus::Scope::WhatsNew);
+        self.whats_new = Some(whatsnew::State::new(releases));
+        Task::none()
+    }
+
+    fn close_whats_new(&mut self) {
+        self.whats_new = None;
+        focus::clear(focus::Scope::WhatsNew);
+    }
+
+    fn whats_new_message(&mut self, message: whatsnew::Msg) -> Task<Message> {
+        match message {
+            whatsnew::Msg::Close => self.close_whats_new(),
+            whatsnew::Msg::Scrolled(height) => {
+                if let Some(card) = &mut self.whats_new {
+                    card.set_viewport(height);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Keys while the card is open; none of them reaches a shell.
+    fn whats_new_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        let Some(card) = self.whats_new.as_mut() else {
+            return Task::none();
+        };
+        match whatsnew::key_command(key, modifiers) {
+            Some(whatsnew::KeyCommand::Close) => {
+                self.close_whats_new();
+                Task::none()
+            }
+            Some(whatsnew::KeyCommand::Home) => iced::widget::operation::snap_to(card.scroll_id.clone(), iced::widget::operation::RelativeOffset::START),
+            Some(whatsnew::KeyCommand::End) => iced::widget::operation::snap_to_end(card.scroll_id.clone()),
+            Some(command) => match card.scroll_amount(command) {
+                Some(amount) => iced::widget::operation::scroll_by(card.scroll_id.clone(), iced::widget::operation::AbsoluteOffset { x: 0.0, y: amount }),
+                None => Task::none(),
+            },
+            // Tab and Space: the focus ring (the close button is its only stop).
+            None => {
+                let slots = focus::slots(focus::Scope::WhatsNew);
+                // Before the first frame there is no button yet; Space takes the only one.
+                if slots.is_empty() && matches!(key, Key::Named(Named::Space)) {
+                    self.close_whats_new();
+                    return Task::none();
+                }
+                match card.focus.key(key, modifiers, &slots) {
+                    focus::Effect::Press(index) => match focus::press::<whatsnew::Msg>(focus::Scope::WhatsNew, index) {
+                        Some(message) => self.whats_new_message(message),
+                        None => Task::none(),
+                    },
+                    _ => Task::none(),
+                }
             }
         }
     }
@@ -3939,6 +4040,7 @@ impl App {
             (self.host_dialog.is_some(), Key::HostDialog),
             (self.picker.is_some(), Key::Picker),
             (self.palette.is_some(), Key::Palette),
+            (self.whats_new.is_some(), Key::WhatsNew),
             (self.settings_dialog.is_some(), Key::Settings),
         ];
         keys.extend(flags.into_iter().filter(|(open, _)| *open).map(|(_, key)| key));
@@ -8157,5 +8259,135 @@ mod tests {
         let entries = palette_entries::build(&app.palette_snapshot());
         let entry = entries.iter().find(|e| e.command == palette_entries::Command::Action(Action::MovePaneLeft)).expect("offered");
         assert_eq!(entry.shortcut.as_deref(), Some("Ctrl+Shift+Alt+Left"));
+    }
+
+    // ---- "What's new" ----
+
+    fn whats_new_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("patina-app-whatsnew-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    const THIS_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+    #[test]
+    fn the_card_opens_after_an_update_once() {
+        let dir = whats_new_dir("update");
+        whatsnew::write_last_seen(&dir, "0.5.1").unwrap();
+        let mut app = app();
+        assert!(app.whats_new.is_none(), "test builds never read the real state folder");
+        app.check_whats_new(Some(&dir), true, THIS_VERSION);
+        let card = app.whats_new.as_ref().expect("an older version was remembered");
+        assert_eq!(card.releases()[0].version, THIS_VERSION, "newest first");
+        assert!(card.releases().iter().all(|release| release.version != "0.5.1"), "only what is newer");
+        // Remembered as soon as it is shown: the next start is quiet, also if it was never dismissed.
+        assert_eq!(whatsnew::read_last_seen(&dir).as_deref(), Some(THIS_VERSION));
+        let mut again = self::app();
+        again.check_whats_new(Some(&dir), true, THIS_VERSION);
+        assert!(again.whats_new.is_none());
+        // Dismissing closes it.
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        assert!(app.whats_new.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_card_on_the_first_start_or_for_the_same_version() {
+        let dir = whats_new_dir("quiet");
+        // The very first start: nothing is new; the version is remembered.
+        let mut app = app();
+        app.check_whats_new(Some(&dir), false, THIS_VERSION);
+        assert!(app.whats_new.is_none());
+        assert_eq!(whatsnew::read_last_seen(&dir).as_deref(), Some(THIS_VERSION));
+        // The same version.
+        app.check_whats_new(Some(&dir), true, THIS_VERSION);
+        assert!(app.whats_new.is_none());
+        // An update from a version that did not remember anything: this version's notes.
+        let other = whats_new_dir("quiet-upgrade");
+        app.check_whats_new(Some(&other), true, THIS_VERSION);
+        let versions: Vec<_> = app.whats_new.as_ref().expect("used before").releases().iter().map(|release| release.version.clone()).collect();
+        assert_eq!(versions, [THIS_VERSION]);
+        // No state folder: nothing.
+        let mut nowhere = self::app();
+        nowhere.check_whats_new(None, true, THIS_VERSION);
+        assert!(nowhere.whats_new.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn the_palette_opens_the_latest_releases_and_escape_closes_them() {
+        let mut app = app();
+        chord(&mut app, "p");
+        palette_query(&mut app, "what");
+        enter(&mut app);
+        assert!(app.palette.is_none());
+        let card = app.whats_new.as_ref().expect("the palette entry opens the card");
+        assert_eq!(card.releases()[0].version, THIS_VERSION);
+        assert!(card.releases().len() <= whatsnew::MANUAL_RELEASES);
+        let _ = app.view();
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        assert!(app.whats_new.is_none());
+        // The German name finds it too, and the card also closes with a key a text field captured.
+        i18n::set_language(i18n::Lang::De);
+        chord(&mut app, "p");
+        palette_query(&mut app, "Neuigkeiten");
+        enter(&mut app);
+        i18n::set_language(i18n::Lang::En);
+        assert!(app.whats_new.is_some());
+        let _ = app.update(Message::SearchKey(escape_event()));
+        assert!(app.whats_new.is_none());
+        // Enter and the close button close it as well.
+        let _ = app.open_whats_new();
+        enter(&mut app);
+        assert!(app.whats_new.is_none());
+        let _ = app.open_whats_new();
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Close));
+        assert!(app.whats_new.is_none());
+        // A late message for the closed card does nothing.
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Scrolled(300.0)));
+        assert!(app.whats_new.is_none());
+    }
+
+    #[test]
+    fn keys_do_not_reach_the_shell_while_the_card_is_open() {
+        let mut app = app();
+        let _ = app.open_whats_new();
+        let _ = app.view();
+        type_text(&mut app, "echo leaked-61");
+        for named in [Named::ArrowDown, Named::ArrowUp, Named::PageDown, Named::PageUp, Named::End, Named::Home, Named::Tab] {
+            named_key(&mut app, named, Modifiers::empty());
+            assert!(app.whats_new.is_some(), "{named:?} only scrolls or moves the focus");
+        }
+        // The shortcuts of the app do nothing either (no new tab behind the card).
+        chord(&mut app, "t");
+        assert_eq!(app.tabs.len(), 1);
+        // A paste from the context menu or the middle button is dropped.
+        let _ = app.update(Message::Paste(Some("echo leaked-62\n".into())));
+        // Space on the focused close button closes it.
+        let _ = app.view();
+        let _ = app.update(press(Key::Named(Named::Space), Modifiers::empty(), Some(" ")));
+        assert!(app.whats_new.is_none());
+        type_text(&mut app, "echo shown-61");
+        enter(&mut app);
+        assert!(wait_for(&app, "shown-61"), "{}", screen(&app));
+        assert!(!screen(&app).contains("leaked"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn the_card_appears_with_a_fade_and_builds_in_both_schemes() {
+        let mut app = animated_app();
+        let _ = app.update(Message::AnimTick);
+        let _ = app.open_whats_new();
+        let _ = app.update(Message::AnimTick);
+        assert!(app.anims.is_active(), "the card fades in");
+        for (scheme, percent) in [(colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)] {
+            colors::set_scheme(scheme);
+            theme::dim::set_ui_scale(percent);
+            let _ = app.view();
+        }
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        theme::dim::set_ui_scale(100);
     }
 }

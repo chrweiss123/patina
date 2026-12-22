@@ -27,8 +27,9 @@ mod de_picker;
 mod de_settings;
 mod de_keysui;
 mod de_terminal;
+mod de_whatsnew;
 
-const TABLES: [&[(&str, &str)]; 17] = [
+const TABLES: [&[(&str, &str)]; 18] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -46,6 +47,7 @@ const TABLES: [&[(&str, &str)]; 17] = [
     de_connection::ENTRIES,
     de_blocks::ENTRIES,
     de_crash::ENTRIES,
+    de_whatsnew::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

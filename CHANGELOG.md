@@ -1,0 +1,129 @@
+# Changelog
+
+All notable changes to Patina are listed here, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version numbers
+follow [Semantic Versioning](https://semver.org/).
+
+Patina shows the entries of a new version once after an update ("What's new",
+also available from the command palette). The file is built into the program;
+nothing is fetched from the network.
+
+## [0.6.0] - 2026-12-22
+
+### Added
+
+- A completely new look: floating rounded panes, a header bar with tabs that carry a status dot, round window buttons, name and status pills on the panes, and restyled dialogs, menus and bars. All of it follows Patina Dark and Patina Light.
+- Inter is the interface font and JetBrains Mono the new default terminal font (DejaVu Sans Mono stays selectable). Both are bundled.
+- A new settings dialog with a sidebar, section headings, colour scheme preview cards, steppers and switches. Every page, including hosts and broadcast, uses it.
+- Subtle animations (about 150 ms) for dialogs, menus and tabs. They can be switched off under Settings › General, and they stay off when the desktop has animations turned off.
+- "Interface size" (70–200 %) under Appearance: scales the whole interface, independent of the terminal zoom.
+- Programs in the terminal now receive mouse clicks, drags and wheel movements (mouse modes 1000, 1002, 1003 and 1006), so editors, `htop`, `tmux` and the like can be used with the mouse. Hold Shift to select text as usual. The application keypad and focus reports are supported as well.
+- Command blocks: with shell integration (bash, zsh and fish; switch on under Settings › Terminal) Patina marks where each command starts, shows whether it succeeded or failed and how long long-running commands took. Ctrl+Shift+Up and Ctrl+Shift+Down jump between prompts. Clicking the marker offers to copy the command, copy its output or select the output.
+- Command palette (Ctrl+Shift+P): search every action, settings page, open tab and saved host list, with the shortcut shown next to it.
+- Maximise a pane (Ctrl+Shift+Z) and bring the others back with the same key or the "maximised" pill.
+- Move panes by dragging their name to the left, right, top, bottom or centre (swap) of another pane. From the keyboard: Ctrl+Shift+Alt+arrow keys.
+- Desktop notification when a long command finishes while its pane is out of sight or the window is not focused. It shows the program name and exit code only, never arguments or output. Configure it under Settings › Terminal (default: commands longer than 10 seconds). Background tabs get a marker for finished commands.
+- Crash reports (`crash-<time>.txt`) and a rotating log file (`patina.log`) in the state folder, both readable by you only. A hint with the path appears on the next start after a crash. The log level can be set under Settings › General or with `PATINA_LOG`.
+- Everything can be used with the keyboard: Tab, Shift+Tab, the arrow keys, Enter, Space and Esc work in all dialogs, menus and bars, with a visible focus ring. Ctrl+Shift+N moves the focus to the bars at the top.
+- "What's new": after an update this card shows what changed; open it again any time from the command palette.
+
+### Changed
+
+- The terminal text colour of Patina Dark follows the new design.
+- Searching a large scrollback is faster and no longer rescans everything when new lines arrive.
+- Patina redraws less while it is idle, which lowers the CPU use of a quiet window.
+- The "follow system" colour scheme is re-checked every 30 seconds instead of only at start.
+- The window cannot be made smaller than 640 × 360 pixels.
+
+### Fixed
+
+- Text fields in the "Open hosts" dialog had the wrong height.
+- Translucent colours (shadows, glows, hover areas) are blended the way the designs specify instead of looking too light.
+
+### Security
+
+- Terminal programs cannot trigger any action through the new shell integration marks: they only mark positions in the output. Clipboard access by programs (OSC 52) stays off.
+- Notifications are sent without a shell, with fixed options and sanitised text.
+- Crash reports contain no screen contents and no environment variables.
+
+## [0.5.1] - 2026-12-21
+
+This version also contains the changes of 0.5.0, which was not published as a separate release.
+
+### Added
+
+- Host support (0.5.0): open hosts from your ssh config, saved host lists, the history of earlier connections and Teleport (`tsh`). `ssh` and `tsh` start directly, never through a shell, and host names are checked strictly first.
+- Host quick picker (Ctrl+Shift+H) and an "Open hosts" dialog for pasted host lists, which can be saved under a name.
+- Host groups: several hosts open as an even grid of panes in one tab.
+- Broadcast: type in one pane and send the same input to all panes of a group, with a copper frame on the participating panes, an input line (Ctrl+Shift+I) and a confirmation for pastes with line breaks.
+- Live host warning: hosts whose names match a configurable pattern (by default those containing `-live-`) are marked, and dangerous commands such as `rm -rf` or `reboot` ask for confirmation first.
+- The new settings page "Hosts & Broadcast".
+- Word editing shortcuts (Ctrl+Left/Right, Ctrl+Backspace/Delete), a search button in the header bar and a search entry in the context menu.
+- When ssh or tsh ends in a pane opened for a host, the pane stays open and shows that the connection ended.
+- The session also remembers host panes, groups and broadcast exclusions. They are restored disconnected, so nothing connects by itself.
+- `PATINA_DEBUG_KEYS=1` prints keyboard events for diagnosing keyboard layouts.
+
+### Fixed
+
+- The startup notification now completes on Wayland.
+- Pressing a pane divider no longer starts a selection in the terminal behind it.
+
+## [0.4.0] - 2026-12-21
+
+This version also contains the changes of 0.3.0, which was not published as a separate release.
+
+### Added
+
+- Tabs, each with its own split panes, and a custom header bar with the logo, the tabs and window buttons (0.3.0).
+- Search (Ctrl+Shift+F) in the visible screen and the scrollback, with all hits highlighted (0.3.0).
+- Ctrl+click opens `http` and `https` addresses in the browser, after a safety check (0.3.0).
+- Zoom with Ctrl+Plus, Ctrl+Minus and Ctrl+0 (0.3.0).
+- Context menu on right click, and "Select all" (Ctrl+Shift+A) (0.3.0).
+- The Patina Dark colour scheme with a checked contrast (0.3.0).
+- Settings dialog (General, Appearance, Terminal, Keyboard shortcuts) with a gear button in the header bar.
+- Configuration file `config.toml` in `$XDG_CONFIG_HOME/patina/`, reloaded while Patina runs. A bad file never crashes Patina; the program tells you what it ignored.
+- Rebindable keyboard shortcuts, edited in the settings dialog or the config file.
+- Colour schemes: Patina Dark, Patina Light, and "follow system".
+- German translation of the interface; the language follows the system locale or can be set.
+- Pane names (Ctrl+Shift+R or the context menu).
+- Tabs, split layout, working directories and pane names are remembered between runs.
+- Scrollable tab bar when there are many tabs; corner zones for resizing the undecorated window.
+
+### Changed
+
+- The updater accepts only the exact package file names of a release and gives downloads more time.
+- Settings are applied in one place, so they take effect the same way after a change in the dialog and after editing the file.
+
+### Fixed
+
+- The terminal view state was shared between tabs.
+- The cursor was drawn wrongly in some cases, and mouse wheel reports to programs used wrong coordinates.
+- Dead keys, numpad digits and layout-specific symbols now work in shortcuts, and Ctrl combinations produce the right control characters.
+- Search and links work across soft-wrapped lines and stay in step with scrolling and resizing.
+- Config and session files are saved more safely, and a config file Patina could not fully read is backed up before it is saved over.
+- The theme detection also reads the GTK theme when the desktop's colour scheme is "default".
+- Environment variables of the AppImage runtime and the start notification token no longer leak into shells.
+
+## [0.2.1] - 2026-12-21
+
+### Added
+
+- The Patina logo, as the window icon and in all packages (icons from 16 to 512 pixels and a scalable one).
+
+## [0.2.0] - 2026-12-21
+
+First public release.
+
+### Added
+
+- Terminal with split panes in the Terminator style: split below or beside, close, move focus with Alt+arrow keys, draggable dividers.
+- Runs natively on Wayland, with X11 as a fallback.
+- Text selection with the mouse (double click for a word, triple click for a line), copy and paste with Ctrl+Shift+C and Ctrl+Shift+V, primary selection, box drawing characters, scrollback with the mouse wheel.
+- Packages for Debian and Ubuntu (`.deb`), Fedora and AlmaLinux (`.rpm`), a tarball, an AppImage and an Arch package (`patina-bin`), all with signatures.
+- Signed self-update: Patina checks GitHub for a newer version at start and every 24 hours, and installs it only after you confirm and only if the signature is valid. `PATINA_NO_UPDATE=1` turns the check off.
+
+### Security
+
+- Clipboard access by programs (OSC 52) is disabled.
+- Window titles set by programs are taken as plain text and shortened.
+- Pasted text is stripped of escape characters in bracketed paste mode.

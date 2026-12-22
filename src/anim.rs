@@ -99,6 +99,7 @@ pub enum Key {
     Palette,
     PasteConfirm,
     RunConfirm,
+    WhatsNew,
     Menu,
     /// The search bar of a pane.
     Search(u64),
