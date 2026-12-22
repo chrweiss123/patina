@@ -461,7 +461,7 @@ impl Host for System {
     }
 
     fn home(&self) -> Option<PathBuf> {
-        std::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from).filter(|home| home.is_absolute())
+        crate::envpath::home()
     }
 }
 

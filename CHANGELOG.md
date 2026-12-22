@@ -56,6 +56,7 @@ nothing is fetched from the network.
 ### Security
 
 - Terminal programs cannot trigger any action through the new shell integration marks: they only mark positions in the output. Clipboard access by programs (OSC 52) stays off.
+- Relative `HOME`, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` values are ignored (as the XDG specification says) instead of making Patina read, write or clean up files below the current directory.
 - Notifications are sent without a shell, with fixed options and sanitised text.
 - Crash reports contain no screen contents and no environment variables.
 - Profiles start programs directly, never through a shell, and refuse environment variables that load code into programs or disturb the shell integration (such as `LD_PRELOAD`, `BASH_ENV`, `PROMPT_COMMAND`). Log lines and notices name a profile and the kind of problem, never a value.

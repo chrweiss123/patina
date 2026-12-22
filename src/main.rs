@@ -5,6 +5,7 @@ mod anim;
 mod blocks;
 mod boxdraw;
 mod changelog;
+mod envpath;
 mod broadcast;
 mod colors;
 mod config;
@@ -796,7 +797,7 @@ impl App {
     /// itself. The tabs of a saved host group form one group again (with a fresh
     /// id); broadcast starts off everywhere. Tabs whose panes cannot start are skipped.
     fn restore_tabs(&mut self, snapshot: &session_state::Snapshot, size: GridSize) {
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let home = envpath::home();
         let mut groups = std::collections::HashMap::new();
         for indices in session_state::groups(snapshot) {
             let Some(name) = indices.first().and_then(|first| snapshot.tabs[*first].group.as_ref()).map(|g| g.name.clone()) else {

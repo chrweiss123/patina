@@ -467,16 +467,12 @@ pub enum Reload {
 
 /// `$XDG_CONFIG_HOME/patina/config.toml`, default `~/.config/patina/config.toml`.
 pub fn config_path() -> Option<PathBuf> {
-    path_from(std::env::var("XDG_CONFIG_HOME").ok(), std::env::var("HOME").ok())
+    path_from(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
 }
 
-fn path_from(xdg_config_home: Option<String>, home: Option<String>) -> Option<PathBuf> {
-    // Per the XDG spec, a relative XDG_CONFIG_HOME is invalid and ignored.
-    let base = match xdg_config_home.filter(|dir| Path::new(dir).is_absolute()) {
-        Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(home.filter(|dir| !dir.is_empty())?).join(".config"),
-    };
-    Some(base.join("patina").join("config.toml"))
+fn path_from(xdg_config_home: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    // Per the XDG spec, a relative XDG_CONFIG_HOME is invalid and ignored; a relative HOME is no home.
+    Some(crate::envpath::config_home_from(xdg_config_home, home)?.join("patina").join("config.toml"))
 }
 
 // ---------------------------------------------------------------------------
@@ -2345,6 +2341,12 @@ mod tests {
         assert_eq!(p(Some("relative"), Some("/home/u")), Some(PathBuf::from("/home/u/.config/patina/config.toml")));
         assert_eq!(p(None, None), None);
         assert_eq!(p(None, Some("")), None);
+        assert_eq!(p(None, Some("relative/home")), None, "a relative HOME would put the file under the current directory");
+        assert_eq!(p(Some("relative"), Some("relative/home")), None);
+        // A value that is not UTF-8 is still a path.
+        use std::os::unix::ffi::OsStringExt;
+        let raw = std::ffi::OsString::from_vec(b"/home/caf\xe9".to_vec());
+        assert_eq!(path_from(None, Some(raw.clone())), Some(PathBuf::from(raw).join(".config/patina/config.toml")));
     }
 
     #[test]

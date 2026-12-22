@@ -487,10 +487,12 @@ fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> R
 
 /// Fresh directory `~/.cache/patina/update` (mode 0700).
 fn private_cache_dir() -> Result<PathBuf, String> {
-    let base = match std::env::var_os("XDG_CACHE_HOME").filter(|p| !p.is_empty()) {
-        Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(std::env::var_os("HOME").ok_or(tr("HOME is not set"))?).join(".cache"),
-    };
+    let base = crate::envpath::cache_home_from(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME")).ok_or(tr("HOME is not set"))?;
+    private_cache_dir_in(&base)
+}
+
+/// `<base>/patina/update`, emptied and recreated (mode 0700). `base` is an absolute directory.
+fn private_cache_dir_in(base: &Path) -> Result<PathBuf, String> {
     let dir = base.join("patina").join("update");
     let _ = fs::remove_dir_all(&dir);
     fs::DirBuilder::new()
@@ -503,6 +505,19 @@ fn private_cache_dir() -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cache_folder_is_private_and_emptied() {
+        let base = std::env::temp_dir().join(format!("patina-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let dir = private_cache_dir_in(&base).unwrap();
+        assert_eq!(dir, base.join("patina").join("update"));
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        fs::write(dir.join("old"), "x").unwrap();
+        let again = private_cache_dir_in(&base).unwrap();
+        assert!(!again.join("old").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
     use super::*;
     use std::io::Read;
     use std::net::TcpListener;

@@ -491,13 +491,7 @@ pub fn resolve_cwd(saved: Option<&str>, home: Option<PathBuf>) -> Option<PathBuf
 /// Directory for the session file from the given environment values:
 /// `$XDG_STATE_HOME/patina` (must be absolute), otherwise `~/.local/state/patina`.
 pub fn state_dir_from(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let base = match xdg_state_home.map(PathBuf::from).filter(|p| p.is_absolute()) {
-        Some(base) => base,
-        None => {
-            let home = PathBuf::from(home.filter(|h| !h.is_empty())?);
-            home.is_absolute().then(|| home.join(".local/state"))?
-        }
-    };
+    let base = crate::envpath::absolute(xdg_state_home).or_else(|| crate::envpath::absolute(home).map(|home| home.join(".local/state")))?;
     Some(base.join(DIR_NAME))
 }
 
