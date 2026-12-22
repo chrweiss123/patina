@@ -268,13 +268,27 @@ impl SchemeSetting {
         }
     }
 
-    /// The same setting after the registry changed: a custom scheme is replaced by its current version
-    /// (or `None` if it is gone); the others stay.
-    pub fn refreshed(self) -> Option<Self> {
+    /// The same setting after the registry changed: a custom scheme is replaced by its current version.
+    /// One that is gone is replaced by its stand-in (see `schemes::placeholder`), so the configured id
+    /// survives and is written back unchanged. The flag is `true` when the scheme has just gone missing
+    /// (not when it already was a stand-in).
+    pub fn refreshed_keeping_id(self) -> (Self, bool) {
         match self {
-            SchemeSetting::Named(scheme) => schemes::current_version(scheme).map(Self::from_scheme),
-            other => Some(other),
+            SchemeSetting::Named(scheme) => match schemes::current_version(scheme) {
+                Some(now) => (Self::from_scheme(now), false),
+                None => match schemes::placeholder(scheme.id()) {
+                    Some(stand_in) => (SchemeSetting::Named(stand_in), !schemes::is_placeholder(scheme)),
+                    None => (SchemeSetting::PatinaDark, true),
+                },
+            },
+            other => (other, false),
         }
+    }
+
+    /// Reads a scheme id of the config file: a scheme that exists, or the stand-in of a custom scheme
+    /// that does not exist (now). `None`: not a scheme id at all (a typo, or the stand-ins are used up).
+    fn from_config_id(id: &str) -> Option<Self> {
+        Self::from_id(id).or_else(|| schemes::placeholder(id).map(SchemeSetting::Named))
     }
 
     /// The built-in settings plus "system" (for tests).
@@ -573,6 +587,12 @@ pub(crate) enum Line<'a> {
     ArrayStart(String, &'a str),
 }
 
+/// Whether a line that could not be parsed was meant as a table header (`[...`): the keys after it belong to
+/// that table, which is unknown, so a reader skips them instead of applying them to the table before.
+pub(crate) fn is_header_line(line: &str) -> bool {
+    line.trim_start().starts_with('[')
+}
+
 /// Parses one line; `None` if it is not valid in the supported subset.
 pub(crate) fn parse_line(line: &str) -> Option<Line<'_>> {
     let line = line.trim();
@@ -703,7 +723,8 @@ fn parse_string(input: &str) -> Option<(String, &str)> {
         if c == quote {
             return Some((out, &input[index + c.len_utf8()..]));
         }
-        if c.is_control() {
+        // A tab is allowed in a string (TOML does); other control characters are not.
+        if c.is_control() && c != '\t' {
             return None;
         }
         if c != '\\' || quote == '\'' {
@@ -744,6 +765,11 @@ struct Parsed {
     dropped: usize,
 }
 
+/// A name from a file for a notice: no control characters, at most 40 characters.
+fn shown_name(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(40).collect()
+}
+
 /// Where invalid values take their fallback from: `base`.
 fn parse_onto(text: &str, base: &Settings) -> Parsed {
     let mut reader = Reader {
@@ -764,6 +790,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
     let mut index = 0;
     while index < lines.len() {
         let number = index + 1;
+        let header_like = is_header_line(lines[index]);
         let line = parse_line(lines[index]);
         index += 1;
         let line = match line {
@@ -781,6 +808,12 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
         };
         match line {
             None => {
+                if header_like {
+                    // A header that is not understood (like `[hosts.extra]`): its keys are skipped, not
+                    // applied to the section before it.
+                    reader.finish_profile();
+                    skipping = true;
+                }
                 reader.syntax_errors += 1;
                 reader.dropped += 1;
                 let number = number.to_string();
@@ -938,13 +971,21 @@ impl Reader<'_> {
             }
             ("appearance", "scheme") => {
                 self.out.appearance.scheme = match &value {
-                    // A name that is not (or no longer) a scheme: the default one, and the notice says which.
-                    Value::Str(text) => match SchemeSetting::from_id(text) {
-                        Some(setting) => setting,
+                    Value::Str(text) => match SchemeSetting::from_config_id(text) {
+                        Some(setting) => {
+                            if setting.scheme().is_some_and(schemes::is_placeholder) {
+                                // A custom scheme that is not there now (its file is broken, renamed or still missing):
+                                // the id stays, so the setting is not lost; Patina Dark colours are shown meanwhile.
+                                self.notice(tr("The color scheme '{name}' was not found; Patina Dark is shown until it is back.").replace("{name}", setting.id()));
+                            }
+                            setting
+                        }
                         None => {
-                            let shown: String = text.chars().filter(|c| !c.is_control()).take(40).collect();
-                            self.notice(tr("The color scheme '{name}' was not found; Patina Dark is used.").replace("{name}", &shown));
-                            SchemeSetting::PatinaDark
+                            // Not a scheme id at all: the current value stays. The file's value would be lost on
+                            // the next save, so that save makes a backup first.
+                            self.dropped += 1;
+                            self.notice(tr("The color scheme '{name}' was not found and is not used.").replace("{name}", &shown_name(text)));
+                            base.appearance.scheme
                         }
                     },
                     _ => self.choice(&name, &value, SchemeSetting::from_id, base.appearance.scheme),
@@ -1124,6 +1165,7 @@ impl Reader<'_> {
                             items.iter().map(|item| item.trim()).filter(|item| !item.is_empty()).map(String::from).collect();
                         if commands.len() > MAX_CONFIRM_COMMANDS {
                             commands.truncate(MAX_CONFIRM_COMMANDS);
+                            self.dropped += 1;
                             self.notice(fill(
                                 tr("Setting '{name}' has more than {count} entries; only the first {count} are used."),
                                 &[("name", &name), ("count", &MAX_CONFIRM_COMMANDS.to_string())],
@@ -1221,6 +1263,8 @@ impl Reader<'_> {
         }
         let mut profile = Profile { name: name.clone(), ..Profile::default() };
         let bad = |this: &mut Self, key: &str| {
+            // The value is not kept: a rewrite of the file would lose it.
+            this.dropped += 1;
             this.notice(fill(
                 tr("Profile “{name}”: setting '{key}' has an invalid value and was ignored."),
                 &[("name", &name), ("key", key)],
@@ -1255,8 +1299,13 @@ impl Reader<'_> {
         if let Some(value) = &raw.scheme {
             match value {
                 Value::Str(text) if matches!(text.trim(), "" | "global") => {}
-                Value::Str(text) => match SchemeSetting::from_id(text.trim()) {
-                    Some(scheme) => profile.scheme = Some(scheme),
+                Value::Str(text) => match SchemeSetting::from_config_id(text.trim()) {
+                    Some(setting) => {
+                        if setting.scheme().is_some_and(schemes::is_placeholder) {
+                            self.notice(tr("The color scheme '{name}' was not found; Patina Dark is shown until it is back.").replace("{name}", setting.id()));
+                        }
+                        profile.scheme = Some(setting);
+                    }
                     None => bad(self, "scheme"),
                 },
                 _ => bad(self, "scheme"),
@@ -1300,8 +1349,13 @@ impl Reader<'_> {
         for item in items {
             match profiles::parse_env_entry(item) {
                 Ok((key, value)) => match env.iter().position(|(known, _)| *known == key) {
-                    Some(position) => env[position].1 = value,
+                    Some(position) => {
+                        // The earlier entry of the same variable is replaced; a rewrite would not keep it.
+                        self.dropped += 1;
+                        env[position].1 = value;
+                    }
                     None if env.len() >= profiles::MAX_ENV_VARS => {
+                        self.dropped += 1;
                         self.notice(fill(
                             tr("Profile “{name}”: more than {count} variables; the rest is ignored."),
                             &[("name", name), ("count", &profiles::MAX_ENV_VARS.to_string())],
@@ -1311,6 +1365,7 @@ impl Reader<'_> {
                     None => env.push((key, value)),
                 },
                 Err(problem) => {
+                    self.dropped += 1;
                     let key = item.split_once('=').map(|(key, _)| key.trim()).filter(|key| key.len() <= 64 && (profiles::check_env(key, "").is_ok() || profiles::is_denied_key(key)));
                     let text = match (problem, key) {
                         (profiles::EnvProblem::Denied, Some(key)) => fill(
@@ -1584,7 +1639,7 @@ pub fn backup_path(path: &Path) -> PathBuf {
 
 /// Saves the settings; first backs up a file that would lose content (see above).
 pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
-    save_protected(path, backups, |text| parse_onto(text, &Settings::default()).dropped > 0, |file| file.write_all(serialize(settings).as_bytes()))
+    save_protected(path, backups, MAX_FILE_BYTES, |text| parse_onto(text, &Settings::default()).dropped > 0, |file| file.write_all(serialize(settings).as_bytes()))
 }
 
 /// The protected save of every file Patina rewrites (see above): `loses` says whether a file's
@@ -1592,11 +1647,12 @@ pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<S
 pub(crate) fn save_protected(
     path: &Path,
     backups: &mut Backups,
+    limit: u64,
     loses: impl Fn(&str) -> bool,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> Result<Saved, SaveError> {
     let mut saved = Saved::Written;
-    if would_lose_content(path, loses)? {
+    if would_lose_content(path, limit, loses)? {
         let backup = backup_path(path);
         let identical = same_content(path, &backup)?;
         if !identical {
@@ -1615,12 +1671,12 @@ pub(crate) fn save_protected(
 }
 
 /// True if rewriting the file at `path` would drop content (a missing file has none).
-fn would_lose_content(path: &Path, loses: impl Fn(&str) -> bool) -> io::Result<bool> {
-    let bytes = match read_capped(path) {
+fn would_lose_content(path: &Path, limit: u64, loses: impl Fn(&str) -> bool) -> io::Result<bool> {
+    let bytes = match read_capped_to(path, limit) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
         other => other?,
     };
-    if bytes.len() as u64 > MAX_FILE_BYTES {
+    if bytes.len() as u64 > limit {
         return Ok(true);
     }
     let Ok(text) = String::from_utf8(bytes) else {
@@ -1631,8 +1687,13 @@ fn would_lose_content(path: &Path, loses: impl Fn(&str) -> bool) -> io::Result<b
 
 /// Reads at most `MAX_FILE_BYTES + 1` bytes (one more than allowed, to detect oversized files).
 pub(crate) fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
+    read_capped_to(path, MAX_FILE_BYTES)
+}
+
+/// Reads at most `limit + 1` bytes.
+pub(crate) fn read_capped_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    fs::File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -2573,19 +2634,42 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_scheme_gives_patina_dark_and_names_it() {
+    fn an_unknown_scheme_keeps_the_current_one_names_it_and_counts_as_dropped() {
         let mut current = Settings::default();
         current.appearance.scheme = SchemeSetting::from_scheme(crate::schemes::Scheme::Paper);
-        let report = parse_onto("[appearance]\nscheme = \"custom:gone\"\n", &current).report;
-        assert_eq!(report.settings.appearance.scheme, SchemeSetting::PatinaDark);
-        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
-        assert!(report.notices[0].contains("custom:gone"), "{:?}", report.notices);
+        let parsed = parse_onto("[appearance]\nscheme = \"patina-dakr\"\n", &current);
+        assert_eq!(parsed.report.settings.appearance.scheme, current.appearance.scheme, "a reload keeps the running scheme");
+        assert_eq!(parsed.report.notices.len(), 1, "{:?}", parsed.report.notices);
+        assert!(parsed.report.notices[0].contains("patina-dakr"), "{:?}", parsed.report.notices);
+        assert_eq!(parsed.dropped, 1, "the typo would be lost by a rewrite: that save needs a backup");
+        // At start there is nothing running: the default.
+        assert_eq!(parse("[appearance]\nscheme = \"patina-dakr\"\n").settings.appearance.scheme, SchemeSetting::PatinaDark);
         // Odd characters in the name cannot spoil the notice.
         let report = parse("[appearance]\nscheme = \"a\\u001b[31mb\"\n");
         assert!(report.notices[0].contains("a[31mb") && !report.notices[0].contains('\u{1b}'));
         // A value of the wrong type keeps the current setting, as before.
         let report = parse_onto("[appearance]\nscheme = 3\n", &current).report;
         assert_eq!(report.settings.appearance.scheme, current.appearance.scheme);
+    }
+
+    /// A custom scheme that is not there (broken file, renamed, not yet created) keeps its id in the settings:
+    /// a save writes it back unchanged instead of replacing it by patina-dark for good.
+    #[test]
+    fn a_missing_custom_scheme_is_kept_by_its_id() {
+        let text = "[appearance]\nscheme = \"custom:not-there\"\n[[profile]]\nname = \"P\"\nscheme = \"custom:not-there\"\n";
+        let parsed = parse_onto(text, &Settings::default());
+        assert_eq!(parsed.dropped, 0, "nothing is lost");
+        assert_eq!(parsed.report.notices.len(), 1, "{:?}", parsed.report.notices);
+        let settings = &parsed.report.settings;
+        assert_eq!(settings.appearance.scheme.id(), "custom:not-there");
+        assert_eq!(settings.profiles.list[0].scheme.map(SchemeSetting::id), Some("custom:not-there"));
+        // It looks like Patina Dark meanwhile.
+        assert_eq!(settings.appearance.scheme.scheme().unwrap().tokens(), crate::schemes::Scheme::PatinaDark.tokens());
+        let written = serialize(settings);
+        assert_eq!(written.matches("scheme = \"custom:not-there\"").count(), 2, "{written}");
+        assert_eq!(parse_onto(&written, &Settings::default()).dropped, 0);
+        // Ids that cannot be a custom scheme get no stand-in.
+        assert_eq!(parse("[appearance]\nscheme = \"custom:bad name\"\n").settings.appearance.scheme, SchemeSetting::PatinaDark);
     }
 
     #[test]
@@ -2608,9 +2692,81 @@ mod tests {
         assert!(serialize(&report.settings).contains("scheme = \"custom:cfgtest\""));
         schemes::set_custom(Vec::new());
         let gone = parse(text);
-        assert_eq!(gone.settings.appearance.scheme, SchemeSetting::PatinaDark);
-        assert_eq!(gone.settings.profiles.list[0].scheme, None, "a profile falls back to the global scheme");
-        assert_eq!(gone.notices.len(), 2, "{:?}", gone.notices);
+        // The id stays configured (shown as Patina Dark); the real scheme is picked up again when it is back.
+        assert_eq!(gone.settings.appearance.scheme.id(), "custom:cfgtest");
+        assert_ne!(gone.settings.appearance.scheme, SchemeSetting::Named(custom));
+        assert_eq!(gone.settings.profiles.list[0].scheme.map(SchemeSetting::id), Some("custom:cfgtest"));
+        assert_eq!(gone.notices.len(), 1, "{:?}", gone.notices);
+        assert!(serialize(&gone.settings).contains("scheme = \"custom:cfgtest\""));
+        let (refreshed, just_gone) = gone.settings.appearance.scheme.refreshed_keeping_id();
+        assert_eq!((refreshed, just_gone), (gone.settings.appearance.scheme, false), "a stand-in stays a stand-in");
+        schemes::set_custom(vec![custom]);
+        assert_eq!(gone.settings.appearance.scheme.refreshed_keeping_id(), (SchemeSetting::Named(custom), false));
+        let (stand_in, just_gone) = SchemeSetting::Named(custom).refreshed_keeping_id();
+        assert!(!just_gone, "still there");
+        assert_eq!(stand_in, SchemeSetting::Named(custom));
+        schemes::set_custom(Vec::new());
+        let (stand_in, just_gone) = SchemeSetting::Named(custom).refreshed_keeping_id();
+        assert!(just_gone && stand_in.id() == "custom:cfgtest", "{stand_in:?}");
+    }
+
+    /// Values of a profile that are not kept would be lost by the next save: that save makes a backup first.
+    /// A literal tab inside a quoted string is valid TOML; other raw control characters are not.
+    #[test]
+    fn a_literal_tab_is_allowed_in_strings() {
+        assert!(matches!(parse_line("a = \"x\ty\""), Some(Line::Pair(_, Value::Str(text))) if text == "x\ty"));
+        assert!(matches!(parse_line("a = 'x\ty'"), Some(Line::Pair(_, Value::Str(text))) if text == "x\ty"));
+        assert!(parse_line("a = \"x\u{1}y\"").is_none());
+        assert!(parse_line("a = \"x\u{7f}y\"").is_none());
+        assert!(parse_line("a = \"x\ny\"").is_none());
+    }
+
+    /// The keys under a header that is not understood are not applied to the section before it.
+    #[test]
+    fn keys_after_a_broken_header_are_skipped() {
+        let text = "[general]\nlanguage = \"de\"\n[general.extra]\nlanguage = \"en\"\ncheck_updates = false\n[appearance]\nui_scale = 120\n";
+        let parsed = parse_onto(text, &Settings::default());
+        assert_eq!(parsed.report.settings.general.language, LanguageSetting::German);
+        assert!(parsed.report.settings.general.check_updates, "not taken from the broken section");
+        assert_eq!(parsed.report.settings.appearance.ui_scale, 120, "the next valid header works again");
+        assert!(parsed.dropped > 0 && parsed.syntax_errors == 1);
+        // The same for a profile that a broken array header would start.
+        let parsed = parse_onto(&profile_file("[[profile]]\nname = \"A\"\n[[profile.x]]\nname = \"B\"\nshell = \"/bin/zsh\"\n"), &Settings::default());
+        let list = &parsed.report.settings.profiles.list;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].shell, "");
+    }
+
+    #[test]
+    fn invalid_profile_values_count_as_dropped() {
+        let many_env: String = (0..=profiles::MAX_ENV_VARS).map(|i| format!("\"V{i}=x\", ")).collect();
+        for (case, entry) in [
+            ("args", "args = \"not an array\""),
+            ("shell", "shell = 5"),
+            ("cwd", "cwd = [\"x\"]"),
+            ("scheme", "scheme = \"nope\""),
+            ("denied env", "env = [\"LD_PRELOAD=/x\"]"),
+            ("bad env entry", "env = [\"no equals sign\"]"),
+            ("duplicate env", "env = [\"A=1\", \"A=2\"]"),
+            ("env type", "env = \"A=1\""),
+        ] {
+            let parsed = parse_onto(&profile_file(&format!("[[profile]]\nname = \"P\"\n{entry}\n")), &Settings::default());
+            assert_eq!(parsed.dropped, 1, "{case}");
+            assert_eq!(parsed.report.settings.profiles.list.len(), 1, "{case}: the profile itself is kept");
+        }
+        let parsed = parse_onto(&profile_file(&format!("[[profile]]\nname = \"P\"\nenv = [{many_env}]\n")), &Settings::default());
+        assert_eq!(parsed.dropped, 1, "more variables than the limit");
+        // Good profiles cost nothing.
+        let parsed = parse_onto(&profile_file("[[profile]]\nname = \"P\"\nshell = \"/bin/sh\"\nargs = [\"-l\"]\nenv = [\"A=1\", \"B=2\"]\nscheme = \"paper\"\n"), &Settings::default());
+        assert_eq!(parsed.dropped, 0);
+    }
+
+    #[test]
+    fn too_many_confirm_commands_count_as_dropped() {
+        let items: Vec<String> = (0..=MAX_CONFIRM_COMMANDS).map(|i| format!("\"cmd{i}\"")).collect();
+        let parsed = parse_onto(&format!("[broadcast]\nconfirm_commands = [{}]\n", items.join(", ")), &Settings::default());
+        assert_eq!(parsed.report.settings.broadcast.confirm_commands.len(), MAX_CONFIRM_COMMANDS);
+        assert_eq!(parsed.dropped, 1);
     }
 
     #[test]

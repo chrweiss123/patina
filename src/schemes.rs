@@ -180,6 +180,51 @@ pub fn intern(def: CustomDef) -> Option<Scheme> {
     Some(scheme)
 }
 
+// ---- Stand-ins for schemes that are not there (now) ----
+
+static MISSING: Mutex<Vec<Scheme>> = Mutex::new(Vec::new());
+/// Most distinct stand-ins per run.
+const MAX_MISSING: usize = 64;
+
+/// Whether `id` has the shape of a custom scheme id (`custom:` and a file stem).
+pub fn is_custom_id(id: &str) -> bool {
+    id.strip_prefix(CUSTOM_PREFIX).is_some_and(crate::themefile::stem_ok)
+}
+
+/// A stand-in for the custom scheme `id` that is not in the registry (its file is broken, renamed or
+/// not there yet). It looks like Patina Dark but keeps the id, so a setting that names the scheme can be
+/// written back unchanged and finds the real scheme again as soon as it is back (`current_version`).
+/// `None` for an id that is no custom id, or when [`MAX_MISSING`] is used up.
+pub fn placeholder(id: &str) -> Option<Scheme> {
+    // Ids of files are lower case (see the module notes).
+    let id = id.trim().to_ascii_lowercase();
+    let id = id.as_str();
+    if !is_custom_id(id) {
+        return None;
+    }
+    let mut list = MISSING.lock().ok()?;
+    if let Some(found) = list.iter().find(|scheme| scheme.0.id == id) {
+        return Some(*found);
+    }
+    if list.len() >= MAX_MISSING {
+        return None;
+    }
+    let scheme = Scheme(Box::leak(Box::new(SchemeDef {
+        id: Box::leak(id.to_owned().into_boxed_str()),
+        name: Box::leak(id[CUSTOM_PREFIX.len()..].to_owned().into_boxed_str()),
+        light: false,
+        tokens: &theme::DARK,
+        palette: &PATINA_DARK,
+    })));
+    list.push(scheme);
+    Some(scheme)
+}
+
+/// Whether `scheme` is a stand-in made by [`placeholder`].
+pub fn is_placeholder(scheme: Scheme) -> bool {
+    MISSING.lock().map(|list| list.contains(&scheme)).unwrap_or(false)
+}
+
 // ---- Patina Dark and Light ----
 
 static DARK_DEF: SchemeDef = SchemeDef { id: "patina-dark", name: "Patina Dark", light: false, tokens: &theme::DARK, palette: &PATINA_DARK };

@@ -45,6 +45,13 @@ nothing is fetched from the network.
 
 - Text fields in the "Open hosts" dialog had the wrong height.
 - Translucent colours (shadows, glows, hover areas) are blended the way the designs specify instead of looking too light.
+- A colour scheme file with a non-ASCII name (such as `café.txt`) in the themes folder no longer makes Patina crash at every start.
+- A custom colour scheme that is briefly broken, renamed or missing is no longer replaced by Patina Dark in the config file for good: its name stays configured and it is used again when the file is back. The same holds for the scheme of a profile.
+- Values that Patina cannot keep (an unknown colour scheme name, a profile with bad arguments or forbidden environment variables, more broadcast commands than allowed) now make Patina keep a `config.toml.bak` before the next save, like other unusable content. A mistyped scheme name no longer switches the running scheme on a reload.
+- Reloading the config file no longer removes notices about colour scheme files, snippets or saving problems.
+- Keys under a section header that Patina does not understand (such as `[general.extra]`) are skipped instead of being applied to the section before it.
+- A literal tab inside a quoted text in `config.toml`, `snippets.toml` or a scheme file is accepted.
+- A snippets file with many large snippets (over 1 MiB) was rejected as too large and all snippets disappeared; the limit is now 2 MiB, and Patina never writes a bigger file.
 
 ### Security
 

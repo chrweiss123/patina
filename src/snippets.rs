@@ -28,6 +28,9 @@ use crate::i18n::{fill, tr};
 
 /// Most snippets kept from the file.
 pub const MAX_SNIPPETS: usize = 200;
+/// Largest snippets file that is read (and written): 200 snippets of 8 KB each, with their escapes, need more than
+/// the 1 MiB of the config file.
+pub const MAX_FILE_BYTES: u64 = 2 << 20;
 /// Longest name, in characters.
 pub const MAX_NAME_CHARS: usize = 60;
 /// Longest description, in characters.
@@ -493,6 +496,12 @@ pub fn parse(text: &str) -> Parsed {
     let mut names: HashSet<String> = HashSet::new();
     for line in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
         match config::parse_line(line) {
+            None if config::is_header_line(line) => {
+                // A header that is not understood: the entry before it ends, and its keys are skipped.
+                finish(&mut raw, &mut parsed, &mut names);
+                skipping = true;
+                parsed.syntax_errors += 1;
+            }
             None | Some(Line::ArrayStart(..)) => parsed.syntax_errors += 1,
             Some(Line::Blank) => {}
             Some(Line::Table(_)) => {
@@ -585,22 +594,35 @@ fn finish(raw: &mut Option<Raw>, parsed: &mut Parsed, names: &mut HashSet<String
 }
 
 /// The text of the file for a list of snippets.
+#[cfg(test)]
 pub fn serialize(snippets: &Snippets) -> String {
+    serialize_capped(snippets).0
+}
+
+/// The file content, and how many snippets did not fit under [`MAX_FILE_BYTES`] (they are left out, so that a
+/// file Patina wrote is always one Patina reads back; with the limits of a snippet this needs many large ones).
+pub fn serialize_capped(snippets: &Snippets) -> (String, usize) {
+    let mut omitted = 0;
     let mut out = String::from(
         "# Patina snippets. Plain text: do not store secrets here.\n\
          # Insert them from the command palette (Ctrl+Shift+P) or the context menu.\n\
          # {{name}} in a text asks for a value before the snippet is inserted.\n",
     );
     for snippet in snippets.list.iter().take(MAX_SNIPPETS) {
-        out.push_str("\n[[snippet]]\n");
-        out.push_str(&format!("name = {}\n", config::quote(&snippet.name)));
+        let mut entry = String::from("\n[[snippet]]\n");
+        entry.push_str(&format!("name = {}\n", config::quote(&snippet.name)));
         if !snippet.description.is_empty() {
-            out.push_str(&format!("description = {}\n", config::quote(&snippet.description)));
+            entry.push_str(&format!("description = {}\n", config::quote(&snippet.description)));
         }
-        out.push_str(&format!("text = {}\n", config::quote(&snippet.text)));
-        out.push_str(&format!("enter = {}\n", snippet.enter));
+        entry.push_str(&format!("text = {}\n", config::quote(&snippet.text)));
+        entry.push_str(&format!("enter = {}\n", snippet.enter));
+        if out.len() as u64 + entry.len() as u64 > MAX_FILE_BYTES {
+            omitted += 1;
+        } else {
+            out.push_str(&entry);
+        }
     }
-    out
+    (out, omitted)
 }
 
 /// Outcome of reading the file while the program runs.
@@ -624,7 +646,7 @@ pub struct Loaded {
 
 /// Reads the file at `path`. Never fails and never panics.
 pub fn reload_from(path: &Path) -> Reload {
-    let bytes = match config::read_capped(path) {
+    let bytes = match config::read_capped_to(path, MAX_FILE_BYTES) {
         // A folder that is a file (a broken config folder) holds no snippets file either; saving says so.
         Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Reload::Missing,
         Err(err) => {
@@ -633,7 +655,7 @@ pub fn reload_from(path: &Path) -> Reload {
         }
         Ok(bytes) => bytes,
     };
-    if bytes.len() as u64 > config::MAX_FILE_BYTES {
+    if bytes.len() as u64 > MAX_FILE_BYTES {
         log::warn!("the snippets file is too large");
         return Reload::Unusable(tr("The snippets file is too large and was ignored.").to_owned());
     }
@@ -653,7 +675,7 @@ pub fn reload_from(path: &Path) -> Reload {
 /// Atomic, protected save (see `config::save_protected`): a file whose content could not be
 /// kept is copied to `snippets.toml.bak` first. The file gets mode 600, its folder 700.
 pub fn save(path: &Path, snippets: &Snippets, backups: &mut config::Backups) -> Result<config::Saved, config::SaveError> {
-    config::save_protected(path, backups, |text| parse(text).lossy(), |file| std::io::Write::write_all(file, serialize(snippets).as_bytes()))
+    config::save_protected(path, backups, MAX_FILE_BYTES, |text| parse(text).lossy(), |file| std::io::Write::write_all(file, serialize_capped(snippets).0.as_bytes()))
 }
 
 #[cfg(test)]
@@ -1066,12 +1088,50 @@ mod tests {
         // Not UTF-8, too large.
         std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
         assert!(matches!(reload_from(&path), Reload::Unusable(_)));
-        std::fs::write(&path, vec![b'#'; (config::MAX_FILE_BYTES + 10) as usize]).unwrap();
+        std::fs::write(&path, vec![b'#'; (MAX_FILE_BYTES + 10) as usize]).unwrap();
         assert!(matches!(reload_from(&path), Reload::Unusable(_)));
         // A directory instead of a file does not crash either.
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(matches!(reload_from(&path), Reload::Unusable(_) | Reload::Missing));
+    }
+
+    /// 150 snippets of 8 KB are more than the 1 MiB of the config file but a legal list: they are read back.
+    /// The worst case (200 snippets of 8 KB made of short lines, each line break being two bytes when escaped) does not fit under
+    /// the limit: the writer leaves out what does not fit, so a file it wrote is always read back.
+    #[test]
+    fn large_lists_fit_and_the_writer_never_exceeds_the_limit() {
+        let temp = TempDir::new("large");
+        let path = temp.0.join("snippets.toml");
+        let big = Snippets { list: (0..150).map(|i| snippet(&format!("S{i}"), &"x".repeat(MAX_TEXT_BYTES), false)).collect() };
+        let (text, omitted) = serialize_capped(&big);
+        assert_eq!((omitted, text.len() > (1 << 20)), (0, true));
+        save(&path, &big, &mut config::Backups::default()).unwrap();
+        match reload_from(&path) {
+            Reload::Loaded(loaded) => assert_eq!(loaded.snippets.list.len(), 150),
+            other => panic!("{other:?}"),
+        }
+        let worst = Snippets { list: (0..MAX_SNIPPETS).map(|i| snippet(&format!("W{i}"), &"a\n".repeat(MAX_TEXT_BYTES / 2), false)).collect() };
+        let (text, omitted) = serialize_capped(&worst);
+        assert!(omitted > 0 && text.len() as u64 <= MAX_FILE_BYTES, "{omitted} {}", text.len());
+        save(&path, &worst, &mut config::Backups::default()).unwrap();
+        match reload_from(&path) {
+            Reload::Loaded(loaded) => assert_eq!(loaded.snippets.list.len(), MAX_SNIPPETS - omitted),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A literal tab inside a quoted string is valid; a header that is not understood ends the entry
+    /// before it and its keys are skipped.
+    #[test]
+    fn tabs_in_strings_and_broken_headers() {
+        let parsed = parse("[[snippet]]\nname = \"A\"\ntext = \"a\tb\"\n");
+        assert_eq!(parsed.snippets.list.len(), 1);
+        assert_eq!(parsed.snippets.list[0].text, "a\tb");
+        let parsed = parse("[[snippet]]\nname = \"A\"\ntext = \"echo a\"\n[[snippet.extra]]\nname = \"B\"\ntext = \"echo b\"\ntext = \"x\"\n");
+        assert_eq!(parsed.snippets.list.len(), 1, "the keys of the broken header are not added to entry A");
+        assert_eq!(parsed.snippets.list[0].text, "echo a");
+        assert!(parsed.lossy());
     }
 
     #[test]

@@ -12,7 +12,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "There are more than {limit} color scheme files; {count} of them are ignored.",
         "Es gibt mehr als {limit} Farbschema-Dateien; {count} davon werden ignoriert.",
     ),
-    ("The color scheme '{name}' was not found; Patina Dark is used.", "Das Farbschema „{name}“ wurde nicht gefunden; Patina Dunkel wird verwendet."),
+    ("The color scheme '{name}' was not found and is not used.", "Das Farbschema „{name}“ wurde nicht gefunden und wird nicht verwendet."),
+    (
+        "The color scheme '{name}' was not found; Patina Dark is shown until it is back.",
+        "Das Farbschema „{name}“ wurde nicht gefunden; bis es wieder da ist, wird Patina Dunkel angezeigt.",
+    ),
     (
         "The color scheme '{name}' is gone; Patina Dark or the global scheme is used.",
         "Das Farbschema „{name}“ gibt es nicht mehr; stattdessen gilt Patina Dunkel oder das globale Schema.",

@@ -358,6 +358,9 @@ struct App {
     snippet_values: HashMap<String, HashMap<String, String>>,
     /// Hints for the user (config problems, save errors) shown in the notice bar.
     notices: Vec<String>,
+    /// The notices that came from the config file (the ones of its last read are in `notices` too):
+    /// a reload replaces only these, so notices of other sources (themes, snippets, backups, save errors) stay.
+    config_notices: Vec<String>,
     /// The crash report of the last run that has not been dismissed yet (see `crashlog.rs`).
     crash_hint: Option<PathBuf>,
     /// Applied terminal settings: font family, cursor blink phase, session options.
@@ -572,6 +575,7 @@ impl App {
         // The custom color schemes first: the settings refer to them by id.
         let theme_notices = themefile::reload(config_path.as_deref().map(themefile::beside).as_deref());
         let mut report = config_path.as_deref().map_or_else(config::LoadReport::default, config::load_from);
+        let config_notices = report.notices.clone();
         report.notices.splice(0..0, theme_notices);
         let restore = report.settings.general.restore_session;
         log::info!(
@@ -585,7 +589,8 @@ impl App {
         if !report.notices.is_empty() {
             log::warn!("{} problem(s) in the config file; the affected values use their defaults", report.notices.len());
         }
-        let (app, task) = Self::build(None, config_path, report, session_state::default_file(), restore);
+        let (mut app, task) = Self::build(None, config_path, report, session_state::default_file(), restore);
+        app.config_notices = config_notices;
         #[cfg(debug_assertions)]
         let (app, task) = app.debug_group(task);
         #[cfg(debug_assertions)]
@@ -720,6 +725,7 @@ impl App {
             settings,
             config_path,
             notices,
+            config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
             fx: terminal_settings::Effects::default(),
             settings_dialog: None,
@@ -2447,38 +2453,26 @@ impl App {
     }
 
     /// Makes the settings' scheme handles the current versions (see `schemes::current_version`).
+    /// A custom scheme that is gone (its file is broken, renamed or removed) stays configured under its id
+    /// (shown as Patina Dark meanwhile), so saving settings does not lose it and it is back when the file is.
     fn refresh_scheme_settings(&mut self) {
         let mut gone: Vec<&'static str> = Vec::new();
         let mut changed = false;
         let appearance = self.settings.appearance.scheme;
-        match appearance.refreshed() {
-            Some(now) => {
-                changed |= now != appearance;
-                self.settings.appearance.scheme = now;
-            }
-            None => {
-                if let config::SchemeSetting::Named(scheme) = appearance {
-                    gone.push(scheme.name());
-                }
-                self.settings.appearance.scheme = config::SchemeSetting::PatinaDark;
-                changed = true;
-            }
+        let (now, just_gone) = appearance.refreshed_keeping_id();
+        if let (true, config::SchemeSetting::Named(scheme)) = (just_gone, appearance) {
+            gone.push(scheme.name());
         }
+        changed |= now != appearance;
+        self.settings.appearance.scheme = now;
         for profile in &mut self.settings.profiles.list {
             let Some(setting) = profile.scheme else { continue };
-            match setting.refreshed() {
-                Some(now) => {
-                    changed |= now != setting;
-                    profile.scheme = Some(now);
-                }
-                None => {
-                    if let config::SchemeSetting::Named(scheme) = setting {
-                        gone.push(scheme.name());
-                    }
-                    profile.scheme = None;
-                    changed = true;
-                }
+            let (now, just_gone) = setting.refreshed_keeping_id();
+            if let (true, config::SchemeSetting::Named(scheme)) = (just_gone, setting) {
+                gone.push(scheme.name());
             }
+            changed |= now != setting;
+            profile.scheme = Some(now);
         }
         gone.dedup();
         for name in gone {
@@ -2490,6 +2484,16 @@ impl App {
                 dialog.settings_reloaded(&self.settings);
             }
         }
+    }
+
+    /// Replaces the notices of the config file by `fresh`; notices of other sources stay.
+    fn replace_config_notices(&mut self, fresh: Vec<String>) {
+        let old = std::mem::take(&mut self.config_notices);
+        self.notices.retain(|notice| !old.contains(notice));
+        for notice in &fresh {
+            self.add_notice(notice.clone());
+        }
+        self.config_notices = fresh;
     }
 
     /// Re-reads the config file if it was changed by someone else.
@@ -2507,13 +2511,13 @@ impl App {
             config::Reload::Missing => {}
             config::Reload::Unusable(notice) => {
                 log::warn!("the config file changed but cannot be used; keeping the current settings");
-                self.notices = vec![notice];
+                self.replace_config_notices(vec![notice]);
             }
             config::Reload::Loaded(report) => {
                 if !report.notices.is_empty() {
                     log::warn!("{} problem(s) in the changed config file; the affected values use their defaults", report.notices.len());
                 }
-                self.notices = report.notices;
+                self.replace_config_notices(report.notices);
                 // The snippets are not in this file: they stay as they are.
                 let snippets = std::mem::take(&mut self.settings.snippets);
                 self.settings = report.settings;
@@ -2532,9 +2536,17 @@ impl App {
         let Some(path) = self.snippets_path.clone() else {
             return;
         };
+        let omitted = snippets::serialize_capped(&self.settings.snippets).1;
         match snippets::save(&path, &self.settings.snippets, &mut self.snippet_backups) {
             Ok(saved) => {
                 self.snippets_stamp = config::stamp_of(&path);
+                if omitted > 0 {
+                    log::warn!("the snippets file is full: {omitted} snippet(s) were not written");
+                    self.add_notice(i18n::fill(
+                        tr("The snippets file is full: {count} snippets were not saved. Delete some large snippets."),
+                        &[("count", &omitted.to_string())],
+                    ));
+                }
                 if let config::Saved::BackedUp(backup) = saved {
                     self.add_notice(i18n::fill(
                         tr("The snippets file had content Patina could not keep; the previous version was saved as {path}."),
@@ -6626,6 +6638,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A reload of the config file replaces the notices of the config file only: a theme, snippet or
+    /// save problem that is still on the bar stays.
+    #[test]
+    fn a_config_reload_keeps_the_notices_of_other_sources() {
+        let dir = temp_dir("reload-notices");
+        let path = dir.join("patina").join("config.toml");
+        let mut app = app_with_config(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        app.add_notice("Color scheme file x.toml: broken.".to_owned());
+        std::fs::write(&path, "[appearance]\nfont_size = \"big\"\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.notices.len(), 2, "{:?}", app.notices);
+        // Another bad value: the old config notice is replaced, not added to.
+        std::fs::write(&path, "[general]\ncheck_updates = \"maybe\"\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.notices.len(), 2, "{:?}", app.notices);
+        assert!(app.notices.iter().any(|notice| notice.contains("x.toml")));
+        assert!(app.notices.iter().any(|notice| notice.contains("check_updates")));
+        // The config is fine now: only its own notice goes away.
+        std::fs::write(&path, "[general]\ncheck_updates = false\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.notices, ["Color scheme file x.toml: broken."]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn ui_scale_follows_the_setting_and_not_the_terminal_zoom() {
         let mut app = app();
@@ -10156,16 +10193,33 @@ mod tests {
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(colors::scheme().name(), "Mine");
         assert!(app.notices.iter().any(|notice| notice.contains("mine.toml") && notice.contains("accent")), "{:?}", app.notices);
-        // The file is removed while its scheme is selected: Patina Dark, the profile follows the global
-        // scheme, and a notice says so.
+        // The file is removed while its scheme is selected: it looks like Patina Dark meanwhile, but the id stays
+        // in the settings and the profile (a save must not turn it into patina-dark), and a notice says so.
         app.notices.clear();
         std::fs::remove_file(&theme_file).unwrap();
         app.themes_stamp = None;
         let _ = app.update(Message::ConfigPoll);
-        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
-        assert_eq!(app.settings.appearance.scheme, config::SchemeSetting::PatinaDark);
-        assert_eq!(app.settings.profiles.list[0].scheme, None);
+        assert_eq!(colors::scheme().id(), "custom:mine");
+        assert_eq!(colors::scheme().tokens(), colors::Scheme::PatinaDark.tokens());
+        assert_eq!(app.settings.appearance.scheme.id(), "custom:mine");
+        assert_eq!(app.settings.profiles.list[0].scheme.map(config::SchemeSetting::id), Some("custom:mine"));
         assert!(app.notices.iter().any(|notice| notice.contains("Mine")), "{:?}", app.notices);
+        // Polling again does not repeat the notice; the saved file still names the scheme.
+        app.notices.clear();
+        app.themes_stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        assert!(config::serialize(&app.settings).contains("scheme = \"custom:mine\""));
+        // The file is back (the same text as before): the real scheme is in use again.
+        std::fs::write(&theme_file, "name = \"Mine\"\nextends = \"graphite\"\n[colors]\naccent = \"#ff0000\"\n").unwrap();
+        app.themes_stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(theme::tokens().verdigris, iced::Color::from_rgb8(255, 0, 0));
+        assert_eq!(app.settings.appearance.scheme.scheme(), Some(colors::scheme()));
+        // And gone again, for the rest of the test.
+        std::fs::remove_file(&theme_file).unwrap();
+        app.themes_stamp = None;
+        let _ = app.update(Message::ConfigPoll);
         // A new file shows up in the registry (and so in the settings and the palette).
         std::fs::write(themes.join("second.toml"), "name = \"Second\"\nlight = true\n").unwrap();
         app.themes_stamp = None;

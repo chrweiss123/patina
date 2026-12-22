@@ -58,8 +58,11 @@ pub fn beside(config_file: &Path) -> PathBuf {
     config_file.parent().map_or_else(|| PathBuf::from("themes"), |dir| dir.join("themes"))
 }
 
+/// `true` for names that end in `.toml` (any ASCII case) and have something before it.
+/// Compares bytes: the name may hold any characters, so it must never be sliced at a fixed byte offset.
 fn theme_file_name(name: &str) -> bool {
-    name.len() > ".toml".len() && name[name.len() - ".toml".len()..].eq_ignore_ascii_case(".toml")
+    let bytes = name.as_bytes();
+    bytes.len() > ".toml".len() && bytes[bytes.len() - ".toml".len()..].eq_ignore_ascii_case(b".toml")
 }
 
 /// A stamp of the folder's theme files (names, modification times and sizes), to see changes by polling.
@@ -314,6 +317,7 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
     let mut seen: HashSet<(u8, String)> = HashSet::new();
     let mut unknown_section = false;
     while index < lines.len() {
+        let header_like = config::is_header_line(lines[index]);
         let line = config::parse_line(lines[index]);
         index += 1;
         let line = match line {
@@ -330,7 +334,13 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
             other => other,
         };
         match line {
-            None => syntax = true,
+            None => {
+                syntax = true;
+                if header_like {
+                    // A header that is not understood: its keys are skipped, not applied to the table before.
+                    section = Section::Unknown;
+                }
+            }
             Some(Line::Blank | Line::ArrayStart(..)) => {}
             Some(Line::TableArray(_)) => {
                 section = Section::Unknown;
@@ -965,6 +975,46 @@ mod tests {
             assert!(example.contains(id), "{id}");
             assert!(schemes::BUILT_IN.iter().any(|scheme| scheme.id() == id));
         }
+    }
+
+    /// File names with non-ASCII characters (or no valid UTF-8 at all) must never crash the listing:
+    /// the old suffix check cut the name at a byte offset inside a character.
+    #[test]
+    fn odd_file_names_are_listed_without_a_panic() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        assert!(theme_file_name("a.toml") && theme_file_name("A.TOML") && theme_file_name("é.toml"));
+        for no in ["café.txt", "日本語.txt", ".toml", "é", "日本.md", "x.tom", "日.tomlé"] {
+            assert!(!theme_file_name(no), "{no}");
+        }
+        let dir = temp_dir("odd-names");
+        for name in ["café.txt", "日本語.txt", "é.toml", "日本語.TOML"] {
+            fs::write(dir.join(name), "name = \"X\"\n").unwrap();
+        }
+        // A name that is not UTF-8: 0xE9 alone is Latin-1 "é".
+        let raw = OsString::from_vec(b"caf\xe9.toml".to_vec());
+        fs::write(dir.join(&raw), "name = \"X\"\n").unwrap();
+        let raw_other = OsString::from_vec(b"caf\xe9.txt".to_vec());
+        fs::write(dir.join(&raw_other), "x").unwrap();
+        assert!(dir_stamp(&dir).is_some());
+        let before = dir_stamp(&dir);
+        fs::write(dir.join("é.toml"), "name = \"Y\"\n# changed\n").unwrap();
+        assert_ne!(before, dir_stamp(&dir), "a change to a non-ASCII file name is seen");
+        let loaded = load_dir(&dir);
+        // None of them is a usable scheme (the file name must be plain ASCII), each one is reported, nothing panics.
+        assert!(loaded.schemes.is_empty());
+        assert_eq!(loaded.notices.len(), 3, "{:?}", loaded.notices);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keys_after_a_broken_header_are_skipped() {
+        let parsed = parse("broken", "name = \"Broken\"\n[colors.extra]\nwindow = \"#102030\"\n");
+        assert!(parsed.problems.contains(&Kind::Syntax), "{:?}", parsed.problems);
+        let def = parsed.def.unwrap();
+        assert_eq!(def.name, "Broken");
+        assert_eq!(rgb8(def.tokens.window), rgb8(Scheme::PatinaDark.tokens().window), "not read as [colors]");
+        assert!(!parsed.problems.iter().any(|p| matches!(p, Kind::UnknownKey(_) | Kind::BadColor(_))), "{:?}", parsed.problems);
     }
 
     #[test]
