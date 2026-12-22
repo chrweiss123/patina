@@ -116,3 +116,10 @@ path = "fuzz_targets/chord.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "prompt"
+path = "fuzz_targets/prompt.rs"
+test = false
+doc = false
+bench = false

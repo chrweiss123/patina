@@ -72,11 +72,14 @@ pub struct Strip<'a, M> {
     /// Pressing the name starts dragging the pane (sends this message); `None` while
     /// the pane cannot be moved (it is maximised, or alone in its tab).
     pub drag: Option<M>,
+    /// The `user@host` of the newest prompt (see `userhost.rs`) and its pill colours.
+    /// Only shown, never clickable.
+    pub user_host: Option<(String, theme::PillKind)>,
 }
 
 /// The header row above the terminal: pills first (broadcast, live, recording, maximised), then the
-/// name. Without pills the name itself is a pill (verdigris when focused);
-/// next to pills it is plain text, as in the drafts. While renaming, the input
+/// name, then the prompt's `user@host`. Without pills the name itself is a pill (verdigris when
+/// focused); next to pills it is plain text, as in the drafts. While renaming, the input
 /// field takes the name's place. The row keeps its height either way.
 pub fn strip<'a, M: Clone + 'a>(
     strip: Strip<'a, M>,
@@ -91,8 +94,13 @@ pub fn strip<'a, M: Clone + 'a>(
         recording,
         maximised,
         drag,
+        user_host,
     } = strip;
-    let with_pills = live || broadcast.is_some() || recording.is_some() || maximised.is_some();
+    let with_pills = live
+        || broadcast.is_some()
+        || recording.is_some()
+        || maximised.is_some()
+        || user_host.is_some();
     let size = theme::dim::font_small();
     let name_element: Option<Element<'a, M>> = match rename {
         Some(state) => Some(
@@ -149,6 +157,18 @@ pub fn strip<'a, M: Clone + 'a>(
         items.push(maximised_pill(restore));
     }
     items.extend(name_element);
+    if let Some((label, kind)) = user_host {
+        items.push(
+            container(
+                text(label)
+                    .size(theme::dim::font_caption())
+                    .font(crate::fonts::UI_SEMIBOLD),
+            )
+            .padding(theme::pill_padding())
+            .style(theme::pill_style(kind))
+            .into(),
+        );
+    }
     container(
         row(items)
             .spacing(theme::dim::space_s())

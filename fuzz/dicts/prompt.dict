@@ -1,0 +1,13 @@
+# Pieces of shell prompts for the `prompt` target (libFuzzer dictionary).
+"@"
+"$ "
+"# "
+"% "
+"> "
+":~"
+":/"
+"["
+"]"
+"(venv) "
+"root"
+"\x0a"
