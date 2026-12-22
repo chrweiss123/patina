@@ -477,7 +477,7 @@ fn icon_button(
     radius: f32,
     color: Color,
     event: Event,
-    help: String,
+    help: impl Into<String>,
 ) -> Element<'static, Event> {
     let button = button(glyph_canvas(glyph, color, None, size, size))
         .padding(0)
@@ -690,7 +690,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         let help = if active {
             tip::for_action("Close tab", bar.keymap, Action::CloseTab)
         } else {
-            tip::label(tr("Close tab"), None)
+            tr("Close tab").to_owned()
         };
         icon_button(
             Glyph::TabClose,
@@ -920,7 +920,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     ));
     let profiles = tip::tip(
         profiles,
-        tip::label(tr("New tab from a profile or layout"), None),
+        tr("New tab from a profile or layout"),
         tip::Position::Bottom,
     );
     // "+" and its arrow touch: one button in two parts.
@@ -976,20 +976,20 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
             round,
             t.text_icon,
             event,
-            help.to_owned(),
+            help,
         )
     };
     let (maximize, maximize_help) = if bar.maximized {
         (Glyph::Restore, tr("Restore"))
     } else {
-        (Glyph::Maximize, tr("Maximize"))
+        (Glyph::Maximize, tr("Maximise"))
     };
     let controls = row![
         search,
         broadcast_button(bar.broadcast, bar.keymap),
         settings,
         divider,
-        window_button(Glyph::Minimize, Event::Minimize, tr("Minimize")),
+        window_button(Glyph::Minimize, Event::Minimize, tr("Minimise")),
         window_button(maximize, Event::ToggleMaximize, maximize_help),
         window_button(Glyph::Close, Event::CloseWindow, tr("Close window")),
     ]

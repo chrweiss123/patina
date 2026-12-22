@@ -16,23 +16,24 @@ pub use iced::widget::tooltip::Position;
 /// How long the pointer rests on a button before its help shows.
 const DELAY: Duration = Duration::from_millis(500);
 
-/// "Name (Shortcut)", or the name alone without a shortcut.
-pub fn label(name: &str, shortcut: Option<&str>) -> String {
-    match shortcut.filter(|shortcut| !shortcut.is_empty()) {
-        Some(shortcut) => format!("{name} ({shortcut})"),
-        None => name.to_owned(),
+/// "Name (Shortcut)", or the name alone for an empty shortcut (an action without a chord).
+fn label(name: &str, shortcut: &str) -> String {
+    if shortcut.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} ({shortcut})")
     }
 }
 
 /// The help of a button that runs a keymap action: `name` (an English text for `tr()`)
 /// with the action's current chord, so a rebound shortcut shows its new keys.
 pub fn for_action(name: &'static str, keymap: &Keymap, action: Action) -> String {
-    label(tr(name), Some(&keymap.shortcut_label(action)))
+    label(tr(name), &keymap.shortcut_label(action))
 }
 
 /// The help of a button with a fixed key (`chord` in English key names, "Shift+Enter").
 pub fn with_key(name: &'static str, chord: &str) -> String {
-    label(tr(name), Some(&tr_chord(chord)))
+    label(tr(name), &tr_chord(chord))
 }
 
 /// `content` with `help` shown next to it after a short rest of the pointer: a small card
@@ -58,9 +59,8 @@ mod tests {
 
     #[test]
     fn labels_carry_the_shortcut_when_there_is_one() {
-        assert_eq!(label("Close", Some("Escape")), "Close (Escape)");
-        assert_eq!(label("Close", Some("")), "Close");
-        assert_eq!(label("Minimize", None), "Minimize");
+        assert_eq!(label("Close", "Escape"), "Close (Escape)");
+        assert_eq!(label("Close", ""), "Close");
     }
 
     #[test]

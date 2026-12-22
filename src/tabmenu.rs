@@ -174,9 +174,11 @@ pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Mess
             })
             .width(Length::Fill)
             .height(Length::Fill);
+        // Not `None` outside the card: no tooltip of the window below opens over the menu.
         mouse_area(positioned)
             .on_press(Message::Dismiss)
             .on_right_press(Message::Dismiss)
+            .interaction(iced::mouse::Interaction::Idle)
             .into()
     })
     .into()
