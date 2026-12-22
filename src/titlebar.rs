@@ -10,6 +10,7 @@ use crate::anim;
 use crate::fonts;
 use crate::icons::{glyph_canvas, Glyph};
 use crate::i18n::{fill, tr};
+use crate::notify::TabMark;
 use crate::theme::{self, dim, ButtonKind};
 use iced::mouse::Interaction;
 use iced::mouse::ScrollDelta;
@@ -117,6 +118,8 @@ pub struct TabLabel {
     pub hover: f32,
     /// How much the tab counts as the active one (0..1), likewise.
     pub select: f32,
+    /// A long command finished here while the tab was in the background.
+    pub finished: Option<TabMark>,
 }
 
 /// The colour of a tab's status dot.
@@ -381,6 +384,18 @@ fn status_dot(status: TabStatus) -> Element<'static, Event> {
         .into()
 }
 
+/// The small mark in the close slot of a background tab where a long command ended:
+/// a check in verdigris, or a warning sign in red when it failed. A hover shows the
+/// close button instead; selecting the tab clears the mark.
+fn finished_mark(mark: TabMark, size: f32) -> Element<'static, Event> {
+    let t = theme::tokens();
+    let (glyph, color, icon) = match mark {
+        TabMark::Success => (Glyph::Check, t.verdigris_text, dim::scaled(12.0)),
+        TabMark::Failure => (Glyph::Warning, t.live_text, dim::scaled(14.0)),
+    };
+    glyph_canvas(glyph, color, Some(icon), size, size).into()
+}
+
 /// What decides the look of a tab's frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TabState {
@@ -441,6 +456,8 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     let close_size = dim::tab_close_button();
     let close: Element<'static, Event> = if show_close {
         icon_button(Glyph::TabClose, close_size, ButtonKind::Ghost, dim::radius_small(), t.text_tertiary, Event::CloseTab(tab.id))
+    } else if let Some(mark) = tab.finished.filter(|_| !active) {
+        finished_mark(mark, close_size)
     } else {
         Space::new().width(close_size).height(close_size).into()
     };
@@ -670,7 +687,7 @@ mod tests {
     }
 
     fn label(live: bool, grouped: bool, broadcasting: bool) -> TabLabel {
-        TabLabel { id: 1, title: String::new(), live, grouped, broadcasting, hover: 0.0, select: 0.0 }
+        TabLabel { id: 1, title: String::new(), live, grouped, broadcasting, hover: 0.0, select: 0.0, finished: None }
     }
 
     #[test]

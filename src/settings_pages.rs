@@ -597,7 +597,45 @@ pub fn terminal<'a>(settings: &'a Settings, edits: &'a Edits) -> Element<'a, Mes
                 switch(settings.shell.integration, Change::ShellIntegration),
             )],
         ),
+        section(Some(tr("Notifications")), notification_rows(settings)),
     ])
+}
+
+/// The seconds a command may run before it notifies: a ladder of round values.
+const NOTIFY_STEPS: [u32; 18] = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1800, 3600];
+
+/// The values the "−" and "+" buttons of the notification delay lead to: the next
+/// lower and higher rung of the ladder (`None` at the ends).
+pub(crate) fn notify_steps(secs: u32) -> (Option<u32>, Option<u32>) {
+    let down = NOTIFY_STEPS.iter().rev().find(|step| **step < secs).copied();
+    let up = NOTIFY_STEPS.iter().find(|step| **step > secs).copied();
+    (down, up)
+}
+
+fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
+    let secs = settings.notifications.finished_after_secs;
+    let (down, up) = notify_steps(secs);
+    let value = container(text(secs.to_string()).size(dim::font_ui()).color(theme::tokens().text))
+        .width(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)))
+        .align_x(iced::alignment::Horizontal::Center);
+    let delay = stepper(
+        value.into(),
+        Some("s"),
+        down.map(|value| Message::Set(Change::NotifyAfterSecs(value))),
+        up.map(|value| Message::Set(Change::NotifyAfterSecs(value))),
+        false,
+    );
+    vec![
+        setting(
+            tr("Notify when long commands finish").to_owned(),
+            Some(
+                tr("Shows a desktop notification when a command ends while its pane is out of sight or the window is in the background. Sent: program name, exit code and duration, nothing else. Needs the shell integration and notify-send.")
+                    .to_owned(),
+            ),
+            switch(settings.notifications.enabled, Change::NotifyEnabled),
+        ),
+        setting(tr("Only for commands that ran at least").to_owned(), None, delay),
+    ]
 }
 
 #[cfg(test)]
@@ -653,6 +691,21 @@ mod tests {
         assert_eq!(selected(Some("Gone Mono")), Some(Some("Gone Mono".to_owned())));
         // Also when the bundled family is not among the installed fonts.
         assert_eq!(selected_font(&font_choices(&[], Some(BUNDLED_FAMILY)), Some(BUNDLED_FAMILY)).map(|c| c.value), Some(None));
+    }
+
+    #[test]
+    fn notification_delay_steps_through_round_values() {
+        assert_eq!(notify_steps(10), (Some(5), Some(15)));
+        assert_eq!(notify_steps(1), (None, Some(2)));
+        assert_eq!(notify_steps(3600), (Some(1800), None));
+        // Values from the config file that are no rung: the neighbours.
+        assert_eq!(notify_steps(7), (Some(5), Some(10)));
+        assert_eq!(notify_steps(4000), (Some(3600), None));
+        assert_eq!(notify_steps(0), (None, Some(1)));
+        // Every rung is inside the allowed range.
+        assert!(NOTIFY_STEPS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(NOTIFY_STEPS[0], crate::config::MIN_FINISHED_AFTER_SECS);
+        assert_eq!(NOTIFY_STEPS[NOTIFY_STEPS.len() - 1], crate::config::MAX_FINISHED_AFTER_SECS);
     }
 
     #[test]

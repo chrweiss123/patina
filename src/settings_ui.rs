@@ -103,6 +103,9 @@ pub enum Change {
     ScrollbackLines(u32),
     CopyOnSelect(bool),
     ShellIntegration(bool),
+    NotifyEnabled(bool),
+    /// Seconds a command must run to notify.
+    NotifyAfterSecs(u32),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -135,6 +138,8 @@ impl Change {
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
+            Change::NotifyEnabled(value) => settings.notifications.enabled = value,
+            Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,
@@ -449,6 +454,8 @@ mod tests {
             (Change::ScrollbackLines(500), Box::new(|s| s.terminal.scrollback_lines = 500)),
             (Change::CopyOnSelect(true), Box::new(|s| s.terminal.copy_on_select = true)),
             (Change::ShellIntegration(false), Box::new(|s| s.shell.integration = false)),
+            (Change::NotifyEnabled(false), Box::new(|s| s.notifications.enabled = false)),
+            (Change::NotifyAfterSecs(90), Box::new(|s| s.notifications.finished_after_secs = 90)),
             (Change::HostsSshConfig(false), Box::new(|s| s.hosts.ssh_config = false)),
             (Change::HostsLists(false), Box::new(|s| s.hosts.lists = false)),
             (Change::HostsHistory(false), Box::new(|s| s.hosts.history = false)),
@@ -477,6 +484,8 @@ mod tests {
         assert_eq!(Change::FontSize(500.0).applied_to(&base).appearance.font_size, MAX_FONT_SIZE);
         assert_eq!(Change::FontSize(1.0).applied_to(&base).appearance.font_size, MIN_FONT_SIZE);
         assert_eq!(Change::ScrollbackLines(u32::MAX).applied_to(&base).terminal.scrollback_lines, MAX_SCROLLBACK_LINES);
+        assert_eq!(Change::NotifyAfterSecs(0).applied_to(&base).notifications.finished_after_secs, 1);
+        assert_eq!(Change::NotifyAfterSecs(u32::MAX).applied_to(&base).notifications.finished_after_secs, 3600);
     }
 
     #[test]

@@ -212,6 +212,27 @@ when `TERM_PROGRAM=patina` (Patina sets it, together with
 script needs bash 4.4 or newer. Over ssh nothing is installed on the remote
 side; a remote shell that prints the same sequences is recognised as well.
 
+### Notifications
+
+Setting **Terminal, Notifications** (`[notifications]`, on by default; needs
+the shell integration, because only then Patina knows when a command ends). When
+a command that ran at least *N* seconds (default 10, 1 to 3600) ends while its
+pane is out of sight (another tab is shown, or another pane is maximised) or
+the window is not focused, Patina shows a desktop notification, "Command
+finished" or "Command failed (exit N)", and marks its tab if that is in the
+background: a small check in verdigris (or a red warning sign after a failure)
+in place of the close button, until you show the tab.
+
+What is sent, and nothing else: the **program name** (the first word of the
+command, without its path, never its arguments, and not leading `VAR=value`
+assignments, which may hold secrets), the exit code, the duration and the pane
+name if you gave it one. Never the output. All texts are stripped of control,
+direction and markup characters and cut at 60 characters. The notification is
+shown by running `notify-send` (libnotify) directly, never through a shell, with
+fixed options and `--` before the texts, on its own thread and stopped after 3
+seconds; if it is not installed or fails, nothing happens. At most one
+notification per pane every 5 seconds and five per minute are sent.
+
 ## Groups and broadcast
 
 A host group opens one pane per host, each running its own program (such as
@@ -322,6 +343,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
 | Terminal           | Shell integration      | on / off (command blocks; takes effect for new panes) |
+| Terminal           | Notify when long commands finish | on / off, and the minimum duration in seconds (10; 1 to 3600) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
 | Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
@@ -386,6 +408,10 @@ copy_on_select = false
 
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
+
+[notifications]
+enabled = true             # desktop notification when a long command ends out of sight
+finished_after_secs = 10   # 1 to 3600
 
 [keys]                     # only overrides; chord = ctrl/shift/alt + key
 new_tab = "ctrl+shift+t"
@@ -536,6 +562,9 @@ overridden under Settings, General, Language.
 - The configuration, session, host list and history files have mode 600 in
   directories with mode 700 and are written atomically. They are read
   defensively (size limits, no code is ever executed from them).
+- Notifications send the program name, exit code and duration of a finished
+  command (never arguments or output) to `notify-send`, started without a shell
+  (see [Notifications](#notifications)).
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No

@@ -41,6 +41,9 @@ pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;
 pub const MIN_HOSTS_PER_TAB: u32 = 1;
 pub const MAX_HOSTS_PER_TAB: u32 = 64;
 pub const DEFAULT_HOSTS_PER_TAB: u32 = 12;
+pub const MIN_FINISHED_AFTER_SECS: u32 = 1;
+pub const MAX_FINISHED_AFTER_SECS: u32 = 3600;
+pub const DEFAULT_FINISHED_AFTER_SECS: u32 = 10;
 pub const DEFAULT_LIVE_PATTERN: &str = "-live-";
 /// Most entries kept from `broadcast.confirm_commands`.
 pub const MAX_CONFIRM_COMMANDS: usize = 100;
@@ -67,6 +70,23 @@ pub struct Settings {
     pub hosts: Hosts,
     pub broadcast: Broadcast,
     pub shell: ShellSettings,
+    pub notifications: Notifications,
+}
+
+/// Desktop notifications for long commands that finish out of sight (see `notify.rs`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notifications {
+    /// Notify when a long command finishes while its pane is not visible or the window is not focused.
+    pub enabled: bool,
+    /// A command counts as long when it ran at least this many seconds
+    /// (`MIN_FINISHED_AFTER_SECS..=MAX_FINISHED_AFTER_SECS`).
+    pub finished_after_secs: u32,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self { enabled: true, finished_after_secs: DEFAULT_FINISHED_AFTER_SECS }
+    }
 }
 
 /// How shells started by Patina are set up.
@@ -273,6 +293,8 @@ impl Settings {
         self.appearance.ui_scale = crate::theme::dim::clamp_ui_scale(self.appearance.ui_scale);
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES);
         self.hosts.per_tab = self.hosts.per_tab.clamp(MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB);
+        self.notifications.finished_after_secs =
+            self.notifications.finished_after_secs.clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
         self.broadcast.confirm_commands.truncate(MAX_CONFIRM_COMMANDS);
         self
     }
@@ -656,7 +678,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
             Some(Line::Blank | Line::ArrayStart(..)) => {}
             Some(Line::Table(name)) => {
                 skipping =
-                    !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys" | "hosts" | "broadcast" | "shell");
+                    !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys" | "hosts" | "broadcast" | "shell" | "notifications");
                 if skipping {
                     reader.dropped += 1;
                     reader.notice(tr("Unknown section [{name}] ignored.").replace("{name}", &name));
@@ -835,6 +857,26 @@ impl Reader<'_> {
                 self.out.shell.integration = self.boolean(&name, &value, base.shell.integration);
                 true
             }
+            ("notifications", "enabled") => {
+                self.out.notifications.enabled = self.boolean(&name, &value, base.notifications.enabled);
+                true
+            }
+            ("notifications", "finished_after_secs") => {
+                self.out.notifications.finished_after_secs = match value {
+                    Value::Int(secs) => {
+                        let clamped = secs.clamp(i64::from(MIN_FINISHED_AFTER_SECS), i64::from(MAX_FINISHED_AFTER_SECS));
+                        if clamped != secs {
+                            self.limited(&name, &clamped.to_string());
+                        }
+                        clamped as u32
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.notifications.finished_after_secs
+                    }
+                };
+                true
+            }
             ("hosts", "ssh_config") => {
                 self.out.hosts.ssh_config = self.boolean(&name, &value, base.hosts.ssh_config);
                 true
@@ -1000,6 +1042,14 @@ pub fn serialize(settings: &Settings) -> String {
 
     out.push_str("[shell]\n");
     out.push_str(&format!("integration = {}\n\n", settings.shell.integration));
+
+    let notifications = &settings.notifications;
+    out.push_str("[notifications]\n");
+    out.push_str(&format!("enabled = {}\n", notifications.enabled));
+    out.push_str(&format!(
+        "finished_after_secs = {}\n\n",
+        notifications.finished_after_secs.clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS)
+    ));
 
     let hosts = &settings.hosts;
     out.push_str("[hosts]\n");
@@ -1309,6 +1359,7 @@ mod tests {
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
         settings.terminal.copy_on_select = true;
+        settings.notifications = Notifications { enabled: false, finished_after_secs: 75 };
         settings.keys.insert("new-tab".to_owned(), "ctrl+alt+t".to_owned());
         settings.keys.insert("weird id \"stuff\"".to_owned(), "ctrl+shift+\\".to_owned());
         settings.hosts = Hosts {
@@ -1538,6 +1589,41 @@ mod tests {
         let report = parse(&text);
         assert_eq!(report.settings, settings);
         assert!(report.notices.is_empty(), "{:?}", report.notices);
+    }
+
+    #[test]
+    fn notification_settings_are_read_limited_and_round_trip() {
+        let default = parse("").settings.notifications;
+        assert!(default.enabled);
+        assert_eq!(default.finished_after_secs, 10);
+        let report = parse("[notifications]\nenabled = false\nfinished_after_secs = 45\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert!(!report.settings.notifications.enabled);
+        assert_eq!(report.settings.notifications.finished_after_secs, 45);
+        // Out of range values are limited, wrong types give the defaults.
+        let report = parse("[notifications]\nfinished_after_secs = 0\n");
+        assert_eq!(report.settings.notifications.finished_after_secs, MIN_FINISHED_AFTER_SECS);
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[notifications]\nfinished_after_secs = 99999\n");
+        assert_eq!(report.settings.notifications.finished_after_secs, MAX_FINISHED_AFTER_SECS);
+        let report = parse("[notifications]\nfinished_after_secs = \"soon\"\nenabled = 3\n");
+        assert_eq!(report.settings.notifications, Notifications::default());
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+        assert!(report.notices[0].contains("notifications.finished_after_secs"));
+        let report = parse("[notifications]\nfinished_after_secs = 2.5\n");
+        assert_eq!(report.settings.notifications.finished_after_secs, 10);
+        // Round trip.
+        let mut settings = Settings::default();
+        settings.notifications = Notifications { enabled: false, finished_after_secs: 90 };
+        let text = serialize(&settings);
+        assert!(text.contains("[notifications]\nenabled = false\nfinished_after_secs = 90\n"));
+        let report = parse(&text);
+        assert_eq!(report.settings, settings);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        // Written values stay in range even if the struct was filled with nonsense.
+        settings.notifications.finished_after_secs = 0;
+        assert!(serialize(&settings).contains("finished_after_secs = 1\n"));
+        assert_eq!(settings.clamped().notifications.finished_after_secs, 1);
     }
 
     #[test]

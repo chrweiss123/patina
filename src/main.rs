@@ -20,6 +20,7 @@ mod keymap;
 mod keys;
 mod links;
 mod menu;
+mod notify;
 mod mouse_report;
 mod osc133;
 mod overlay;
@@ -218,6 +219,8 @@ struct Tab {
     broadcast: bool,
     /// The broadcast input line at the bottom of the tab while it is open.
     input_line: Option<broadcast::InputLine>,
+    /// A long command ended here while the tab was in the background (cleared when it is shown).
+    finished: Option<notify::TabMark>,
 }
 
 impl Tab {
@@ -228,7 +231,7 @@ impl Tab {
     }
 
     fn new(id: TabId, panes: pane_grid::State<Pane>, focus: pane_grid::Pane) -> Self {
-        Self { id, panes, focus, group: None, title: None, broadcast: false, input_line: None }
+        Self { id, panes, focus, group: None, title: None, broadcast: false, input_line: None, finished: None }
     }
 }
 
@@ -324,6 +327,10 @@ struct App {
     system_animations: Option<bool>,
     /// When the system setting was last asked for.
     system_checked: Option<Instant>,
+    /// Shows the "command finished" notifications (`notify-send`; tests record instead).
+    notifier: Arc<dyn notify::Runner>,
+    /// When notifications were sent last.
+    notify_rate: notify::RateState,
     /// Tests only: the program started for a host launch instead of ssh/tsh,
     /// after the command was built and validated as usual.
     #[cfg(test)]
@@ -437,8 +444,7 @@ enum Message {
     /// The system's animation setting (`None`: no answer).
     SystemAnimations(Option<bool>),
     /// A command finished in a pane (needs the shell integration): what ran, how it ended
-    /// and how long it took. Nothing uses this yet; notifications will.
-    #[allow(dead_code)]
+    /// and how long it took. Long ones out of sight notify (see `notify.rs`).
     CommandFinished { pane: PaneId, info: blocks::FinishedBlock },
 }
 
@@ -578,6 +584,12 @@ impl App {
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
             system_animations: None,
             system_checked: None,
+            // Tests never start the real program: they get a recorder.
+            #[cfg(not(test))]
+            notifier: Arc::new(notify::SystemRunner),
+            #[cfg(test)]
+            notifier: Arc::new(notify::tests::Recorder::default()),
+            notify_rate: notify::RateState::default(),
             #[cfg(test)]
             launch_program: None,
         };
@@ -1020,11 +1032,36 @@ impl App {
             }
         }
         self.active = index;
+        self.tabs[index].finished = None;
         // The input line of the tab shown before loses the keyboard focus.
         self.input_line_focused = false;
         // The tab's drawing areas are rebuilt.
         for (_, pane) in self.tabs[index].panes.iter() {
             pane.cache.clear();
+        }
+    }
+
+    /// A command ended in pane `id`: a long one that nobody sees marks its tab and sends a
+    /// notification (the pane is hidden by another tab or a maximised pane, or the window
+    /// has no focus).
+    fn command_finished(&mut self, id: PaneId, info: &blocks::FinishedBlock) {
+        let Some((index, handle)) = self.locate(id) else {
+            return;
+        };
+        let tab = &self.tabs[index];
+        let settings = &self.settings.notifications;
+        let active = index == self.active;
+        let visible = active && tab.panes.maximized().is_none_or(|shown| shown == handle);
+        let name = tab.panes.get(handle).and_then(|pane| pane.name.as_deref());
+        let ctx = notify::Context { pane: id, pane_name: name, pane_visible: visible, window_focused: self.fx.window_focused, now: Instant::now() };
+        let mark = notify::tab_mark(settings, info, active);
+        let notification = notify::should_notify(settings, info, &ctx, &mut self.notify_rate);
+        if let Some(mark) = mark {
+            let tab = &mut self.tabs[index];
+            tab.finished = Some(notify::TabMark::merged(tab.finished, mark));
+        }
+        if let Some(notification) = notification {
+            self.notifier.send(notify::notify_argv(&notification));
         }
     }
 
@@ -1468,7 +1505,7 @@ impl App {
                 }
             }
             Message::SearchKey(_) => {}
-            Message::CommandFinished { .. } => {}
+            Message::CommandFinished { pane, info } => self.command_finished(pane, &info),
             Message::CloseRequested => return self.quit(),
             Message::Housekeeping => {
                 self.save_session();
@@ -2319,6 +2356,7 @@ impl App {
                 broadcasting: tab.broadcast,
                 hover: self.anims.value(anim::Key::TabHover(tab.id), now, f32::from(self.hovered_tab == Some(tab.id))),
                 select: self.anims.value(anim::Key::TabSelect(tab.id), now, f32::from(tab.id == self.tab().id)),
+                finished: tab.finished,
             })
             .collect();
         let broadcast = tab.broadcast.then(|| {
@@ -7051,6 +7089,92 @@ mod tests {
         let _ = app.update(Message::PaneDragMove(iced::Point::new(300.0, 100.0)));
         let _ = app.update(Message::PaneDrop(panedrag::Msg::Hover(onto, Some(zone))));
         let _ = app.update(Message::PaneDragRelease);
+    }
+
+    fn argv_text(argv: &[std::ffi::OsString]) -> Vec<String> {
+        argv.iter().map(|arg| arg.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn long_commands_in_a_background_tab_notify_and_mark_the_tab() {
+        let mut app = quiet_app();
+        let recorder = notify::tests::Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
+        let first = app.focused().id;
+        let ended = |command: &str, code: i32, secs: u64| notify::tests::finished(command, Some(code), Some(secs));
+
+        // Seen: the pane is shown and the window has the focus. Nothing happens.
+        let _ = app.update(Message::CommandFinished { pane: first, info: ended("make", 0, 42) });
+        assert!(recorder.sent().is_empty());
+        assert_eq!(app.tabs[0].finished, None);
+
+        // Another tab comes to the front; the command in the first one fails.
+        app.new_tab();
+        assert_eq!(app.active, 1);
+        let second = app.focused().id;
+        let _ = app.update(Message::CommandFinished { pane: first, info: ended("make -j8 --token=hunter2", 3, 42) });
+        let sent = recorder.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            argv_text(&sent[0]),
+            ["--app-name=Patina", "--urgency=normal", "--icon=utilities-terminal", "--", "Command failed (exit 3)", "make · 42.0 s"]
+        );
+        assert_eq!(app.tabs[0].finished, Some(notify::TabMark::Failure));
+        assert_eq!(app.tabs[1].finished, None);
+        let _ = app.view();
+
+        // A short command marks nothing and says nothing.
+        let _ = app.update(Message::CommandFinished { pane: first, info: ended("ls", 0, 2) });
+        assert_eq!(recorder.sent().len(), 1);
+
+        // A success does not hide the failure; showing the tab clears the mark.
+        app.notify_rate = notify::RateState::default();
+        let _ = app.update(Message::CommandFinished { pane: first, info: ended("true", 0, 99) });
+        assert_eq!(app.tabs[0].finished, Some(notify::TabMark::Failure));
+        app.select_tab(0);
+        assert_eq!(app.tabs[0].finished, None);
+        let _ = app.view();
+
+        // The window in the background: the shown pane notifies too, without a tab mark.
+        app.notify_rate = notify::RateState::default();
+        let _ = app.update(Message::WindowFocus(false));
+        let before = recorder.sent().len();
+        let _ = app.update(Message::CommandFinished { pane: first, info: ended("sleep 60", 0, 60) });
+        assert_eq!(recorder.sent().len(), before + 1);
+        assert_eq!(app.tabs[0].finished, None, "the shown tab is not marked");
+        assert_eq!(argv_text(recorder.sent().last().unwrap())[4], "Command finished");
+        let _ = app.update(Message::CommandFinished { pane: second, info: ended("sleep 60", 0, 60) });
+        assert_eq!(recorder.sent().len(), before + 2);
+        assert_eq!(app.tabs[1].finished, Some(notify::TabMark::Success));
+
+        // Unknown panes and a switched-off setting are ignored.
+        let _ = app.update(Message::CommandFinished { pane: 98_765, info: ended("x", 1, 99) });
+        app.notify_rate = notify::RateState::default();
+        app.settings.notifications.enabled = false;
+        let count = recorder.sent().len();
+        let _ = app.update(Message::CommandFinished { pane: first, info: ended("x", 1, 99) });
+        assert_eq!(recorder.sent().len(), count);
+    }
+
+    #[test]
+    fn a_pane_hidden_by_a_maximised_one_notifies() {
+        let mut app = quiet_app();
+        let recorder = notify::tests::Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
+        let hidden = app.focused().id;
+        chord(&mut app, "E");
+        let shown = app.focused().id;
+        assert_ne!(hidden, shown);
+        chord(&mut app, "Z");
+        assert!(app.tab().panes.maximized().is_some());
+        let info = notify::tests::finished("backup", Some(0), Some(120));
+        let _ = app.update(Message::CommandFinished { pane: shown, info: info.clone() });
+        assert!(recorder.sent().is_empty(), "the maximised pane is seen");
+        let _ = app.update(Message::CommandFinished { pane: hidden, info });
+        let sent = recorder.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(argv_text(&sent[0])[5], "backup · 2 m 00 s");
+        assert_eq!(app.tab().finished, None, "no tab mark for a pane of the shown tab");
     }
 
     #[test]
