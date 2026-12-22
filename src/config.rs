@@ -1783,6 +1783,7 @@ fn float(value: f32) -> String {
     }
 }
 
+/// A basic TOML string (for config.toml, snippets.toml and hosts.toml).
 pub(crate) fn quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
