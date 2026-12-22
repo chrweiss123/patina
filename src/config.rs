@@ -1948,13 +1948,36 @@ pub(crate) fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
     read_capped_to(path, MAX_FILE_BYTES)
 }
 
-/// Reads at most `limit + 1` bytes.
+/// Reads at most `limit + 1` bytes of a regular file. Anything else is an error, without waiting
+/// for it: a FIFO would block the opening (and the UI thread) until a writer comes, a device might
+/// never end. The file is opened without blocking and checked through the open handle, so it cannot
+/// be swapped in between.
 pub(crate) fn read_capped_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(tr("not a regular file")));
+    }
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(limit + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// Reads a UTF-8 regular file of at most `max` bytes (see `read_capped_to`). A missing file is
+/// `Ok(None)`; anything else that is not such a file is an error.
+pub fn read_bounded(path: &Path, max: u64) -> io::Result<Option<String>> {
+    let bytes = match read_capped_to(path, max) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    if bytes.len() as u64 > max {
+        return Err(io::Error::other(tr("the file is too large")));
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| io::Error::other(tr("the file is not valid UTF-8")))
 }
 
 /// True if both files exist and have the same bytes.
@@ -1993,11 +2016,50 @@ pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
 /// Makes the temp file names of `write_atomic` unique within the process.
 static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-/// Atomic write: temp file (mode 600) in the same directory, then rename. A
-/// symbolic link at `path` is replaced, never followed. The directory gets mode
-/// 700, also when it already existed.
+/// The temp file for the `n`th atomic write to `path` (see `write_atomic`).
+fn temp_path(dir: &Path, path: &Path, n: u32) -> PathBuf {
+    let name = path.file_name().map_or_else(
+        || "config".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()))
+}
+
+/// The temp file the next atomic write to `path` uses (tests put stale files there).
+#[cfg(test)]
+pub(crate) fn next_temp_path(path: &Path) -> PathBuf {
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    temp_path(
+        dir.unwrap_or(Path::new(".")),
+        path,
+        TEMP_COUNTER.load(Ordering::Relaxed),
+    )
+}
+
+/// Makes a FIFO at `path` (tests: reading one must not hang).
+#[cfg(test)]
+pub(crate) fn make_fifo(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is a valid NUL-terminated path that lives for the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "mkfifo");
+}
+
+/// Atomic write: temp file (mode 600) in the same directory, flushed to the disk, then rename.
+/// A symbolic link at `path` is replaced, never followed. The directory gets mode 700, also
+/// when it already existed. The one implementation for every file Patina writes this way.
 pub(crate) fn write_atomic(
     path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    write_atomic_as(path, true, write)
+}
+
+/// `write_atomic`, with `fsync` false without the flush to the disk before the rename: for a
+/// file that is rewritten often and cheap to lose (the session layout).
+pub(crate) fn write_atomic_as(
+    path: &Path,
+    fsync: bool,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
@@ -2010,15 +2072,7 @@ pub(crate) fn write_atomic(
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     let dir = dir.unwrap_or(Path::new("."));
-    let name = path.file_name().map_or_else(
-        || "config".into(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let temp = dir.join(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temp = temp_path(dir, path, TEMP_COUNTER.fetch_add(1, Ordering::Relaxed));
     let result: io::Result<()> = (|| {
         // `create_new` never follows a symbolic link. A leftover with the same name
         // (crash plus PID reuse) is removed once; removing a link does not follow it either.
@@ -2039,7 +2093,9 @@ pub(crate) fn write_atomic(
         // Independent of the umask.
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         write(&mut file)?;
-        file.sync_all()?;
+        if fsync {
+            file.sync_all()?;
+        }
         fs::rename(&temp, path)
     })();
     if result.is_err() {
@@ -3150,6 +3206,14 @@ mod tests {
         let dir = temp.0.join("dir");
         fs::create_dir(&dir).unwrap();
         assert_eq!(load_from(&dir).notices.len(), 1);
+
+        // A FIFO is unusable at once (opening it the usual way would wait for a writer).
+        let fifo = temp.0.join("fifo.toml");
+        make_fifo(&fifo);
+        assert!(matches!(
+            reload_from(&fifo, &Settings::default()),
+            Reload::Unusable(_)
+        ));
     }
 
     #[test]

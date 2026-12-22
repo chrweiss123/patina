@@ -463,16 +463,9 @@ pub fn documents_dir(env: &Env) -> Option<PathBuf> {
     from_file.or_else(|| home.map(|home| home.join("Documents")))
 }
 
-/// Reads a small text file; `None` if it is missing, unreadable or large.
+/// Reads a small text file; `None` if it is missing, unreadable, no regular file or large.
 fn read_small(path: &Path) -> Option<String> {
-    use std::io::Read;
-    let mut text = String::new();
-    File::open(path)
-        .ok()?
-        .take(64 * 1024)
-        .read_to_string(&mut text)
-        .ok()?;
-    Some(text)
+    crate::config::read_bounded(path, 64 * 1024).ok()?
 }
 
 /// The folder recordings go to when none is set: `<documents>/patina-protokolle`.

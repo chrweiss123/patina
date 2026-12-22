@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! File helpers for the host lists and the history: bounded reading and atomic,
-//! private writing (the same guarantees as the settings file in `config.rs`).
+//! File helpers for the host lists and the history: where the files are, bounded reading and
+//! atomic, private writing (the helpers of `config.rs`, so the guarantees are the same).
 
-use std::fs;
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// `$XDG_CONFIG_HOME/patina/<name>` (default `~/.config/patina/<name>`).
 /// Tests never touch the user's real files: they get `None`.
@@ -30,84 +27,11 @@ pub fn state_file(name: &str) -> Option<PathBuf> {
     Some(dir.join(name))
 }
 
-/// Reads a UTF-8 regular file of at most `max` bytes. A missing file is
-/// `Ok(None)`. Anything but a regular file (a FIFO would block, a device never
-/// end) is an error.
-pub fn read_bounded(path: &Path, max: u64) -> io::Result<Option<String>> {
-    match fs::metadata(path) {
-        Ok(meta) if !meta.is_file() => {
-            return Err(io::Error::other(crate::i18n::tr("not a regular file")))
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        _ => {}
-    }
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
-    };
-    let mut bytes = Vec::new();
-    file.take(max + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > max {
-        return Err(io::Error::other(crate::i18n::tr("the file is too large")));
-    }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|_| io::Error::other(crate::i18n::tr("the file is not valid UTF-8")))
-}
+pub use crate::config::read_bounded;
 
-/// Makes the temp file names unique within the process.
-static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
-
-/// Atomic write: temp file (mode 600, `create_new`, so never through a symbolic
-/// link) in the same directory, then rename. The directory gets mode 700, also
-/// when it already existed. A leftover temp file of the same name is removed
-/// once and the creation retried.
+/// Atomic, private write of `bytes` (see `config::write_atomic`).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .ok_or_else(|| io::Error::other("file has no directory"))?;
-    // `mode` only applies to directories this call creates.
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    let name = path.file_name().map_or_else(
-        || "hosts".into(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let temp = dir.join(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result: io::Result<()> = (|| {
-        let open = || {
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temp)
-        };
-        let mut file = match open() {
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                fs::remove_file(&temp)?;
-                open()?
-            }
-            other => other?,
-        };
-        // Independent of the umask.
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
+    crate::config::write_atomic(path, |file| file.write_all(bytes))
 }
 
 #[cfg(test)]
@@ -148,6 +72,8 @@ pub mod test_support {
 mod tests {
     use super::test_support::{mode, TempDir};
     use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn real_paths_are_off_in_tests() {
@@ -206,5 +132,9 @@ mod tests {
         assert!(read_bounded(&path, 10).is_err());
         assert!(read_bounded(&temp.0, 10).is_err());
         assert!(read_bounded(Path::new("/dev/zero"), 10).is_err());
+        // A FIFO is refused at once (opening it the usual way waits for a writer).
+        let fifo = temp.0.join("fifo");
+        crate::config::make_fifo(&fifo);
+        assert!(read_bounded(&fifo, 10).is_err());
     }
 }

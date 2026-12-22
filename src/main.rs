@@ -143,6 +143,24 @@ fn window_icon() -> Option<iced::window::Icon> {
     iced::window::icon::from_rgba(pixels, info.width, info.height).ok()
 }
 
+/// The session file this process may restore and save: `file` if it is the first Patina that
+/// runs (with the lock that says so), `None` if another one owns it. That one keeps its layout;
+/// this window starts with one fresh tab and never writes the file.
+fn claim_session(
+    file: Option<PathBuf>,
+) -> (Option<PathBuf>, Option<session_state::InstanceLock>) {
+    let Some(file) = file else {
+        return (None, None);
+    };
+    match session_state::claim(&file) {
+        session_state::Claim::Owner(lock) => (Some(file), lock),
+        session_state::Claim::Busy => {
+            log::info!("another Patina window owns the session; this one starts fresh and does not save it");
+            (None, None)
+        }
+    }
+}
+
 /// `PATINA_DEBUG_KEYS=1` prints every keyboard event (and the shortcut it maps
 /// to) to stderr, to diagnose keys that a desktop or input method changes.
 /// Off by default: typed text would otherwise end up in logs.
@@ -376,6 +394,8 @@ struct App {
     tab_scroll: f32,
     /// File the layout is remembered in (`None`: do not remember).
     state_file: Option<std::path::PathBuf>,
+    /// Held while this window owns `state_file` (see `session_state::claim`).
+    _session_lock: Option<session_state::InstanceLock>,
     /// What was last written to `state_file` successfully (avoids pointless writes).
     last_saved: Option<session_state::Snapshot>,
     /// Last session save error that was logged (logs a repeated error only once).
@@ -657,13 +677,9 @@ impl App {
                 report.notices.len()
             );
         }
-        let (mut app, task) = Self::build(
-            None,
-            config_path,
-            report,
-            session_state::default_file(),
-            restore,
-        );
+        let (state_file, session_lock) = claim_session(session_state::default_file());
+        let (mut app, task) = Self::build(None, config_path, report, state_file, restore);
+        app._session_lock = session_lock;
         app.config_notices = config_notices;
         #[cfg(debug_assertions)]
         let (app, task) = app.debug_group(task);
@@ -814,6 +830,7 @@ impl App {
             modifiers: Modifiers::empty(),
             tab_scroll: 0.0,
             state_file,
+            _session_lock: None,
             last_saved: None,
             session_error: None,
             keymap: Keymap::default(),
@@ -10375,6 +10392,34 @@ mod tests {
         launch_script(&mut app, "read line");
         let _ = open_host(&mut app, "web01");
         app
+    }
+
+    #[test]
+    fn a_second_window_starts_fresh_and_leaves_the_session_alone() {
+        let dir = state_dir("second-window");
+        let file = dir.join("state").join("patina").join("session.json");
+        // The first window owns the session and has saved its layout.
+        let (first_file, first_lock) = claim_session(Some(file.clone()));
+        assert_eq!(first_file.as_deref(), Some(file.as_path()));
+        assert!(first_lock.is_some());
+        let (mut first, _task) = App::with_state(sh(), first_file, true);
+        chord(&mut first, "T");
+        first.save_session();
+        let saved = std::fs::read(&file).unwrap();
+        // A second window gets no session file: one fresh tab, and nothing is written.
+        let (second_file, second_lock) = claim_session(Some(file.clone()));
+        assert!(second_file.is_none() && second_lock.is_none());
+        let (mut second, _task) = App::with_state(sh(), second_file, true);
+        assert_eq!(second.tabs.len(), 1);
+        chord(&mut second, "T");
+        chord(&mut second, "T");
+        second.save_session();
+        let _ = second.update(Message::Housekeeping);
+        assert_eq!(std::fs::read(&file).unwrap(), saved);
+        // Once the first one has ended, the next window owns the session again.
+        drop(first_lock);
+        assert_eq!(claim_session(Some(file.clone())).0, Some(file));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -320,6 +320,22 @@ pub fn make_state_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// Writes a file in the state folder atomically and privately (`config::write_atomic_as`, with
+/// or without `fsync`). The folder is made sure of first, as for the logs (`make_state_dir`): a
+/// symbolic link in its place is refused, whichever file is written.
+pub fn write_state_file(
+    path: &Path,
+    fsync: bool,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or_else(|| io::Error::other("the file has no folder"))?;
+    make_state_dir(dir)?;
+    crate::config::write_atomic_as(path, fsync, write)
+}
+
 /// `O_NOFOLLOW`: opening a symbolic link fails instead of writing to its target.
 pub fn no_follow() -> i32 {
     libc::O_NOFOLLOW

@@ -10,8 +10,7 @@
 //! The entries come from `CHANGELOG.md` (see `changelog.rs`) and are English only; the
 //! card around them is translated.
 
-use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::io::Write;
 use std::path::Path;
 
 use iced::keyboard::key::Named;
@@ -40,15 +39,7 @@ pub const MANUAL_RELEASES: usize = 2;
 /// The version stored in `dir`, if there is a readable one. Anything odd (too long,
 /// not a version, no file) means `None`.
 pub fn read_last_seen(dir: &Path) -> Option<String> {
-    let mut text = String::new();
-    std::fs::File::open(dir.join(FILE_NAME))
-        .ok()?
-        .take(MAX_FILE_BYTES + 1)
-        .read_to_string(&mut text)
-        .ok()?;
-    if text.len() as u64 > MAX_FILE_BYTES {
-        return None;
-    }
+    let text = crate::config::read_bounded(&dir.join(FILE_NAME), MAX_FILE_BYTES).ok()??;
     let version = text.trim();
     (changelog::core_version(version).is_some()
         && version
@@ -57,41 +48,12 @@ pub fn read_last_seen(dir: &Path) -> Option<String> {
     .then(|| version.to_owned())
 }
 
-/// Stores `version` in `dir` (created with mode 700 if missing): written to a
-/// temporary file with mode 600, then renamed over the old one.
+/// Stores `version` in the state folder `dir` (created with mode 700 if missing; a symbolic link
+/// there is refused): written to a temporary file with mode 600, then renamed over the old one.
 pub fn write_last_seen(dir: &Path, version: &str) -> std::io::Result<()> {
-    if !dir.is_dir() {
-        if let Some(parent) = dir.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::DirBuilder::new().mode(0o700).create(dir)?;
-    }
-    let tmp = dir.join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
-    let written = (|| {
-        // `create_new` never follows a link; a leftover of a crash is removed once.
-        let open = || {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)
-        };
-        let mut out = match open() {
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                std::fs::remove_file(&tmp)?;
-                open()?
-            }
-            other => other?,
-        };
-        out.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        out.write_all(format!("{version}\n").as_bytes())?;
-        out.sync_all()?;
-        std::fs::rename(&tmp, dir.join(FILE_NAME))
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
+    crate::logging::write_state_file(&dir.join(FILE_NAME), true, |out| {
+        out.write_all(format!("{version}\n").as_bytes())
+    })
 }
 
 /// What start-up does about the card, without touching any file.
@@ -392,6 +354,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn releases() -> Vec<Release> {
         changelog::parse("## [0.6.0] - 2026-12-22\n### Added\n- six\n## [0.5.1] - 2026-12-21\n### Added\n- five\n## [0.4.0]\n### Fixed\n- four\n")
@@ -499,7 +462,7 @@ mod tests {
         // A symbolic link in place of the temporary file is not followed.
         let target = dir.join("target");
         std::fs::write(&target, "keep").unwrap();
-        let tmp = dir.join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
+        let tmp = crate::config::next_temp_path(&dir.join(FILE_NAME));
         std::os::unix::fs::symlink(&target, &tmp).unwrap();
         write_last_seen(&dir, "0.6.0").unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
