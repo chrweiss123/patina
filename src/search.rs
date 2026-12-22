@@ -405,12 +405,12 @@ struct Probe {
 }
 
 /// The identity of a row's storage.
-fn row_id(grid: &Grid<Cell>, line: i32) -> usize {
+pub(crate) fn row_id(grid: &Grid<Cell>, line: i32) -> usize {
     &grid[Line(line)][Column(0)] as *const Cell as usize
 }
 
 /// FNV-1a over characters and attributes of a row.
-fn row_hash(grid: &Grid<Cell>, line: i32) -> u64 {
+pub(crate) fn row_hash(grid: &Grid<Cell>, line: i32) -> u64 {
     let row = &grid[Line(line)];
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for col in 0..grid.columns() {
@@ -873,6 +873,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) struct Size(usize, usize);
+    impl Size {
+        pub(crate) fn new(lines: usize, columns: usize) -> Self {
+            Self(lines, columns)
+        }
+    }
     impl Dimensions for Size {
         fn total_lines(&self) -> usize {
             self.0
