@@ -154,10 +154,10 @@ cancels.
   Moving the focus, closing the pane or splitting brings the layout back; it is
   not saved. The mouse
   wheel scrolls the history.
-- Right click opens the context menu (copy, paste, select all, search, split,
-  rename pane, close pane, open host list, snippets, settings; while broadcasting also
-  exclude / include the pane, and with a recording option, see
-  [Recording output](#recording-output)).
+- Right click (or Shift+F10, the Menu key) opens the context menu (copy,
+  paste, select all, search, split, rename pane, close pane, open host list,
+  snippets, settings; while broadcasting also exclude / include the pane, and
+  with a recording option, see [Recording output](#recording-output)).
 - Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
   get clicks, drags, motion and the wheel (xterm modes 1000/1002/1003 with the
   1005/1006 encodings); a click into another pane also focuses it. **Hold
@@ -900,7 +900,7 @@ cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
-highlight_user_host = true # pill behind the prompt's user@host, label in the pane header
+highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
 
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
@@ -1082,7 +1082,7 @@ overridden under Settings, General, Language.
   line break or control character, they are stored in plain text (keep
   secrets out) and never logged (see [Snippets](#snippets)).
 - The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
-  is read from the screen text only; it colours a pill and the header label and
+  is read from the screen text only; it colours the text and the header label and
   never triggers anything.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
