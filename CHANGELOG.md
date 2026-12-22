@@ -29,6 +29,7 @@ nothing is fetched from the network.
 - Profiles: a profile bundles a shell with arguments, a start directory, a colour scheme for the terminal text area and environment variables. Manage them under Settings › Profiles (stored as `[[profile]]` in the config file), open a tab with one from the arrow next to "+" or the command palette, and choose which one new tabs (Ctrl+Shift+T) use. The session remembers the profile of each pane. Do not put secrets into a profile: they are stored in plain text.
 - Record output: right-click a pane (or use the command palette) and choose "Record output" to save what the pane prints to a plain-text file, without colours or other escape sequences. A "REC" pill marks the pane; click it to stop. The folder defaults to `patina-protokolle` in your documents folder and can be changed under Settings › Terminal. Files are private (mode 600). The log can contain sensitive data, and Patina says so when it starts.
 - Snippets: your own commands or text pieces with a name, optional `{{placeholders}}` (a small input card asks for the values) and an optional "Send Enter". Insert one with Ctrl+Shift+S, the context menu entry "Snippets…" or the command palette; manage them under Settings › Snippets (stored in `snippets.toml`, separate from the config file). Do not put secrets into a snippet: they are stored in plain text.
+- Links that programs send (OSC 8) are underlined subtly. Hover one to see where it really leads, at the bottom edge of the pane; Ctrl+click opens it. Only `http` and `https` links count, everything else stays plain text.
 
 ### Changed
 
@@ -49,6 +50,7 @@ nothing is fetched from the network.
 - Notifications are sent without a shell, with fixed options and sanitised text.
 - Crash reports contain no screen contents and no environment variables.
 - Profiles start programs directly, never through a shell, and refuse environment variables that load code into programs or disturb the shell integration (such as `LD_PRELOAD`, `BASH_ENV`, `PROMPT_COMMAND`). Log lines and notices name a profile and the kind of problem, never a value.
+- Links from programs go through the same check as plain addresses (only `http`/`https`, valid host, no control characters, limited length). If the text of such a link looks like an address of another host, or the host has non-ASCII characters (shown in punycode), Patina asks first and Cancel is the default. Nothing is opened through a shell.
 - Recordings of a pane's output are never started by themselves, are written with mode 600 into a folder with mode 700, never overwrite an existing file or follow a symbolic link, and are not part of the broadcast or of the restored session.
 - Snippets take the same path as pasted text: with broadcast on, a text with a line break or Enter asks first, and in a live pane a dangerous command asks as it does when typed. Values typed into a placeholder can never carry line breaks or other control characters. `snippets.toml` is private (mode 600), is written atomically, a copy is kept before unusable entries are dropped, and no snippet content is ever logged.
 

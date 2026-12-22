@@ -151,6 +151,15 @@ cancels.
   process has ended. The application keypad (DECKPAM) and focus reports
   (mode 1004) are supported as well.
 - Ctrl+click on an `http`/`https` address opens it in the browser.
+- Links that programs send (OSC 8, e.g. `ls --hyperlink`, `gcc`, `ripgrep`) are underlined
+  subtly. Hover one to see its real target at the bottom edge of the pane (long
+  addresses shortened in the middle, non-ASCII host names in punycode) and the whole link
+  underlined; Ctrl+click opens it. Only `http` and `https` targets that pass the same check
+  as plain addresses count; everything else (`file:`, `javascript:`, `ssh:`, …) is plain
+  text. Patina asks first ("Open anyway?", Cancel is the default) if the link text looks like
+  an address of another host than the target, or if the target host has non-ASCII
+  characters. As with plain addresses, nothing is clickable while a program uses the mouse
+  (hold Shift to get it back).
 - A click on the thin exit marker at the left edge of a finished command block
   opens a small menu (see [Command blocks](#command-blocks)); the context menu
   inside a block has the same entries.
@@ -789,7 +798,8 @@ overridden under Settings, General, Language.
 - OSC 52 (clipboard access by programs) is disabled.
 - Window titles from escape sequences are taken as plain text and truncated.
 - Pasted text is stripped of escape characters in bracketed paste mode.
-- Links open only if they are `http` or `https`, and without a shell.
+- Links open only if they are `http` or `https`, and without a shell. Links sent by programs show their
+  real target on hover and need a confirmation if the text pretends another address.
 - Network only for the update check (HTTPS, GitHub only), signed packages, no
   telemetry. The terminal never sends screen contents anywhere.
 - The configuration, session, host list and history files have mode 600 in

@@ -239,6 +239,7 @@ pub enum Scope {
     HostDialog,
     PasteConfirm,
     RunConfirm,
+    LinkConfirm,
     WhatsNew,
     Bars,
     SnippetCard,

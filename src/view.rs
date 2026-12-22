@@ -26,6 +26,8 @@ use crate::blocks::{self, BlockId};
 use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index_in, to_iced};
 use crate::theme;
+use crate::hyperlinks;
+use crate::i18n::tr;
 use crate::links;
 use crate::mouse_report::{self, Button};
 use crate::search::{self, Highlight};
@@ -158,6 +160,9 @@ pub enum ViewEvent {
     PastePrimary,
     /// Ctrl+click on a URL.
     OpenLink(String),
+    /// Ctrl+click on a link a program sent (OSC 8): its target and the text the cells show.
+    /// The application decides whether to open it, ask or ignore it (`hyperlinks::decide`).
+    OpenHyperlink { uri: String, text: String },
     /// Right click: open the context menu at this window position; `block` is the
     /// finished command block under the pointer, if any.
     ContextMenu { position: Point, block: Option<BlockId> },
@@ -219,6 +224,8 @@ pub struct ViewState {
     held: [bool; 3],
     /// Cell (from 1) of the last pointer position that was looked at for motion reports.
     report_cell: Option<(usize, usize)>,
+    /// Screen cell (row, column) of the program link under the pointer (to redraw its hover only when it changes).
+    hover: Option<(usize, usize)>,
 }
 
 impl ViewState {
@@ -286,8 +293,12 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     let position = cursor.position()?;
                     return Some(Action::publish(ViewEvent::BlockMenu { block, position }).and_capture());
                 }
-                // Ctrl+click on a URL opens it and does not start a selection.
+                // Ctrl+click on a URL opens it and does not start a selection. A link a
+                // program sent (OSC 8) comes first: its target, not its text, is what opens.
                 if state.ctrl {
+                    if let Some(span) = self.hyperlink_under(position) {
+                        return Some(Action::publish(ViewEvent::OpenHyperlink { uri: span.link.url, text: span.text }).and_capture());
+                    }
                     if let Some(link) = self.link_under(position) {
                         return Some(Action::publish(ViewEvent::OpenLink(link.url)).and_capture());
                     }
@@ -331,9 +342,14 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 state.dragging = false;
                 return Some(Action::publish(ViewEvent::Select(Selecting::End)));
             }
-            mouse::Event::CursorMoved { .. } if state.ctrl => {
-                // Keep the underline of the URL under the pointer up to date.
-                return Some(Action::request_redraw());
+            mouse::Event::CursorMoved { .. } => {
+                // Keep the underline of the URL under the pointer and the target of a
+                // program's link up to date (redraw only while one is or was under it).
+                let over = cursor.position_in(bounds).and_then(|position| self.hyperlink_cell(position));
+                let changed = std::mem::replace(&mut state.hover, over) != over;
+                if changed || state.ctrl {
+                    return Some(Action::request_redraw());
+                }
             }
             mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
@@ -403,7 +419,13 @@ impl Program<ViewEvent> for TerminalView<'_> {
         });
         let mut geometries = vec![geometry];
         // The underline lives in its own layer and does not need the cache.
-        if state.ctrl && !self.owns_mouse(state) {
+        let owns = self.owns_mouse(state);
+        let span = if owns { None } else { cursor.position_in(bounds).and_then(|p| self.hyperlink_under(p)) };
+        if let Some(span) = &span {
+            let mut frame = Frame::new(renderer, bounds.size());
+            self.paint_hover(&mut frame, span, cursor.position_in(bounds), state.ctrl);
+            geometries.push(frame.into_geometry());
+        } else if state.ctrl && !owns {
             if let Some(link) = cursor.position_in(bounds).and_then(|p| self.link_under(p)) {
                 let (offset, columns, lines) = {
                     let term = self.term.lock();
@@ -434,7 +456,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
         let inside = cursor.position_in(bounds);
-        if state.ctrl && !self.owns_mouse(state) && inside.is_some_and(|p| self.link_under(p).is_some()) {
+        if state.ctrl
+            && !self.owns_mouse(state)
+            && inside.is_some_and(|p| self.hyperlink_cell(p).is_some() || self.link_under(p).is_some())
+        {
             mouse::Interaction::Pointer
         } else if inside.is_some_and(|p| p.x < marker_hit_width())
             && !self.owns_mouse(state)
@@ -562,6 +587,99 @@ impl TerminalView<'_> {
         blocks.sync(&term);
         let line = blocks.viewport_top(&term) + row as i64;
         blocks.finished_block_at(line).map(|block| block.id)
+    }
+
+    /// Screen cell (row, column) under a position in the canvas if a program's link is on it.
+    fn hyperlink_cell(&self, position: Point) -> Option<(usize, usize)> {
+        let term = self.term.lock();
+        let column = (position.x / self.metrics.width).floor();
+        let row = (position.y / self.metrics.height).floor();
+        if column < 0.0 || row < 0.0 || column as usize >= term.columns() || row as usize >= term.screen_lines() {
+            return None;
+        }
+        let offset = term.grid().display_offset() as i32;
+        hyperlinks::has_link(&term, row as i32 - offset, column as usize).then_some((row as usize, column as usize))
+    }
+
+    /// The program's link (OSC 8) under a position in the canvas.
+    fn hyperlink_under(&self, position: Point) -> Option<hyperlinks::Span> {
+        let (row, column) = self.hyperlink_cell(position)?;
+        let term = self.term.lock();
+        hyperlinks::span_at(&term, row as i32 - term.grid().display_offset() as i32, column)
+    }
+
+    /// The hover of a program's link: its whole span underlined solid and, at the bottom
+    /// edge of the pane, a pill with the real target. The pill is drawn by Patina in a fixed
+    /// style and place; what the program sent is only ever its (shortened, escaped) text.
+    fn paint_hover(&self, frame: &mut Frame, span: &hyperlinks::Span, pointer: Option<Point>, ctrl: bool) {
+        let t = theme::tokens();
+        let (offset, columns, lines) = {
+            let term = self.term.lock();
+            (term.grid().display_offset() as i32, term.columns(), term.screen_lines() as i32)
+        };
+        let thickness = theme::dim::border_width().max(1.5);
+        for (line, first, last) in span.link.rows(columns) {
+            let row = line + offset;
+            if !(0..lines).contains(&row) {
+                continue;
+            }
+            let x = first as f32 * self.metrics.width;
+            let width = (last - first + 1) as f32 * self.metrics.width;
+            let y = (row as f32 + 1.0) * self.metrics.height - thickness - 1.0;
+            frame.fill_rectangle(Point::new(x, y), Size::new(width, thickness), t.link_hover);
+        }
+
+        // The pill: arrow, real target, and what to do or what looks wrong.
+        let size = theme::dim::font_small();
+        let margin = theme::dim::scaled(6.0);
+        let pad = Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0));
+        let (hint, tone) = match hyperlinks::decide(&span.text, &span.link.url) {
+            hyperlinks::Verdict::Ask(hyperlinks::Why::TextDiffers) => (Some(tr("Link text differs")), t.live_text),
+            hyperlinks::Verdict::Ask(hyperlinks::Why::IdnHost) => (Some(tr("Non-ASCII host")), t.live_text),
+            _ => ((!ctrl).then(|| tr("Ctrl+click to open")), t.text_secondary),
+        };
+        let gap = theme::dim::scaled(10.0);
+        let hint_width = hint.as_deref().map_or(0.0, |hint| gap + ui_text_width(hint, size));
+        let available = frame.width() - 2.0 * (margin + pad.width) - hint_width;
+        if available < size * 4.0 {
+            return;
+        }
+        let mut chars = (available / (size * 0.55)) as usize;
+        let mut target = String::new();
+        for _ in 0..8 {
+            target = format!("\u{2197} {}", hyperlinks::pill_text(&span.link.url, chars.max(8)));
+            if ui_text_width(&target, size) <= available || chars <= 8 {
+                break;
+            }
+            chars = chars * 4 / 5;
+        }
+        let width = ui_text_width(&target, size).min(available) + hint_width + 2.0 * pad.width;
+        let height = size * 1.3 + 2.0 * pad.height;
+        let on_left = pointer.is_none_or(|p| hyperlinks::pill_on_left(p.x, p.y, frame.width(), frame.height(), width, height));
+        let origin = Point::new(if on_left { margin } else { frame.width() - margin - width }, frame.height() - margin - height);
+        let path = canvas::Path::rounded_rectangle(origin, Size::new(width, height), theme::dim::radius_button().into());
+        frame.fill(&path, t.card);
+        frame.stroke(&path, canvas::Stroke::default().with_color(t.line).with_width(theme::dim::border_width()));
+        let mut text = |content: String, x: f32, color: iced::Color| {
+            frame.fill_text(Text {
+                content,
+                position: Point::new(x, origin.y + height / 2.0),
+                max_width: f32::INFINITY,
+                color,
+                size: Pixels(size),
+                line_height: LineHeight::default(),
+                font: crate::fonts::UI_FONT,
+                align_x: Alignment::Left,
+                align_y: Vertical::Center,
+                shaping: Shaping::Advanced,
+            });
+        };
+        let text_x = origin.x + pad.width;
+        let target_width = width - 2.0 * pad.width - hint_width;
+        text(target, text_x, t.text);
+        if let Some(hint) = hint {
+            text(hint.to_string(), text_x + target_width + gap, tone);
+        }
     }
 
     /// URL under a position in the canvas.
@@ -752,6 +870,7 @@ fn paint(
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
     let mut painter = RowPainter::new(metrics, default_bg);
+    let mut link_runs = LinkRuns::default();
     for indexed in content.display_iter {
         let row = indexed.point.line.0 + offset;
         if row < 0 {
@@ -810,12 +929,23 @@ fn paint(
         }
         if flags.intersects(Flags::ALL_UNDERLINES) {
             painter.line(frame, col, metrics.height - LINE_THICKNESS - 1.0, fg);
+        } else {
+            link_runs.cell(row, col, cell);
         }
         if flags.contains(Flags::STRIKEOUT) {
             painter.line(frame, col, metrics.height / 2.0, fg);
         }
     }
     painter.finish_row(frame);
+    if !link_runs.runs.is_empty() {
+        let t = theme::tokens();
+        let color = iced::Color { a: 0.7, ..t.link };
+        let thickness = theme::dim::border_width();
+        for run in &link_runs.runs {
+            let at = Point::new(run.col as f32 * metrics.width, (run.row + 1) as f32 * metrics.height - thickness - 1.0);
+            frame.fill_rectangle(at, Size::new(run.cells as f32 * metrics.width, thickness), color);
+        }
+    }
     if !plan.durations.is_empty() {
         paint_durations(frame, term, plan, metrics, offset);
     }
@@ -843,6 +973,48 @@ fn paint(
                 frame.fill_rectangle(origin, Size::new(LINE_THICKNESS, metrics.height), color);
             }
             CursorShape::Hidden => {}
+        }
+    }
+}
+
+/// A stretch of cells in one row that carry the same usable program link (OSC 8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LinkRun {
+    row: i32,
+    col: usize,
+    cells: usize,
+}
+
+/// Collects the stretches to underline while the cells are painted (nothing is
+/// allocated for a screen without links; the check of a link is remembered for the next cell).
+#[derive(Default)]
+struct LinkRuns {
+    runs: Vec<LinkRun>,
+    /// The last link looked at and whether its target is usable.
+    last: Option<(alacritty_terminal::term::cell::Hyperlink, bool)>,
+}
+
+impl LinkRuns {
+    /// Looks at the lead cell of a character at (`row`, `col`).
+    fn cell(&mut self, row: i32, col: usize, cell: &alacritty_terminal::term::cell::Cell) {
+        let Some(link) = cell.hyperlink() else {
+            return;
+        };
+        let usable = match &self.last {
+            Some((last, usable)) if *last == link => *usable,
+            _ => {
+                let usable = hyperlinks::accept(link.uri());
+                self.last = Some((link, usable));
+                usable
+            }
+        };
+        if !usable {
+            return;
+        }
+        let cells = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+        match self.runs.last_mut() {
+            Some(run) if run.row == row && run.col + run.cells == col => run.cells += cells,
+            _ => self.runs.push(LinkRun { row, col, cells }),
         }
     }
 }
@@ -1209,6 +1381,181 @@ mod tests {
         let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Right), cursor);
         assert!(matches!(result, Some((Some(ViewEvent::ContextMenu { .. }), true))));
         assert!(written(mouse_event(&pane, &mut state, true, release(mouse::Button::Left), cursor)).is_none());
+    }
+
+    // --- Links sent by programs (OSC 8) ---
+
+    /// Like `mouse_event`, but also tells whether a redraw was requested.
+    fn canvas_event(session: &Session, state: &mut ViewState, running: bool, event: mouse::Event, cursor: mouse::Cursor) -> Option<(Option<ViewEvent>, bool, bool)> {
+        let cache = Cache::new();
+        let view = TerminalView {
+            pane: 1,
+            term: &session.term,
+            cache: &cache,
+            metrics: metrics(),
+            focused: true,
+            cursor_visible: true,
+            highlight: Highlight::NONE,
+            excluded: false,
+            running,
+            blocks: session.blocks(),
+            palette: colors::palette(),
+        };
+        let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
+        let (message, redraw, status) = action.into_inner();
+        Some((message, redraw != iced::window::RedrawRequest::Wait, status == iced::event::Status::Captured))
+    }
+
+    /// "see the docs ok" with a link on "the docs" (columns 4 to 11), a plain URL and an ignored link below.
+    fn pane_with_links() -> Session {
+        pane_with(concat!(
+            "see \x1b]8;;https://example.com/docs\x1b\\the docs\x1b]8;;\x1b\\ ok\r\n",
+            "\x1b]8;;file:///etc/passwd\x1b\\local file\x1b]8;;\x1b\\ https://plain.example/x\r\n",
+            "\x1b]8;;https://evil.example/\x1b\\https://paypal.com\x1b]8;;\x1b\\\r\n",
+        ))
+    }
+
+    fn ctrl_state() -> ViewState {
+        let mut state = state();
+        state.ctrl = true;
+        state
+    }
+
+    #[test]
+    fn ctrl_click_on_a_program_link_asks_the_application() {
+        let pane = pane_with_links();
+        let mut state = ctrl_state();
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(45.0, 10.0));
+        let Some((Some(ViewEvent::OpenHyperlink { uri, text }), true)) = result else {
+            panic!("{result:?}");
+        };
+        assert_eq!((uri.as_str(), text.as_str()), ("https://example.com/docs", "the docs"));
+        // Any cell of the link counts, the cells beside it do not.
+        for x in [40.0, 115.0] {
+            let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(x, 10.0));
+            assert!(matches!(result, Some((Some(ViewEvent::OpenHyperlink { .. }), true))), "x {x}: {result:?}");
+        }
+        for x in [35.0, 125.0] {
+            let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(x, 10.0));
+            assert!(matches!(result, Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))), "x {x}: {result:?}");
+        }
+        // The text of a deceptive link goes along, so the application can compare.
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(5.0, 50.0));
+        let Some((Some(ViewEvent::OpenHyperlink { uri, text }), _)) = result else {
+            panic!("{result:?}");
+        };
+        assert_eq!((uri.as_str(), text.as_str()), ("https://evil.example/", "https://paypal.com"));
+    }
+
+    #[test]
+    fn without_ctrl_a_program_link_is_just_text() {
+        let pane = pane_with_links();
+        let mut state = state();
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(45.0, 10.0));
+        assert!(matches!(result, Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))), "{result:?}");
+    }
+
+    #[test]
+    fn ignored_targets_are_not_clickable_but_plain_urls_next_to_them_still_are() {
+        let pane = pane_with_links();
+        let mut state = ctrl_state();
+        // "local file" has a file: target: a normal click.
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(5.0, 30.0));
+        assert!(matches!(result, Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))), "{result:?}");
+        // The plain URL after it keeps its behaviour (column 11 onwards).
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(125.0, 30.0));
+        let Some((Some(ViewEvent::OpenLink(url)), true)) = result else {
+            panic!("{result:?}");
+        };
+        assert_eq!(url, "https://plain.example/x");
+    }
+
+    #[test]
+    fn a_program_that_owns_the_mouse_gets_the_click_not_the_link() {
+        let pane = pane_with_links();
+        pane_feed(&pane, "\x1b[?1000h\x1b[?1006h");
+        let mut state = ctrl_state();
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(45.0, 10.0));
+        assert!(matches!(result, Some((Some(ViewEvent::Press(_)), true))), "{result:?}");
+        // Shift hands the mouse back to Patina (the stage 8 rule): Ctrl+Shift+click opens.
+        state.shift = true;
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(45.0, 10.0));
+        assert!(matches!(result, Some((Some(ViewEvent::OpenHyperlink { .. }), true))), "{result:?}");
+        // A program that owns the mouse gets no hover either.
+        let mut hovering = self::state();
+        assert!(canvas_event(&pane, &mut hovering, true, moved(at(45.0, 10.0)), at(45.0, 10.0)).is_none_or(|r| !r.1));
+        assert_eq!(hovering.hover, None);
+    }
+
+    fn pane_feed(session: &Session, output: &str) {
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut *session.term.lock(), output.as_bytes());
+    }
+
+    #[test]
+    fn hovering_a_program_link_redraws_only_when_it_changes() {
+        let pane = pane_with_links();
+        let mut state = state();
+        // Onto the link: redraw (the target is shown), the cell is remembered.
+        let result = canvas_event(&pane, &mut state, true, moved(at(45.0, 10.0)), at(45.0, 10.0));
+        assert!(matches!(result, Some((None, true, false))), "{result:?}");
+        assert_eq!(state.hover, Some((0, 4)));
+        // Along the link: the pill may need to move, so it redraws per cell.
+        let result = canvas_event(&pane, &mut state, true, moved(at(55.0, 10.0)), at(55.0, 10.0));
+        assert!(matches!(result, Some((None, true, false))), "{result:?}");
+        // Same cell again: nothing.
+        assert!(canvas_event(&pane, &mut state, true, moved(at(56.0, 12.0)), at(56.0, 12.0)).is_none());
+        // Off the link: one more redraw to remove it, then silence.
+        let result = canvas_event(&pane, &mut state, true, moved(at(300.0, 100.0)), at(300.0, 100.0));
+        assert!(matches!(result, Some((None, true, false))), "{result:?}");
+        assert_eq!(state.hover, None);
+        assert!(canvas_event(&pane, &mut state, true, moved(at(310.0, 100.0)), at(310.0, 100.0)).is_none());
+        // An ignored link is no hover at all.
+        assert!(canvas_event(&pane, &mut state, true, moved(at(5.0, 30.0)), at(5.0, 30.0)).is_none());
+        assert_eq!(state.hover, None);
+        // The pointer leaving the canvas ends it.
+        let _ = canvas_event(&pane, &mut state, true, moved(at(45.0, 10.0)), at(45.0, 10.0));
+        let outside = mouse::Cursor::Available(Point::new(5.0, 5.0));
+        assert!(canvas_event(&pane, &mut state, true, moved(outside), outside).is_some());
+        assert_eq!(state.hover, None);
+    }
+
+    /// The stretches that get a subtle underline, as the painter collects them.
+    fn underlined(pane: &Session) -> Vec<LinkRun> {
+        let term = pane.term.lock();
+        let content = term.renderable_content();
+        let offset = content.display_offset as i32;
+        let mut runs = LinkRuns::default();
+        for indexed in content.display_iter {
+            let flags = indexed.cell.flags;
+            if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::ALL_UNDERLINES) {
+                continue;
+            }
+            runs.cell(indexed.point.line.0 + offset, indexed.point.column.0, indexed.cell);
+        }
+        runs.runs
+    }
+
+    #[test]
+    fn a_real_osc_8_sequence_gives_the_underline_plan() {
+        let pane = pane_with_links();
+        let runs = underlined(&pane);
+        assert_eq!(
+            runs,
+            [
+                // "the docs" (the space inside carries the link too).
+                LinkRun { row: 0, col: 4, cells: 8 },
+                // Row 1: the file: link is ignored, the plain URL is not an OSC 8 link; row 2: the deceptive one.
+                LinkRun { row: 2, col: 0, cells: 18 },
+            ]
+        );
+        // Nothing without links, nothing for a program-underlined link (it has its own line).
+        assert!(underlined(&pane_with("plain text\r\n")).is_empty());
+        let own = pane_with("\x1b[4m\x1b]8;;https://example.com/\x1b\\x\x1b]8;;\x1b\\\x1b[24m");
+        assert!(underlined(&own).is_empty());
+        // A link that wraps keeps its run per row; a wide character counts twice.
+        let wrapped = pane_with(&format!("{}\x1b]8;;https://example.com/\x1b\\{}\x1b]8;;\x1b\\", "x".repeat(76), "\u{65e5}\u{672c}\u{672c}"));
+        assert_eq!(underlined(&wrapped), [LinkRun { row: 0, col: 76, cells: 4 }, LinkRun { row: 1, col: 0, cells: 2 }]);
     }
 
     // --- Command blocks: the exit marker and the menu ---

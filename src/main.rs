@@ -21,6 +21,8 @@ mod icons;
 mod i18n;
 mod keymap;
 mod keys;
+mod hyperlinks;
+mod linkcard;
 mod links;
 mod logging;
 mod menu;
@@ -56,6 +58,7 @@ mod tap;
 mod theme;
 mod titlebar;
 mod updater;
+mod urlhost;
 mod whatsnew;
 mod view;
 
@@ -367,6 +370,10 @@ struct App {
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
     pending_run: Option<guard::PendingRun>,
+    /// A link from a program (OSC 8) waiting for the answer to "open anyway?".
+    link_confirm: Option<linkcard::Pending>,
+    /// Opens a web address; the real one starts the browser, tests put a fake in its place.
+    link_opener: fn(&str) -> Result<(), String>,
     /// The broadcast input line of the visible tab has the keyboard focus (as far as
     /// we know: set when it is opened or typed in, cleared by clicks elsewhere).
     input_line_focused: bool,
@@ -509,6 +516,7 @@ enum Message {
     Palette(palette::Msg),
     /// Message from the snippet card (the placeholder values).
     SnippetCard(snippet_card::Msg),
+    LinkCard(linkcard::Msg),
     /// Message from the "What's new" card.
     WhatsNew(whatsnew::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
@@ -695,6 +703,8 @@ impl App {
             next_group_id: 1,
             pending_paste: None,
             pending_run: None,
+            link_confirm: None,
+            link_opener: links::open,
             input_line_focused: false,
             host_dialog: None,
             menu_highlight: None,
@@ -1535,6 +1545,7 @@ impl App {
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Guard(message) => return self.guard_message(message),
+            Message::LinkCard(message) => return self.link_card_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::ConfigPoll => {
                 self.reload_settings();
@@ -1728,6 +1739,9 @@ impl App {
                 if self.pending_run.is_some() {
                     return self.run_confirmation_key(&key, modifiers);
                 }
+                if self.link_confirm.is_some() {
+                    return self.link_confirmation_key(&key, modifiers);
+                }
                 if self.whats_new.is_some() {
                     return self.whats_new_key(&key, modifiers);
                 }
@@ -1801,7 +1815,7 @@ impl App {
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
-                if self.picker.is_some() || self.palette.is_some() || self.whats_new.is_some() || self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() || self.snippet_card.is_some() {
+                if self.picker.is_some() || self.palette.is_some() || self.whats_new.is_some() || self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() || self.snippet_card.is_some() || self.link_confirm.is_some() {
                     return Task::none();
                 }
                 let source = self.focused().id;
@@ -2188,6 +2202,10 @@ impl App {
         // The live host confirmation is modal: Ctrl+Enter runs, Enter and Escape cancel.
         if self.pending_run.is_some() {
             return self.run_confirmation_key(key, modifiers);
+        }
+        // So is the question before a program's link is opened: Enter and Escape cancel.
+        if self.link_confirm.is_some() {
+            return self.link_confirmation_key(key, modifiers);
         }
         // The "What's new" card is modal too: Esc and Enter close it, the arrow keys scroll it.
         if self.whats_new.is_some() {
@@ -2661,6 +2679,7 @@ impl App {
                     | ViewEvent::ContextMenu { .. }
                     | ViewEvent::BlockMenu { .. }
                     | ViewEvent::OpenLink(_)
+                    | ViewEvent::OpenHyperlink { .. }
                     | ViewEvent::Press(_)
             )
         {
@@ -2732,11 +2751,8 @@ impl App {
                 },
             },
             ViewEvent::PastePrimary => return iced::clipboard::read_primary().map(Message::Paste),
-            ViewEvent::OpenLink(url) => {
-                if let Err(err) = links::open(&url) {
-                    eprintln!("Could not open link: {err}");
-                }
-            }
+            ViewEvent::OpenLink(url) => self.open_link(&url),
+            ViewEvent::OpenHyperlink { uri, text } => self.open_hyperlink(&text, &uri),
             ViewEvent::ContextMenu { position, block } => {
                 let can_copy = pane.session.selection_text().is_some();
                 let broadcast = broadcasting.then_some((id, pane.broadcast_excluded));
@@ -2954,6 +2970,9 @@ impl App {
         }
         if let Some(pending) = &self.pending_run {
             layers.push(Element::from(guard::confirm_dialog(pending, appear(anim::Key::RunConfirm), self.confirm_focus.shown())).map(Message::Guard));
+        }
+        if let Some(pending) = &self.link_confirm {
+            layers.push(Element::from(linkcard::dialog(pending, appear(anim::Key::LinkConfirm), self.confirm_focus.shown())).map(Message::LinkCard));
         }
         if let Some(dialog) = &self.host_dialog {
             layers.push(dialog.view(appear(anim::Key::HostDialog)).map(Message::HostDialog));
@@ -3676,6 +3695,66 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Opens a web address with the opener (the browser). The address was checked by
+    /// `links::validate_link`; a failure is logged without the address.
+    fn open_link(&mut self, url: &str) {
+        if let Err(err) = (self.link_opener)(url) {
+            log::warn!("could not open a link: {err}");
+        }
+    }
+
+    /// Ctrl+click on a link a program sent (OSC 8): opens it, asks first or does nothing,
+    /// as `hyperlinks::decide` says. `text` is what the cells show.
+    fn open_hyperlink(&mut self, text: &str, uri: &str) {
+        match hyperlinks::decide(text, uri) {
+            hyperlinks::Verdict::Open => self.open_link(uri),
+            hyperlinks::Verdict::Ask(why) => {
+                self.menu = None;
+                self.profile_menu = None;
+                self.link_confirm = Some(linkcard::Pending::new(text, uri, why));
+                // Cancel (the first button) has the focus; Enter keeps cancelling.
+                self.confirm_focus = focus::Ring::starting_at(0);
+                focus::clear(focus::Scope::LinkConfirm);
+            }
+            hyperlinks::Verdict::Ignore => log::debug!("a link from a program was ignored (not http or https, or not valid)"),
+        }
+    }
+
+    /// Keys while the link question is open: Enter and Escape cancel; Tab moves between
+    /// the buttons, Enter and Space press the one with the focus.
+    fn link_confirmation_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        if matches!(key, Key::Named(Named::Escape)) {
+            return self.link_card_message(linkcard::Msg::Cancel);
+        }
+        let slots = focus::slots(focus::Scope::LinkConfirm);
+        // Before the first frame there are no buttons to focus: Enter takes the default.
+        if slots.is_empty() && matches!(key, Key::Named(Named::Enter)) {
+            return self.link_card_message(linkcard::Msg::Cancel);
+        }
+        match self.confirm_focus.key(key, modifiers, &slots) {
+            focus::Effect::Press(index) => match focus::press::<linkcard::Msg>(focus::Scope::LinkConfirm, index) {
+                Some(message) => self.link_card_message(message),
+                None => Task::none(),
+            },
+            _ => Task::none(),
+        }
+    }
+
+    /// The answer to the link question.
+    fn link_card_message(&mut self, message: linkcard::Msg) -> Task<Message> {
+        let Some(pending) = self.link_confirm.take() else {
+            return Task::none();
+        };
+        focus::clear(focus::Scope::LinkConfirm);
+        if message == linkcard::Msg::Open {
+            // The target is checked once more on its way out (`links::open` does it too).
+            if hyperlinks::accept(&pending.uri) {
+                self.open_link(&pending.uri);
+            }
+        }
+        Task::none()
     }
 
     /// Answer of the live host confirmation. "Run" sends the held input to the
@@ -4731,6 +4810,7 @@ impl App {
             (self.menu.is_some() || self.profile_menu.is_some(), Key::Menu),
             (self.pending_paste.is_some(), Key::PasteConfirm),
             (self.pending_run.is_some(), Key::RunConfirm),
+            (self.link_confirm.is_some(), Key::LinkConfirm),
             (self.host_dialog.is_some(), Key::HostDialog),
             (self.snippet_card.is_some(), Key::SnippetCard),
             (self.picker.is_some(), Key::Picker),
@@ -8819,6 +8899,149 @@ mod tests {
         assert!(app.pending_paste.is_none());
         std::thread::sleep(Duration::from_millis(300));
         assert!(!has_output(&app, "pasted-42"), "{}", screen(&app));
+    }
+
+    // --- Links sent by programs (OSC 8) ---
+
+    thread_local! {
+        /// The addresses the fake opener was asked to open (the real one starts a browser).
+        static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn fake_opener(url: &str) -> Result<(), String> {
+        OPENED.with(|opened| opened.borrow_mut().push(url.to_owned()));
+        Ok(())
+    }
+
+    fn opened() -> Vec<String> {
+        OPENED.with(|opened| opened.borrow().clone())
+    }
+
+    fn app_with_fake_opener() -> App {
+        let mut app = app();
+        app.link_opener = fake_opener;
+        OPENED.with(|opened| opened.borrow_mut().clear());
+        app
+    }
+
+    fn click_hyperlink(app: &mut App, text: &str, uri: &str) {
+        let id = app.focused().id;
+        let _ = app.update(Message::View(id, ViewEvent::OpenHyperlink { uri: uri.to_owned(), text: text.to_owned() }));
+    }
+
+    #[test]
+    fn a_program_link_with_a_plain_text_opens_with_exactly_its_target() {
+        let mut app = app_with_fake_opener();
+        click_hyperlink(&mut app, "the docs", "https://example.com/docs?a=1&b=2");
+        assert_eq!(opened(), ["https://example.com/docs?a=1&b=2"]);
+        assert!(app.link_confirm.is_none());
+        // Text and target with the same host: no question either.
+        click_hyperlink(&mut app, "www.example.com", "https://example.com/x");
+        assert_eq!(opened().len(), 2);
+        assert!(app.link_confirm.is_none());
+    }
+
+    #[test]
+    fn targets_that_are_not_web_addresses_do_nothing() {
+        let mut app = app_with_fake_opener();
+        for uri in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "ssh://host", "relative/path", "", "https://example.com/\n--help"] {
+            click_hyperlink(&mut app, "text", uri);
+            assert!(app.link_confirm.is_none(), "{uri:?}");
+        }
+        assert!(opened().is_empty());
+    }
+
+    #[test]
+    fn plain_urls_in_the_text_open_through_the_same_opener() {
+        let mut app = app_with_fake_opener();
+        let id = app.focused().id;
+        let _ = app.update(Message::View(id, ViewEvent::OpenLink("https://plain.example/x".to_owned())));
+        assert_eq!(opened(), ["https://plain.example/x"]);
+    }
+
+    #[test]
+    fn a_text_that_shows_another_address_asks_and_cancel_is_the_default() {
+        let mut app = app_with_fake_opener();
+        click_hyperlink(&mut app, "https://paypal.com", "https://evil.example/login");
+        assert!(opened().is_empty(), "nothing opens before the answer");
+        let pending = app.link_confirm.clone().expect("asks first");
+        assert_eq!(pending.why, hyperlinks::Why::TextDiffers);
+        assert_eq!(pending.uri, "https://evil.example/login");
+        let _ = linkcard::dialog(&pending, 1.0, None);
+        // Enter cancels.
+        enter(&mut app);
+        assert!(app.link_confirm.is_none());
+        assert!(opened().is_empty());
+        // Escape cancels, also after Tab moved to "Open anyway".
+        click_hyperlink(&mut app, "paypal.com", "https://evil.example/login");
+        let _ = linkcard::dialog(app.link_confirm.as_ref().unwrap(), 1.0, Some(0));
+        named_key(&mut app, Named::Tab, Modifiers::empty());
+        assert_eq!(app.confirm_focus.shown(), Some(1));
+        assert!(app.link_confirm.is_some(), "Tab alone decides nothing");
+        escape(&mut app);
+        assert!(app.link_confirm.is_none());
+        assert!(opened().is_empty());
+        // A click beside the card (the Cancel message) cancels too.
+        click_hyperlink(&mut app, "paypal.com", "https://evil.example/login");
+        let _ = app.update(Message::LinkCard(linkcard::Msg::Cancel));
+        assert!(app.link_confirm.is_none());
+        assert!(opened().is_empty());
+    }
+
+    #[test]
+    fn open_anyway_opens_exactly_the_target_and_only_by_tab_then_space_or_the_button() {
+        let mut app = app_with_fake_opener();
+        click_hyperlink(&mut app, "https://paypal.com", "https://evil.example/login?x=1");
+        let _ = linkcard::dialog(app.link_confirm.as_ref().unwrap(), 1.0, None);
+        named_key(&mut app, Named::Tab, Modifiers::empty());
+        named_key(&mut app, Named::Space, Modifiers::empty());
+        assert!(app.link_confirm.is_none());
+        assert_eq!(opened(), ["https://evil.example/login?x=1"]);
+        // The button does the same.
+        click_hyperlink(&mut app, "paypal.com", "https://evil.example/other");
+        let _ = app.update(Message::LinkCard(linkcard::Msg::Open));
+        assert_eq!(opened(), ["https://evil.example/login?x=1", "https://evil.example/other"]);
+        // An answer without a question does nothing.
+        let _ = app.update(Message::LinkCard(linkcard::Msg::Open));
+        assert_eq!(opened().len(), 2);
+    }
+
+    #[test]
+    fn an_internationalised_host_asks_whatever_the_text_says() {
+        let mut app = app_with_fake_opener();
+        click_hyperlink(&mut app, "click here", "https://аррӏе.com/");
+        let pending = app.link_confirm.clone().expect("asks");
+        assert_eq!(pending.why, hyperlinks::Why::IdnHost);
+        assert_eq!(pending.host(), "xn--80ak6aa92e.com");
+        assert!(opened().is_empty());
+    }
+
+    #[test]
+    fn the_link_question_blocks_input_for_the_shell_behind_it() {
+        let mut app = app_with_fake_opener();
+        click_hyperlink(&mut app, "https://paypal.com", "https://evil.example/");
+        let _ = app.update(press(Key::Character("x".into()), Modifiers::empty(), Some("x")));
+        assert!(app.link_confirm.is_some(), "other keys change nothing");
+        let _ = app.update(Message::Paste(Some("echo pasted\n".to_owned())));
+        assert!(app.pending_paste.is_none() && app.pending_run.is_none());
+    }
+
+    #[test]
+    fn the_link_question_builds_in_both_schemes_scales_and_languages() {
+        let pending = linkcard::Pending::new("https://paypal.com", "https://evil.example/", hyperlinks::Why::TextDiffers);
+        for lang in [i18n::Lang::En, i18n::Lang::De] {
+            i18n::set_language(lang);
+            for (scheme, percent) in [(colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)] {
+                colors::set_scheme(scheme);
+                theme::dim::set_ui_scale(percent);
+                for shown in [None, Some(0), Some(1)] {
+                    let _ = linkcard::dialog(&pending, 1.0, shown);
+                }
+            }
+        }
+        i18n::set_language(i18n::Lang::En);
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        theme::dim::set_ui_scale(100);
     }
 
     #[test]

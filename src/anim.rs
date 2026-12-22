@@ -99,6 +99,7 @@ pub enum Key {
     Palette,
     PasteConfirm,
     RunConfirm,
+    LinkConfirm,
     WhatsNew,
     SnippetCard,
     Menu,

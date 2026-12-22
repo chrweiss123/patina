@@ -27,12 +27,13 @@ mod de_picker;
 mod de_profiles;
 mod de_recording;
 mod de_settings;
+mod de_links;
 mod de_snippets;
 mod de_keysui;
 mod de_terminal;
 mod de_whatsnew;
 
-const TABLES: [&[(&str, &str)]; 21] = [
+const TABLES: [&[(&str, &str)]; 22] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -53,6 +54,7 @@ const TABLES: [&[(&str, &str)]; 21] = [
     de_whatsnew::ENTRIES,
     de_recording::ENTRIES,
     de_profiles::ENTRIES,
+    de_links::ENTRIES,
     de_snippets::ENTRIES,
 ];
 

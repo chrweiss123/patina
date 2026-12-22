@@ -183,22 +183,59 @@ pub fn link_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Link> {
     find_links(&joined_cells(grid, first, last)).into_iter().find(|link| link.contains(at))
 }
 
-/// May this URL be opened? Only http/https with a host name, without control
-/// characters or whitespace, of limited length.
-pub fn is_openable(url: &str) -> bool {
-    if url.is_empty() || url.chars().count() > MAX_URL_CHARS {
-        return false;
+/// Why a URL is refused (see [`validate_link`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reject {
+    Empty,
+    TooLong,
+    /// Control, whitespace or invisible direction characters.
+    Characters,
+    /// Not `http` or `https`, or no `://`.
+    Scheme,
+    /// No usable host name.
+    Host,
+}
+
+/// A URL that passed [`validate_link`]: only http/https with a host name, without
+/// control characters or whitespace, of limited length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SafeUrl<'a>(&'a str);
+
+impl<'a> SafeUrl<'a> {
+    pub fn as_str(&self) -> &'a str {
+        self.0
+    }
+}
+
+/// The one check every link goes through, whether it was found in the text or sent
+/// by a program (OSC 8): http/https only, with a host name, without control
+/// characters, whitespace or direction characters, of limited length.
+pub fn validate_link(url: &str) -> Result<SafeUrl<'_>, Reject> {
+    if url.is_empty() {
+        return Err(Reject::Empty);
+    }
+    if url.chars().count() > MAX_URL_CHARS {
+        return Err(Reject::TooLong);
     }
     if url.chars().any(|c| c.is_control() || c.is_whitespace() || is_invisible_format(c)) {
-        return false;
+        return Err(Reject::Characters);
     }
     let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
+        return Err(Reject::Scheme);
     };
     if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
-        return false;
+        return Err(Reject::Scheme);
     }
-    rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '[')
+    if !rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '[') || crate::urlhost::host_of(url).is_none() {
+        return Err(Reject::Host);
+    }
+    Ok(SafeUrl(url))
+}
+
+/// May this URL be opened? (See [`validate_link`].)
+#[cfg(test)]
+pub fn is_openable(url: &str) -> bool {
+    validate_link(url).is_ok()
 }
 
 /// The command to open it. The URL is a single argument without a shell; because
@@ -211,9 +248,7 @@ fn command(url: &str) -> Command {
 
 /// Opens the URL in the default browser; the process keeps running detached.
 pub fn open(url: &str) -> Result<(), String> {
-    if !is_openable(url) {
-        return Err("URL rejected (only http and https)".to_owned());
-    }
+    let url = validate_link(url).map_err(|_| "URL rejected (only http and https)".to_owned())?.as_str();
     let mut child = command(url).spawn().map_err(|err| format!("could not start xdg-open: {err}"))?;
     // The thread reaps the finished process (no zombie).
     std::thread::spawn(move || {
