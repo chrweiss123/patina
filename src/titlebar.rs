@@ -481,7 +481,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         .width(width)
         .height(dim::tab_height())
         .style(move |_| {
-            let look = tab_look(&theme::tokens(), state);
+            let look = tab_look(theme::tokens(), state);
             let mut shadow = theme::shadow_tab();
             shadow.color = anim::scale_alpha(shadow.color, look.shadow);
             container::Style {

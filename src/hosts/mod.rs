@@ -172,8 +172,9 @@ impl Registry {
     /// The built-in sources whose id passes `enabled`, in the order history,
     /// own lists, `~/.ssh/config`, Teleport (most personal first).
     pub fn with_builtin(enabled: impl Fn(&str) -> bool) -> Self {
+        type Make = fn() -> Box<dyn HostSource>;
         let mut registry = Self::new();
-        let builtin: [(&str, fn() -> Box<dyn HostSource>); 4] = [
+        let builtin: [(&str, Make); 4] = [
             (SOURCE_HISTORY, || Box::new(history::HistorySource::new())),
             (SOURCE_LISTS, || Box::new(lists::ListsSource::new())),
             (SOURCE_SSH, || Box::new(ssh_config::SshConfigSource::new())),

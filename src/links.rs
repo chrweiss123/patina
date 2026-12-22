@@ -398,8 +398,8 @@ mod tests {
         for (open, close) in pairs {
             assert_eq!(urls(&format!("{open}https://example.org/a{close}")), ["https://example.org/a"], "{open}{close}");
             let inner = format!("https://example.org/a{open}b{close}");
-            assert_eq!(urls(&format!("{open}{inner}{close}")), [inner.clone()], "{open}{close}");
-            assert_eq!(urls(&inner), [inner.clone()]);
+            assert_eq!(urls(&format!("{open}{inner}{close}")), std::slice::from_ref(&inner), "{open}{close}");
+            assert_eq!(urls(&inner), std::slice::from_ref(&inner));
         }
     }
 

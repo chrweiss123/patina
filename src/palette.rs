@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(state.rows.len(), 200);
         let (first, end) = state.built_rows();
         assert_eq!(first, 0);
-        assert!(end <= 2 * MAX_VISIBLE_ROWS + MIN_VISIBLE_ROWS && end >= MAX_VISIBLE_ROWS, "{end}");
+        assert!((MAX_VISIBLE_ROWS..=2 * MAX_VISIBLE_ROWS + MIN_VISIBLE_ROWS).contains(&end), "{end}");
         // At the end the last row is built, and not everything before it.
         state.navigate(KeyCommand::Last);
         let target = state.scroll_target().expect("the last row is below the visible part");

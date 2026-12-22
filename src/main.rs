@@ -2305,10 +2305,10 @@ impl App {
             if let Some(message) = message {
                 return Task::batch([task, self.settings_message(message)]);
             }
-            if modifiers.is_empty() || modifiers == Modifiers::SHIFT {
-                if matches!(key, Key::Named(Named::Tab | Named::Enter | Named::Space | Named::ArrowLeft | Named::ArrowRight | Named::ArrowUp | Named::ArrowDown)) {
-                    return task;
-                }
+            if (modifiers.is_empty() || modifiers == Modifiers::SHIFT)
+                && matches!(key, Key::Named(Named::Tab | Named::Enter | Named::Space | Named::ArrowLeft | Named::ArrowRight | Named::ArrowUp | Named::ArrowDown))
+            {
+                return task;
             }
         }
         match self.keymap.action_for(key, modifiers, text) {
@@ -3121,7 +3121,7 @@ impl App {
                         .align_y(iced::alignment::Vertical::Top);
                     stack![body, overlay].into()
                 }
-                None => body.into(),
+                None => body,
             };
             let content: Element<'_, Message> = match &dragged_name {
                 Some(label) => {
@@ -3169,7 +3169,7 @@ impl App {
         });
         let body: Element<'_, Message> = match update {
             Some(banner) => column![banner, grid].into(),
-            None => grid.into(),
+            None => grid,
         };
         let body: Element<'_, Message> = match crash {
             Some(banner) => column![banner, body].into(),
@@ -8974,7 +8974,7 @@ mod tests {
         let mut app = app();
         chord(&mut app, "X");
         assert_eq!(app.tab().panes.maximized(), None);
-        assert!(!app.pane_drag.is_some());
+        assert!(app.pane_drag.is_none());
     }
 
     #[test]

@@ -577,7 +577,7 @@ impl Chord {
     }
 
     /// Config form: `ctrl+shift+t`.
-    pub fn to_config_string(&self) -> String {
+    pub fn to_config_string(self) -> String {
         self.format(false)
     }
 

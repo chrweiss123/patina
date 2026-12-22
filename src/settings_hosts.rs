@@ -973,7 +973,7 @@ mod tests {
         let _ = state.update(Msg::EditorSave, &settings);
         assert!(state.editor.is_none());
         let want = list("DNS live", Some("root"), &["dns-live-01", "dns-live-02"]);
-        assert_eq!(lists::load(&path).unwrap(), [want.clone()]);
+        assert_eq!(lists::load(&path).unwrap(), std::slice::from_ref(&want));
         assert_eq!(state.lists, [want]);
         // A second new list may not take the same name.
         let _ = state.update(Msg::NewList, &settings);

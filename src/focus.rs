@@ -757,7 +757,7 @@ mod tests {
 
     #[test]
     fn building_registers_slots_in_order_and_activations_come_back() {
-        let _ = scoped(Scope::Bars, Some(1), || {
+        scoped(Scope::Bars, Some(1), || {
             assert!(!register(Spec::press(Some(10u32))));
             assert!(register(Spec::press(Some(11u32))), "the shown slot is told so");
             assert!(!register(Spec::<u32>::press(None)));

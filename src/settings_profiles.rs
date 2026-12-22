@@ -453,7 +453,8 @@ fn editor_section<'a>(state: &'a State, profiles: &'a Profiles, index: usize, pr
         field("profile-cwd", "~/projects", &state.cwd, |text| msg(Msg::Cwd(text)), width),
     ));
     let cwd = state.cwd.trim();
-    if !cwd.is_empty() && !(cwd.starts_with('/') || cwd == "~" || cwd.starts_with("~/")) {
+    let cwd_usable = cwd.is_empty() || cwd.starts_with('/') || cwd == "~" || cwd.starts_with("~/");
+    if !cwd_usable {
         rows.push(error_hint(tr("Use an absolute path or one starting with ~/.").to_owned()));
     } else if !state.cwd_found {
         rows.push(error_hint(tr("This directory does not exist: the usual directory is used instead.").to_owned()));

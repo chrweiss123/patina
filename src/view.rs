@@ -475,16 +475,19 @@ impl Program<ViewEvent> for TerminalView<'_> {
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
         let inside = cursor.position_in(bounds);
-        if state.ctrl
-            && inside.is_some()
-            && !self.owns_mouse(state)
-            && inside.is_some_and(|p| self.hyperlink_cell(p).is_some() || self.link_under(p).is_some())
-        {
-            mouse::Interaction::Pointer
-        } else if inside.is_some_and(|p| p.x < marker_hit_width())
-            && !self.owns_mouse(state)
-            && inside.is_some_and(|p| self.marker_under(p).is_some())
-        {
+        // Ctrl over a link, or over a block marker; not while the program owns the mouse.
+        let over_link = || {
+            state.ctrl
+                && inside.is_some()
+                && !self.owns_mouse(state)
+                && inside.is_some_and(|p| self.hyperlink_cell(p).is_some() || self.link_under(p).is_some())
+        };
+        let over_marker = || {
+            inside.is_some_and(|p| p.x < marker_hit_width())
+                && !self.owns_mouse(state)
+                && inside.is_some_and(|p| self.marker_under(p).is_some())
+        };
+        if over_link() || over_marker() {
             mouse::Interaction::Pointer
         } else if cursor.is_over(bounds) {
             mouse::Interaction::Text
@@ -662,7 +665,7 @@ impl TerminalView<'_> {
 
     /// Screen cell (row, column) under a position in the canvas if a program's link is on it.
     fn hyperlink_cell(&self, position: Point) -> Option<(usize, usize)> {
-        self.hyperlink_cell_in(&*self.lock_term(), position)
+        self.hyperlink_cell_in(&self.lock_term(), position)
     }
 
     fn hyperlink_cell_in(&self, term: &Term<Listener>, position: Point) -> Option<(usize, usize)> {
@@ -714,7 +717,7 @@ impl TerminalView<'_> {
             _ => ((!ctrl).then(|| tr("Ctrl+click to open")), t.text_secondary),
         };
         let gap = theme::dim::scaled(10.0);
-        let hint_width = hint.as_deref().map_or(0.0, |hint| gap + ui_text_width(hint, size));
+        let hint_width = hint.map_or(0.0, |hint| gap + ui_text_width(hint, size));
         let available = frame.width() - 2.0 * (margin + pad.width) - hint_width;
         if available < size * 4.0 {
             return;
@@ -1787,8 +1790,7 @@ mod tests {
         cell.c = ' ';
         cell.flags.insert(Flags::INVERSE);
         assert!(!cell_is_empty(&cell), "an inverse space is a visible block");
-        let mut cell = Cell::default();
-        cell.bg = alacritty_terminal::vte::ansi::Color::Indexed(4);
+        let cell = Cell { bg: alacritty_terminal::vte::ansi::Color::Indexed(4), ..Cell::default() };
         assert!(!cell_is_empty(&cell), "a coloured background is content");
     }
 

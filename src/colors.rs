@@ -206,10 +206,7 @@ pub(crate) fn scheme_from_known_hints(
     }
     match color_scheme.map(gsettings_value) {
         None => None,
-        Some("default") => match gtk_theme_setting() {
-            None => None,
-            Some(name) => Some(scheme_from_gtk_theme(&name).unwrap_or(Scheme::PatinaDark)),
-        },
+        Some("default") => gtk_theme_setting().map(|name| scheme_from_gtk_theme(&name).unwrap_or(Scheme::PatinaDark)),
         Some(_) => Some(Scheme::PatinaDark),
     }
 }

@@ -324,6 +324,9 @@ pub fn arg_ok(arg: &str) -> bool {
 // Environment
 // ---------------------------------------------------------------------------
 
+/// A line number of the environment editor and what is wrong on that line.
+pub type LineProblem = (usize, EnvProblem);
+
 /// Why an environment entry is not usable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EnvProblem {
@@ -421,7 +424,7 @@ pub fn parse_env_entry(entry: &str) -> Result<(String, String), EnvProblem> {
 /// Returns the usable pairs (a later line for the same name replaces an earlier one) and
 /// the problems as (line number, problem). Over [`MAX_ENV_VARS`] variables: the rest is
 /// left out and reported on the line where the limit was hit.
-pub fn env_from_text(text: &str) -> (Vec<(String, String)>, Vec<(usize, EnvProblem)>) {
+pub fn env_from_text(text: &str) -> (Vec<(String, String)>, Vec<LineProblem>) {
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut problems = Vec::new();
     for (index, line) in text.lines().enumerate() {

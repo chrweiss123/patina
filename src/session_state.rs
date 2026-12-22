@@ -664,7 +664,7 @@ mod tests {
         };
         save(&file, &snapshot).unwrap();
         assert_eq!(load(&file), Some(snapshot));
-        assert!(MAX_TABS >= 256 && MAX_PANES_PER_TAB >= 256 && MAX_DEPTH >= 64);
+        const { assert!(MAX_TABS >= 256 && MAX_PANES_PER_TAB >= 256 && MAX_DEPTH >= 64) };
         let _ = std::fs::remove_dir_all(&dir);
     }
 

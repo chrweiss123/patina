@@ -154,7 +154,7 @@ impl Kind {
             Kind::BadAnsi => tr("'ansi' needs exactly 16 colors").to_owned(),
             Kind::UnknownBase => tr("'extends' names no built-in color scheme").to_owned(),
             Kind::LowContrast(what) => {
-                let what: Vec<String> = what.iter().map(|part| tr(*part).to_owned()).collect();
+                let what: Vec<String> = what.iter().map(|part| tr(part).to_owned()).collect();
                 fill(tr("has low contrast (under 4.5:1): {what}"), &[("what", &what.join(", "))])
             }
             Kind::TooManyChanges => tr("changed too often in this session; restart Patina to load it").to_owned(),

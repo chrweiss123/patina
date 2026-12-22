@@ -230,6 +230,7 @@ pub enum Message {
 
 /// What the application has to do after a dialog message.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant, reason = "a short-lived return value, never stored or collected")]
 pub enum Outcome {
     Nothing,
     Close,
@@ -656,7 +657,8 @@ mod tests {
     fn every_control_changes_exactly_its_setting() {
         let mut state = State::new();
         let base = Settings::default();
-        let cases: Vec<(Change, Box<dyn Fn(&mut Settings)>)> = vec![
+        type Expect = Box<dyn Fn(&mut Settings)>;
+        let cases: Vec<(Change, Expect)> = vec![
             (Change::Language(LanguageSetting::German), Box::new(|s| s.general.language = LanguageSetting::German)),
             (Change::CheckUpdates(false), Box::new(|s| s.general.check_updates = false)),
             (Change::RestoreSession(false), Box::new(|s| s.general.restore_session = false)),

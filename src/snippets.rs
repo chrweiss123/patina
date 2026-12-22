@@ -384,7 +384,7 @@ pub fn hint_of(snippet: &Snippet) -> String {
     if !description.is_empty() {
         return description;
     }
-    snippet.text.lines().map(str::trim).find(|line| !line.is_empty()).map(|line| crate::palette_entries::plain(line)).unwrap_or_default()
+    snippet.text.lines().map(str::trim).find(|line| !line.is_empty()).map(crate::palette_entries::plain).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -787,7 +787,7 @@ mod tests {
         assert_eq!(sanitize_value(&plain), ("x".repeat(MAX_VALUE_CHARS), true));
         assert!(started.elapsed() < std::time::Duration::from_secs(1), "took {:?}", started.elapsed());
         // Exactly the limit is not a change.
-        assert_eq!(sanitize_value(&"y".repeat(MAX_VALUE_CHARS)).1, false);
+        assert!(!sanitize_value(&"y".repeat(MAX_VALUE_CHARS)).1);
     }
 
     #[test]
@@ -1002,7 +1002,7 @@ mod tests {
         assert!(parsed.syntax_errors >= 2, "{}", parsed.syntax_errors);
         assert!(parsed.unknown >= 4);
         assert!(parsed.lossy());
-        assert_eq!(parsed.notices().len() >= 2, true);
+        assert!(parsed.notices().len() >= 2);
     }
 
     #[test]

@@ -453,6 +453,7 @@ pub struct LoadReport {
 
 /// Outcome of re-reading the file while the program runs.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant, reason = "a short-lived return value, never stored or collected")]
 pub enum Reload {
     /// The file does not exist (any more): keep the current settings.
     Missing,
@@ -538,6 +539,7 @@ pub fn poll(paths: Vec<PathBuf>) -> Subscription<()> {
     Subscription::run_with(paths, ticks)
 }
 
+#[allow(clippy::ptr_arg, reason = "`Subscription::run_with` hands over its data as `&Vec<PathBuf>`")]
 fn ticks(paths: &Vec<PathBuf>) -> impl Stream<Item = ()> {
     let (tx, rx) = mpsc::unbounded();
     let paths = paths.clone();
@@ -2089,8 +2091,7 @@ mod tests {
         let report = parse("[notifications]\nfinished_after_secs = 2.5\n");
         assert_eq!(report.settings.notifications.finished_after_secs, 10);
         // Round trip.
-        let mut settings = Settings::default();
-        settings.notifications = Notifications { enabled: false, finished_after_secs: 90 };
+        let mut settings = Settings { notifications: Notifications { enabled: false, finished_after_secs: 90 }, ..Settings::default() };
         let text = serialize(&settings);
         assert!(text.contains("[notifications]\nenabled = false\nfinished_after_secs = 90\n"));
         let report = parse(&text);
