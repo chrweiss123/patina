@@ -539,7 +539,8 @@ pub fn save(file: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
         };
         out.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         out.write_all(&json)?;
-        out.sync_all()?;
+        // No fsync: this runs on the UI thread every few seconds while the layout changes, and a
+        // layout lost to a power failure only means a fresh tab (a damaged file is not used).
         std::fs::rename(&tmp, file)
     })();
     if written.is_err() {

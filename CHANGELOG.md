@@ -63,6 +63,13 @@ nothing is fetched from the network.
 - Settings: Enter, the arrow keys and Space in a text field no longer press buttons or switch pages; clicking the page that is shown no longer resets an unsaved list or snippet; text typed shortly before closing the window is saved; Cancel (not Delete) is first in the "delete this profile / snippet", "clear history" questions, and holding Enter never confirms them.
 - Snippets: a field of a long snippet card scrolls into view with Tab; a snippet is not inserted while the search bar or the pane name field is open (a short hint says so); the search bar no longer takes the keyboard from a dialog or card above it when the window is resized.
 - Opening the context menu or the command palette in a pane with a huge selection no longer builds the whole text just to see that something is selected.
+- Moving the mouse over a window no longer makes every pane wait for the terminal: hover and selection stay smooth next to a pane that prints a lot, and a pane with a program that uses the mouse keeps getting its motion reports.
+- A pane that prints a lot while a command mark is being handled no longer keeps a processor core busy.
+- A pane whose terminal thread has died unexpectedly is closed (or shown as ended for a connection) with a notice instead of staying frozen.
+- Choosing "Follow system" for the colour scheme, reloading the config file or changing a profile no longer freezes the window while the desktop is asked for its scheme; panes whose profile follows the system also follow a later switch of the desktop when the window itself has a fixed scheme.
+- Pasting a very large text into a snippet's placeholder field no longer freezes the window.
+- The command palette builds only the rows near the visible part of its list, which makes it smoother with many entries.
+- Output in a tab that is not shown no longer redraws or searches that tab; it catches up when you switch to it.
 
 ### Security
 
