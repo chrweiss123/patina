@@ -132,6 +132,11 @@ fn snippets() {
 }
 
 #[test]
+fn layouts() {
+    run("layouts", patina_fuzz::layouts_toml);
+}
+
+#[test]
 fn theme() {
     run("theme", patina_fuzz::theme_file);
 }

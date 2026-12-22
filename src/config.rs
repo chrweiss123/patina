@@ -31,6 +31,7 @@ use iced::Subscription;
 use crate::theme::dim::{UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN};
 
 use crate::i18n::{fill, tr};
+use crate::layouts::Layouts;
 use crate::profiles::{self, Profile, Profiles};
 use crate::schemes::{self, Scheme};
 use crate::snippets::Snippets;
@@ -83,6 +84,10 @@ pub struct Settings {
     /// written to the config file; it only travels with the settings so that the
     /// settings dialog can edit them like everything else.
     pub snippets: Snippets,
+    /// The saved layouts (see `layouts.rs`). Like the snippets, the list lives in its own file
+    /// (`layouts.toml`) and is neither read from nor written to the config file; only the name
+    /// of the start layout (`layouts.start`) is `general.start_layout` here.
+    pub layouts: Layouts,
 }
 
 /// Recording the output of a pane to a file (see `recorder.rs`).
@@ -131,6 +136,8 @@ pub struct General {
     pub language: LanguageSetting,
     pub check_updates: bool,
     pub restore_session: bool,
+    /// What the first window opens at start (see `layouts::start`).
+    pub on_start: OnStart,
     /// Subtle fades and slides (overlays, tabs); also off when the system turns animations off.
     pub animations: bool,
     /// How much `patina.log` records (the environment variable `PATINA_LOG` overrides it).
@@ -210,6 +217,16 @@ pub enum LanguageSetting {
     Auto,
     English,
     German,
+}
+
+/// What the first window opens at start: the last session, the start layout, or both
+/// (the start layout, then the other tabs of the last session). See `layouts::start`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnStart {
+    #[default]
+    Session,
+    Layout,
+    Both,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -323,6 +340,7 @@ impl Default for General {
             language: LanguageSetting::Auto,
             check_updates: true,
             restore_session: true,
+            on_start: OnStart::Session,
             animations: true,
             log_level: LogLevelSetting::Info,
         }
@@ -434,6 +452,7 @@ impl Settings {
             .truncate(MAX_CONFIRM_COMMANDS);
         self.profiles.limited();
         self.snippets.limited();
+        self.layouts.limited();
         self
     }
 }
@@ -473,6 +492,7 @@ id_enum!(LanguageSetting { Auto => "auto", English => "en", German => "de" });
 id_enum!(LogLevelSetting { Error => "error", Warn => "warn", Info => "info", Debug => "debug", Trace => "trace" });
 id_enum!(CursorShapeSetting { Block => "block", Beam => "beam", Underline => "underline" });
 id_enum!(GroupLayout { Distributed => "distributed", SingleTab => "single_tab" });
+id_enum!(OnStart { Session => "session", Layout => "layout", Both => "both" });
 
 // ---------------------------------------------------------------------------
 // Result of reading
@@ -1067,6 +1087,22 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.general.restore_session);
                 true
             }
+            ("general", "on_start") => {
+                self.out.general.on_start =
+                    self.choice(&name, &value, OnStart::from_id, base.general.on_start);
+                true
+            }
+            ("general", "start_layout") => {
+                // Whether the layout exists is only known once layouts.toml is read (at start).
+                self.out.layouts.start = match &value {
+                    Value::Str(layout) if usable_text(layout) => layout.trim().to_owned(),
+                    _ => {
+                        self.invalid(&name);
+                        base.layouts.start.clone()
+                    }
+                };
+                true
+            }
             ("general", "animations") => {
                 self.out.general.animations = self.boolean(&name, &value, base.general.animations);
                 true
@@ -1641,6 +1677,16 @@ pub fn serialize(settings: &Settings) -> String {
         "restore_session = {}\n",
         settings.general.restore_session
     ));
+    out.push_str(&format!(
+        "on_start = {}\n",
+        quote(settings.general.on_start.id())
+    ));
+    if !settings.layouts.start.is_empty() {
+        out.push_str(&format!(
+            "start_layout = {}\n",
+            quote(&settings.layouts.start)
+        ));
+    }
     out.push_str(&format!("animations = {}\n", settings.general.animations));
     out.push_str(&format!(
         "log_level = {}\n",
@@ -1890,6 +1936,7 @@ impl From<io::Error> for SaveError {
 pub enum SavedFile {
     Config,
     Snippets,
+    Layouts,
 }
 
 impl Saved {
@@ -1901,6 +1948,7 @@ impl Saved {
                 match file {
                     SavedFile::Config => tr("The config file had content Patina could not keep; the previous version was saved as {path}."),
                     SavedFile::Snippets => tr("The snippets file had content Patina could not keep; the previous version was saved as {path}."),
+                    SavedFile::Layouts => tr("The layouts file had content Patina could not keep; the previous version was saved as {path}."),
                 },
                 &[("path", &backup.display().to_string())],
             )),
@@ -1914,12 +1962,17 @@ impl SaveError {
         match (self, file) {
             (Self::Io(err), SavedFile::Config) => fill(tr("Settings could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::Io(err), SavedFile::Snippets) => fill(tr("Snippets could not be saved: {error}"), &[("error", &err.to_string())]),
+            (Self::Io(err), SavedFile::Layouts) => fill(tr("Layouts could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::BackupInUse(backup), SavedFile::Config) => fill(
                 tr("Settings were not saved: the config file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
             ),
             (Self::BackupInUse(backup), SavedFile::Snippets) => fill(
                 tr("Snippets were not saved: the snippets file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
+                &[("path", &backup.display().to_string())],
+            ),
+            (Self::BackupInUse(backup), SavedFile::Layouts) => fill(
+                tr("Layouts were not saved: the layouts file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
             ),
         }
@@ -2242,6 +2295,7 @@ mod tests {
                 language: LanguageSetting::Auto,
                 check_updates: true,
                 restore_session: true,
+                on_start: OnStart::Session,
                 animations: true,
                 log_level: LogLevelSetting::Info
             }
@@ -3684,6 +3738,43 @@ mod tests {
     }
 
     #[test]
+    fn on_start_and_the_start_layout_are_read_and_written() {
+        // Defaults: the last session, no start layout (nothing written for it).
+        let text = serialize(&Settings::default());
+        assert!(
+            text.contains("restore_session = true\non_start = \"session\"\n"),
+            "{text}"
+        );
+        assert!(!text.contains("start_layout"));
+        let mut settings = Settings::default();
+        settings.general.on_start = OnStart::Both;
+        settings.layouts.start = "Work \"day\"".into();
+        let text = serialize(&settings);
+        assert!(
+            text.contains("on_start = \"both\"\nstart_layout = \"Work \\\"day\\\"\"\n"),
+            "{text}"
+        );
+        let report = parse(&text);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings, settings);
+        // The layout list is not in the config file, only the start layout's name.
+        settings.layouts.list.push(crate::layouts::SavedLayout {
+            name: "Work".into(),
+            active: 0,
+            tabs: Vec::new(),
+        });
+        assert_eq!(serialize(&settings), text);
+        // Invalid values keep the defaults and say so.
+        let report = parse("[general]\non_start = \"sometimes\"\nstart_layout = 3\n");
+        assert_eq!(report.settings.general.on_start, OnStart::Session);
+        assert!(report.settings.layouts.start.is_empty());
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+        let report = parse("[general]\non_start = \"LAYOUT\"\nstart_layout = \"  Ops  \"\n");
+        assert_eq!(report.settings.general.on_start, OnStart::Layout);
+        assert_eq!(report.settings.layouts.start, "Ops");
+    }
+
+    #[test]
     fn enum_ids_round_trip() {
         for lang in LanguageSetting::ALL {
             assert_eq!(LanguageSetting::from_id(lang.id()), Some(*lang));
@@ -3696,6 +3787,9 @@ mod tests {
         }
         for layout in GroupLayout::ALL {
             assert_eq!(GroupLayout::from_id(layout.id()), Some(*layout));
+        }
+        for mode in OnStart::ALL {
+            assert_eq!(OnStart::from_id(mode.id()), Some(*mode));
         }
         assert_eq!(
             LanguageSetting::from_id("DE"),

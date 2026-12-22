@@ -1,0 +1,25 @@
+[[layout]]
+name = ""
+active = 0
+
+[[layout.tab]]
+split = "beside 0.5 pane"
+
+[[layout]]
+name = "dup"
+active = 9
+
+[[layout]]
+name = "DUP"
+
+[[layout.tab]]
+split = "below nan pane pane"
+[[layout.tab.pane]]
+user = "root"
+[[layout.tab.pane]]
+host = "-oProxyCommand=x"
+
+[[layout.tab.pane]]
+cwd = "relative"
+[unknown]
+x = 1

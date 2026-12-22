@@ -12,6 +12,7 @@ Targets:
 - `session`: `session.json`: validation, restoring the pane layouts, saving again
 - `hosts`: `hosts.toml` (host lists); write and read back
 - `snippets`: `snippets.toml`; write and read back
+- `layouts`: `layouts.toml` (saved layouts); write and read back, every layout opens as a valid session
 - `theme`: Custom colour scheme files (first line: file name stem, then the content)
 - `host_list`: The host list of "Open hosts" and the ssh/tsh command line of a pane
 - `link_guard`: The OSC 8 link guard (first line: target, then the visible text) and the URL helpers

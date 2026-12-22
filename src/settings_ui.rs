@@ -32,6 +32,7 @@ use crate::keymap::Keymap;
 use crate::overlay::{self, CardKind, Place};
 use crate::settings_hosts;
 use crate::settings_keys;
+use crate::settings_layouts;
 use crate::settings_pages;
 use crate::settings_profiles;
 use crate::settings_snippets;
@@ -59,17 +60,19 @@ pub enum Category {
     Terminal,
     Profiles,
     Snippets,
+    Layouts,
     Hosts,
     Keys,
 }
 
 impl Category {
-    pub const ALL: [Category; 7] = [
+    pub const ALL: [Category; 8] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
         Category::Profiles,
         Category::Snippets,
+        Category::Layouts,
         Category::Hosts,
         Category::Keys,
     ];
@@ -82,6 +85,7 @@ impl Category {
             Category::Terminal => "Terminal",
             Category::Profiles => "Profiles",
             Category::Snippets => "Snippets",
+            Category::Layouts => "Layouts",
             Category::Hosts => "Hosts & Broadcast",
             Category::Keys => "Keyboard shortcuts",
         }
@@ -100,6 +104,7 @@ impl Category {
             Category::Terminal => Glyph::Prompt,
             Category::Profiles => Glyph::List,
             Category::Snippets => Glyph::Snippet,
+            Category::Layouts => Glyph::SplitBeside,
             Category::Hosts => Glyph::Server,
             Category::Keys => Glyph::Keyboard,
         }
@@ -147,6 +152,10 @@ pub enum Change {
     ProfileScheme(usize, Option<SchemeSetting>),
     /// "Send Enter" of the snippet at this index of the list.
     SnippetEnter(usize, bool),
+    /// What the first window opens at start.
+    OnStart(crate::config::OnStart),
+    /// The name of the layout that opens at start (empty: none).
+    StartLayout(String),
 }
 
 impl Change {
@@ -193,6 +202,8 @@ impl Change {
                     snippet.enter = value;
                 }
             }
+            Change::OnStart(value) => settings.general.on_start = value,
+            Change::StartLayout(name) => settings.layouts.start = name,
         }
         settings.clamped()
     }
@@ -229,6 +240,8 @@ pub enum Message {
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
     Snippets(settings_snippets::Msg),
+    /// A message of the "Layouts" page.
+    Layouts(settings_layouts::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -271,6 +284,8 @@ pub struct State {
     pub profiles: settings_profiles::State,
     /// State of the "Snippets" page (the selected snippet, text being edited).
     pub snippets: settings_snippets::State,
+    /// State of the "Layouts" page (the selected layout, its name being edited).
+    pub layouts: settings_layouts::State,
 }
 
 impl State {
@@ -290,17 +305,20 @@ impl State {
             hosts,
             profiles: settings_profiles::State::new(),
             snippets: settings_snippets::State::new(),
+            layouts: settings_layouts::State::new(),
         }
     }
 
     /// The settings with the text edits of the pages that are still pending (the hosts page's,
-    /// then the profiles page's, then the snippets page's), if any.
+    /// then the profiles page's, the snippets page's and the layouts page's), if any.
     fn flush_pending(&mut self, current: &Settings) -> Option<Settings> {
         let hosts = self.hosts.flush(current);
         let profiles = self.profiles.flush(hosts.as_ref().unwrap_or(current));
         let base = profiles.as_ref().or(hosts.as_ref()).unwrap_or(current);
         let snippets = self.snippets.flush(base);
-        let pages = snippets.or(profiles).or(hosts);
+        let base = snippets.as_ref().unwrap_or(base);
+        let layouts = self.layouts.flush(base);
+        let pages = layouts.or(snippets).or(profiles).or(hosts);
         let scale = self.commit_ui_scale(pages.as_ref().unwrap_or(current));
         scale.or(pages)
     }
@@ -380,6 +398,9 @@ impl State {
                     if category == Category::Snippets {
                         self.snippets.open(flushed.as_ref().unwrap_or(current));
                     }
+                    if category == Category::Layouts {
+                        self.layouts.open(flushed.as_ref().unwrap_or(current));
+                    }
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -406,6 +427,10 @@ impl State {
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::Snippets(msg) => self
                 .snippets
+                .update(msg, current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Layouts(msg) => self
+                .layouts
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::FontSizeInput(text) => {
@@ -455,6 +480,7 @@ impl State {
         self.hosts.settings_reloaded(settings);
         self.profiles.settings_reloaded(settings);
         self.snippets.settings_reloaded(settings);
+        self.layouts.settings_reloaded(settings);
     }
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
@@ -468,6 +494,7 @@ impl State {
             self.hosts.subscription().map(Message::Hosts),
             self.profiles.subscription().map(Message::Profiles),
             self.snippets.subscription().map(Message::Snippets),
+            self.layouts.subscription().map(Message::Layouts),
         ])
     }
 
@@ -575,6 +602,7 @@ impl State {
                 Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
                 Category::Profiles => settings_profiles::view(&self.profiles, settings),
                 Category::Snippets => settings_snippets::view(&self.snippets, settings),
+                Category::Layouts => settings_layouts::view(&self.layouts, settings),
                 Category::Hosts => settings_hosts::view(&self.hosts, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             };
@@ -1700,6 +1728,7 @@ mod tests {
                 "Terminal",
                 "Profiles",
                 "Snippets",
+                "Layouts",
                 "Hosts & Broadcast",
                 "Keyboard shortcuts"
             ]

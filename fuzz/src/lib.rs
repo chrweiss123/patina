@@ -41,6 +41,7 @@ mod patina {
     pub mod icons;
     pub mod keymap;
     pub mod keys;
+    pub mod layouts;
     pub mod linkcard;
     pub mod links;
     pub mod logging;
@@ -66,6 +67,7 @@ mod patina {
     pub mod session_state;
     pub mod settings_hosts;
     pub mod settings_keys;
+    pub mod settings_layouts;
     pub mod settings_pages;
     pub mod settings_profiles;
     pub mod settings_snippets;
@@ -95,6 +97,8 @@ mod files;
 mod input;
 mod stream;
 
-pub use files::{config_toml, hosts_toml, session_json, snippets_toml, theme_file};
+pub use files::{
+    config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file,
+};
 pub use input::{chord, host_list, link_guard, prompt};
 pub use stream::terminal;

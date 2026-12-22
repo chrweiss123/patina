@@ -4,7 +4,7 @@
 //!
 //! Each kind of entry has its own producer (`actions`, `settings_pages`, `tabs`,
 //! `host_lists`); `build` calls them in the order of [`Kind`]. A later feature
-//! (profiles, snippets, "What's new", recording) adds a `Kind`, a [`Command`],
+//! (profiles, snippets, layouts, "What's new", recording) adds a `Kind`, a [`Command`],
 //! a field in [`Snapshot`] and a producer — nothing else in the palette changes.
 //!
 //! An entry only names an existing [`Command`]; the app carries it out through the
@@ -29,6 +29,8 @@ pub const MAX_TABS: usize = 200;
 const MAX_PROFILES: usize = 100;
 /// Snippets offered (the file is capped at the same number).
 const MAX_SNIPPETS: usize = crate::snippets::MAX_SNIPPETS;
+/// Layouts offered (the file is capped at the same number).
+const MAX_LAYOUTS: usize = crate::layouts::MAX_LAYOUTS;
 
 /// The kinds of entries, in the order the palette lists them without a query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -40,6 +42,8 @@ pub enum Kind {
     Profile,
     /// Insert a snippet into the focused pane.
     Snippet,
+    /// Open a saved layout, or save the tab or the window as one.
+    Layout,
     Tab,
     Settings,
     /// Switch the colour scheme.
@@ -55,6 +59,7 @@ impl Kind {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
             Kind::Snippet => Some(tr("Snippet")),
+            Kind::Layout => Some(tr("Saved layout")),
             Kind::Tab => Some(tr("Tab")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
@@ -67,6 +72,7 @@ impl Kind {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
             Kind::Snippet => Some("Snippet"),
+            Kind::Layout => Some("Saved layout"),
             Kind::Tab => Some("Tab"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
@@ -95,6 +101,12 @@ pub enum Command {
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
     /// the text then takes the path of a paste: broadcast, confirmations, the live host guard).
     InsertSnippet(String),
+    /// Open the saved layout of this name: its tabs are added (host panes open disconnected).
+    OpenLayout(String),
+    /// Save the visible tab as a new layout (the settings then show it, to be named).
+    SaveTabAsLayout,
+    /// Save all tabs of the window as a new layout.
+    SaveWindowAsLayout,
     /// Switch to the colour scheme with this id (`system` follows the desktop); the same as choosing it in the settings.
     SetScheme(String),
     /// Something from the menu of the visible tab (pin, protect, colour, duplicate, close
@@ -149,6 +161,14 @@ pub struct SnippetInfo {
     pub hint: String,
 }
 
+/// A saved layout as the palette sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutInfo {
+    pub name: String,
+    /// What it holds: "2 tabs, 5 panes".
+    pub hint: String,
+}
+
 /// A saved host list as the palette sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListInfo {
@@ -179,6 +199,8 @@ pub struct Snapshot<'a> {
     pub profiles: Vec<ProfileInfo>,
     /// The snippets, in the user's order.
     pub snippets: Vec<SnippetInfo>,
+    /// The saved layouts, in the user's order.
+    pub layouts: Vec<LayoutInfo>,
     /// The colour scheme setting in use (marked in the list of schemes).
     pub scheme: SchemeSetting,
     /// The visible tab's options, for its entries (pin or unpin, ...).
@@ -253,6 +275,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
+    layouts(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     settings_pages(&mut entries);
     schemes(snapshot, &mut entries);
@@ -421,6 +444,51 @@ fn snippets(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             hint: Some(plain(&snippet.hint)).filter(|hint| !hint.is_empty()),
             shortcut: None,
             command: Command::InsertSnippet(snippet.name.clone()),
+        });
+    }
+}
+
+/// "Open layout: <name>" per saved layout, then "Save tab as layout…" and "Save window as layout…".
+fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let other = i18n::other_language();
+    for layout in snapshot.layouts.iter().take(MAX_LAYOUTS) {
+        let name = plain(&layout.name);
+        if name.is_empty() {
+            continue;
+        }
+        out.push(PaletteEntry {
+            id: format!("layout:open:{}", layout.name),
+            kind: Kind::Layout,
+            title: fill(tr("Open layout: {name}"), &[("name", &name)]),
+            alt_title: Some(fill(
+                tr_in(other, "Open layout: {name}"),
+                &[("name", &name)],
+            )),
+            hint: Some(plain(&layout.hint)).filter(|hint| !hint.is_empty()),
+            shortcut: None,
+            command: Command::OpenLayout(layout.name.clone()),
+        });
+    }
+    for (id, english, command) in [
+        (
+            "layout:save-tab",
+            "Save tab as layout…",
+            Command::SaveTabAsLayout,
+        ),
+        (
+            "layout:save-window",
+            "Save window as layout…",
+            Command::SaveWindowAsLayout,
+        ),
+    ] {
+        out.push(PaletteEntry {
+            id: id.to_owned(),
+            kind: Kind::Layout,
+            title: tr(english).to_owned(),
+            alt_title: Some(tr_in(other, english).to_owned()),
+            hint: None,
+            shortcut: None,
+            command,
         });
     }
 }
@@ -610,6 +678,10 @@ mod tests {
                     hint: "Copies a file".into(),
                 },
             ],
+            layouts: vec![LayoutInfo {
+                name: "Ops".into(),
+                hint: "2 tabs, 3 panes".into(),
+            }],
             scheme: SchemeSetting::PatinaDark,
             tab: TabState::default(),
         }
@@ -1007,6 +1079,68 @@ mod tests {
         assert!(!entries
             .iter()
             .any(|entry| entry.command == Command::Action(Action::OpenSnippets)));
+    }
+
+    #[test]
+    fn layouts_are_opened_and_saved_from_the_palette() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        let found: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.kind == Kind::Layout)
+            .collect();
+        assert_eq!(
+            found
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["layout:open:Ops", "layout:save-tab", "layout:save-window"]
+        );
+        assert_eq!(found[0].title, "Open layout: Ops");
+        assert_eq!(found[0].hint.as_deref(), Some("2 tabs, 3 panes"));
+        assert_eq!(found[0].command, Command::OpenLayout("Ops".into()));
+        assert_eq!(found[1].command, Command::SaveTabAsLayout);
+        assert_eq!(found[2].command, Command::SaveWindowAsLayout);
+        assert!(found[0].secondary_texts().contains(&"Saved layout"));
+        // After the snippets, before the tabs.
+        let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
+        let first = order.iter().position(|kind| *kind == Kind::Layout).unwrap();
+        assert!(order[..first].iter().all(|kind| *kind <= Kind::Snippet));
+        assert!(order[first + 3..].iter().all(|kind| *kind > Kind::Layout));
+        // A name of nothing but control characters is not offered; the command keeps the real name.
+        let odd = Snapshot {
+            layouts: vec![
+                LayoutInfo {
+                    name: "\u{1b}".into(),
+                    hint: String::new(),
+                },
+                LayoutInfo {
+                    name: "a\u{202e}b".into(),
+                    hint: "x\u{7}".into(),
+                },
+            ],
+            ..snapshot(&keymap)
+        };
+        let opened: Vec<_> = build(&odd)
+            .into_iter()
+            .filter(|entry| matches!(entry.command, Command::OpenLayout(_)))
+            .collect();
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].title, "Open layout: ab");
+        assert_eq!(opened[0].hint.as_deref(), Some("x"));
+        assert_eq!(opened[0].command, Command::OpenLayout("a\u{202e}b".into()));
+        // Without layouts the two save entries stay.
+        let none = Snapshot {
+            layouts: vec![],
+            ..snapshot(&keymap)
+        };
+        assert_eq!(
+            build(&none)
+                .iter()
+                .filter(|entry| entry.kind == Kind::Layout)
+                .count(),
+            2
+        );
     }
 
     #[test]

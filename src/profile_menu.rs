@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The small menu at the "+" button: one row per profile; a choice opens a new tab with it.
+//! The small menu at the "+" button: one row per profile (a choice opens a new tab with it),
+//! then one row per saved layout (a choice opens its tabs).
 //!
 //! The menu is a card like the context menu. The keyboard works like there: Up and
 //! Down move the highlight (wrapping), Home and End jump, Enter and Space choose, Escape
@@ -11,24 +12,39 @@ use iced::widget::{button, column, container, mouse_area, opaque, responsive, ro
 use iced::{Element, Length, Padding, Point, Size};
 
 use crate::icons::{self, Glyph};
+use crate::layouts::{self, Layouts};
 use crate::overlay::{self, CardKind};
 use crate::profiles::{self, Profiles};
 use crate::theme::{self, dim};
 
-/// Most rows shown at once; with more profiles the rows around the highlight are shown.
+/// Most rows shown at once; with more rows the ones around the highlight are shown.
 pub const MAX_ROWS: usize = 12;
 
 /// A row of the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
-    /// The profile's name (the built-in one: [`profiles::BUILTIN_NAME`]).
+    /// The profile's name (the built-in one: [`profiles::BUILTIN_NAME`]) or the layout's.
     pub name: String,
     /// What the row shows as the name.
     pub label: String,
-    /// The program the profile starts, briefly (empty: the user's shell).
+    /// The program the profile starts, briefly (empty: the user's shell); for a layout its
+    /// number of tabs.
     pub detail: String,
     /// New tabs use this profile.
     pub is_default: bool,
+    /// The row is a saved layout, not a profile.
+    pub layout: bool,
+}
+
+impl Item {
+    /// What choosing the row does.
+    fn choice(&self) -> Message {
+        if self.layout {
+            Message::OpenLayout(self.name.clone())
+        } else {
+            Message::Choose(self.name.clone())
+        }
+    }
 }
 
 /// What the menu sends.
@@ -38,6 +54,8 @@ pub enum Message {
     Close,
     /// Open a tab with the profile of this name.
     Choose(String),
+    /// Open the saved layout of this name.
+    OpenLayout(String),
 }
 
 /// The open menu.
@@ -57,6 +75,24 @@ impl State {
             items: items(profiles),
             highlight: None,
         }
+    }
+
+    /// The menu with a row per saved layout after the profiles.
+    pub fn with_layouts(mut self, layouts: &Layouts) -> Self {
+        self.items.extend(
+            layouts
+                .list
+                .iter()
+                .take(layouts::MAX_LAYOUTS)
+                .map(|layout| Item {
+                    name: layout.name.clone(),
+                    label: crate::palette_entries::plain(&layout.name),
+                    detail: layouts::tabs_text(layout.tabs.len()),
+                    is_default: false,
+                    layout: true,
+                }),
+        );
+        self
     }
 }
 
@@ -80,12 +116,14 @@ pub fn items(profiles: &Profiles) -> Vec<Item> {
         label: profiles::builtin_label().to_owned(),
         detail: String::new(),
         is_default: default == profiles::BUILTIN_NAME,
+        layout: false,
     }];
     items.extend(profiles.list.iter().map(|profile| Item {
         name: profile.name.clone(),
         label: profile.name.clone(),
         detail: summary(&profile.shell),
         is_default: profile.name == default,
+        layout: false,
     }));
     items
 }
@@ -97,8 +135,10 @@ pub enum Step {
     Other,
     /// Moved the highlight; the menu stays.
     Moved,
-    /// Enter or Space on a row.
+    /// Enter or Space on a profile.
     Choose(String),
+    /// Enter or Space on a layout.
+    OpenLayout(String),
     /// Escape.
     Close,
 }
@@ -140,6 +180,7 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
         }
         Key::Named(Named::Enter | Named::Space) => {
             match state.highlight.and_then(|index| state.items.get(index)) {
+                Some(item) if item.layout => Step::OpenLayout(item.name.clone()),
                 Some(item) => Step::Choose(item.name.clone()),
                 None => Step::Other,
             }
@@ -199,10 +240,13 @@ pub fn overlay<'a>(state: &'a State, anim: f32) -> Element<'a, Message> {
     .into()
 }
 
-/// One row: a check mark for the default, the name, the program at the right in the weak colour.
+/// One row: a check mark for the default profile (a split mark for a layout), the name, the
+/// program (the number of tabs) at the right in the weak colour.
 fn row_of(item: &Item, highlighted: bool) -> Element<'_, Message> {
     let t = theme::tokens();
-    let mark: Element<'_, Message> = if item.is_default {
+    let mark: Element<'_, Message> = if item.layout {
+        icons::icon(Glyph::SplitBeside, t.text_weak, dim::scaled(15.0))
+    } else if item.is_default {
         icons::icon(Glyph::Check, t.verdigris_text, dim::scaled(15.0))
     } else {
         container(text(""))
@@ -228,7 +272,7 @@ fn row_of(item: &Item, highlighted: bool) -> Element<'_, Message> {
         );
     }
     button(container(content).center_y(Length::Fill))
-        .on_press(Message::Choose(item.name.clone()))
+        .on_press(item.choice())
         .width(Length::Fill)
         .height(Length::Fixed(dim::menu_row_height()))
         .padding([0.0, dim::scaled(10.0)])
@@ -318,6 +362,71 @@ mod tests {
             key(&mut state, &Key::Named(Named::ArrowDown), Modifiers::CTRL),
             Step::Other
         );
+    }
+
+    #[test]
+    fn layouts_follow_the_profiles_and_open_by_name() {
+        use crate::layouts::{SavedLayout, SavedTab};
+        use crate::session_state::Layout as Tree;
+        use crate::session_state::TabOptions;
+        let pane = Tree::Pane {
+            cwd: None,
+            name: None,
+            launch: None,
+            excluded: false,
+            profile: None,
+        };
+        let layout = |name: &str, tabs: usize| SavedLayout {
+            name: name.to_owned(),
+            active: 0,
+            tabs: vec![
+                SavedTab {
+                    options: TabOptions::default(),
+                    focus: 0,
+                    tree: pane.clone(),
+                };
+                tabs
+            ],
+        };
+        let layouts = Layouts {
+            list: vec![layout("Ops", 2), layout("Work", 1)],
+            start: String::new(),
+        };
+        let mut state = State::new(Point::ORIGIN, &profiles(&["Work"])).with_layouts(&layouts);
+        let shown: Vec<_> = state
+            .items
+            .iter()
+            .map(|item| (item.name.as_str(), item.layout, item.detail.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Default", false, ""),
+                ("Work", false, "zsh"),
+                ("Ops", true, "2 tabs"),
+                ("Work", true, "1 tab")
+            ]
+        );
+        // A layout with the name of a profile is still the layout.
+        assert_eq!(press(&mut state, Named::End), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::OpenLayout("Work".into())
+        );
+        assert_eq!(state.items[3].choice(), Message::OpenLayout("Work".into()));
+        assert_eq!(state.items[1].choice(), Message::Choose("Work".into()));
+        assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::OpenLayout("Ops".into())
+        );
+        assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
+        assert_eq!(press(&mut state, Named::Enter), Step::Choose("Work".into()));
+        // Without layouts the menu is the profiles alone.
+        let plain = State::new(Point::ORIGIN, &profiles(&[])).with_layouts(&Layouts::default());
+        assert_eq!(plain.items.len(), 1);
+        let _ = crate::view::measure_cell(14.0);
+        let _ = overlay(&state, 1.0);
     }
 
     #[test]

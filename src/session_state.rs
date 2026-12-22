@@ -55,8 +55,8 @@ const MAX_TABS: usize = 256;
 const MAX_PANES_PER_TAB: usize = 256;
 const MAX_DEPTH: usize = 100;
 const MAX_PATH_BYTES: usize = 4096;
-const MIN_RATIO: f32 = 0.1;
-const MAX_RATIO: f32 = 0.9;
+pub(crate) const MIN_RATIO: f32 = 0.1;
+pub(crate) const MAX_RATIO: f32 = 0.9;
 const FILE_NAME: &str = "session.json";
 const DIR_NAME: &str = "patina";
 
@@ -670,8 +670,9 @@ fn valid_groups(tabs: &[TabSnap]) -> Vec<Vec<usize>> {
         .collect()
 }
 
-/// A working directory must be an absolute path without control characters.
-fn valid_cwd(path: String) -> Option<String> {
+/// A working directory must be an absolute path without control characters (also the check
+/// of `layouts.rs`).
+pub(crate) fn valid_cwd(path: String) -> Option<String> {
     let ok = path.len() <= MAX_PATH_BYTES
         && path.starts_with('/')
         && !path.chars().any(char::is_control);
