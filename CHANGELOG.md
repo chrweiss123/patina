@@ -30,6 +30,7 @@ nothing is fetched from the network.
 - Record output: right-click a pane (or use the command palette) and choose "Record output" to save what the pane prints to a plain-text file, without colours or other escape sequences. A "REC" pill marks the pane; click it to stop. The folder defaults to `patina-protokolle` in your documents folder and can be changed under Settings › Terminal. Files are private (mode 600). The log can contain sensitive data, and Patina says so when it starts.
 - Snippets: your own commands or text pieces with a name, optional `{{placeholders}}` (a small input card asks for the values) and an optional "Send Enter". Insert one with Ctrl+Shift+S, the context menu entry "Snippets…" or the command palette; manage them under Settings › Snippets (stored in `snippets.toml`, separate from the config file). Do not put secrets into a snippet: they are stored in plain text.
 - Links that programs send (OSC 8) are underlined subtly. Hover one to see where it really leads, at the bottom edge of the pane; Ctrl+click opens it. Only `http` and `https` links count, everything else stays plain text.
+- Programs started in a pane see `TERM_PROGRAM=patina`, so shell prompts and scripts can tell they run in Patina.
 - Five more colour schemes: Blue White and Paper (light), Deep Blue, Graphite and High Contrast (dark), each with all 16 terminal colours and every interface colour, and a contrast of at least 4.5:1 for text (High Contrast: 7:1). Choose them under Settings › Appearance, in the command palette ("Color scheme: …") or for a single profile.
 - Your own colour schemes: put a small TOML file into `~/.config/patina/themes/` and it shows up next to the built-in ones, also while Patina is running. Start from a built-in scheme with `extends` and change only what you like. Problems in a file are reported in a notice and never stop Patina; see the README for the file format.
 
@@ -40,6 +41,7 @@ nothing is fetched from the network.
 - Patina redraws less while it is idle, which lowers the CPU use of a quiet window.
 - The "follow system" colour scheme is re-checked every 30 seconds instead of only at start.
 - The window cannot be made smaller than 640 × 360 pixels.
+- The session file is saved without waiting for the disk, so closing tabs and panes no longer stalls on a slow drive.
 
 ### Fixed
 
@@ -62,6 +64,7 @@ nothing is fetched from the network.
 - Recordings: a full reset (`reset`, `tput reset`) after a program left the screen without cleaning up no longer leaves the rest of the recording empty, and the last output of an ended connection is in the file. All recordings are finished together when the window closes, and the message for a recording that stopped because the output came too fast now says so.
 - Settings: Enter, the arrow keys and Space in a text field no longer press buttons or switch pages; clicking the page that is shown no longer resets an unsaved list or snippet; text typed shortly before closing the window is saved; Cancel (not Delete) is first in the "delete this profile / snippet", "clear history" questions, and holding Enter never confirms them.
 - Snippets: a field of a long snippet card scrolls into view with Tab; a snippet is not inserted while the search bar or the pane name field is open (a short hint says so); the search bar no longer takes the keyboard from a dialog or card above it when the window is resized.
+- Settings › Terminal: editing only the recording folder no longer wipes the live host patterns and confirmation commands.
 - Opening the context menu or the command palette in a pane with a huge selection no longer builds the whole text just to see that something is selected.
 - Moving the mouse over a window no longer makes every pane wait for the terminal: hover and selection stay smooth next to a pane that prints a lot, and a pane with a program that uses the mouse keeps getting its motion reports.
 - A pane that prints a lot while a command mark is being handled no longer keeps a processor core busy.

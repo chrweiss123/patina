@@ -10,6 +10,18 @@ Patina is a lean terminal for Linux with Terminator-style split panes.
 Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
 (wgpu) and [alacritty_terminal](https://crates.io/crates/alacritty_terminal).
 
+- Tabs and split panes, broadcast to several panes, saved host lists, a host
+  quick picker and a safety net for dangerous commands on live hosts
+- [Colour schemes](#colour-schemes) (seven built in, your own as small TOML files),
+  bundled fonts (Inter, JetBrains Mono, DejaVu Sans Mono), adjustable interface size
+- [Command blocks](#command-blocks) with shell integration, a
+  [command palette](#command-palette), [profiles](#profiles) and
+  [snippets](#snippets)
+- Mouse support for programs, safe [links](#mouse), maximise and move panes,
+  [notifications](#notifications) for long commands, [recording](#recording-output)
+- Usable [with the keyboard](#keyboard-operation), in English and German,
+  no telemetry (see [Security](#security))
+
 ## Installation
 
 Packages are available under [Releases](https://github.com/chrweiss123/patina/releases)
@@ -140,8 +152,9 @@ cancels.
   not saved. The mouse
   wheel scrolls the history.
 - Right click opens the context menu (copy, paste, select all, search, split,
-  rename pane, close pane, open host list, settings; while broadcasting also
-  exclude / include the pane).
+  rename pane, close pane, open host list, snippets, settings; while broadcasting also
+  exclude / include the pane, and with a recording option, see
+  [Recording output](#recording-output)).
 - Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
   get clicks, drags, motion and the wheel (xterm modes 1000/1002/1003 with the
   1005/1006 encodings); a click into another pane also focuses it. **Hold
@@ -209,7 +222,9 @@ terminal.
   terminal need it.
 
 Clicking into a text field does not move the focus ring; Tab continues from
-where the ring was.
+where the ring was. Drop-down lists (the font, the colour scheme of a profile)
+open with the mouse only; with the keyboard, Left / Right change the choice
+without opening the list.
 
 ### Accessibility
 
@@ -698,6 +713,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | General            | Restore session        | on / off                                            |
 | General            | Animations             | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
 | Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](#colour-schemes)) |
+| General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
 | Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop) |
@@ -759,6 +775,7 @@ language = "auto"          # "auto", "en", "de"
 check_updates = true
 restore_session = true
 animations = true          # subtle fades; see Troubleshooting
+default_profile = ""       # name of the profile for new tabs; empty = built-in Default
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
 
 [appearance]
