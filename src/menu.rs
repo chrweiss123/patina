@@ -2,6 +2,7 @@
 //! Context menu (right click) in the terminal pane: entries, state, positioning
 //! at the window edge and rendering as an overlay above the main view.
 
+use crate::blocks::BlockId;
 use crate::i18n::tr;
 use crate::icons::{self, Glyph};
 use crate::keymap::{Action, Keymap};
@@ -36,6 +37,23 @@ pub enum Message {
     Choose(Action),
     /// Exclude the pane from broadcast or include it again.
     ToggleBroadcastPane(PaneId),
+    /// Something to do with a command block.
+    Block(BlockOp, BlockRef),
+}
+
+/// What the menu can do with a command block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockOp {
+    CopyCommand,
+    CopyOutput,
+    SelectOutput,
+}
+
+/// A finished command block in a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockRef {
+    pub pane: PaneId,
+    pub block: BlockId,
 }
 
 /// A menu entry with a label and the displayed shortcut.
@@ -62,30 +80,55 @@ pub struct State {
     pub can_copy: bool,
     /// The clicked pane and whether it is excluded, while its tab broadcasts.
     pub broadcast: Option<(PaneId, bool)>,
+    /// The finished command block under the pointer.
+    pub block: Option<BlockRef>,
+    /// Only the block's entries (the menu of its exit marker), not the usual ones.
+    pub block_only: bool,
 }
 
 /// An entry that is not an app action (no shortcut), shown after the regular items.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extra {
     pub label: &'static str,
+    pub glyph: Glyph,
     pub message: Message,
 }
 
-/// The extra entries for the menu's state: "Exclude from broadcast" or
-/// "Include in broadcast" while the pane's tab broadcasts.
+/// The extra entries for the menu's state: the command block's ones, and "Exclude
+/// from broadcast" or "Include in broadcast" while the pane's tab broadcasts.
 pub fn extras(state: &State) -> Vec<Extra> {
-    match state.broadcast {
-        Some((pane, excluded)) => vec![Extra {
-            label: if excluded { "Include in broadcast" } else { "Exclude from broadcast" },
-            message: Message::ToggleBroadcastPane(pane),
-        }],
-        None => Vec::new(),
+    let mut extras = Vec::new();
+    if let Some(block) = state.block {
+        for (label, glyph, op) in [
+            ("Copy command", Glyph::Copy, BlockOp::CopyCommand),
+            ("Copy output", Glyph::Copy, BlockOp::CopyOutput),
+            ("Select output", Glyph::SelectAll, BlockOp::SelectOutput),
+        ] {
+            extras.push(Extra { label, glyph, message: Message::Block(op, block) });
+        }
     }
+    if let (Some((pane, excluded)), false) = (state.broadcast, state.block_only) {
+        extras.push(Extra {
+            label: if excluded { "Include in broadcast" } else { "Exclude from broadcast" },
+            glyph: Glyph::Broadcast,
+            message: Message::ToggleBroadcastPane(pane),
+        });
+    }
+    extras
 }
 
-/// Height of the extra entries including the separator before them.
-fn extras_height(extras: &[Extra]) -> f32 {
-    if extras.is_empty() { 0.0 } else { separator_height() + extras.len() as f32 * item_height() }
+/// The regular entries of the menu (none in the menu of a block's exit marker).
+fn state_items(state: &State, keymap: &Keymap) -> Vec<Item> {
+    if state.block_only { Vec::new() } else { items(state.can_copy, keymap) }
+}
+
+/// Height of the extra entries including the separator before them (if entries come before).
+fn extras_height(extras: &[Extra], after_items: bool) -> f32 {
+    if extras.is_empty() {
+        return 0.0;
+    }
+    let separator = if after_items { separator_height() } else { 0.0 };
+    separator + extras.len() as f32 * item_height()
 }
 
 /// The menu entries in display order; the shortcut texts come from the keymap.
@@ -133,11 +176,11 @@ pub fn place(position: Point, menu: Size, window: Size) -> Point {
 /// The menu as an overlay over the whole window; a click outside closes it.
 /// `anim` is the appearance progress of the card (0..1).
 pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Message> {
-    let items = items(state.can_copy, keymap);
+    let items = state_items(&state, keymap);
     let extras = extras(&state);
     responsive(move |window| {
         let mut size = menu_size(&items);
-        size.height += extras_height(&extras);
+        size.height += extras_height(&extras, !items.is_empty());
         let origin = place(state.position, size, window);
         let positioned = container(opaque(menu_widget(&items, &extras, anim)))
             .padding(Padding { top: origin.y, left: origin.x, right: 0.0, bottom: 0.0 })
@@ -160,11 +203,13 @@ fn menu_widget<'a>(items: &[Item], extras: &[Extra], anim: f32) -> Element<'a, M
         })
         .collect();
     if !extras.is_empty() {
-        rows.push(separator());
+        if !items.is_empty() {
+            rows.push(separator());
+        }
         rows.extend(extras.iter().map(extra_widget));
     }
     let mut size = menu_size(items);
-    size.height += extras_height(extras);
+    size.height += extras_height(extras, !items.is_empty());
     overlay::card(column(rows).spacing(0), CardKind::Menu, anim)
         .padding(menu_padding())
         .width(Length::Fixed(size.width))
@@ -224,7 +269,7 @@ fn entry_widget<'a>(entry: Entry) -> Element<'a, Message> {
 }
 
 fn extra_widget<'a>(extra: &Extra) -> Element<'a, Message> {
-    row_widget(Glyph::Broadcast, extra.label, "", true, false, Some(extra.message))
+    row_widget(extra.glyph, extra.label, "", true, false, Some(extra.message))
 }
 
 #[cfg(test)]
@@ -307,14 +352,41 @@ mod tests {
 
     #[test]
     fn broadcast_entry_follows_the_pane_state() {
-        let state = |broadcast| State { position: Point::ORIGIN, can_copy: false, broadcast };
+        let state = |broadcast| State { position: Point::ORIGIN, can_copy: false, broadcast, block: None, block_only: false };
         assert!(extras(&state(None)).is_empty());
         let exclude = extras(&state(Some((7, false))));
-        assert_eq!(exclude, [Extra { label: "Exclude from broadcast", message: Message::ToggleBroadcastPane(7) }]);
+        assert_eq!(
+            exclude,
+            [Extra { label: "Exclude from broadcast", glyph: Glyph::Broadcast, message: Message::ToggleBroadcastPane(7) }]
+        );
         let include = extras(&state(Some((7, true))));
         assert_eq!(include[0].label, "Include in broadcast");
-        assert_eq!(extras_height(&include), separator_height() + item_height());
-        assert_eq!(extras_height(&[]), 0.0);
+        assert_eq!(extras_height(&include, true), separator_height() + item_height());
+        assert_eq!(extras_height(&[], true), 0.0);
+    }
+
+    #[test]
+    fn block_entries_come_before_the_broadcast_entry() {
+        let target = BlockRef { pane: 3, block: 11 };
+        let state = State { position: Point::ORIGIN, can_copy: false, broadcast: Some((3, false)), block: Some(target), block_only: false };
+        let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["Copy command", "Copy output", "Select output", "Exclude from broadcast"]);
+        assert_eq!(extras(&state)[1].message, Message::Block(BlockOp::CopyOutput, target));
+        assert_eq!(extras(&state)[2].message, Message::Block(BlockOp::SelectOutput, target));
+        assert_eq!(extras(&state)[0].message, Message::Block(BlockOp::CopyCommand, target));
+    }
+
+    #[test]
+    fn the_exit_marker_menu_has_only_the_block_entries() {
+        let target = BlockRef { pane: 3, block: 11 };
+        let state = State { position: Point::ORIGIN, can_copy: true, broadcast: Some((3, false)), block: Some(target), block_only: true };
+        assert!(state_items(&state, &Keymap::default()).is_empty());
+        let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["Copy command", "Copy output", "Select output"]);
+        // No separator without entries before it.
+        assert_eq!(extras_height(&extras(&state), false), 3.0 * item_height());
+        let full = State { block_only: false, ..state };
+        assert_eq!(state_items(&full, &Keymap::default()).len(), items(true, &Keymap::default()).len());
     }
 
     #[test]

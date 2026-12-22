@@ -22,6 +22,7 @@ use iced::widget::text::{Alignment, LineHeight, Shaping, Wrapping};
 use iced::{Font, Pixels, Point, Rectangle, Renderer, Size, Theme};
 use std::time::{Duration, Instant};
 
+use crate::blocks::{self, BlockId};
 use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index, to_iced};
 use crate::theme;
@@ -157,8 +158,11 @@ pub enum ViewEvent {
     PastePrimary,
     /// Ctrl+click on a URL.
     OpenLink(String),
-    /// Right click: open the context menu at this window position.
-    ContextMenu { position: Point },
+    /// Right click: open the context menu at this window position; `block` is the
+    /// finished command block under the pointer, if any.
+    ContextMenu { position: Point, block: Option<BlockId> },
+    /// A click on the exit marker of a command block: open its menu at this window position.
+    BlockMenu { block: BlockId, position: Point },
 }
 
 /// Steps of a mouse selection.
@@ -186,6 +190,8 @@ pub struct TerminalView<'a> {
     pub excluded: bool,
     /// The pane has a running process (an ended pane never reports the mouse).
     pub running: bool,
+    /// Command blocks from the shell integration (empty without it).
+    pub blocks: &'a blocks::Shared,
 }
 
 #[derive(Default)]
@@ -273,6 +279,11 @@ impl Program<ViewEvent> for TerminalView<'_> {
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let position = cursor.position_in(bounds)?;
+                // A click on the exit marker of a command block opens its menu.
+                if let Some(block) = self.marker_under(position) {
+                    let position = cursor.position()?;
+                    return Some(Action::publish(ViewEvent::BlockMenu { block, position }).and_capture());
+                }
                 // Ctrl+click on a URL opens it and does not start a selection.
                 if state.ctrl {
                     if let Some(link) = self.link_under(position) {
@@ -329,7 +340,8 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 // A program that owns the mouse got the click in `report_mouse`
                 // (Shift+right click comes here and opens the menu).
                 let position = cursor.position()?;
-                return Some(Action::publish(ViewEvent::ContextMenu { position }).and_capture());
+                let block = cursor.position_in(bounds).and_then(|inside| self.block_under(inside));
+                return Some(Action::publish(ViewEvent::ContextMenu { position, block }).and_capture());
             }
             _ => {}
         }
@@ -384,7 +396,8 @@ impl Program<ViewEvent> for TerminalView<'_> {
     ) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.term.lock();
-            paint(frame, &term, self.metrics, self.focused, self.cursor_visible, self.highlight, self.excluded);
+            let plan = blocks::lock(self.blocks).plan_for(&term);
+            paint(frame, &term, self.metrics, self.focused, self.cursor_visible, self.highlight, self.excluded, &plan);
         });
         let mut geometries = vec![geometry];
         // The underline lives in its own layer and does not need the cache.
@@ -418,9 +431,12 @@ impl Program<ViewEvent> for TerminalView<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if state.ctrl
+        let inside = cursor.position_in(bounds);
+        if state.ctrl && !self.owns_mouse(state) && inside.is_some_and(|p| self.link_under(p).is_some()) {
+            mouse::Interaction::Pointer
+        } else if inside.is_some_and(|p| p.x < marker_hit_width())
             && !self.owns_mouse(state)
-            && cursor.position_in(bounds).is_some_and(|p| self.link_under(p).is_some())
+            && inside.is_some_and(|p| self.marker_under(p).is_some())
         {
             mouse::Interaction::Pointer
         } else if cursor.is_over(bounds) {
@@ -516,6 +532,36 @@ impl TerminalView<'_> {
         }
     }
 
+    /// The command block whose exit marker is under a position in the canvas.
+    fn marker_under(&self, position: Point) -> Option<BlockId> {
+        if position.x < 0.0 || position.x >= marker_hit_width() || position.y < 0.0 {
+            return None;
+        }
+        let term = self.term.lock();
+        let row = (position.y / self.metrics.height).floor() as usize;
+        if row >= term.screen_lines() {
+            return None;
+        }
+        let plan = blocks::lock(self.blocks).plan_for(&term);
+        plan.marker_at(row).map(|marker| marker.block)
+    }
+
+    /// The finished command block that contains a position in the canvas.
+    fn block_under(&self, position: Point) -> Option<BlockId> {
+        if position.x < 0.0 || position.y < 0.0 {
+            return None;
+        }
+        let term = self.term.lock();
+        let row = (position.y / self.metrics.height).floor() as usize;
+        if row >= term.screen_lines() || term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let mut blocks = blocks::lock(self.blocks);
+        blocks.sync(&term);
+        let line = blocks.viewport_top(&term) + row as i64;
+        blocks.finished_block_at(line).map(|block| block.id)
+    }
+
     /// URL under a position in the canvas.
     fn link_under(&self, position: Point) -> Option<links::Link> {
         let term = self.term.lock();
@@ -588,7 +634,89 @@ fn report_button(button: mouse::Button) -> Option<(Button, usize)> {
     }
 }
 
+/// Width of the strip at the left edge in which a click hits a block's exit marker.
+fn marker_hit_width() -> f32 {
+    theme::dim::scaled(8.0)
+}
+
+/// Width of the exit marker.
+fn marker_width() -> f32 {
+    theme::dim::scaled(2.0)
+}
+
+/// Separators and exit markers of the command blocks. They are drawn before the cells,
+/// so text and cell backgrounds always lie above them.
+fn paint_block_lines(frame: &mut Frame, plan: &blocks::Plan, metrics: CellMetrics, columns: usize) {
+    let t = theme::tokens();
+    let width = columns as f32 * metrics.width;
+    let hairline = theme::dim::border_width();
+    for &row in &plan.separators {
+        frame.fill_rectangle(Point::new(0.0, row as f32 * metrics.height), Size::new(width, hairline), t.line);
+    }
+    let inset = theme::dim::scaled(2.0);
+    for marker in &plan.markers {
+        let base = if marker.failed { t.live_text } else { t.verdigris };
+        let color = iced::Color { a: 0.85, ..base };
+        let top = marker.first_row as f32 * metrics.height + inset;
+        let bottom = (marker.last_row + 1) as f32 * metrics.height - inset;
+        frame.fill_rectangle(Point::new(0.0, top), Size::new(marker_width(), (bottom - top).max(1.0)), color);
+    }
+}
+
+/// Width of a text in the interface font.
+fn ui_text_width(text: &str, size: f32) -> f32 {
+    let paragraph = Paragraph::with_text(CoreText {
+        content: text,
+        bounds: Size::INFINITE,
+        size: Pixels(size),
+        line_height: LineHeight::default(),
+        font: crate::fonts::UI_FONT,
+        align_x: Alignment::Left,
+        align_y: Vertical::Top,
+        shaping: Shaping::Basic,
+        wrapping: Wrapping::None,
+    });
+    paragraph.min_bounds().width
+}
+
+/// Whether a cell shows nothing (no character, default background).
+fn cell_is_empty(cell: &alacritty_terminal::term::cell::Cell) -> bool {
+    use alacritty_terminal::vte::ansi::{Color, NamedColor};
+    matches!(cell.c, ' ' | '\0')
+        && matches!(cell.bg, Color::Named(NamedColor::Background))
+        && !cell.flags.intersects(Flags::INVERSE | Flags::ALL_UNDERLINES | Flags::STRIKEOUT)
+}
+
+/// The duration of long commands at the right end of their prompt row, in the weak text
+/// colour, but only where the row is empty (it never covers text).
+fn paint_durations(frame: &mut Frame, term: &Term<Listener>, plan: &blocks::Plan, metrics: CellMetrics, offset: i32) {
+    let size = theme::dim::font_caption();
+    let right = term.columns() as f32 * metrics.width;
+    for (row, text) in &plan.durations {
+        let width = ui_text_width(text, size);
+        let x = right - width - theme::dim::scaled(6.0);
+        let first_col = (x / metrics.width).floor().max(0.0) as usize;
+        let row_cells = &term.grid()[Line(*row as i32 - offset)];
+        if !(first_col..term.columns()).all(|col| cell_is_empty(&row_cells[Column(col)])) {
+            continue;
+        }
+        frame.fill_text(Text {
+            content: text.clone(),
+            position: Point::new(x, *row as f32 * metrics.height + metrics.height / 2.0),
+            max_width: f32::INFINITY,
+            color: theme::tokens().text_weak,
+            size: Pixels(size),
+            line_height: LineHeight::default(),
+            font: crate::fonts::UI_FONT,
+            align_x: Alignment::Left,
+            align_y: Vertical::Center,
+            shaping: Shaping::Basic,
+        });
+    }
+}
+
 /// Draws the visible terminal content.
+#[allow(clippy::too_many_arguments)]
 fn paint(
     frame: &mut Frame,
     term: &Term<Listener>,
@@ -597,6 +725,7 @@ fn paint(
     cursor_visible: bool,
     highlight: Highlight<'_>,
     excluded: bool,
+    plan: &blocks::Plan,
 ) {
     let content = term.renderable_content();
     let overrides = content.colors;
@@ -613,6 +742,9 @@ fn paint(
 
     let base = if excluded { theme::tokens().pane_excluded } else { to_iced(default_bg) };
     frame.fill_rectangle(Point::ORIGIN, frame.size(), base);
+    if !plan.is_empty() {
+        paint_block_lines(frame, plan, metrics, term.columns());
+    }
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
     let mut painter = RowPainter::new(metrics, default_bg);
@@ -680,6 +812,9 @@ fn paint(
         }
     }
     painter.finish_row(frame);
+    if !plan.durations.is_empty() {
+        paint_durations(frame, term, plan, metrics, offset);
+    }
 
     // Cursor shapes that do not color the cell (the focused block is handled above).
     // The canvas can be up to a cell larger than the grid: no cursor in that strip
@@ -986,6 +1121,7 @@ mod tests {
             highlight: Highlight::NONE,
             excluded: false,
             running,
+            blocks: session.blocks(),
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -1068,6 +1204,99 @@ mod tests {
         let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Right), cursor);
         assert!(matches!(result, Some((Some(ViewEvent::ContextMenu { .. }), true))));
         assert!(written(mouse_event(&pane, &mut state, true, release(mouse::Button::Left), cursor)).is_none());
+    }
+
+    // --- Command blocks: the exit marker and the menu ---
+
+    /// A pane with one finished command (rows 0..=2: prompt, two output lines) and a prompt on row 3.
+    fn pane_with_block() -> Session {
+        let pane = pane_with("");
+        blocks::tests::feed_session(&pane, &blocks::tests::command_output("ls", "a\r\nb\r\n", 0));
+        blocks::tests::feed_session(&pane, "\x1b]133;A\x07$ \x1b]133;B\x07");
+        pane
+    }
+
+    fn first_block(pane: &Session) -> BlockId {
+        blocks::lock(pane.blocks()).iter().next().unwrap().id
+    }
+
+    #[test]
+    fn a_click_on_the_exit_marker_opens_the_block_menu() {
+        let pane = pane_with_block();
+        let id = first_block(&pane);
+        let mut state = state();
+        // The strip at the left edge, on a row of the finished block (cells are 10 x 20).
+        for y in [5.0, 30.0, 50.0] {
+            let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(3.0, y));
+            let Some((Some(ViewEvent::BlockMenu { block, position }), true)) = result else {
+                panic!("y {y}: {result:?}");
+            };
+            assert_eq!(block, id);
+            assert_eq!(position, Point::new(BOUNDS.x + 3.0, BOUNDS.y + y));
+            assert!(!state.dragging, "no selection starts");
+        }
+        // Beside the strip, below the block (the prompt waiting) and outside the grid: the usual selection.
+        for (x, y) in [(20.0, 30.0), (3.0, 70.0), (3.0, 300.0)] {
+            let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(x, y));
+            assert!(matches!(result, Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))), "({x}, {y}): {result:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_owns_the_mouse_gets_the_click_on_the_marker_strip() {
+        let pane = pane_with_block();
+        blocks::tests::feed_session(&pane, "\x1b[?1000h\x1b[?1006h");
+        let mut state = state();
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(3.0, 30.0));
+        assert!(matches!(result, Some((Some(ViewEvent::Press(_)), true))), "{result:?}");
+        // Shift takes the mouse back: the marker works again.
+        state.shift = true;
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(3.0, 30.0));
+        assert!(matches!(result, Some((Some(ViewEvent::BlockMenu { .. }), true))), "{result:?}");
+    }
+
+    #[test]
+    fn a_right_click_inside_a_finished_block_names_it() {
+        let pane = pane_with_block();
+        let id = first_block(&pane);
+        let mut state = state();
+        for (y, expected) in [(5.0, Some(id)), (50.0, Some(id)), (70.0, None), (300.0, None)] {
+            let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Right), at(45.0, y));
+            let Some((Some(ViewEvent::ContextMenu { block, .. }), true)) = result else {
+                panic!("y {y}: {result:?}");
+            };
+            assert_eq!(block, expected, "y {y}");
+        }
+        // Not on the alternate screen.
+        blocks::tests::feed_session(&pane, "\x1b[?1049h");
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Right), at(45.0, 5.0));
+        assert!(matches!(result, Some((Some(ViewEvent::ContextMenu { block: None, .. }), true))), "{result:?}");
+    }
+
+    #[test]
+    fn panes_without_blocks_behave_as_before() {
+        let pane = pane_with("text\r\nmore\r\n");
+        let mut state = state();
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), at(3.0, 5.0));
+        assert!(matches!(result, Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))), "{result:?}");
+        let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Right), at(3.0, 5.0));
+        assert!(matches!(result, Some((Some(ViewEvent::ContextMenu { block: None, .. }), true))));
+        assert!(blocks::lock(pane.blocks()).plan_for(&pane.term.lock()).is_empty());
+    }
+
+    #[test]
+    fn durations_are_only_drawn_on_empty_cells() {
+        use alacritty_terminal::term::cell::Cell;
+        let mut cell = Cell::default();
+        assert!(cell_is_empty(&cell));
+        cell.c = 'x';
+        assert!(!cell_is_empty(&cell));
+        cell.c = ' ';
+        cell.flags.insert(Flags::INVERSE);
+        assert!(!cell_is_empty(&cell), "an inverse space is a visible block");
+        let mut cell = Cell::default();
+        cell.bg = alacritty_terminal::vte::ansi::Color::Indexed(4);
+        assert!(!cell_is_empty(&cell), "a coloured background is content");
     }
 
     #[test]

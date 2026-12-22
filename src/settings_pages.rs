@@ -586,6 +586,17 @@ pub fn terminal<'a>(settings: &'a Settings, edits: &'a Edits) -> Element<'a, Mes
             ],
         ),
         section(Some(tr("Scrollback and selection")), history),
+        section(
+            Some(tr("Shell")),
+            vec![setting(
+                tr("Shell integration").to_owned(),
+                Some(
+                    tr("Marks prompts and commands in new bash, zsh and fish panes (separators, exit marker, duration; jump with Ctrl+Shift+Up/Down). Only plain local shells are set up; applies to new panes.")
+                        .to_owned(),
+                ),
+                switch(settings.shell.integration, Change::ShellIntegration),
+            )],
+        ),
     ])
 }
 

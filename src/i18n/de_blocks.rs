@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! German translations (command blocks and shell integration). Key = English text exactly as passed to `tr()`.
+
+pub const ENTRIES: &[(&str, &str)] = &[
+    ("Previous prompt", "Vorheriger Prompt"),
+    ("Next prompt", "Nächster Prompt"),
+    ("Copy command", "Befehl kopieren"),
+    ("Copy output", "Ausgabe kopieren"),
+    ("Select output", "Ausgabe auswählen"),
+    (
+        "The output is larger than 10 MB; only the first 10 MB were copied.",
+        "Die Ausgabe ist größer als 10 MB; nur die ersten 10 MB wurden kopiert.",
+    ),
+    ("Shell", "Shell"),
+    ("Shell integration", "Shell-Integration"),
+    (
+        "Marks prompts and commands in new bash, zsh and fish panes (separators, exit marker, duration; jump with Ctrl+Shift+Up/Down). Only plain local shells are set up; applies to new panes.",
+        "Markiert Prompts und Befehle in neuen bash-, zsh- und fish-Panes (Trennlinien, Exit-Markierung, Dauer; Sprung mit Strg+Umschalt+Hoch/Runter). Nur einfache lokale Shells werden eingerichtet; gilt für neue Panes.",
+    ),
+];

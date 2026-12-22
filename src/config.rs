@@ -66,6 +66,21 @@ pub struct Settings {
     pub keys: BTreeMap<String, String>,
     pub hosts: Hosts,
     pub broadcast: Broadcast,
+    pub shell: ShellSettings,
+}
+
+/// How shells started by Patina are set up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShellSettings {
+    /// Start a plain local bash, zsh or fish with the shell integration (prompts and
+    /// commands are marked; see `shellint.rs`).
+    pub integration: bool,
+}
+
+impl Default for ShellSettings {
+    fn default() -> Self {
+        Self { integration: true }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -641,7 +656,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
             Some(Line::Blank | Line::ArrayStart(..)) => {}
             Some(Line::Table(name)) => {
                 skipping =
-                    !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys" | "hosts" | "broadcast");
+                    !matches!(name.as_str(), "general" | "appearance" | "terminal" | "keys" | "hosts" | "broadcast" | "shell");
                 if skipping {
                     reader.dropped += 1;
                     reader.notice(tr("Unknown section [{name}] ignored.").replace("{name}", &name));
@@ -816,6 +831,10 @@ impl Reader<'_> {
                 self.out.terminal.copy_on_select = self.boolean(&name, &value, base.terminal.copy_on_select);
                 true
             }
+            ("shell", "integration") => {
+                self.out.shell.integration = self.boolean(&name, &value, base.shell.integration);
+                true
+            }
             ("hosts", "ssh_config") => {
                 self.out.hosts.ssh_config = self.boolean(&name, &value, base.hosts.ssh_config);
                 true
@@ -978,6 +997,9 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("cursor_blink = {}\n", settings.terminal.cursor_blink));
     out.push_str(&format!("scrollback_lines = {}\n", settings.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES)));
     out.push_str(&format!("copy_on_select = {}\n\n", settings.terminal.copy_on_select));
+
+    out.push_str("[shell]\n");
+    out.push_str(&format!("integration = {}\n\n", settings.shell.integration));
 
     let hosts = &settings.hosts;
     out.push_str("[hosts]\n");
@@ -1496,6 +1518,26 @@ mod tests {
             assert_eq!(report.settings, Settings::default(), "{text:?}");
             assert!(report.notices.is_empty(), "{text:?}: {:?}", report.notices);
         }
+    }
+
+    #[test]
+    fn shell_integration_setting_is_read_and_defaults_to_on() {
+        assert!(parse("").settings.shell.integration);
+        assert!(!parse("[shell]\nintegration = false\n").settings.shell.integration);
+        assert!(parse("[shell]\nintegration = true\n").settings.shell.integration);
+        let report = parse("[shell]\nintegration = \"no\"\n");
+        assert!(report.settings.shell.integration, "an invalid value gives the default");
+        assert_eq!(report.notices.len(), 1);
+        assert!(report.notices[0].contains("shell.integration"));
+        // Round trip, and the section is no unknown one.
+        let mut settings = Settings::default();
+        assert!(serialize(&settings).contains("[shell]\nintegration = true\n"));
+        settings.shell.integration = false;
+        let text = serialize(&settings);
+        assert!(text.contains("[shell]\nintegration = false\n"));
+        let report = parse(&text);
+        assert_eq!(report.settings, settings);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
     }
 
     #[test]

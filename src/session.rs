@@ -18,8 +18,14 @@ use alacritty_terminal::tty::{self, Options, Shell};
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use iced::futures::channel::mpsc::UnboundedSender;
 
+use crate::blocks::{self, BlockId, FinishedBlock};
+use crate::tap::TapPty;
+
 /// Identifier of a pane; routes events to the right session.
 pub type PaneId = u64;
+
+/// Value of `TERM_PROGRAM` in the environment of everything started in a pane.
+pub const TERM_PROGRAM: &str = "patina";
 
 /// Maximum length of a window title in characters.
 const MAX_TITLE_CHARS: usize = 128;
@@ -132,6 +138,8 @@ pub struct Session {
     wakeup_pending: Arc<AtomicBool>,
     window_size: WindowSize,
     exit: Arc<Mutex<Option<Option<i32>>>>,
+    /// The command blocks the shell integration reports (see `blocks.rs`).
+    blocks: blocks::Shared,
 }
 
 /// The process side of a session.
@@ -152,24 +160,47 @@ impl Session {
         tx: UnboundedSender<(PaneId, Event)>,
         options: TermOptions,
     ) -> io::Result<Self> {
+        Self::start(id, shell, working_directory, size, cell, tx, options, &[])
+    }
+
+    /// Like [`Session::new`], with more environment variables for the program (the
+    /// shell integration passes its settings this way, see `shellint.rs`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        id: PaneId,
+        shell: Option<Shell>,
+        working_directory: Option<PathBuf>,
+        size: GridSize,
+        cell: (u16, u16),
+        tx: UnboundedSender<(PaneId, Event)>,
+        options: TermOptions,
+        extra_env: &[(String, String)],
+    ) -> io::Result<Self> {
         let (term, listener, wakeup_pending, exit) = new_term(id, size, tx, options);
-        let env = HashMap::from([
+        let mut env = HashMap::from([
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
+            // Lets programs and the shell integration know which terminal they run in.
+            ("TERM_PROGRAM".to_owned(), TERM_PROGRAM.to_owned()),
+            ("TERM_PROGRAM_VERSION".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
         ]);
+        env.extend(extra_env.iter().cloned());
         let pty_options = Options { shell, env, working_directory, ..Options::default() };
         let window_size = window_size(size, cell);
         let pty = tty::new(&pty_options, window_size, id)?;
         let child_pid = pty.child().id();
 
+        let blocks = blocks::shared();
+        blocks::lock(&blocks).set_scrollback(options.scrollback_lines);
+        let tap = TapPty::new(pty, term.clone(), blocks.clone(), listener.clone())?;
         // Draining on exit keeps the last output of a program that ends (such as
         // ssh's "Connection closed") for a pane that stays open afterwards.
-        let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
+        let event_loop = EventLoop::new(term.clone(), listener, tap, true, false)?;
         let notifier = Notifier(event_loop.channel());
         // The thread ends with Msg::Shutdown (see Drop) or when the shell exits.
         event_loop.spawn();
 
-        Ok(Self { term, io: Some(Io { notifier, child_pid }), wakeup_pending, window_size, exit })
+        Ok(Self { term, io: Some(Io { notifier, child_pid }), wakeup_pending, window_size, exit, blocks })
     }
 
     /// A terminal of the given size without a process or PTY: it shows an empty
@@ -177,7 +208,7 @@ impl Session {
     /// Used for panes that wait to be connected.
     pub fn idle(id: PaneId, size: GridSize, cell: (u16, u16), tx: UnboundedSender<(PaneId, Event)>, options: TermOptions) -> Self {
         let (term, _listener, wakeup_pending, exit) = new_term(id, size, tx, options);
-        Self { term, io: None, wakeup_pending, window_size: window_size(size, cell), exit }
+        Self { term, io: None, wakeup_pending, window_size: window_size(size, cell), exit, blocks: blocks::shared() }
     }
 
     /// Whether a process runs (or ran) in this session; `false` for an idle one.
@@ -196,7 +227,63 @@ impl Session {
     /// Applies new options to the running session: a smaller history drops the
     /// oldest lines right away.
     pub fn set_options(&self, options: TermOptions) {
-        self.term.lock().set_options(options.config());
+        let mut term = self.term.lock();
+        term.set_options(options.config());
+        blocks::lock(&self.blocks).set_scrollback(options.scrollback_lines);
+    }
+
+    /// The command blocks of this session.
+    pub fn blocks(&self) -> &blocks::Shared {
+        &self.blocks
+    }
+
+    /// Commands that finished since the last call (needs the shell integration).
+    pub fn take_finished(&self) -> Vec<FinishedBlock> {
+        blocks::lock(&self.blocks).take_finished()
+    }
+
+    /// Whether the keys that jump between prompts apply: marks exist and no
+    /// full-screen program has the screen.
+    pub fn can_jump_prompts(&self) -> bool {
+        let term = self.term.lock();
+        !term.mode().contains(TermMode::ALT_SCREEN) && !blocks::lock(&self.blocks).is_empty()
+    }
+
+    /// Scrolls so that the previous or next prompt (relative to the first visible line)
+    /// is at the top; after the last prompt it goes to the end. Returns whether the
+    /// view moved.
+    pub fn jump_prompt(&self, forward: bool) -> bool {
+        let mut term = self.term.lock();
+        let mut blocks = blocks::lock(&self.blocks);
+        blocks.sync(&term);
+        let top = blocks.viewport_top(&term);
+        let current = term.grid().display_offset() as i64;
+        let offset = match blocks.prompt_target(top, forward) {
+            // The line number is negative in the history: the offset that puts it on the first row.
+            Some(abs) => (-blocks.grid_line(abs)).clamp(0, term.history_size() as i64),
+            None if forward => 0,
+            None => return false,
+        };
+        term.scroll_display(Scroll::Delta((offset - current) as i32));
+        offset != current
+    }
+
+    /// The command of a block as typed (read from the grid).
+    pub fn block_command(&self, id: BlockId) -> Option<String> {
+        let term = self.term.lock();
+        blocks::lock(&self.blocks).command_text(&term, id)
+    }
+
+    /// The plain output of a finished block, and whether it was cut at `cap` bytes.
+    pub fn block_output(&self, id: BlockId, cap: usize) -> Option<(String, bool)> {
+        let term = self.term.lock();
+        blocks::lock(&self.blocks).output_text(&term, id, cap)
+    }
+
+    /// Selects the output of a finished block like a mouse selection would.
+    pub fn select_block_output(&self, id: BlockId) -> bool {
+        let mut term = self.term.lock();
+        blocks::lock(&self.blocks).select_output(&mut term, id)
     }
 
     /// Sends bytes (keyboard input, paste) to the shell.
@@ -422,6 +509,88 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         false
+    }
+
+    /// A session without a process, 80 columns by `lines` rows, after `count` commands ("c0", "c1", ...)
+    /// with one line of output each, and a prompt waiting.
+    fn session_with_commands(lines: usize, count: usize) -> Session {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let session = Session::idle(1, GridSize { columns: 80, lines }, (8, 16), tx, TermOptions::default());
+        for n in 0..count {
+            crate::blocks::tests::feed_session(&session, &crate::blocks::tests::command_output(&format!("c{n}"), &format!("out{n}\r\n"), 0));
+        }
+        crate::blocks::tests::feed_session(&session, "\x1b]133;A\x07$ \x1b]133;B\x07");
+        session
+    }
+
+    fn display_offset(session: &Session) -> usize {
+        session.term.lock().grid().display_offset()
+    }
+
+    #[test]
+    fn jumping_between_prompts_scrolls_the_view() {
+        // 10 commands of two lines each, then the prompt: lines 0..=20, the screen shows 16..=20.
+        let session = session_with_commands(5, 10);
+        assert!(session.can_jump_prompts());
+        assert_eq!(display_offset(&session), 0);
+        // Up: the prompt above the first visible line (14) goes to the top row.
+        assert!(session.jump_prompt(false));
+        assert_eq!(display_offset(&session), 2);
+        assert!(session.jump_prompt(false));
+        assert_eq!(display_offset(&session), 4);
+        // Down is the way back.
+        assert!(session.jump_prompt(true));
+        assert_eq!(display_offset(&session), 2);
+        // All the way up: the oldest prompt, then nothing more.
+        for _ in 0..20 {
+            session.jump_prompt(false);
+        }
+        assert_eq!(display_offset(&session), 16);
+        assert!(!session.jump_prompt(false), "no prompt above the first");
+        assert_eq!(display_offset(&session), 16);
+        // Down from there visits every prompt in turn and ends at the live screen.
+        let mut offsets = Vec::new();
+        while session.jump_prompt(true) {
+            offsets.push(display_offset(&session));
+        }
+        assert_eq!(offsets, [14, 12, 10, 8, 6, 4, 2, 0]);
+        assert!(!session.jump_prompt(true), "already at the end");
+    }
+
+    #[test]
+    fn jumping_needs_marks_and_not_the_alternate_screen() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let session = Session::idle(1, GridSize { columns: 80, lines: 5 }, (8, 16), tx, TermOptions::default());
+        assert!(!session.can_jump_prompts(), "no marks, the keys stay with the program");
+        assert!(!session.jump_prompt(false));
+        let session = session_with_commands(5, 3);
+        assert!(session.can_jump_prompts());
+        crate::blocks::tests::feed_session(&session, "\x1b[?1049h");
+        assert!(!session.can_jump_prompts(), "full-screen programs keep their keys");
+        crate::blocks::tests::feed_session(&session, "\x1b[?1049l");
+        assert!(session.can_jump_prompts());
+    }
+
+    #[test]
+    fn block_text_and_selection_through_the_session() {
+        let session = session_with_commands(5, 4);
+        let ids: Vec<_> = session.take_finished().into_iter().map(|f| (f.block.id, f.command)).collect();
+        assert_eq!(ids.iter().map(|(_, command)| command.as_str()).collect::<Vec<_>>(), ["c0", "c1", "c2", "c3"]);
+        let (id, _) = ids[1].clone();
+        assert_eq!(session.block_command(id).as_deref(), Some("c1"));
+        assert_eq!(session.block_output(id, 1000), Some(("out1".to_owned(), false)));
+        // The output has scrolled into the history; selecting it still finds it.
+        assert!(session.select_block_output(id));
+        assert_eq!(session.selection_text().as_deref(), Some("out1"));
+        assert!(!session.select_block_output(9999));
+    }
+
+    #[test]
+    fn the_scrollback_setting_limits_the_marks() {
+        let session = session_with_commands(5, 3);
+        assert!(session.can_jump_prompts());
+        session.set_options(TermOptions { scrollback_lines: 0, ..TermOptions::default() });
+        assert!(!session.can_jump_prompts(), "without scrollback nothing can be followed");
     }
 
     #[test]

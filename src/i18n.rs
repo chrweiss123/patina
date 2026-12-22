@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+mod de_blocks;
 mod de_broadcast;
 mod de_config;
 mod de_connection;
@@ -26,7 +27,7 @@ mod de_settings;
 mod de_keysui;
 mod de_terminal;
 
-const TABLES: [&[(&str, &str)]; 15] = [
+const TABLES: [&[(&str, &str)]; 16] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -42,6 +43,7 @@ const TABLES: [&[(&str, &str)]; 15] = [
     de_picker::ENTRIES,
     de_guard::ENTRIES,
     de_connection::ENTRIES,
+    de_blocks::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

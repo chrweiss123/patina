@@ -77,11 +77,15 @@ pub enum Action {
     ToggleBroadcast,
     ToggleBroadcastInput,
     ConnectToHost,
+    /// Scroll to the previous prompt (needs the shell integration).
+    PrevPrompt,
+    /// Scroll to the next prompt (needs the shell integration).
+    NextPrompt,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 29] = [
+    pub const ALL: [Action; 31] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -111,6 +115,8 @@ impl Action {
         Action::ToggleBroadcast,
         Action::ToggleBroadcastInput,
         Action::ConnectToHost,
+        Action::PrevPrompt,
+        Action::NextPrompt,
     ];
 
     /// Stable id used as key in the config map.
@@ -145,6 +151,8 @@ impl Action {
             Action::ToggleBroadcast => "toggle_broadcast",
             Action::ToggleBroadcastInput => "broadcast_input",
             Action::ConnectToHost => "connect_to_host",
+            Action::PrevPrompt => "prev_prompt",
+            Action::NextPrompt => "next_prompt",
         }
     }
 
@@ -184,6 +192,8 @@ impl Action {
             Action::ToggleBroadcast => "Toggle broadcast",
             Action::ToggleBroadcastInput => "Toggle broadcast input line",
             Action::ConnectToHost => "Connect to host",
+            Action::PrevPrompt => "Previous prompt",
+            Action::NextPrompt => "Next prompt",
         }
     }
 
@@ -227,6 +237,8 @@ impl Action {
             Action::ToggleBroadcast => ctrl_shift('b'),
             Action::ToggleBroadcastInput => ctrl_shift('i'),
             Action::ConnectToHost => ctrl_shift('h'),
+            Action::PrevPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Up)),
+            Action::NextPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Down)),
         }
     }
 
