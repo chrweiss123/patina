@@ -3,8 +3,10 @@
 //! settings to a column of rows "label + control"; the controls only emit
 //! `Message::Set(Change)` or the text of a number field.
 
+use std::time::{Duration, Instant};
+
 use iced::widget::{button, column, container, pick_list, row, space, text, text_input};
-use iced::{Alignment, Background, Border, Color, Element, Length};
+use iced::{Alignment, Background, Border, Color, Element, Length, Subscription};
 
 use crate::colors::Scheme;
 use crate::config::{
@@ -27,6 +29,69 @@ const VALUE_WIDTH: f32 = 54.0;
 const SCROLLBACK_STEP: f32 = 1000.0;
 /// Height of the mock window in a scheme card.
 const PREVIEW_HEIGHT: f32 = 76.0;
+/// Pause in typing after which the free text fields of a page are applied.
+pub const SAVE_DELAY: Duration = Duration::from_millis(700);
+/// How often a pending text edit is checked while one exists.
+const SAVE_TICK: Duration = Duration::from_millis(250);
+
+// ---------------------------------------------------------------------------
+// Delayed saving of free text
+// ---------------------------------------------------------------------------
+
+/// When the typed text of a page is applied: once typing pauses for [`SAVE_DELAY`]
+/// (or earlier, when the page is left or the dialog closes), so a file is not rewritten
+/// on every keystroke.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SaveTimer {
+    /// Time of the last edit that is not applied yet.
+    since: Option<Instant>,
+}
+
+impl SaveTimer {
+    /// A text was edited just now.
+    pub fn touch(&mut self) {
+        self.since = Some(Instant::now());
+    }
+
+    /// Whether an edit waits to be applied.
+    pub fn pending(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// Ends the wait; `true` if an edit was waiting.
+    pub fn take(&mut self) -> bool {
+        self.since.take().is_some()
+    }
+
+    /// Forgets a waiting edit (the fields were filled anew).
+    pub fn clear(&mut self) {
+        self.since = None;
+    }
+
+    /// Whether typing has paused long enough at `now`.
+    pub fn due(&self, now: Instant) -> bool {
+        self.since
+            .is_some_and(|since| now.duration_since(since) >= SAVE_DELAY)
+    }
+
+    /// Time of the waiting edit.
+    #[cfg(test)]
+    pub fn since(&self) -> Option<Instant> {
+        self.since
+    }
+
+    /// A timer that sends `tick(now)` now and then, only while an edit waits.
+    pub fn subscription<M: Send + 'static>(&self, tick: fn(Instant) -> M) -> Subscription<M> {
+        if self.pending() {
+            Subscription::run_with(tick, |tick| {
+                let tick = *tick;
+                crate::ticker::every(SAVE_TICK, move || tick(Instant::now()))
+            })
+        } else {
+            Subscription::none()
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Building blocks
@@ -1085,6 +1150,26 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
 mod tests {
     use super::*;
     use crate::config::GroupLayout;
+
+    #[test]
+    fn the_save_timer_is_due_after_the_pause_and_only_while_an_edit_waits() {
+        let mut timer = SaveTimer::default();
+        assert!(!timer.pending());
+        assert!(!timer.due(Instant::now() + SAVE_DELAY * 2), "idle");
+        assert_eq!(timer.subscription::<()>(|_| ()).units(), 0);
+        timer.touch();
+        let since = timer.since().expect("waiting");
+        assert!(timer.pending());
+        assert!(!timer.due(since + SAVE_DELAY / 2), "too early");
+        assert!(timer.due(since + SAVE_DELAY));
+        assert_eq!(timer.subscription::<()>(|_| ()).units(), 1);
+        assert!(timer.take());
+        assert!(!timer.take(), "taken once");
+        assert!(!timer.due(since + SAVE_DELAY));
+        timer.touch();
+        timer.clear();
+        assert!(!timer.pending());
+    }
 
     #[test]
     fn environment_override_is_detected() {
