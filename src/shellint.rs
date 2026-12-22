@@ -711,10 +711,14 @@ mod tests {
             ("fish", FISH_SCRIPT),
         ] {
             assert!(script.contains("TERM_PROGRAM"), "{name}");
-            assert!(
-                script.contains("__patina_integrated"),
-                "{name}: not idempotent"
-            );
+            // zsh and fish run once per shell; bash takes an earlier run's hooks out and puts
+            // them in again (see the tests that source it twice).
+            if name != "bash" {
+                assert!(
+                    script.contains("__patina_integrated"),
+                    "{name}: not idempotent"
+                );
+            }
             assert!(
                 script.contains("133;A")
                     && script.contains("133;B")
@@ -1014,6 +1018,52 @@ mod tests {
     }
 
     #[test]
+    fn bash_before_5_1_takes_its_hooks_out_of_a_string_prompt_command_again() {
+        let Some(bash) = installed("bash") else {
+            return;
+        };
+        // The part of the script that bash before 5.1 runs, on any bash.
+        let from = BASH_SCRIPT.find("__patina_pc=${PROMPT_COMMAND-}").unwrap();
+        let to = BASH_SCRIPT.find("unset __patina_pc").unwrap() + "unset __patina_pc".len();
+        let string_mode = &BASH_SCRIPT[from..to];
+        let run = |setup: &str, rounds: &[&str]| {
+            let mut script = format!("{setup}\n");
+            for round in rounds {
+                script.push_str(&format!("{round}\n{string_mode}\n"));
+            }
+            script.push_str("declare -p PROMPT_COMMAND");
+            let output = std::process::Command::new(&bash)
+                .args(["--norc", "--noprofile", "-c", &script])
+                .env_clear()
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .trim_end()
+                .to_owned()
+        };
+        let joined = |middle: &str| {
+            format!("declare -- PROMPT_COMMAND=$'__patina_pre\\n{middle}__patina_post'")
+        };
+        // Sourced twice, and after a ~/.bashrc set the user's value anew.
+        let user = "PROMPT_COMMAND='user_hook'";
+        assert_eq!(run(user, &["", ""]), joined("user_hook\\n"));
+        assert_eq!(run(user, &["", user]), joined("user_hook\\n"));
+        // A value of the user's that ends in `;` or a comment stays as it is.
+        let comment = "PROMPT_COMMAND='a; # c'";
+        assert_eq!(run(comment, &["", ""]), joined("a; # c\\n"));
+        // Empty and unset.
+        assert_eq!(run("PROMPT_COMMAND=", &["", ""]), joined(""));
+        assert_eq!(run("unset PROMPT_COMMAND", &["", ""]), joined(""));
+        // An array: bash before 5.1 reads only its first element, which gets the hooks.
+        assert_eq!(
+            run("PROMPT_COMMAND=(user_hook)", &["", ""]),
+            "declare -a PROMPT_COMMAND=([0]=$'__patina_pre\\nuser_hook\\n__patina_post')"
+        );
+    }
+
+    #[test]
     fn bash_keeps_its_marks_when_the_bashrc_or_the_integration_is_sourced_again() {
         let Some(bash) = installed("bash") else {
             return;
@@ -1022,10 +1072,11 @@ mod tests {
         if bash_version(&bash).is_none_or(|version| version < 501) {
             return;
         }
-        // A ~/.bashrc that sets the prompt and PROMPT_COMMAND anew each time it runs.
+        // A ~/.bashrc that sets the prompts (PS1, PS0) and PROMPT_COMMAND anew each time it
+        // runs.
         let rc = [(
             ".bashrc",
-            "PS1='PROMPT> '\nPROMPT_COMMAND='__user_hook=1'\nHISTFILE=/dev/null\n",
+            "PS1='PROMPT> '\nPS0='ran\\n'\nPROMPT_COMMAND='__user_hook=1'\nHISTFILE=/dev/null\n",
         )];
         let (_temp, files, session) = start_in(Kind::Bash, &bash, &rc, "bash-sourced-again");
         let script = files.bash_script();
