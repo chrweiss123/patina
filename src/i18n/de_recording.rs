@@ -34,5 +34,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("the disk is full", "der Datenträger ist voll"),
     ("permission denied", "Zugriff verweigert"),
     ("the quota is used up", "die Quota ist aufgebraucht"),
-    ("the disk is too slow for the output", "der Datenträger ist für die Ausgabe zu langsam"),
+    ("the output came faster than it could be written", "die Ausgabe kam schneller, als sie geschrieben werden konnte"),
 ];

@@ -200,6 +200,12 @@ pub enum Message {
     /// "×", a click on the backdrop.
     Close,
     Select(Category),
+    /// Enter was pressed in a text field: nothing to do, but the field keeps the key
+    /// (it must not reach the keyboard focus of the dialog).
+    FieldSubmitted,
+    /// The text field with this id has the keyboard focus (after a click into it): the ring
+    /// moves there, so the keys belong to the field.
+    FieldFocused(iced::widget::Id),
     /// A control changed a setting.
     Set(Change),
     /// Text typed into the font size field.
@@ -282,24 +288,36 @@ impl State {
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
         match message {
             Message::Close => Outcome::Close,
+            Message::FieldSubmitted => Outcome::Nothing,
+            Message::FieldFocused(id) => {
+                let slots = focus::slots(Scope::Settings);
+                if let Some(index) = slots.iter().position(|slot| slot.text.as_ref() == Some(&id)) {
+                    self.focus.set(index, &slots);
+                }
+                Outcome::Nothing
+            }
             Message::Select(category) => {
                 // Leaving a page applies its pending text edits.
                 let flushed = self.flush_pending(current);
+                // The page that is shown already stays as it is (an unsaved editor, the selected entry).
+                let changed = category != self.category;
                 // The controls of the new page are others; only a move within the category list keeps the ring.
-                if category != self.category && self.focus.current().is_none_or(|index| index >= Category::ALL.len()) {
+                if changed && self.focus.current().is_none_or(|index| index >= Category::ALL.len()) {
                     self.focus.reset();
                 }
                 self.category = category;
-                // Leaving the shortcut page ends a running key capture.
-                self.keys = settings_keys::State::default();
-                if category == Category::Hosts {
-                    self.hosts.open(flushed.as_ref().unwrap_or(current));
-                }
-                if category == Category::Profiles {
-                    self.profiles.open(flushed.as_ref().unwrap_or(current));
-                }
-                if category == Category::Snippets {
-                    self.snippets.open(flushed.as_ref().unwrap_or(current));
+                if changed {
+                    // Leaving the shortcut page ends a running key capture.
+                    self.keys = settings_keys::State::default();
+                    if category == Category::Hosts {
+                        self.hosts.open(flushed.as_ref().unwrap_or(current));
+                    }
+                    if category == Category::Profiles {
+                        self.profiles.open(flushed.as_ref().unwrap_or(current));
+                    }
+                    if category == Category::Snippets {
+                        self.snippets.open(flushed.as_ref().unwrap_or(current));
+                    }
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }

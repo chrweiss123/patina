@@ -68,11 +68,24 @@ pub fn effective_key(key: Key, modified_key: Key, physical: Physical, location: 
 /// The final byte of the application keypad sequence of a keypad key: `ESC O p`
 /// to `y` for 0 to 9, `n` for the decimal key, `k m j o` for + - * /, `M` for
 /// Enter and `X` for =. `None` for every other key.
-pub fn keypad_final(physical: Physical, location: Location) -> Option<u8> {
+///
+/// `key` is the key the press stands for (`effective_key`): the physical key alone
+/// does not tell. With NumLock off the keypad sends Home, End, the arrows, Page Up/Down,
+/// Insert and Delete; those keep their normal encoding (also in application keypad mode).
+/// Only the keypad's characters and its Enter use the keypad sequences.
+pub fn keypad_final(physical: Physical, location: Location, key: &Key) -> Option<u8> {
     let Physical::Code(code) = physical else {
         return None;
     };
     if location != Location::Numpad {
+        return None;
+    }
+    let keypad_character = match key {
+        Key::Named(named) => *named == Named::Enter,
+        Key::Character(text) => text.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '+' | '-' | '*' | '/' | '=')),
+        Key::Unidentified => false,
+    };
+    if !keypad_character {
         return None;
     }
     Some(match code {
@@ -423,8 +436,62 @@ mod tests {
         assert_eq!(end, Key::Named(Named::End));
     }
 
+    /// The key a keypad key stands for with NumLock on.
+    fn keypad_key(code: Code) -> Key {
+        match code {
+            Code::NumpadEnter => Key::Named(Named::Enter),
+            Code::NumpadDecimal => key("."),
+            Code::NumpadAdd => key("+"),
+            Code::NumpadSubtract => key("-"),
+            Code::NumpadMultiply => key("*"),
+            Code::NumpadDivide => key("/"),
+            Code::NumpadEqual => key("="),
+            Code::Numpad0 => key("0"),
+            Code::Numpad1 => key("1"),
+            Code::Numpad2 => key("2"),
+            Code::Numpad3 => key("3"),
+            Code::Numpad4 => key("4"),
+            Code::Numpad5 => key("5"),
+            Code::Numpad6 => key("6"),
+            Code::Numpad7 => key("7"),
+            Code::Numpad8 => key("8"),
+            Code::Numpad9 => key("9"),
+            _ => Key::Unidentified,
+        }
+    }
+
     fn keypad(code: Code, location: Location, modifiers: Modifiers, mode: TermMode) -> Option<Vec<u8>> {
-        keypad_final(Physical::Code(code), location).and_then(|f| encode_keypad(f, modifiers, mode))
+        keypad_final(Physical::Code(code), location, &keypad_key(code)).and_then(|f| encode_keypad(f, modifiers, mode))
+    }
+
+    #[test]
+    fn keypad_navigation_keys_of_a_numlock_off_keypad_keep_their_normal_encoding() {
+        let app = TermMode::APP_KEYPAD;
+        let none = Modifiers::empty();
+        // NumLock off: KP7 is Home, KP1 End, KP8 Up, KP9 Page Up, KP0 Insert, KP Decimal Delete.
+        for (code, named) in [
+            (Code::Numpad7, Named::Home),
+            (Code::Numpad1, Named::End),
+            (Code::Numpad8, Named::ArrowUp),
+            (Code::Numpad2, Named::ArrowDown),
+            (Code::Numpad4, Named::ArrowLeft),
+            (Code::Numpad6, Named::ArrowRight),
+            (Code::Numpad9, Named::PageUp),
+            (Code::Numpad3, Named::PageDown),
+            (Code::Numpad0, Named::Insert),
+            (Code::NumpadDecimal, Named::Delete),
+        ] {
+            let logical = Key::Named(named);
+            assert_eq!(keypad_final(Physical::Code(code), Location::Numpad, &logical), None, "{code:?} as {named:?}");
+            // The same press with NumLock on is a keypad key of the application keypad.
+            assert!(keypad(code, Location::Numpad, none, app).is_some(), "{code:?}");
+        }
+        // KP Enter and the operators stay keypad keys whatever NumLock says.
+        assert_eq!(keypad_final(Physical::Code(Code::NumpadEnter), Location::Numpad, &Key::Named(Named::Enter)), Some(b'M'));
+        assert_eq!(keypad_final(Physical::Code(Code::NumpadAdd), Location::Numpad, &key("+")), Some(b'k'));
+        // The key then reaches the normal encoding.
+        assert_eq!(encode(&Key::Named(Named::Home), none, None, app), Some(b"\x1b[H".to_vec()));
+        assert_eq!(encode(&Key::Named(Named::PageUp), none, None, app), Some(b"\x1b[5~".to_vec()));
     }
 
     #[test]
@@ -486,7 +553,7 @@ mod tests {
         assert_eq!(keypad(Code::Digit1, Location::Standard, none, app), None);
         assert_eq!(keypad(Code::Enter, Location::Standard, none, app), None);
         assert_eq!(keypad(Code::NumpadComma, Location::Numpad, none, app), None);
-        assert_eq!(keypad_final(Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified), Location::Numpad), None);
+        assert_eq!(keypad_final(Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified), Location::Numpad, &key("5")), None);
     }
 
     #[test]

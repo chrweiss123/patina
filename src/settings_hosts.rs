@@ -667,8 +667,8 @@ fn history_section<'a>(state: &'a State) -> Element<'a, Message> {
         };
         row![
             text(question).size(dim::font_ui()),
-            action_button("Clear", Some(Msg::ClearHistoryConfirm), ButtonKind::Danger),
             action_button("Cancel", Some(Msg::ClearHistoryCancel), ButtonKind::Secondary),
+            action_button("Clear", Some(Msg::ClearHistoryConfirm), ButtonKind::Danger),
         ]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center)

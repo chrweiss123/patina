@@ -54,6 +54,15 @@ nothing is fetched from the network.
 - Links from programs: the check whether the link text shows another address than the target now looks at every word of the text (also with punctuation around it, with fullwidth full stops, IP addresses and IPv6 literals) and at much longer text. Targets with a user name in front of the host and hosts with `%` escapes now ask first, and the hover pill and the question never cut the real host out of the address.
 - Changing a setting within two seconds of editing the config file by hand no longer overwrites the edit: Patina loads the file first and asks you to repeat the change.
 - A snippets file with many large snippets (over 1 MiB) was rejected as too large and all snippets disappeared; the limit is now 2 MiB, and Patina never writes a bigger file.
+- Command blocks: a prompt that is drawn again (two-line prompts, a resized window, `reset-prompt` of prompt themes) no longer discards all earlier blocks, and a prompt printed above old output only drops the blocks it covers.
+- Bash integration: a `PROMPT_COMMAND` that ends in `;`, `&` or a comment, or is an array, no longer breaks the integration (no more `syntax error` at every prompt).
+- The prompt that follows a very large output (over 64 KiB) is shown at once instead of waiting for the next key press.
+- Keypad: with NumLock off, the keypad's Home, End, arrow, Page and Delete keys work in programs that switch the keypad to application mode (such as the shell's line editor or `vim`); only digits, operators and Enter use the application sequences.
+- Programs that ask for focus reports are told when their pane gets the focus back after a neighbouring pane or the tab in front is closed.
+- Recordings: a full reset (`reset`, `tput reset`) after a program left the screen without cleaning up no longer leaves the rest of the recording empty, and the last output of an ended connection is in the file. All recordings are finished together when the window closes, and the message for a recording that stopped because the output came too fast now says so.
+- Settings: Enter, the arrow keys and Space in a text field no longer press buttons or switch pages; clicking the page that is shown no longer resets an unsaved list or snippet; text typed shortly before closing the window is saved; Cancel (not Delete) is first in the "delete this profile / snippet", "clear history" questions, and holding Enter never confirms them.
+- Snippets: a field of a long snippet card scrolls into view with Tab; a snippet is not inserted while the search bar or the pane name field is open (a short hint says so); the search bar no longer takes the keyboard from a dialog or card above it when the window is resized.
+- Opening the context menu or the command palette in a pane with a huge selection no longer builds the whole text just to see that something is selected.
 
 ### Security
 

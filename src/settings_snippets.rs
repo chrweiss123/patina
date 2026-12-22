@@ -286,8 +286,8 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
     let delete: Element<'a, Message> = if state.confirm_delete {
         row![
             text(tr("Delete this snippet?")).size(dim::font_ui()),
-            action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
             action_button("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
+            action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
         ]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center)

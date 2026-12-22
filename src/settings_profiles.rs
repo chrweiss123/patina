@@ -354,8 +354,8 @@ fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
     let delete: Element<'a, Message> = if state.confirm_delete {
         row![
             text(tr("Delete this profile?")).size(dim::font_ui()),
-            action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
             action_button("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
+            action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
         ]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center)

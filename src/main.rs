@@ -549,6 +549,8 @@ enum Message {
     WindowFocus(bool),
     /// Message from the settings dialog.
     Settings(settings_ui::Message),
+    /// A click while the settings dialog is open: find out whether a text field has the focus now.
+    SettingsClick,
     /// Broadcast badge, input line or paste confirmation.
     Broadcast(broadcast::Msg),
     /// Message from the "Open hosts" dialog.
@@ -961,6 +963,8 @@ impl App {
 
     /// Saves the layout and ends the app.
     fn quit(&mut self) -> Task<Message> {
+        // Text edits of the settings dialog that wait for their pause are applied and saved.
+        let _ = self.close_settings();
         self.save_session();
         self.stop_all_recordings();
         iced::exit()
@@ -1199,11 +1203,13 @@ impl App {
         if tab.panes.len() <= 1 {
             return self.close_tab(index);
         }
+        let mut gained = None;
         if let Some((_closed, sibling)) = tab.panes.close(handle) {
             if handle == tab.focus {
                 tab.focus = sibling;
                 if let Some(pane) = tab.panes.get(sibling) {
                     pane.cache.clear();
+                    gained = Some(pane.id);
                 }
             }
             // Closing the maximised pane restores the layout by itself; a single pane left
@@ -1211,6 +1217,10 @@ impl App {
             if panelayout::settle_maximise(&mut tab.panes, tab.focus) {
                 tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
             }
+        }
+        // The pane that now has the focus is told (a program in a hidden tab is not).
+        if let Some(id) = gained.filter(|_| index == self.active) {
+            self.report_focus(id, true);
         }
         Task::none()
     }
@@ -1401,6 +1411,7 @@ impl App {
         if self.tabs.len() <= 1 {
             return iced::exit();
         }
+        let was_shown = index == self.active;
         let closed = self.tabs.remove(index);
         if self.hovered_tab == Some(closed.id) {
             self.hovered_tab = None;
@@ -1413,6 +1424,11 @@ impl App {
         } else {
             self.active = self.active.min(self.tabs.len() - 1);
             self.select_tab(self.active);
+            // Another tab became visible: its focused pane gets the focus report.
+            if was_shown {
+                let id = self.focused().id;
+                self.report_focus(id, true);
+            }
         }
         Task::none()
     }
@@ -1531,6 +1547,11 @@ impl App {
     }
 
     fn search_focus_target(&self) -> Option<iced::widget::Id> {
+        // The dialogs and cards have fields of their own (or none) and keep the focus:
+        // the search bar behind them must not pull it away (a resized window, another zoom).
+        if self.dialog_open() {
+            return None;
+        }
         // The host picker is modal: its search field keeps the focus.
         if let Some(picker) = &self.picker {
             return Some(picker.search_id.clone());
@@ -1613,6 +1634,10 @@ impl App {
                 return Task::none();
             }
             Message::Settings(message) => return self.settings_message(message),
+            Message::SettingsClick => {
+                return iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::find_focused())
+                    .map(|id| Message::Settings(settings_ui::Message::FieldFocused(id)));
+            }
             Message::Broadcast(message) => return self.broadcast_message(message),
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
@@ -1775,15 +1800,21 @@ impl App {
                 location,
                 modifiers,
                 text,
+                repeat,
                 ..
             }) => {
                 self.modifiers = modifiers;
                 self.restart_blink();
                 let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
+                // A held Enter or Space never presses the buttons of a dialog again and again
+                // (a confirmation that appeared under the finger would be answered at once).
+                if repeat && matches!(key, Key::Named(Named::Enter | Named::Space)) && self.dialog_open() {
+                    return Task::none();
+                }
                 if debug_keys() {
                     eprintln!("patina: key {key:?} -> {:?}", self.keymap.action_for(&key, modifiers, text.as_deref()));
                 }
-                let keypad = keys::keypad_final(physical_key, location);
+                let keypad = keys::keypad_final(physical_key, location, &key);
                 return self.key_pressed(&key, modifiers, text.as_deref(), keypad);
             }
             Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
@@ -2167,6 +2198,17 @@ impl App {
             }
             profile_menu::Step::Other => None,
         }
+    }
+
+    /// Is a dialog or card with buttons open (one that Enter and Space operate)?
+    fn dialog_open(&self) -> bool {
+        self.settings_dialog.is_some()
+            || self.host_dialog.is_some()
+            || self.snippet_card.is_some()
+            || self.whats_new.is_some()
+            || self.link_confirm.is_some()
+            || self.pending_paste.is_some()
+            || self.pending_run.is_some()
     }
 
     /// Is there a bar with buttons (notices, crash hint, update offer)?
@@ -2903,7 +2945,7 @@ impl App {
             ViewEvent::OpenLink(url) => self.open_link(&url),
             ViewEvent::OpenHyperlink { uri, text } => self.open_hyperlink(&text, &uri),
             ViewEvent::ContextMenu { position, block } => {
-                let can_copy = pane.session.selection_text().is_some();
+                let can_copy = pane.session.has_selection();
                 let broadcast = broadcasting.then_some((id, pane.broadcast_excluded));
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
                 let recording = Self::can_record(pane).then_some((id, pane.session.is_recording()));
@@ -3281,6 +3323,11 @@ impl App {
         }
         if let Some(dialog) = &self.settings_dialog {
             subscriptions.push(dialog.subscription().map(Message::Settings));
+            // A click may have put the cursor into a text field; its keys are then the field's.
+            subscriptions.push(iced::event::listen_with(|event, _status, _window| {
+                matches!(event, iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)))
+                    .then_some(Message::SettingsClick)
+            }));
         }
         // One timer watches the config file, the snippets file and the folder of color scheme files.
         let watched: Vec<PathBuf> =
@@ -4144,15 +4191,18 @@ impl App {
                 return Task::none();
             };
             if !pane.status.is_running() {
-                return Task::none();
+                // The plain `Exit` after `ChildExit` comes when the last output has been read:
+                // now it is all in the recording, which ends with it.
+                let id = pane.id;
+                return if pane.session.is_recording() { self.stop_recording(id) } else { Task::none() };
             }
             if keep {
                 pane.status = connection::Status::Ended { code: code.or(recorded) };
                 pane.line.reset();
                 pane.cache.clear();
-                // What the process printed last is in the file now; the recording ends with it.
-                let id = pane.id;
-                return self.stop_recording(id);
+                // The recording goes on until the `Exit` that follows: the event loop reads
+                // what the process printed last after it has reported the exit code.
+                return Task::none();
             }
         }
         self.close_pane_at(index, handle)
@@ -4443,7 +4493,7 @@ impl App {
             tabs,
             lists,
             can_jump_prompts: self.focused().session.can_jump_prompts(),
-            has_selection: self.focused().session.selection_text().is_some(),
+            has_selection: self.focused().session.has_selection(),
             several_panes: self.tab().panes.len() > 1,
             maximised: self.tab().panes.maximized().is_some(),
             bars: self.bars_present(),
@@ -4627,6 +4677,12 @@ impl App {
     fn insert_snippet(&mut self, name: &str) -> Task<Message> {
         // Another question is open: one at a time.
         if self.pending_run.is_some() || self.pending_paste.is_some() {
+            return Task::none();
+        }
+        // Like a paste, a snippet never reaches the shell while the search bar or the name
+        // field has the keyboard.
+        if self.focused().search.is_some() || self.focused().rename.is_some() {
+            self.add_notice(tr("Close the search bar or the name field first.").to_owned());
             return Task::none();
         }
         let Some(snippet) = self.settings.snippets.get(name).cloned() else {
@@ -4828,6 +4884,10 @@ impl App {
 
     /// Finishes every recording (the window closes).
     fn stop_all_recordings(&mut self) {
+        // All writers are told first, so the waiting for them overlaps.
+        for tab in &self.tabs {
+            tab.panes.iter().for_each(|(_, pane)| pane.session.signal_stop_recording());
+        }
         for index in 0..self.tabs.len() {
             self.stop_recordings_in_tab(index);
         }
@@ -4845,7 +4905,7 @@ fn reason_text(reason: &str) -> String {
         "the disk is full" => tr("the disk is full"),
         "permission denied" => tr("permission denied"),
         "the quota is used up" => tr("the quota is used up"),
-        "the disk is too slow for the output" => tr("the disk is too slow for the output"),
+        "the output came faster than it could be written" => tr("the output came faster than it could be written"),
         other => return other.to_owned(),
     }
     .to_owned()
@@ -8307,6 +8367,56 @@ mod tests {
         assert!(app.pane_by_id(id).is_none());
     }
 
+    /// An app whose first pane asks for focus reports and shows what it gets.
+    fn app_with_focus_reports() -> App {
+        use alacritty_terminal::term::TermMode;
+        let mut app = app();
+        type_text(&mut app, "stty -echo -icanon; printf '\\033[?1004h'; cat -v");
+        enter(&mut app);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !app.focused().session.mode().contains(TermMode::FOCUS_IN_OUT) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(app.focused().session.mode().contains(TermMode::FOCUS_IN_OUT), "{}", screen(&app));
+        app
+    }
+
+    fn wait_for_text(app: &App, id: PaneId, needle: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if app.pane_by_id(id).unwrap().session.visible_text().contains(needle) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        false
+    }
+
+    #[test]
+    fn closing_a_pane_reports_the_focus_to_the_pane_that_gets_it() {
+        let mut app = app_with_focus_reports();
+        app.split_focused(Axis::Vertical);
+        let first = app.tab().panes.iter().map(|(_, pane)| pane.id).find(|id| *id != app.focused().id).unwrap();
+        // The program of the first pane was told it lost the focus ...
+        assert!(wait_for_text(&app, first, "^[[O"), "{}", app.pane_by_id(first).unwrap().session.visible_text());
+        // ... and is told it got it back when the other pane closes.
+        let _ = app.close_pane(app.tab().focus);
+        assert_eq!(app.focused().id, first);
+        assert!(wait_for_text(&app, first, "^[[O^[[I"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn closing_a_tab_reports_the_focus_to_the_pane_that_becomes_visible() {
+        let mut app = app_with_focus_reports();
+        let first = app.focused().id;
+        app.new_tab();
+        assert_eq!(app.active, 1);
+        assert!(wait_for_text(&app, first, "^[[O"), "{}", app.pane_by_id(first).unwrap().session.visible_text());
+        let _ = app.close_tab(1);
+        assert_eq!((app.active, app.focused().id), (0, first));
+        assert!(wait_for_text(&app, first, "^[[O^[[I"), "{}", screen(&app));
+    }
+
     #[test]
     fn r_reconnects_in_place_and_escape_closes() {
         let mut app = app();
@@ -8905,6 +9015,191 @@ mod tests {
             }
         }
         assert_eq!(flipped, 3 + 4 + 6, "every switch of the General, Terminal and Hosts pages");
+    }
+
+    /// The id of the first text field of the page that is shown.
+    fn first_text_field() -> iced::widget::Id {
+        let slots = focus::slots(focus::Scope::Settings);
+        slots.iter().find_map(|slot| slot.text.clone()).expect("the page has a text field")
+    }
+
+    #[test]
+    fn keys_in_a_clicked_text_field_never_operate_the_dialog_behind_it() {
+        use settings_ui::Category;
+        for category in [Category::Appearance, Category::Terminal, Category::Hosts] {
+            let mut app = settings_app();
+            select_page(&mut app, category);
+            let before = app.settings.clone();
+            // The user clicked into a field: the application learns of it as the click's follow-up.
+            let id = first_text_field();
+            let _ = app.update(Message::Settings(settings_ui::Message::FieldFocused(id)));
+            rebuild_settings(&app);
+            assert!(app.settings_dialog.as_ref().unwrap().focus.in_text());
+            for key in [Named::Enter, Named::ArrowUp, Named::ArrowDown, Named::Space] {
+                dialog_key(&mut app, key, Modifiers::empty());
+                assert_eq!(app.settings_dialog.as_ref().map(|dialog| dialog.category), Some(category), "{category:?} {key:?}");
+                assert_eq!(app.settings, before, "{category:?} {key:?}");
+            }
+            // Enter in the field itself is the field's: it is not left over for the dialog.
+            let _ = app.update(Message::Settings(settings_ui::Message::FieldSubmitted));
+            assert_eq!(app.settings, before);
+        }
+    }
+
+    #[test]
+    fn selecting_the_page_that_is_shown_keeps_its_unsaved_state() {
+        use settings_ui::Category;
+        let mut app = settings_app();
+        snip(&mut app, "One", "echo one", false);
+        snip(&mut app, "Two", "echo two", false);
+        select_page(&mut app, Category::Snippets);
+        let _ = app.update(Message::Settings(settings_ui::Message::Snippets(settings_snippets::Msg::Select(1))));
+        assert_eq!(app.settings_dialog.as_ref().unwrap().snippets.selected, Some(1));
+        select_page(&mut app, Category::Snippets);
+        assert_eq!(app.settings_dialog.as_ref().unwrap().snippets.selected, Some(1), "not reset to the first entry");
+        // An editor that is open on the hosts page stays open.
+        select_page(&mut app, Category::Hosts);
+        let _ = app.update(Message::Settings(settings_ui::Message::Hosts(settings_hosts::Msg::NewList)));
+        let _ = app.update(Message::Settings(settings_ui::Message::Hosts(settings_hosts::Msg::EditorName("Draft".into()))));
+        select_page(&mut app, Category::Hosts);
+        let editor = app.settings_dialog.as_ref().unwrap().hosts.editor.as_ref().expect("the editor is still open");
+        assert_eq!(editor.name, "Draft");
+        // Another page and back is a new start, as before.
+        select_page(&mut app, Category::General);
+        select_page(&mut app, Category::Hosts);
+        assert!(app.settings_dialog.as_ref().unwrap().hosts.editor.is_none());
+    }
+
+    #[test]
+    fn a_pending_settings_edit_is_saved_when_the_window_closes() {
+        let dir = temp_dir("quit-flush");
+        let mut app = app_with_config(&dir);
+        app.settings_dialog = Some(settings_ui::State::with_hosts(settings_hosts::State::with_paths(None, None)));
+        select_page(&mut app, settings_ui::Category::Hosts);
+        let _ = app.update(Message::Settings(settings_ui::Message::Hosts(settings_hosts::Msg::PatternInput("flushed-*".into()))));
+        let file = dir.join("patina").join("config.toml");
+        assert!(!file.exists(), "the edit waits for its pause");
+        let _ = app.update(Message::CloseRequested);
+        let saved = std::fs::read_to_string(&file).expect("written at quit");
+        assert!(saved.contains("flushed-*"), "{saved}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_asks_with_the_ring_on_cancel_and_a_held_key_confirms_nothing() {
+        use settings_ui::Category;
+        let mut app = settings_app();
+        select_page(&mut app, Category::Profiles);
+        let _ = app.update(Message::Settings(settings_ui::Message::Profiles(settings_profiles::Msg::Add)));
+        rebuild_settings(&app);
+        let count = app.settings.profiles.list.len();
+        assert!(count > 0);
+        let delete = (0..focus::slots(focus::Scope::Settings).len())
+            .find(|&i| focus::press::<settings_ui::Message>(focus::Scope::Settings, i) == Some(settings_ui::Message::Profiles(settings_profiles::Msg::Delete)))
+            .expect("a Delete button");
+        focus_slot(&mut app, delete);
+        dialog_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.settings_dialog.as_ref().unwrap().profiles.confirm_delete);
+        // The ring is where the confirmation's first button is: Cancel.
+        assert_eq!(
+            focus::press::<settings_ui::Message>(focus::Scope::Settings, ring_index(&app).unwrap()),
+            Some(settings_ui::Message::Profiles(settings_profiles::Msg::DeleteCancel))
+        );
+        // A repeat of the key does not press anything at all.
+        let held = Message::Key(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Enter),
+            modified_key: Key::Named(Named::Enter),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Enter),
+            location: keyboard::Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: true,
+        });
+        let _ = app.update(held);
+        assert!(app.settings_dialog.as_ref().unwrap().profiles.confirm_delete);
+        // Enter itself cancels; the profile is still there.
+        dialog_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(!app.settings_dialog.as_ref().unwrap().profiles.confirm_delete);
+        assert_eq!(app.settings.profiles.list.len(), count);
+    }
+
+    #[test]
+    fn a_held_enter_does_not_flip_a_switch_again() {
+        let mut app = settings_app();
+        let slots = focus::slots(focus::Scope::Settings);
+        let switch = (0..slots.len())
+            .find(|&i| matches!(focus::press::<settings_ui::Message>(focus::Scope::Settings, i), Some(settings_ui::Message::Set(settings_ui::Change::CheckUpdates(_)))))
+            .unwrap();
+        focus_slot(&mut app, switch);
+        let before = app.settings.general.check_updates;
+        let held = |repeat| {
+            Message::Key(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Enter),
+                modified_key: Key::Named(Named::Enter),
+                physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Enter),
+                location: keyboard::Location::Standard,
+                modifiers: Modifiers::empty(),
+                text: None,
+                repeat,
+            })
+        };
+        let _ = app.update(held(true));
+        assert_eq!(app.settings.general.check_updates, before);
+        let _ = app.update(held(false));
+        assert_ne!(app.settings.general.check_updates, before);
+    }
+
+    #[test]
+    fn dialogs_keep_the_keyboard_focus_from_the_search_bar_behind_them() {
+        let mut app = app();
+        chord(&mut app, "F");
+        let search_id = app.focused().search.as_ref().expect("search bar open").id.clone();
+        assert_eq!(app.search_focus_target(), Some(search_id.clone()));
+        // Resizing the window or the zoom asks for the focus again; a dialog above keeps it.
+        let _ = app.open_host_dialog();
+        assert_eq!(app.search_focus_target(), None);
+        app.host_dialog = None;
+        app.open_settings();
+        assert_eq!(app.search_focus_target(), None);
+        app.settings_dialog = None;
+        assert_eq!(app.search_focus_target(), Some(search_id));
+    }
+
+    #[test]
+    fn a_snippet_is_not_inserted_while_the_search_bar_or_the_name_field_is_open() {
+        let mut app = app();
+        snip(&mut app, "Calc", "echo sn-$((6*7))", true);
+        snip(&mut app, "Ask", "echo {{x}}", true);
+        chord(&mut app, "F");
+        let _ = insert(&mut app, "Calc");
+        let _ = insert(&mut app, "Ask");
+        assert!(app.snippet_card.is_none(), "no card behind the search bar");
+        assert!(app.notices.iter().any(|notice| notice.contains("Close the search bar")), "{:?}", app.notices);
+        assert!(!has_output(&app, "sn-42"));
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.focused().search.is_none());
+        // The name field counts too.
+        chord(&mut app, "R");
+        let _ = insert(&mut app, "Calc");
+        assert!(!has_output(&app, "sn-42"));
+        rename_msg(&mut app, RenameMsg::Cancel);
+        // With both closed it goes through.
+        let _ = insert(&mut app, "Calc");
+        assert!(wait_for(&app, "sn-42"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn the_copy_entries_know_about_a_selection_without_building_its_text() {
+        let mut app = app();
+        assert!(!app.palette_snapshot().has_selection);
+        app.focused().session.select_all();
+        assert!(app.palette_snapshot().has_selection);
+        let id = app.focused().id;
+        let _ = app.update(Message::View(id, ViewEvent::ContextMenu { position: iced::Point::new(10.0, 20.0), block: None }));
+        assert!(app.menu.expect("menu").can_copy);
+        app.menu = None;
+        app.focused().session.clear_selection();
+        assert!(!app.palette_snapshot().has_selection);
     }
 
     #[test]
@@ -9770,6 +10065,11 @@ mod tests {
         app.pane_by_id(id).unwrap().session.write(b"x\n".to_vec());
         finish(&mut app, id);
         assert_eq!(status_of(&app, id), connection::Status::Ended { code: Some(4) });
+        // The event loop reads the last output after it has reported the exit code, so the
+        // recording goes on until the plain `Exit` that follows.
+        assert!(app.pane_by_id(id).unwrap().session.is_recording(), "the last output is still to come");
+        assert!(wait_for(&app, "got-x"), "{}", screen(&app));
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
         assert!(!app.pane_by_id(id).unwrap().session.is_recording(), "the recording ended with the process");
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("# Patina output log\n# Pane: admin@web01\n"), "{text}");

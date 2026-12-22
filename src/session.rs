@@ -269,9 +269,16 @@ impl Session {
         Ok(())
     }
 
-    /// The recording ended by itself (disk full, too slow): why. The recording is still to be stopped.
+    /// The recording ended by itself (disk full, output too fast): why. The recording is still to be stopped.
     pub fn recording_failure(&self) -> Option<String> {
         self.recording.as_ref().and_then(recorder::Recording::failure)
+    }
+
+    /// Tells the recording to finish without waiting for it; `stop_recording` then waits.
+    pub fn signal_stop_recording(&self) {
+        if let Some(recording) = &self.recording {
+            recording.signal_stop();
+        }
     }
 
     /// Ends the recording and finishes its file. `Some(reason)` inside if it had failed.
@@ -418,6 +425,13 @@ impl Session {
 
     pub fn clear_selection(&self) {
         self.term.lock().selection = None;
+    }
+
+    /// Whether something is selected (the range is not empty). Cheap: unlike
+    /// `selection_text` it does not build the text, which for a large selection is megabytes.
+    pub fn has_selection(&self) -> bool {
+        let term = self.term.lock();
+        term.selection.as_ref().and_then(|selection| selection.to_range(&term)).is_some()
     }
 
     /// Selected text, `None` if the selection is empty.
@@ -740,10 +754,12 @@ mod tests {
         let session = Session::new(5, Some(shell), None, size, (8, 16), tx, TermOptions::default()).unwrap();
 
         assert_eq!(session.selection_text(), None);
+        assert!(!session.has_selection());
         session.write(b"seq 1 30; echo done\n".as_slice());
         assert!(wait_for(&session, "done\n$"));
 
         session.select_all();
+        assert!(session.has_selection(), "the cheap check agrees with the text");
         let text = session.selection_text().expect("selection present");
         // Lines from the scrollback (no longer visible) and from the screen are included.
         assert!(!session.visible_text().contains("\n2\n"));
@@ -752,6 +768,7 @@ mod tests {
         }
         session.clear_selection();
         assert_eq!(session.selection_text(), None);
+        assert!(!session.has_selection());
     }
 
     #[test]

@@ -169,7 +169,16 @@ impl Stripper {
                     self.state = State::Ground;
                     self.ground(byte, out);
                 }
-                // The final byte of a two-byte sequence (`ESC 7`, `ESC =`, `ESC c`, a stray ST).
+                // A full reset leaves the alternate screen and starts a fresh line.
+                b'c' => {
+                    self.state = State::Ground;
+                    self.cr = false;
+                    if self.alt {
+                        self.alt = false;
+                        self.line.clear();
+                    }
+                }
+                // The final byte of a two-byte sequence (`ESC 7`, `ESC =`, a stray ST).
                 _ => self.state = State::Ground,
             },
             State::EscIntermediate => match byte {
@@ -584,7 +593,7 @@ struct Feed {
 pub struct Slot {
     active: AtomicBool,
     feed: Mutex<Option<Feed>>,
-    /// Why the last recording ended on its own (disk full, too slow).
+    /// Why the last recording ended on its own (disk full, output too fast).
     failure: Mutex<Option<String>>,
     failed: AtomicBool,
     /// Asks the GUI to look at the pane (a recording failed).
@@ -615,7 +624,7 @@ impl Slot {
         };
         if feed.pending.load(Ordering::Acquire) + bytes.len() > MAX_PENDING {
             // The disk cannot keep up: the recording ends here (the writer finishes the file).
-            self.fail("the disk is too slow for the output".to_owned());
+            self.fail("the output came faster than it could be written".to_owned());
             *guard = None;
             self.active.store(false, Ordering::Release);
             drop(guard);
@@ -759,7 +768,7 @@ fn write_loop(
 }
 
 impl Recording {
-    /// Why the recording ended on its own (disk full, too slow), if it did.
+    /// Why the recording ended on its own (disk full, output too fast), if it did.
     pub fn failure(&self) -> Option<String> {
         self.slot.failed.load(Ordering::Acquire).then(|| self.slot.reason()).flatten()
     }
@@ -776,6 +785,12 @@ impl Recording {
     pub fn stop(mut self) -> Option<String> {
         self.finish();
         self.slot.reason()
+    }
+
+    /// Tells the writer to finish without waiting for it (see `stop`): with several recordings
+    /// to end (the window closes), all are told first and then waited for, so the waits overlap.
+    pub fn signal_stop(&self) {
+        self.slot.close(true);
     }
 
     fn finish(&mut self) {
@@ -944,6 +959,21 @@ mod tests {
         assert_eq!(strip(b"a\x1b[?2004hb\x1b[?1004lc\n"), "abc\n");
         // Still in the full-screen program at the end: nothing more is written.
         assert_eq!(strip(b"a\n\x1b[?1049hxyz"), format!("a\n{marker}"));
+    }
+
+    #[test]
+    fn a_full_reset_leaves_the_alternate_screen() {
+        let marker = ALT_SCREEN_MARKER;
+        // A program killed without leaving its screen, then `reset`: the rest is recorded again.
+        assert_eq!(strip(b"$ vim\x1b[?1049hjunk\x1bcback\r\nmore\n"), format!("$ vim\n{marker}\nback\nmore\n"));
+        // Also when the sequence is split between reads, and for a recording that began in the program.
+        assert_eq!(strip_all(&[b"\x1b[?1049hx\x1b", b"cok\n"]), format!("{marker}\nok\n"));
+        let mut stripper = Stripper::new(true);
+        let mut out = String::new();
+        stripper.feed(b"junk\x1bcback\n", &mut out);
+        assert_eq!(out, format!("{marker}\nback\n"));
+        // Outside the alternate screen the text before it stays.
+        assert_eq!(strip(b"abc\x1bcdef\n"), "abcdef\n");
     }
 
     #[test]

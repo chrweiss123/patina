@@ -110,4 +110,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nach dem Text die Eingabetaste drücken, sodass der Befehl sofort läuft. Live-Hosts fragen bei gefährlichen Befehlen weiterhin zuerst.",
     ),
     ("Snippet “{name}”", "Snippet „{name}“"),
+    ("Close the search bar or the name field first.", "Schließe zuerst die Suchleiste oder das Namensfeld."),
 ];

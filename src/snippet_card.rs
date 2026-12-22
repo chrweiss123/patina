@@ -29,6 +29,9 @@ use crate::theme::{self, dim, ButtonKind, PillKind};
 /// Fields shown without scrolling.
 const FIELDS_WITHOUT_SCROLL: usize = 4;
 
+/// Id of the scrollable around many fields.
+const FIELDS_SCROLL: &str = "snippet-fields";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
     /// Text typed into the field with this index.
@@ -116,7 +119,16 @@ impl State {
     pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> (Option<Msg>, Task<Msg>) {
         let slots = focus::slots(Scope::SnippetCard);
         match self.focus.key(key, modifiers, &slots) {
-            Effect::Moved => (None, self.focus.current().map_or_else(Task::none, |index| focus::move_task(&slots, index))),
+            Effect::Moved => {
+                let task = self.focus.current().map_or_else(Task::none, |index| {
+                    // A field below the visible part of a long card is scrolled into view.
+                    Task::batch([
+                        focus::move_task(&slots, index),
+                        focus::scroll_into_view(FIELDS_SCROLL.into(), focus::slot_id(Scope::SnippetCard, index)),
+                    ])
+                });
+                (None, task)
+            }
             Effect::Press(index) | Effect::Choose(index) => (focus::press::<Msg>(Scope::SnippetCard, index), Task::none()),
             Effect::Adjust(..) | Effect::Ignored => (None, Task::none()),
         }
@@ -156,6 +168,7 @@ impl State {
             let fields: Element<'_, Msg> = if fields.len() > FIELDS_WITHOUT_SCROLL {
                 let height = (fields.len() as f32 * dim::scaled(72.0)).min(window_height * 0.45);
                 scrollable(container(column(fields).spacing(dim::space_l())).padding(iced::Padding { right: dim::space_l(), ..iced::Padding::ZERO }))
+                    .id(FIELDS_SCROLL)
                     .direction(theme::scroll_vertical())
                     .style(theme::scrollbar_style)
                     .height(Length::Fixed(height))
@@ -313,6 +326,18 @@ mod tests {
         assert!(is_insert_chord(&Key::Named(Named::Enter), Modifiers::CTRL));
         assert!(!is_insert_chord(&Key::Named(Named::Enter), Modifiers::empty()));
         assert!(!is_insert_chord(&Key::Named(Named::Escape), Modifiers::CTRL));
+    }
+
+    #[test]
+    fn tab_into_a_field_below_the_visible_part_scrolls_it_into_view() {
+        let text: String = (0..8).map(|i| format!("{{{{p{i}}}}} ")).collect();
+        let mut state = State::new(snippet(&text, false), None);
+        state.rebuild();
+        assert_eq!(focus::slots(Scope::SnippetCard).len(), 10, "eight fields and two buttons");
+        let (message, task) = state.key(&Key::Named(Named::Tab), Modifiers::empty());
+        assert_eq!((message, state.focus.current()), (None, Some(1)));
+        // The iced focus moves to the field and the scrollable follows it.
+        assert_eq!(task.units(), 2);
     }
 
     #[test]
