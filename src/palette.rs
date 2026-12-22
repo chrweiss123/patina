@@ -410,6 +410,7 @@ mod tests {
             recording: Some(false),
             profiles: Vec::new(),
             snippets: Vec::new(),
+            scheme: Default::default(),
         })
     }
 
@@ -646,9 +647,9 @@ mod tests {
     }
 
     #[test]
-    fn the_view_builds_in_both_schemes_and_at_other_scales() {
+    fn the_view_builds_in_every_scheme_and_at_other_scales() {
         use crate::colors::{self, Scheme};
-        let cases = [(Scheme::PatinaDark, 100), (Scheme::PatinaLight, 100), (Scheme::PatinaDark, 70), (Scheme::PatinaLight, 200)];
+        let cases = crate::schemes::all_cases();
         for (scheme, percent) in cases {
             colors::set_scheme(scheme);
             theme::dim::set_ui_scale(percent);
@@ -682,6 +683,7 @@ mod tests {
                 palette_entries::SnippetInfo { name: "Copy to host".into(), hint: "scp {{file}}".into() },
                 palette_entries::SnippetInfo { name: "Restart service".into(), hint: String::new() },
             ],
+            scheme: Default::default(),
         })
     }
 
@@ -734,6 +736,7 @@ mod tests {
             recording: Some(false),
             profiles: Vec::new(),
             snippets: Vec::new(),
+            scheme: Default::default(),
         });
         let page = built.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
         assert_eq!(page.title, "Einstellungen: Darstellung");

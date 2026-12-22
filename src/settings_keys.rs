@@ -380,7 +380,7 @@ mod tests {
         let keymap = customized();
         let mut waiting = capturing_state(Action::Copy);
         handle_key(&mut waiting, &keymap, &key("x"), Modifiers::empty());
-        for scheme in [colors::Scheme::PatinaDark, colors::Scheme::PatinaLight] {
+        for scheme in crate::schemes::BUILT_IN {
             colors::set_scheme(scheme);
             for lang in [Lang::En, Lang::De] {
                 set_language(lang);

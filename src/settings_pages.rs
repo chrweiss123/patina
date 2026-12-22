@@ -395,10 +395,7 @@ pub(crate) fn preview_colors(scheme: Scheme) -> PreviewColors {
     let t = theme::tokens_for(scheme);
     PreviewColors {
         // The design shows the dark card on the window colour, the light one on the pane colour.
-        surface: match scheme {
-            Scheme::PatinaDark => t.window,
-            Scheme::PatinaLight => t.pane,
-        },
+        surface: if scheme.light() { t.pane } else { t.window },
         text: t.text,
         prompt: t.verdigris_text,
         dollar: t.copper_text,
@@ -408,10 +405,9 @@ pub(crate) fn preview_colors(scheme: Scheme) -> PreviewColors {
 
 /// The schemes a card shows: `None` for "Follow system" (half dark, half light).
 pub(crate) fn card_schemes(setting: SchemeSetting) -> (Scheme, Option<Scheme>) {
-    match setting {
-        SchemeSetting::PatinaDark => (Scheme::PatinaDark, None),
-        SchemeSetting::PatinaLight => (Scheme::PatinaLight, None),
-        SchemeSetting::System => (Scheme::PatinaDark, Some(Scheme::PatinaLight)),
+    match setting.scheme() {
+        Some(scheme) => (scheme, None),
+        None => (Scheme::PatinaDark, Some(Scheme::PatinaLight)),
     }
 }
 
@@ -461,14 +457,14 @@ fn split_preview<'a>(left: PreviewColors, right: PreviewColors) -> Element<'a, M
 }
 
 /// One scheme card: preview, name and (when selected) a check; a click selects.
-fn scheme_card<'a>(group: u32, setting: SchemeSetting, label: &'static str, selected: bool) -> Element<'a, Message> {
+fn scheme_card<'a>(group: u32, setting: SchemeSetting, label: String, selected: bool) -> Element<'a, Message> {
     let t = theme::tokens();
     let (first, second) = card_schemes(setting);
     let preview = match second {
         None => mock_terminal(preview_colors(first)),
         Some(second) => split_preview(preview_colors(first), preview_colors(second)),
     };
-    let mut name = row![text(tr(label)).size(dim::font_ui()).font(if selected { fonts::UI_MEDIUM } else { fonts::UI_FONT })
+    let mut name = row![text(label).size(dim::font_ui()).font(if selected { fonts::UI_MEDIUM } else { fonts::UI_FONT })
         .color(if selected { t.text } else { t.text_secondary })]
     .align_y(Alignment::Center);
     if selected {
@@ -501,15 +497,71 @@ fn scheme_card<'a>(group: u32, setting: SchemeSetting, label: &'static str, sele
     focus::control(card, Spec::radio(group, selected, message), dim::radius_card())
 }
 
+/// Cards per row of the scheme grid.
+pub(crate) const SCHEME_COLUMNS: usize = 3;
+
+/// The settings the cards stand for, in display order: Patina Dark, Patina Light, "follow the system",
+/// the other built-in schemes, then the custom ones.
+pub(crate) fn scheme_choices() -> Vec<(SchemeSetting, String)> {
+    let mut choices = vec![
+        (SchemeSetting::PatinaDark, Scheme::PatinaDark.name().to_owned()),
+        (SchemeSetting::PatinaLight, Scheme::PatinaLight.name().to_owned()),
+        (SchemeSetting::System, tr("Follow system").to_owned()),
+    ];
+    for scheme in crate::schemes::all().into_iter().skip(2) {
+        choices.push((SchemeSetting::from_scheme(scheme), scheme.name().to_owned()));
+    }
+    choices
+}
+
+/// The choices of a profile's scheme: its own cards' schemes and "Global" (the window's scheme).
+fn profile_scheme_choices() -> Vec<Choice<Option<SchemeSetting>>> {
+    let mut choices = vec![Choice { value: None, label: tr("Global").to_owned() }];
+    choices.extend(scheme_choices().into_iter().map(|(setting, label)| Choice { value: Some(setting), label }));
+    choices
+}
+
+/// The pick list of a profile's colour scheme. The drop-down needs the mouse; with the keyboard
+/// the Left/Right arrow keys step through the list (like the font list).
+pub(crate) fn profile_scheme_pick<'a>(selected: Option<SchemeSetting>, change: impl Fn(Option<SchemeSetting>) -> Change + 'a + Clone) -> Element<'a, Message> {
+    let choices = profile_scheme_choices();
+    let position = choices.iter().position(|choice| choice.value == selected).unwrap_or(0);
+    let pick = |index: usize| Message::Set(change(choices[index].value));
+    let previous = position.checked_sub(1).map(pick);
+    let next = (position + 1 < choices.len()).then(|| pick(position + 1));
+    let current = choices.get(position).cloned();
+    let on_change = change.clone();
+    let list = pick_list(choices.clone(), current, move |choice: Choice<Option<SchemeSetting>>| Message::Set(on_change(choice.value)))
+        .width(Length::Fixed(dim::scaled(220.0)))
+        .text_size(dim::font_ui())
+        .padding([dim::scaled(8.0), dim::space_l()])
+        .style(pick_style)
+        .menu_style(pick_menu_style);
+    focus::control(list, Spec::adjust(previous, next), dim::radius_button_large())
+}
+
+/// The cards, three to a row; the arrow keys walk through them in reading order.
+fn scheme_grid<'a>(group: u32, current: SchemeSetting) -> Element<'a, Message> {
+    let choices = scheme_choices();
+    let mut rows = column![].spacing(dim::space_l());
+    for chunk in choices.chunks(SCHEME_COLUMNS) {
+        let mut line = row![].spacing(dim::space_l());
+        for (setting, label) in chunk {
+            line = line.push(scheme_card(group, *setting, label.clone(), *setting == current));
+        }
+        // The last row keeps the width of a card, so the cards line up.
+        for _ in chunk.len()..SCHEME_COLUMNS {
+            line = line.push(space::horizontal().width(Length::Fill));
+        }
+        rows = rows.push(line);
+    }
+    rows.into()
+}
+
 pub fn appearance<'a>(settings: &'a Settings, edits: &'a Edits, fonts: &'a [String]) -> Element<'a, Message> {
     let current = settings.appearance.scheme;
     let group = focus::new_group();
-    let cards = row![
-        scheme_card(group, SchemeSetting::PatinaDark, "Patina Dark", current == SchemeSetting::PatinaDark),
-        scheme_card(group, SchemeSetting::PatinaLight, "Patina Light", current == SchemeSetting::PatinaLight),
-        scheme_card(group, SchemeSetting::System, "Follow system", current == SchemeSetting::System),
-    ]
-    .spacing(dim::space_l());
+    let cards = scheme_grid(group, current);
 
     let choices = font_choices(fonts, settings.appearance.font_family.as_deref());
     let selected = selected_font(&choices, settings.appearance.font_family.as_deref());
@@ -802,6 +854,39 @@ mod tests {
         assert_eq!(segment_states(&two, &GroupLayout::SingleTab), [false, true]);
         // A value that is not among the options marks nothing.
         assert_eq!(segment_states(&two[..1], &GroupLayout::SingleTab), [false]);
+    }
+
+    #[test]
+    fn every_scheme_has_a_card_in_display_order() {
+        let choices = scheme_choices();
+        let ids: Vec<&str> = choices.iter().map(|(setting, _)| setting.id()).collect();
+        assert_eq!(
+            ids,
+            ["patina-dark", "patina-light", "system", "blue-white", "deep-blue", "graphite", "paper", "high-contrast"],
+            "Patina Dark, Patina Light, system, then the new schemes"
+        );
+        assert_eq!(choices[0].1, "Patina Dark");
+        assert_eq!(choices[3].1, "Blue White");
+        // Every card has a preview of its own colours; "system" splits dark and light.
+        for (setting, _) in &choices {
+            let (first, second) = card_schemes(*setting);
+            assert_eq!(second.is_some(), *setting == SchemeSetting::System);
+            let colors = preview_colors(first);
+            assert_eq!(colors.text, first.tokens().text);
+            assert_eq!(colors.surface, if first.light() { first.tokens().pane } else { first.tokens().window });
+        }
+        // Three to a row.
+        assert_eq!(SCHEME_COLUMNS, 3);
+        assert_eq!(choices.chunks(SCHEME_COLUMNS).map(<[_]>::len).collect::<Vec<_>>(), [3, 3, 2]);
+    }
+
+    #[test]
+    fn the_profile_scheme_list_starts_with_global_and_reaches_every_scheme() {
+        let choices = profile_scheme_choices();
+        assert_eq!(choices[0].value, None);
+        assert_eq!(choices.len(), scheme_choices().len() + 1);
+        let values: Vec<_> = choices.iter().filter_map(|choice| choice.value).collect();
+        assert_eq!(values, scheme_choices().into_iter().map(|(setting, _)| setting).collect::<Vec<_>>());
     }
 
     #[test]

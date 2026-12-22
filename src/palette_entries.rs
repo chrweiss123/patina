@@ -12,6 +12,7 @@
 //! the confirmations and the host checks apply unchanged).
 
 use crate::i18n::{self, fill, tr, tr_in};
+use crate::config::SchemeSetting;
 use crate::keymap::{Action, Keymap};
 use crate::settings_ui::Category;
 use crate::titlebar::TabId;
@@ -39,6 +40,8 @@ pub enum Kind {
     Snippet,
     Tab,
     Settings,
+    /// Switch the colour scheme.
+    Scheme,
     HostList,
     /// Information about Patina itself ("What's new").
     Info,
@@ -48,7 +51,7 @@ impl Kind {
     /// The small tag at the end of a row; actions need none.
     pub fn tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action | Kind::Recording | Kind::Profile => None,
+            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
             Kind::Snippet => Some(tr("Snippet")),
             Kind::Tab => Some(tr("Tab")),
             Kind::Settings => Some(tr("Settings")),
@@ -60,7 +63,7 @@ impl Kind {
     /// The tag's English text (the other language is searched too).
     fn english_tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action | Kind::Recording | Kind::Profile => None,
+            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
             Kind::Snippet => Some("Snippet"),
             Kind::Tab => Some("Tab"),
             Kind::Settings => Some("Settings"),
@@ -90,6 +93,8 @@ pub enum Command {
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
     /// the text then takes the path of a paste: broadcast, confirmations, the live host guard).
     InsertSnippet(String),
+    /// Switch to the colour scheme with this id (`system` follows the desktop); the same as choosing it in the settings.
+    SetScheme(String),
 }
 
 /// One line of the palette.
@@ -169,6 +174,8 @@ pub struct Snapshot<'a> {
     pub profiles: Vec<ProfileInfo>,
     /// The snippets, in the user's order.
     pub snippets: Vec<SnippetInfo>,
+    /// The colour scheme setting in use (marked in the list of schemes).
+    pub scheme: SchemeSetting,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -229,6 +236,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     snippets(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     settings_pages(&mut entries);
+    schemes(snapshot, &mut entries);
     host_lists(snapshot, &mut entries);
     info(&mut entries);
     entries
@@ -364,6 +372,25 @@ fn host_lists(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
+/// "Color scheme: <name>" for "follow the system", every built-in scheme and every custom one.
+fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let other = i18n::other_language();
+    for (setting, name) in crate::settings_pages::scheme_choices() {
+        let name = plain(&name);
+        // The name of "follow the system" is a text of its own, the others are proper names.
+        let alt_name = if setting == SchemeSetting::System { tr_in(other, "Follow system").to_owned() } else { name.clone() };
+        out.push(PaletteEntry {
+            id: format!("scheme:{}", setting.id()),
+            kind: Kind::Scheme,
+            title: fill(tr("Color scheme: {name}"), &[("name", &name)]),
+            alt_title: Some(fill(tr_in(other, "Color scheme: {name}"), &[("name", &alt_name)])),
+            hint: (setting == snapshot.scheme).then(|| tr("in use").to_owned()),
+            shortcut: None,
+            command: Command::SetScheme(setting.id().to_owned()),
+        });
+    }
+}
+
 /// "What's new": always offered.
 fn info(out: &mut Vec<PaletteEntry>) {
     out.push(PaletteEntry {
@@ -420,6 +447,7 @@ mod tests {
                 SnippetInfo { name: "Disk usage".into(), hint: "df -h".into() },
                 SnippetInfo { name: "Copy to host".into(), hint: "Copies a file".into() },
             ],
+            scheme: SchemeSetting::PatinaDark,
         }
     }
 
@@ -606,6 +634,48 @@ mod tests {
         assert!(order[first + 2..].iter().all(|kind| *kind > Kind::Snippet));
         // "Snippets…" itself is not listed as an action (the snippets are).
         assert!(!entries.iter().any(|entry| entry.command == Command::Action(Action::OpenSnippets)));
+    }
+
+    #[test]
+    fn every_scheme_gets_a_color_scheme_entry_that_names_its_setting() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        let found: Vec<_> = entries.iter().filter(|entry| entry.kind == Kind::Scheme).collect();
+        let want = crate::settings_pages::scheme_choices();
+        assert_eq!(found.len(), want.len());
+        assert_eq!(found[0].title, "Color scheme: Patina Dark");
+        assert_eq!(found[0].command, Command::SetScheme("patina-dark".into()));
+        assert_eq!(found[0].hint.as_deref(), Some("in use"), "the active scheme is marked");
+        assert!(found[1..].iter().all(|entry| entry.hint.is_none()));
+        let graphite = found.iter().find(|entry| entry.id == "scheme:graphite").unwrap();
+        assert_eq!(graphite.title, "Color scheme: Graphite");
+        assert_eq!(graphite.command, Command::SetScheme("graphite".into()));
+        let system = found.iter().find(|entry| entry.command == Command::SetScheme("system".into())).unwrap();
+        assert_eq!(system.title, "Color scheme: Follow system");
+        // They come after the settings pages and before the host lists.
+        let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
+        let first = order.iter().position(|kind| *kind == Kind::Scheme).unwrap();
+        assert!(order[..first].iter().all(|kind| *kind <= Kind::Settings));
+        assert!(order[first + found.len()..].iter().all(|kind| *kind > Kind::Scheme));
+        // The marked one follows the setting in use.
+        let other = build(&Snapshot { scheme: SchemeSetting::from_scheme(crate::schemes::Scheme::Paper), ..snapshot(&keymap) });
+        let marked: Vec<_> = other.iter().filter(|entry| entry.hint.as_deref() == Some("in use")).collect();
+        assert_eq!(marked.len(), 1);
+        assert_eq!(marked[0].id, "scheme:paper");
+    }
+
+    #[test]
+    fn scheme_entries_are_found_in_both_languages() {
+        let keymap = Keymap::default();
+        let en = build(&snapshot(&keymap));
+        i18n::set_language(i18n::Lang::De);
+        let de = build(&snapshot(&keymap));
+        i18n::set_language(i18n::Lang::En);
+        let german = de.iter().find(|entry| entry.id == "scheme:system").unwrap();
+        assert!(german.title.starts_with("Farbschema: "), "{:?}", german.title);
+        assert!(german.alt_title.as_deref().is_some_and(|alt| alt.starts_with("Color scheme: ")));
+        let english = en.iter().find(|entry| entry.id == "scheme:system").unwrap();
+        assert!(english.alt_title.as_deref().is_some_and(|alt| alt.starts_with("Farbschema")));
     }
 
     #[test]

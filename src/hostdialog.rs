@@ -719,10 +719,10 @@ mod tests {
     }
 
     #[test]
-    fn the_dialog_builds_with_the_ring_in_both_schemes_and_scales() {
+    fn the_dialog_builds_with_the_ring_in_every_scheme_and_scales() {
         use crate::colors::{self, Scheme};
         let _ = crate::view::measure_cell(14.0);
-        for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+        for scheme in crate::schemes::BUILT_IN {
             colors::set_scheme(scheme);
             for scale in [70, 200] {
                 theme::dim::with_ui_scale(scale, || {

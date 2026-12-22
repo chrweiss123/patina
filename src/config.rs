@@ -32,6 +32,7 @@ use crate::theme::dim::{UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN};
 
 use crate::i18n::{fill, tr};
 use crate::profiles::{self, Profile, Profiles};
+use crate::schemes::{self, Scheme};
 use crate::snippets::Snippets;
 
 /// Schema version written to and expected in the file.
@@ -215,12 +216,72 @@ pub enum LogLevelSetting {
     Trace,
 }
 
+/// The colour scheme setting: one of the schemes, or "follow the system" (which picks Patina Dark or
+/// Light). `Named` holds any other scheme of the registry (the new built-ins and custom ones); the two
+/// Patina schemes are always `PatinaDark` and `PatinaLight`, never `Named`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SchemeSetting {
     #[default]
     PatinaDark,
     PatinaLight,
     System,
+    Named(Scheme),
+}
+
+impl SchemeSetting {
+    /// The identifier used in the config file: `system` or the id of the scheme.
+    pub fn id(self) -> &'static str {
+        match self {
+            SchemeSetting::PatinaDark => Scheme::PatinaDark.id(),
+            SchemeSetting::PatinaLight => Scheme::PatinaLight.id(),
+            SchemeSetting::System => "system",
+            SchemeSetting::Named(scheme) => scheme.id(),
+        }
+    }
+
+    /// `system`, or the id of a built-in or loaded custom scheme (any case).
+    pub fn from_id(id: &str) -> Option<Self> {
+        let id = id.trim();
+        if id.eq_ignore_ascii_case("system") {
+            return Some(SchemeSetting::System);
+        }
+        schemes::find(id).map(Self::from_scheme)
+    }
+
+    pub fn from_scheme(scheme: Scheme) -> Self {
+        if scheme == Scheme::PatinaDark {
+            SchemeSetting::PatinaDark
+        } else if scheme == Scheme::PatinaLight {
+            SchemeSetting::PatinaLight
+        } else {
+            SchemeSetting::Named(scheme)
+        }
+    }
+
+    /// The scheme itself; `None` for "follow the system".
+    pub fn scheme(self) -> Option<Scheme> {
+        match self {
+            SchemeSetting::PatinaDark => Some(Scheme::PatinaDark),
+            SchemeSetting::PatinaLight => Some(Scheme::PatinaLight),
+            SchemeSetting::System => None,
+            SchemeSetting::Named(scheme) => Some(scheme),
+        }
+    }
+
+    /// The same setting after the registry changed: a custom scheme is replaced by its current version
+    /// (or `None` if it is gone); the others stay.
+    pub fn refreshed(self) -> Option<Self> {
+        match self {
+            SchemeSetting::Named(scheme) => schemes::current_version(scheme).map(Self::from_scheme),
+            other => Some(other),
+        }
+    }
+
+    /// The built-in settings plus "system" (for tests).
+    #[cfg(test)]
+    pub fn built_in() -> Vec<SchemeSetting> {
+        std::iter::once(SchemeSetting::System).chain(schemes::BUILT_IN.iter().copied().map(Self::from_scheme)).collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -362,7 +423,6 @@ macro_rules! id_enum {
 
 id_enum!(LanguageSetting { Auto => "auto", English => "en", German => "de" });
 id_enum!(LogLevelSetting { Error => "error", Warn => "warn", Info => "info", Debug => "debug", Trace => "trace" });
-id_enum!(SchemeSetting { PatinaDark => "patina-dark", PatinaLight => "patina-light", System => "system" });
 id_enum!(CursorShapeSetting { Block => "block", Beam => "beam", Underline => "underline" });
 id_enum!(GroupLayout { Distributed => "distributed", SingleTab => "single_tab" });
 
@@ -452,6 +512,10 @@ pub type Stamp = (SystemTime, u64);
 
 pub fn stamp_of(path: &Path) -> Option<Stamp> {
     let meta = fs::metadata(path).ok()?;
+    // A folder (the colour scheme files) is stamped by what is in it.
+    if meta.is_dir() {
+        return crate::themefile::dir_stamp(path);
+    }
     Some((meta.modified().ok()?, meta.len()))
 }
 
@@ -562,7 +626,7 @@ pub(crate) fn parse_line(line: &str) -> Option<Line<'_>> {
 /// `Err(skip)`: not a valid array; the first `skip` following lines were part of
 /// it and are skipped, the line after them is read normally again (so that a
 /// missing `]` costs only the array, not the table header after it).
-fn scan_array(first: &str, following: &[&str]) -> Result<(Vec<String>, usize), usize> {
+pub(crate) fn scan_array(first: &str, following: &[&str]) -> Result<(Vec<String>, usize), usize> {
     let mut items = Vec::new();
     // True right after `[` or a comma: an item or `]` may follow, but no comma.
     let mut want_item = true;
@@ -873,7 +937,18 @@ impl Reader<'_> {
                 true
             }
             ("appearance", "scheme") => {
-                self.out.appearance.scheme = self.choice(&name, &value, SchemeSetting::from_id, base.appearance.scheme);
+                self.out.appearance.scheme = match &value {
+                    // A name that is not (or no longer) a scheme: the default one, and the notice says which.
+                    Value::Str(text) => match SchemeSetting::from_id(text) {
+                        Some(setting) => setting,
+                        None => {
+                            let shown: String = text.chars().filter(|c| !c.is_control()).take(40).collect();
+                            self.notice(tr("The color scheme '{name}' was not found; Patina Dark is used.").replace("{name}", &shown));
+                            SchemeSetting::PatinaDark
+                        }
+                    },
+                    _ => self.choice(&name, &value, SchemeSetting::from_id, base.appearance.scheme),
+                };
                 true
             }
             ("appearance", "font_family") => {
@@ -2478,12 +2553,85 @@ mod tests {
     }
 
     #[test]
+    fn every_scheme_id_is_read_written_and_read_again() {
+        use crate::schemes::Scheme;
+        for scheme in crate::schemes::BUILT_IN {
+            let text = format!("version = 1\n[appearance]\nscheme = \"{}\"\n", scheme.id());
+            let settings = parse(&text).settings;
+            assert_eq!(settings.appearance.scheme, SchemeSetting::from_scheme(scheme), "{}", scheme.id());
+            assert_eq!(settings.appearance.scheme.scheme(), Some(scheme));
+            let written = serialize(&settings);
+            assert!(written.contains(&format!("scheme = \"{}\"", scheme.id())), "{written}");
+            assert_eq!(parse(&written).settings, settings);
+        }
+        // The old values keep working, in any case; the Patina schemes are never `Named`.
+        assert_eq!(parse("[appearance]\nscheme = \"patina-light\"\n").settings.appearance.scheme, SchemeSetting::PatinaLight);
+        assert_eq!(parse("[appearance]\nscheme = \"System\"\n").settings.appearance.scheme, SchemeSetting::System);
+        assert_eq!(SchemeSetting::from_scheme(Scheme::PatinaDark), SchemeSetting::PatinaDark);
+        assert_eq!(parse("[appearance]\nscheme = \"Deep-Blue\"\n").settings.appearance.scheme, SchemeSetting::Named(Scheme::DeepBlue));
+        assert_eq!(SchemeSetting::System.scheme(), None);
+    }
+
+    #[test]
+    fn an_unknown_scheme_gives_patina_dark_and_names_it() {
+        let mut current = Settings::default();
+        current.appearance.scheme = SchemeSetting::from_scheme(crate::schemes::Scheme::Paper);
+        let report = parse_onto("[appearance]\nscheme = \"custom:gone\"\n", &current).report;
+        assert_eq!(report.settings.appearance.scheme, SchemeSetting::PatinaDark);
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(report.notices[0].contains("custom:gone"), "{:?}", report.notices);
+        // Odd characters in the name cannot spoil the notice.
+        let report = parse("[appearance]\nscheme = \"a\\u001b[31mb\"\n");
+        assert!(report.notices[0].contains("a[31mb") && !report.notices[0].contains('\u{1b}'));
+        // A value of the wrong type keeps the current setting, as before.
+        let report = parse_onto("[appearance]\nscheme = 3\n", &current).report;
+        assert_eq!(report.settings.appearance.scheme, current.appearance.scheme);
+    }
+
+    #[test]
+    fn a_custom_scheme_is_read_by_its_id_and_a_removed_one_is_reported() {
+        use crate::schemes::{self, CustomDef, Scheme};
+        let custom = schemes::intern(CustomDef {
+            id: "custom:cfgtest".into(),
+            name: "Cfg Test".into(),
+            light: true,
+            tokens: *Scheme::Paper.tokens(),
+            palette: Scheme::Paper.palette().clone(),
+        })
+        .unwrap();
+        schemes::set_custom(vec![custom]);
+        let text = "[appearance]\nscheme = \"custom:cfgtest\"\n[[profile]]\nname = \"P\"\nscheme = \"CUSTOM:CfgTest\"\n";
+        let report = parse(text);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.appearance.scheme, SchemeSetting::Named(custom));
+        assert_eq!(report.settings.profiles.list[0].scheme, Some(SchemeSetting::Named(custom)));
+        assert!(serialize(&report.settings).contains("scheme = \"custom:cfgtest\""));
+        schemes::set_custom(Vec::new());
+        let gone = parse(text);
+        assert_eq!(gone.settings.appearance.scheme, SchemeSetting::PatinaDark);
+        assert_eq!(gone.settings.profiles.list[0].scheme, None, "a profile falls back to the global scheme");
+        assert_eq!(gone.notices.len(), 2, "{:?}", gone.notices);
+    }
+
+    #[test]
+    fn profiles_take_the_new_scheme_ids() {
+        use crate::schemes::Scheme;
+        let report = parse(&profile_file("[[profile]]\nname = \"A\"\nscheme = \"high-contrast\"\n[[profile]]\nname = \"B\"\nscheme = \"paper\"\n[[profile]]\nname = \"C\"\nscheme = \"nope\"\n"));
+        let list = &report.settings.profiles.list;
+        assert_eq!(list[0].scheme, Some(SchemeSetting::Named(Scheme::HighContrast)));
+        assert_eq!(list[1].scheme, Some(SchemeSetting::Named(Scheme::Paper)));
+        assert_eq!(list[2].scheme, None);
+        assert_eq!(report.notices.len(), 1, "an unknown scheme is reported: {:?}", report.notices);
+        assert_eq!(parse(&serialize(&report.settings)).settings.profiles.list[0].scheme, list[0].scheme);
+    }
+
+    #[test]
     fn enum_ids_round_trip() {
         for lang in LanguageSetting::ALL {
             assert_eq!(LanguageSetting::from_id(lang.id()), Some(*lang));
         }
-        for scheme in SchemeSetting::ALL {
-            assert_eq!(SchemeSetting::from_id(scheme.id()), Some(*scheme));
+        for scheme in SchemeSetting::built_in() {
+            assert_eq!(SchemeSetting::from_id(scheme.id()), Some(scheme));
         }
         for shape in CursorShapeSetting::ALL {
             assert_eq!(CursorShapeSetting::from_id(shape.id()), Some(*shape));

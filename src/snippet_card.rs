@@ -316,11 +316,11 @@ mod tests {
     }
 
     #[test]
-    fn the_card_builds_in_both_schemes_scales_and_languages_with_many_fields() {
+    fn the_card_builds_in_every_scheme_scales_and_languages_with_many_fields() {
         use crate::colors::{self, Scheme};
         let _ = crate::view::measure_cell(14.0);
         let many: String = (0..9).map(|i| format!("{{{{p{i}}}}} ")).collect::<String>() + "\nsecond line";
-        for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+        for scheme in crate::schemes::BUILT_IN {
             colors::set_scheme(scheme);
             for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
                 crate::i18n::set_language(language);

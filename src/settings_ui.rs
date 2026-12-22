@@ -786,7 +786,11 @@ mod tests {
         assert_eq!(count(&general, focus::Kind::Radio) - Category::ALL.len(), 3 + 5);
         assert_eq!(count(&general, focus::Kind::Press), 3 + 1, "three switches and the close button");
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
-        assert_eq!(count(&appearance, focus::Kind::Radio) - Category::ALL.len(), 3, "three scheme cards");
+        assert_eq!(
+            count(&appearance, focus::Kind::Radio) - Category::ALL.len(),
+            crate::settings_pages::scheme_choices().len(),
+            "a card for every scheme and for following the system"
+        );
         assert_eq!(count(&appearance, focus::Kind::Text), 1, "the font size");
         assert_eq!(count(&appearance, focus::Kind::Adjust), 3, "font choice, font size, interface size");
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
@@ -841,11 +845,60 @@ mod tests {
     }
 
     #[test]
-    fn every_page_builds_with_the_ring_on_any_control_in_both_schemes_and_scales() {
+    fn the_arrow_keys_walk_through_the_scheme_cards_in_reading_order() {
+        use crate::schemes::{self, CustomDef};
+        let settings = Settings::default();
+        // Two custom schemes make the grid longer than the built-ins (and the last row short).
+        let make = |stem: &str| {
+            schemes::intern(CustomDef {
+                id: format!("custom:{stem}"),
+                name: format!("Grid {stem}"),
+                light: false,
+                tokens: *schemes::Scheme::Graphite.tokens(),
+                palette: schemes::Scheme::Graphite.palette().clone(),
+            })
+            .unwrap()
+        };
+        schemes::set_custom(vec![make("grid-a"), make("grid-b")]);
+        let mut state = state();
+        let slots = slots_of(&mut state, Category::Appearance, &settings);
+        let cards: Vec<usize> = (0..slots.len())
+            .filter(|&i| matches!(focus::press::<Message>(Scope::Settings, i), Some(Message::Set(Change::Scheme(_)))))
+            .collect();
+        let choices = crate::settings_pages::scheme_choices();
+        assert_eq!(cards.len(), choices.len());
+        assert_eq!(choices.len(), schemes::BUILT_IN.len() + 1 + 2, "the built-ins, following the system, two custom schemes");
+        assert_eq!(choices[2].0, crate::config::SchemeSetting::System, "Patina Dark, Patina Light, then system");
+        assert_eq!(choices.last().unwrap().1, "Grid grid-b", "custom schemes come last");
+        assert!(slots[cards[0]].tab_stop && cards[1..].iter().all(|&i| !slots[i].tab_stop), "Tab stops at the chosen card only");
+        // Right and Down move forward through the cards, Left and Up back; the ends wrap.
+        state.focus.set(cards[0], &slots);
+        for (n, (setting, _)) in choices.iter().enumerate().skip(1) {
+            let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowRight), Modifiers::empty());
+            assert_eq!(message, Some(Message::Set(Change::Scheme(*setting))), "card {n}");
+        }
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowDown), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Scheme(choices[0].0))), "wraps to the first card");
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowLeft), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Scheme(choices.last().unwrap().0))), "and back to the last");
+        let (message, _) = state.key(&Key::Named(iced::keyboard::key::Named::ArrowUp), Modifiers::empty());
+        assert_eq!(message, Some(Message::Set(Change::Scheme(choices[choices.len() - 2].0))));
+        // The page builds with the longer grid in every scheme (it scrolls).
+        for scheme in schemes::BUILT_IN {
+            crate::colors::set_scheme(scheme);
+            state.rebuild(&settings, &Keymap::default());
+            let _ = state.view(&settings, &Keymap::default(), 1.0);
+        }
+        crate::colors::set_scheme(crate::colors::Scheme::PatinaDark);
+        schemes::set_custom(Vec::new());
+    }
+
+    #[test]
+    fn every_page_builds_with_the_ring_on_any_control_in_every_scheme_and_scales() {
         use crate::colors::{self, Scheme};
         let _ = crate::view::measure_cell(14.0);
         let settings = Settings::default();
-        for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+        for scheme in crate::schemes::BUILT_IN {
             colors::set_scheme(scheme);
             for scale in [70, 200] {
                 theme::dim::with_ui_scale(scale, || {
@@ -900,12 +953,12 @@ mod tests {
     }
 
     #[test]
-    fn every_page_builds_in_both_schemes() {
+    fn every_page_builds_in_every_scheme() {
         use crate::colors::{self, Scheme};
         let _ = crate::view::measure_cell(14.0);
         let keymap = Keymap::default();
         let settings = Settings::default();
-        for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+        for scheme in crate::schemes::BUILT_IN {
             colors::set_scheme(scheme);
             let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
             for category in Category::ALL {

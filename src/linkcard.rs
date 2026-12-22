@@ -130,11 +130,11 @@ mod tests {
     }
 
     #[test]
-    fn the_card_builds_in_both_schemes_and_scales() {
+    fn the_card_builds_in_every_scheme_and_scales() {
         use crate::colors::{self, Scheme};
         let pending = Pending::new("https://paypal.com", "https://evil.example/", Why::TextDiffers);
         let idn = Pending::new("click", "https://аррӏе.com/", Why::IdnHost);
-        for (scheme, percent) in [(Scheme::PatinaDark, 70), (Scheme::PatinaLight, 200), (Scheme::PatinaDark, 100)] {
+        for (scheme, percent) in crate::schemes::all_cases() {
             colors::set_scheme(scheme);
             theme::dim::set_ui_scale(percent);
             for shown in [None, Some(0), Some(1)] {

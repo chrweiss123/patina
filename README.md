@@ -359,7 +359,7 @@ cannot be changed) starts your usual shell, exactly as Patina always did.
   same directory. The start directory of a profile only counts for new tabs.
 * The session remembers the profile **name** per pane. A profile that no
   longer exists gives the default profile, quietly (one line in the log).
-* **Colour scheme** (Global, Dark, Light, System) paints the terminal text area
+* **Colour scheme** (Global, System or any of the [colour schemes](#colour-schemes)) paints the terminal text area
   of that profile's panes (and the pane's own surface) in that scheme; the
   window, its bars and dialogs always follow the global scheme.
   "System" follows the window when it follows the system, otherwise it is the
@@ -396,7 +396,7 @@ name = "Work"                    # unique, at most 40 characters
 shell = "/usr/bin/zsh"           # program name or absolute path; "" = your usual shell
 args = ["-l"]
 cwd = "~/work"                   # absolute or ~/...; "" = the directory of the current pane
-scheme = "patina-light"          # "global" (or ""), "patina-dark", "patina-light", "system"
+scheme = "patina-light"          # "global" (or ""), "system", or any scheme id (see Colour schemes)
 env = ["EDITOR=vim", "AWS_PROFILE=staging"]   # NAME=value; no secrets, plain text!
 ```
 
@@ -555,6 +555,128 @@ any list of host names: paste it from a spreadsheet, a ticket or a file.
 - Ctrl+Enter or "Open" opens one host in a new pane, several as a group (see
   above). Esc cancels.
 
+## Colour schemes
+
+Besides **Patina Dark** and **Patina Light** (and "Follow system", which always
+picks one of these two) there are five more built-in schemes, each with all 16
+ANSI colours, the terminal colours and every colour of the interface:
+
+| Scheme          | Kind  | Id              | Notes                                                       |
+|-----------------|-------|-----------------|-------------------------------------------------------------|
+| Blue White      | light | `blue-white`    | white and blue-grey surfaces, blue accent                   |
+| Deep Blue       | dark  | `deep-blue`     | dark navy surfaces, blue accent                             |
+| Graphite        | dark  | `graphite`      | neutral grey without a colour cast, cyan accent             |
+| Paper           | light | `paper`         | neutral off-white (not the warm Patina Light), violet accent |
+| High Contrast   | dark  | `high-contrast` | pure black, white text, yellow accent, strong borders; main text pairs at 7:1 or more |
+
+Only the Patina schemes use the verdigris brand accent. Every text pair of the
+new schemes reaches a contrast of at least 4.5:1 (WCAG); the ANSI colour that
+stands for the background (black on dark, white on light schemes) needs 3:1.
+Patina Dark and Light keep exactly the colours of the original designs.
+
+Choose a scheme under **Settings, Appearance** (cards with a preview; the arrow
+keys move through them), in the **command palette** ("Color scheme: ...") or in
+the config file (`scheme = "graphite"`). A profile can use any scheme for its
+terminal area (see [Profiles](#profiles)).
+
+### Your own schemes
+
+Put a TOML file into `$XDG_CONFIG_HOME/patina/themes/` (by default
+`~/.config/patina/themes/`; Patina never creates the folder or any file in it).
+The file name without `.toml` (letters, digits, `-`, `_`) becomes the id
+`custom:<name>` in lower case, e.g. `plum.toml` is `custom:plum`; use it as
+`scheme = "custom:plum"` in the config file or pick it in the settings, where
+it appears after the built-in schemes. New, changed and removed files are
+picked up within about two seconds, no restart needed. If the scheme in use is
+removed, Patina Dark is used (a profile falls back to the global scheme) and a
+notice says so.
+
+Only `name` is required. Everything you do not set comes from the scheme you
+`extends` (a built-in id) or, without `extends`, from Patina Dark (or Patina
+Light when `light = true`). Setting `accent` also derives the translucent
+accent colours (soft fill, border, glow) unless you set them too. Colours are
+`"#RRGGBB"`; in `[colors]` also `"#RRGGBBAA"` (alpha) is allowed.
+
+```toml
+name = "Plum"               # required, at most 40 characters
+light = false               # light schemes get dark-on-light treatment; default: like `extends`, else false
+extends = "deep-blue"       # optional: patina-dark, patina-light, blue-white, deep-blue, graphite, paper, high-contrast
+
+[colors]                    # the interface; all keys are optional
+window = "#0a101e"          # behind the panes and the title bar
+pane = "#0e1628"            # pane background (also the terminal background)
+pane_excluded = "#0c1322"   # a pane that is left out of a broadcast
+card = "#17223a"            # menus, dialogs, cards
+scrim = "#04070f99"         # dimming behind dialogs
+banner = "#13253f"          # update banner
+line_subtle = "#dbe6ff12"   # pane border
+line = "#dbe6ff1a"          # card border
+line_divider = "#dbe6ff14"
+line_strong = "#dbe6ff29"
+fill_subtle = "#dbe6ff0f"   # hover fills and neutral buttons
+fill_faint = "#dbe6ff12"
+fill_button = "#dbe6ff14"
+fill_button_hover = "#dbe6ff21"
+inset = "#0000002e"         # dark area inside a card
+text = "#e8eefa"
+text_secondary = "#bfcbe0"
+text_tertiary = "#9aa8c2"
+text_weak = "#8493b0"
+text_icon = "#cdd7ea"
+link = "#8fb4ff"
+link_hover = "#b8d0ff"
+accent = "#c06ad8"          # fill of the accent (selection, switches, primary buttons)
+accent_hover = "#d58be8"
+accent_text = "#e0a6f0"     # accent as text or icon
+accent_soft = "#c06ad829"
+accent_soft_strong = "#c06ad82e"
+accent_border = "#c06ad899"
+accent_border_soft = "#c06ad880"
+accent_glow = "#c06ad81f"
+on_accent = "#0a101e"       # text on an accent fill
+focus_ring = "#e0a6f0"
+copper = "#b87333"          # broadcast
+copper_hover = "#c98a4b"
+copper_text = "#c98a4b"
+copper_text_strong = "#e3b07a"
+copper_soft = "#c98a4b2e"
+copper_border = "#c98a4bb3"
+copper_border_soft = "#c98a4b80"
+copper_glow = "#c98a4b1f"
+on_copper = "#0a101e"
+danger = "#ff9a8f"          # warning and live text
+danger_soft = "#ff7b6e29"
+danger_soft_strong = "#ff7b6e3d"
+info = "#7fd0e8"
+info_soft = "#5fb8d624"
+shadow = "#0000008c"
+
+[terminal]                  # the terminal area; "#RRGGBB" only
+foreground = "#e3eaf8"      # default: `text` when set, else from the base
+background = "#0e1628"      # default: `pane`
+cursor = "#b87333"          # default: `copper` when set, else from the base
+selection = "#1f3358"
+search_match = "#5a4a24"
+search_match_active = "#b87333"
+# the 16 ANSI colours, either as a list (in order black, red, green, yellow,
+# blue, magenta, cyan, white, then the bright ones) ...
+ansi = ["#5a6a90", "#ff7b72", "#7ee08f", "#f0c674", "#7aa7ff", "#d49bf0", "#6fd6e6", "#cfd8ea",
+        "#6b7aa0", "#ff9a92", "#a0f0ac", "#ffd98f", "#9cc0ff", "#e2b4ff", "#9aebf5", "#ffffff"]
+# ... or single colours by name (they win over the list):
+# red = "#ff6060"            # black red green yellow blue magenta cyan white and bright_<name>
+```
+
+Problems never stop Patina. A value that is not usable (bad hex, wrong type,
+unknown key) is skipped and the base value stays; a file without a usable name,
+a name that another scheme already has, a file over 32 KB, a link or other
+non-regular file, or a file name with other characters is skipped as a whole.
+Each file with problems gives one notice with its name and the reasons (never
+the values), and the log gets the file name and the kind of problem only. At
+most 32 files are used; files that do not end in `.toml` and folders are
+ignored. A scheme whose text, accent text, warning text or terminal colours fall
+below 4.5:1 is still used, with a warning in the notice. Symbolic links are not
+followed (a link is reported).
+
 ## Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or
@@ -567,7 +689,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | General            | Check for updates      | on / off                                            |
 | General            | Restore session        | on / off                                            |
 | General            | Animations             | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
-| Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system            |
+| Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](#colour-schemes)) |
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
 | Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop) |
@@ -632,7 +754,7 @@ animations = true          # subtle fades; see Troubleshooting
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
 
 [appearance]
-scheme = "patina-dark"     # "patina-dark", "patina-light", "system"
+scheme = "patina-dark"     # "system", a scheme id (see Colour schemes) or "custom:<file name>"
 # font_family = "DejaVu Sans Mono"   # unset = bundled JetBrains Mono
 font_size = 14.0           # 8 to 32; also the zoom level
 ui_scale = 100             # interface size in percent, 70 to 200
@@ -878,4 +1000,4 @@ selectable alternative. Licenses (SIL OFL 1.1 / Bitstream Vera): `LICENSE-Inter.
 
 ## Not yet included
 
-Custom colour schemes, saving of screen contents (by design).
+Saving of screen contents (by design).

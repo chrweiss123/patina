@@ -44,7 +44,7 @@ const fn hexa(v: u32, alpha: f32) -> Color {
 
 /// All design colors of one scheme. Fields with an alpha are meant to be drawn
 /// over a surface; use [`over`] to resolve them (e.g. for contrast checks).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     // Surfaces
     /// Window background (behind the panes and the title bar).
@@ -258,10 +258,7 @@ pub static LIGHT: Tokens = Tokens {
 /// The tokens of a given scheme, independent of the active one (for the scheme
 /// preview cards in the settings).
 pub fn tokens_for(scheme: Scheme) -> &'static Tokens {
-    match scheme {
-        Scheme::PatinaDark => &DARK,
-        Scheme::PatinaLight => &LIGHT,
-    }
+    scheme.tokens()
 }
 
 /// The tokens of the active scheme.

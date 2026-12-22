@@ -14,12 +14,12 @@ use std::time::{Duration, Instant};
 use iced::widget::{button, column, container, row, space, text, text_editor};
 use iced::{Element, Length, Subscription};
 
-use crate::config::{SchemeSetting, Settings};
+use crate::config::Settings;
 use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::profiles::{self, Profile, Profiles};
-use crate::settings_pages::{button_of, error_hint, field, page, section, segmented, setting};
+use crate::settings_pages::{button_of, error_hint, field, page, profile_scheme_pick, section, setting};
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
 
@@ -463,16 +463,10 @@ fn editor_section<'a>(state: &'a State, profiles: &'a Profiles, index: usize, pr
     }
 
     // Colour scheme of the terminal area.
-    let schemes = vec![
-        (None, tr("Global").to_owned()),
-        (Some(SchemeSetting::PatinaDark), tr("Dark").to_owned()),
-        (Some(SchemeSetting::PatinaLight), tr("Light").to_owned()),
-        (Some(SchemeSetting::System), tr("System").to_owned()),
-    ];
     rows.push(setting(
         tr("Color scheme").to_owned(),
         Some(tr("Colors of the terminal text area of its panes. Global: the scheme from Appearance.").to_owned()),
-        segmented(schemes, profile.scheme, move |scheme| Change::ProfileScheme(index, scheme)),
+        profile_scheme_pick(profile.scheme, move |scheme| Change::ProfileScheme(index, scheme)),
     ));
 
     // Environment.
@@ -538,6 +532,7 @@ fn name_problem(state: &State, profiles: &Profiles, index: usize) -> Option<prof
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SchemeSetting;
     use crate::keymap::Keymap;
     use crate::settings_ui::{Message as UiMessage, Outcome, State as UiState};
 
@@ -747,7 +742,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_builds_in_both_schemes_scales_and_languages() {
+    fn the_page_builds_in_every_scheme_scales_and_languages() {
         use crate::colors::{self, Scheme};
         let _ = crate::view::measure_cell(14.0);
         let mut settings = settings_with(&["Work", "Play"]);
@@ -756,7 +751,7 @@ mod tests {
         settings.profiles.default = "Play".into();
         for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             crate::i18n::set_language(language);
-            for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+            for scheme in crate::schemes::BUILT_IN {
                 colors::set_scheme(scheme);
                 for scale in [70, 200] {
                     theme::dim::with_ui_scale(scale, || {
@@ -781,6 +776,38 @@ mod tests {
         }
         colors::set_scheme(Scheme::PatinaDark);
         crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+
+    #[test]
+    fn the_scheme_list_of_a_profile_steps_through_every_scheme_with_the_arrow_keys() {
+        use crate::focus::Scope;
+        use crate::settings_ui::Category;
+        let mut settings = settings_with(&["Work"]);
+        let choices = crate::settings_pages::scheme_choices();
+        for position in 0..=choices.len() {
+            // Position 0 is "Global" (no scheme of its own), the others follow the cards.
+            settings.profiles.list[0].scheme = position.checked_sub(1).map(|i| choices[i].0);
+            let mut ui = state();
+            ui.category = Category::Profiles;
+            ui.profiles.open(&settings);
+            ui.profiles.selected = Some(0);
+            ui.profiles.load(&settings);
+            ui.rebuild(&settings, &Keymap::default());
+            let slots = focus::slots(Scope::Settings);
+            let steps: Vec<(usize, Option<UiMessage>, Option<UiMessage>)> = (0..slots.len())
+                .filter(|&i| slots[i].kind == focus::Kind::Adjust)
+                .map(|i| (i, focus::adjust::<UiMessage>(Scope::Settings, i, -1), focus::adjust::<UiMessage>(Scope::Settings, i, 1)))
+                .filter(|(_, less, more)| {
+                    [less, more].into_iter().flatten().any(|message| matches!(message, UiMessage::Set(Change::ProfileScheme(0, _))))
+                })
+                .collect();
+            assert_eq!(steps.len(), 1, "one scheme list on the page");
+            let (_, less, more) = &steps[0];
+            let message = |value: Option<crate::config::SchemeSetting>| Some(UiMessage::Set(Change::ProfileScheme(0, value)));
+            let at = |i: usize| if i == 0 { None } else { Some(choices[i - 1].0) };
+            assert_eq!(*less, if position == 0 { None } else { message(at(position - 1)) }, "left from {position}");
+            assert_eq!(*more, if position == choices.len() { None } else { message(at(position + 1)) }, "right from {position}");
+        }
     }
 
     #[test]

@@ -12,19 +12,15 @@ use alacritty_terminal::vte::ansi::{Color, Rgb};
 use iced::Color as Rgba;
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
-/// A selectable color scheme.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scheme {
-    PatinaDark,
-    PatinaLight,
-}
+pub use crate::schemes::Scheme;
 
 /// The terminal colors of one scheme (base colors, ANSI 16, selection, search).
 /// UI colors (surfaces, text, accents) live in `theme`; the terminal background is
 /// the theme's pane color.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     /// Default text color.
     pub foreground: Rgb,
@@ -116,16 +112,18 @@ pub static PATINA_LIGHT: Palette = Palette {
     search_match_active: COPPER_LIGHT,
 };
 
-static CURRENT: AtomicU8 = AtomicU8::new(0);
+static CURRENT: RwLock<Scheme> = RwLock::new(Scheme::PatinaDark);
 
 /// Sets the active scheme (takes effect on the next redraw).
 pub fn set_scheme(scheme: Scheme) {
-    CURRENT.store(scheme as u8, Ordering::Relaxed);
+    if let Ok(mut current) = CURRENT.write() {
+        *current = scheme;
+    }
 }
 
 /// The active scheme.
 pub fn scheme() -> Scheme {
-    if CURRENT.load(Ordering::Relaxed) == Scheme::PatinaLight as u8 { Scheme::PatinaLight } else { Scheme::PatinaDark }
+    CURRENT.read().map_or(Scheme::PatinaDark, |current| *current)
 }
 
 /// The active palette.
@@ -135,10 +133,7 @@ pub fn palette() -> &'static Palette {
 
 /// The palette of a scheme (a pane whose profile has its own scheme draws with it).
 pub fn palette_of(scheme: Scheme) -> &'static Palette {
-    match scheme {
-        Scheme::PatinaDark => &PATINA_DARK,
-        Scheme::PatinaLight => &PATINA_LIGHT,
-    }
+    scheme.palette()
 }
 
 /// Resolves a configured scheme: `None` means "follow the system" and is
@@ -485,7 +480,8 @@ mod tests {
 
     #[test]
     fn system_scheme_decision() {
-        use Scheme::{PatinaDark as D, PatinaLight as L};
+        const D: Scheme = Scheme::PatinaDark;
+        const L: Scheme = Scheme::PatinaLight;
         let none = || None;
         let theme = |name: &'static str| move || Some(name.to_owned());
         let unused = || -> Option<String> { panic!("gtk-theme must not be queried") };
@@ -512,7 +508,8 @@ mod tests {
 
     #[test]
     fn recheck_decision_tells_no_answer_from_no_preference() {
-        use Scheme::{PatinaDark as D, PatinaLight as L};
+        const D: Scheme = Scheme::PatinaDark;
+        const L: Scheme = Scheme::PatinaLight;
         let unused = || -> Option<String> { panic!("gtk-theme must not be queried") };
         let theme = |name: &'static str| move || Some(name.to_owned());
         // Answers.
@@ -533,7 +530,8 @@ mod tests {
 
     #[test]
     fn scheme_changes_are_detected() {
-        use Scheme::{PatinaDark as D, PatinaLight as L};
+        const D: Scheme = Scheme::PatinaDark;
+        const L: Scheme = Scheme::PatinaLight;
         assert_eq!(scheme_change(D, Some(L)), Some(L));
         assert_eq!(scheme_change(L, Some(D)), Some(D));
         assert_eq!(scheme_change(D, Some(D)), None);

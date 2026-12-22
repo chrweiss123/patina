@@ -434,9 +434,9 @@ mod tests {
     }
 
     #[test]
-    fn the_card_builds_in_both_schemes_at_other_scales_and_in_german() {
+    fn the_card_builds_in_every_scheme_at_other_scales_and_in_german() {
         use crate::colors::{self, Scheme};
-        let cases = [(Scheme::PatinaDark, 100), (Scheme::PatinaLight, 100), (Scheme::PatinaDark, 70), (Scheme::PatinaLight, 200)];
+        let cases = crate::schemes::all_cases();
         for (scheme, percent) in cases {
             colors::set_scheme(scheme);
             theme::dim::set_ui_scale(percent);

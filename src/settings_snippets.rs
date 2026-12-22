@@ -602,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_builds_in_both_schemes_scales_and_languages() {
+    fn the_page_builds_in_every_scheme_scales_and_languages() {
         use crate::colors::{self, Scheme};
         let _ = crate::view::measure_cell(14.0);
         let mut settings = settings_with(&["Work", "Play"]);
@@ -610,7 +610,7 @@ mod tests {
         settings.snippets.list[0].description = "long ".repeat(30);
         for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             crate::i18n::set_language(language);
-            for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+            for scheme in crate::schemes::BUILT_IN {
                 colors::set_scheme(scheme);
                 for scale in [70, 200] {
                     theme::dim::with_ui_scale(scale, || {

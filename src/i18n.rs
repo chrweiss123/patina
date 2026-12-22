@@ -28,12 +28,13 @@ mod de_profiles;
 mod de_recording;
 mod de_settings;
 mod de_links;
+mod de_schemes;
 mod de_snippets;
 mod de_keysui;
 mod de_terminal;
 mod de_whatsnew;
 
-const TABLES: [&[(&str, &str)]; 22] = [
+const TABLES: [&[(&str, &str)]; 23] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -56,6 +57,7 @@ const TABLES: [&[(&str, &str)]; 22] = [
     de_profiles::ENTRIES,
     de_links::ENTRIES,
     de_snippets::ENTRIES,
+    de_schemes::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

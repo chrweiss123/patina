@@ -269,12 +269,12 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_builds_in_both_schemes_and_scales() {
+    fn the_menu_builds_in_every_scheme_and_scales() {
         use crate::colors::{self, Scheme};
         let _ = crate::view::measure_cell(14.0);
         let many: Vec<String> = (0..40).map(|n| format!("Profile {n}")).collect();
         let names: Vec<&str> = many.iter().map(String::as_str).collect();
-        for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+        for scheme in crate::schemes::BUILT_IN {
             colors::set_scheme(scheme);
             for scale in [70, 200] {
                 theme::dim::with_ui_scale(scale, || {

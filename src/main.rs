@@ -40,6 +40,7 @@ mod picker;
 mod profile_menu;
 mod profiles;
 mod recorder;
+mod schemes;
 mod search;
 mod session;
 mod session_state;
@@ -55,6 +56,7 @@ mod snippet_card;
 mod snippets;
 mod startup;
 mod tap;
+mod themefile;
 mod theme;
 mod titlebar;
 mod updater;
@@ -345,6 +347,10 @@ struct App {
     snippets_stamp: Option<config::Stamp>,
     /// Backups of the snippets file written by this process.
     snippet_backups: config::Backups,
+    /// The folder of custom color scheme files (next to the config file) to watch; `None` in tests.
+    themes_dir: Option<PathBuf>,
+    /// State of that folder when it was last read (names, times and sizes of its files).
+    themes_stamp: Option<config::Stamp>,
     /// The open card asking for the values of a snippet's placeholders, otherwise `None`.
     snippet_card: Option<snippet_card::State>,
     /// The values typed for each snippet's placeholders, for the next use (kept in memory only:
@@ -563,7 +569,10 @@ enum Zoom {
 impl App {
     fn new() -> (Self, Task<Message>) {
         let config_path = config::config_path();
-        let report = config_path.as_deref().map_or_else(config::LoadReport::default, config::load_from);
+        // The custom color schemes first: the settings refer to them by id.
+        let theme_notices = themefile::reload(config_path.as_deref().map(themefile::beside).as_deref());
+        let mut report = config_path.as_deref().map_or_else(config::LoadReport::default, config::load_from);
+        report.notices.splice(0..0, theme_notices);
         let restore = report.settings.general.restore_session;
         log::info!(
             "Patina {} started ({}, scheme {}, language {}, session restore {})",
@@ -579,10 +588,25 @@ impl App {
         let (app, task) = Self::build(None, config_path, report, session_state::default_file(), restore);
         #[cfg(debug_assertions)]
         let (app, task) = app.debug_group(task);
+        #[cfg(debug_assertions)]
+        let app = app.debug_settings_page();
         let mut app = app;
         // The system's animation setting is asked once now, in the background.
         let system = app.check_system_animations(Instant::now());
         (app, Task::batch([task, startup::finish(), system]))
+    }
+
+    /// Debug builds only: `PATINA_DEBUG_PAGE=appearance` (or another page name) opens the settings on
+    /// that page at start, for screenshots in a headless session.
+    #[cfg(debug_assertions)]
+    fn debug_settings_page(mut self) -> Self {
+        let wanted = std::env::var("PATINA_DEBUG_PAGE").ok().map(|name| name.to_ascii_lowercase());
+        let page = wanted.and_then(|name| settings_ui::Category::ALL.into_iter().find(|category| format!("{category:?}").to_ascii_lowercase() == name));
+        if let Some(category) = page {
+            self.open_settings();
+            let _ = self.settings_message(settings_ui::Message::Select(category));
+        }
+        self
     }
 
     /// Debug builds only: `PATINA_DEBUG_GROUP="name:n"` opens a group of n `sh` panes.
@@ -621,6 +645,7 @@ impl App {
         let config::LoadReport { mut settings, mut notices } = report;
         // The snippets live in their own file next to the config file (none without one: tests).
         let snippets_path = config_path.as_deref().map(snippets::path_beside);
+        let themes_dir = config_path.as_deref().map(themefile::beside);
         if let Some(path) = &snippets_path {
             match snippets::reload_from(path) {
                 snippets::Reload::Loaded(loaded) => {
@@ -687,6 +712,8 @@ impl App {
             config_backups: config::Backups::default(),
             snippets_stamp: snippets_path.as_deref().and_then(config::stamp_of),
             snippets_path,
+            themes_stamp: themes_dir.as_deref().and_then(config::stamp_of),
+            themes_dir,
             snippet_backups: config::Backups::default(),
             snippet_card: None,
             snippet_values: HashMap::new(),
@@ -1548,6 +1575,7 @@ impl App {
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::ConfigPoll => {
+                self.reload_themes();
                 self.reload_settings();
                 self.reload_snippets();
                 return Task::none();
@@ -1682,8 +1710,8 @@ impl App {
                     TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
                     TermEvent::ColorRequest(index, format) => {
                         let palette = scheme.map_or_else(colors::palette, colors::palette_of);
-                        let color = colors::rgb_for_index_in(palette, index, pane.session.term.lock().colors());
-                        pane.session.write(format(color).into_bytes());
+                        let answer = color_answer(palette, index, pane.session.term.lock().colors(), &*format);
+                        pane.session.write(answer.into_bytes());
                     }
                     TermEvent::TextAreaSizeRequest(format) => {
                         pane.session.write(format(pane.session.window_size()).into_bytes());
@@ -2354,11 +2382,7 @@ impl App {
         let scheme = self.settings.appearance.scheme;
         if self.applied_scheme != Some(scheme) {
             self.applied_scheme = Some(scheme);
-            self.apply_scheme(colors::resolve_scheme(match scheme {
-                config::SchemeSetting::PatinaDark => Some(colors::Scheme::PatinaDark),
-                config::SchemeSetting::PatinaLight => Some(colors::Scheme::PatinaLight),
-                config::SchemeSetting::System => None,
-            }));
+            self.apply_scheme(colors::resolve_scheme(scheme.scheme()));
         }
         // Rebuilding only for changed overrides keeps dismissed notices from coming back.
         if self.applied_keys.as_ref() != Some(&self.settings.keys) {
@@ -2401,6 +2425,69 @@ impl App {
                     config::SaveError::BackupInUse(_) => "an earlier backup is in the way".to_owned(),
                 });
                 self.add_notice(err.notice())
+            }
+        }
+    }
+
+    /// Re-reads the color scheme files if the folder changed. A scheme that is in use and was edited
+    /// takes its new colours; one that is gone gives way to Patina Dark (or the global scheme).
+    fn reload_themes(&mut self) {
+        let Some(dir) = self.themes_dir.clone() else {
+            return;
+        };
+        let stamp = config::stamp_of(&dir);
+        if stamp == self.themes_stamp {
+            return;
+        }
+        self.themes_stamp = stamp;
+        for notice in themefile::reload(Some(&dir)) {
+            self.add_notice(notice);
+        }
+        self.refresh_scheme_settings();
+    }
+
+    /// Makes the settings' scheme handles the current versions (see `schemes::current_version`).
+    fn refresh_scheme_settings(&mut self) {
+        let mut gone: Vec<&'static str> = Vec::new();
+        let mut changed = false;
+        let appearance = self.settings.appearance.scheme;
+        match appearance.refreshed() {
+            Some(now) => {
+                changed |= now != appearance;
+                self.settings.appearance.scheme = now;
+            }
+            None => {
+                if let config::SchemeSetting::Named(scheme) = appearance {
+                    gone.push(scheme.name());
+                }
+                self.settings.appearance.scheme = config::SchemeSetting::PatinaDark;
+                changed = true;
+            }
+        }
+        for profile in &mut self.settings.profiles.list {
+            let Some(setting) = profile.scheme else { continue };
+            match setting.refreshed() {
+                Some(now) => {
+                    changed |= now != setting;
+                    profile.scheme = Some(now);
+                }
+                None => {
+                    if let config::SchemeSetting::Named(scheme) = setting {
+                        gone.push(scheme.name());
+                    }
+                    profile.scheme = None;
+                    changed = true;
+                }
+            }
+        }
+        gone.dedup();
+        for name in gone {
+            self.add_notice(i18n::fill(tr("The color scheme '{name}' is gone; Patina Dark or the global scheme is used."), &[("name", name)]));
+        }
+        if changed {
+            self.apply_settings();
+            if let Some(dialog) = &mut self.settings_dialog {
+                dialog.settings_reloaded(&self.settings);
             }
         }
     }
@@ -3133,8 +3220,9 @@ impl App {
         if let Some(dialog) = &self.settings_dialog {
             subscriptions.push(dialog.subscription().map(Message::Settings));
         }
-        // One timer watches the config file and the snippets file.
-        let watched: Vec<PathBuf> = self.config_path.iter().chain(self.snippets_path.iter()).cloned().collect();
+        // One timer watches the config file, the snippets file and the folder of color scheme files.
+        let watched: Vec<PathBuf> =
+            self.config_path.iter().chain(self.snippets_path.iter()).chain(self.themes_dir.iter()).cloned().collect();
         if !watched.is_empty() {
             subscriptions.push(config::poll(watched).map(|()| Message::ConfigPoll));
         }
@@ -3151,14 +3239,13 @@ impl App {
     fn pane_scheme(&self, pane: &Pane) -> Option<colors::Scheme> {
         let profile = self.settings.profiles.get(pane.profile.as_deref()?)?;
         match profile.scheme? {
-            config::SchemeSetting::PatinaDark => Some(colors::Scheme::PatinaDark),
-            config::SchemeSetting::PatinaLight => Some(colors::Scheme::PatinaLight),
             // "Follow the system" follows the window when it does; otherwise the desktop's
             // scheme as it was when the profile's setting was applied.
             config::SchemeSetting::System => Some(match self.settings.appearance.scheme {
                 config::SchemeSetting::System => colors::scheme(),
                 _ => self.system_scheme.unwrap_or(colors::scheme()),
             }),
+            fixed => fixed.scheme(),
         }
     }
 
@@ -3190,12 +3277,8 @@ impl App {
 
     fn theme(&self) -> Theme {
         let t = theme::tokens();
-        let name = match colors::scheme() {
-            colors::Scheme::PatinaDark => "Patina Dark",
-            colors::Scheme::PatinaLight => "Patina Light",
-        };
         Theme::custom(
-            name,
+            colors::scheme().name(),
             iced::theme::Palette {
                 background: t.window,
                 text: t.text,
@@ -3217,6 +3300,12 @@ impl App {
             }
         }
     }
+}
+
+/// The answer to a program's question about a colour (OSC 4, 10, 11, 12): the colour the pane is
+/// drawn in, in the format the program asked for.
+fn color_answer(palette: &colors::Palette, index: usize, overrides: &alacritty_terminal::term::color::Colors, format: &(dyn Fn(Rgb) -> String + Send + Sync)) -> String {
+    format(colors::rgb_for_index_in(palette, index, overrides))
 }
 
 /// Names of the saved host lists (an unreadable file: none).
@@ -4305,6 +4394,7 @@ impl App {
                 .iter()
                 .map(|snippet| palette_entries::SnippetInfo { name: snippet.name.clone(), hint: snippets::hint_of(snippet) })
                 .collect(),
+            scheme: self.settings.appearance.scheme,
         }
     }
 
@@ -4435,6 +4525,14 @@ impl App {
                 self.new_tab_with(Some(&name));
                 Task::none()
             }
+            Command::SetScheme(id) => match config::SchemeSetting::from_id(&id) {
+                // The same change as choosing the card in the settings (saved after a short while).
+                Some(setting) => {
+                    let settings = settings_ui::Change::Scheme(setting).applied_to(&self.settings);
+                    self.update_message(Message::SettingsChanged(settings))
+                }
+                None => Task::none(),
+            },
             Command::ToggleRecording => {
                 let id = self.focused().id;
                 self.toggle_recording(id)
@@ -5621,9 +5719,9 @@ mod tests {
     }
 
     #[test]
-    fn every_overlay_builds_in_both_schemes() {
+    fn every_overlay_builds_in_every_scheme() {
         // Also at other interface scales (the first is the default look).
-        let cases = [(colors::Scheme::PatinaDark, 100), (colors::Scheme::PatinaLight, 100), (colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)];
+        let cases = crate::schemes::all_cases();
         for (scheme, percent) in cases {
             colors::set_scheme(scheme);
             let mut app = app();
@@ -8568,8 +8666,8 @@ mod tests {
     }
 
     #[test]
-    fn maximised_and_drag_views_build_in_both_schemes() {
-        let cases = [(colors::Scheme::PatinaDark, 100), (colors::Scheme::PatinaLight, 100), (colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)];
+    fn maximised_and_drag_views_build_in_every_scheme() {
+        let cases = crate::schemes::all_cases();
         for (scheme, percent) in cases {
             colors::set_scheme(scheme);
             theme::dim::set_ui_scale(percent);
@@ -9027,11 +9125,11 @@ mod tests {
     }
 
     #[test]
-    fn the_link_question_builds_in_both_schemes_scales_and_languages() {
+    fn the_link_question_builds_in_every_scheme_scales_and_languages() {
         let pending = linkcard::Pending::new("https://paypal.com", "https://evil.example/", hyperlinks::Why::TextDiffers);
         for lang in [i18n::Lang::En, i18n::Lang::De] {
             i18n::set_language(lang);
-            for (scheme, percent) in [(colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)] {
+            for (scheme, percent) in crate::schemes::scale_cases() {
                 colors::set_scheme(scheme);
                 theme::dim::set_ui_scale(percent);
                 for shown in [None, Some(0), Some(1)] {
@@ -9045,9 +9143,9 @@ mod tests {
     }
 
     #[test]
-    fn the_confirmations_build_with_the_ring_in_both_schemes_and_scales() {
+    fn the_confirmations_build_with_the_ring_in_every_scheme_and_scales() {
         let app = app();
-        for (scheme, percent) in [(colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)] {
+        for (scheme, percent) in crate::schemes::scale_cases() {
             colors::set_scheme(scheme);
             theme::dim::set_ui_scale(percent);
             for shown in [None, Some(0), Some(1)] {
@@ -9296,13 +9394,13 @@ mod tests {
     }
 
     #[test]
-    fn the_card_appears_with_a_fade_and_builds_in_both_schemes() {
+    fn the_card_appears_with_a_fade_and_builds_in_every_scheme() {
         let mut app = animated_app();
         let _ = app.update(Message::AnimTick);
         let _ = app.open_whats_new();
         let _ = app.update(Message::AnimTick);
         assert!(app.anims.is_active(), "the card fades in");
-        for (scheme, percent) in [(colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)] {
+        for (scheme, percent) in crate::schemes::scale_cases() {
             colors::set_scheme(scheme);
             theme::dim::set_ui_scale(percent);
             let _ = app.view();
@@ -9634,9 +9732,9 @@ mod tests {
     }
 
     #[test]
-    fn the_rec_pill_builds_in_both_schemes_and_scales() {
+    fn the_rec_pill_builds_in_every_scheme_and_scales() {
         let dir = recording_dir("view");
-        let cases = [(colors::Scheme::PatinaDark, 100), (colors::Scheme::PatinaLight, 100), (colors::Scheme::PatinaDark, 70), (colors::Scheme::PatinaLight, 200)];
+        let cases = crate::schemes::all_cases();
         for (scheme, percent) in cases {
             colors::set_scheme(scheme);
             theme::dim::set_ui_scale(percent);
@@ -9937,7 +10035,7 @@ mod tests {
         assert_eq!(app.pane_scheme(app.focused()), None);
         // Every pane builds in both window schemes and scales.
         let _ = crate::view::measure_cell(14.0);
-        for window in [colors::Scheme::PatinaDark, colors::Scheme::PatinaLight] {
+        for window in crate::schemes::BUILT_IN {
             colors::set_scheme(window);
             for scale in [70, 200] {
                 theme::dim::with_ui_scale(scale, || {
@@ -9946,6 +10044,139 @@ mod tests {
             }
         }
         colors::set_scheme(colors::Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn every_built_in_scheme_applies_from_the_settings_and_the_palette() {
+        let _reset = ResetScheme;
+        let mut app = app();
+        for scheme in schemes::BUILT_IN {
+            let setting = config::SchemeSetting::from_scheme(scheme);
+            let _ = app.run_command(palette_entries::Command::SetScheme(setting.id().to_owned()));
+            assert_eq!(app.settings.appearance.scheme, setting, "{}", scheme.id());
+            assert_eq!(colors::scheme(), scheme);
+            assert_eq!(theme::tokens().window, scheme.tokens().window);
+            assert_eq!(colors::palette().background, scheme.palette().background);
+            assert_eq!(app.theme().to_string(), scheme.name());
+            // The same change through the settings page gives the same result.
+            let mut other = App::with_shell(sh()).0;
+            ctrl_comma(&mut other);
+            let _ = other.update(Message::Settings(settings_ui::Message::Set(settings_ui::Change::Scheme(setting))));
+            assert_eq!(other.settings.appearance, app.settings.appearance);
+        }
+        // "System" is not mapped to one of the new schemes: it picks Patina Dark or Light.
+        let _ = app.run_command(palette_entries::Command::SetScheme("system".into()));
+        assert_eq!(app.settings.appearance.scheme, config::SchemeSetting::System);
+        assert!([colors::Scheme::PatinaDark, colors::Scheme::PatinaLight].contains(&colors::scheme()));
+        // An id that does not exist changes nothing.
+        let before = app.settings.clone();
+        let _ = app.run_command(palette_entries::Command::SetScheme("no-such-scheme".into()));
+        assert_eq!(app.settings, before);
+    }
+
+    #[test]
+    fn a_profile_with_a_new_scheme_paints_and_answers_colour_questions_in_it() {
+        let _reset = ResetScheme;
+        let mut app = app();
+        let mut graphite = profile("Gr");
+        graphite.scheme = Some(config::SchemeSetting::from_scheme(colors::Scheme::Graphite));
+        let mut contrast = profile("Hc");
+        contrast.scheme = Some(config::SchemeSetting::Named(colors::Scheme::HighContrast));
+        app.settings.profiles.list.extend([graphite, contrast]);
+        colors::set_scheme(colors::Scheme::Paper);
+        let format = |color: Rgb| format!("rgb:{:02x}/{:02x}/{:02x}", color.r, color.g, color.b);
+        let overrides = alacritty_terminal::term::color::Colors::default();
+        let answer = |palette: &colors::Palette, index| color_answer(palette, index, &overrides, &format);
+        app.new_tab_with(Some("Gr"));
+        let scheme = app.pane_scheme(app.focused()).expect("the profile has a scheme");
+        assert_eq!(scheme, colors::Scheme::Graphite);
+        // Index 256 is the foreground, 257 the background (OSC 10 and 11); 1 is ANSI red.
+        let palette = colors::palette_of(scheme);
+        assert_eq!(answer(palette, 257), "rgb:1a/1a/1a");
+        assert_eq!(answer(palette, 256), "rgb:e4/e4/e4");
+        assert_eq!(answer(palette, 1), "rgb:ff/7b/72");
+        app.new_tab_with(Some("Hc"));
+        let palette = colors::palette_of(app.pane_scheme(app.focused()).unwrap());
+        assert_eq!(answer(palette, 257), "rgb:00/00/00");
+        assert_eq!(answer(palette, 256), "rgb:ff/ff/ff");
+        // A pane without a scheme of its own is answered in the window's scheme.
+        app.new_tab_with(Some("Default"));
+        assert_eq!(app.pane_scheme(app.focused()), None);
+        assert_eq!(answer(colors::palette(), 257), "rgb:f6/f6/f6", "Paper");
+        // The program's own colour settings (OSC 4/11) still win.
+        let mut changed = alacritty_terminal::term::color::Colors::default();
+        changed[257] = Some(Rgb { r: 1, g: 2, b: 3 });
+        assert_eq!(color_answer(palette, 257, &changed, &format), "rgb:01/02/03");
+        // Every pane view builds with every window scheme and a profile scheme.
+        for window in schemes::BUILT_IN {
+            colors::set_scheme(window);
+            let _ = app.view();
+        }
+    }
+
+    #[test]
+    fn a_custom_scheme_follows_its_file_while_it_is_selected() {
+        let _reset = ResetScheme;
+        let dir = temp_dir("themes-hot");
+        let config_file = dir.join("patina").join("config.toml");
+        let themes = dir.join("patina").join("themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        let theme_file = themes.join("mine.toml");
+        std::fs::write(&theme_file, "name = \"Mine\"\nextends = \"graphite\"\n").unwrap();
+        std::fs::write(
+            &config_file,
+            "version = 1\n[appearance]\nscheme = \"custom:mine\"\n[[profile]]\nname = \"Mine profile\"\nscheme = \"custom:mine\"\n",
+        )
+        .unwrap();
+        // Like startup: the scheme files first, then the settings that refer to them.
+        assert!(themefile::reload(Some(&themes)).is_empty());
+        let report = config::load_from(&config_file);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let (mut app, _) = App::build(sh(), Some(config_file.clone()), report, None, true);
+        assert_eq!(colors::scheme().name(), "Mine");
+        assert_eq!(colors::scheme().tokens().window, colors::Scheme::Graphite.tokens().window);
+        assert!(app.settings.profiles.list[0].scheme.is_some());
+        assert_eq!(app.themes_dir.as_deref(), Some(themes.as_path()));
+        // Nothing changed: nothing happens (no new notice, same handle).
+        let before = colors::scheme();
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(colors::scheme(), before);
+        assert!(app.notices.is_empty());
+        // The file is edited: the new colours apply at once, in the settings and the profile.
+        std::fs::write(&theme_file, "name = \"Mine\"\nextends = \"graphite\"\n[colors]\naccent = \"#ff0000\"\n").unwrap();
+        app.themes_stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        assert_ne!(colors::scheme(), before);
+        assert_eq!(theme::tokens().verdigris, iced::Color::from_rgb8(255, 0, 0));
+        assert_eq!(app.settings.appearance.scheme.scheme(), Some(colors::scheme()));
+        assert_eq!(app.settings.profiles.list[0].scheme.and_then(|s| s.scheme()), Some(colors::scheme()));
+        // A broken value: reported, the rest still applies.
+        std::fs::write(&theme_file, "name = \"Mine\"\nextends = \"graphite\"\n[colors]\naccent = \"red\"\n").unwrap();
+        app.themes_stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(colors::scheme().name(), "Mine");
+        assert!(app.notices.iter().any(|notice| notice.contains("mine.toml") && notice.contains("accent")), "{:?}", app.notices);
+        // The file is removed while its scheme is selected: Patina Dark, the profile follows the global
+        // scheme, and a notice says so.
+        app.notices.clear();
+        std::fs::remove_file(&theme_file).unwrap();
+        app.themes_stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+        assert_eq!(app.settings.appearance.scheme, config::SchemeSetting::PatinaDark);
+        assert_eq!(app.settings.profiles.list[0].scheme, None);
+        assert!(app.notices.iter().any(|notice| notice.contains("Mine")), "{:?}", app.notices);
+        // A new file shows up in the registry (and so in the settings and the palette).
+        std::fs::write(themes.join("second.toml"), "name = \"Second\"\nlight = true\n").unwrap();
+        app.themes_stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        assert!(schemes::find("custom:second").is_some_and(|scheme| scheme.light()));
+        let entries = palette_entries::build(&app.palette_snapshot());
+        assert!(entries.iter().any(|entry| entry.id == "scheme:custom:second" && entry.title == "Color scheme: Second"));
+        let _ = app.run_command(palette_entries::Command::SetScheme("custom:second".into()));
+        assert_eq!(colors::scheme().id(), "custom:second");
+        schemes::set_custom(Vec::new());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -10272,12 +10503,12 @@ mod tests {
     }
 
     #[test]
-    fn the_snippet_overlays_build_in_both_schemes_scales_and_languages() {
+    fn the_snippet_overlays_build_in_every_scheme_scales_and_languages() {
         use crate::colors::{self, Scheme};
         let _ = crate::view::measure_cell(14.0);
         for language in [i18n::Lang::En, i18n::Lang::De] {
             i18n::set_language(language);
-            for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+            for scheme in crate::schemes::BUILT_IN {
                 colors::set_scheme(scheme);
                 for scale in [70, 200] {
                     theme::dim::with_ui_scale(scale, || {

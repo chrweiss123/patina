@@ -397,6 +397,11 @@ pub fn checkbox_mark<'a, M: 'a>(selected: bool) -> Element<'a, M> {
         .into()
 }
 
+/// The knob of a switch that is on: warm white, unless the accent is too light for that.
+fn knob_on(t: &theme::Tokens) -> Color {
+    if crate::schemes::contrast_ratio(theme::DARK.text, t.verdigris) >= 2.0 { theme::DARK.text } else { t.on_verdigris }
+}
+
 /// Style of a switch: verdigris when on, a neutral track when off.
 pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style {
     let t = theme::tokens();
@@ -407,8 +412,9 @@ pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style 
         background: Background::Color(if on { t.verdigris } else { t.fill_button_hover }),
         background_border_width: 0.0,
         background_border_color: Color::TRANSPARENT,
-        // The knob is the warm white of the dark scheme in both schemes (a dark knob on the light track reads badly).
-        foreground: Background::Color(if on { theme::DARK.text } else { t.text_tertiary }),
+        // The knob is the warm white of the dark scheme (a dark knob on the light track reads badly);
+        // on a very light accent (high contrast) it takes the dark text colour of the accent fill.
+        foreground: Background::Color(if on { knob_on(t) } else { t.text_tertiary }),
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
         text_color: Some(t.text_secondary),
@@ -511,5 +517,18 @@ mod tests {
         let middle = layer_padding(Place::Center, 0.5);
         assert!(start.top > middle.top && middle.top > 0.0);
         assert!(layer_padding(Place::Top(80.0), 0.0).top > layer_padding(Place::Top(80.0), 1.0).top);
+    }
+
+    #[test]
+    fn the_switch_knob_stays_visible_on_the_accent_in_every_scheme() {
+        use crate::schemes::{contrast_ratio, BUILT_IN};
+        for scheme in BUILT_IN {
+            let t = scheme.tokens();
+            let knob = knob_on(t);
+            assert!(contrast_ratio(knob, t.verdigris) >= 2.0, "{}: knob on the accent fill", scheme.id());
+        }
+        // The Patina schemes keep their warm white knob.
+        assert_eq!(knob_on(crate::schemes::Scheme::PatinaLight.tokens()), theme::DARK.text);
+        assert_eq!(knob_on(crate::schemes::Scheme::PatinaDark.tokens()), theme::DARK.text);
     }
 }
