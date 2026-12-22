@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What the command palette offers: the entries, built by a pure function from a
+//! snapshot of the app's state.
+//!
+//! Each kind of entry has its own producer (`actions`, `settings_pages`, `tabs`,
+//! `host_lists`); `build` calls them in the order of [`Kind`]. A later feature
+//! (profiles, snippets, "What's new", recording) adds a `Kind`, a [`Command`],
+//! a field in [`Snapshot`] and a producer — nothing else in the palette changes.
+//!
+//! An entry only names an existing [`Command`]; the app carries it out through the
+//! same code as the shortcut, menu or button of that feature (so the live warning,
+//! the confirmations and the host checks apply unchanged).
+
+use crate::i18n::{self, fill, tr, tr_in};
+use crate::keymap::{Action, Keymap};
+use crate::settings_ui::Category;
+use crate::titlebar::TabId;
+
+/// Longest title, hint or list name shown, in characters.
+const MAX_SHOWN_CHARS: usize = 80;
+/// Host lists offered (a file may hold thousands; the palette is for the first ones).
+pub const MAX_LISTS: usize = 200;
+/// Tabs offered.
+pub const MAX_TABS: usize = 200;
+
+/// The kinds of entries, in the order the palette lists them without a query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    Action,
+    Tab,
+    Settings,
+    HostList,
+}
+
+impl Kind {
+    /// The small tag at the end of a row; actions need none.
+    pub fn tag(self) -> Option<&'static str> {
+        match self {
+            Kind::Action => None,
+            Kind::Tab => Some(tr("Tab")),
+            Kind::Settings => Some(tr("Settings")),
+            Kind::HostList => Some(tr("Host list")),
+        }
+    }
+
+    /// The tag's English text (the other language is searched too).
+    fn english_tag(self) -> Option<&'static str> {
+        match self {
+            Kind::Action => None,
+            Kind::Tab => Some("Tab"),
+            Kind::Settings => Some("Settings"),
+            Kind::HostList => Some("Host list"),
+        }
+    }
+}
+
+/// What running an entry does. Each variant is an existing feature of the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Anything the keyboard shortcuts can do.
+    Action(Action),
+    /// The settings dialog on one page.
+    SettingsPage(Category),
+    /// The "Open hosts" dialog, filled with a saved host list (the user still presses "Open").
+    OpenHostList(String),
+    /// Show a tab.
+    SwitchTab(TabId),
+}
+
+/// One line of the palette.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaletteEntry {
+    /// Stable across openings (for the "recently used" order): `action:new_tab`,
+    /// `settings:appearance`, `list:<name>`, `tab:<id>`.
+    pub id: String,
+    pub kind: Kind,
+    /// In the current language, plain text.
+    pub title: String,
+    /// The title in the other language, searched but not shown.
+    pub alt_title: Option<String>,
+    /// Second line of text (host, group, count), plain text.
+    pub hint: Option<String>,
+    /// The shortcut as the keymap has it now (localised, e.g. "Ctrl+Shift+T").
+    pub shortcut: Option<String>,
+    pub command: Command,
+}
+
+/// A tab as the palette sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabInfo {
+    pub id: TabId,
+    pub title: String,
+    /// The group or host the tab belongs to, if known.
+    pub detail: Option<String>,
+    pub active: bool,
+}
+
+/// A saved host list as the palette sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListInfo {
+    pub name: String,
+    pub hosts: usize,
+}
+
+/// What the entries are built from. Everything is plain data, so the building
+/// is a pure function.
+#[derive(Clone, Debug)]
+pub struct Snapshot<'a> {
+    pub keymap: &'a Keymap,
+    pub tabs: Vec<TabInfo>,
+    pub lists: Vec<ListInfo>,
+    /// The focused pane has command marks to jump between.
+    pub can_jump_prompts: bool,
+    /// The focused pane has a selection to copy.
+    pub has_selection: bool,
+    /// The visible tab has more than one pane.
+    pub several_panes: bool,
+}
+
+/// Text made harmless for a single line: control and bidirectional formatting
+/// characters removed, white space collapsed, at most 80 characters.
+pub fn plain(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control() && !is_bidi_format(*c))
+        .collect();
+    let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut shown: String = joined.chars().take(MAX_SHOWN_CHARS).collect();
+    if joined.chars().count() > MAX_SHOWN_CHARS {
+        shown.push('…');
+    }
+    shown
+}
+
+/// Characters that reorder or hide text (embeddings, overrides, isolates, marks).
+fn is_bidi_format(c: char) -> bool {
+    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+/// Why an action is not offered right now, as a rule on the snapshot.
+///
+/// Actions that cannot do anything now are hidden rather than shown disabled: a
+/// dead line in a list that is searched by typing only gets in the way.
+/// * word editing (`Ctrl+Backspace`, ...) are key presses for the shell's line editor,
+///   not commands: never offered;
+/// * the palette itself: never offered (it is open);
+/// * prompt jumps need command marks; Copy needs a selection;
+/// * next/previous/move tab need a second tab; focus moves need a second pane.
+pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
+    match action {
+        Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight | Action::CommandPalette => false,
+        Action::PrevPrompt | Action::NextPrompt => snapshot.can_jump_prompts,
+        Action::Copy => snapshot.has_selection,
+        Action::NextTab | Action::PrevTab | Action::MoveTabLeft | Action::MoveTabRight => snapshot.tabs.len() > 1,
+        Action::FocusLeft | Action::FocusRight | Action::FocusUp | Action::FocusDown => snapshot.several_panes,
+        _ => true,
+    }
+}
+
+/// All entries, in the order of their kinds.
+pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
+    let mut entries = Vec::new();
+    actions(snapshot, &mut entries);
+    tabs(snapshot, &mut entries);
+    settings_pages(&mut entries);
+    host_lists(snapshot, &mut entries);
+    entries
+}
+
+fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let other = i18n::other_language();
+    for action in Action::ALL.into_iter().filter(|action| action_offered(*action, snapshot)) {
+        out.push(PaletteEntry {
+            id: format!("action:{}", action.id()),
+            kind: Kind::Action,
+            title: action.label().to_owned(),
+            alt_title: Some(tr_in(other, action.english_label()).to_owned()),
+            hint: None,
+            shortcut: Some(snapshot.keymap.shortcut_label(action)),
+            command: Command::Action(action),
+        });
+    }
+}
+
+fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    for tab in snapshot.tabs.iter().take(MAX_TABS) {
+        let mut hint = tab.detail.as_deref().map(plain).filter(|detail| !detail.is_empty());
+        if tab.active {
+            hint = Some(match hint {
+                Some(detail) => format!("{detail} · {}", tr("current tab")),
+                None => tr("current tab").to_owned(),
+            });
+        }
+        out.push(PaletteEntry {
+            id: format!("tab:{}", tab.id),
+            kind: Kind::Tab,
+            title: plain(&tab.title),
+            alt_title: None,
+            hint,
+            shortcut: None,
+            command: Command::SwitchTab(tab.id),
+        });
+    }
+}
+
+fn settings_pages(out: &mut Vec<PaletteEntry>) {
+    let other = i18n::other_language();
+    for category in Category::ALL {
+        let page = category.english_label();
+        out.push(PaletteEntry {
+            id: format!("settings:{page}"),
+            kind: Kind::Settings,
+            title: fill(tr("Settings: {page}"), &[("page", category.label())]),
+            alt_title: Some(fill(tr_in(other, "Settings: {page}"), &[("page", tr_in(other, page))])),
+            hint: None,
+            shortcut: None,
+            command: Command::SettingsPage(category),
+        });
+    }
+}
+
+fn host_lists(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let other = i18n::other_language();
+    for list in snapshot.lists.iter().take(MAX_LISTS) {
+        let name = plain(&list.name);
+        if name.is_empty() {
+            continue;
+        }
+        let hint = match list.hosts {
+            1 => tr("1 host").to_owned(),
+            count => fill(tr("{count} hosts"), &[("count", &count.to_string())]),
+        };
+        out.push(PaletteEntry {
+            id: format!("list:{}", list.name),
+            kind: Kind::HostList,
+            title: fill(tr("Open host list: {name}"), &[("name", &name)]),
+            alt_title: Some(fill(tr_in(other, "Open host list: {name}"), &[("name", &name)])),
+            hint: Some(hint),
+            shortcut: None,
+            command: Command::OpenHostList(list.name.clone()),
+        });
+    }
+}
+
+impl PaletteEntry {
+    /// Texts besides the title that find this entry: the title in the other
+    /// language, the hint and the kind's tag (in both languages).
+    pub fn secondary_texts(&self) -> Vec<&str> {
+        let mut texts: Vec<&str> = Vec::new();
+        texts.extend(self.alt_title.as_deref());
+        texts.extend(self.hint.as_deref());
+        if let Some(tag) = self.kind.tag() {
+            texts.push(tag);
+        }
+        if let Some(tag) = self.kind.english_tag() {
+            texts.push(tag);
+        }
+        texts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(keymap: &Keymap) -> Snapshot<'_> {
+        Snapshot {
+            keymap,
+            tabs: vec![
+                TabInfo { id: 3, title: "bash".into(), detail: None, active: true },
+                TabInfo { id: 9, title: "DNS live (1/2)".into(), detail: Some("DNS live".into()), active: false },
+            ],
+            lists: vec![ListInfo { name: "DNS live".into(), hosts: 3 }, ListInfo { name: "Solo".into(), hosts: 1 }],
+            can_jump_prompts: true,
+            has_selection: true,
+            several_panes: true,
+        }
+    }
+
+    fn ids(entries: &[PaletteEntry]) -> Vec<&str> {
+        entries.iter().map(|entry| entry.id.as_str()).collect()
+    }
+
+    #[test]
+    fn every_action_is_offered_when_it_applies() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        for action in Action::ALL {
+            let offered = entries.iter().any(|entry| entry.command == Command::Action(action));
+            let expected = !matches!(
+                action,
+                Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight | Action::CommandPalette
+            );
+            assert_eq!(offered, expected, "{action:?}");
+        }
+        // New actions appear without touching the palette: the list is driven by `Action::ALL`.
+        let actions = entries.iter().filter(|entry| entry.kind == Kind::Action).count();
+        assert_eq!(actions, Action::ALL.len() - 5);
+    }
+
+    #[test]
+    fn actions_that_cannot_do_anything_now_are_hidden() {
+        let keymap = Keymap::default();
+        let mut state = snapshot(&keymap);
+        state.can_jump_prompts = false;
+        state.has_selection = false;
+        state.several_panes = false;
+        state.tabs.truncate(1);
+        let entries = build(&state);
+        let has = |action: Action| entries.iter().any(|entry| entry.command == Command::Action(action));
+        for hidden in [
+            Action::PrevPrompt, Action::NextPrompt, Action::Copy, Action::NextTab, Action::PrevTab, Action::MoveTabLeft,
+            Action::MoveTabRight, Action::FocusLeft, Action::FocusRight, Action::FocusUp, Action::FocusDown,
+        ] {
+            assert!(!has(hidden), "{hidden:?}");
+        }
+        for shown in [Action::NewTab, Action::SplitBelow, Action::Paste, Action::Search, Action::ConnectToHost, Action::OpenSettings, Action::ToggleBroadcast] {
+            assert!(has(shown), "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn shortcuts_follow_the_current_keymap() {
+        let mut keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        let shortcut = |entries: &[PaletteEntry], action: Action| {
+            entries.iter().find(|entry| entry.command == Command::Action(action)).and_then(|entry| entry.shortcut.clone())
+        };
+        assert_eq!(shortcut(&entries, Action::NewTab).as_deref(), Some("Ctrl+Shift+T"));
+        keymap.set(Action::NewTab, crate::keymap::Chord::parse("ctrl+alt+n").unwrap()).unwrap();
+        let entries = build(&snapshot(&keymap));
+        assert_eq!(shortcut(&entries, Action::NewTab).as_deref(), Some("Ctrl+Alt+N"));
+        // Entries of other kinds have no shortcut.
+        assert!(entries.iter().filter(|entry| entry.kind != Kind::Action).all(|entry| entry.shortcut.is_none()));
+    }
+
+    #[test]
+    fn kinds_come_in_a_fixed_order() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        let kinds: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
+        let mut sorted = kinds.clone();
+        sorted.sort();
+        assert_eq!(kinds, sorted);
+        assert_eq!(entries.iter().filter(|entry| entry.kind == Kind::Settings).count(), Category::ALL.len());
+    }
+
+    #[test]
+    fn settings_pages_open_their_page() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        for category in Category::ALL {
+            let entry = entries.iter().find(|entry| entry.command == Command::SettingsPage(category)).expect("one entry per page");
+            assert_eq!(entry.title, format!("Settings: {}", category.english_label()));
+        }
+    }
+
+    #[test]
+    fn tabs_show_title_and_group_or_host() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        let tabs: Vec<&PaletteEntry> = entries.iter().filter(|entry| entry.kind == Kind::Tab).collect();
+        assert_eq!(tabs.len(), 2);
+        assert_eq!((tabs[0].title.as_str(), tabs[0].hint.as_deref()), ("bash", Some("current tab")));
+        assert_eq!((tabs[1].title.as_str(), tabs[1].hint.as_deref()), ("DNS live (1/2)", Some("DNS live")));
+        assert_eq!(tabs[1].command, Command::SwitchTab(9));
+    }
+
+    #[test]
+    fn host_lists_open_the_dialog_with_the_list() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        let lists: Vec<&PaletteEntry> = entries.iter().filter(|entry| entry.kind == Kind::HostList).collect();
+        assert_eq!(lists.len(), 2);
+        assert_eq!(lists[0].title, "Open host list: DNS live");
+        assert_eq!(lists[0].hint.as_deref(), Some("3 hosts"));
+        assert_eq!(lists[0].command, Command::OpenHostList("DNS live".into()));
+        assert_eq!(lists[1].hint.as_deref(), Some("1 host"));
+        // The command carries the list's real name, not the shown text.
+        let odd = Snapshot { lists: vec![ListInfo { name: "a\u{1b}[31m\nb".into(), hosts: 2 }], ..snapshot(&keymap) };
+        let entries = build(&odd);
+        let entry = entries.iter().find(|entry| entry.kind == Kind::HostList).unwrap();
+        assert!(!entry.title.chars().any(char::is_control), "{:?}", entry.title);
+        assert_eq!(entry.command, Command::OpenHostList("a\u{1b}[31m\nb".into()));
+    }
+
+    #[test]
+    fn shown_texts_are_plain() {
+        assert_eq!(plain("a\u{1b}[31mb\nc"), "a[31mb c");
+        assert_eq!(plain("  many   spaces\t here "), "many spaces here");
+        assert_eq!(plain("evil\u{202e}gpj.exe"), "evilgpj.exe");
+        assert_eq!(plain("zero\u{200b}width"), "zerowidth");
+        let long = "x".repeat(500);
+        assert_eq!(plain(&long).chars().count(), MAX_SHOWN_CHARS + 1);
+        assert!(plain(&long).ends_with('…'));
+        assert_eq!(plain(""), "");
+        // Odd tab titles never reach the list as they are.
+        let keymap = Keymap::default();
+        let state = Snapshot {
+            tabs: vec![TabInfo { id: 1, title: "x\u{7}\u{202e}y".into(), detail: Some("h\u{0}ost".into()), active: false }],
+            ..snapshot(&keymap)
+        };
+        let entries = build(&state);
+        let tab = entries.iter().find(|entry| entry.kind == Kind::Tab).unwrap();
+        assert_eq!(tab.title, "xy");
+        assert_eq!(tab.hint.as_deref(), Some("host"));
+    }
+
+    #[test]
+    fn counts_are_capped() {
+        let keymap = Keymap::default();
+        let state = Snapshot {
+            tabs: (0..500).map(|id| TabInfo { id, title: format!("t{id}"), detail: None, active: false }).collect(),
+            lists: (0..500).map(|n| ListInfo { name: format!("l{n}"), hosts: 1 }).collect(),
+            ..snapshot(&keymap)
+        };
+        let entries = build(&state);
+        assert_eq!(entries.iter().filter(|entry| entry.kind == Kind::Tab).count(), MAX_TABS);
+        assert_eq!(entries.iter().filter(|entry| entry.kind == Kind::HostList).count(), MAX_LISTS);
+    }
+
+    #[test]
+    fn ids_are_unique_and_stable() {
+        let keymap = Keymap::default();
+        let first = build(&snapshot(&keymap));
+        let again = build(&snapshot(&keymap));
+        assert_eq!(ids(&first), ids(&again));
+        let mut seen = std::collections::HashSet::new();
+        for entry in &first {
+            assert!(seen.insert(entry.id.clone()), "duplicate id {}", entry.id);
+        }
+    }
+
+    #[test]
+    fn german_titles_are_searchable_in_english_and_the_other_way_round() {
+        let keymap = Keymap::default();
+        let entries = build(&snapshot(&keymap));
+        let copy = entries.iter().find(|entry| entry.command == Command::Action(Action::Copy)).unwrap();
+        assert_eq!(copy.title, "Copy");
+        assert_eq!(copy.alt_title.as_deref(), Some("Kopieren"));
+        let page = entries.iter().find(|entry| entry.command == Command::SettingsPage(Category::Appearance)).unwrap();
+        assert_eq!(page.alt_title.as_deref(), Some("Einstellungen: Darstellung"));
+        assert!(page.secondary_texts().contains(&"Settings"));
+    }
+}

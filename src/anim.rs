@@ -96,6 +96,7 @@ pub enum Key {
     Settings,
     HostDialog,
     Picker,
+    Palette,
     PasteConfirm,
     RunConfirm,
     Menu,

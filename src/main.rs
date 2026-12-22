@@ -23,6 +23,9 @@ mod menu;
 mod mouse_report;
 mod osc133;
 mod overlay;
+mod palette;
+mod palette_entries;
+mod palette_match;
 mod panename;
 mod picker;
 mod search;
@@ -247,6 +250,7 @@ struct App {
     /// Tab that is currently being dragged with the mouse.
     dragging_tab: Option<TabId>,
     window_width: f32,
+    window_height: f32,
     maximized: bool,
     /// Time of the last press on the empty title bar (double click).
     last_bar_press: Option<Instant>,
@@ -296,6 +300,10 @@ struct App {
     host_dialog: Option<hostdialog::State>,
     /// The open host quick picker, otherwise `None`.
     picker: Option<picker::Picker>,
+    /// The open command palette, otherwise `None`.
+    palette: Option<palette::State>,
+    /// The palette entries run most recently (kept while Patina runs).
+    palette_mru: palette::Mru,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -392,6 +400,8 @@ enum Message {
     HostDialog(hostdialog::Msg),
     /// Message from the host quick picker.
     Picker(picker::Msg),
+    /// Message from the command palette.
+    Palette(palette::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
     /// A button of the bar of an ended or disconnected connection.
@@ -513,6 +523,7 @@ impl App {
             hovered_tab: None,
             dragging_tab: None,
             window_width: scaled_size(INITIAL_SIZE).width,
+            window_height: scaled_size(INITIAL_SIZE).height,
             maximized: false,
             last_bar_press: None,
             logo: titlebar::Logo::new(),
@@ -539,6 +550,8 @@ impl App {
             input_line_focused: false,
             host_dialog: None,
             picker: None,
+            palette: None,
+            palette_mru: palette::Mru::default(),
             anims: anim::Anims::new(false),
             anim_seen: AnimSeen::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
@@ -1068,6 +1081,9 @@ impl App {
         if let Some(picker) = &self.picker {
             return Some(picker.search_id.clone());
         }
+        if let Some(palette) = &self.palette {
+            return Some(palette.input_id.clone());
+        }
         self.focused().search.as_ref().map(|search| search.id.clone())
     }
 
@@ -1138,6 +1154,7 @@ impl App {
             Message::Broadcast(message) => return self.broadcast_message(message),
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
+            Message::Palette(message) => return self.palette_message(message),
             Message::Guard(message) => return self.guard_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::ConfigPoll => {
@@ -1299,6 +1316,9 @@ impl App {
                 if self.picker.is_some() {
                     return self.picker_key(&key, modifiers, text.as_deref(), true);
                 }
+                if self.palette.is_some() {
+                    return self.palette_key(&key, modifiers, text.as_deref(), true);
+                }
                 if self.pending_paste.is_some() {
                     return self.paste_confirmation_key(&key);
                 }
@@ -1347,7 +1367,7 @@ impl App {
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
-                if self.picker.is_some() || self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() {
+                if self.picker.is_some() || self.palette.is_some() || self.focused().search.is_some() || self.focused().rename.is_some() || self.host_dialog.is_some() {
                     return Task::none();
                 }
                 let source = self.focused().id;
@@ -1359,6 +1379,10 @@ impl App {
             Message::TabDragEnd => self.dragging_tab = None,
             Message::WindowResized(size) => {
                 self.window_width = size.width;
+                self.window_height = size.height;
+                if let Some(palette) = &mut self.palette {
+                    palette.set_visible(palette::visible_rows(size));
+                }
                 return Self::window_task(|id| iced::window::is_maximized(id).map(Message::Maximized));
             }
             Message::Maximized(maximized) => self.maximized = maximized,
@@ -1471,6 +1495,7 @@ impl App {
             Action::ToggleBroadcast => self.toggle_broadcast(self.active),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ConnectToHost => return self.toggle_picker(),
+            Action::CommandPalette => return self.toggle_palette(),
             Action::PrevPrompt => self.jump_prompt(false),
             Action::NextPrompt => self.jump_prompt(true),
             Action::DeleteWordLeft | Action::DeleteWordRight | Action::WordLeft | Action::WordRight => {
@@ -1580,6 +1605,10 @@ impl App {
         // The host picker is modal as well: nothing reaches a shell.
         if self.picker.is_some() {
             return self.picker_key(key, modifiers, text, false);
+        }
+        // So is the command palette.
+        if self.palette.is_some() {
+            return self.palette_key(key, modifiers, text, false);
         }
         // The paste confirmation is modal: Enter pastes, Escape cancels, nothing else counts.
         if self.pending_paste.is_some() {
@@ -2178,6 +2207,9 @@ impl App {
         if let Some(picker) = &self.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
         }
+        if let Some(palette) = &self.palette {
+            layers.push(palette.view(appear(anim::Key::Palette)).map(Message::Palette));
+        }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = &self.settings_dialog {
             layers.push(dialog.view(&self.settings, &self.keymap, appear(anim::Key::Settings)).map(Message::Settings));
@@ -2351,6 +2383,14 @@ impl App {
     }
 }
 
+/// Names of the saved host lists (an unreadable file: none).
+fn saved_list_names() -> Vec<String> {
+    hosts::lists::default_path()
+        .and_then(|path| hosts::lists::load(&path).ok())
+        .map(|lists| lists.into_iter().map(|list| list.name).collect())
+        .unwrap_or_default()
+}
+
 /// The "Open hosts" dialog.
 impl App {
     /// Opens the dialog (one at a time) with the focus in its list field. The
@@ -2358,14 +2398,26 @@ impl App {
     fn open_host_dialog(&mut self) -> Task<Message> {
         self.menu = None;
         self.input_line_focused = false;
-        let dialog = self.host_dialog.get_or_insert_with(|| {
-            let existing = hosts::lists::default_path()
-                .and_then(|path| hosts::lists::load(&path).ok())
-                .map(|lists| lists.into_iter().map(|list| list.name).collect())
-                .unwrap_or_default();
-            hostdialog::State::new(existing)
-        });
+        let dialog = self.host_dialog.get_or_insert_with(|| hostdialog::State::new(saved_list_names()));
         iced::widget::operation::focus(dialog.editor_id.clone())
+    }
+
+    /// Opens the dialog filled with a saved host list (from the command palette). The
+    /// hosts are only opened when the user presses "Open"; a list that is gone or
+    /// unreadable opens the empty dialog.
+    fn open_host_dialog_with_list(&mut self, name: &str) -> Task<Message> {
+        let list = hosts::lists::default_path()
+            .and_then(|path| hosts::lists::load(&path).ok())
+            .and_then(|lists| lists.into_iter().find(|list| list.name == name));
+        let Some(list) = list else {
+            return self.open_host_dialog();
+        };
+        self.menu = None;
+        self.input_line_focused = false;
+        let dialog = hostdialog::State::with_list(saved_list_names(), &list);
+        let focus = iced::widget::operation::focus(dialog.editor_id.clone());
+        self.host_dialog = Some(dialog);
+        focus
     }
 
     /// Handles a message of the dialog; "Open" saves the list if asked to and opens the hosts.
@@ -3227,6 +3279,155 @@ impl App {
     }
 }
 
+/// The command palette.
+impl App {
+    /// What the palette's entries are built from.
+    fn palette_snapshot(&self) -> palette_entries::Snapshot<'_> {
+        let tabs = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| palette_entries::TabInfo {
+                id: tab.id,
+                title: Self::tab_label(tab),
+                detail: tab
+                    .group
+                    .as_ref()
+                    .map(|group| group.name.clone())
+                    .or_else(|| tab.panes.get(tab.focus).and_then(|pane| pane.host.clone())),
+                active: index == self.active,
+            })
+            .collect();
+        let lists = hosts::lists::default_path()
+            .and_then(|path| hosts::lists::load(&path).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|list| palette_entries::ListInfo { hosts: list.hosts.len(), name: list.name })
+            .collect();
+        palette_entries::Snapshot {
+            keymap: &self.keymap,
+            tabs,
+            lists,
+            can_jump_prompts: self.focused().session.can_jump_prompts(),
+            has_selection: self.focused().session.selection_text().is_some(),
+            several_panes: self.tab().panes.len() > 1,
+        }
+    }
+
+    /// Opens the palette (or closes it, when it is open).
+    fn toggle_palette(&mut self) -> Task<Message> {
+        if self.palette.take().is_some() {
+            return Task::none();
+        }
+        self.menu = None;
+        self.input_line_focused = false;
+        let entries = palette_entries::build(&self.palette_snapshot());
+        let visible = palette::visible_rows(Size::new(self.window_width, self.window_height));
+        let state = palette::State::new(entries, &self.palette_mru, visible);
+        let focus = iced::widget::operation::focus(state.input_id.clone());
+        self.palette = Some(state);
+        focus
+    }
+
+    /// Keys while the palette is open; none of them reaches a shell. `captured`: its
+    /// search field has already handled the key (typed text, Escape). The palette
+    /// shortcut closes it again; zoom keeps working.
+    fn palette_key(&mut self, key: &Key, modifiers: Modifiers, text: Option<&str>, captured: bool) -> Task<Message> {
+        let action = self.keymap.action_for(key, modifiers, text);
+        let Some(state) = self.palette.as_mut() else {
+            return Task::none();
+        };
+        if let Some(command) = palette::key_command(key, modifiers) {
+            match command {
+                palette::KeyCommand::Run => {
+                    let selected = state.selected;
+                    return self.palette_run(selected);
+                }
+                palette::KeyCommand::Close => {
+                    self.palette = None;
+                    return Task::none();
+                }
+                navigation => state.navigate(navigation),
+            }
+            return self.palette_scroll();
+        }
+        match action {
+            Some(Action::CommandPalette) => {
+                self.palette = None;
+                Task::none()
+            }
+            Some(action @ (Action::ZoomIn | Action::ZoomOut | Action::ZoomReset)) => self.run_action(action),
+            // Typing while the field has lost the focus (after a click elsewhere): back into it.
+            _ if !captured && !matches!(key, Key::Named(_)) => iced::widget::operation::focus(state.input_id.clone()),
+            _ => Task::none(),
+        }
+    }
+
+    /// Scrolls the palette's list so that the selected row is visible.
+    fn palette_scroll(&mut self) -> Task<Message> {
+        let Some(state) = self.palette.as_mut() else {
+            return Task::none();
+        };
+        let Some(offset) = state.scroll_target() else {
+            return Task::none();
+        };
+        state.scrolled(offset);
+        iced::widget::operation::scroll_to(state.list_id.clone(), iced::widget::operation::AbsoluteOffset { x: 0.0, y: offset })
+    }
+
+    fn palette_message(&mut self, message: palette::Msg) -> Task<Message> {
+        let Some(state) = self.palette.as_mut() else {
+            return Task::none();
+        };
+        match message {
+            palette::Msg::Query(query) => {
+                state.set_query(query);
+                state.scrolled(0.0);
+                return iced::widget::operation::scroll_to(state.list_id.clone(), iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 });
+            }
+            palette::Msg::Click(index) => return self.palette_run(index),
+            palette::Msg::Scrolled(offset) => state.scrolled(offset),
+            palette::Msg::Close => self.palette = None,
+        }
+        Task::none()
+    }
+
+    /// Closes the palette, remembers the entry in the recent list and carries it out.
+    fn palette_run(&mut self, index: usize) -> Task<Message> {
+        let Some(state) = self.palette.take() else {
+            return Task::none();
+        };
+        let Some(entry) = state.entry_at(index) else {
+            // Nothing there (no matches): the palette stays open.
+            self.palette = Some(state);
+            return Task::none();
+        };
+        let (id, command) = (entry.id.clone(), entry.command.clone());
+        self.palette_mru.touch(&id);
+        self.run_command(command)
+    }
+
+    /// Carries out a palette command through the code of the feature it stands for,
+    /// so confirmations, the live warning and the host checks apply as always.
+    fn run_command(&mut self, command: palette_entries::Command) -> Task<Message> {
+        use palette_entries::Command;
+        match command {
+            Command::Action(action) => self.run_action(action),
+            Command::SettingsPage(category) => {
+                self.open_settings();
+                self.settings_message(settings_ui::Message::Select(category))
+            }
+            Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
+            Command::SwitchTab(id) => {
+                if let Some(index) = self.tab_index(id) {
+                    self.select_tab(index);
+                }
+                Task::none()
+            }
+        }
+    }
+}
+
 /// Ticks for `Message::SchemeTick`; the first one comes after one interval (the
 /// scheme was detected when the setting was applied).
 fn scheme_ticks() -> impl iced::futures::Stream<Item = Message> {
@@ -3269,6 +3470,7 @@ impl App {
             (self.pending_run.is_some(), Key::RunConfirm),
             (self.host_dialog.is_some(), Key::HostDialog),
             (self.picker.is_some(), Key::Picker),
+            (self.palette.is_some(), Key::Palette),
             (self.settings_dialog.is_some(), Key::Settings),
         ];
         keys.extend(flags.into_iter().filter(|(open, _)| *open).map(|(_, key)| key));
@@ -4069,6 +4271,13 @@ mod tests {
             let mut picker = picker::Picker::new();
             picker.set_query("dns".into());
             app.picker = Some(picker);
+            let mut palette = palette::State::new(
+                palette_entries::build(&app.palette_snapshot()),
+                &app.palette_mru,
+                palette::visible_rows(Size::new(app.window_width, app.window_height)),
+            );
+            palette.set_query("new".into());
+            app.palette = Some(palette);
             app.focused_mut().search = Some(search::SearchState::new(0));
             let _ = app.view();
             // The settings dialog on every page.
@@ -4507,6 +4716,142 @@ mod tests {
         assert!(!has_output(&app, "hidden-42"), "{}", screen(&app));
         assert!(!has_output(&app, "pasted-25"), "{}", screen(&app));
         assert!(!has_output(&app, "echo hidden"), "{}", screen(&app));
+    }
+
+    fn palette_query(app: &mut App, query: &str) {
+        let _ = app.update(Message::Palette(palette::Msg::Query(query.to_owned())));
+    }
+
+    fn escape_event() -> keyboard::Event {
+        keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modified_key: Key::Named(Named::Escape),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }
+    }
+
+    #[test]
+    fn command_palette_opens_with_its_shortcut_and_keeps_keys_from_the_shell() {
+        let mut app = app();
+        chord(&mut app, "p");
+        let state = app.palette.as_ref().expect("the palette opens with Ctrl+Shift+P");
+        assert_eq!(app.search_focus_target(), Some(state.input_id.clone()));
+        // Typing, Enter on an empty result, pastes and other shortcuts never reach the shell or act.
+        palette_query(&mut app, "zzzzq");
+        type_text(&mut app, "echo hidden-$((6*7))");
+        let _ = app.update(Message::Paste(Some("echo pasted-$((5*5))\n".into())));
+        enter(&mut app);
+        assert!(app.palette.is_some(), "Enter without a match keeps it open");
+        ctrl(&mut app, "t", true);
+        assert_eq!(app.tabs.len(), 1);
+        // Zoom still works; the shortcut closes the palette again.
+        ctrl(&mut app, "+", false);
+        assert_eq!(app.settings.appearance.font_size, 15.0);
+        chord(&mut app, "p");
+        assert!(app.palette.is_none());
+        // Escape closes it, also when the search field took the key.
+        chord(&mut app, "p");
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        assert!(app.palette.is_none());
+        chord(&mut app, "p");
+        let _ = app.update(Message::SearchKey(escape_event()));
+        assert!(app.palette.is_none());
+        // A click beside the card closes it; late messages for a closed palette do nothing.
+        chord(&mut app, "p");
+        let _ = app.update(Message::Palette(palette::Msg::Close));
+        assert!(app.palette.is_none());
+        palette_query(&mut app, "new");
+        let _ = app.update(Message::Palette(palette::Msg::Click(0)));
+        assert_eq!(app.tabs.len(), 1);
+        enter(&mut app);
+        assert!(wait_for(&app, "$"), "{}", screen(&app));
+        assert!(!has_output(&app, "hidden-42"), "{}", screen(&app));
+        assert!(!has_output(&app, "pasted-25"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn running_a_palette_entry_closes_it_first_and_dispatches() {
+        let mut app = app();
+        chord(&mut app, "p");
+        palette_query(&mut app, "new tab");
+        enter(&mut app);
+        assert!(app.palette.is_none());
+        assert_eq!(app.tabs.len(), 2);
+        // A click runs the clicked row.
+        chord(&mut app, "p");
+        palette_query(&mut app, "split below");
+        let panes = app.tab().panes.len();
+        let _ = app.update(Message::Palette(palette::Msg::Click(0)));
+        assert!(app.palette.is_none());
+        assert_eq!(app.tab().panes.len(), panes + 1);
+        // Keyboard navigation chooses the row: Down then Enter runs the second match.
+        chord(&mut app, "p");
+        palette_query(&mut app, "zoom");
+        assert!(app.palette.as_ref().is_some_and(|state| state.entry_at(1).is_some()), "two matches");
+        named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(app.palette.as_ref().map(|state| state.selected), Some(1));
+        enter(&mut app);
+        assert!(app.palette.is_none());
+    }
+
+    #[test]
+    fn palette_entries_open_settings_pages_switch_tabs_and_open_host_lists() {
+        let mut app = app();
+        // A settings page: the palette is closed and the dialog is open on that page.
+        chord(&mut app, "p");
+        palette_query(&mut app, "settings: appearance");
+        enter(&mut app);
+        assert!(app.palette.is_none());
+        assert_eq!(app.settings_dialog.as_ref().map(|dialog| dialog.category), Some(settings_ui::Category::Appearance));
+        app.settings_dialog = None;
+        // A tab: found by its title, shown on Enter.
+        let _ = app.update(Message::Title(titlebar::Event::NewTab));
+        app.tabs[0].title = Some("alpha-tab".into());
+        assert_eq!(app.active, 1);
+        chord(&mut app, "p");
+        palette_query(&mut app, "alpha-tab");
+        enter(&mut app);
+        assert_eq!(app.active, 0);
+        // A host list opens the "Open hosts" dialog (nothing connects before "Open"); the
+        // palette itself is closed. (Tests have no host list file: the empty dialog opens.)
+        let tabs = app.tabs.len();
+        let _ = app.run_command(palette_entries::Command::OpenHostList("DNS live".into()));
+        assert!(app.host_dialog.is_some());
+        assert_eq!(app.tabs.len(), tabs);
+        assert!(app.palette.is_none());
+    }
+
+    #[test]
+    fn palette_remembers_recent_entries_and_shows_current_shortcuts() {
+        let mut app = app();
+        chord(&mut app, "p");
+        assert!(app.palette.as_ref().is_some_and(|state| state.rows().iter().all(|row| !row.recent)));
+        palette_query(&mut app, "select all");
+        enter(&mut app);
+        chord(&mut app, "p");
+        let state = app.palette.as_ref().expect("open again");
+        let first = state.entry_at(0).expect("a first row");
+        assert_eq!(first.command, palette_entries::Command::Action(Action::SelectAll));
+        assert!(state.rows()[0].recent);
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        // Rebound shortcuts show as the keymap has them; actions without a use are not offered.
+        let chord_new = keymap::Chord::parse("ctrl+alt+n").unwrap();
+        app.keymap.set(Action::NewTab, chord_new).unwrap();
+        let entries = palette_entries::build(&app.palette_snapshot());
+        let new_tab = entries.iter().find(|entry| entry.command == palette_entries::Command::Action(Action::NewTab)).unwrap();
+        assert_eq!(new_tab.shortcut.as_deref(), Some("Ctrl+Alt+N"));
+        assert!(!entries.iter().any(|entry| entry.command == palette_entries::Command::Action(Action::PrevPrompt)), "no marks: no prompt jump");
+        assert!(!entries.iter().any(|entry| entry.command == palette_entries::Command::Action(Action::NextTab)), "one tab: nothing to switch to");
+        // The old chord opens a terminal tab no more, and the palette shortcut can be rebound too.
+        app.keymap.set(Action::CommandPalette, keymap::Chord::parse("ctrl+alt+k").unwrap()).unwrap();
+        chord(&mut app, "p");
+        assert!(app.palette.is_none());
+        let _ = app.update(press(Key::Character("k".into()), Modifiers::CTRL | Modifiers::ALT, None));
+        assert!(app.palette.is_some());
     }
 
     #[test]

@@ -110,7 +110,7 @@ pub fn key_parts(label: &str) -> Vec<&str> {
 }
 
 /// One key cap: a small rounded plate with the key name.
-fn key_cap<'a>(label: &str, modified: bool) -> Element<'a, Msg> {
+pub fn key_cap<'a, M: 'a>(label: &str, modified: bool) -> Element<'a, M> {
     container(text(label.to_owned()).size(dim::font_small()).font(fonts::UI_MEDIUM))
         .padding([dim::scaled(2.0), dim::scaled(7.0)])
         .style(move |_| {

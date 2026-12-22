@@ -76,6 +76,8 @@ pub struct Form {
     pub name: String,
     /// Names of the host lists saved when the dialog was opened.
     existing: Vec<String>,
+    /// Name of the saved list the dialog was filled from: the group name when the hosts are not saved again.
+    group: Option<String>,
 }
 
 impl Form {
@@ -190,7 +192,7 @@ impl Form {
             user: self.list_user(),
             hosts: self.parsed.valid.iter().map(|parsed| parsed.host.clone()).collect(),
         });
-        let name = list_name.unwrap_or_else(|| fill(tr("Hosts ({count})"), &[("count", &hosts.len().to_string())]));
+        let name = list_name.or_else(|| self.group.clone()).unwrap_or_else(|| fill(tr("Hosts ({count})"), &[("count", &hosts.len().to_string())]));
         Some(Request { name, hosts, user: self.user_field().map(str::to_owned), save })
     }
 }
@@ -221,6 +223,17 @@ impl State {
     /// `existing`: names of the saved host lists (for the "replaces" hint).
     pub fn new(existing: Vec<String>) -> Self {
         Self { form: Form::new(existing), content: text_editor::Content::new(), editor_id: iced::widget::Id::unique() }
+    }
+
+    /// The dialog filled with a saved host list (opening it still needs "Open").
+    pub fn with_list(existing: Vec<String>, list: &HostList) -> Self {
+        let text = list.hosts.join("\n");
+        let mut state = Self::new(existing);
+        state.content = text_editor::Content::with_text(&text);
+        state.form.set_text(text);
+        state.form.user = list.user.clone().unwrap_or_default();
+        state.form.group = Some(crate::palette_entries::plain(&list.name)).filter(|name| !name.is_empty());
+        state
     }
 
     pub fn update(&mut self, msg: Msg) -> Outcome {
@@ -418,6 +431,25 @@ mod tests {
         let mut form = Form::new(vec!["DNS live".to_owned()]);
         form.set_text(text.to_owned());
         form
+    }
+
+    #[test]
+    fn a_saved_list_fills_the_dialog_but_does_not_open_by_itself() {
+        let list = HostList { name: "DNS live".into(), user: Some("root".into()), hosts: vec!["dns1".into(), "dns2".into(), "-bad".into()] };
+        let mut state = State::with_list(vec!["DNS live".to_owned()], &list);
+        assert_eq!(state.form.count_text(), "2 hosts");
+        assert_eq!(state.form.user, "root");
+        assert!(state.form.invalid_text().is_some(), "entries that are no host name are shown as invalid");
+        // Opening it is the user's step; the group carries the list's name, nothing is saved again.
+        let request = state.form.request().expect("can open");
+        assert_eq!(request.name, "DNS live");
+        assert_eq!(request.user.as_deref(), Some("root"));
+        assert_eq!(request.save, None);
+        assert_eq!(request.hosts.iter().map(|host| host.name.as_str()).collect::<Vec<_>>(), ["dns1", "dns2"]);
+        assert!(matches!(state.update(Msg::Open), Outcome::Open(_)));
+        // A list without a usable name falls back to the count.
+        let nameless = HostList { name: "\u{1b}".into(), user: None, hosts: vec!["a".into(), "b".into()] };
+        assert_eq!(State::with_list(Vec::new(), &nameless).form.request().unwrap().name, "Hosts (2)");
     }
 
     #[test]

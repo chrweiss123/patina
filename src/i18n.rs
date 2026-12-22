@@ -90,6 +90,19 @@ pub fn tr(text: &'static str) -> &'static str {
     german().get(text).copied().unwrap_or(text)
 }
 
+/// The other language than the current one.
+pub fn other_language() -> Lang {
+    if language() == Lang::En { Lang::De } else { Lang::En }
+}
+
+/// Like `tr()`, for a given language (the palette also searches the other one).
+pub fn tr_in(lang: Lang, text: &'static str) -> &'static str {
+    if lang == Lang::En {
+        return text;
+    }
+    german().get(text).copied().unwrap_or(text)
+}
+
 /// All German entries, indexed once on first use (`tr()` runs on every redraw).
 fn german() -> &'static HashMap<&'static str, &'static str> {
     static INDEX: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
@@ -176,6 +189,18 @@ mod tests {
     }
 
     #[test]
+    fn texts_can_be_looked_up_in_either_language() {
+        let _reset = ResetLanguage;
+        assert_eq!(tr_in(Lang::De, "Copy"), "Kopieren");
+        assert_eq!(tr_in(Lang::En, "Copy"), "Copy");
+        assert_eq!(tr_in(Lang::De, "No such text"), "No such text");
+        assert_eq!(other_language(), Lang::De);
+        set_language(Lang::De);
+        assert_eq!(other_language(), Lang::En);
+        assert_eq!(tr_in(Lang::En, "Copy"), "Copy");
+    }
+
+    #[test]
     fn chord_labels_are_translated() {
         let _reset = ResetLanguage;
         assert_eq!(tr_chord("Ctrl+Shift+PageUp"), "Ctrl+Shift+PageUp");
@@ -209,6 +234,8 @@ mod tests {
             include_str!("hostdialog.rs"),
             include_str!("picker.rs"),
             include_str!("guard.rs"),
+            include_str!("palette.rs"),
+            include_str!("palette_entries.rs"),
         ] {
             for part in source.split("tr(\"").skip(1) {
                 let key = &part[..part.find('"').expect("closing quote")];

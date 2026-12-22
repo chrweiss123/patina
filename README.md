@@ -96,6 +96,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Comma              | Open settings                                  | `open_settings` |
 | Ctrl+Shift+L            | Open a host list (paste host names)            | `open_host_list` |
 | Ctrl+Shift+H            | Connect to host (quick picker)                 | `connect_to_host` |
+| Ctrl+Shift+P            | Command palette                                | `command_palette` |
 | Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 
@@ -259,6 +260,23 @@ settings). Type to filter (fuzzy); each row shows its source.
 - ssh/tsh start directly, without a shell; names are checked strictly first.
 - History: hosts opened this way, and hosts reached with `ssh` or `tsh ssh`
   in a pane (Patina checks the pane's foreground process every 3 seconds).
+
+### Command palette
+
+Ctrl+Shift+P opens one search over everything Patina can do: all actions
+(with their current shortcuts, also rebound ones), the settings pages, your
+open tabs and your saved host lists. Type to filter: a fuzzy match on the
+title in English and German alike, matched letters are highlighted. Without a
+query the entries you ran last come first.
+
+- Up / Down (wrapping), PageUp / PageDown, Home / End move, Enter or a click
+  runs the entry, Esc closes. The palette closes first, then the entry runs.
+- Actions that cannot do anything right now are not listed (prompt jumps
+  without command marks, Copy without a selection, tab and pane moves with only
+  one tab or pane). The word editing keys are not listed: they are key presses
+  for the shell, not commands.
+- A host list opens the "Open hosts" dialog filled with that list; nothing
+  connects until you press "Open" (see below).
 
 ### Open a host list
 

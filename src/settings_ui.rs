@@ -58,15 +58,20 @@ impl Category {
     pub const ALL: [Category; 5] =
         [Category::General, Category::Appearance, Category::Terminal, Category::Hosts, Category::Keys];
 
+    /// English name of the page (the translation key).
+    pub fn english_label(self) -> &'static str {
+        match self {
+            Category::General => "General",
+            Category::Appearance => "Appearance",
+            Category::Terminal => "Terminal",
+            Category::Hosts => "Hosts & Broadcast",
+            Category::Keys => "Keyboard shortcuts",
+        }
+    }
+
     /// Name in the category list and title of the page.
     pub fn label(self) -> &'static str {
-        match self {
-            Category::General => tr("General"),
-            Category::Appearance => tr("Appearance"),
-            Category::Terminal => tr("Terminal"),
-            Category::Hosts => tr("Hosts & Broadcast"),
-            Category::Keys => tr("Keyboard shortcuts"),
-        }
+        tr(self.english_label())
     }
 
     /// The icon in the category list.

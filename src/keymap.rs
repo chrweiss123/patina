@@ -81,11 +81,13 @@ pub enum Action {
     PrevPrompt,
     /// Scroll to the next prompt (needs the shell integration).
     NextPrompt,
+    /// Open the command palette.
+    CommandPalette,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 31] = [
+    pub const ALL: [Action; 32] = [
         Action::NewTab,
         Action::NextTab,
         Action::PrevTab,
@@ -117,6 +119,7 @@ impl Action {
         Action::ConnectToHost,
         Action::PrevPrompt,
         Action::NextPrompt,
+        Action::CommandPalette,
     ];
 
     /// Stable id used as key in the config map.
@@ -153,6 +156,7 @@ impl Action {
             Action::ConnectToHost => "connect_to_host",
             Action::PrevPrompt => "prev_prompt",
             Action::NextPrompt => "next_prompt",
+            Action::CommandPalette => "command_palette",
         }
     }
 
@@ -194,6 +198,7 @@ impl Action {
             Action::ConnectToHost => "Connect to host",
             Action::PrevPrompt => "Previous prompt",
             Action::NextPrompt => "Next prompt",
+            Action::CommandPalette => "Command palette",
         }
     }
 
@@ -239,6 +244,7 @@ impl Action {
             Action::ConnectToHost => ctrl_shift('h'),
             Action::PrevPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Up)),
             Action::NextPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Down)),
+            Action::CommandPalette => ctrl_shift('p'),
         }
     }
 
@@ -1223,6 +1229,21 @@ mod tests {
         changed.set(Action::ConnectToHost, chord("ctrl+alt+h")).unwrap();
         assert_eq!(pressed(&changed, character("h"), CS), None);
         assert_eq!(changed.overrides().get("connect_to_host").map(String::as_str), Some("ctrl+alt+h"));
+    }
+
+    #[test]
+    fn command_palette_has_a_free_editable_default() {
+        let keymap = Keymap::default();
+        let default = Action::CommandPalette.default_chord();
+        assert_eq!(default, chord("ctrl+shift+p"));
+        assert_eq!(default.check_assignable(), Ok(()));
+        assert_eq!(pressed(&keymap, character("p"), CS), Some(Action::CommandPalette));
+        assert_eq!(pressed(&keymap, character("P"), CS), Some(Action::CommandPalette));
+        assert_eq!(Action::from_id("command_palette"), Some(Action::CommandPalette));
+        let mut changed = keymap.clone();
+        changed.set(Action::CommandPalette, chord("ctrl+alt+k")).unwrap();
+        assert_eq!(pressed(&changed, character("p"), CS), None);
+        assert_eq!(changed.overrides().get("command_palette").map(String::as_str), Some("ctrl+alt+k"));
     }
 
     #[test]

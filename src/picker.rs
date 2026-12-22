@@ -50,7 +50,7 @@ fn panel_margin() -> f32 {
     dim::scaled(24.0)
 }
 /// Gap below each row (part of the row pitch).
-fn row_gap() -> f32 {
+pub fn row_gap() -> f32 {
     dim::scaled(2.0)
 }
 
