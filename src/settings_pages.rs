@@ -148,9 +148,17 @@ pub(crate) fn error_hint<'a>(message: String) -> Element<'a, Message> {
 }
 
 pub(crate) fn switch<'a>(on: bool, change: impl Fn(bool) -> Change + 'a) -> Element<'a, Message> {
+    switch_with(on, move |value| Message::Set(change(value)))
+}
+
+/// A switch that sends a message of its page.
+pub(crate) fn switch_with<'a>(
+    on: bool,
+    message: impl Fn(bool) -> Message + 'a,
+) -> Element<'a, Message> {
     // Enter and Space flip the switch like a click does.
-    let flipped = Message::Set(change(!on));
-    let toggler = overlay::switch_bare(on, move |value| Message::Set(change(value)));
+    let flipped = message(!on);
+    let toggler = overlay::switch_bare(on, message);
     focus::control(toggler, Spec::press(Some(flipped)), dim::scaled(10.0))
 }
 

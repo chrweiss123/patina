@@ -16,10 +16,10 @@ use iced::{Element, Length, Subscription};
 use crate::config::{OnStart, Settings};
 use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
-use crate::layouts::{self, Layouts};
+use crate::layouts::{self, LayoutId, Layouts};
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, error_hint, field, page, section, segmented, setting, switch, SaveTimer,
+    button_of, error_hint, field, page, section, segmented, setting, switch_with, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
@@ -33,6 +33,8 @@ pub enum Msg {
     /// A row of the list.
     Select(usize),
     Name(String),
+    /// The "Open at start" switch of the selected layout.
+    StartLayout(bool),
     Delete,
     DeleteConfirm,
     DeleteCancel,
@@ -43,6 +45,9 @@ pub enum Msg {
 pub struct State {
     /// The layout being edited: an index into the list.
     pub selected: Option<usize>,
+    /// The same layout by its id, which a reload of the file does not change: a name edit
+    /// goes to this layout even when the list changed meanwhile.
+    editing: Option<LayoutId>,
     pub name: String,
     /// The name field holds an edit that is not applied yet.
     edited: bool,
@@ -55,6 +60,7 @@ impl State {
     pub fn new() -> Self {
         Self {
             selected: None,
+            editing: None,
             name: String::new(),
             edited: false,
             save: SaveTimer::default(),
@@ -76,20 +82,27 @@ impl State {
 
     /// Fills the field from the selected layout.
     fn load(&mut self, settings: &Settings) {
-        self.name = self
+        let layout = self
             .selected
-            .and_then(|index| settings.layouts.list.get(index))
-            .map(|layout| layout.name.clone())
-            .unwrap_or_default();
+            .and_then(|index| settings.layouts.list.get(index));
+        self.editing = layout.map(|layout| layout.id);
+        self.name = layout.map(|layout| layout.name.clone()).unwrap_or_default();
         self.edited = false;
         self.save.clear();
         self.confirm_delete = false;
     }
 
-    /// The layouts file changed from outside: show it unless the user is typing.
+    /// The layouts file changed from outside: show it unless the user is typing (then the
+    /// selection follows the layout being edited; if it is gone, so is the edit).
     pub fn settings_reloaded(&mut self, settings: &Settings) {
         if self.save.pending() {
-            return;
+            match self.editing.and_then(|id| settings.layouts.index_of(id)) {
+                Some(index) => {
+                    self.selected = Some(index);
+                    return;
+                }
+                None => self.selected = None,
+            }
         }
         if self
             .selected
@@ -105,9 +118,7 @@ impl State {
         if !self.save.take() || !std::mem::take(&mut self.edited) {
             return None;
         }
-        let index = self
-            .selected
-            .filter(|index| *index < current.layouts.list.len())?;
+        let index = self.editing.and_then(|id| current.layouts.index_of(id))?;
         let mut settings = current.clone();
         // A name that cannot be used is not applied (the page shows why).
         let _ = settings.layouts.rename(index, &self.name);
@@ -157,6 +168,20 @@ impl State {
                 self.edited = true;
                 self.save.touch();
                 None
+            }
+            // After the pending name edit, so the switch names the layout as it is called now.
+            Msg::StartLayout(on) => {
+                let mut settings = self.base(current);
+                let name = self
+                    .editing
+                    .and_then(|id| settings.layouts.index_of(id))
+                    .map(|index| settings.layouts.list[index].name.clone());
+                match (on, name) {
+                    (true, Some(name)) => settings.layouts.start = name,
+                    (true, None) => {}
+                    (false, _) => settings.layouts.start.clear(),
+                }
+                (settings != *current).then_some(settings)
             }
             Msg::Tick(now) if self.save.due(now) => self.flush(current),
             Msg::Tick(_) => None,
@@ -214,8 +239,20 @@ fn start_section(settings: &Settings) -> Element<'_, Message> {
         segmented(modes, mode, Change::OnStart),
     )];
     if mode != OnStart::Session && settings.layouts.start_layout().is_none() {
-        rows.push(error_hint(
+        let problem = if settings.layouts.start.is_empty() {
             tr("No start layout is chosen: select a layout below and switch on “Open at start”.")
+                .to_owned()
+        } else {
+            fill(
+                tr("The start layout “{name}” no longer exists: select a layout below and switch on “Open at start”."),
+                &[("name", &crate::palette_entries::plain(&settings.layouts.start))],
+            )
+        };
+        rows.push(error_hint(problem));
+    }
+    if mode == OnStart::Both {
+        rows.push(muted(
+            tr("Changes in the tabs of the start layout are not kept: it opens as saved at every start. To keep them, save the window or the tab as a layout again and make that the start layout.")
                 .to_owned(),
         ));
     }
@@ -338,16 +375,15 @@ fn editor_section<'a>(
     if let Some(problem) = name_problem(state, layouts, index) {
         rows.push(error_hint(problem.message().to_owned()));
     }
-    let name = layout.name.clone();
     rows.push(setting(
         tr("Open at start").to_owned(),
         Some(
             tr("Used when “On start” is “Start layout” or “Both”. Only one layout opens at start.")
                 .to_owned(),
         ),
-        switch(layouts.is_start(index), move |on| {
-            Change::StartLayout(if on { name.clone() } else { String::new() })
-        }),
+        // A page message: it is applied after a pending name edit, so it names the layout as
+        // it is called now.
+        switch_with(layouts.is_start(index), |on| msg(Msg::StartLayout(on))),
     ));
     rows.push(muted(fill(
         tr("Contains {summary}."),
@@ -378,6 +414,7 @@ mod tests {
 
     fn layout(name: &str) -> SavedLayout {
         SavedLayout {
+            id: crate::layouts::LayoutId::fresh(),
             name: name.to_owned(),
             active: 0,
             tabs: vec![SavedTab {
@@ -493,6 +530,72 @@ mod tests {
         assert_eq!(state.selected, Some(0));
     }
 
+    #[test]
+    fn a_name_edit_follows_its_layout_through_a_reload() {
+        let mut state = State::new();
+        let settings = settings_with(&["Work", "Play", "Ops"]);
+        state.open(&settings);
+        state.select(1, &settings);
+        let _ = state.update(Msg::Name("Games".into()), &settings);
+        // Another window deleted "Work" meanwhile: the file is read again (ids by name).
+        let mut reloaded = settings_with(&["Play", "Ops"]);
+        layouts::keep_ids(&settings.layouts.list, &mut reloaded.layouts.list);
+        state.settings_reloaded(&reloaded);
+        assert_eq!(state.selected, Some(0), "the selection follows the layout");
+        let renamed = state.flush(&reloaded).expect("the edit is applied");
+        let names: Vec<&str> = renamed
+            .layouts
+            .list
+            .iter()
+            .map(|layout| layout.name.as_str())
+            .collect();
+        assert_eq!(names, ["Games", "Ops"], "never the layout that moved up");
+        // The layout being edited is gone: so is the edit.
+        state.select(1, &reloaded);
+        let _ = state.update(Msg::Name("Lost".into()), &reloaded);
+        let mut gone = settings_with(&["Play"]);
+        layouts::keep_ids(&reloaded.layouts.list, &mut gone.layouts.list);
+        state.settings_reloaded(&gone);
+        assert_eq!(state.flush(&gone), None);
+        assert_eq!(gone.layouts.list[0].name, "Play");
+    }
+
+    #[test]
+    fn open_at_start_right_after_typing_names_the_new_name() {
+        let mut ui = state();
+        let settings = settings_with(&["Work", "Play"]);
+        let _ = ui.update(
+            UiMessage::Select(crate::settings_ui::Category::Layouts),
+            &settings,
+            &Keymap::default(),
+        );
+        let _ = ui.update(
+            UiMessage::Layouts(Msg::Name("Office".into())),
+            &settings,
+            &Keymap::default(),
+        );
+        // No pause in typing (no tick): the switch comes right after the name.
+        let applied = apply(
+            &mut ui,
+            UiMessage::Layouts(Msg::StartLayout(true)),
+            &settings,
+        );
+        assert_eq!(applied.layouts.list[0].name, "Office");
+        assert_eq!(applied.layouts.start, "Office");
+        assert!(applied.layouts.is_start(0));
+    }
+
+    #[test]
+    fn a_start_layout_that_is_gone_is_named_on_the_page() {
+        let _ = crate::view::measure_cell(14.0);
+        let mut settings = settings_with(&["Work"]);
+        settings.general.on_start = OnStart::Layout;
+        settings.layouts.start = "Gone".into();
+        assert!(settings.layouts.start_layout().is_none());
+        // Builds with the hint (the text itself is checked by the i18n tables).
+        let _ = view(&State::new(), &settings);
+    }
+
     fn state() -> UiState {
         UiState::with_hosts(crate::settings_hosts::State::with_paths(None, None))
     }
@@ -532,20 +635,30 @@ mod tests {
         );
         assert_eq!(settings.general.on_start, OnStart::Both);
         assert_eq!(settings.layouts.list[0].name, "Renamed");
+        let _ = ui.update(
+            UiMessage::Layouts(Msg::Select(1)),
+            &settings,
+            &Keymap::default(),
+        );
         settings = apply(
             &mut ui,
-            UiMessage::Set(Change::StartLayout("Play".into())),
+            UiMessage::Layouts(Msg::StartLayout(true)),
             &settings,
         );
         assert_eq!(settings.layouts.start, "Play");
         assert!(settings.layouts.is_start(1));
         settings = apply(
             &mut ui,
-            UiMessage::Set(Change::StartLayout(String::new())),
+            UiMessage::Layouts(Msg::StartLayout(false)),
             &settings,
         );
         assert_eq!(settings.layouts.start_layout(), None);
         // Leaving the page applies a pending name; closing too.
+        let _ = ui.update(
+            UiMessage::Layouts(Msg::Select(0)),
+            &settings,
+            &Keymap::default(),
+        );
         let _ = ui.update(
             UiMessage::Layouts(Msg::Name("Again".into())),
             &settings,
@@ -643,16 +756,13 @@ mod tests {
             .find(|&i| {
                 matches!(
                     focus::press::<UiMessage>(Scope::Settings, i),
-                    Some(UiMessage::Set(Change::StartLayout(ref name))) if name == "Work"
+                    Some(UiMessage::Layouts(Msg::StartLayout(true)))
                 )
             })
             .expect("the Open at start switch");
         ui.focus.set(switch, &slots);
         let (message, _) = ui.key(&Key::Named(Named::Space), Modifiers::empty());
-        assert_eq!(
-            message,
-            Some(UiMessage::Set(Change::StartLayout("Work".into())))
-        );
+        assert_eq!(message, Some(UiMessage::Layouts(Msg::StartLayout(true))));
         // The name field is a text stop.
         assert!(slots
             .iter()

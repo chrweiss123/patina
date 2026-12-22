@@ -348,6 +348,9 @@ struct Tab {
     color: Option<session_state::TabColor>,
     /// Closing the tab (and the window) asks first.
     protected: bool,
+    /// The saved layouts this tab was opened from or saved into. With "On start: Both" the
+    /// session leaves out the tabs of the start layout: it brings them back itself.
+    layouts: Vec<layouts::LayoutId>,
 }
 
 impl Tab {
@@ -371,6 +374,7 @@ impl Tab {
             name: None,
             color: None,
             protected: false,
+            layouts: Vec::new(),
         }
     }
 
@@ -472,9 +476,6 @@ struct App {
     layouts_stamp: Option<config::Stamp>,
     /// Backups of the layouts file written by this process.
     layout_backups: config::Backups,
-    /// The tabs the start layout opened ("On start: Both"): the session file keeps only the
-    /// other tabs, since the start layout brings these back.
-    start_tabs: std::collections::HashSet<TabId>,
     /// The folder of custom color scheme files (next to the config file) to watch; `None` in tests.
     themes_dir: Option<PathBuf>,
     /// State of that folder when it was last read (names, times and sizes of its files).
@@ -961,7 +962,6 @@ impl App {
             layouts_stamp: layouts_path.as_deref().and_then(config::stamp_of),
             layouts_path,
             layout_backups: config::Backups::default(),
-            start_tabs: std::collections::HashSet::new(),
             snippet_card: None,
             snippet_values: HashMap::new(),
             settings,
@@ -1024,7 +1024,7 @@ impl App {
         }
         if let Some(layout) = &start_layout {
             app.restore_tabs(&layout.to_snapshot(), size);
-            app.start_tabs = app.tabs.iter().map(|tab| tab.id).collect();
+            app.mark_layout_tabs(0, layout.id);
             log::info!("start layout opened: {} tab(s)", app.tabs.len());
         }
         let snapshot = restore
@@ -1212,12 +1212,16 @@ impl App {
             return;
         }
         let mut snapshot = self.snapshot();
-        // "Both": the tabs of the start layout come from the layout at the next start.
-        if self.settings.general.on_start == config::OnStart::Both && !self.start_tabs.is_empty() {
+        // "Both": the tabs of the start layout come from the layout at the next start. Only
+        // while that layout is still the start layout: else they would be lost.
+        let start = (self.settings.general.on_start == config::OnStart::Both)
+            .then(|| self.settings.layouts.start_layout().map(|layout| layout.id))
+            .flatten();
+        if let Some(start) = start {
             let keep: Vec<bool> = self
                 .tabs
                 .iter()
-                .map(|tab| !self.start_tabs.contains(&tab.id))
+                .map(|tab| !tab.layouts.contains(&start))
                 .collect();
             snapshot = layouts::keep_tabs(snapshot, &keep);
         }
@@ -1968,19 +1972,11 @@ impl App {
                 let settings = settings.clamped();
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
-                    let layouts_changed = settings.layouts.list != self.settings.layouts.list;
-                    // The config file is only rewritten when something in it changed.
-                    let config_changed = !same_config(&settings, &self.settings);
-                    self.settings = settings;
-                    if config_changed {
-                        self.save_settings();
-                    }
+                    let old = std::mem::replace(&mut self.settings, settings);
                     if snippets_changed {
                         self.save_snippets();
                     }
-                    if layouts_changed {
-                        self.save_layouts();
-                    }
+                    self.save_config_and_layouts(&old);
                     self.apply_settings();
                 }
                 return Task::none();
@@ -2753,9 +2749,15 @@ impl App {
 
     /// A click in the menu of profiles: close it and open the tab (or the layout's tabs).
     fn profile_menu_message(&mut self, message: profile_menu::Message) -> Task<Message> {
+        if let profile_menu::Message::Scroll(rows) = message {
+            if let Some(state) = &mut self.profile_menu {
+                profile_menu::scroll(state, rows);
+            }
+            return Task::none();
+        }
         self.profile_menu = None;
         match message {
-            profile_menu::Message::Close => {}
+            profile_menu::Message::Close | profile_menu::Message::Scroll(_) => {}
             profile_menu::Message::Choose(name) => self.new_tab_with(Some(&name)),
             profile_menu::Message::OpenLayout(name) => self.open_layout(&name),
         }
@@ -3172,10 +3174,50 @@ impl App {
         }
     }
 
-    /// Writes the settings to disk; a failure becomes a notice.
-    fn save_settings(&mut self) {
-        let Some(path) = self.config_path.clone() else {
+    /// Writes what changed against `old` to `config.toml` and `layouts.toml`. The start layout
+    /// is named in the one and kept in the other, so renaming or deleting it changes both: if
+    /// one of the two is not written, the other one is taken back, so they never disagree.
+    fn save_config_and_layouts(&mut self, old: &config::Settings) {
+        let start_moved = self.settings.layouts.start != old.layouts.start;
+        let mut layouts_changed = self.settings.layouts.list != old.layouts.list;
+        // The config file is only rewritten when something in it changed.
+        if !same_config(&self.settings, old) {
+            let written = self.save_settings();
+            if written != FileSave::Written && start_moved && layouts_changed {
+                // Reloaded: the file's start layout stays (a hand edit may have changed it).
+                if written == FileSave::Failed {
+                    self.settings.layouts.start = old.layouts.start.clone();
+                }
+                self.settings.layouts.list = old.layouts.list.clone();
+                layouts_changed = false;
+                self.dialog_reload();
+            }
+        }
+        if !layouts_changed {
             return;
+        }
+        let written = self.save_layouts();
+        if written != FileSave::Written && start_moved {
+            if written == FileSave::Failed {
+                self.settings.layouts.list = old.layouts.list.clone();
+            }
+            self.settings.layouts.start = old.layouts.start.clone();
+            let _ = self.save_settings();
+            self.dialog_reload();
+        }
+    }
+
+    /// The settings page shows the settings as they are now.
+    fn dialog_reload(&mut self) {
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.settings_reloaded(&self.settings);
+        }
+    }
+
+    /// Writes the settings to disk; a failure becomes a notice.
+    fn save_settings(&mut self) -> FileSave {
+        let Some(path) = self.config_path.clone() else {
+            return FileSave::Written;
         };
         // A hand edit that the poll has not seen yet (it looks every 2 s) must not be overwritten unseen: load it
         // now and let the user repeat the change. A file that is gone (no stamp) is simply written again.
@@ -3183,7 +3225,7 @@ impl App {
             log::info!("the config file changed on disk before a save; it is reloaded and the save is skipped");
             self.reload_settings();
             self.add_notice(tr("The config file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
-            return;
+            return FileSave::Reloaded;
         }
         // A file Patina could not fully take in is backed up first (see `config::save`).
         match config::save(&path, &self.settings, &mut self.config_backups) {
@@ -3192,10 +3234,12 @@ impl App {
                 if let Some(notice) = saved.notice(config::SavedFile::Config) {
                     self.add_notice(notice);
                 }
+                FileSave::Written
             }
             Err(err) => {
                 log::warn!("settings could not be saved: {}", err.log_reason());
                 self.add_notice(err.notice(config::SavedFile::Config));
+                FileSave::Failed
             }
         }
     }
@@ -3372,15 +3416,15 @@ impl App {
     }
 
     /// Writes `layouts.toml`, like `save_snippets` does for the snippets.
-    fn save_layouts(&mut self) {
+    fn save_layouts(&mut self) -> FileSave {
         let Some(path) = self.layouts_path.clone() else {
-            return;
+            return FileSave::Written;
         };
         if config::stamp_of(&path).is_some_and(|now| Some(now) != self.layouts_stamp) {
             log::info!("the layouts file changed on disk before a save; it is reloaded and the save is skipped");
             self.reload_layouts();
             self.add_notice(tr("The layouts file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
-            return;
+            return FileSave::Reloaded;
         }
         let omitted = layouts::serialize_capped(&self.settings.layouts).1;
         match layouts::save(&path, &self.settings.layouts, &mut self.layout_backups) {
@@ -3396,10 +3440,12 @@ impl App {
                 if let Some(notice) = saved.notice(config::SavedFile::Layouts) {
                     self.add_notice(notice);
                 }
+                FileSave::Written
             }
             Err(err) => {
                 log::warn!("layouts could not be saved: {}", err.log_reason());
                 self.add_notice(err.notice(config::SavedFile::Layouts));
+                FileSave::Failed
             }
         }
     }
@@ -3418,13 +3464,15 @@ impl App {
             // Deleted: the running layouts stay until the next save recreates the file.
             layouts::Reload::Missing => {}
             layouts::Reload::Unusable(notice) => self.add_notice(notice),
-            layouts::Reload::Loaded(loaded) => {
+            layouts::Reload::Loaded(mut loaded) => {
                 if let Some(line) = &loaded.log {
                     log::warn!("{line}");
                 }
                 for notice in loaded.notices {
                     self.add_notice(notice);
                 }
+                // Layouts whose name stayed keep their tabs (and a name edit on the page).
+                layouts::keep_ids(&self.settings.layouts.list, &mut loaded.list);
                 if loaded.list != self.settings.layouts.list {
                     self.settings.layouts.list = loaded.list;
                     if let Some(dialog) = &mut self.settings_dialog {
@@ -6404,6 +6452,7 @@ impl App {
             return;
         };
         let snapshot = layout.to_snapshot();
+        let id = layout.id;
         let current = self.focused().session.window_size();
         let size = GridSize {
             columns: usize::from(current.num_cols).max(MIN_COLUMNS),
@@ -6422,9 +6471,21 @@ impl App {
         }
         // `restore_tabs` points `active` at the layout's active tab (if that one started).
         self.active = self.active.max(before);
+        // Opened by hand, the start layout's tabs are its tabs too ("Both" leaves them out
+        // of the session, else they would come back twice).
+        self.mark_layout_tabs(before, id);
         // Its pinned tabs join the pinned ones at the left.
         self.pinned_first();
         self.select_tab(self.active);
+    }
+
+    /// Marks the tabs from `first` on as tabs of the layout `id`.
+    fn mark_layout_tabs(&mut self, first: usize, id: layouts::LayoutId) {
+        for tab in self.tabs.iter_mut().skip(first) {
+            if !tab.layouts.contains(&id) {
+                tab.layouts.push(id);
+            }
+        }
     }
 
     /// Puts the pinned tabs first, each group in its order (tabs added after others, by a
@@ -6466,6 +6527,14 @@ impl App {
                 return Task::none();
             }
         };
+        // The saved tabs are the layout's tabs now: made the start layout under "Both", they
+        // come from it at the next start (and not from the session as well).
+        let id = settings.layouts.list[index].id;
+        if whole_window {
+            self.mark_layout_tabs(0, id);
+        } else if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.layouts.push(id);
+        }
         let saved = self.update_message(Message::SettingsChanged(settings));
         self.open_settings();
         let page =
@@ -7241,6 +7310,16 @@ fn fallback_title() -> String {
 /// Cell size in whole pixels for the PTY size report.
 fn cell_pixels(metrics: CellMetrics) -> (u16, u16) {
     (metrics.width as u16, metrics.height as u16)
+}
+
+/// What became of a save of a file the user may also edit by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileSave {
+    Written,
+    /// The file had changed on disk: it was read again instead (the change is to be repeated).
+    Reloaded,
+    /// It could not be written (a notice says why).
+    Failed,
 }
 
 /// Grid cells that fit into an area.
@@ -16102,6 +16181,7 @@ mod tests {
 
     fn layout_of(name: &str, cwd: &str, tabs: &[&str]) -> layouts::SavedLayout {
         layouts::SavedLayout {
+            id: layouts::LayoutId::fresh(),
             name: name.to_owned(),
             active: tabs.len() - 1,
             tabs: tabs
@@ -16375,7 +16455,10 @@ mod tests {
             "the layout's two tabs, then the rest of the session"
         );
         // Only the start layout's tabs left: an empty rest, nothing old comes back.
-        app.start_tabs = app.tabs.iter().map(|tab| tab.id).collect();
+        let start = app.settings.layouts.start_layout().unwrap().id;
+        for tab in &mut app.tabs {
+            tab.layouts.push(start);
+        }
         app.save_session();
         assert!(session_state::load(&file).is_none());
 
@@ -16400,5 +16483,183 @@ mod tests {
         let (app, _) = App::with_settings(sh(), None, settings(OnStart::Layout, "Morning"));
         assert_eq!(tab_titles(&app), [None]);
         assert!(app.notices.is_empty());
+    }
+
+    /// The start layout "Morning" (two tabs) and a session with one other tab ("Rest").
+    fn start_fixture(dir: &Path) -> (PathBuf, impl Fn(config::OnStart, &str) -> config::Settings) {
+        let cwd = dir.to_str().unwrap().to_owned();
+        let file = dir.join("session.json");
+        let rest = session_state::Snapshot::new(
+            0,
+            vec![session_state::TabSnap {
+                title: None,
+                focus: 0,
+                layout: session_state::Layout::Pane {
+                    cwd: Some(cwd.clone()),
+                    name: None,
+                    launch: None,
+                    excluded: false,
+                    profile: None,
+                },
+                group: None,
+                options: session_state::TabOptions {
+                    name: Some("Rest".into()),
+                    ..session_state::TabOptions::default()
+                },
+            }],
+        );
+        session_state::save(&file, &rest).unwrap();
+        let settings = move |on_start: config::OnStart, start: &str| {
+            let mut settings = config::Settings::default();
+            settings.general.on_start = on_start;
+            settings.layouts.list = vec![
+                layout_of("Morning", &cwd, &["mail", "logs"]),
+                layout_of("Other", &cwd, &["other"]),
+            ];
+            settings.layouts.start = start.to_owned();
+            settings
+        };
+        (file, settings)
+    }
+
+    fn saved_names(file: &Path) -> Vec<String> {
+        session_state::load(file)
+            .map(|saved| saved.tabs)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|tab| tab.options.name.unwrap_or_default())
+            .collect()
+    }
+
+    #[test]
+    fn the_start_tabs_go_into_the_session_once_they_are_no_longer_the_start_layout() {
+        use config::OnStart;
+        let changes: [&dyn Fn(&mut config::Settings); 3] = [
+            &|settings| {
+                settings.layouts.remove(0);
+            },
+            &|settings| settings.layouts.start.clear(),
+            &|settings| settings.layouts.start = "Other".into(),
+        ];
+        for (case, change) in changes.iter().enumerate() {
+            let dir = temp_dir(&format!("start-gone-{case}"));
+            let (file, settings) = start_fixture(&dir);
+            let (mut app, _) =
+                App::with_settings(sh(), Some(file.clone()), settings(OnStart::Both, "Morning"));
+            assert_eq!(tab_titles(&app), [Some("mail"), Some("logs"), Some("Rest")]);
+            app.save_session();
+            assert_eq!(
+                saved_names(&file),
+                ["Rest"],
+                "case {case}: left out while it is the start layout"
+            );
+            let mut changed = app.settings.clone();
+            change(&mut changed);
+            let _ = app.update(Message::SettingsChanged(changed));
+            app.save_session();
+            assert_eq!(
+                saved_names(&file),
+                ["mail", "logs", "Rest"],
+                "case {case}: nothing is lost"
+            );
+        }
+    }
+
+    #[test]
+    fn the_start_layout_never_comes_back_twice() {
+        use config::OnStart;
+        // Opened by hand, then "Both" is switched on.
+        let dir = temp_dir("start-twice-open");
+        let (file, settings) = start_fixture(&dir);
+        let (mut app, _) = App::with_settings(
+            sh(),
+            Some(file.clone()),
+            settings(OnStart::Session, "Morning"),
+        );
+        assert_eq!(tab_titles(&app), [Some("Rest")]);
+        app.open_layout("Morning");
+        let mut both = app.settings.clone();
+        both.general.on_start = OnStart::Both;
+        let _ = app.update(Message::SettingsChanged(both));
+        app.save_session();
+        assert_eq!(saved_names(&file), ["Rest"]);
+        let (again, _) = App::with_settings(sh(), Some(file.clone()), app.settings.clone());
+        assert_eq!(
+            tab_titles(&again),
+            [Some("mail"), Some("logs"), Some("Rest")]
+        );
+
+        // The window saved as a layout, renamed and made the start layout under "Both".
+        let dir = temp_dir("start-twice-save");
+        let (file, settings) = start_fixture(&dir);
+        let (mut app, _) =
+            App::with_settings(sh(), Some(file.clone()), settings(OnStart::Session, ""));
+        app.new_tab();
+        app.tabs[1].name = Some("Second".into());
+        let _ = app.run_command(palette_entries::Command::SaveWindowAsLayout);
+        let _ = app.close_settings();
+        let index = app.settings.layouts.list.len() - 1;
+        let mut changed = app.settings.clone();
+        changed.layouts.rename(index, "Desk").unwrap();
+        changed.layouts.start = "Desk".into();
+        changed.general.on_start = OnStart::Both;
+        let _ = app.update(Message::SettingsChanged(changed));
+        app.save_session();
+        assert!(saved_names(&file).is_empty(), "the layout brings them all");
+        let (again, _) = App::with_settings(sh(), Some(file.clone()), app.settings.clone());
+        assert_eq!(tab_titles(&again), [Some("Rest"), Some("Second")]);
+        // A copy of a start tab is a tab of its own: it is kept in the session.
+        let mut app = again;
+        let first = app.tabs[0].id;
+        tab_choice(&mut app, first, tabmenu::Choice::Duplicate);
+        app.save_session();
+        assert_eq!(saved_names(&file), ["Rest"]);
+    }
+
+    /// Changes `path` on disk behind the app's back (a hand edit the poll has not seen).
+    fn hand_edit(path: &Path) {
+        let mut text = std::fs::read_to_string(path).unwrap();
+        text.push_str("\n# edited by hand\n");
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn the_start_layout_and_the_list_stay_in_step_when_a_save_is_skipped() {
+        for edited in ["config.toml", "layouts.toml"] {
+            let dir = temp_dir(&format!("start-step-{edited}"));
+            let cwd = dir.to_str().unwrap().to_owned();
+            let mut app = app_with_config(&dir);
+            let mut settings = app.settings.clone();
+            settings.layouts.list = vec![layout_of("Work", &cwd, &["a"])];
+            settings.layouts.start = "Work".into();
+            let _ = app.update(Message::SettingsChanged(settings));
+            assert!(app_with_config(&dir)
+                .settings
+                .layouts
+                .start_layout()
+                .is_some());
+            hand_edit(&dir.join("patina").join(edited));
+            let mut renamed = app.settings.clone();
+            renamed.layouts.rename(0, "Office").unwrap();
+            assert_eq!(renamed.layouts.start, "Office");
+            let _ = app.update(Message::SettingsChanged(renamed));
+            let start = app.settings.layouts.start_layout().map(|l| l.name.clone());
+            assert_eq!(
+                start.as_deref(),
+                Some("Work"),
+                "{edited}: the change is to be repeated"
+            );
+            let restarted = app_with_config(&dir);
+            assert_eq!(
+                restarted
+                    .settings
+                    .layouts
+                    .start_layout()
+                    .map(|l| l.name.as_str()),
+                Some("Work"),
+                "{edited}: the files agree"
+            );
+            assert!(app.notices.iter().any(|n| n.contains("Please repeat")));
+        }
     }
 }

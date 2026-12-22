@@ -24,6 +24,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::config::{self, Line, OnStart, Value};
 use crate::hosts::Connect;
@@ -67,15 +68,49 @@ pub struct SavedTab {
     pub tree: Tree,
 }
 
-/// A named layout: one tab or the tabs of a whole window.
-#[derive(Clone, Debug, PartialEq)]
+/// Identifies a layout while Patina runs; it is not written to the file. Renaming keeps
+/// it, and a reload of the file keeps it for every layout whose name is unchanged
+/// ([`keep_ids`]). The app marks the tabs a layout opened or was saved from with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LayoutId(u64);
+
+impl LayoutId {
+    pub fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// A named layout: one tab or the tabs of a whole window. Two layouts are equal when their
+/// content is (the id is left out).
+#[derive(Clone, Debug)]
 pub struct SavedLayout {
+    pub id: LayoutId,
     /// Unique (case-insensitive), 1..=60 characters, no control or bidirectional characters.
     pub name: String,
     /// The tab shown after opening, an index into `tabs`.
     pub active: usize,
     /// At least one.
     pub tabs: Vec<SavedTab>,
+}
+
+impl PartialEq for SavedLayout {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.active == other.active && self.tabs == other.tabs
+    }
+}
+
+/// Gives the layouts of `fresh` (just read from the file) the ids of the layouts of `old`
+/// with the same name, so that a reload does not cut them off from their tabs.
+pub fn keep_ids(old: &[SavedLayout], fresh: &mut [SavedLayout]) {
+    for layout in fresh {
+        if let Some(known) = old
+            .iter()
+            .find(|known| same_name(&known.name, &layout.name))
+        {
+            layout.id = known.id;
+        }
+    }
 }
 
 /// All layouts, in the order the user keeps them, and the one used at start.
@@ -191,6 +226,16 @@ pub fn panes_text(count: usize) -> String {
 }
 
 impl SavedLayout {
+    /// A layout with a new id.
+    pub fn new(name: String, active: usize, tabs: Vec<SavedTab>) -> Self {
+        Self {
+            id: LayoutId::fresh(),
+            name,
+            active,
+            tabs,
+        }
+    }
+
     /// A layout of `tabs` (the session's tabs: a whole window, or one tab of it), cleaned the
     /// way the file reader checks them, so that a saved layout always reads back. Ratios are
     /// limited, directories, names and profiles that would not read back are left out (the
@@ -226,11 +271,8 @@ impl SavedLayout {
             });
         }
         pinned_first(&mut saved);
-        Ok(Self {
-            name,
-            active: if active < saved.len() { active } else { 0 },
-            tabs: saved,
-        })
+        let active = if active < saved.len() { active } else { 0 };
+        Ok(Self::new(name, active, saved))
     }
 
     /// The layout as a session snapshot, ready for the code that restores a session (it
@@ -268,6 +310,11 @@ impl SavedLayout {
 impl Layouts {
     pub fn get(&self, name: &str) -> Option<&SavedLayout> {
         self.list.iter().find(|layout| layout.name == name)
+    }
+
+    /// Where the layout `id` is in the list now.
+    pub fn index_of(&self, id: LayoutId) -> Option<usize> {
+        self.list.iter().position(|layout| layout.id == id)
     }
 
     /// Whether `name` is taken by a layout other than the one at `except`.
@@ -966,7 +1013,7 @@ fn check_layout(raw: RawLayout) -> Result<SavedLayout, Fault> {
         .collect::<Result<Vec<_>, _>>()?;
     pinned_first(&mut tabs);
     let active = index_value(raw.active, tabs.len())?;
-    Ok(SavedLayout { name, active, tabs })
+    Ok(SavedLayout::new(name, active, tabs))
 }
 
 /// An optional index below `count` (missing: 0).
@@ -1308,6 +1355,7 @@ mod tests {
             ),
         );
         SavedLayout {
+            id: LayoutId::fresh(),
             name: name.to_owned(),
             active: 1,
             tabs: vec![
@@ -1935,6 +1983,7 @@ mod tests {
                 })
                 .collect();
             SavedLayout {
+                id: LayoutId::fresh(),
                 name,
                 active: 0,
                 tabs,

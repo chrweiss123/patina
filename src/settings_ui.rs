@@ -154,8 +154,6 @@ pub enum Change {
     SnippetEnter(usize, bool),
     /// What the first window opens at start.
     OnStart(crate::config::OnStart),
-    /// The name of the layout that opens at start (empty: none).
-    StartLayout(String),
 }
 
 impl Change {
@@ -203,7 +201,6 @@ impl Change {
                 }
             }
             Change::OnStart(value) => settings.general.on_start = value,
-            Change::StartLayout(name) => settings.layouts.start = name,
         }
         settings.clamped()
     }

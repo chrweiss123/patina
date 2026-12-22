@@ -55,6 +55,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Kein Startlayout gewählt: Wähle unten ein Layout und schalte „Beim Start öffnen“ ein.",
     ),
     (
+        "The start layout “{name}” no longer exists: select a layout below and switch on “Open at start”.",
+        "Das Startlayout „{name}“ gibt es nicht mehr: Wähle unten ein Layout und schalte „Beim Start öffnen“ ein.",
+    ),
+    (
+        "Changes in the tabs of the start layout are not kept: it opens as saved at every start. To keep them, save the window or the tab as a layout again and make that the start layout.",
+        "Änderungen in den Tabs des Startlayouts bleiben nicht erhalten: Es öffnet sich bei jedem Start so, wie es gespeichert ist. Um sie zu behalten, speichere das Fenster oder den Tab erneut als Layout und mach es zum Startlayout.",
+    ),
+    (
         "“Restore session at startup” is off (General): only the start layout opens.",
         "„Sitzung beim Start wiederherstellen“ ist aus (Allgemein): Es öffnet sich nur das Startlayout.",
     ),

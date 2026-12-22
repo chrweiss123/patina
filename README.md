@@ -538,13 +538,17 @@ tab names and tab options. Host panes keep only host, user and ssh or tsh.
   "Connect"; nothing connects by itself.
 * **Settings, Layouts**: rename, delete (asks first), and choose what the
   first window opens **on start**: the last session (default), a start layout,
-  or both (the start layout, then the other tabs of the last session). A
-  second window always starts with one fresh tab.
+  or both (the start layout, then the other tabs of the last session). With
+  both, the start layout's tabs open as saved at every start: changes in them
+  are kept only by saving the layout again. A second window always starts with
+  one fresh tab.
 * They live in `$XDG_CONFIG_HOME/patina/layouts.toml` (mode 600, written
   atomically; at most 100 layouts, 64 tabs and 256 panes each); the start
   layout is `general.on_start` and `general.start_layout` in `config.toml`.
   A layout with anything doubtful in it is left out with one notice, and the
   file is kept as `layouts.toml.bak` before Patina rewrites it.
+* A pane with a profile starts that profile's program when the layout opens,
+  so only use a `layouts.toml` from someone else after reading it.
 
 ```toml
 [[layout]]
