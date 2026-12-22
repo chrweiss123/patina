@@ -1509,9 +1509,13 @@ impl App {
         #[cfg(debug_assertions)]
         debug_panic::on_update();
         let before = self.tab_view_state();
+        let shown_before = self.tabs.get(self.active).map(|tab| tab.id);
         let animations_before = self.settings.general.animations;
         let scale_before = theme::dim::ui_scale();
         let task = self.update_message(message);
+        if self.tabs.get(self.active).map(|tab| tab.id) != shown_before {
+            self.tab_shown();
+        }
         self.check_pane_drag();
         self.commit_stale_renames();
         let task = Task::batch([
@@ -1635,7 +1639,8 @@ impl App {
             }
             Message::SearchTick => {
                 let now = Instant::now();
-                for tab in &mut self.tabs {
+                // Only the tab that is shown is searched (the others catch up in `tab_shown`).
+                if let Some(tab) = self.tabs.get_mut(self.active) {
                     for (_, pane) in tab.panes.iter_mut() {
                         if let Some(search) = &mut pane.search {
                             // Highlights are part of the cached drawing.
@@ -1782,11 +1787,17 @@ impl App {
                 match event {
                     TermEvent::Wakeup => {
                         pane.session.wakeup_handled();
-                        // New output: update the matches of the open search (paced, see `search::Pacer`).
-                        if let Some(search) = &mut pane.search {
-                            search.output(&pane.session.term.lock(), Instant::now());
+                        // A pane in a tab that is not shown is neither drawn nor searched now;
+                        // `tab_shown` catches up when its tab comes back.
+                        if index == self.active {
+                            // New output: update the matches of the open search (paced, see `search::Pacer`).
+                            if let Some(search) = &mut pane.search {
+                                search.output(&pane.session.term.lock(), Instant::now());
+                            }
+                            pane.cache.clear();
+                        } else if let Some(search) = &mut pane.search {
+                            search.output_unseen();
                         }
-                        pane.cache.clear();
                         // Commands the shell integration saw finish.
                         let pane_id = pane.id;
                         let finished: Vec<_> = pane
@@ -3472,9 +3483,26 @@ impl App {
 
     /// Does any open search have output it has not looked at yet?
     fn search_pending(&self) -> bool {
-        self.tabs.iter().any(|tab| {
+        self.tabs.get(self.active).is_some_and(|tab| {
             tab.panes.iter().any(|(_, pane)| pane.search.as_ref().is_some_and(SearchState::pending))
         })
+    }
+
+    /// A tab has come into view: its panes missed the redraws and search scans of the output that
+    /// arrived meanwhile, so they are drawn afresh and searched now.
+    fn tab_shown(&mut self) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        for (_, pane) in tab.panes.iter_mut() {
+            pane.cache.clear();
+            if let Some(search) = &mut pane.search {
+                if search.pending() {
+                    // Once, whatever the pacing says: the user is looking at it now.
+                    search.refresh(&pane.session.term.lock());
+                }
+            }
+        }
     }
 
     /// Window title: title of the active tab (the shell's title in the focused pane).
@@ -6805,6 +6833,33 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         let _ = app.update(Message::SearchTick);
         assert!(!app.search_pending());
+    }
+
+    #[test]
+    fn output_in_a_hidden_tab_is_drawn_and_searched_when_its_tab_comes_back() {
+        let mut app = app();
+        chord(&mut app, "F");
+        let hidden = app.focused().id;
+        let first_tab = app.tabs[0].id;
+        let _ = app.update(Message::Search(hidden, SearchMsg::Input("needle-xyz".into())));
+        assert_eq!(app.focused().search.as_ref().unwrap().counter(), "No matches");
+        // Another tab comes to the front (the search bar stays in the first one).
+        chord(&mut app, "T");
+        assert_eq!(app.active, 1);
+        // Output arrives in the hidden pane.
+        blocks::tests::feed_session(&app.tabs[0].panes.iter().next().unwrap().1.session, "a needle-xyz here\r\nand needle-xyz again\r\n");
+        let _ = app.update(Message::Term(hidden, TermEvent::Wakeup));
+        let search = app.tabs[0].panes.iter().next().unwrap().1.search.as_ref().unwrap();
+        assert!(search.pending(), "noted, not scanned while the tab is hidden");
+        assert_eq!(search.counter(), "No matches");
+        assert!(!app.search_pending(), "no timer for a tab nobody looks at");
+        let _ = app.update(Message::SearchTick);
+        assert_eq!(app.tabs[0].panes.iter().next().unwrap().1.search.as_ref().unwrap().counter(), "No matches");
+        // Back in the first tab the results are current at once.
+        let _ = app.update(Message::Title(titlebar::Event::SelectTab(first_tab)));
+        let search = app.tabs[0].panes.iter().next().unwrap().1.search.as_ref().unwrap();
+        assert!(!search.pending());
+        assert!(search.counter().ends_with("/2"), "{}", search.counter());
     }
 
     #[test]

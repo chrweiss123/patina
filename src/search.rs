@@ -615,6 +615,11 @@ impl SearchState {
         }
     }
 
+    /// New output in a pane nobody looks at: only noted, searched when the tab is shown again.
+    pub fn output_unseen(&mut self) {
+        self.pacer.output();
+    }
+
     /// Searches pending output if it is time for it; `true` if the matches were updated.
     pub fn tick<T>(&mut self, term: &Term<T>, now: Instant) -> bool {
         let due = self.pacer.due(now);
