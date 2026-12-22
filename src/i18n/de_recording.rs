@@ -35,4 +35,19 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("permission denied", "Zugriff verweigert"),
     ("the quota is used up", "die Quota ist aufgebraucht"),
     ("the output came faster than it could be written", "die Ausgabe kam schneller, als sie geschrieben werden konnte"),
+    ("the recording folder is a symbolic link", "der Aufzeichnungsordner ist ein symbolischer Link"),
+    ("the recording folder is not a folder", "der Aufzeichnungsordner ist kein Ordner"),
+    ("the recording folder belongs to another user", "der Aufzeichnungsordner gehört einem anderen Benutzer"),
+    ("other users can write to the recording folder", "andere Benutzer können in den Aufzeichnungsordner schreiben"),
+    (
+        "Other users had access to the recording folder {folder}; it is private now (mode 700).",
+        "Andere Benutzer hatten Zugriff auf den Aufzeichnungsordner {folder}; er ist jetzt privat (Modus 700).",
+    ),
+    ("Delete recordings after", "Aufzeichnungen löschen nach"),
+    (
+        "Recordings in the folder that were last written longer ago are deleted, at start and once a day. Only files Patina named, never running recordings. Off: kept forever.",
+        "Aufzeichnungen im Ordner, die länger nicht mehr geschrieben wurden, werden gelöscht – beim Start und einmal am Tag. Nur Dateien mit Patinas Namen, nie laufende Aufzeichnungen. Aus: sie bleiben für immer.",
+    ),
+    ("Off", "Aus"),
+    ("days", "Tage"),
 ];

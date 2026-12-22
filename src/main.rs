@@ -251,7 +251,8 @@ fn main() -> iced::Result {
     for font in fonts::FONT_FILES {
         app = app.font(font);
     }
-    app.default_font(fonts::UI_FONT)
+    let result = app
+        .default_font(fonts::UI_FONT)
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)
@@ -269,8 +270,20 @@ fn main() -> iced::Result {
             },
             ..Default::default()
         })
-        .run()
+        .run();
+    // The window is gone and every recording has been told to finish: a writer that is
+    // still busy (a slow disk) gets a little longer, so the last lines are not lost.
+    if !recorder::wait_for_writers(EXIT_WAIT_FOR_RECORDINGS) {
+        log::warn!("a recording was still being written when Patina ended");
+    }
+    result
 }
+
+/// How often old recordings are cleaned up at most (see `App::sweep_recordings_if_due`).
+const RECORDING_SWEEP_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long the end of the process waits for recordings that are still being written.
+const EXIT_WAIT_FOR_RECORDINGS: Duration = Duration::from_secs(5);
 
 /// A terminal together with its drawing cache.
 struct Pane {
@@ -443,6 +456,9 @@ struct App {
     pane_drag: Option<panedrag::Drag>,
     /// What recording folders are resolved from (the process environment; tests: temporary folders).
     recording_env: recorder::Env,
+    /// When old recordings were last cleaned up, and for which number of days (see
+    /// `sweep_recordings_if_due`).
+    recording_sweep: Option<(Instant, u32)>,
     window_width: f32,
     window_height: f32,
     maximized: bool,
@@ -949,6 +965,7 @@ impl App {
             } else {
                 recorder::Env::from_process()
             },
+            recording_sweep: None,
             window_width: scaled_size(INITIAL_SIZE).width,
             window_height: scaled_size(INITIAL_SIZE).height,
             maximized: false,
@@ -2459,6 +2476,7 @@ impl App {
             Message::CommandFinished { pane, info } => self.command_finished(pane, &info),
             Message::CloseRequested => return self.request_quit(),
             Message::Housekeeping => {
+                self.sweep_recordings_if_due();
                 self.catch_up_prompts();
                 self.save_session();
                 return self.watch_connections();
@@ -3277,6 +3295,7 @@ impl App {
         self.snippets_changed();
         self.reevaluate_live();
         self.apply_user_host();
+        self.sweep_recordings_if_due();
         // A profile may have got another scheme (its panes are drawn from a cache).
         self.note_system_scheme();
         self.clear_profile_pane_caches();
@@ -6905,6 +6924,18 @@ impl App {
             );
             return Task::none();
         };
+        match recorder::prepare_folder(&folder) {
+            Ok(true) => self.add_notice(i18n::fill(
+                tr("Other users had access to the recording folder {folder}; it is private now (mode 700)."),
+                &[("folder", &printable(&recorder::display_path(&folder, self.recording_env.home.as_deref())))],
+            )),
+            Ok(false) => {}
+            Err(err) => {
+                self.recording_start_failed(&err);
+                return Task::none();
+            }
+        }
+        self.sweep_recordings_if_due();
         let now = logging::now_secs();
         let (file, path) = match recorder::create_file(&folder, &recorder::file_name(&label, now)) {
             Ok(created) => created,
@@ -6997,6 +7028,50 @@ impl App {
         Task::none()
     }
 
+    /// Deletes old recordings (`recording.keep_days`, 0: never) in the background: when the
+    /// setting is applied (at start, or changed), then at most once a day, checked on the
+    /// housekeeping tick and when a recording starts. Running recordings are never deleted.
+    fn sweep_recordings_if_due(&mut self) {
+        let days = self.settings.recording.keep_days;
+        let due = match self.recording_sweep {
+            Some((at, swept_days)) => swept_days != days || at.elapsed() >= RECORDING_SWEEP_EVERY,
+            None => true,
+        };
+        if !due {
+            return;
+        }
+        self.recording_sweep = Some((Instant::now(), days));
+        if days == 0 {
+            return;
+        }
+        let (Some(folder), _) =
+            recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env)
+        else {
+            return;
+        };
+        let running: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes.iter())
+            .filter_map(|(_, pane)| pane.recording.as_ref().map(|info| info.path.clone()))
+            .collect();
+        let spawned = std::thread::Builder::new()
+            .name("patina-sweep".into())
+            .spawn(move || {
+                match recorder::sweep(&folder, days, std::time::SystemTime::now(), &running) {
+                    Ok(0) => {}
+                    Ok(count) => log::info!("{count} old recording(s) deleted"),
+                    Err(err) => log::warn!(
+                        "old recordings were not cleaned up: {}",
+                        recorder::reason_of(&err)
+                    ),
+                }
+            });
+        if spawned.is_err() {
+            log::warn!("old recordings were not cleaned up: no thread");
+        }
+    }
+
     /// Finishes the recordings of the panes of tab `index` (the tab closes).
     fn stop_recordings_in_tab(&mut self, index: usize) {
         let ids: Vec<PaneId> = self.tabs[index]
@@ -7039,6 +7114,14 @@ fn reason_text(reason: &str) -> String {
         "the quota is used up" => tr("the quota is used up"),
         "the output came faster than it could be written" => {
             tr("the output came faster than it could be written")
+        }
+        "the recording folder is a symbolic link" => tr("the recording folder is a symbolic link"),
+        "the recording folder is not a folder" => tr("the recording folder is not a folder"),
+        "the recording folder belongs to another user" => {
+            tr("the recording folder belongs to another user")
+        }
+        "other users can write to the recording folder" => {
+            tr("other users can write to the recording folder")
         }
         other => return other.to_owned(),
     }
@@ -15312,6 +15395,8 @@ mod tests {
     /// A writer that fails at once, like a full disk.
     struct FullDisk;
 
+    impl recorder::Output for FullDisk {}
+
     impl std::io::Write for FullDisk {
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
             Err(std::io::ErrorKind::StorageFull.into())
@@ -15416,6 +15501,137 @@ mod tests {
             "{:?}",
             app.notices
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closing_a_pane_or_the_window_writes_the_last_output_and_the_end() {
+        let dir = recording_dir("last-bytes");
+        let mut app = recording_app(&dir);
+        // A pane that closes on its own while the others stay.
+        app.split_focused(Axis::Vertical);
+        let closing = app.focused().id;
+        let _ = app.start_recording(closing);
+        let closing_path = recording_path(&app, closing);
+        type_text(&mut app, "echo pane-last-$((6*7))");
+        enter(&mut app);
+        assert!(wait_for(&app, "pane-last-42"), "{}", screen(&app));
+        let handle = app.tab().focus;
+        let _ = app.close_pane(handle);
+        assert!(app.pane_by_id(closing).is_none());
+        // The window: recordings in every tab end with it.
+        let kept = app.focused().id;
+        let _ = app.start_recording(kept);
+        let kept_path = recording_path(&app, kept);
+        type_text(&mut app, "echo window-last-$((6*7))");
+        enter(&mut app);
+        assert!(wait_for(&app, "window-last-42"), "{}", screen(&app));
+        let _ = app.update(Message::CloseRequested);
+        assert!(recorder::wait_for_writers(Duration::from_secs(10)));
+        for (path, needle) in [
+            (closing_path, "pane-last-42"),
+            (kept_path, "window-last-42"),
+        ] {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.lines().any(|line| line == needle), "{text}");
+            assert!(
+                text.trim_end()
+                    .lines()
+                    .last()
+                    .unwrap()
+                    .starts_with("# Recording ended "),
+                "{text}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unsafe_recording_folder_is_refused_or_made_private_with_a_notice() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = recording_dir("unsafe-folder");
+        let mut app = recording_app(&dir);
+        let id = app.focused().id;
+        // A symbolic link as the folder: refused, nothing is written where it points.
+        let target = dir.join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        app.settings.recording.folder = link.display().to_string();
+        let _ = app.start_recording(id);
+        assert!(!app.focused().session.is_recording());
+        assert!(
+            app.notices.iter().any(|notice| notice
+                == "Could not start the recording: the recording folder is a symbolic link."),
+            "{:?}",
+            app.notices
+        );
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+        // A folder of the user that others can enter: made private, and said so.
+        let open = dir.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        app.settings.recording.folder = open.display().to_string();
+        app.notices.clear();
+        let _ = app.start_recording(id);
+        assert!(app.focused().session.is_recording());
+        assert_eq!(
+            std::fs::metadata(&open).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.starts_with("Other users had access")),
+            "{:?}",
+            app.notices
+        );
+        let _ = app.stop_recording(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_recordings_are_cleaned_up_when_the_setting_is_applied_but_not_running_ones() {
+        let dir = recording_dir("sweep");
+        let mut app = recording_app(&dir);
+        let id = app.focused().id;
+        let _ = app.start_recording(id);
+        let running = recording_path(&app, id);
+        let folder = running.parent().unwrap().to_owned();
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(10 * 86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(&running)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        let old = folder.join("old-20240101-000000.log");
+        std::fs::File::create(&old)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        let other = folder.join("notes.txt");
+        std::fs::File::create(&other)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        // Off (the default): nothing goes.
+        app.apply_settings();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(old.exists());
+        app.settings.recording.keep_days = 7;
+        app.apply_settings();
+        let end = Instant::now() + Duration::from_secs(5);
+        while old.exists() {
+            assert!(Instant::now() < end, "the old recording is still there");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(running.exists() && other.exists());
+        // Not again before a day has passed.
+        let first = app.recording_sweep.unwrap().0;
+        app.sweep_recordings_if_due();
+        assert_eq!(app.recording_sweep.unwrap().0, first);
+        let _ = app.stop_recording(id);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

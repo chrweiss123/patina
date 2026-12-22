@@ -679,7 +679,49 @@ pub(crate) fn recording_rows<'a>(
     } else if !crate::recorder::folder_setting_is_absolute(trimmed) {
         rows.push(error_hint(tr("Use an absolute path (or one starting with ~/); otherwise the default folder is used.").to_owned()));
     }
+    let days = settings.recording.keep_days;
+    let (down, up) = keep_days_steps(days);
+    let shown = if days == 0 {
+        tr("Off").to_owned()
+    } else {
+        days.to_string()
+    };
+    let value = container(text(shown).size(dim::font_ui()).color(theme::tokens().text))
+        .width(Length::Fixed(dim::scaled(KEEP_DAYS_VALUE_WIDTH)))
+        .align_x(iced::alignment::Horizontal::Center);
+    rows.push(setting(
+        tr("Delete recordings after").to_owned(),
+        Some(
+            tr("Recordings in the folder that were last written longer ago are deleted, at start and once a day. Only files Patina named, never running recordings. Off: kept forever.")
+                .to_owned(),
+        ),
+        stepper(
+            value.into(),
+            (days > 0).then(|| tr("days")),
+            down.map(|value| Message::Set(Change::RecordingKeepDays(value))),
+            up.map(|value| Message::Set(Change::RecordingKeepDays(value))),
+            false,
+        ),
+    ));
     rows
+}
+
+/// Width of the value of the "Delete recordings after" stepper (before scaling).
+const KEEP_DAYS_VALUE_WIDTH: f32 = 44.0;
+
+/// The rungs of the "Delete recordings after" stepper; 0 is off.
+const KEEP_DAYS_STEPS: [u32; 11] = [0, 1, 2, 3, 7, 14, 30, 60, 90, 180, 365];
+
+/// The values the "−" and "+" buttons of "Delete recordings after" lead to: the next lower
+/// and higher rung (`None` at the ends; a value from the file between rungs moves to them).
+pub(crate) fn keep_days_steps(days: u32) -> (Option<u32>, Option<u32>) {
+    let down = KEEP_DAYS_STEPS
+        .iter()
+        .rev()
+        .find(|step| **step < days)
+        .copied();
+    let up = KEEP_DAYS_STEPS.iter().find(|step| **step > days).copied();
+    (down, up)
 }
 
 fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
@@ -1010,6 +1052,17 @@ mod tests {
     use crate::settings_pages::SAVE_DELAY;
 
     use crate::test_dir::TempDir;
+
+    #[test]
+    fn the_keep_days_stepper_walks_its_rungs_and_starts_at_off() {
+        assert_eq!(keep_days_steps(0), (None, Some(1)));
+        assert_eq!(keep_days_steps(1), (Some(0), Some(2)));
+        assert_eq!(keep_days_steps(30), (Some(14), Some(60)));
+        assert_eq!(keep_days_steps(365), (Some(180), None));
+        // A value from the file between rungs, or beyond the last one.
+        assert_eq!(keep_days_steps(45), (Some(30), Some(60)));
+        assert_eq!(keep_days_steps(1000), (Some(365), None));
+    }
 
     fn state(dir: &TempDir) -> State {
         State::with_paths(

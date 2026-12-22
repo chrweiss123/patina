@@ -407,11 +407,21 @@ itself, is not part of broadcast and is not restored with the session.
   `user-dirs.dirs`, else `~/Documents`); change it under **Settings, Terminal,
   Recording** or with `[recording] folder = "/path"` (an absolute path or one
   starting with `~/`; a relative one is refused and the default is used). The
-  folder is created with mode 700, files have mode 600.
+  folder is created with mode 700, files have mode 600. The folder must be a
+  real folder of yours: a symbolic link or a folder of another user is refused;
+  if other users have rights on it, Patina sets it to 700 and says so.
 * The output is written by a separate thread, so a slow disk never stalls the
-  terminal. If the disk fills up or cannot keep up, the recording stops with a
-  notice; the pane is not affected. Files are finished when you stop, when the
-  pane or tab closes, when the process ends and when Patina quits.
+  terminal. Each burst of output is handed to the system at once, so little is
+  lost even if Patina is killed. If the disk fills up or cannot keep up, the
+  recording stops with a notice; the pane is not affected. Files are finished
+  (and synced to the disk) when you stop, when the pane or tab closes, when the
+  process ends and when Patina quits; on quit Patina waits up to 5 seconds for
+  a slow disk.
+* Old recordings can be deleted automatically: **Delete recordings after** (or
+  `[recording] keep_days = 30`), off by default. At start and then once a day,
+  files in the recording folder that were last written longer ago are deleted.
+  Only regular files with a recording's name (`<name>-<YYYYmmdd-HHMMSS>.log`)
+  are touched, never links, other files or running recordings.
 * Nothing recorded is written to `patina.log` or sent anywhere.
 
 ## Profiles
@@ -828,6 +838,7 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
 | Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](#userhost-in-the-prompt)) |
 | Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](#recording-output)) |
+| Terminal           | Delete recordings after | off / 1 to 365 days (off; see [Recording output](#recording-output)) |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](#profiles)) |
 | Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter (see [Snippets](#snippets)) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
@@ -915,6 +926,7 @@ finished_after_secs = 10   # 1 to 3600
 
 [recording]
 folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
+keep_days = 0              # delete recordings older than this many days; 0 = never (0 to 3650)
 
 # [[profile]] entries and general.default_profile: see the Profiles section
 

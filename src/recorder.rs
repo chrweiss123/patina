@@ -22,8 +22,8 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, Sender, TryRecvError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -33,8 +33,6 @@ use crate::logging;
 pub const ALT_SCREEN_MARKER: &str = "[full-screen program: output not recorded]";
 /// Name of the folder inside the documents folder.
 pub const FOLDER_NAME: &str = "patina-protokolle";
-/// The writer flushes at least this often while output arrives (and when it pauses).
-const FLUSH_EVERY: Duration = Duration::from_secs(2);
 /// Bytes that may wait for the writer; more than this and the recording stops.
 const MAX_PENDING: usize = 16 << 20;
 /// Longest escape sequence string (OSC, DCS, ...) that is swallowed; beyond it the
@@ -561,14 +559,87 @@ pub fn file_name(label: &str, unix_secs: u64) -> String {
     )
 }
 
-/// Creates the folder (mode 0700 where it is new) and a new file in it. An existing file
+/// Why the recording folder is not used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderError {
+    /// The folder itself is a symbolic link (its target could be anywhere).
+    Link,
+    /// Something else than a folder has the name.
+    NotFolder,
+    /// The folder belongs to another user.
+    NotOwned,
+    /// Other users can change the folder and its rights could not be fixed.
+    Open,
+}
+
+impl FolderError {
+    /// The reason as an English sentence part (translated where it is shown).
+    pub fn reason(self) -> &'static str {
+        match self {
+            FolderError::Link => "the recording folder is a symbolic link",
+            FolderError::NotFolder => "the recording folder is not a folder",
+            FolderError::NotOwned => "the recording folder belongs to another user",
+            FolderError::Open => "other users can write to the recording folder",
+        }
+    }
+}
+
+impl std::fmt::Display for FolderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason())
+    }
+}
+
+impl std::error::Error for FolderError {}
+
+/// Makes sure recordings can go into `folder`: it is created with mode 0700 where it is
+/// missing (parents too). An existing one must be a real folder (not a symbolic link) of
+/// this user; if other users have any rights on it, they are taken away (mode 0700) and
+/// `Ok(true)` says so. Parent folders are not checked: they are the user's choice.
+pub fn prepare_folder(folder: &Path) -> io::Result<bool> {
+    let meta = match std::fs::symlink_metadata(folder) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            logging::make_dir(folder)?;
+            std::fs::symlink_metadata(folder)?
+        }
+        Err(err) => return Err(err),
+    };
+    check_folder(folder, &meta, crate::shellint::effective_uid())
+}
+
+fn check_folder(folder: &Path, meta: &std::fs::Metadata, uid: u32) -> io::Result<bool> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let refuse = |problem: FolderError| Err(io::Error::other(problem));
+    if meta.file_type().is_symlink() {
+        return refuse(FolderError::Link);
+    }
+    if !meta.is_dir() {
+        return refuse(FolderError::NotFolder);
+    }
+    if meta.uid() != uid {
+        return refuse(FolderError::NotOwned);
+    }
+    if meta.mode() & 0o077 == 0 {
+        return Ok(false);
+    }
+    match std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)) {
+        Ok(()) => Ok(true),
+        Err(_) if meta.mode() & 0o022 == 0 => Ok(false),
+        Err(_) => refuse(FolderError::Open),
+    }
+}
+
+/// The folder problem behind an error of `prepare_folder` or `create_file`, if it is one.
+pub fn folder_error(err: &io::Error) -> Option<FolderError> {
+    err.get_ref()?.downcast_ref::<FolderError>().copied()
+}
+
+/// Creates the folder (see `prepare_folder`) and a new file in it. An existing file
 /// is never opened, a symbolic link in its place is not followed: the name gets a number
 /// (`-2`, `-3`, ...) instead. The file has mode 0600.
 pub fn create_file(folder: &Path, name: &str) -> io::Result<(File, PathBuf)> {
-    logging::make_dir(folder)?;
-    if !folder.is_dir() {
-        return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
-    }
+    prepare_folder(folder)?;
     let (stem, extension) = match name.rsplit_once('.') {
         Some((stem, extension)) => (stem, format!(".{extension}")),
         None => (name, String::new()),
@@ -580,10 +651,13 @@ pub fn create_file(folder: &Path, name: &str) -> io::Result<(File, PathBuf)> {
             format!("{stem}-{attempt}{extension}")
         };
         let path = folder.join(candidate);
+        // `create_new` already refuses any existing name, links included; `O_NOFOLLOW`
+        // says the same once more, independently of how the flags are combined.
         match OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
+            .custom_flags(logging::no_follow())
             .open(&path)
         {
             Ok(file) => return Ok((file, path)),
@@ -595,6 +669,98 @@ pub fn create_file(folder: &Path, name: &str) -> io::Result<(File, PathBuf)> {
         io::ErrorKind::AlreadyExists,
         "too many files with this name",
     ))
+}
+
+/// Most folder entries one clean-up looks at (a folder with more is cleaned in later runs).
+const MAX_SWEEP_ENTRIES: usize = 100_000;
+
+/// Whether `name` is one Patina gives its recordings: `<label>-<YYYYmmdd-HHMMSS>.log`,
+/// possibly with `-<number>` before `.log` (see `file_name` and `create_file`).
+pub fn is_recording_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".log").filter(|stem| stem.is_ascii()) else {
+        return false;
+    };
+    let stem = match stem.rsplit_once('-') {
+        Some((head, number))
+            if (1..=3).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            head
+        }
+        _ => stem,
+    };
+    // `-YYYYmmdd-HHMMSS`
+    const STAMP: usize = 16;
+    if stem.len() <= STAMP {
+        return false;
+    }
+    let (label, stamp) = stem.split_at(stem.len() - STAMP);
+    let stamp = stamp.as_bytes();
+    let digits = |range: std::ops::Range<usize>| stamp[range].iter().all(u8::is_ascii_digit);
+    stamp[0] == b'-'
+        && stamp[9] == b'-'
+        && digits(1..9)
+        && digits(10..16)
+        && label.len() <= MAX_LABEL
+        && !label.starts_with(['.', '-'])
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Deletes the recordings in `folder` that were last written more than `keep_days` days
+/// before `now`; returns how many. Only regular files with a recording's name (see
+/// `is_recording_name`) are touched, never a link, a folder or another file, and never one
+/// of `skip` (recordings that run). The folder must be a real folder of this user that
+/// others cannot write to; a missing one has nothing to clean. `keep_days` 0: nothing.
+pub fn sweep(
+    folder: &Path,
+    keep_days: u32,
+    now: std::time::SystemTime,
+    skip: &[PathBuf],
+) -> io::Result<usize> {
+    use std::os::unix::fs::MetadataExt;
+    if keep_days == 0 {
+        return Ok(0);
+    }
+    let meta = match std::fs::symlink_metadata(folder) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(err) => return Err(err),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(io::Error::other(FolderError::Link));
+    }
+    if !meta.is_dir() {
+        return Err(io::Error::other(FolderError::NotFolder));
+    }
+    if meta.uid() != crate::shellint::effective_uid() {
+        return Err(io::Error::other(FolderError::NotOwned));
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Err(io::Error::other(FolderError::Open));
+    }
+    let Some(cutoff) = now.checked_sub(Duration::from_secs(u64::from(keep_days) * 86_400)) else {
+        return Ok(0);
+    };
+    let mut deleted = 0;
+    for entry in std::fs::read_dir(folder)?.take(MAX_SWEEP_ENTRIES) {
+        let Ok(entry) = entry else { continue };
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(is_recording_name) {
+            continue;
+        }
+        let path = entry.path();
+        if skip.contains(&path) {
+            continue;
+        }
+        // `DirEntry::metadata` does not follow a symbolic link.
+        let Ok(meta) = entry.metadata() else { continue };
+        let old = meta.modified().is_ok_and(|modified| modified < cutoff);
+        if meta.file_type().is_file() && old && std::fs::remove_file(&path).is_ok() {
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
 }
 
 /// The first lines of a log: what was recorded, where and since when.
@@ -636,6 +802,63 @@ fn one_line(text: &str) -> String {
 enum Msg {
     Data(Vec<u8>),
     Stop,
+}
+
+/// Where a recording goes: a file, or memory in tests.
+pub trait Output: Write + Send {
+    /// Makes what was written durable; called once at the end.
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Output for File {
+    fn sync(&mut self) -> io::Result<()> {
+        self.sync_data()
+    }
+}
+
+/// The number of writer threads that have not finished their file yet; Patina waits for
+/// them before the process ends (see [`wait_for_writers`]).
+static WRITERS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Counts one writer thread while it lives.
+struct Running;
+
+impl Running {
+    fn new() -> Self {
+        *WRITERS
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) += 1;
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut count = WRITERS
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *count = count.saturating_sub(1);
+        WRITERS.1.notify_all();
+    }
+}
+
+/// Waits until every writer thread has finished its file (they have been told to stop),
+/// at most `timeout`; `true` if none is left. Called when Patina ends, so that a slow disk
+/// does not cost the last lines of a recording.
+pub fn wait_for_writers(timeout: Duration) -> bool {
+    let count = WRITERS
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (count, _) = WRITERS
+        .1
+        .wait_timeout_while(count, timeout, |count| *count > 0)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *count == 0
 }
 
 /// The state of one recording, shared by its feed, its writer thread and its `Recording`.
@@ -747,7 +970,7 @@ pub struct Recording {
 /// full-screen program has the screen right now (the first line is its marker).
 pub fn start(
     slot: &Arc<Slot>,
-    out: Box<dyn Write + Send>,
+    out: Box<dyn Output>,
     header: String,
     alt_screen: bool,
 ) -> io::Result<Recording> {
@@ -768,9 +991,11 @@ pub fn start(
     }
     let writer_slot = slot.clone();
     let writer_shared = shared.clone();
+    let running = Running::new();
     let join = std::thread::Builder::new()
         .name("patina-recorder".into())
         .spawn(move || {
+            let _running = running;
             if let Err(err) = write_loop(rx, out, &header, alt_screen, &writer_shared) {
                 writer_shared.fail(reason_of(&err));
                 writer_slot.close(&writer_shared, false);
@@ -794,6 +1019,9 @@ pub fn start(
 
 /// The kind of an I/O error, without a path or other details.
 pub fn reason_of(err: &io::Error) -> String {
+    if let Some(problem) = folder_error(err) {
+        return problem.reason().to_owned();
+    }
     match err.kind() {
         io::ErrorKind::StorageFull => "the disk is full".to_owned(),
         io::ErrorKind::PermissionDenied => "permission denied".to_owned(),
@@ -802,10 +1030,13 @@ pub fn reason_of(err: &io::Error) -> String {
     }
 }
 
-/// The writer thread: header, then text for every chunk, flushed regularly, then the end.
+/// The writer thread: header, then text for every chunk, then the end. Each burst of
+/// output is handed to the kernel as soon as it has been taken (one `write` for all chunks
+/// that wait), so even a Patina that is killed loses only what it had not taken yet; the
+/// end is synced to the disk.
 fn write_loop(
     rx: mpsc::Receiver<Msg>,
-    out: Box<dyn Write + Send>,
+    out: Box<dyn Output>,
     header: &str,
     alt_screen: bool,
     shared: &Shared,
@@ -816,36 +1047,39 @@ fn write_loop(
     let mut stripper = Stripper::new(alt_screen);
     let mut text = String::new();
     let mut at_line_start = true;
-    let mut last_flush = Instant::now();
-    let mut write =
-        |out: &mut io::BufWriter<Box<dyn Write + Send>>, text: &mut String| -> io::Result<()> {
-            if !text.is_empty() {
-                out.write_all(text.as_bytes())?;
-                at_line_start = text.ends_with('\n');
-                text.clear();
-            }
-            Ok(())
-        };
-    loop {
-        match rx.recv_timeout(FLUSH_EVERY) {
-            Ok(Msg::Data(bytes)) => {
-                shared.pending.fetch_sub(bytes.len(), Ordering::AcqRel);
-                stripper.feed(&bytes, &mut text);
-                write(&mut out, &mut text)?;
-                if last_flush.elapsed() >= FLUSH_EVERY {
-                    out.flush()?;
-                    last_flush = Instant::now();
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                out.flush()?;
-                last_flush = Instant::now();
-            }
-            Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+    let mut take = |out: &mut io::BufWriter<Box<dyn Output>>, bytes: Vec<u8>| -> io::Result<()> {
+        shared.pending.fetch_sub(bytes.len(), Ordering::AcqRel);
+        stripper.feed(&bytes, &mut text);
+        if !text.is_empty() {
+            out.write_all(text.as_bytes())?;
+            at_line_start = text.ends_with('\n');
+            text.clear();
         }
+        Ok(())
+    };
+    let mut ended = false;
+    while !ended {
+        match rx.recv() {
+            Ok(Msg::Data(bytes)) => take(&mut out, bytes)?,
+            Ok(Msg::Stop) | Err(_) => break,
+        }
+        loop {
+            match rx.try_recv() {
+                Ok(Msg::Data(bytes)) => take(&mut out, bytes)?,
+                Ok(Msg::Stop) | Err(TryRecvError::Disconnected) => {
+                    ended = true;
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+            }
+        }
+        out.flush()?;
     }
     stripper.finish(&mut text);
-    write(&mut out, &mut text)?;
+    if !text.is_empty() {
+        out.write_all(text.as_bytes())?;
+        at_line_start = text.ends_with('\n');
+    }
     if !at_line_start {
         out.write_all(b"\n")?;
     }
@@ -853,7 +1087,8 @@ fn write_loop(
         out.write_all(format!("# Recording stopped early: {reason}\n").as_bytes())?;
     }
     out.write_all(footer(logging::now_secs()).as_bytes())?;
-    out.flush()
+    out.flush()?;
+    out.get_mut().sync()
 }
 
 impl Recording {
@@ -1377,6 +1612,152 @@ mod tests {
     }
 
     #[test]
+    fn the_folder_must_be_a_real_private_folder_of_the_user() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let base = scratch("folder-checks");
+        // Missing: created private.
+        let fresh = base.join("new");
+        assert!(!prepare_folder(&fresh).unwrap());
+        assert_eq!(mode(&fresh), 0o700);
+        // Ours but open to others: made private, and the caller is told.
+        let open = base.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(prepare_folder(&open).unwrap());
+        assert_eq!(mode(&open), 0o700);
+        assert!(!prepare_folder(&open).unwrap(), "only once");
+        // A symbolic link to a folder is refused (also through `create_file`), nothing is created at its target.
+        let target = base.join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = base.join("link");
+        symlink(&target, &link).unwrap();
+        let err = prepare_folder(&link).unwrap_err();
+        assert_eq!(folder_error(&err), Some(FolderError::Link));
+        assert_eq!(reason_of(&err), "the recording folder is a symbolic link");
+        let err = create_file(&link, "a-1.log").unwrap_err();
+        assert_eq!(folder_error(&err), Some(FolderError::Link));
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+        // A dangling link is not followed either (nothing is created where it points).
+        let dangling = base.join("dangling");
+        symlink(base.join("nowhere"), &dangling).unwrap();
+        assert_eq!(
+            folder_error(&prepare_folder(&dangling).unwrap_err()),
+            Some(FolderError::Link)
+        );
+        assert!(!base.join("nowhere").exists());
+        // A file in its place.
+        let file = base.join("file");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(
+            folder_error(&prepare_folder(&file).unwrap_err()),
+            Some(FolderError::NotFolder)
+        );
+        // Another owner (simulated with another uid) is refused and nothing is changed.
+        let meta = std::fs::symlink_metadata(&open).unwrap();
+        let other = crate::shellint::effective_uid().wrapping_add(1);
+        let err = check_folder(&open, &meta, other).unwrap_err();
+        assert_eq!(folder_error(&err), Some(FolderError::NotOwned));
+        // Other I/O errors carry no folder problem.
+        assert_eq!(
+            folder_error(&io::Error::from(io::ErrorKind::StorageFull)),
+            None
+        );
+    }
+
+    #[test]
+    fn recording_names_are_recognised_and_nothing_else() {
+        assert!(is_recording_name("web-01-20261223-042640.log"));
+        assert!(is_recording_name("pane-20261223-042640-2.log"));
+        assert!(is_recording_name("a.b_c-d-20261223-042640-100.log"));
+        assert!(is_recording_name(&file_name("user@host:22", 1_798_000_000)));
+        assert!(is_recording_name(&file_name("", 0)));
+        for name in [
+            "notes.log",
+            "web-01-20261223-042640.txt",
+            "web-01-20261223-042640.log.bak",
+            "-20261223-042640.log",
+            ".hidden-20261223-042640.log",
+            "-rf-20261223-042640.log",
+            "web 01-20261223-042640.log",
+            "web-2026122x-042640.log",
+            "web-20261223_042640.log",
+            "web-20261223-042640-1234.log",
+            "wéb-20261223-042640.log",
+            "patina.log",
+            "",
+        ] {
+            assert!(!is_recording_name(name), "{name}");
+        }
+        let long = format!("{}-20261223-042640.log", "x".repeat(MAX_LABEL + 1));
+        assert!(!is_recording_name(&long));
+    }
+
+    #[test]
+    fn the_clean_up_deletes_only_old_recordings_of_patina() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::time::SystemTime;
+        let base = scratch("sweep");
+        let folder = base.join("logs");
+        prepare_folder(&folder).unwrap();
+        let now = SystemTime::now();
+        let days_ago = |days: u64| now - Duration::from_secs(days * 86_400 + 60);
+        let make = |name: &str, age: SystemTime| {
+            let path = folder.join(name);
+            let file = File::create(&path).unwrap();
+            file.set_modified(age).unwrap();
+            path
+        };
+        let old = make("web-20240101-000000.log", days_ago(40));
+        let old_numbered = make("web-20240101-000000-2.log", days_ago(40));
+        let young = make("web-20261201-000000.log", days_ago(3));
+        let foreign = make("notes.log", days_ago(400));
+        let running = make("db-20240101-000000.log", days_ago(40));
+        // An old link with a recording's name: the link may go, its target never.
+        let precious = base.join("precious-20240101-000000.log");
+        std::fs::write(&precious, "keep").unwrap();
+        File::options()
+            .write(true)
+            .open(&precious)
+            .unwrap()
+            .set_modified(days_ago(400))
+            .unwrap();
+        let link = folder.join("link-20240101-000000.log");
+        symlink(&precious, &link).unwrap();
+        // A folder with a recording's name stays.
+        let sub = folder.join("sub-20240101-000000.log");
+        std::fs::create_dir(&sub).unwrap();
+        // Off: nothing happens.
+        assert_eq!(sweep(&folder, 0, now, &[]).unwrap(), 0);
+        assert!(old.exists());
+        let deleted = sweep(&folder, 30, now, std::slice::from_ref(&running)).unwrap();
+        assert_eq!(deleted, 2);
+        assert!(!old.exists() && !old_numbered.exists());
+        assert!(young.exists() && foreign.exists() && running.exists() && sub.is_dir());
+        assert!(
+            std::fs::symlink_metadata(&link).is_ok(),
+            "links are left alone"
+        );
+        assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep");
+        // A missing folder has nothing to clean; a link as the folder, or one others can write to, is refused.
+        assert_eq!(sweep(&base.join("missing"), 30, now, &[]).unwrap(), 0);
+        let folder_link = base.join("folder-link");
+        symlink(&folder, &folder_link).unwrap();
+        let err = sweep(&folder_link, 1, now, &[]).unwrap_err();
+        assert_eq!(folder_error(&err), Some(FolderError::Link));
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let err = sweep(&folder, 1, now, &[]).unwrap_err();
+        assert_eq!(folder_error(&err), Some(FolderError::Open));
+        assert!(young.exists());
+        // A day count beyond the clock does not panic.
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            sweep(&folder, u32::MAX, SystemTime::UNIX_EPOCH, &[]).unwrap(),
+            0
+        );
+    }
+
+    #[test]
     fn header_and_footer_say_what_was_recorded() {
         let text = header(Some("build"), Some("web-01"), 1_798_000_000);
         assert_eq!(
@@ -1399,6 +1780,8 @@ mod tests {
     /// A writer into memory that tests can look into.
     #[derive(Clone, Default)]
     struct Memory(Arc<Mutex<Vec<u8>>>);
+
+    impl Output for Memory {}
 
     impl Write for Memory {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -1476,6 +1859,100 @@ mod tests {
         );
     }
 
+    /// A writer into memory that counts its flushes and syncs.
+    #[derive(Clone, Default)]
+    struct Counting {
+        data: Memory,
+        flushes: Arc<AtomicUsize>,
+        syncs: Arc<AtomicUsize>,
+    }
+
+    impl Output for Counting {
+        fn sync(&mut self) -> io::Result<()> {
+            self.syncs.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    impl Write for Counting {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.data.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn output_reaches_the_file_at_once_and_the_end_is_synced() {
+        let (slot, _) = no_wake();
+        let sink = Counting::default();
+        let recording = start(&slot, Box::new(sink.clone()), String::new(), false).unwrap();
+        feed(&slot, b"first line\n");
+        // Handed on without waiting for a timer or for the end of the recording.
+        eventually("the line was written", || {
+            sink.data.text() == "first line\n"
+        });
+        assert_eq!(sink.syncs.load(Ordering::SeqCst), 0);
+        recording.stop();
+        assert!(sink.data.text().contains("# Recording ended "));
+        assert_eq!(sink.syncs.load(Ordering::SeqCst), 1);
+        assert!(sink.flushes.load(Ordering::SeqCst) >= 2);
+    }
+
+    #[test]
+    fn a_slow_disk_still_gets_the_last_bytes_before_patina_ends() {
+        let (slot, _) = no_wake();
+        let release = Arc::new(AtomicBool::new(false));
+        let sink = Memory::default();
+        struct SlowMemory(Arc<AtomicBool>, Memory);
+        impl Output for SlowMemory {}
+        impl Write for SlowMemory {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                while !self.0.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                self.1.write(buf)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let recording = start(
+            &slot,
+            Box::new(SlowMemory(release.clone(), sink.clone())),
+            "head\n".into(),
+            false,
+        )
+        .unwrap();
+        feed(&slot, b"the very last output\n");
+        // The pane closes: `stop` waits a moment and gives up, the writer goes on alone.
+        let releaser = {
+            let release = release.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(STOP_WAIT + Duration::from_secs(1));
+                release.store(true, Ordering::SeqCst);
+            })
+        };
+        assert_eq!(recording.stop(), None);
+        assert!(!sink.text().contains("the very last output"));
+        // Before the process ends, the writers are waited for.
+        wait_for_writers(Duration::from_secs(10));
+        let text = sink.text();
+        assert!(text.starts_with("head\nthe very last output\n"), "{text}");
+        assert!(text.contains("# Recording ended "), "{text}");
+        releaser.join().unwrap();
+    }
+
     #[test]
     fn only_one_recording_per_slot() {
         let (slot, _) = no_wake();
@@ -1502,6 +1979,8 @@ mod tests {
 
     /// A writer that fails after a number of bytes.
     struct Failing(usize);
+
+    impl Output for Failing {}
 
     impl Write for Failing {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -1553,6 +2032,8 @@ mod tests {
     /// A writer that blocks until it is released and then fails (a stalled disk that fills up).
     struct StallThenFail(Arc<AtomicBool>);
 
+    impl Output for StallThenFail {}
+
     impl Write for StallThenFail {
         fn write(&mut self, _: &[u8]) -> io::Result<usize> {
             while !self.0.load(Ordering::SeqCst) {
@@ -1601,6 +2082,8 @@ mod tests {
 
     /// A writer that takes a long time for every write.
     struct Slow(Arc<AtomicBool>);
+
+    impl Output for Slow {}
 
     impl Write for Slow {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {

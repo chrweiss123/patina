@@ -343,7 +343,7 @@ impl Session {
     /// session or while a recording exists.
     pub fn start_recording(
         &mut self,
-        out: Box<dyn std::io::Write + Send>,
+        out: Box<dyn recorder::Output>,
         header: String,
     ) -> io::Result<()> {
         if self.io.is_none() || self.recording.is_some() {

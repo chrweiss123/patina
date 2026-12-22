@@ -360,7 +360,7 @@ fn zshrc(script: &str) -> String {
 }
 
 /// The effective user id of this process.
-fn effective_uid() -> u32 {
+pub(crate) fn effective_uid() -> u32 {
     // SAFETY: `geteuid` has no preconditions, touches no memory of ours and cannot fail.
     unsafe { libc::geteuid() }
 }

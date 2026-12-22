@@ -137,6 +137,8 @@ pub enum Change {
     NotifyAfterSecs(u32),
     /// Folder for recordings (empty: the default).
     RecordingFolder(String),
+    /// Days old recordings are kept (0: forever).
+    RecordingKeepDays(u32),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -180,6 +182,7 @@ impl Change {
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
             Change::RecordingFolder(value) => settings.recording.folder = value,
+            Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,
@@ -924,6 +927,10 @@ mod tests {
                 Box::new(|s| s.recording.folder = "/tmp/x".into()),
             ),
             (
+                Change::RecordingKeepDays(30),
+                Box::new(|s| s.recording.keep_days = 30),
+            ),
+            (
                 Change::HostsSshConfig(false),
                 Box::new(|s| s.hosts.ssh_config = false),
             ),
@@ -1477,8 +1484,8 @@ mod tests {
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            2,
-            "scrollback and notification delay"
+            3,
+            "scrollback, notification delay and the days recordings are kept"
         );
         let keys = slots_of(&mut state, Category::Keys, &settings);
         assert_eq!(

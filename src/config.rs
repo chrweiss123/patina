@@ -48,6 +48,8 @@ pub const MAX_HOSTS_PER_TAB: u32 = 64;
 pub const DEFAULT_HOSTS_PER_TAB: u32 = 12;
 pub const MIN_FINISHED_AFTER_SECS: u32 = 1;
 pub const MAX_FINISHED_AFTER_SECS: u32 = 3600;
+/// Most days old recordings can be kept before the clean-up deletes them (0: never deleted).
+pub const MAX_RECORDING_KEEP_DAYS: u32 = 3650;
 pub const DEFAULT_FINISHED_AFTER_SECS: u32 = 10;
 pub const DEFAULT_LIVE_PATTERN: &str = "-live-";
 /// Most entries kept from `broadcast.confirm_commands`.
@@ -96,6 +98,9 @@ pub struct RecordingSettings {
     /// Where the files go; empty: `<documents folder>/patina-protokolle`. An absolute path
     /// (or one starting with `~/`); anything else is refused when a recording starts.
     pub folder: String,
+    /// Recordings older than this many days are deleted (at start and once a day);
+    /// 0: never (the default). At most `MAX_RECORDING_KEEP_DAYS`.
+    pub keep_days: u32,
 }
 
 /// Desktop notifications for long commands that finish out of sight (see `notify.rs`).
@@ -447,6 +452,7 @@ impl Settings {
             .notifications
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
+        self.recording.keep_days = self.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS);
         self.broadcast
             .confirm_commands
             .truncate(MAX_CONFIRM_COMMANDS);
@@ -1290,6 +1296,22 @@ impl Reader<'_> {
                 };
                 true
             }
+            ("recording", "keep_days") => {
+                self.out.recording.keep_days = match value {
+                    Value::Int(days) => {
+                        let clamped = days.clamp(0, i64::from(MAX_RECORDING_KEEP_DAYS));
+                        if clamped != days {
+                            self.limited(&name, &clamped.to_string());
+                        }
+                        clamped as u32
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.recording.keep_days
+                    }
+                };
+                true
+            }
             ("hosts", "ssh_config") => {
                 self.out.hosts.ssh_config = self.boolean(&name, &value, base.hosts.ssh_config);
                 true
@@ -1753,9 +1775,10 @@ pub fn serialize(settings: &Settings) -> String {
     ));
 
     out.push_str("[recording]\n");
+    out.push_str(&format!("folder = {}\n", quote(&settings.recording.folder)));
     out.push_str(&format!(
-        "folder = {}\n\n",
-        quote(&settings.recording.folder)
+        "keep_days = {}\n\n",
+        settings.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS)
     ));
 
     let hosts = &settings.hosts;
@@ -2651,6 +2674,38 @@ mod tests {
         );
         assert_eq!(parse(&text).settings.recording.folder, "/data/\"x\"");
         assert!(serialize(&Settings::default()).contains("[recording]\nfolder = \"\"\n"));
+    }
+
+    #[test]
+    fn recording_keep_days_is_off_by_default_limited_and_round_trips() {
+        assert_eq!(parse("").settings.recording.keep_days, 0);
+        assert!(serialize(&Settings::default()).contains("keep_days = 0\n"));
+        let report = parse("[recording]\nkeep_days = 30\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.recording.keep_days, 30);
+        // Out of range: limited, with a hint; negative means off.
+        let report = parse("[recording]\nkeep_days = 100000\n");
+        assert_eq!(report.settings.recording.keep_days, MAX_RECORDING_KEEP_DAYS);
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[recording]\nkeep_days = -3\n");
+        assert_eq!(report.settings.recording.keep_days, 0);
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[recording]\nkeep_days = \"7\"\n");
+        assert_eq!(report.settings.recording.keep_days, 0);
+        assert!(report.notices[0].contains("recording.keep_days"));
+        let mut settings = Settings::default();
+        settings.recording.keep_days = 14;
+        let text = serialize(&settings);
+        assert!(
+            text.contains("[recording]\nfolder = \"\"\nkeep_days = 14\n"),
+            "{text}"
+        );
+        assert_eq!(parse(&text).settings.recording.keep_days, 14);
+        settings.recording.keep_days = u32::MAX;
+        assert_eq!(
+            settings.clamped().recording.keep_days,
+            MAX_RECORDING_KEEP_DAYS
+        );
     }
 
     #[test]
