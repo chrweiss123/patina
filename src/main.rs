@@ -56,6 +56,7 @@ mod shellint;
 mod snippet_card;
 mod snippets;
 mod startup;
+mod subprocess;
 mod tap;
 mod terminal_settings;
 mod theme;
@@ -613,8 +614,10 @@ enum Message {
     SearchTick,
     /// "Follow system" is active and there is no portal to listen to: time to ask the desktop again.
     SchemeTick,
-    /// The desktop's answer (`None`: no answer).
+    /// The desktop's answer to a question (`None`: no answer).
     SchemeDetected(Option<colors::Scheme>),
+    /// The desktop portal reported the desktop's scheme (without a question).
+    SchemeChanged(colors::Scheme),
     /// The system's animation setting (`None`: no answer).
     SystemAnimations(Option<bool>),
     /// A command finished in a pane (needs the shell integration): what ran, how it ended
@@ -1816,13 +1819,8 @@ impl App {
                 {
                     return Task::none();
                 }
-                self.scheme_asked = Some(now);
-                self.scheme_in_flight = true;
-                // The question runs on its own thread; the UI never waits for it.
-                return Task::perform(
-                    updater::blocking(colors::detect_system_scheme_checked),
-                    |answer| Message::SchemeDetected(answer.ok().flatten()),
-                );
+                // The watch polls only when it found no portal: gsettings alone answers.
+                return self.start_scheme_question(now, colors::Ask::GsettingsOnly);
             }
             Message::SchemeDetected(detected) => {
                 self.scheme_in_flight = false;
@@ -1832,19 +1830,14 @@ impl App {
                         .is_none()
                         .then_some(colors::Scheme::PatinaDark)
                 });
-                let Some(scheme) = detected else {
-                    return Task::none();
-                };
-                let moved = self.system_scheme.replace(scheme) != Some(scheme);
-                if self.settings.appearance.scheme == config::SchemeSetting::System {
-                    // The setting may have been changed while the question was out: only then is the answer used.
-                    if let Some(scheme) = colors::scheme_change(colors::scheme(), Some(scheme)) {
-                        self.apply_scheme(scheme);
-                    }
-                } else if moved {
-                    // Panes whose profile follows the desktop are drawn from a cache.
-                    self.clear_profile_pane_caches();
+                if let Some(scheme) = detected {
+                    self.system_scheme_known(scheme);
                 }
+                return Task::none();
+            }
+            // A question that is out stays out: its answer still comes.
+            Message::SchemeChanged(scheme) => {
+                self.system_scheme_known(scheme);
                 return Task::none();
             }
             Message::SearchTick => {
@@ -4070,14 +4063,36 @@ impl App {
             // A question that is out already brings the answer for this request too.
             return Task::none();
         }
-        self.scheme_asked = Some(Instant::now());
+        // No answer at all means dark while nothing is known (see `Message::SchemeDetected`).
+        self.start_scheme_question(
+            Instant::now(),
+            colors::Ask::PortalFirst(portal::READ_TIMEOUT),
+        )
+    }
+
+    /// Asks the desktop for its scheme on a thread of its own; the UI never waits for it. The
+    /// answer comes as `Message::SchemeDetected`. The callers decide whether a question is due.
+    fn start_scheme_question(&mut self, now: Instant, ask: colors::Ask) -> Task<Message> {
+        self.scheme_asked = Some(now);
         self.scheme_in_flight = true;
-        // The portal first, else gsettings; no answer at all means dark while nothing is known
-        // (see `Message::SchemeDetected`).
         Task::perform(
-            updater::blocking(colors::detect_system_scheme_checked),
+            updater::blocking(move || colors::system_scheme(ask)),
             |answer| Message::SchemeDetected(answer.ok().flatten()),
         )
+    }
+
+    /// The desktop's scheme is `scheme` (an answer or a change the portal reported).
+    fn system_scheme_known(&mut self, scheme: colors::Scheme) {
+        let moved = self.system_scheme.replace(scheme) != Some(scheme);
+        if self.settings.appearance.scheme == config::SchemeSetting::System {
+            // The setting may have been changed while the question was out: only then is the answer used.
+            if let Some(scheme) = colors::scheme_change(colors::scheme(), Some(scheme)) {
+                self.apply_scheme(scheme);
+            }
+        } else if moved {
+            // Panes whose profile follows the desktop are drawn from a cache.
+            self.clear_profile_pane_caches();
+        }
     }
 
     /// Does any open search have output it has not looked at yet?
@@ -5995,13 +6010,13 @@ impl App {
 }
 
 /// Follows the desktop's scheme: every change the desktop portal reports comes as
-/// `Message::SchemeDetected`; without a portal, `Message::SchemeTick` every
+/// `Message::SchemeChanged`; without a portal, `Message::SchemeTick` every
 /// `SYSTEM_RECHECK_INTERVAL` (the first after one interval: the scheme was detected when the
 /// setting was applied). Dropping the subscription ends the `gdbus` monitor.
 fn scheme_watch() -> impl iced::futures::Stream<Item = Message> {
     use iced::futures::StreamExt;
     portal::watch(colors::SYSTEM_RECHECK_INTERVAL).map(|event| match event {
-        portal::Event::Scheme(scheme) => Message::SchemeDetected(Some(scheme)),
+        portal::Event::Scheme(scheme) => Message::SchemeChanged(scheme),
         portal::Event::Poll => Message::SchemeTick,
     })
 }
@@ -7996,6 +8011,29 @@ mod tests {
         change(&mut app, config::SchemeSetting::PatinaDark);
         let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaLight)));
         assert_eq!(colors::scheme(), colors::Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn a_change_the_portal_reports_leaves_the_question_out() {
+        let _reset = ResetScheme;
+        let mut app = app();
+        ctrl_comma(&mut app);
+        let _ = app.update(Message::Settings(settings_ui::Message::Set(
+            settings_ui::Change::Scheme(config::SchemeSetting::System),
+        )));
+        assert!(app.scheme_in_flight, "choosing it asks");
+        let asked = app.scheme_asked;
+        colors::set_scheme(colors::Scheme::PatinaDark);
+        let _ = app.update(Message::SchemeChanged(colors::Scheme::PatinaLight));
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
+        assert_eq!(app.system_scheme, Some(colors::Scheme::PatinaLight));
+        assert!(app.scheme_in_flight, "the answer to the question still comes");
+        // So no second question is started meanwhile.
+        let _ = app.update(Message::SchemeTick);
+        assert_eq!(app.scheme_asked, asked);
+        let _ = app.update(Message::SchemeDetected(Some(colors::Scheme::PatinaLight)));
+        assert!(!app.scheme_in_flight);
+        assert_eq!(colors::scheme(), colors::Scheme::PatinaLight);
     }
 
     #[test]

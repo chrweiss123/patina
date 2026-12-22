@@ -10,8 +10,7 @@ use crate::theme;
 use alacritty_terminal::term::color::{Colors, COUNT};
 use alacritty_terminal::vte::ansi::{Color, Rgb};
 use iced::Color as Rgba;
-use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
@@ -138,15 +137,60 @@ pub fn palette_of(scheme: Scheme) -> &'static Palette {
     scheme.palette()
 }
 
-/// Color scheme preferred by the desktop. Asks `gsettings` for `color-scheme`
-/// (local process, bounded wait), falls back to `$GTK_THEME`, then to the
-/// `gtk-theme` setting when `color-scheme` is `'default'`, and defaults to dark.
-pub fn detect_system_scheme() -> Scheme {
-    scheme_from_hints(
-        gsettings_get("color-scheme").as_deref(),
-        std::env::var("GTK_THEME").ok().as_deref(),
-        || gsettings_get("gtk-theme"),
+/// Where the desktop's scheme is asked. There is one order: the XDG desktop portal (see
+/// `portal.rs`), then `gsettings`; only how long the portal may take differs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// The portal first, given at most this long, then `gsettings`.
+    PortalFirst(Duration),
+    /// `gsettings` only: the portal watch found no portal to listen to (it polls instead).
+    GsettingsOnly,
+}
+
+/// How long the portal may take before the window is up: start-up waits for the answer.
+pub const STARTUP_PORTAL_TIMEOUT: Duration = Duration::from_millis(400);
+
+/// The desktop's scheme (local processes, bounded waits; see [`Ask`]): the portal's
+/// `color-scheme`, else `gsettings`' `color-scheme`, `$GTK_THEME` and `gtk-theme` (see
+/// [`scheme_from_known_hints`]). `None` if the desktop gave no usable answer, so that a slow or
+/// failing query never flips the scheme.
+pub fn system_scheme(ask: Ask) -> Option<Scheme> {
+    system_scheme_from(
+        ask,
+        crate::portal::read_color_scheme,
+        crate::portal::scheme_now,
+        || {
+            scheme_from_known_hints(
+                gsettings_get("color-scheme").as_deref(),
+                std::env::var("GTK_THEME").ok().as_deref(),
+                || gsettings_get("gtk-theme"),
+            )
+        },
     )
+}
+
+/// [`system_scheme`] with its sources passed in: `portal` reads the portal's value within the
+/// time given, `from_portal` decides on it, `from_gsettings` asks `gsettings`.
+fn system_scheme_from(
+    ask: Ask,
+    portal: impl FnOnce(Duration) -> Option<u32>,
+    from_portal: impl FnOnce(u32) -> Option<Scheme>,
+    from_gsettings: impl FnOnce() -> Option<Scheme>,
+) -> Option<Scheme> {
+    let code = match ask {
+        Ask::PortalFirst(timeout) => portal(timeout),
+        Ask::GsettingsOnly => None,
+    };
+    match code {
+        Some(code) => from_portal(code),
+        None => from_gsettings(),
+    }
+}
+
+/// The desktop's scheme at start-up, before the window is up: [`system_scheme`] with a short
+/// wait for the portal, dark without any answer.
+pub fn detect_system_scheme() -> Scheme {
+    system_scheme(Ask::PortalFirst(STARTUP_PORTAL_TIMEOUT)).unwrap_or(Scheme::PatinaDark)
 }
 
 /// A `gsettings get` answer without the surrounding quotes and whitespace.
@@ -178,13 +222,9 @@ pub fn scheme_from_gtk_theme(name: &str) -> Option<Scheme> {
     }
 }
 
-/// Decision from the system hints, in this order:
-/// 1. an explicit `color-scheme` preference (`prefer-dark`, `prefer-light`);
-/// 2. `$GTK_THEME`, which overrides the theme for GTK applications;
-/// 3. when `color-scheme` answered `'default'` (what GNOME Settings writes for
-///    "Light"), the `gtk-theme` setting, queried only in this case;
-/// 4. otherwise dark.
-pub fn scheme_from_hints(
+/// [`scheme_from_known_hints`] with dark for "no answer", as start-up decides.
+#[cfg(test)]
+fn scheme_from_hints(
     color_scheme: Option<&str>,
     gtk_theme_env: Option<&str>,
     gtk_theme_setting: impl FnOnce() -> Option<String>,
@@ -193,9 +233,16 @@ pub fn scheme_from_hints(
         .unwrap_or(Scheme::PatinaDark)
 }
 
-/// Like [`scheme_from_hints`], but `None` when the answer depends on a `gsettings`
-/// query that gave no answer at all (missing tool, error, timeout). Dark is only
-/// the decision when the desktop was asked and has no preference.
+/// Decision from the system hints, in this order:
+/// 1. an explicit `color-scheme` preference (`prefer-dark`, `prefer-light`);
+/// 2. `$GTK_THEME`, which overrides the theme for GTK applications;
+/// 3. when `color-scheme` answered `'default'` (what GNOME Settings writes for
+///    "Light"), the `gtk-theme` setting, queried only in this case;
+/// 4. otherwise dark.
+///
+/// `None` when the answer depends on a `gsettings` query that gave no answer at all
+/// (missing tool, error, timeout). Dark is only the decision when the desktop was
+/// asked and has no preference.
 pub(crate) fn scheme_from_known_hints(
     color_scheme: Option<&str>,
     gtk_theme_env: Option<&str>,
@@ -220,22 +267,6 @@ pub const SYSTEM_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// Two questions are never closer than this, whatever triggers them.
 const SYSTEM_RECHECK_MIN_SPACING: Duration = Duration::from_secs(20);
 
-/// Asks the desktop again, from a background thread: the XDG desktop portal first (see
-/// `portal.rs`), without one as [`detect_system_scheme`]. `None` if it did not answer, so that a
-/// slow or failing query never flips the scheme.
-pub fn detect_system_scheme_checked() -> Option<Scheme> {
-    if let Some(code) = crate::portal::read_color_scheme() {
-        return crate::portal::scheme_for(code, std::env::var("GTK_THEME").ok().as_deref(), || {
-            gsettings_get("gtk-theme")
-        });
-    }
-    scheme_from_known_hints(
-        gsettings_get("color-scheme").as_deref(),
-        std::env::var("GTK_THEME").ok().as_deref(),
-        || gsettings_get("gtk-theme"),
-    )
-}
-
 /// May the desktop be asked now? Not while a question is still out, and not
 /// sooner than [`SYSTEM_RECHECK_MIN_SPACING`] after the last one.
 pub fn recheck_due(last_asked: Option<Instant>, in_flight: bool, now: Instant) -> bool {
@@ -250,38 +281,13 @@ pub fn scheme_change(active: Scheme, detected: Option<Scheme>) -> Option<Scheme>
 }
 
 /// Output of `gsettings get org.gnome.desktop.interface <key>`; `None` if the
-/// tool is missing, fails or does not answer within the time limit. At most
-/// 256 bytes are read.
+/// tool is missing, fails, does not answer within the time limit or writes more
+/// than 256 bytes.
 pub(crate) fn gsettings_get(key: &str) -> Option<String> {
     const TIMEOUT: Duration = Duration::from_millis(500);
-    let mut child = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", key])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if started.elapsed() >= TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-        }
-    }
-    let mut output = String::new();
-    child
-        .stdout
-        .take()?
-        .take(256)
-        .read_to_string(&mut output)
-        .ok()?;
-    Some(output)
+    let mut command = Command::new("gsettings");
+    command.args(["get", "org.gnome.desktop.interface", key]);
+    crate::subprocess::stdout_of(&mut command, TIMEOUT, 256)
 }
 
 /// Converts a terminal color to an iced color.
@@ -676,10 +682,41 @@ mod tests {
     }
 
     #[test]
-    fn detection_returns_within_the_time_limit() {
-        let started = Instant::now();
-        let _ = detect_system_scheme();
-        assert!(started.elapsed() < Duration::from_secs(2));
+    fn the_portal_is_asked_first_and_gsettings_only_without_its_answer() {
+        const D: Scheme = Scheme::PatinaDark;
+        const L: Scheme = Scheme::PatinaLight;
+        let timeout = Duration::from_millis(400);
+        let first = Ask::PortalFirst(timeout);
+        let no_gsettings = || -> Option<Scheme> { panic!("the portal answered") };
+        let no_portal = |_: Duration| -> Option<u32> { panic!("no portal to ask") };
+        let decide = |code: u32| (code == 1).then_some(D);
+        // The portal answers: its value decides (also "no answer" for 0 without a GTK theme).
+        let asked = |given: Duration| {
+            assert_eq!(given, timeout);
+            Some(1)
+        };
+        assert_eq!(
+            system_scheme_from(first, asked, decide, no_gsettings),
+            Some(D)
+        );
+        assert_eq!(
+            system_scheme_from(first, |_| Some(0), |_| None, no_gsettings),
+            None
+        );
+        // No portal (or no answer in time): gsettings.
+        assert_eq!(
+            system_scheme_from(first, |_| None, decide, || Some(L)),
+            Some(L)
+        );
+        // The watch polls only when it found no portal: gsettings alone, the portal not again.
+        assert_eq!(
+            system_scheme_from(Ask::GsettingsOnly, no_portal, decide, || Some(L)),
+            Some(L)
+        );
+        assert_eq!(
+            system_scheme_from(Ask::GsettingsOnly, no_portal, decide, || None),
+            None
+        );
     }
 
     #[test]

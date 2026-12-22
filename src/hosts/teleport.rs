@@ -13,16 +13,15 @@
 //! `tsh ssh`.
 
 use std::ffi::OsStr;
-use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use super::launch::validate_host;
 use super::{Connect, Host, HostSource, SourceId, SOURCE_TELEPORT};
 use crate::i18n::{fill, tr};
+use crate::subprocess::{self, Output, RunError};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 const LIST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -97,7 +96,7 @@ impl HostSource for TeleportSource {
             return Ok(Vec::new());
         }
         let output = run(tsh, &["ls", "--format=json"], self.list_timeout, MAX_OUTPUT)
-            .map_err(|err| err.message())?;
+            .map_err(|err| run_error_message(&err))?;
         if !output.status.success() {
             return Err(tr("\"tsh ls\" failed.").to_owned());
         }
@@ -182,111 +181,28 @@ pub fn parse_nodes(json: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-struct Output {
-    status: ExitStatus,
-    stdout: Vec<u8>,
-}
-
-enum RunError {
-    Start(std::io::Error),
-    Timeout,
-    TooLarge,
-    Read,
-}
-
-impl RunError {
-    fn message(&self) -> String {
-        match self {
-            Self::Start(err) => fill(
-                tr("Could not start tsh: {error}"),
-                &[("error", &super::printable(&err.to_string()))],
-            ),
-            Self::Timeout => tr("\"tsh ls\" did not answer in time.").to_owned(),
-            Self::TooLarge | Self::Read => tr("\"tsh ls\" returned invalid output.").to_owned(),
-        }
+/// What a failed `tsh ls` is reported as.
+fn run_error_message(err: &RunError) -> String {
+    match err {
+        RunError::Start(err) => fill(
+            tr("Could not start tsh: {error}"),
+            &[("error", &super::printable(&err.to_string()))],
+        ),
+        RunError::Timeout => tr("\"tsh ls\" did not answer in time.").to_owned(),
+        RunError::TooLarge | RunError::Read => tr("\"tsh ls\" returned invalid output.").to_owned(),
     }
 }
 
-/// Runs `program args` without a shell, stdin closed, stderr discarded. Kills
-/// the child when it takes longer than `timeout` or writes more than `max`
-/// bytes.
+/// Runs `program args` without a shell (see `subprocess::run`).
 fn run(program: &Path, args: &[&str], timeout: Duration, max: u64) -> Result<Output, RunError> {
-    let mut child = spawn(program, args).map_err(RunError::Start)?;
-    let Some(mut stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(RunError::Read);
-    };
-    let (tx, rx) = mpsc::channel();
-    // The reader ends at EOF: when the child exits or is killed.
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = (&mut stdout)
-            .take(max + 1)
-            .read_to_end(&mut bytes)
-            .map(|_| bytes);
-        let _ = tx.send(result);
-    });
-    let deadline = Instant::now() + timeout;
-    let outcome = loop {
-        match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(Ok(bytes)) if bytes.len() as u64 > max => break Err(RunError::TooLarge),
-            Ok(Ok(bytes)) => break Ok(bytes),
-            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => break Err(RunError::Read),
-            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
-                break Err(RunError::Timeout)
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-    };
-    let stdout = match outcome {
-        Ok(stdout) => stdout,
-        Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err);
-        }
-    };
-    // Output is complete; the child exits now or is made to.
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(Output { status, stdout }),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(RunError::Timeout);
-            }
-        }
-    }
-}
-
-fn spawn(program: &Path, args: &[&str]) -> std::io::Result<std::process::Child> {
-    let command = || {
-        let mut command = Command::new(program);
-        command
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        command
-    };
-    // "Text file busy": the program is being replaced right now; try again shortly.
-    for _ in 0..3 {
-        match command().spawn() {
-            Err(err) if err.raw_os_error() == Some(26) => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            other => return other,
-        }
-    }
-    command().spawn()
+    subprocess::run(Command::new(program).args(args), timeout, max)
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::files::test_support::TempDir;
     use super::*;
+    use std::time::Instant;
 
     /// A sample in the shape of `tsh ls --format=json` (Teleport 18).
     const SAMPLE: &str = r#"[
