@@ -173,6 +173,28 @@ pub fn lock(blocks: &Shared) -> MutexGuard<'_, Blocks> {
     blocks.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test hook: the next `record` on this thread panics.
+    static INJECT_PANIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Records a mark like [`Blocks::record`] for the PTY thread, which must never die from it: a
+/// panic (a bug) drops all blocks of the pane, switches them off for good and is logged once
+/// (without any content). Returns whether the mark was recorded without a panic.
+pub fn record_guarded<T>(shared: &Shared, term: &Term<T>, mark: Mark, at: Instant) -> bool {
+    let mut blocks = lock(shared);
+    if blocks.failed {
+        return false;
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| blocks.record(term, mark, at)));
+    if result.is_err() {
+        blocks.fail();
+        log::error!(target: "patina::blocks", "recording a command mark failed; command blocks are off for this pane");
+    }
+    result.is_ok()
+}
+
 /// The blocks of a pane and what is needed to keep them in the right place.
 #[derive(Debug)]
 pub struct Blocks {
@@ -184,6 +206,8 @@ pub struct Blocks {
     /// Lines of history the terminal keeps at most.
     history_cap: usize,
     unreported: VecDeque<FinishedBlock>,
+    /// Recording a mark failed (a panic): the blocks of this pane stay off for good.
+    failed: bool,
 }
 
 impl Default for Blocks {
@@ -195,6 +219,7 @@ impl Default for Blocks {
             enabled: true,
             history_cap: crate::session::DEFAULT_SCROLLBACK_LINES,
             unreported: VecDeque::new(),
+            failed: false,
         }
     }
 }
@@ -211,6 +236,14 @@ impl Blocks {
             self.list.clear();
             self.tracker.reset();
         }
+    }
+
+    /// Gives up on the pane's blocks after a failure: nothing is kept or recorded any more.
+    fn fail(&mut self) {
+        self.failed = true;
+        self.list.clear();
+        self.unreported.clear();
+        self.tracker.reset();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -240,8 +273,12 @@ impl Blocks {
     /// Records a mark seen in the stream, with the terminal in the state right after
     /// the mark's sequence. `at` is when it arrived.
     pub fn record<T>(&mut self, term: &Term<T>, mark: Mark, at: Instant) {
-        if !self.enabled || term.mode().contains(TermMode::ALT_SCREEN) {
+        if !self.enabled || self.failed || term.mode().contains(TermMode::ALT_SCREEN) {
             return;
+        }
+        #[cfg(test)]
+        if INJECT_PANIC.with(|flag| flag.replace(false)) {
+            panic!("injected panic while recording a mark");
         }
         self.sync(term);
         let cursor = term.grid().cursor.point;
@@ -1101,6 +1138,23 @@ pub(crate) mod tests {
         h.feed("\x1b[3;1H\x1b]133;A\x07$ \x1b]133;B\x07");
         let lines: Vec<i64> = h.blocks.iter().map(|block| block.prompt_line).collect();
         assert_eq!(lines, vec![0, 2], "the first block stays, the new prompt takes the place of the others");
+    }
+
+    #[test]
+    fn a_panic_while_recording_switches_the_blocks_off_instead_of_killing_the_thread() {
+        let mut h = Harness::new(10, 40, 100);
+        h.run("ls", "out\r\n", 0, 5);
+        assert!(!h.blocks.is_empty());
+        let shared: Shared = Arc::new(Mutex::new(std::mem::take(&mut h.blocks)));
+        INJECT_PANIC.with(|flag| flag.set(true));
+        // The panic is caught (the test would fail on it) and reported as "not recorded".
+        assert!(!record_guarded(&shared, &h.term, Mark::PromptStart, Instant::now()));
+        assert!(lock(&shared).is_empty(), "everything is dropped");
+        assert!(lock(&shared).take_finished().is_empty());
+        // Nothing is recorded afterwards, and nothing panics again.
+        assert!(!record_guarded(&shared, &h.term, Mark::PromptStart, Instant::now()));
+        assert!(lock(&shared).is_empty());
+        assert!(!shared.is_poisoned(), "the lock is not poisoned by a caught panic");
     }
 
     #[test]

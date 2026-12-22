@@ -145,6 +145,8 @@ pub struct Session {
     recorder_slot: Arc<recorder::Slot>,
     /// The recording of this session's output, while one runs (or has ended by itself).
     recording: Option<recorder::Recording>,
+    /// Whether the thread of the event loop has ended (`None` for an idle session).
+    loop_finished: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 /// The process side of a session.
@@ -205,9 +207,19 @@ impl Session {
         let event_loop = EventLoop::new(term.clone(), listener, tap, true, false)?;
         let notifier = Notifier(event_loop.channel());
         // The thread ends with Msg::Shutdown (see Drop) or when the shell exits.
-        event_loop.spawn();
+        let thread = event_loop.spawn();
 
-        Ok(Self { term, io: Some(Io { notifier, child_pid }), wakeup_pending, window_size, exit, blocks, recorder_slot, recording: None })
+        Ok(Self {
+            term,
+            io: Some(Io { notifier, child_pid }),
+            wakeup_pending,
+            window_size,
+            exit,
+            blocks,
+            recorder_slot,
+            recording: None,
+            loop_finished: Some(Box::new(move || thread.is_finished())),
+        })
     }
 
     /// A terminal of the given size without a process or PTY: it shows an empty
@@ -224,6 +236,7 @@ impl Session {
             blocks: blocks::shared(),
             recorder_slot: recorder::Slot::new(|| {}),
             recording: None,
+            loop_finished: None,
         }
     }
 
@@ -238,6 +251,25 @@ impl Session {
     /// status is unknown).
     pub fn exit(&self) -> Option<Option<i32>> {
         self.exit.lock().ok().and_then(|exit| *exit)
+    }
+
+    /// The thread of the event loop ended without reporting an exit (it panicked, or the PTY
+    /// failed): the pane would stay on screen with nobody reading or writing. The exit is then
+    /// recorded, so the pane can end like one whose process exited, and `true` is returned once.
+    pub fn take_dead_loop(&self) -> bool {
+        let dead = self.io.is_some() && self.exit().is_none() && self.loop_finished.as_ref().is_some_and(|finished| finished());
+        if dead {
+            if let Ok(mut exit) = self.exit.lock() {
+                exit.get_or_insert(None);
+            }
+        }
+        dead
+    }
+
+    /// Test hook: the event loop counts as ended from now on.
+    #[cfg(test)]
+    pub fn simulate_dead_loop(&mut self) {
+        self.loop_finished = Some(Box::new(|| true));
     }
 
     /// Applies new options to the running session: a smaller history drops the

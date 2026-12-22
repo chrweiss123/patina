@@ -50,6 +50,10 @@ pub trait Sink {
     /// Like `resolve`, for when the loop cannot be asked to end its pass: records the mark
     /// if the terminal is free right now. `false`: it was not, the mark is dropped.
     fn try_resolve(&mut self, mark: Mark, at: Instant) -> bool;
+    /// The reader is about to report "would block" while the loop still has bytes it could not
+    /// parse (the terminal was busy): wait until the terminal is free, so the loop does not
+    /// spin on read attempts meanwhile. Only called when the loop does not hold the terminal.
+    fn wait_for_terminal(&mut self);
 }
 
 /// Where the reader is in handing out a mark.
@@ -154,6 +158,7 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             Gate::Delivered | Gate::Parsed if self.exited => {
                 if buf.len() < self.full {
                     // Not parsed yet: wait for the terminal like before.
+                    self.sink.wait_for_terminal();
                     return Err(io::ErrorKind::WouldBlock.into());
                 }
                 self.gate = Gate::Open;
@@ -168,7 +173,11 @@ impl<R: Read, S: Sink> TapReader<R, S> {
                     self.gate = Gate::Parsed;
                     self.sink.request_pass();
                 }
-                // Not parsed yet (the terminal was busy): the loop just waits for its lock.
+                // Not parsed yet (the terminal was busy): the loop wants its lock. It would retry
+                // at once, so the wait for the lock happens here instead of in a busy loop.
+                if buf.len() < self.full {
+                    self.sink.wait_for_terminal();
+                }
                 return Err(io::ErrorKind::WouldBlock.into());
             }
             Gate::Parsed => {
@@ -230,7 +239,7 @@ impl Sink for PtySink {
         {
             // Lock order: terminal, then blocks.
             let term = self.term.lock_unfair();
-            blocks::lock(&self.blocks).record(&term, mark, at);
+            blocks::record_guarded(&self.blocks, &term, mark, at);
         }
         // The GUI redraws and looks for finished commands.
         self.listener.send_event(Event::Wakeup);
@@ -245,10 +254,16 @@ impl Sink for PtySink {
         let Some(term) = self.term.try_lock_unfair() else {
             return false;
         };
-        blocks::lock(&self.blocks).record(&term, mark, at);
+        blocks::record_guarded(&self.blocks, &term, mark, at);
         drop(term);
         self.listener.send_event(Event::Wakeup);
         true
+    }
+
+    fn wait_for_terminal(&mut self) {
+        // The loop holds no guard here (it has unparsed bytes, which means its lock attempt
+        // failed), only its lease; the GUI holds the lock for a short time and never waits for us.
+        drop(self.term.lock_unfair());
     }
 
     fn pass_started(&mut self) {
@@ -367,6 +382,7 @@ mod tests {
         fn pass_started(&mut self) {
             self.0.borrow_mut().wake_requested = false;
         }
+        fn wait_for_terminal(&mut self) {}
         fn try_resolve(&mut self, mark: Mark, _at: Instant) -> bool {
             let mut world = self.0.borrow_mut();
             if world.locked {
@@ -567,6 +583,65 @@ mod tests {
     fn a_pass_without_marks_does_not_ask_for_another_one() {
         let world = run(&[b"hello \x1b[1mworld\x1b[0m"], 0);
         assert!(!world.wake_requested);
+    }
+
+    /// A sink that waits on a real fair mutex, like the real one waits on the terminal.
+    struct LockSink(Arc<FairMutex<()>>);
+
+    impl Sink for LockSink {
+        fn resolve(&mut self, _mark: Mark, _at: Instant) {}
+        fn request_pass(&mut self) {}
+        fn pass_started(&mut self) {}
+        fn try_resolve(&mut self, _mark: Mark, _at: Instant) -> bool {
+            true
+        }
+        fn wait_for_terminal(&mut self) {
+            drop(self.0.lock_unfair());
+        }
+    }
+
+    #[test]
+    fn a_busy_terminal_after_a_mark_does_not_make_the_loop_spin() {
+        let mutex = Arc::new(FairMutex::new(()));
+        let held = mutex.lock();
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let thread = {
+            let (mutex, reads) = (mutex.clone(), reads.clone());
+            std::thread::spawn(move || {
+                // `EventLoop::pty_read` in the core, reduced to what matters here.
+                let pipe = Pipe(VecDeque::from([b"abc\x1b]133;A\x07held back".to_vec()]));
+                let mut reader = TapReader::new(pipe, LockSink(mutex.clone()));
+                let _lease = mutex.lease();
+                let mut buf = [0u8; FULL];
+                let mut unprocessed = 0;
+                let mut terminal = None;
+                loop {
+                    reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    match reader.read(&mut buf[unprocessed..]) {
+                        Ok(0) if unprocessed == 0 => break,
+                        Ok(got) => unprocessed += got,
+                        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                            if unprocessed == 0 {
+                                break;
+                            }
+                        }
+                        Err(err) => panic!("{err}"),
+                    }
+                    if terminal.is_none() {
+                        match mutex.try_lock_unfair() {
+                            Some(guard) => terminal = Some(guard),
+                            None => continue,
+                        }
+                    }
+                    unprocessed = 0;
+                }
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let during = reads.load(std::sync::atomic::Ordering::Relaxed);
+        drop(held);
+        thread.join().unwrap();
+        assert!(during < 20, "the loop tried to read {during} times while the terminal was busy");
     }
 
     /// A writer into memory that the test can look into.

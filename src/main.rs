@@ -1914,8 +1914,9 @@ impl App {
             Message::CommandFinished { pane, info } => self.command_finished(pane, &info),
             Message::CloseRequested => return self.quit(),
             Message::Housekeeping => {
+                let ended = self.end_panes_with_dead_loop();
                 self.save_session();
-                return self.watch_connections();
+                return Task::batch([ended, self.watch_connections()]);
             }
             Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Rename(id, msg) => return self.update_rename(id, msg),
@@ -3338,9 +3339,32 @@ impl App {
         Subscription::batch(subscriptions)
     }
 
-    /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
+    /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)? Looking for
+    /// panes whose event loop has died is one, so the timer always runs (it costs a message
+    /// every few seconds).
     fn housekeeping_wanted(&self) -> bool {
-        (self.state_file.is_some() && self.settings.general.restore_session) || self.settings.hosts.history
+        true
+    }
+
+    /// A pane whose event loop thread has ended without an exit (a bug, or a PTY that failed) would
+    /// stay on screen, frozen. It ends like a pane whose process exited, and a notice says so.
+    fn end_panes_with_dead_loop(&mut self) -> Task<Message> {
+        let dead: Vec<PaneId> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes.iter())
+            .filter(|(_, pane)| pane.session.take_dead_loop())
+            .map(|(_, pane)| pane.id)
+            .collect();
+        let mut tasks = Vec::new();
+        for id in dead {
+            log::error!(target: "patina::session", "the terminal thread of a pane ended unexpectedly");
+            self.add_notice(i18n::tr("A terminal ended unexpectedly. Its pane was closed or marked as ended.").to_owned());
+            if let Some((index, handle)) = self.locate(id) {
+                tasks.push(self.pane_exited(index, handle, None));
+            }
+        }
+        Task::batch(tasks)
     }
 
     /// The scheme follows the desktop, so it is asked again from time to time.
@@ -6591,17 +6615,42 @@ mod tests {
     }
 
     #[test]
-    fn housekeeping_timer_exists_only_with_a_chore() {
+    fn housekeeping_timer_always_runs_for_the_liveness_check() {
         let mut app = app();
         app.state_file = None;
-        app.settings.hosts.history = true;
-        assert!(app.housekeeping_wanted(), "host history");
         app.settings.hosts.history = false;
-        assert!(!app.housekeeping_wanted(), "nothing to remember, nothing to record");
-        app.state_file = Some(PathBuf::from("/nonexistent/session.json"));
-        assert!(app.housekeeping_wanted(), "remembered layout");
-        app.settings.general.restore_session = false;
-        assert!(!app.housekeeping_wanted());
+        assert!(app.housekeeping_wanted(), "dead event loops are looked for even without other chores");
+    }
+
+    #[test]
+    fn a_pane_whose_event_loop_died_is_ended_with_a_notice() {
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        assert_eq!(app.tab().panes.len(), 2);
+        let id = app.focused().id;
+        let _ = app.update(Message::Housekeeping);
+        assert_eq!(app.tab().panes.len(), 2, "a healthy loop changes nothing");
+        assert!(app.notices.is_empty());
+        let handle = app.tab().focus;
+        app.tabs[0].panes.get_mut(handle).unwrap().session.simulate_dead_loop();
+        let _ = app.update(Message::Housekeeping);
+        assert!(app.pane_by_id(id).is_none(), "the frozen pane is closed");
+        assert_eq!(app.tab().panes.len(), 1);
+        assert_eq!(app.notices.len(), 1);
+        // Reported once only.
+        let _ = app.update(Message::Housekeeping);
+        assert_eq!(app.notices.len(), 1);
+    }
+
+    #[test]
+    fn a_host_pane_whose_event_loop_died_stays_as_ended() {
+        let mut app = app_with_host();
+        let id = app.focused().id;
+        let handle = app.tab().focus;
+        app.tabs[0].panes.get_mut(handle).unwrap().session.simulate_dead_loop();
+        let _ = app.update(Message::Housekeeping);
+        assert!(matches!(status_of(&app, id), connection::Status::Ended { .. }), "{:?}", status_of(&app, id));
+        assert_eq!(app.notices.len(), 1);
     }
 
     #[test]
