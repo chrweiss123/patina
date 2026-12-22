@@ -383,6 +383,48 @@ pub(crate) fn button_of<'a>(
     )
 }
 
+/// A hint line in the weak colour.
+pub(crate) fn muted<'a>(content: String) -> Element<'a, Message> {
+    overlay::hint(content)
+}
+
+/// A row of a list on a settings page (snippets, layouts): the name, a hint at the right in
+/// the weak colour. A keyboard stop of `group`; pressing it sends `message`.
+pub(crate) fn list_row<'a>(
+    group: u32,
+    message: Message,
+    name: String,
+    hint: String,
+    selected: bool,
+) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let content = row![
+        container(
+            text(name)
+                .size(dim::font_ui())
+                .wrapping(text::Wrapping::None)
+        )
+        .width(Length::FillPortion(1)),
+        container(
+            text(hint)
+                .size(dim::font_caption())
+                .color(t.text_weak)
+                .wrapping(text::Wrapping::None)
+        )
+        .width(Length::FillPortion(1)),
+    ]
+    .spacing(dim::space_l())
+    .align_y(iced::Alignment::Center);
+    let radius = dim::radius_button();
+    let item = button(container(content).center_y(Length::Fill))
+        .on_press(message.clone())
+        .width(Length::Fill)
+        .height(Length::Fixed(dim::menu_row_height()))
+        .padding([0.0, dim::scaled(10.0)])
+        .style(overlay::row_style(selected, radius));
+    focus::control(item, Spec::list_row(group, Some(message)), radius)
+}
+
 /// An entry of a pick list: the value and the text shown for it.
 #[derive(Clone, PartialEq)]
 struct Choice<T> {

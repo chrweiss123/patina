@@ -10,19 +10,19 @@
 
 use std::time::Instant;
 
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, row, space, text};
 use iced::{Element, Length, Subscription};
 
 use crate::config::{OnStart, Settings};
-use crate::focus::{self, Spec};
+use crate::focus;
 use crate::i18n::{fill, tr};
 use crate::layouts::{self, LayoutId, Layouts};
-use crate::overlay;
 use crate::settings_pages::{
-    button_of, error_hint, field, page, section, segmented, setting, switch_with, SaveTimer,
+    button_of, error_hint, field, list_row, muted, page, section, segmented, setting, switch_with,
+    SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
-use crate::theme::{self, dim, ButtonKind};
+use crate::theme::{dim, ButtonKind};
 
 /// The id of the name field (the app puts the cursor there after saving a new layout).
 pub const NAME_FIELD: &str = "layout-name";
@@ -197,10 +197,6 @@ fn msg(msg: Msg) -> Message {
     Message::Layouts(msg)
 }
 
-fn muted<'a>(content: String) -> Element<'a, Message> {
-    overlay::hint(content)
-}
-
 fn action_button<'a>(
     label: &'static str,
     on_press: Option<Msg>,
@@ -280,7 +276,7 @@ fn list_section<'a>(state: &'a State, layouts: &'a Layouts) -> Element<'a, Messa
         }
         rows.push(list_row(
             group,
-            index,
+            msg(Msg::Select(index)),
             layout.name.clone(),
             hint,
             state.selected == Some(index),
@@ -313,42 +309,6 @@ fn list_section<'a>(state: &'a State, layouts: &'a Layouts) -> Element<'a, Messa
                 .into(),
         ],
     )
-}
-
-fn list_row<'a>(
-    group: u32,
-    index: usize,
-    name: String,
-    hint: String,
-    selected: bool,
-) -> Element<'a, Message> {
-    let t = theme::tokens();
-    let content = row![
-        container(
-            text(name)
-                .size(dim::font_ui())
-                .wrapping(text::Wrapping::None)
-        )
-        .width(Length::FillPortion(1)),
-        container(
-            text(hint)
-                .size(dim::font_caption())
-                .color(t.text_weak)
-                .wrapping(text::Wrapping::None)
-        )
-        .width(Length::FillPortion(1)),
-    ]
-    .spacing(dim::space_l())
-    .align_y(iced::Alignment::Center);
-    let message = msg(Msg::Select(index));
-    let radius = dim::radius_button();
-    let item = iced::widget::button(container(content).center_y(Length::Fill))
-        .on_press(message.clone())
-        .width(Length::Fill)
-        .height(Length::Fixed(dim::menu_row_height()))
-        .padding([0.0, dim::scaled(10.0)])
-        .style(overlay::row_style(selected, radius));
-    focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
 
 fn editor_section<'a>(
@@ -700,7 +660,7 @@ mod tests {
             for scheme in crate::schemes::BUILT_IN {
                 colors::set_scheme(scheme);
                 for scale in [70, 200] {
-                    theme::dim::with_ui_scale(scale, || {
+                    dim::with_ui_scale(scale, || {
                         for mode in [OnStart::Session, OnStart::Layout, OnStart::Both] {
                             settings.general.on_start = mode;
                             let mut state = State::new();

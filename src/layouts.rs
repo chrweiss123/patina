@@ -202,11 +202,7 @@ fn color_from_id(id: &str) -> Option<TabColor> {
 /// Pinned tabs come first (as in the tab strip and the session): a pinned tab after an
 /// unpinned one is not pinned.
 fn pinned_first(tabs: &mut [SavedTab]) {
-    let mut seen_unpinned = false;
-    for tab in tabs {
-        tab.options.pinned &= !seen_unpinned;
-        seen_unpinned |= !tab.options.pinned;
-    }
+    session_state::unpin_after_unpinned(tabs.iter_mut().map(|tab| &mut tab.options));
 }
 
 /// "1 tab" or "3 tabs".
@@ -254,7 +250,10 @@ impl SavedLayout {
             if panes > MAX_PANES {
                 return Err(SaveProblem::TooLarge);
             }
-            let leaves: Vec<PaneSnap> = leaves.into_iter().map(clean_leaf).collect();
+            let leaves: Vec<PaneSnap> = leaves
+                .into_iter()
+                .map(|leaf| session_state::clean_pane(leaf.pane()))
+                .collect();
             let count = leaves.len();
             let tree = build_tree(&split, leaves).ok_or(SaveProblem::TooLarge)?;
             let mut options = tab.options.clone().sanitized();
@@ -498,7 +497,7 @@ fn walk(tree: &Tree) -> (String, Vec<&Tree>) {
                     SplitAxis::Vertical => "beside",
                     SplitAxis::Horizontal => "below",
                 };
-                words.push(format!("{word} {}", clamp_ratio(*ratio)));
+                words.push(format!("{word} {}", session_state::clamp_ratio(*ratio)));
                 // `a` comes first: it is taken from the stack first.
                 stack.push(b);
                 stack.push(a);
@@ -510,54 +509,6 @@ fn walk(tree: &Tree) -> (String, Vec<&Tree>) {
         }
     }
     (words.join(" "), leaves)
-}
-
-fn clamp_ratio(ratio: f32) -> f32 {
-    if ratio.is_finite() {
-        ratio.clamp(session_state::MIN_RATIO, session_state::MAX_RATIO)
-    } else {
-        0.5
-    }
-}
-
-/// The data of a leaf, cleaned the way the file reader checks it.
-fn clean_leaf(leaf: &Tree) -> PaneSnap {
-    let Tree::Pane {
-        cwd,
-        name,
-        launch,
-        excluded,
-        profile,
-    } = leaf
-    else {
-        return PaneSnap::default();
-    };
-    PaneSnap {
-        cwd: cwd.clone().and_then(session_state::valid_cwd),
-        name: name.as_deref().and_then(crate::panename::sanitize_name),
-        launch: launch
-            .as_ref()
-            .and_then(|launch| LaunchSnap::new(launch.host(), launch.user(), launch.connect())),
-        excluded: *excluded,
-        profile: profile.as_deref().and_then(crate::profiles::sanitize_name),
-    }
-}
-
-fn leaf(pane: PaneSnap) -> Tree {
-    let PaneSnap {
-        cwd,
-        name,
-        launch,
-        excluded,
-        profile,
-    } = pane;
-    Tree::Pane {
-        cwd,
-        name,
-        launch,
-        excluded,
-        profile,
-    }
 }
 
 /// One word of a `split` text.
@@ -586,7 +537,7 @@ fn split_nodes(text: &str) -> Option<Vec<Node>> {
                 } else {
                     SplitAxis::Horizontal
                 };
-                Node::Split(axis, clamp_ratio(ratio))
+                Node::Split(axis, session_state::clamp_ratio(ratio))
             }
             _ => return None,
         };
@@ -613,7 +564,7 @@ fn build_tree(text: &str, mut panes: Vec<PaneSnap>) -> Option<Tree> {
     let mut stack: Vec<(Tree, usize)> = Vec::new();
     for node in nodes.into_iter().rev() {
         match node {
-            Node::Pane => stack.push((leaf(panes.pop()?), 0)),
+            Node::Pane => stack.push((Tree::from(panes.pop()?), 0)),
             Node::Split(axis, ratio) => {
                 let (a, depth_a) = stack.pop()?;
                 let (b, depth_b) = stack.pop()?;
@@ -1288,23 +1239,25 @@ pub fn reload_from(path: &Path) -> Reload {
 
 /// Atomic, protected save (see `config::save_protected`): a file whose content could not be
 /// kept (also comments of the user's own) is copied to `layouts.toml.bak` first. The file
-/// gets mode 600, its folder 700.
+/// gets mode 600, its folder 700. Also returns how many layouts did not fit into the file.
 pub fn save(
     path: &Path,
     layouts: &Layouts,
     backups: &mut config::Backups,
-) -> Result<config::Saved, config::SaveError> {
-    config::save_protected(
+) -> Result<(config::Saved, usize), config::SaveError> {
+    let (text, omitted) = serialize_capped(layouts);
+    let saved = config::save_protected(
         path,
         backups,
         MAX_FILE_BYTES,
-        |text| {
-            let parsed = parse(text);
+        |old| {
+            let parsed = parse(old);
             parsed.lossy()
-                || config::has_own_comments(text, &serialize_capped(&parsed.layouts).0, &HEADER)
+                || config::has_own_comments(old, &serialize_capped(&parsed.layouts).0, &HEADER)
         },
-        |file| std::io::Write::write_all(file, serialize_capped(layouts).0.as_bytes()),
-    )
+        |file| std::io::Write::write_all(file, text.as_bytes()),
+    )?;
+    Ok((saved, omitted))
 }
 
 #[cfg(test)]
@@ -1312,6 +1265,10 @@ mod tests {
     use super::*;
     use crate::test_dir::TempDir;
     use std::os::unix::fs::PermissionsExt;
+
+    fn leaf(pane: PaneSnap) -> Tree {
+        Tree::from(pane)
+    }
 
     fn pane(cwd: &str, name: Option<&str>) -> PaneSnap {
         PaneSnap {
@@ -1868,7 +1825,7 @@ mod tests {
         let mut backups = config::Backups::default();
         assert_eq!(
             save(&path, &layouts, &mut backups).unwrap(),
-            config::Saved::Written
+            (config::Saved::Written, 0)
         );
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(path.parent().unwrap()), 0o700);
@@ -1887,7 +1844,7 @@ mod tests {
         // Patina's own file needs no backup; one with a comment of the user's own does.
         assert_eq!(
             save(&path, &layouts, &mut backups).unwrap(),
-            config::Saved::Written
+            (config::Saved::Written, 0)
         );
         let mut text = std::fs::read_to_string(&path).unwrap();
         text.push_str("# my note\n");
@@ -1895,7 +1852,7 @@ mod tests {
         let backup = temp.0.join("patina").join("layouts.toml.bak");
         assert_eq!(
             save(&path, &layouts, &mut backups).unwrap(),
-            config::Saved::BackedUp(backup.clone())
+            (config::Saved::BackedUp(backup.clone()), 0)
         );
         assert!(std::fs::read_to_string(&backup)
             .unwrap()
@@ -1998,6 +1955,11 @@ mod tests {
         let parsed = parse(&text);
         assert!(!parsed.lossy());
         assert_eq!(parsed.layouts.list.len(), 3 - omitted);
+        // Saving says how many did not fit.
+        let temp = TempDir::new();
+        let path = temp.0.join("layouts.toml");
+        let (_, not_saved) = save(&path, &layouts, &mut config::Backups::default()).unwrap();
+        assert_eq!(not_saved, omitted);
     }
 
     #[test]

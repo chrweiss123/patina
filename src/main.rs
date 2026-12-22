@@ -1655,11 +1655,7 @@ impl App {
     /// Opens a tab with the profile `wanted` (`None`: the default profile).
     fn new_tab_with(&mut self, wanted: Option<&str>) {
         let focused = self.focused();
-        let current = focused.session.window_size();
-        let size = GridSize {
-            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
-            lines: usize::from(current.num_lines).max(MIN_LINES),
-        };
+        let size = grid_size_of(&focused.session);
         let cwd = focused.session.working_directory();
         let Some(pane) = self.spawn_profile(size, cwd, wanted, true, false) else {
             return;
@@ -3453,9 +3449,8 @@ impl App {
             self.add_notice(tr("The layouts file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
             return FileSave::Reloaded;
         }
-        let omitted = layouts::serialize_capped(&self.settings.layouts).1;
         match layouts::save(&path, &self.settings.layouts, &mut self.layout_backups) {
-            Ok(saved) => {
+            Ok((saved, omitted)) => {
                 self.layouts_stamp = config::stamp_of(&path);
                 if omitted > 0 {
                     log::warn!("the layouts file is full: {omitted} layout(s) were not written");
@@ -4853,23 +4848,30 @@ impl App {
         if tab.group.take().is_some() {
             tab.title = None;
         }
-        let copy = session_state::Snapshot::new(0, vec![tab]);
-        let current = self.focused().session.window_size();
-        let size = GridSize {
-            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
-            lines: usize::from(current.num_lines).max(MIN_LINES),
-        };
-        let before = self.tabs.len();
-        let shown = self.active;
-        self.restore_tabs(&copy, size);
-        if self.tabs.len() == before {
-            self.active = shown;
+        let Some(first) = self.append_snapshot(&session_state::Snapshot::new(0, vec![tab])) else {
             return;
-        }
+        };
         // Right beside the original, so also in its area (pinned or not).
-        self.active = before;
-        self.move_tab(before, index + 1);
+        self.active = first;
+        self.move_tab(first, index + 1);
         self.select_tab(self.active);
+    }
+
+    /// Appends the tabs of `snapshot` (restored like the session) and points `active` at its
+    /// active tab. Returns the index of the first new tab; `None` when none started (then
+    /// `active` stays).
+    fn append_snapshot(&mut self, snapshot: &session_state::Snapshot) -> Option<usize> {
+        let size = grid_size_of(&self.focused().session);
+        let before = self.tabs.len();
+        let active = self.active;
+        self.restore_tabs(snapshot, size);
+        if self.tabs.len() == before {
+            self.active = active;
+            return None;
+        }
+        // `restore_tabs` points `active` at the snapshot's active tab (if that one started).
+        self.active = self.active.max(before);
+        Some(before)
     }
 
     /// Opens the inline name field of tab `id` (and puts the keyboard focus into it).
@@ -5087,11 +5089,7 @@ impl App {
         let Some(old) = self.tabs[index].panes.get(handle) else {
             return Task::none();
         };
-        let current = old.session.window_size();
-        let size = GridSize {
-            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
-            lines: usize::from(current.num_lines).max(MIN_LINES),
-        };
+        let size = grid_size_of(&old.session);
         let cwd = old.session.working_directory();
         let (name, profile) = (old.name.clone(), old.profile.clone());
         let stopped = if old.session.is_recording() {
@@ -6015,11 +6013,7 @@ impl App {
         let Some(launch) = pane.launch.clone() else {
             return Task::none();
         };
-        let current = pane.session.window_size();
-        let size = GridSize {
-            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
-            lines: usize::from(current.num_lines).max(MIN_LINES),
-        };
+        let size = grid_size_of(&pane.session);
         let started = launch.command().and_then(|(program, args)| {
             let program = self.launch_shell(program, args);
             Session::new(
@@ -6545,29 +6539,17 @@ impl App {
             ));
             return;
         };
-        let snapshot = layout.to_snapshot();
         let id = layout.id;
-        let current = self.focused().session.window_size();
-        let size = GridSize {
-            columns: usize::from(current.num_cols).max(MIN_COLUMNS),
-            lines: usize::from(current.num_lines).max(MIN_LINES),
-        };
-        let before = self.tabs.len();
-        let active = self.active;
-        self.restore_tabs(&snapshot, size);
-        if self.tabs.len() == before {
-            self.active = active;
+        let Some(first) = self.append_snapshot(&layout.to_snapshot()) else {
             self.add_notice(i18n::fill(
                 tr("The layout “{name}” could not be opened: none of its panes started."),
                 &[("name", &palette_entries::plain(name))],
             ));
             return;
-        }
-        // `restore_tabs` points `active` at the layout's active tab (if that one started).
-        self.active = self.active.max(before);
+        };
         // Opened by hand, the start layout's tabs are its tabs too ("Both" leaves them out
         // of the session, else they would come back twice).
-        self.mark_layout_tabs(before, id);
+        self.mark_layout_tabs(first, id);
         // Its pinned tabs join the pinned ones at the left.
         self.pinned_first();
         self.select_tab(self.active);
@@ -7199,6 +7181,12 @@ impl App {
     /// slide there instead of jumping; the dragged one follows the pointer directly.
     fn sync_tab_slides(&mut self, now: Instant) -> bool {
         let dragging = self.tab_drag.is_some_and(|drag| drag.is_active());
+        let was_dragging = std::mem::replace(&mut self.anim_seen.dragging, dragging);
+        // Nothing slides without a drag (this runs on every update).
+        if !dragging && !was_dragging {
+            self.anim_seen.slots.clear();
+            return false;
+        }
         let lifted = self
             .tab_drag
             .filter(|drag| drag.is_active())
@@ -7208,10 +7196,16 @@ impl App {
             .into_iter()
             .map(|(index, left)| (self.tabs[index].id, left))
             .collect();
-        let before = std::mem::replace(&mut self.anim_seen.slots, slots);
-        let was_dragging = std::mem::replace(&mut self.anim_seen.dragging, dragging);
-        if !dragging && !was_dragging {
-            return false;
+        let mut before = std::mem::replace(&mut self.anim_seen.slots, slots);
+        if !was_dragging {
+            // The first frame of a drag: the tabs were at rest in their own slots.
+            let layout = self.strip();
+            before = self
+                .tabs
+                .iter()
+                .enumerate()
+                .map(|(index, tab)| (tab.id, layout.slot_left(index)))
+                .collect();
         }
         let mut begins = false;
         for &(id, left) in &self.anim_seen.slots {
@@ -7414,6 +7408,15 @@ enum FileSave {
     Reloaded,
     /// It could not be written (a notice says why).
     Failed,
+}
+
+/// The grid size of `session` (at least the smallest grid), for panes that start beside it.
+fn grid_size_of(session: &Session) -> GridSize {
+    let current = session.window_size();
+    GridSize {
+        columns: usize::from(current.num_cols).max(MIN_COLUMNS),
+        lines: usize::from(current.num_lines).max(MIN_LINES),
+    }
 }
 
 /// Grid cells that fit into an area.

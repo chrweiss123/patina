@@ -17,6 +17,7 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::{Action, Keymap};
+use crate::menu::{menu_padding as padding, separator_height};
 use crate::overlay::{self, CardKind, Place};
 use crate::session_state::TabColor;
 use crate::theme::{self, dim, ButtonKind, PillKind};
@@ -142,14 +143,6 @@ fn width() -> f32 {
     dim::menu_width().max(dim::scaled(240.0))
 }
 
-fn padding() -> f32 {
-    dim::space_s()
-}
-
-fn separator_height() -> f32 {
-    2.0 * dim::space_xs() + dim::border_width()
-}
-
 /// Height of the card: eight rows (the colour row counts as one), two separators.
 fn height() -> f32 {
     8.0 * dim::menu_row_height() + 2.0 * separator_height() + 2.0 * padding()
@@ -197,13 +190,14 @@ fn menu_rows<'a>(state: &State, rename_key: &str, close_key: &str) -> Element<'a
             == Some(choice)
     };
     let entry = |glyph, label: &'static str, shortcut: &str, choice: Choice, enabled: bool| {
-        menu_row(
+        crate::menu::row_widget(
             glyph,
             label,
             shortcut,
-            enabled.then_some(Message::Choose(tab, choice)),
+            enabled,
             choice == Choice::Close,
             lit(choice),
+            enabled.then_some(Message::Choose(tab, choice)),
         )
     };
     let separator = || -> Element<'a, Message> {
@@ -260,49 +254,6 @@ fn menu_rows<'a>(state: &State, rename_key: &str, close_key: &str) -> Element<'a
     ]
     .spacing(0)
     .into()
-}
-
-/// One row: icon, label, the shortcut at the right in the weak colour. "Close tab" is drawn
-/// in the warning colour; a disabled row is muted and inert.
-fn menu_row<'a>(
-    glyph: Glyph,
-    label: &'static str,
-    shortcut: &str,
-    on_press: Option<Message>,
-    danger: bool,
-    highlighted: bool,
-) -> Element<'a, Message> {
-    let t = theme::tokens();
-    let (text_color, icon_color) = match (on_press.is_some(), danger) {
-        (false, _) => (t.text_weak, t.text_weak),
-        (true, true) => (t.live_text, t.live_text),
-        (true, false) => (t.text, t.text_tertiary),
-    };
-    let mut content = row![
-        icons::icon(glyph, icon_color, dim::scaled(15.0)),
-        text(tr(label))
-            .size(dim::font_ui())
-            .color(text_color)
-            .width(Length::Fill)
-            .wrapping(text::Wrapping::None),
-    ]
-    .spacing(dim::scaled(10.0))
-    .align_y(iced::Alignment::Center);
-    if !shortcut.is_empty() {
-        content = content.push(
-            text(shortcut.to_owned())
-                .size(dim::font_caption())
-                .color(t.text_weak)
-                .wrapping(text::Wrapping::None),
-        );
-    }
-    button(container(content).center_y(Length::Fill))
-        .on_press_maybe(on_press)
-        .width(Length::Fill)
-        .height(Length::Fixed(dim::menu_row_height()))
-        .padding([0.0, dim::scaled(10.0)])
-        .style(overlay::row_style(highlighted, dim::radius_button()))
-        .into()
 }
 
 /// "Colour" with a swatch per colour; the current one has a ring, "none" is a crossed circle.

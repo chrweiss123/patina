@@ -361,6 +361,25 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+impl From<PaneSnap> for Layout {
+    fn from(pane: PaneSnap) -> Self {
+        let PaneSnap {
+            cwd,
+            name,
+            launch,
+            excluded,
+            profile,
+        } = pane;
+        Self::Pane {
+            cwd,
+            name,
+            launch,
+            excluded,
+            profile,
+        }
+    }
+}
+
 impl From<Axis> for SplitAxis {
     fn from(axis: Axis) -> Self {
         match axis {
@@ -391,22 +410,27 @@ impl Layout {
                 a: Box::new(Self::from_node(a, leaf)),
                 b: Box::new(Self::from_node(b, leaf)),
             },
-            pane_grid::Node::Pane(pane) => {
-                let PaneSnap {
-                    cwd,
-                    name,
-                    launch,
-                    excluded,
-                    profile,
-                } = leaf(*pane);
-                Self::Pane {
-                    cwd,
-                    name,
-                    launch,
-                    excluded,
-                    profile,
-                }
-            }
+            pane_grid::Node::Pane(pane) => leaf(*pane).into(),
+        }
+    }
+
+    /// The data of a leaf (a split has none: the default).
+    pub(crate) fn pane(&self) -> PaneSnap {
+        match self {
+            Self::Pane {
+                cwd,
+                name,
+                launch,
+                excluded,
+                profile,
+            } => PaneSnap {
+                cwd: cwd.clone(),
+                name: name.clone(),
+                launch: launch.clone(),
+                excluded: *excluded,
+                profile: profile.clone(),
+            },
+            Self::Split { .. } => PaneSnap::default(),
         }
     }
 
@@ -418,20 +442,7 @@ impl Layout {
         make: &mut dyn FnMut(PaneSnap) -> Option<T>,
     ) -> Option<Configuration<T>> {
         match self {
-            Self::Pane {
-                cwd,
-                name,
-                launch,
-                excluded,
-                profile,
-            } => make(PaneSnap {
-                cwd: cwd.clone(),
-                name: name.clone(),
-                launch: launch.clone(),
-                excluded: *excluded,
-                profile: profile.clone(),
-            })
-            .map(Configuration::Pane),
+            Self::Pane { .. } => make(self.pane()).map(Configuration::Pane),
             Self::Split { axis, ratio, a, b } => {
                 let a = a.to_configuration(make);
                 let b = b.to_configuration(make);
@@ -552,16 +563,7 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     if ungrouped > 0 {
         eprintln!("Session: {ungrouped} tabs come back without their host group (the saved group is incomplete or inconsistent)");
     }
-    // Pinned tabs come first: one pinned after an unpinned tab is not pinned.
-    let mut unpinned = 0;
-    let mut seen_unpinned = false;
-    for tab in &mut tabs {
-        if tab.options.pinned && seen_unpinned {
-            tab.options.pinned = false;
-            unpinned += 1;
-        }
-        seen_unpinned |= !tab.options.pinned;
-    }
+    let unpinned = unpin_after_unpinned(tabs.iter_mut().map(|tab| &mut tab.options));
     if unpinned > 0 {
         eprintln!("Session: {unpinned} tabs come back unpinned (pinned tabs must come first)");
     }
@@ -584,36 +586,17 @@ fn sanitize_layout(
         return None;
     }
     match layout {
-        Layout::Pane {
-            cwd,
-            name,
-            launch,
-            excluded,
-            profile,
-        } => {
+        leaf @ Layout::Pane { .. } => {
             *panes += 1;
             if *panes > MAX_PANES_PER_TAB {
                 return None;
             }
-            let launch = launch.filter(|launch| {
-                let valid = launch.is_valid();
-                *dropped_launches += usize::from(!valid);
-                valid
-            });
-            Some(Layout::Pane {
-                cwd: cwd.and_then(valid_cwd),
-                name: name.as_deref().and_then(crate::panename::sanitize_name),
-                launch,
-                excluded,
-                profile: profile.as_deref().and_then(crate::profiles::sanitize_name),
-            })
+            let pane = leaf.pane();
+            *dropped_launches += usize::from(pane.launch.as_ref().is_some_and(|l| !l.is_valid()));
+            Some(clean_pane(pane).into())
         }
         Layout::Split { axis, ratio, a, b } => {
-            let ratio = if ratio.is_finite() {
-                ratio.clamp(MIN_RATIO, MAX_RATIO)
-            } else {
-                0.5
-            };
+            let ratio = clamp_ratio(ratio);
             let a = sanitize_layout(*a, depth + 1, panes, dropped_launches)?;
             let b = sanitize_layout(*b, depth + 1, panes, dropped_launches)?;
             Some(Layout::Split {
@@ -624,6 +607,48 @@ fn sanitize_layout(
             })
         }
     }
+}
+
+/// The data of a pane as it may be restored: a directory, names and a connection that would
+/// not pass the checks are left out (also the check of `layouts.rs`).
+pub(crate) fn clean_pane(pane: PaneSnap) -> PaneSnap {
+    PaneSnap {
+        cwd: pane.cwd.and_then(valid_cwd),
+        name: pane
+            .name
+            .as_deref()
+            .and_then(crate::panename::sanitize_name),
+        launch: pane.launch.filter(LaunchSnap::is_valid),
+        excluded: pane.excluded,
+        profile: pane
+            .profile
+            .as_deref()
+            .and_then(crate::profiles::sanitize_name),
+    }
+}
+
+/// A split ratio within its limits (one that is not a number: half and half).
+pub(crate) fn clamp_ratio(ratio: f32) -> f32 {
+    if ratio.is_finite() {
+        ratio.clamp(MIN_RATIO, MAX_RATIO)
+    } else {
+        0.5
+    }
+}
+
+/// Pinned tabs come first (as in the tab strip): a pinned tab after an unpinned one is not
+/// pinned. Returns how many lost their pin.
+pub(crate) fn unpin_after_unpinned<'a>(options: impl Iterator<Item = &'a mut TabOptions>) -> usize {
+    let mut unpinned = 0;
+    let mut seen_unpinned = false;
+    for options in options {
+        if options.pinned && seen_unpinned {
+            options.pinned = false;
+            unpinned += 1;
+        }
+        seen_unpinned |= !options.pinned;
+    }
+    unpinned
 }
 
 /// A group name as shown: like a pane name (no control characters, trimmed),

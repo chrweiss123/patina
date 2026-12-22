@@ -21,11 +21,11 @@ fn item_height() -> f32 {
     dim::menu_row_height()
 }
 /// A separator: 1 px line with 4 px above and below.
-fn separator_height() -> f32 {
+pub(crate) fn separator_height() -> f32 {
     2.0 * dim::space_xs() + dim::border_width()
 }
 /// Inner padding of the menu card.
-fn menu_padding() -> f32 {
+pub(crate) fn menu_padding() -> f32 {
     dim::space_s()
 }
 
@@ -344,15 +344,17 @@ fn glyph(action: Action) -> Glyph {
 
 /// One row: icon, label, the shortcut at the right in the weak colour. "Close pane"
 /// is drawn in the warning colour; a disabled entry is muted and inert.
-fn row_widget<'a>(
+/// One row of a menu (also of the tab menu): icon, label, the shortcut at the right in the
+/// weak colour. A dangerous one is drawn in the warning colour; a disabled one is muted.
+pub(crate) fn row_widget<'a, M: Clone + 'a>(
     glyph: Glyph,
     label: &'static str,
     shortcut: &str,
     enabled: bool,
     danger: bool,
     highlighted: bool,
-    on_press: Option<Message>,
-) -> Element<'a, Message> {
+    on_press: Option<M>,
+) -> Element<'a, M> {
     let t = theme::tokens();
     let (text_color, icon_color, shortcut_color) = match (enabled, danger) {
         (false, _) => (t.text_weak, t.text_weak, t.text_weak),
@@ -364,7 +366,8 @@ fn row_widget<'a>(
         text(tr(label))
             .size(dim::font_ui())
             .color(text_color)
-            .width(Length::Fill),
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::None),
     ]
     .spacing(dim::scaled(10.0))
     .align_y(iced::Alignment::Center);
@@ -372,7 +375,8 @@ fn row_widget<'a>(
         content = content.push(
             text(shortcut.to_owned())
                 .size(dim::font_caption())
-                .color(shortcut_color),
+                .color(shortcut_color)
+                .wrapping(text::Wrapping::None),
         );
     }
     // Without `on_press` the button is disabled and does not react to the mouse.
