@@ -202,6 +202,12 @@ impl Session {
                 "TERM_PROGRAM_VERSION".to_owned(),
                 env!("CARGO_PKG_VERSION").to_owned(),
             ),
+            // `tty::new` sets both to the id it is given, here the pane id (1, 2, ...): no X11 window
+            // id, and Patina is not Alacritty. Tools that act on `$WINDOWID` (image previews,
+            // xdotool, "is my terminal focused?" checks) would hit some other X11 resource. These
+            // entries are applied after alacritty's own; empty counts as unset for `[ -n ... ]`.
+            ("WINDOWID".to_owned(), String::new()),
+            ("ALACRITTY_WINDOW_ID".to_owned(), String::new()),
         ]);
         env.extend(extra_env.iter().cloned());
         let pty_options = Options {
@@ -868,6 +874,13 @@ mod tests {
         );
         assert!(
             wait_for(&session, "a=empty b=empty"),
+            "{}",
+            session.visible_text()
+        );
+        // No pane id posing as an X11 window id, no claim to be Alacritty.
+        session.write(b"echo w=${WINDOWID:-empty} y=${ALACRITTY_WINDOW_ID:-empty}\n".as_slice());
+        assert!(
+            wait_for(&session, "w=empty y=empty"),
             "{}",
             session.visible_text()
         );

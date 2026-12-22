@@ -15,6 +15,10 @@
 //! added, removed or changed; only the way they are cut into reads differs.
 //! Without marks in the stream the reader just scans each read for them.
 //!
+//! Inside a synchronized update (DEC mode 2026) the core holds the bytes back and applies
+//! them all at its end, so the terminal is not in the state right after a mark there: such
+//! marks are dropped (a missing prompt is better than one recorded on a wrong line).
+//!
 //! While a pane's output is recorded (see `recorder.rs`), every chunk handed out is also
 //! copied to the recorder's slot; without a recording that costs one atomic load.
 
@@ -22,7 +26,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::sync::FairMutex;
@@ -37,6 +41,10 @@ use crate::session::Listener;
 
 /// The poll key the event loop uses for reading the PTY (`PTY_READ_WRITE_TOKEN` in the core).
 const READ_KEY: usize = 0;
+
+/// How long the core keeps a synchronized update open without its end sequence after the last
+/// begin (`SYNC_UPDATE_TIMEOUT` in vte); it ends it once the PTY has nothing more to read then.
+const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 
 /// What the reader does with the marks it finds.
 pub trait Sink {
@@ -83,6 +91,10 @@ pub struct TapReader<R, S> {
     exited: bool,
     /// Where the bytes handed out are copied to while the pane is recorded (see `recorder.rs`).
     recorder: Option<Arc<recorder::Slot>>,
+    /// When the core ends the open synchronized update on its own (see `next_mark`).
+    sync_deadline: Option<Instant>,
+    /// The PTY had nothing more to read since the update was last begun.
+    drained: bool,
 }
 
 impl<R: Read, S: Sink> TapReader<R, S> {
@@ -98,6 +110,8 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             mark: None,
             exited: false,
             recorder: None,
+            sync_deadline: None,
+            drained: false,
         }
     }
 
@@ -116,6 +130,34 @@ impl<R: Read, S: Sink> TapReader<R, S> {
     /// shell ended stays unfinished and gives no notification.
     pub fn finish(&mut self) {
         self.exited = true;
+    }
+
+    /// Scans `bytes` for the next mark to record: where to cut (just after it) and the mark,
+    /// or the whole length and `None`. A mark inside a synchronized update is passed over (see
+    /// the module description).
+    fn next_mark(&mut self, bytes: &[u8]) -> (usize, Option<Mark>) {
+        let now = Instant::now();
+        // The core ended an update without its end sequence: the PTY ran dry after the timeout.
+        if self.drained && self.sync_deadline.is_some_and(|deadline| now >= deadline) {
+            self.scanner.end_sync();
+        }
+        let mut offset = 0;
+        loop {
+            let found = self.scanner.scan(&bytes[offset..]);
+            if self.scanner.take_sync_begun() {
+                self.sync_deadline = Some(now + SYNC_TIMEOUT);
+                self.drained = false;
+            }
+            match found {
+                Some((end, mark)) => {
+                    offset += end;
+                    if !self.scanner.in_sync() {
+                        return (offset, Some(mark));
+                    }
+                }
+                None => return (bytes.len(), None),
+            }
+        }
     }
 
     /// Notes that a mark ends the bytes just handed out.
@@ -192,11 +234,9 @@ impl<R: Read, S: Sink> TapReader<R, S> {
         if self.pending_from < self.pending.len() {
             let rest = &self.pending[self.pending_from..];
             let take = rest.len().min(buf.len());
-            let (len, mark) = match self.scanner.scan(&rest[..take]) {
-                Some((end, mark)) => (end, Some(mark)),
-                None => (take, None),
-            };
-            buf[..len].copy_from_slice(&rest[..len]);
+            // Only the first `len` bytes count as handed out.
+            buf[..take].copy_from_slice(&rest[..take]);
+            let (len, mark) = self.next_mark(&buf[..take]);
             self.pending_from += len;
             if self.pending_from == self.pending.len() {
                 self.pending.clear();
@@ -206,14 +246,20 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             return Ok(len);
         }
 
-        let got = self.inner.read(buf)?;
+        let got = match self.inner.read(buf) {
+            Ok(got) => got,
+            Err(err) => {
+                if err.kind() == io::ErrorKind::WouldBlock {
+                    // Nothing more to read right now (see `next_mark`).
+                    self.drained = true;
+                }
+                return Err(err);
+            }
+        };
         if got == 0 {
             return Ok(0);
         }
-        let (len, mark) = match self.scanner.scan(&buf[..got]) {
-            Some((end, mark)) => (end, Some(mark)),
-            None => (got, None),
-        };
+        let (len, mark) = self.next_mark(&buf[..got]);
         if len < got {
             self.pending.clear();
             self.pending.extend_from_slice(&buf[len..got]);
@@ -620,6 +666,43 @@ mod tests {
         assert_eq!(world.borrow().parsed, stream);
         assert_eq!(world.borrow().marks.len(), 2);
         assert!(!world.borrow().wake_requested);
+    }
+
+    #[test]
+    fn marks_inside_a_synchronized_update_are_dropped() {
+        // The core applies the update's bytes only at its end: the prompt mark inside would be
+        // recorded with the cursor from before the update.
+        let stream: &[u8] =
+            b"\x1b[?2026h\r\n\r\n\x1b]133;A\x07$ \x1b[?2026l\x1b]133;B\x07tail";
+        let expected = vec![(Mark::PromptEnd, stream.len() - 4)];
+        for busy in [0, 2] {
+            let world = run(&[stream], busy);
+            assert_eq!(world.parsed, stream, "busy {busy}");
+            assert_eq!(world.marks, expected, "busy {busy}");
+        }
+        for split in 1..stream.len() {
+            let world = run(&[&stream[..split], &stream[split..]], 0);
+            assert_eq!(world.parsed, stream, "split at {split}");
+            assert_eq!(world.marks, expected, "split at {split}");
+        }
+    }
+
+    #[test]
+    fn an_update_the_core_ends_by_its_timeout_no_longer_drops_marks() {
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = Pipe(VecDeque::from([b"\x1b[?2026hframe".to_vec()]));
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()));
+        // The update never ends; the PTY runs dry.
+        pass(&mut reader, &world, 0);
+        std::thread::sleep(SYNC_TIMEOUT + Duration::from_millis(20));
+        reader
+            .inner
+            .0
+            .push_back(b"\x1b]133;A\x07$ ".to_vec());
+        for _ in 0..10 {
+            pass(&mut reader, &world, 0);
+        }
+        assert_eq!(world.borrow().marks, [(Mark::PromptStart, 13 + 8)]);
     }
 
     #[test]
