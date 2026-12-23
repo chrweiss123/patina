@@ -46,4 +46,19 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("{n} of {total} selected", "{n} von {total} ausgewählt"),
     ("Start broadcast", "Broadcast starten"),
     ("Apply", "Übernehmen"),
+    // Click mode
+    ("Click panes in the window…", "Panes im Fenster anklicken …"),
+    ("Click panes…", "Panes anklicken …"),
+    ("Broadcast: click panes…", "Broadcast: Panes anklicken …"),
+    ("Click in window", "Im Fenster anklicken"),
+    ("Selected", "Ausgewählt"),
+    ("Click to select", "Zum Auswählen klicken"),
+    (
+        "Click panes to choose them for broadcast",
+        "Klicke Panes an, um sie für den Broadcast auszuwählen",
+    ),
+    (
+        "Enter applies · Esc cancels",
+        "Enter übernimmt · Esc bricht ab",
+    ),
 ];

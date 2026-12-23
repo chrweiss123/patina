@@ -554,6 +554,7 @@ fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
     // With a broadcast on, the card opens pre-checked with its members.
     offered.push(("broadcast:pick", "Broadcast: choose panes…", Choice::Pick));
+    offered.push(("broadcast:click", "Broadcast: click panes…", Choice::Click));
     let other = i18n::other_language();
     for (id, english, choice) in offered {
         out.push(PaletteEntry {
@@ -1302,6 +1303,11 @@ mod tests {
             "Broadcast: choose panes…".to_owned(),
             Command::Broadcast(Choice::Pick),
         );
+        let click = (
+            "broadcast:click".to_owned(),
+            "Broadcast: click panes…".to_owned(),
+            Command::Broadcast(Choice::Click),
+        );
         assert_eq!(
             offered(false, false),
             [
@@ -1310,11 +1316,12 @@ mod tests {
                     "Broadcast to all panes in this tab".to_owned(),
                     Command::Broadcast(Choice::AllInTab)
                 ),
-                pick.clone()
+                pick.clone(),
+                click.clone()
             ]
         );
         let grouped = offered(false, true);
-        assert_eq!(grouped.len(), 3);
+        assert_eq!(grouped.len(), 4);
         assert_eq!(grouped[1].2, Command::Broadcast(Choice::AllInGroup));
         assert_eq!(
             offered(true, true),
@@ -1324,7 +1331,8 @@ mod tests {
                     "Stop broadcast".to_owned(),
                     Command::Broadcast(Choice::Stop)
                 ),
-                pick
+                pick,
+                click
             ]
         );
         assert_eq!(Kind::Broadcast.tag(), Some("Broadcast"));

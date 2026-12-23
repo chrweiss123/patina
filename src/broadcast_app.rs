@@ -15,7 +15,7 @@ use iced::Task;
 use crate::broadcast::{self, Origin, Ring, RingId};
 use crate::broadcast_filter::Facts;
 use crate::broadcast_menu::{self, Choice};
-use crate::broadcast_pick::{self, Outcome, PickRow};
+use crate::broadcast_pick::{self, Clicks, Outcome, PickRow};
 use crate::i18n::{fill, tr};
 use crate::keymap::Action;
 use crate::session::PaneId;
@@ -260,6 +260,7 @@ impl App {
     /// Opens the card that chooses panes from all windows: for a new broadcast, or for
     /// `editing` (pre-checked with its receiving members).
     pub(crate) fn open_broadcast_pick(&mut self, editing: Option<RingId>) -> Task<Message> {
+        self.pick_click = None;
         self.w.menu = None;
         self.w.profile_menu = None;
         self.w.broadcast_menu = None;
@@ -273,6 +274,23 @@ impl App {
 
     /// A message of the selection card.
     pub(crate) fn broadcast_pick_message(&mut self, message: broadcast_pick::Msg) -> Task<Message> {
+        match message {
+            broadcast_pick::Msg::ClickPane(pane) => {
+                if let Some(clicks) = &mut self.pick_click {
+                    clicks.toggle(pane);
+                }
+                return Task::none();
+            }
+            broadcast_pick::Msg::ClickApply => {
+                self.click_apply();
+                return Task::none();
+            }
+            broadcast_pick::Msg::ClickCancel => {
+                self.pick_click = None;
+                return Task::none();
+            }
+            _ => {}
+        }
         let scrolled = matches!(message, broadcast_pick::Msg::Scrolled(_));
         let Some(state) = self.w.broadcast_pick.as_mut() else {
             return Task::none();
@@ -358,6 +376,90 @@ impl App {
                 self.pick_apply(&panes, editing);
                 Task::none()
             }
+            Outcome::Click(clicks) => {
+                self.start_click_mode(clicks);
+                Task::none()
+            }
+        }
+    }
+
+    /// Click mode starts (it replaces an open selection card): every pane of every window
+    /// takes a click to choose it; `clicks` holds those chosen already.
+    pub(crate) fn start_click_mode(&mut self, clicks: Clicks) {
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            win.broadcast_pick = None;
+            win.broadcast_menu = None;
+            win.menu = None;
+        }
+        self.pick_click = Some(clicks);
+    }
+
+    /// Click mode for the broadcast `editing` (its receiving members chosen), or for a new one.
+    fn click_mode_for(&mut self, editing: Option<RingId>) {
+        let chosen = editing
+            .map(|ring| self.ring_scope(ring))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, excluded)| !excluded)
+            .map(|(pane, _)| pane)
+            .collect();
+        self.start_click_mode(Clicks { chosen, editing });
+    }
+
+    /// How many panes click mode has chosen that are still open.
+    pub(crate) fn click_count(&self, clicks: &Clicks) -> usize {
+        clicks
+            .chosen
+            .iter()
+            .filter(|id| self.any_pane(**id).is_some())
+            .count()
+    }
+
+    /// Ends click mode and makes the chosen panes the broadcast; without one (still open)
+    /// click mode goes on.
+    pub(crate) fn click_apply(&mut self) {
+        let Some(clicks) = &self.pick_click else {
+            return;
+        };
+        if self.click_count(clicks) == 0 {
+            return;
+        }
+        let Some(clicks) = self.pick_click.take() else {
+            return;
+        };
+        let panes: Vec<PaneId> = clicks.chosen.into_iter().collect();
+        self.pick_apply(&panes, clicks.editing);
+    }
+
+    /// Keys in click mode, in any window: Enter applies, Escape cancels, switching tabs and
+    /// zooming work; every other key is swallowed, so none reaches a shell.
+    pub(crate) fn click_mode_key(
+        &mut self,
+        key: &Key,
+        modifiers: Modifiers,
+        text: Option<&str>,
+    ) -> Task<Message> {
+        let plain = !modifiers.control() && !modifiers.alt() && !modifiers.logo();
+        match key {
+            Key::Named(iced::keyboard::key::Named::Enter) if plain => {
+                self.click_apply();
+                return Task::none();
+            }
+            Key::Named(iced::keyboard::key::Named::Escape) => {
+                self.pick_click = None;
+                return Task::none();
+            }
+            _ => {}
+        }
+        match self.keymap.action_for(key, modifiers, text) {
+            Some(
+                action @ (Action::NextTab
+                | Action::PrevTab
+                | Action::ZoomIn
+                | Action::ZoomOut
+                | Action::ZoomReset),
+            ) => self.run_action(action),
+            _ => Task::none(),
         }
     }
 
@@ -521,6 +623,7 @@ impl App {
         self.w.broadcast_menu = None;
         match choice {
             Choice::Pick => return self.open_broadcast_pick(ring.or_else(|| self.tab().ring())),
+            Choice::Click => self.click_mode_for(ring.or_else(|| self.tab().ring())),
             Choice::AllInTab => {
                 let ids = tab_pane_ids(self.tab());
                 self.start_ring(&ids, true);
@@ -723,15 +826,15 @@ mod tests {
         let ids = tab_pane_ids(app.tab());
         app.set_broadcast(0, true);
         shortcut(&mut app);
-        // Heading, two members, "Add more panes…", "Stop broadcast".
-        assert_eq!(checks(&app), [None, Some(true), Some(true), None, None]);
+        // The heading, two members with check boxes, then rows without.
+        assert_eq!(checks(&app)[..4], [None, Some(true), Some(true), None]);
         choose(&mut app, Choice::Toggle(ids[1]));
-        assert_eq!(checks(&app), [None, Some(true), Some(false), None, None]);
+        assert_eq!(checks(&app)[..4], [None, Some(true), Some(false), None]);
         let menu = app.w.broadcast_menu.as_ref().unwrap();
         assert_eq!(menu.rows[0].label, "Broadcast to 1 of 2 panes");
         assert_eq!(app.input_targets(Origin::Typed(ids[0])), [ids[0]]);
         choose(&mut app, Choice::Toggle(ids[1]));
-        assert_eq!(checks(&app), [None, Some(true), Some(true), None, None]);
+        assert_eq!(checks(&app)[..4], [None, Some(true), Some(true), None]);
         assert_eq!(app.input_targets(Origin::Typed(ids[0])), ids);
         assert!(app.w.broadcast_menu.is_some());
     }
@@ -881,6 +984,110 @@ mod tests {
         // Panes that closed while the card was open are left out.
         app.pick_apply(&[999_999], None);
         assert_eq!(app.ring_scope(ring).len(), 2);
+    }
+
+    #[test]
+    fn click_mode_chooses_panes_in_every_window_and_enter_applies() {
+        use iced::keyboard::key::Named;
+        let (mut app, first, second) = two_windows();
+        app.split_focused(Axis::Vertical);
+        let (a, b) = (first_pane(&app, first), first_pane(&app, second));
+        let c = tab_pane_ids(app.tab())[1];
+        shortcut(&mut app);
+        choose(&mut app, Choice::Click);
+        assert!(app.w.broadcast_menu.is_none());
+        assert_eq!(app.pick_click, Some(Clicks::default()));
+        // Without a chosen pane Enter does nothing yet.
+        named(&mut app, Named::Enter);
+        assert!(app.pick_click.is_some());
+        for pane in [a, b, c, b] {
+            pick(&mut app, broadcast_pick::Msg::ClickPane(pane));
+        }
+        assert_eq!(app.click_count(app.pick_click.as_ref().unwrap()), 2);
+        // The tabs can be switched meanwhile (Ctrl+PageDown: the next tab).
+        let _ = app.update(Message::Title(titlebar::Event::NewTab));
+        let before = app.w.active;
+        press(&mut app, Key::Named(Named::PageDown), Modifiers::CTRL);
+        assert_ne!(app.w.active, before);
+        assert!(app.pick_click.is_some());
+        named(&mut app, Named::Enter);
+        assert!(app.pick_click.is_none());
+        let ring = app.any_pane(a).unwrap().ring.expect("a member");
+        assert!(!ring.whole);
+        assert_eq!(app.ring_scope(ring.id), [(a, false), (c, false)]);
+    }
+
+    #[test]
+    fn escape_leaves_click_mode_and_the_broadcast_as_it_was() {
+        use iced::keyboard::key::Named;
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        app.set_broadcast(0, true);
+        let ring = app.tab().ring().unwrap();
+        // "Click panes…" starts with the members chosen.
+        shortcut(&mut app);
+        choose(&mut app, Choice::Click);
+        let clicks = app.pick_click.clone().unwrap();
+        assert_eq!(clicks.editing, Some(ring));
+        assert_eq!(clicks.chosen.iter().copied().collect::<Vec<_>>(), ids);
+        pick(&mut app, broadcast_pick::Msg::ClickPane(ids[0]));
+        named(&mut app, Named::Escape);
+        assert!(app.pick_click.is_none());
+        assert_eq!(app.ring_scope(ring), [(ids[0], false), (ids[1], false)]);
+        // "Click in window" in the card takes its checks along; the bar's buttons work too.
+        let _ = app.open_broadcast_pick(None);
+        pick(&mut app, broadcast_pick::Msg::Click(1));
+        pick(&mut app, broadcast_pick::Msg::ClickInWindow);
+        assert!(app.w.broadcast_pick.is_none());
+        let clicks = app.pick_click.clone().unwrap();
+        assert_eq!(clicks.chosen.iter().copied().collect::<Vec<_>>(), [ids[1]]);
+        pick(&mut app, broadcast_pick::Msg::ClickCancel);
+        assert!(app.pick_click.is_none());
+        let _ = app.open_broadcast_pick(None);
+        pick(&mut app, broadcast_pick::Msg::Click(0));
+        pick(&mut app, broadcast_pick::Msg::ClickInWindow);
+        pick(&mut app, broadcast_pick::Msg::ClickApply);
+        assert!(app.pick_click.is_none());
+        let picked = app.any_pane(ids[0]).unwrap().ring.unwrap();
+        assert_eq!(app.ring_scope(picked.id), [(ids[0], false)]);
+        assert_eq!(app.ring_scope(ring), [(ids[1], false)]);
+    }
+
+    #[test]
+    fn in_click_mode_no_key_no_paste_and_no_click_reaches_a_pane() {
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        let focused = app.focused().id;
+        app.start_click_mode(Clicks::default());
+        type_into(&mut app, "echo typed");
+        let _ = app.update(Message::Paste(Some("echo pasted".into())));
+        let other = ids.iter().copied().find(|id| *id != focused).unwrap();
+        let _ = app.update(Message::View(
+            other,
+            crate::view::ViewEvent::Press(b"\x1b[M !!".to_vec()),
+        ));
+        let _ = app.update(Message::View(
+            other,
+            crate::view::ViewEvent::Write(b"report".to_vec()),
+        ));
+        assert_eq!(
+            app.focused().id,
+            focused,
+            "the press did not focus the pane"
+        );
+        for id in &ids {
+            assert_eq!(app.any_pane(*id).unwrap().line.line(), "", "pane {id}");
+        }
+        // Each window draws the layers and the bar.
+        let _ = crate::view::measure_cell(14.0);
+        pick(&mut app, broadcast_pick::Msg::ClickPane(other));
+        let _ = app.view();
+        // Afterwards typing reaches the shell again.
+        app.pick_click = None;
+        type_into(&mut app, "e");
+        assert_eq!(app.any_pane(focused).unwrap().line.line(), "e");
     }
 
     #[test]

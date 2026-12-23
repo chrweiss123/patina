@@ -844,6 +844,8 @@ struct App {
     next_group_id: group::GroupId,
     /// The id of the next broadcast (see `broadcast_app.rs`).
     next_ring: u64,
+    /// Click mode of the broadcast selection, in all windows (see `broadcast_pick.rs`).
+    pick_click: Option<broadcast_pick::Clicks>,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -1448,6 +1450,7 @@ impl App {
             applied_keys: None,
             next_group_id: 1,
             next_ring: 1,
+            pick_click: None,
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
@@ -3106,6 +3109,9 @@ impl App {
                 if self.w.broadcast_pick.is_some() {
                     return self.broadcast_pick_key(&key, modifiers, text.as_deref(), true);
                 }
+                if self.pick_click.is_some() {
+                    return self.click_mode_key(&key, modifiers, text.as_deref());
+                }
                 if self.w.palette.is_some() {
                     return self.palette_key(&key, modifiers, text.as_deref(), true);
                 }
@@ -3180,6 +3186,7 @@ impl App {
                 // shell, also not from the context menu or a middle click.
                 if self.w.picker.is_some()
                     || self.w.broadcast_pick.is_some()
+                    || self.pick_click.is_some()
                     || self.w.palette.is_some()
                     || self.w.all_search.is_some()
                     || self.w.whats_new.is_some()
@@ -3903,6 +3910,11 @@ impl App {
         // The snippet card is modal too: Enter or Ctrl+Enter inserts, Escape cancels.
         if self.w.snippet_card.is_some() {
             return self.snippet_card_key(key, modifiers);
+        }
+        // Click mode of the broadcast selection: Enter applies, Escape cancels, the tabs can
+        // be switched; no key reaches a shell.
+        if self.pick_click.is_some() {
+            return self.click_mode_key(key, modifiers, text);
         }
         // The host picker is modal as well: nothing reaches a shell.
         if self.w.picker.is_some() {
@@ -4661,6 +4673,10 @@ impl App {
         let Some((index, handle)) = self.locate(id) else {
             return Task::none();
         };
+        // In click mode a click chooses the pane: nothing of the mouse reaches it.
+        if self.pick_click.is_some() && !matches!(event, ViewEvent::Resized(_)) {
+            return Task::none();
+        }
         match event {
             ViewEvent::PointerEntered => {
                 self.pointer_entered(id);
@@ -4987,6 +5003,16 @@ impl App {
                 }
                 None => content,
             };
+            // Click mode of the broadcast selection: the click chooses the pane.
+            let content: Element<'_, Message> = match &self.pick_click {
+                Some(clicks) => {
+                    let chosen = clicks.chosen.contains(&id);
+                    let overlay = Element::from(broadcast_pick::click_overlay(id, chosen))
+                        .map(Message::BroadcastPick);
+                    stack![content, overlay].into()
+                }
+                None => content,
+            };
             pane_grid::Content::new(content)
         })
         .width(Length::Fill)
@@ -5042,23 +5068,34 @@ impl App {
         } else {
             grid
         };
-        let grid: Element<'_, Message> =
-            match tab.input_line.as_ref().filter(|_| tab.broadcasting()) {
-                Some(line) => {
+        // The input line, or click mode's bar in its place.
+        let bar: Option<Element<'_, Message>> = match &self.pick_click {
+            Some(clicks) => Some(
+                Element::from(broadcast_pick::click_bar(self.click_count(clicks)))
+                    .map(Message::BroadcastPick),
+            ),
+            None => tab
+                .input_line
+                .as_ref()
+                .filter(|_| tab.broadcasting())
+                .map(|line| {
                     let panes = self.input_targets(Origin::InputLine(tab.id)).len();
-                    let bar =
-                        Element::from(broadcast::input_bar(line, panes)).map(Message::Broadcast);
-                    // The bar keeps the same gap to the window edge below it.
-                    let bar = container(bar).padding(Padding {
-                        top: 0.0,
-                        right: gap,
-                        bottom: gap,
-                        left: gap,
-                    });
-                    column![grid, on_window(bar)].into()
-                }
-                None => grid,
-            };
+                    Element::from(broadcast::input_bar(line, panes)).map(Message::Broadcast)
+                }),
+        };
+        let grid: Element<'_, Message> = match bar {
+            Some(bar) => {
+                // The bar keeps the same gap to the window edge below it.
+                let bar = container(bar).padding(Padding {
+                    top: 0.0,
+                    right: gap,
+                    bottom: gap,
+                    left: gap,
+                });
+                column![grid, on_window(bar)].into()
+            }
+            None => grid,
+        };
         // The bars' buttons register for the keyboard focus from the top down.
         let (notices, crash, update) = focus::scoped(
             focus::Scope::Bars,

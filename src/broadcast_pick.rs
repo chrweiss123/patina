@@ -11,10 +11,19 @@
 //! Keys: typing goes to the filter; Up/Down (PageUp/PageDown) move the highlight, Tab
 //! (Shift+Tab) checks or unchecks the highlighted row and moves down (up), as in the host
 //! picker; Enter applies, Escape cancels.
+//!
+//! Click mode ("Click panes…", "Click in window") chooses panes right in the windows
+//! instead: every pane gets a layer that takes the click ([`click_overlay`]), and a bar in
+//! place of the input line counts the chosen ones ([`click_bar`]). The app keeps its state
+//! ([`Clicks`]) for all windows and lets no key and no click reach a pane meanwhile.
+
+use std::collections::BTreeSet;
 
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, responsive, row, space, text, text_input};
-use iced::{Element, Length, Padding, Size};
+use iced::widget::{
+    button, column, container, mouse_area, opaque, responsive, row, space, text, text_input,
+};
+use iced::{Background, Border, Element, Length, Padding, Size};
 
 use crate::broadcast::RingId;
 use crate::broadcast_filter::{self, Facts, LiveFilter};
@@ -69,6 +78,14 @@ pub enum Msg {
     Apply,
     /// "Cancel" or a click beside the card.
     Cancel,
+    /// "Click in window": on in click mode, with the checks of the card.
+    ClickInWindow,
+    /// Click mode: a click on a pane chooses it or leaves it out again.
+    ClickPane(PaneId),
+    /// Click mode: "Apply" in its bar.
+    ClickApply,
+    /// Click mode: "Cancel" in its bar.
+    ClickCancel,
 }
 
 /// What the app has to do after a message or a key.
@@ -85,6 +102,25 @@ pub enum Outcome {
         panes: Vec<PaneId>,
         editing: Option<RingId>,
     },
+    /// Go on in click mode with these panes chosen.
+    Click(Clicks),
+}
+
+/// Click mode: the panes chosen so far, and the broadcast they will make up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clicks {
+    pub chosen: BTreeSet<PaneId>,
+    /// The broadcast that is changed; `None`: a new one starts.
+    pub editing: Option<RingId>,
+}
+
+impl Clicks {
+    /// Chooses `pane`, or leaves it out again.
+    pub fn toggle(&mut self, pane: PaneId) {
+        if !self.chosen.remove(&pane) {
+            self.chosen.insert(pane);
+        }
+    }
 }
 
 /// The open card.
@@ -212,6 +248,14 @@ impl State {
             Msg::Scrolled(view) => self.view = view,
             Msg::Apply => return self.apply(),
             Msg::Cancel => return Outcome::Cancel,
+            Msg::ClickInWindow => {
+                return Outcome::Click(Clicks {
+                    chosen: self.checked().into_iter().collect(),
+                    editing: self.editing,
+                })
+            }
+            // Click mode's messages are the app's.
+            Msg::ClickPane(_) | Msg::ClickApply | Msg::ClickCancel => {}
         }
         Outcome::Nothing
     }
@@ -402,6 +446,11 @@ impl State {
             hints,
             space::horizontal(),
             count,
+            overlay::compact_action(
+                tr("Click in window"),
+                ButtonKind::Ghost,
+                Some(Msg::ClickInWindow)
+            ),
             overlay::compact_action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
             overlay::compact_action(
                 primary,
@@ -471,6 +520,120 @@ impl State {
         })
         .into()
     }
+}
+
+/// Click mode's layer over pane `pane`: a copper frame and "Selected" when it is chosen, a
+/// faint veil and "Click to select" when not. It takes every click, so none reaches the
+/// terminal below (no selection, no mouse report).
+pub fn click_overlay<'a>(pane: PaneId, chosen: bool) -> Element<'a, Msg> {
+    let t = theme::tokens();
+    let content: Element<'a, Msg> = if chosen {
+        let pill = container(
+            row![
+                icons::icon(Glyph::Check, t.copper_text, dim::scaled(12.0)),
+                text(tr("Selected"))
+                    .size(dim::font_small())
+                    .font(fonts::UI_SEMIBOLD)
+                    .color(t.copper_text),
+            ]
+            .spacing(dim::space_xs())
+            .align_y(iced::Alignment::Center),
+        )
+        .padding([dim::scaled(3.0), dim::space_m()])
+        .style(theme::pill_style(PillKind::Copper));
+        container(pill)
+            .padding(dim::space_m())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    } else {
+        container(
+            text(tr("Click to select"))
+                .size(dim::font_ui())
+                .color(t.text_tertiary),
+        )
+        .center(Length::Fill)
+        .into()
+    };
+    let layer = container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| {
+            let t = theme::tokens();
+            let (background, line, width) = if chosen {
+                (iced::Color::TRANSPARENT, t.copper, dim::scaled(3.0))
+            } else {
+                (
+                    iced::Color {
+                        a: t.scrim.a * 0.5,
+                        ..t.scrim
+                    },
+                    iced::Color::TRANSPARENT,
+                    0.0,
+                )
+            };
+            container::Style {
+                background: Some(Background::Color(background)),
+                border: Border {
+                    color: line,
+                    width,
+                    radius: dim::radius_pane().into(),
+                },
+                ..container::Style::default()
+            }
+        });
+    opaque(mouse_area(layer).on_press(Msg::ClickPane(pane)))
+}
+
+/// Click mode's bar at the bottom of every window, in place of the input line: what to do,
+/// how many panes are chosen, Cancel and Apply (only with a pane chosen).
+pub fn click_bar<'a>(chosen: usize) -> Element<'a, Msg> {
+    let t = theme::tokens();
+    let count = container(
+        text(fill(
+            tr("{count} selected"),
+            &[("count", &chosen.to_string())],
+        ))
+        .size(dim::font_small())
+        .font(fonts::UI_SEMIBOLD),
+    )
+    .padding([dim::scaled(3.0), dim::space_m()])
+    .style(theme::pill_style(PillKind::Copper));
+    let content = row![
+        icons::icon(Glyph::Broadcast, t.copper_text, dim::scaled(16.0)),
+        text(tr("Click panes to choose them for broadcast"))
+            .size(dim::font_ui())
+            .wrapping(text::Wrapping::None),
+        count,
+        space::horizontal(),
+        text(tr("Enter applies · Esc cancels"))
+            .size(dim::font_small())
+            .color(t.text_tertiary)
+            .wrapping(text::Wrapping::None),
+        overlay::compact_action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::ClickCancel)),
+        overlay::compact_action(
+            tr("Apply"),
+            ButtonKind::Copper,
+            (chosen > 0).then_some(Msg::ClickApply)
+        ),
+    ]
+    .spacing(dim::scaled(10.0))
+    .align_y(iced::Alignment::Center);
+    container(content)
+        .padding(Padding {
+            top: 0.0,
+            right: dim::space_m(),
+            bottom: 0.0,
+            left: dim::scaled(14.0),
+        })
+        .width(Length::Fill)
+        .height(Length::Fixed(dim::scaled(48.0)))
+        .align_y(iced::alignment::Vertical::Center)
+        .style(theme::container_style(
+            theme::Surface::BroadcastBar,
+            dim::radius_card(),
+        ))
+        .into()
 }
 
 #[cfg(test)]
@@ -568,6 +731,20 @@ mod tests {
             })
         );
         assert_eq!(editing.update(Msg::Cancel), Outcome::Cancel);
+        // "Click in window" goes on in click mode with the checked panes.
+        editing.rows[3].checked = true;
+        let Outcome::Click(mut clicks) = editing.update(Msg::ClickInWindow) else {
+            panic!("click mode")
+        };
+        assert_eq!(clicks.editing, Some(RingId(7)));
+        assert_eq!(clicks.chosen.iter().copied().collect::<Vec<_>>(), [1, 4]);
+        clicks.toggle(4);
+        clicks.toggle(2);
+        assert_eq!(clicks.chosen.iter().copied().collect::<Vec<_>>(), [1, 2]);
+        // Click mode's own messages change nothing in the card.
+        assert_eq!(editing.update(Msg::ClickPane(3)), Outcome::Nothing);
+        assert_eq!(editing.update(Msg::ClickApply), Outcome::Nothing);
+        assert_eq!(editing.checked(), [1, 4]);
         assert_eq!(
             editing.key(&Key::Named(Named::Escape), Modifiers::empty()),
             Some(Outcome::Cancel)
@@ -652,6 +829,10 @@ mod tests {
                         let _ = state.view(0.5);
                         let editing = State::new(sample().rows, Some(RingId(1)));
                         let _ = editing.view(1.0);
+                        let _ = click_overlay(1, true);
+                        let _ = click_overlay(2, false);
+                        let _ = click_bar(0);
+                        let _ = click_bar(12);
                     });
                 }
             }

@@ -798,13 +798,15 @@ many panes receive your input) opens the broadcast menu; Up / Down move,
 Enter chooses, Esc closes it:
 
 - Without a broadcast it offers "To all panes in this tab" and, in a group
-  tab, "To all panes of the group" (every pane of all its tabs), and "Choose
-  panes…" (see [Choosing panes for a broadcast](#choosing-panes-for-a-broadcast)).
+  tab, "To all panes of the group" (every pane of all its tabs), "Choose
+  panes…" and "Click panes in the window…" (see
+  [Choosing panes for a broadcast](#choosing-panes-for-a-broadcast)).
   Enter right away starts the group's broadcast in a group tab and the tab's
   otherwise.
 - While a broadcast is on, it shows "Broadcast to 3 of 4 panes", one check
   box per pane (Space or Enter leaves a pane out or takes it back in; the menu
-  stays open), "Add more panes…" and "Stop broadcast", where Enter lands.
+  stays open), "Add more panes…", "Click panes…" and "Stop broadcast", where
+  Enter lands.
 - Several broadcasts can run side by side, for example one per tab; a pane
   takes part in one at most. A pane split off a participating pane joins its
   broadcast.
@@ -855,6 +857,16 @@ one of its panes does not join it.
   "None" and "Invert" change only the panes the filters show.
 - Up / Down move, Tab checks or unchecks a pane and moves on, Enter applies,
   Esc cancels. What you type goes to the filter, never to a pane.
+
+Click mode ("Click panes in the window…" / "Click panes…" in the menu,
+"Broadcast: click panes…" in the palette, or "Click in window" in the card)
+chooses panes right where they are, in every window: a click on a pane
+chooses it (copper frame, "Selected") or leaves it out again; the other panes
+are veiled. A bar at the bottom of each window counts the chosen panes.
+Enter (or "Apply") makes them the broadcast, Esc (or "Cancel") leaves
+everything as it was. Meanwhile no key, paste or click reaches a pane; the
+tabs can still be switched (also with Ctrl+PageUp / Ctrl+PageDown) to choose
+panes in other tabs.
 
 ### Host quick picker
 

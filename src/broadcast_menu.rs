@@ -32,6 +32,9 @@ pub enum Choice {
     /// The card that chooses panes from all windows: for a new broadcast, or for the running
     /// one (pre-checked with its members).
     Pick,
+    /// Click mode: choose the panes right in the windows (for a new broadcast, or the running
+    /// one with its members chosen).
+    Click,
     /// Exclude the member from the broadcast or include it again (the menu stays open).
     Toggle(PaneId),
     /// End the broadcast, in every tab and window.
@@ -126,6 +129,11 @@ pub fn rows(context: &Context) -> Vec<Row> {
             String::new(),
             Choice::Pick,
         ));
+        rows.push(Row::choice(
+            tr("Click panes in the window…"),
+            String::new(),
+            Choice::Click,
+        ));
         return rows;
     };
     let receiving = members.iter().filter(|member| !member.excluded).count();
@@ -147,6 +155,11 @@ pub fn rows(context: &Context) -> Vec<Row> {
         tr("Add more panes…"),
         String::new(),
         Choice::Pick,
+    ));
+    rows.push(Row::choice(
+        tr("Click panes…"),
+        String::new(),
+        Choice::Click,
     ));
     rows.push(Row::choice(
         tr("Stop broadcast"),
@@ -481,7 +494,11 @@ mod tests {
         let built = rows(&plain);
         assert_eq!(
             choices(&built),
-            [Some(Choice::AllInTab), Some(Choice::Pick)]
+            [
+                Some(Choice::AllInTab),
+                Some(Choice::Pick),
+                Some(Choice::Click)
+            ]
         );
         assert_eq!(built[1].label, "Choose panes…");
         assert_eq!(built[0].label, "To all panes in this tab");
@@ -498,7 +515,8 @@ mod tests {
             [
                 Some(Choice::AllInTab),
                 Some(Choice::AllInGroup),
-                Some(Choice::Pick)
+                Some(Choice::Pick),
+                Some(Choice::Click)
             ]
         );
         assert_eq!(built[0].detail, "1 pane");
@@ -528,6 +546,7 @@ mod tests {
                 Some(Choice::Toggle(2)),
                 Some(Choice::Toggle(3)),
                 Some(Choice::Pick),
+                Some(Choice::Click),
                 Some(Choice::Stop)
             ]
         );
@@ -542,13 +561,13 @@ mod tests {
         );
         assert!(built[2].live && !built[1].live);
         let mut state = State::new(Point::ORIGIN, &context, Some(RingId(4)));
-        assert_eq!(state.highlight, Some(5));
+        assert_eq!(state.highlight, Some(6));
         assert_eq!(press(&mut state, Named::Enter), Step::Choose(Choice::Stop));
         // The keys skip the heading, wrapping in both directions.
         assert_eq!(press(&mut state, Named::Home), Step::Moved);
         assert_eq!(state.highlight, Some(1));
         assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
-        assert_eq!(state.highlight, Some(5), "wraps over the heading");
+        assert_eq!(state.highlight, Some(6), "wraps over the heading");
         assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
         assert_eq!(state.highlight, Some(1));
         assert_eq!(
@@ -556,7 +575,7 @@ mod tests {
             Step::Choose(Choice::Toggle(1))
         );
         assert_eq!(press(&mut state, Named::End), Step::Moved);
-        assert_eq!(state.highlight, Some(5));
+        assert_eq!(state.highlight, Some(6));
         // After a toggle the highlight stays on the member's row.
         state.highlight = Some(2);
         let mut changed = context.clone();
@@ -588,14 +607,14 @@ mod tests {
             members: Some(members),
         };
         let mut state = State::new(Point::new(500.0, 40.0), &context, Some(RingId(1)));
-        assert_eq!(state.rows.len(), 43);
+        assert_eq!(state.rows.len(), 44);
         // It opens on "Stop broadcast", at the end: the window shows it.
-        assert!(profile_menu::visible(43, state.first).contains(&42));
+        assert!(profile_menu::visible(44, state.first).contains(&43));
         // Home goes to the first member, and the window shows the heading above it too.
         assert_eq!(press(&mut state, Named::Home), Step::Moved);
         assert_eq!((state.highlight, state.first), (Some(1), 0));
         scroll(&mut state, 100);
-        assert_eq!(state.first, 43 - MAX_ROWS);
+        assert_eq!(state.first, 44 - MAX_ROWS);
         scroll(&mut state, -100);
         assert_eq!(state.first, 0);
         let _ = crate::view::measure_cell(14.0);
