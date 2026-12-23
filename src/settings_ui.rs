@@ -44,6 +44,8 @@ use crate::tip;
 
 /// Id of the scrollable around a page.
 const PAGE_SCROLL: &str = "settings-page";
+/// The category list, which scrolls in a low window or at a large interface size.
+const SIDEBAR_SCROLL: &str = "settings-sidebar";
 
 /// Preferred height of the panel (design 5); the width is `dim::settings_width`.
 /// The panel shrinks with the window.
@@ -697,6 +699,7 @@ impl State {
             }),
             // Scrolls when the window is too low for all categories.
             scrollable(column(items).spacing(dim::space_xxs()))
+                .id(SIDEBAR_SCROLL)
                 .direction(theme::scroll_vertical())
                 .height(Length::Fill)
                 .style(theme::scrollbar_style),
@@ -835,6 +838,15 @@ impl State {
         }
     }
 
+    /// The scrollable that holds focus stop `index`: the categories are the first stops.
+    fn scroll_id_for(&self, index: usize) -> iced::widget::Id {
+        if index < Category::ALL.len() {
+            SIDEBAR_SCROLL.into()
+        } else {
+            self.scroll_id()
+        }
+    }
+
     /// Feeds a key to the keyboard focus (Tab, Shift+Tab, arrows, Enter, Space). Returns the
     /// message of the activated control, if any, and what to do with the iced focus and scrolling.
     pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> (Option<Message>, Task<Message>) {
@@ -845,7 +857,10 @@ impl State {
         let moved = |this: &Self, index: usize| {
             Task::batch([
                 focus::move_task(&slots, index),
-                focus::scroll_into_view(this.scroll_id(), focus::slot_id(Scope::Settings, index)),
+                focus::scroll_into_view(
+                    this.scroll_id_for(index),
+                    focus::slot_id(Scope::Settings, index),
+                ),
             ])
         };
         let (message, task) = match effect {
@@ -981,6 +996,21 @@ mod tests {
             Outcome::Apply(new) => new,
             other => panic!("expected Apply, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_category_list_scrolls_to_the_category_with_the_focus() {
+        let mut state = State::new();
+        let sidebar: iced::widget::Id = SIDEBAR_SCROLL.into();
+        let page: iced::widget::Id = PAGE_SCROLL.into();
+        for index in 0..Category::ALL.len() {
+            assert_eq!(state.scroll_id_for(index), sidebar, "{index}");
+        }
+        assert_eq!(state.scroll_id_for(Category::ALL.len()), page);
+        state.category = Category::Keys;
+        let keys: iced::widget::Id = settings_keys::LIST_ID.into();
+        assert_eq!(state.scroll_id_for(0), sidebar);
+        assert_eq!(state.scroll_id_for(Category::ALL.len() + 3), keys);
     }
 
     #[test]
