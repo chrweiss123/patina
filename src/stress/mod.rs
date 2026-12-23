@@ -5,7 +5,8 @@
 //! laid out and drawn with the software renderer (`draw.rs`).
 //!
 //! Each scenario runs several rounds of the same work. The process is measured after the
-//! first round (warm: caches, scrollback and allocator are filled) and after the last one;
+//! second round (warm: caches, scrollback and allocator are filled; see [`WARM_ROUNDS`]) and
+//! after the last one;
 //! growth beyond the rule in `mem::verdict`, a leaked file, thread or child process, a
 //! panic in any thread, a dead terminal or a scenario over its time budget fails the test.
 //!
@@ -68,6 +69,15 @@ pub(crate) const WINDOW: Size = Size::new(1200.0, 800.0);
 
 /// The start of the titles `Harness::start` makes the shell print.
 const MARKER: &str = "STRESS-";
+
+/// Rounds before the baseline of the growth rule is taken. One round is not enough: after
+/// many panes or large buffers are freed, glibc keeps part of the freed heap in its arenas
+/// (pages pinned by allocations that live on: the pane that stays open, caches), and the
+/// second round settles that level higher, depending on the number of CPUs (CI, 4 CPUs:
+/// `many_panes_tabs` 384 → 480 → 479 → 497 MiB after rounds 1 to 4; 12 CPUs: no step). A
+/// leak keeps growing in every round after that; leaks of the big things (terminals with
+/// their scrollback) are also checked directly where a scenario closes panes.
+const WARM_ROUNDS: usize = 2;
 
 /// Panics of every thread since the counter was installed (caught ones included).
 static PANICS: AtomicUsize = AtomicUsize::new(0);
@@ -484,7 +494,10 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
                 break;
             }
         }
-        base.get_or_insert(last);
+        // The baseline: after the warm rounds (or the second to last round of a short scenario).
+        if index + 1 == WARM_ROUNDS.min(spec.rounds.saturating_sub(1)).max(1) {
+            base = Some(last);
+        }
         eprintln!(
             "stress {}: round {} done after {:.1} s, {} MiB resident ({} MiB heap and stacks)",
             spec.name,

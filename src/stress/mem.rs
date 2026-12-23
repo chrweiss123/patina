@@ -116,7 +116,7 @@ pub fn trim() {
     }
 }
 
-/// The rule (see the module docs of `stress`): `base` is the process after the first round,
+/// The rule (see the module docs of `stress`): `base` is the process after the warm rounds,
 /// `last` after the last one; `cap_mib` is the highest resident memory the scenario may reach.
 pub fn verdict(base: &Mem, last: &Mem, cap_mib: u64) -> Result<(), String> {
     let mut problems = Vec::new();

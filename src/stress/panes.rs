@@ -2,7 +2,8 @@
 //! Many tabs and panes at once: 40 tabs, one of them split into 16 panes, output in every
 //! pane, then all closed but one. Shells, threads and files must all go again.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::{settings, Harness, Spec};
 use crate::keymap::Action;
@@ -39,6 +40,15 @@ pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
         }
     }
     let (tabs, count) = (h.app.w.tabs.len(), panes.len());
+    // The terminals (grid and scrollback: most of the memory) of the panes about to close.
+    let terms: Vec<_> = panes
+        .iter()
+        .filter_map(|id| {
+            h.app
+                .pane_by_id(*id)
+                .map(|pane| (*id, Arc::downgrade(&pane.session.term)))
+        })
+        .collect();
     while h.app.w.tabs.len() > 1 {
         let before = h.app.w.tabs.len();
         h.action(Action::CloseTab);
@@ -52,6 +62,23 @@ pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
         if h.app.tab().panes.len() >= before {
             return Err("a pane did not close (a question?)".into());
         }
+    }
+    // Every closed pane's terminal is freed once its reader thread has ended (a leak here
+    // would be ~25 MiB per pane, whatever the allocator keeps).
+    let kept = h.panes();
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let alive = terms
+            .iter()
+            .filter(|(id, term)| !kept.contains(id) && term.strong_count() > 0)
+            .count();
+        if alive == 0 {
+            break;
+        }
+        if Instant::now() >= until {
+            return Err(format!("{alive} closed pane(s) keep their terminal alive"));
+        }
+        h.idle(Duration::from_millis(50))?;
     }
     h.note("tabs", tabs.into());
     h.note("panes", count.into());
