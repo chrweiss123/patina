@@ -676,6 +676,17 @@ jobs:
             apt-utils createrepo-c rpm gnupg minisign shellcheck
       - name: Check the scripts
         run: shellcheck packaging/repo/*.sh
+      - name: The README shows the fingerprint of the repository key
+        run: |
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          fpr=$(gpg --batch --with-colons --import-options show-only --import \
+            packaging/repo/patina-repo.asc | awk -F: '$1 == "pub" { getline; print $10 }')
+          echo "Repository key: $fpr"
+          test -n "$fpr"
+          # In the pacman command and in groups of four.
+          test "$(tr -d ' ' < README.md | grep -c "$fpr")" -ge 2
+          gpgconf --kill all
       - name: Build the repositories (dry run, throwaway key with a passphrase)
         id: build
         env:
