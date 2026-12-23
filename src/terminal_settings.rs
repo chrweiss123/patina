@@ -120,6 +120,7 @@ pub fn term_options(settings: &Settings) -> TermOptions {
             // Only together with images at all.
             ssh: settings.terminal.images && settings.terminal.images_ssh,
         },
+        word_separators: settings.extras.separators(),
     }
 }
 
@@ -139,10 +140,10 @@ impl App {
     pub(crate) fn apply_terminal_settings(&mut self) {
         let options = term_options(&self.settings);
         if options != self.fx.options {
-            self.fx.options = options;
+            self.fx.options = options.clone();
             for tab in self.windows().flat_map(|win| &win.tabs) {
                 for (_, pane) in tab.panes.iter() {
-                    pane.session.set_options(options);
+                    pane.session.set_options(options.clone());
                     pane.cache.clear();
                 }
             }

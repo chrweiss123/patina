@@ -36,7 +36,7 @@ const MAX_TITLE_CHARS: usize = 128;
 pub const DEFAULT_SCROLLBACK_LINES: usize = crate::config::DEFAULT_SCROLLBACK_LINES as usize;
 
 /// The terminal options that can change while sessions are running.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TermOptions {
     /// Lines of history kept per session.
     pub scrollback_lines: usize,
@@ -46,6 +46,8 @@ pub struct TermOptions {
     pub default_cursor_shape: CursorShape,
     /// Whether programs may show images (kitty graphics, Sixel), locally and over ssh.
     pub images: graphics::PolicySetting,
+    /// The characters that end a word for a double click (see `extras::Extras::separators`).
+    pub word_separators: String,
 }
 
 impl Default for TermOptions {
@@ -54,15 +56,17 @@ impl Default for TermOptions {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             default_cursor_shape: CursorShape::Block,
             images: graphics::PolicySetting::default(),
+            word_separators: alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS.to_owned(),
         }
     }
 }
 
 impl TermOptions {
     /// The terminal core's configuration for these options.
-    fn config(self) -> Config {
+    fn config(&self) -> Config {
         Config {
             scrolling_history: self.scrollback_lines,
+            semantic_escape_chars: self.word_separators.clone(),
             // Blinking is handled by the GUI (see `terminal_settings`), not by the core.
             default_cursor_style: CursorStyle {
                 shape: self.default_cursor_shape,
@@ -211,6 +215,7 @@ impl Session {
         options: TermOptions,
         extra_env: &[(String, String)],
     ) -> io::Result<Self> {
+        let scrollback_lines = options.scrollback_lines;
         let (term, listener, wakeup_pending, exit, images) = new_term(id, size, tx, options);
         let mut env = HashMap::from([
             ("TERM".to_owned(), "xterm-256color".to_owned()),
@@ -242,7 +247,7 @@ impl Session {
         images.set_cell(cell.0, cell.1);
 
         let blocks = blocks::shared();
-        blocks::lock(&blocks).set_scrollback(options.scrollback_lines);
+        blocks::lock(&blocks).set_scrollback(scrollback_lines);
         let wake = listener.clone();
         let recorder_slot = recorder::Slot::new(move || wake.send_event(Event::Wakeup));
         let loop_ended = Arc::new(AtomicBool::new(false));
@@ -1159,6 +1164,61 @@ mod tests {
     }
 
     #[test]
+    fn a_double_click_ends_words_at_the_chosen_separators() {
+        use crate::extras::{Extras, WordBoundaries};
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 40,
+            lines: 3,
+        };
+        let word = |boundaries: WordBoundaries, separators: &str| {
+            let extras = Extras {
+                word_boundaries: boundaries,
+                word_separators: separators.to_owned(),
+                ..Extras::default()
+            };
+            let options = TermOptions {
+                word_separators: extras.separators(),
+                ..TermOptions::default()
+            };
+            let session = Session::idle(1, size, (8, 16), tx.clone(), options.clone());
+            crate::blocks::tests::feed_session(&session, "root@web-01.example.com:/var x");
+            // A double click on the "e" of "example".
+            let point = Point::new(Line(0), Column(12));
+            session.start_selection(SelectionType::Semantic, point, Side::Left);
+            session.update_selection(point, Side::Right);
+            let text = session.selection_text();
+            // Changing the options later applies as well.
+            session.set_options(TermOptions::default());
+            session.start_selection(SelectionType::Semantic, point, Side::Left);
+            session.update_selection(point, Side::Right);
+            assert_eq!(
+                session.selection_text().as_deref(),
+                Some("root@web-01.example.com")
+            );
+            text
+        };
+        assert_eq!(
+            word(WordBoundaries::Default, "").as_deref(),
+            Some("root@web-01.example.com")
+        );
+        assert_eq!(
+            word(WordBoundaries::Hosts, "").as_deref(),
+            Some("web-01.example.com")
+        );
+        assert_eq!(
+            word(WordBoundaries::Custom, ".").as_deref(),
+            Some("example"),
+            "custom separators"
+        );
+        assert_eq!(
+            word(WordBoundaries::Custom, "\u{7}").as_deref(),
+            Some("root@web-01.example.com"),
+            "unusable separators fall back to the default"
+        );
+    }
+
+    #[test]
     fn select_all_covers_scrollback_and_screen() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize {
@@ -1274,14 +1334,15 @@ mod tests {
             scrollback_lines: 100,
             ..TermOptions::default()
         };
-        let session = Session::new(6, Some(shell), None, size, (8, 16), tx, options).unwrap();
+        let session =
+            Session::new(6, Some(shell), None, size, (8, 16), tx, options.clone()).unwrap();
         session.write(b"seq 1 300; echo done\n".as_slice());
         assert!(wait_for(&session, "done\n$"));
         assert_eq!(session.term.lock().history_size(), 100);
 
         session.set_options(TermOptions {
             scrollback_lines: 10,
-            ..options
+            ..options.clone()
         });
         assert_eq!(session.term.lock().history_size(), 10);
         session.set_options(TermOptions {
@@ -1381,7 +1442,8 @@ mod tests {
             default_cursor_shape: CursorShape::Beam,
             ..TermOptions::default()
         };
-        let session = Session::new(7, Some(shell), None, size, (8, 16), tx, options).unwrap();
+        let session =
+            Session::new(7, Some(shell), None, size, (8, 16), tx, options.clone()).unwrap();
         assert_eq!(session.term.lock().cursor_style().shape, CursorShape::Beam);
 
         // The program asks for a steady underline: that wins, even over a new default.

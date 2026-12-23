@@ -1173,6 +1173,12 @@ confirm_commands = [
     "reboot",
     # ...
 ]
+
+[extras]                   # all off by default; see Extras
+clean_paste = false        # typographic quotes, dashes and odd spaces become plain ones when pasting
+putty_mode = false         # select = copy, right click = paste, Shift+right click = menu
+ctrl_click_hosts = false   # Ctrl+click a host name or IP: quick connect filled in, never connects
+word_boundaries = "default" # "default", "hosts" (host names with - and . whole), "custom"
 ```
 
 | Key                          | Default         | Meaning                                              |

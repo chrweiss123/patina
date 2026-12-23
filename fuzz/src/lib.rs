@@ -38,6 +38,7 @@ mod patina {
     pub mod crashlog;
     pub mod divider;
     pub mod envpath;
+    pub mod extras;
     pub mod focus;
     pub mod fonts;
     pub mod graphics;
@@ -77,6 +78,7 @@ mod patina {
     pub mod search;
     pub mod session;
     pub mod session_state;
+    pub mod settings_extras;
     pub mod settings_hosts;
     pub mod settings_keys;
     pub mod settings_layouts;
@@ -99,6 +101,7 @@ mod patina {
     pub mod ticker;
     pub mod tip;
     pub mod titlebar;
+    pub mod toast;
     pub mod updater;
     pub mod urlhost;
     pub mod userhost;

@@ -30,6 +30,7 @@ use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
 use crate::overlay::{self, CardKind, Place};
+use crate::settings_extras;
 use crate::settings_hosts;
 use crate::settings_keys;
 use crate::settings_layouts;
@@ -65,11 +66,12 @@ pub enum Category {
     Snippets,
     Layouts,
     Hosts,
+    Extras,
     Keys,
 }
 
 impl Category {
-    pub const ALL: [Category; 9] = [
+    pub const ALL: [Category; 10] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -78,6 +80,7 @@ impl Category {
         Category::Snippets,
         Category::Layouts,
         Category::Hosts,
+        Category::Extras,
         Category::Keys,
     ];
 
@@ -92,6 +95,7 @@ impl Category {
             Category::Snippets => "Snippets",
             Category::Layouts => "Layouts",
             Category::Hosts => "Hosts & Broadcast",
+            Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
         }
     }
@@ -112,6 +116,7 @@ impl Category {
             Category::Snippets => Glyph::Snippet,
             Category::Layouts => Glyph::SplitBeside,
             Category::Hosts => Glyph::Server,
+            Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
         }
     }
@@ -179,6 +184,8 @@ pub enum Change {
     SnippetLocal(usize, bool),
     /// What the first window opens at start.
     OnStart(crate::config::OnStart),
+    /// All extras at once (each switch sends the whole set with its one change).
+    Extras(crate::extras::Extras),
 }
 
 impl Change {
@@ -242,6 +249,7 @@ impl Change {
                 }
             }
             Change::OnStart(value) => settings.general.on_start = value,
+            Change::Extras(value) => settings.extras = value,
         }
         settings.clamped()
     }
@@ -282,6 +290,8 @@ pub enum Message {
     Layouts(settings_layouts::Msg),
     /// A message of the "Performance meter" page.
     Meter(settings_meter::Msg),
+    /// A message of the "Extras" page.
+    Extras(settings_extras::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -328,6 +338,8 @@ pub struct State {
     pub layouts: settings_layouts::State,
     /// State of the "Performance meter" page (text being edited, what the machine has).
     pub meter: settings_meter::State,
+    /// State of the "Extras" page (the word separators being typed).
+    pub extras: settings_extras::State,
 }
 
 impl State {
@@ -349,6 +361,7 @@ impl State {
             snippets: settings_snippets::State::new(),
             layouts: settings_layouts::State::new(),
             meter: settings_meter::State::new(),
+            extras: settings_extras::State::default(),
         }
     }
 
@@ -363,7 +376,14 @@ impl State {
         let layouts = self.layouts.flush(base);
         let base = layouts.as_ref().unwrap_or(base);
         let meter = self.meter.flush(base);
-        let pages = meter.or(layouts).or(snippets).or(profiles).or(hosts);
+        let base = meter.as_ref().unwrap_or(base);
+        let extras = self.extras.flush(base);
+        let pages = extras
+            .or(meter)
+            .or(layouts)
+            .or(snippets)
+            .or(profiles)
+            .or(hosts);
         let scale = self.commit_ui_scale(pages.as_ref().unwrap_or(current));
         scale.or(pages)
     }
@@ -449,6 +469,9 @@ impl State {
                     if category == Category::Meter {
                         self.meter.open(flushed.as_ref().unwrap_or(current));
                     }
+                    if category == Category::Extras {
+                        self.extras.open();
+                    }
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -483,6 +506,10 @@ impl State {
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::Meter(msg) => self
                 .meter
+                .update(msg, current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Extras(msg) => self
+                .extras
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::FontSizeInput(text) => {
@@ -534,6 +561,7 @@ impl State {
         self.snippets.settings_reloaded(settings);
         self.layouts.settings_reloaded(settings);
         self.meter.settings_reloaded(settings);
+        self.extras.settings_reloaded();
     }
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
@@ -549,6 +577,7 @@ impl State {
             self.snippets.subscription().map(Message::Snippets),
             self.layouts.subscription().map(Message::Layouts),
             self.meter.subscription().map(Message::Meter),
+            self.extras.subscription().map(Message::Extras),
         ])
     }
 
@@ -616,7 +645,11 @@ impl State {
                 right: dim::scaled(10.0),
                 top: 0.0
             }),
-            column(items).spacing(dim::space_xxs()),
+            // Scrolls when the window is too low for all categories.
+            scrollable(column(items).spacing(dim::space_xxs()))
+                .direction(theme::scroll_vertical())
+                .height(Length::Fill)
+                .style(theme::scrollbar_style),
         ])
         .padding([dim::scaled(18.0), dim::scaled(10.0)])
         .width(Length::Fixed(dim::settings_sidebar_width()))
@@ -659,6 +692,7 @@ impl State {
                 Category::Snippets => settings_snippets::view(&self.snippets, settings),
                 Category::Layouts => settings_layouts::view(&self.layouts, settings),
                 Category::Hosts => settings_hosts::view(&self.hosts, settings),
+                Category::Extras => settings_extras::view(&self.extras, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             };
             // The shortcut page scrolls its own list and keeps its buttons in view.
@@ -1057,6 +1091,13 @@ mod tests {
             (
                 Change::ConfirmCommands(vec!["dd".into()]),
                 Box::new(|s| s.broadcast.confirm_commands = vec!["dd".into()]),
+            ),
+            (
+                Change::Extras(crate::extras::Extras {
+                    putty_mode: true,
+                    ..crate::extras::Extras::default()
+                }),
+                Box::new(|s| s.extras.putty_mode = true),
             ),
         ];
         for (change, expected) in cases {
@@ -1902,6 +1943,7 @@ mod tests {
                 "Snippets",
                 "Layouts",
                 "Hosts & Broadcast",
+                "Extras",
                 "Keyboard shortcuts"
             ]
         );

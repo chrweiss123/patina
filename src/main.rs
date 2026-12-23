@@ -16,6 +16,8 @@ mod crashlog;
 mod divider;
 mod dropdown;
 mod envpath;
+mod extras;
+mod extras_app;
 mod focus;
 mod fonts;
 mod graphics;
@@ -57,6 +59,7 @@ mod schemes;
 mod search;
 mod session;
 mod session_state;
+mod settings_extras;
 mod settings_hosts;
 mod settings_keys;
 mod settings_layouts;
@@ -82,6 +85,7 @@ mod themefile;
 mod ticker;
 mod tip;
 mod titlebar;
+mod toast;
 mod updater;
 mod urlhost;
 mod userhost;
@@ -580,6 +584,8 @@ struct Win {
     /// Minimised by its own button (or as the window system said) until it gets the focus
     /// again: the meter pauses while no window is visible.
     minimised: bool,
+    /// The short hint at the bottom of the window while it is shown (see `toast.rs`).
+    toast: Option<toast::Toast>,
 }
 
 impl Win {
@@ -628,6 +634,7 @@ impl Win {
             meter_items: Vec::new(),
             meter_card: false,
             minimised: false,
+            toast: None,
         }
     }
 }
@@ -933,6 +940,10 @@ enum Message {
     SearchTick,
     /// Time to look again at prompts a busy terminal kept from being read (`Pane::prompt_due`).
     PromptTick,
+    /// Time to look whether the short hints of the windows are over (see `toast.rs`).
+    ToastTick,
+    /// A click on the short hint of the window.
+    ToastDismiss,
     /// "Follow system" is active and there is no portal to listen to: time to ask the desktop again.
     SchemeTick,
     /// The desktop's answer to a question (`None`: no answer).
@@ -1773,7 +1784,7 @@ impl App {
             size,
             cell_pixels(self.metrics),
             self.tx.clone(),
-            self.fx.options,
+            self.fx.options.clone(),
             &env,
         ) {
             Ok(session) => {
@@ -2410,6 +2421,14 @@ impl App {
             }
             Message::PromptTick => {
                 self.catch_up_prompts();
+                return Task::none();
+            }
+            Message::ToastTick => {
+                self.expire_toasts(Instant::now());
+                return Task::none();
+            }
+            Message::ToastDismiss => {
+                self.w.toast = None;
                 return Task::none();
             }
             Message::SchemeTick => {
@@ -4779,6 +4798,10 @@ impl App {
         let edges = titlebar::resize_edges(!win.maximized).map(Message::Title);
         let mut layers: Vec<Element<'_, Message>> =
             vec![column![on_window(bar), body].into(), edges];
+        // Below menus and dialogs: a short hint never covers what asks for an answer.
+        if let Some(hint) = &win.toast {
+            layers.push(toast::view(hint, Message::ToastDismiss));
+        }
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = win.menu {
             layers.push(
@@ -5129,6 +5152,9 @@ impl App {
         }
         subscriptions.push(self.blink_subscription());
         subscriptions.push(self.meter_subscription());
+        if self.windows().any(|win| win.toast.is_some()) {
+            subscriptions.push(Subscription::run(toast_ticks));
+        }
         // The frame tick exists only while a transition is in flight.
         if self.windows().any(|win| win.anims.is_active()) {
             subscriptions.push(Subscription::run(anim_ticks));
@@ -6478,6 +6504,13 @@ impl App {
         if self.w.pending_run.is_some() {
             return Task::none();
         }
+        // Cleaned first: the live-host guard and the confirmation see what is really sent.
+        // Snippets are the user's own text and stay as they are.
+        let text = if snippet.is_none() {
+            self.clean_pasted(text)
+        } else {
+            text
+        };
         let origin = match snippet {
             Some(enter) => Origin::Snippet(source, enter),
             None => Origin::Paste(source),
@@ -6765,7 +6798,7 @@ impl App {
                 size,
                 cell_pixels(self.metrics),
                 self.tx.clone(),
-                self.fx.options,
+                self.fx.options.clone(),
             )
             .map_err(|err| hosts::printable(&err.to_string()))
         });
@@ -6818,7 +6851,7 @@ impl App {
             size,
             cell_pixels(self.metrics),
             self.tx.clone(),
-            self.fx.options,
+            self.fx.options.clone(),
         );
         let mut pane = Pane::new(id, session);
         pane.name = name
@@ -8046,6 +8079,11 @@ fn search_ticks() -> impl iced::futures::Stream<Item = Message> {
 
 /// How soon a prompt the busy terminal kept from being read is looked at again.
 const PROMPT_RETRY: Duration = Duration::from_millis(100);
+
+/// Ticks for `Message::ToastTick` while a short hint is shown.
+fn toast_ticks() -> impl iced::futures::Stream<Item = Message> {
+    ticker::every(toast::TICK, || Message::ToastTick)
+}
 
 /// Ticks for `Message::PromptTick`; the first one comes after one interval.
 fn prompt_ticks() -> impl iced::futures::Stream<Item = Message> {

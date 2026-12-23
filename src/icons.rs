@@ -40,6 +40,8 @@ pub enum Glyph {
     Server,
     /// Snippets: angle brackets with a slash.
     Snippet,
+    /// A four-pointed star: the extras.
+    Sparkle,
     /// A padlock: a protected tab.
     Lock,
     /// A pushpin: pinning a tab.
@@ -86,7 +88,8 @@ impl Glyph {
             | Glyph::Prompt
             | Glyph::Keyboard
             | Glyph::Server
-            | Glyph::Snippet => (16.0, 2.0),
+            | Glyph::Snippet
+            | Glyph::Sparkle => (16.0, 2.0),
             Glyph::Lock | Glyph::Pin => (15.0, 2.0),
             Glyph::Cpu
             | Glyph::Memory
@@ -361,6 +364,18 @@ impl<M> Program<M> for GlyphProgram {
                 line(&mut frame, (15.0, 7.0), (20.0, 12.0));
                 line(&mut frame, (20.0, 12.0), (15.0, 17.0));
                 line(&mut frame, (13.5, 6.0), (10.5, 18.0));
+            }
+            Glyph::Sparkle => {
+                // Concave sides: each edge bows in towards the centre.
+                let star = Path::new(|b| {
+                    b.move_to(p(12.0, 3.0));
+                    b.quadratic_curve_to(p(13.2, 10.8), p(21.0, 12.0));
+                    b.quadratic_curve_to(p(13.2, 13.2), p(12.0, 21.0));
+                    b.quadratic_curve_to(p(10.8, 13.2), p(3.0, 12.0));
+                    b.quadratic_curve_to(p(10.8, 10.8), p(12.0, 3.0));
+                    b.close();
+                });
+                frame.stroke(&star, stroke);
             }
             Glyph::Lock => {
                 frame.stroke(

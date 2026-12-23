@@ -86,6 +86,8 @@ pub struct Settings {
     pub dropdown: Dropdown,
     /// The performance meter in the header bar (see `meter/`).
     pub meter: MeterSettings,
+    /// Small conveniences, all off by default (see `extras.rs`).
+    pub extras: crate::extras::Extras,
     /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
     pub profiles: Profiles,
     /// The command snippets. They live in their own file (`snippets.toml`, see
@@ -1142,6 +1144,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
                         | "recording"
                         | "dropdown"
                         | "meter"
+                        | "extras"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -1538,6 +1541,7 @@ impl Reader<'_> {
                 true
             }
             ("meter", _) => return self.meter_pair(key, &name, value),
+            ("extras", _) => return self.extras_pair(key, &name, value),
             ("recording", "folder") => {
                 self.out.recording.folder = match &value {
                     Value::Str(folder) if usable_text(folder) => folder.trim().to_owned(),
@@ -1655,6 +1659,43 @@ impl Reader<'_> {
         } else {
             self.dropped += 1;
             self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", &name));
+        }
+    }
+
+    /// A key of `[extras]`.
+    fn extras_pair(&mut self, key: &str, name: &str, value: Value) {
+        use crate::extras::{valid_separators, WordBoundaries};
+        let all = self.base;
+        let base = &all.extras;
+        let known = if let Some(fallback) = extras_flag(&mut base.clone(), key).map(|on| *on) {
+            let on = self.boolean(name, &value, fallback);
+            if let Some(slot) = extras_flag(&mut self.out.extras, key) {
+                *slot = on;
+            }
+            true
+        } else if key == "word_boundaries" {
+            let fallback = base.word_boundaries;
+            self.out.extras.word_boundaries =
+                self.choice(name, &value, WordBoundaries::from_id, fallback);
+            true
+        } else if key == "word_separators" {
+            self.out.extras.word_separators = match &value {
+                Value::Str(text) if valid_separators(text) => text.clone(),
+                _ => {
+                    let fallback = base.word_separators.clone();
+                    self.invalid(name);
+                    fallback
+                }
+            };
+            true
+        } else {
+            false
+        };
+        if known {
+            self.recognized += 1;
+        } else {
+            self.dropped += 1;
+            self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", name));
         }
     }
 
@@ -2125,6 +2166,20 @@ impl Reader<'_> {
     }
 }
 
+/// The switch of `[extras]` named `key`, if it is one.
+fn extras_flag<'a>(extras: &'a mut crate::extras::Extras, key: &str) -> Option<&'a mut bool> {
+    Some(match key {
+        "copy_markdown" => &mut extras.copy_markdown,
+        "copy_without_prompt" => &mut extras.copy_without_prompt,
+        "clean_paste" => &mut extras.clean_paste,
+        "putty_mode" => &mut extras.putty_mode,
+        "copy_group_hosts" => &mut extras.copy_group_hosts,
+        "ctrl_click_hosts" => &mut extras.ctrl_click_hosts,
+        "tab_name_from_host" => &mut extras.tab_name_from_host,
+        _ => return None,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Writing
 // ---------------------------------------------------------------------------
@@ -2305,6 +2360,33 @@ pub fn serialize(settings: &Settings) -> String {
     let commands =
         &broadcast.confirm_commands[..broadcast.confirm_commands.len().min(MAX_CONFIRM_COMMANDS)];
     out.push_str(&format!("confirm_commands = {}\n", array(commands)));
+
+    let extras = &settings.extras;
+    out.push_str("\n[extras]\n");
+    for (key, on) in [
+        ("copy_markdown", extras.copy_markdown),
+        ("copy_without_prompt", extras.copy_without_prompt),
+        ("clean_paste", extras.clean_paste),
+        ("putty_mode", extras.putty_mode),
+        ("copy_group_hosts", extras.copy_group_hosts),
+        ("ctrl_click_hosts", extras.ctrl_click_hosts),
+    ] {
+        out.push_str(&format!("{key} = {on}\n"));
+    }
+    out.push_str(&format!(
+        "word_boundaries = {}\n",
+        quote(extras.word_boundaries.id())
+    ));
+    let separators = if crate::extras::valid_separators(&extras.word_separators) {
+        extras.word_separators.as_str()
+    } else {
+        ""
+    };
+    out.push_str(&format!("word_separators = {}\n", quote(separators)));
+    out.push_str(&format!(
+        "tab_name_from_host = {}\n",
+        extras.tab_name_from_host
+    ));
 
     if !settings.keys.is_empty() {
         out.push_str("\n[keys]\n");
@@ -2800,6 +2882,12 @@ mod tests {
             layout: GroupLayout::SingleTab,
             keep_ended_connections: false,
         };
+        settings.extras = crate::extras::Extras {
+            clean_paste: true,
+            word_boundaries: crate::extras::WordBoundaries::Hosts,
+            word_separators: "@ \\\"".to_owned(),
+            ..crate::extras::Extras::default()
+        };
         settings.broadcast = Broadcast {
             groups_default: false,
             live_pattern: "prod-*, *.live.example.com".to_owned(),
@@ -3237,6 +3325,57 @@ mod tests {
         }
         .clamped();
         assert_eq!(settings.meter.interval_ms, 60_000);
+    }
+
+    #[test]
+    fn extras_are_off_by_default_read_checked_and_written() {
+        use crate::extras::{Extras, WordBoundaries};
+        assert_eq!(parse("").settings.extras, Extras::default());
+        let report = parse(
+            "[extras]\ncopy_markdown = true\ncopy_without_prompt = true\nclean_paste = true\n\
+             putty_mode = true\ncopy_group_hosts = true\nctrl_click_hosts = true\n\
+             word_boundaries = \"custom\"\nword_separators = \",;\\\"\\\\@\"\ntab_name_from_host = true\n",
+        );
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let extras = &report.settings.extras;
+        assert_eq!(
+            *extras,
+            Extras {
+                copy_markdown: true,
+                copy_without_prompt: true,
+                clean_paste: true,
+                putty_mode: true,
+                copy_group_hosts: true,
+                ctrl_click_hosts: true,
+                word_boundaries: WordBoundaries::Custom,
+                word_separators: ",;\"\\@".into(),
+                tab_name_from_host: true,
+            }
+        );
+        // Written and read back the same.
+        let text = serialize(&report.settings);
+        let again = parse(&text);
+        assert!(again.notices.is_empty(), "{:?}", again.notices);
+        assert_eq!(again.settings.extras, *extras, "{text}");
+        // Wrong values keep the default, one notice each; unknown keys are reported.
+        let long = "x".repeat(crate::extras::MAX_SEPARATORS + 1);
+        let report = parse(
+            "[extras]\ncopy_markdown = \"yes\"\nword_boundaries = \"words\"\n\
+             word_separators = \"a\\u0007\"\nwhat = true\n",
+        );
+        assert_eq!(report.settings.extras, Extras::default());
+        assert_eq!(report.notices.len(), 4, "{:?}", report.notices);
+        assert!(report.notices.iter().any(|n| n.contains("extras.what")));
+        let report = parse(&format!("[extras]\nword_separators = \"{long}\"\n"));
+        assert_eq!(report.settings.extras.word_separators, "");
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[extras]\nclean_paste = true\nclean_paste = false\n");
+        assert!(report.settings.extras.clean_paste);
+        assert_eq!(report.notices.len(), 1, "duplicate reported");
+        // A value the file could not hold is never written.
+        let mut settings = Settings::default();
+        settings.extras.word_separators = "\u{7}".into();
+        assert!(serialize(&settings).contains("word_separators = \"\"\n"));
     }
 
     #[test]
