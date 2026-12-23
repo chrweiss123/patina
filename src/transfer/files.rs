@@ -5,7 +5,7 @@
 //! an existing file or through a link, it gets mode 600 (it holds host names and settings), and
 //! the folder is neither created nor changed. Everything runs on a background thread.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -13,7 +13,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::bundle::{self, Bundle, BundleError, Meta, PluginEntry};
-use super::{merge, Area};
+use super::imported::{plugin_hash, Imported, PluginImport};
+use super::merge::{self, Current, LocalPlugin, LocalTheme};
+use super::{Area, Mode};
 use crate::config::Settings;
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{fill, tr};
@@ -107,13 +109,14 @@ pub fn collect(
     Ok(Collected { bundle, notices })
 }
 
-/// The color scheme files of `dir` that Patina can use (regular files named `<stem>.toml`, not
-/// links), at most `themefile::MAX_THEMES`, by name.
-fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<(String, String)> {
+/// The color scheme files of `dir` that Patina can use (regular files named `<stem>.toml` in any
+/// case of the ending, not links), of the first `themefile::MAX_THEMES` by name, and how many of
+/// those cannot be used.
+pub fn theme_files(dir: &Path) -> (Vec<LocalTheme>, usize) {
     let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
-    let mut files: Vec<(String, PathBuf, bool)> = Vec::new();
+    let mut files: Vec<(String, String, PathBuf, bool)> = Vec::new();
     for entry in entries.flatten().take(1000) {
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
@@ -133,31 +136,49 @@ fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<(String, String)> {
         if kind.is_dir() {
             continue;
         }
-        files.push((stem, entry.path(), kind.is_file()));
+        files.push((name, stem, entry.path(), kind.is_file()));
     }
     files.sort();
     files.truncate(crate::themefile::MAX_THEMES);
-    let mut stems: BTreeSet<String> = BTreeSet::new();
     let mut themes = Vec::new();
     let mut unusable = 0;
-    for (stem, path, regular) in files {
+    for (file, stem, path, regular) in files {
         let text = (regular && crate::themefile::stem_ok(&stem))
             .then(|| crate::config::read_bounded(&path, crate::themefile::MAX_FILE_BYTES))
             .and_then(|read| read.ok().flatten());
-        match text {
-            Some(text)
-                if crate::themefile::parse(&stem, &text).def.is_some()
-                    && stems.insert(stem.clone()) =>
-            {
-                themes.push((stem, text));
-            }
-            _ => unusable += 1,
+        match text.and_then(|text| {
+            let name = crate::themefile::parse(&stem, &text).def?.name;
+            Some((text, name))
+        }) {
+            Some((text, name)) => themes.push(LocalTheme {
+                stem,
+                file,
+                text,
+                name,
+            }),
+            None => unusable += 1,
         }
     }
-    if unusable > 0 {
+    (themes, unusable)
+}
+
+/// The color scheme files to export: one per stem.
+fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<(String, String)> {
+    let (files, unusable) = theme_files(dir);
+    let mut stems: BTreeSet<String> = BTreeSet::new();
+    let mut themes = Vec::new();
+    let mut twice = 0;
+    for theme in files {
+        if stems.insert(theme.stem.clone()) {
+            themes.push((theme.stem, theme.text));
+        } else {
+            twice += 1;
+        }
+    }
+    if unusable + twice > 0 {
         notices.push(fill(
             tr("{count} color scheme files cannot be used and are left out."),
-            &[("count", &unusable.to_string())],
+            &[("count", &(unusable + twice).to_string())],
         ));
     }
     themes
@@ -254,6 +275,11 @@ pub fn export_path(typed: &str, home: Option<&Path>) -> Result<PathBuf, String> 
     name.push(".");
     name.push(bundle::EXTENSION);
     Ok(path.with_file_name(name))
+}
+
+/// Whether a dropped file is an export file (by its name).
+pub fn is_export_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == bundle::EXTENSION)
 }
 
 /// The suggestion for the export file: `~/patina-export-<local date>.patina-export`.
@@ -364,13 +390,264 @@ pub fn export(
     Ok(collected.notices)
 }
 
+// ---------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------
+
+/// The start of the names of the backups written before an import.
+pub const BACKUP_PREFIX: &str = "before-import-";
+/// Backups kept (the newest).
+const KEEP_BACKUPS: usize = 5;
+
+/// An export file read for the import, with the state of this device it is compared with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loaded {
+    pub imported: Imported,
+    pub current: Current,
+    /// The file (shown).
+    pub source: String,
+}
+
+/// What an import changed.
+#[derive(Clone, Debug)]
+pub struct Applied {
+    /// The new settings (snippets and layouts included), for the application to take over.
+    pub settings: Option<Settings>,
+    /// The host lists and notes as written.
+    pub hosts: Option<HostsFile>,
+    /// Color scheme files were written or removed.
+    pub themes: bool,
+    /// Plugins for the install review.
+    pub plugins: Vec<PluginImport>,
+    /// The areas imported.
+    pub areas: Vec<Area>,
+    /// The backup of what the import changed.
+    pub backup: PathBuf,
+    /// What went wrong on the way, and what the saves said (translated).
+    pub notices: Vec<String>,
+}
+
+/// The installed plugins as an import compares them.
+fn installed_plugins(data: &Path) -> Vec<LocalPlugin> {
+    install::list(data)
+        .0
+        .iter()
+        .filter_map(|plugin| {
+            let read = |name: &str, max: usize| {
+                crate::config::read_capped_to(&plugin.dir.join(name), max as u64).ok()
+            };
+            let manifest =
+                String::from_utf8(read(archive::MANIFEST, archive::MAX_MANIFEST)?).ok()?;
+            let wasm = read(archive::WASM, archive::MAX_WASM)?;
+            Some(LocalPlugin {
+                name: plugin.name().to_owned(),
+                version: plugin.manifest.version.clone(),
+                hash: plugin_hash(&manifest, &wasm),
+            })
+        })
+        .collect()
+}
+
+/// The state of this device an import is merged into. An area that cannot be changed here gets
+/// a problem (translated): a host list file that cannot be read, no folder for the files.
+pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
+    let mut problems = BTreeMap::new();
+    let hosts = match &sources.hosts {
+        Some(path) => lists::load_file(path).unwrap_or_else(|error| {
+            problems.insert(Area::Hosts, error);
+            HostsFile::default()
+        }),
+        None => {
+            problems.insert(
+                Area::Hosts,
+                tr("There is no file for host lists here.").to_owned(),
+            );
+            HostsFile::default()
+        }
+    };
+    let themes = match &sources.themes {
+        Some(dir) => theme_files(dir).0,
+        None => {
+            problems.insert(
+                Area::Themes,
+                tr("There is no folder for color schemes here.").to_owned(),
+            );
+            Vec::new()
+        }
+    };
+    let plugins = match &sources.data {
+        Some(data) => installed_plugins(data),
+        None => {
+            problems.insert(
+                Area::Plugins,
+                tr("Plugins cannot be installed: there is no home folder.").to_owned(),
+            );
+            Vec::new()
+        }
+    };
+    let current = Current {
+        settings: sources.settings.clone(),
+        hosts,
+        themes,
+        plugins,
+    };
+    (current, problems)
+}
+
+/// Reads an export file for the import (a regular file of at most `MAX_EXPORT_BYTES`) and the
+/// state of this device to compare it with.
+pub fn load(path: &Path, sources: &Sources) -> Result<Loaded, String> {
+    let bytes = crate::config::read_capped_to(path, bundle::MAX_EXPORT_BYTES).map_err(|error| {
+        fill(
+            tr("Could not read {file}: {error}"),
+            &[("file", &shown(path)), ("error", &error.to_string())],
+        )
+    })?;
+    if bytes.len() as u64 > bundle::MAX_EXPORT_BYTES {
+        return Err(BundleError::TooLarge.message());
+    }
+    let bundle = bundle::read(&bytes).map_err(|error| error.message())?;
+    let mut imported = Imported::from_bundle(bundle);
+    let (current, problems) = current(sources);
+    for (area, problem) in problems {
+        if imported.meta.areas.contains(&area) {
+            imported.problems.entry(area).or_insert(problem);
+        }
+    }
+    Ok(Loaded {
+        imported,
+        current,
+        source: shown(path),
+    })
+}
+
+/// Writes a backup into `dir` (Patina's own folder: mode 700, the file 600) and keeps the newest
+/// `KEEP_BACKUPS` of them.
+pub fn write_backup(dir: &Path, bytes: &[u8], now: u64) -> io::Result<PathBuf> {
+    let (year, month, day, hour, minute, second) = crate::clock::civil(now);
+    let path = dir.join(format!(
+        "{BACKUP_PREFIX}{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}.{}",
+        bundle::EXTENSION
+    ));
+    crate::logging::write_state_file(&path, true, |file| file.write_all(bytes))?;
+    let suffix = format!(".{}", bundle::EXTENSION);
+    if let Ok(entries) = fs::read_dir(dir) {
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with(BACKUP_PREFIX) && name.ends_with(&suffix))
+            .collect();
+        names.sort();
+        let extra = names.len().saturating_sub(KEEP_BACKUPS);
+        for name in &names[..extra] {
+            let _ = fs::remove_file(dir.join(name));
+        }
+    }
+    Ok(path)
+}
+
+/// Imports the chosen areas: first a backup of what they change (into `backups`; without it
+/// nothing is changed), then the merge against the state as it is now, then the color scheme
+/// files and the host lists are written. The settings are returned for the application to take
+/// over; the plugins go to the install review.
+pub fn apply(
+    imported: &Imported,
+    choices: &BTreeMap<Area, Mode>,
+    sources: &Sources,
+    backups: Option<&Path>,
+    now: u64,
+) -> Result<Applied, String> {
+    let stopped = |error: &str| {
+        fill(
+            tr("The import was stopped: the current state could not be backed up ({error}). Nothing was changed."),
+            &[("error", error)],
+        )
+    };
+    let usable =
+        |area: &Area| imported.meta.areas.contains(area) && !imported.problems.contains_key(area);
+    let choices: BTreeMap<Area, Mode> = choices
+        .iter()
+        .filter(|(area, _)| usable(area))
+        .map(|(area, mode)| (*area, *mode))
+        .collect();
+    let saved: BTreeSet<Area> = choices
+        .keys()
+        .copied()
+        .filter(|area| *area != Area::Plugins)
+        .collect();
+    let backups = backups.ok_or_else(|| stopped(tr("there is no folder for it")))?;
+    let collected = collect(&saved, sources, now).map_err(|error| stopped(&error))?;
+    let bytes =
+        encode(&collected.bundle, bundle::MAX_EXPORT_BYTES).map_err(|error| stopped(&error))?;
+    let backup = write_backup(backups, &bytes, now).map_err(|error| stopped(&error.to_string()))?;
+    // The state as it is now: the files may have changed while the preview was shown.
+    let (current, problems) = current(sources);
+    let choices: BTreeMap<Area, Mode> = choices
+        .into_iter()
+        .filter(|(area, _)| !problems.contains_key(area))
+        .collect();
+    let merged = merge::merge(imported, &current, &choices);
+    let mut notices = Vec::new();
+    let mut themes = false;
+    if let (Some(changes), Some(dir)) = (&merged.themes, &sources.themes) {
+        for (stem, text) in &changes.write {
+            let path = dir.join(format!("{stem}.toml"));
+            match crate::config::write_atomic(&path, |file| file.write_all(text.as_bytes())) {
+                Ok(()) => themes = true,
+                Err(error) => notices.push(fill(
+                    tr("Could not write {file}: {error}"),
+                    &[("file", &shown(&path)), ("error", &error.to_string())],
+                )),
+            }
+        }
+        for file in &changes.remove {
+            // A file of the folder as it was just read; a link is removed, never followed.
+            let path = dir.join(file);
+            match fs::remove_file(&path) {
+                Ok(()) => themes = true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => notices.push(fill(
+                    tr("Could not remove {file}: {error}"),
+                    &[("file", &shown(&path)), ("error", &error.to_string())],
+                )),
+            }
+        }
+    }
+    let mut hosts = None;
+    if let (Some(file), Some(path)) = (merged.hosts, &sources.hosts) {
+        if lists::serialize(&file).len() as u64 > lists::MAX_FILE_BYTES {
+            notices.push(fill(
+                tr("{file} would be larger than allowed; it was not changed."),
+                &[("file", &shown(path))],
+            ));
+        } else {
+            match lists::save(path, &file) {
+                Ok(saved) => {
+                    notices.extend(saved);
+                    hosts = Some(file);
+                }
+                Err(error) => notices.push(error),
+            }
+        }
+    }
+    Ok(Applied {
+        settings: merged.settings,
+        hosts,
+        themes,
+        plugins: merged.plugins,
+        areas: choices.keys().copied().collect(),
+        backup,
+        notices,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hosts::lists::{HostList, HostNote};
     use crate::plugin::{fixtures, Right};
     use crate::test_dir::TempDir;
-    use crate::transfer::imported::Imported;
 
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777

@@ -103,10 +103,6 @@ mod ticker;
 mod tip;
 mod titlebar;
 mod toast;
-#[allow(
-    dead_code,
-    reason = "the import is wired into the settings by the next step"
-)]
 mod transfer;
 mod transfer_app;
 mod updater;
@@ -1458,7 +1454,7 @@ impl App {
             launch_program: None,
             failures: failures::Failures::default(),
             host_notes: Arc::new(notes_app::read()),
-            transfer: transfer_app::State::default(),
+            transfer: transfer_app::State::new(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -5460,6 +5456,12 @@ impl App {
                         if settings_plugins::is_plugin_file(&path) =>
                     {
                         Some(Message::Plugin(plugin_app::Msg::Dropped(path)))
+                    }
+                    // An export file opens the import with its preview.
+                    iced::Event::Window(iced::window::Event::FileDropped(path))
+                        if transfer::files::is_export_file(&path) =>
+                    {
+                        Some(Message::Transfer(transfer_app::Msg::Dropped(path)))
                     }
                     _ => None,
                 };

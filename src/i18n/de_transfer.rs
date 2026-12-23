@@ -149,4 +149,50 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Could not write {file}: {error}",
         "{file} konnte nicht geschrieben werden: {error}",
     ),
+    // The import.
+    ("Import", "Importieren"),
+    ("Importing…", "Importiere …"),
+    ("Merge", "Zusammenführen"),
+    ("Replace", "Ersetzen"),
+    ("Show changes", "Änderungen zeigen"),
+    ("Hide changes", "Änderungen ausblenden"),
+    ("Check", "Prüfen"),
+    ("Unusable", "Unbrauchbar"),
+    (
+        "Cannot be imported: {reason}",
+        "Kann nicht importiert werden: {reason}",
+    ),
+    (
+        "Or drop a .patina-export file on the window (X11 only). Nothing changes before you import.",
+        "Oder zieh eine .patina-export-Datei auf das Fenster (nur X11). Nichts ändert sich, bevor du importierst.",
+    ),
+    (
+        "{file}: from Patina {version}, exported {date}",
+        "{file}: von Patina {version}, exportiert am {date}",
+    ),
+    (
+        "Imported: {areas}. The previous state was saved as {path}; import that file with “Replace” to go back.",
+        "Importiert: {areas}. Der vorherige Stand wurde als {path} gesichert; importiere diese Datei mit „Ersetzen“, um zurückzugehen.",
+    ),
+    (
+        "There is no file for host lists here.",
+        "Hier gibt es keine Datei für Hostlisten.",
+    ),
+    (
+        "There is no folder for color schemes here.",
+        "Hier gibt es keinen Ordner für Farbschemata.",
+    ),
+    (
+        "The import was stopped: the current state could not be backed up ({error}). Nothing was changed.",
+        "Der Import wurde abgebrochen: Der aktuelle Stand konnte nicht gesichert werden ({error}). Nichts wurde geändert.",
+    ),
+    ("there is no folder for it", "es gibt keinen Ordner dafür"),
+    (
+        "Could not remove {file}: {error}",
+        "{file} konnte nicht entfernt werden: {error}",
+    ),
+    (
+        "{file} would be larger than allowed; it was not changed.",
+        "{file} wäre größer als erlaubt; die Datei wurde nicht geändert.",
+    ),
 ];

@@ -2568,7 +2568,6 @@ pub(crate) fn quote(text: &str) -> String {
 /// Keys of config.toml that belong to this machine or its desktop: never exported, never
 /// imported. `"profile.env"` stands for the `env` key of every `[[profile]]` (it may hold
 /// tokens). A new key is portable unless it is listed here.
-#[cfg_attr(not(test), allow(dead_code, reason = "used by the export and import"))]
 pub const DEVICE_KEYS: &[&str] = &[
     "general.log_level",
     "appearance.font_size",
@@ -2590,7 +2589,6 @@ pub const DEVICE_KEYS: &[&str] = &[
 /// (`section.key`, `profile.key` inside a `[[profile]]` entry, `key` at the top), else `None`
 /// (headers, comments, blank lines, lines that are not understood); `lines` are the lines it
 /// takes (more than one for an array over several lines).
-#[cfg_attr(not(test), allow(dead_code, reason = "used by the export and import"))]
 fn walk<'a>(text: &'a str, mut visit: impl FnMut(Option<(&str, &Value)>, &[&'a str])) {
     let lines: Vec<&str> = text
         .strip_prefix('\u{feff}')
@@ -2642,7 +2640,6 @@ fn walk<'a>(text: &'a str, mut visit: impl FnMut(Option<(&str, &Value)>, &[&'a s
 
 /// The settings of a config text as `(name, value)` in file order, named as in
 /// [`DEVICE_KEYS`]. Lines that are not understood are left out.
-#[cfg_attr(not(test), allow(dead_code, reason = "used by the export and import"))]
 pub(crate) fn entries(text: &str) -> Vec<(String, Value)> {
     let mut out = Vec::new();
     walk(text, |setting, _| {
@@ -2655,7 +2652,6 @@ pub(crate) fn entries(text: &str) -> Vec<(String, Value)> {
 
 /// `text` without the settings of [`DEVICE_KEYS`] (arrays over several lines included); every
 /// other line stays as it is. A foreign file may hold them, so the import strips them too.
-#[cfg_attr(not(test), allow(dead_code, reason = "used by the export and import"))]
 pub fn strip_device_keys(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     walk(text, |setting, lines| {
@@ -2671,7 +2667,6 @@ pub fn strip_device_keys(text: &str) -> String {
 }
 
 /// `serialize(settings)` without the [`DEVICE_KEYS`] (the export).
-#[cfg_attr(not(test), allow(dead_code, reason = "used by the export and import"))]
 pub fn serialize_portable(settings: &Settings) -> String {
     strip_device_keys(&serialize(settings))
 }
@@ -2682,7 +2677,6 @@ pub fn serialize_portable(settings: &Settings) -> String {
 /// keys Patina writes only when they are set (`general.start_layout`,
 /// `general.default_profile`, `appearance.font_family`) mean "not set" when missing. Snippets
 /// and layouts (not part of config.toml) are those of `base`.
-#[cfg_attr(not(test), allow(dead_code, reason = "used by the export and import"))]
 pub fn parse_over(text: &str, base: &Settings) -> LoadReport {
     let mut start = base.clone();
     start.profiles.list.clear();
@@ -2696,7 +2690,6 @@ pub fn parse_over(text: &str, base: &Settings) -> LoadReport {
 /// `target` with the values of the [`DEVICE_KEYS`] of `from`; each profile of `target` gets
 /// the environment of the profile of `from` with the same name (none if `from` has no such
 /// profile).
-#[cfg_attr(not(test), allow(dead_code, reason = "used by the export and import"))]
 pub fn with_device_values(mut target: Settings, from: &Settings) -> Settings {
     for key in DEVICE_KEYS {
         copy_device_value(key, &mut target, from);
@@ -2706,7 +2699,6 @@ pub fn with_device_values(mut target: Settings, from: &Settings) -> Settings {
 
 /// Copies the value of the device key `key` from `from` to `target`; `false` for a key that is
 /// not handled (a test makes sure every entry of [`DEVICE_KEYS`] is).
-#[cfg_attr(not(test), allow(dead_code, reason = "used by the export and import"))]
 fn copy_device_value(key: &str, target: &mut Settings, from: &Settings) -> bool {
     let (meter, source) = (&mut target.meter, &from.meter);
     match key {

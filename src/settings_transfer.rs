@@ -1,30 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The "Export & Import" page of the settings dialog: the areas to export and the file to write
-//! them to.
+//! them to; an export file to import, with a preview of what each area would change, merged or
+//! replaced.
 //!
-//! The page never touches the export file itself. It shows a [`Snapshot`] the application keeps
-//! up to date (`transfer_app.rs`), and what the user decides leaves as a [`Request`] through
-//! `settings_ui::Outcome::Transfer`. The areas are the entries of `transfer::AREAS`: a new area
-//! gets its row here by itself.
+//! The page never touches files. It shows a [`Snapshot`] the application keeps up to date
+//! (`transfer_app.rs`), and what the user decides leaves as a [`Request`] through
+//! `settings_ui::Outcome::Transfer`. The preview is computed here (pure, see
+//! `transfer::preview`) whenever a mode changes. The areas are the entries of `transfer::AREAS`:
+//! a new area gets its rows here by itself.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use iced::widget::{column, row, text_input};
+use iced::widget::{column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
 use crate::focus::{self, Spec};
+use crate::fonts;
 use crate::hosts::lists;
 use crate::i18n::{fill, tr};
 use crate::overlay;
-use crate::settings_pages::{error_hint, muted, page, section, setting, switch_with};
+use crate::settings_pages::{button_of, error_hint, muted, page, section, setting, switch_with};
 use crate::settings_ui::Message;
-use crate::theme::{dim, ButtonKind};
+use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::transfer::bundle::EXTENSION;
-use crate::transfer::{files, Area};
+use crate::transfer::files::{self, Loaded};
+use crate::transfer::preview::{self, AreaPreview, ChangeKind};
+use crate::transfer::{Area, Mode};
 
 /// The id of the export path field.
 pub const EXPORT_FIELD: &str = "transfer-export-path";
+/// The id of the import path field.
+pub const IMPORT_FIELD: &str = "transfer-import-path";
 
 /// What the user wants done; the application does it (`App::transfer_request`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +42,12 @@ pub enum Request {
         areas: BTreeSet<Area>,
         path: PathBuf,
     },
+    /// Read this export file for the import.
+    Load(PathBuf),
+    /// Import these areas of the loaded file, each as chosen.
+    Import(BTreeMap<Area, Mode>),
+    /// Forget the loaded file.
+    Cancel,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,6 +58,18 @@ pub enum Msg {
     ExportPath(String),
     /// "Export" (or Enter in the path field).
     Export,
+    /// Text typed into the import path field.
+    ImportPath(String),
+    /// "Load" (or Enter in the import path field).
+    Load,
+    /// The switch of an area of the loaded file.
+    ImportArea(Area, bool),
+    /// "Merge" or "Replace" for an area.
+    Mode(Area, Mode),
+    /// "Show changes" / "Hide changes" of an area.
+    Details(Area),
+    Import,
+    Cancel,
 }
 
 /// A finished export.
@@ -56,12 +82,20 @@ pub struct Exported {
 }
 
 /// What the page shows, filled in by the application.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     /// An export is being written.
     pub exporting: bool,
     /// The last export, or why it failed.
     pub exported: Option<Result<Exported, String>>,
+    /// An export file is being read.
+    pub loading: bool,
+    /// The file read for the import, or why it cannot be used.
+    pub loaded: Option<Result<Arc<Loaded>, String>>,
+    /// An import is running.
+    pub importing: bool,
+    /// What the last import did (translated lines), or why it was stopped.
+    pub imported: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,7 +108,32 @@ pub struct State {
     pub path_error: Option<String>,
     /// Host lists marked "Only on this device" (read when the page opens).
     pub device_only: usize,
+    /// The text of the import path field.
+    pub import_path: String,
+    /// Why "Load" did nothing (no usable path).
+    pub import_error: Option<String>,
+    /// Areas of the loaded file switched off for the import.
+    pub import_off: BTreeSet<Area>,
+    /// How each area is imported (`Merge` if not chosen).
+    pub modes: BTreeMap<Area, Mode>,
+    /// Areas whose changes are listed.
+    pub details: BTreeSet<Area>,
+    /// The preview of the loaded file with the chosen modes.
+    pub previews: Vec<AreaPreview>,
     pub data: Snapshot,
+}
+
+/// The same loaded file (or none, or the same error).
+fn same_file(
+    a: &Option<Result<Arc<Loaded>, String>>,
+    b: &Option<Result<Arc<Loaded>, String>>,
+) -> bool {
+    match (a, b) {
+        (Some(Ok(a)), Some(Ok(b))) => Arc::ptr_eq(a, b),
+        (Some(Err(a)), Some(Err(b))) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 impl State {
@@ -85,6 +144,7 @@ impl State {
             self.export_path = files::suggested_path(crate::clock::now_secs());
         }
         self.path_error = None;
+        self.import_error = None;
         self.device_only = hosts_file
             .and_then(|path| lists::load_file(path).ok())
             .map_or(0, |file| {
@@ -92,9 +152,38 @@ impl State {
             });
     }
 
-    /// The application's view of the export changed.
+    /// A file dropped on the window goes into the import path field.
+    pub fn set_import_path(&mut self, path: &Path) {
+        self.import_path = path.display().to_string();
+        self.import_error = None;
+    }
+
+    /// The application's view of the export and import changed. Another loaded file starts
+    /// with every area on, merged.
     pub fn set_data(&mut self, data: Snapshot) {
+        let other = !same_file(&self.data.loaded, &data.loaded);
         self.data = data;
+        if other {
+            self.import_off.clear();
+            self.modes.clear();
+            self.details.clear();
+            self.refresh_preview();
+        }
+    }
+
+    /// The loaded file, if it can be imported.
+    pub fn loaded(&self) -> Option<&Loaded> {
+        match &self.data.loaded {
+            Some(Ok(loaded)) => Some(loaded),
+            _ => None,
+        }
+    }
+
+    fn refresh_preview(&mut self) {
+        self.previews = match self.loaded() {
+            Some(loaded) => preview::preview(&loaded.imported, &loaded.current, &self.modes),
+            None => Vec::new(),
+        };
     }
 
     /// The areas switched on for the export, in their order.
@@ -108,6 +197,32 @@ impl State {
     /// Whether "Export" may be pressed.
     pub fn may_export(&self) -> bool {
         !self.data.exporting && !self.export_areas().is_empty()
+    }
+
+    /// The areas of the loaded file to import, with their mode: those switched on that can be
+    /// imported.
+    pub fn import_choices(&self) -> BTreeMap<Area, Mode> {
+        self.previews
+            .iter()
+            .filter(|preview| preview.problem.is_none() && !self.import_off.contains(&preview.area))
+            .map(|preview| {
+                let area = preview.area;
+                let mode = if area.replace_allowed() {
+                    self.modes.get(&area).copied().unwrap_or_default()
+                } else {
+                    Mode::Merge
+                };
+                (area, mode)
+            })
+            .collect()
+    }
+
+    /// Whether "Import" may be pressed.
+    pub fn may_import(&self) -> bool {
+        !self.data.importing
+            && !self.data.loading
+            && self.loaded().is_some()
+            && !self.import_choices().is_empty()
     }
 
     /// Handles a page message; returns what the application has to do, if anything.
@@ -150,6 +265,58 @@ impl State {
                     }
                 }
             }
+            Msg::ImportPath(text) => {
+                self.import_path = text;
+                self.import_error = None;
+                None
+            }
+            Msg::Load => {
+                if self.data.loading || self.data.importing {
+                    return None;
+                }
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                let typed = self.import_path.trim();
+                match crate::profiles::expand_home(typed, home.as_deref())
+                    .filter(|_| !typed.is_empty())
+                {
+                    Some(path) => {
+                        self.import_error = None;
+                        Some(Request::Load(path))
+                    }
+                    None => {
+                        self.import_error =
+                            Some(tr("Enter a full path (or one starting with ~/).").to_owned());
+                        None
+                    }
+                }
+            }
+            Msg::ImportArea(area, on) => {
+                if on {
+                    self.import_off.remove(&area);
+                } else {
+                    self.import_off.insert(area);
+                }
+                None
+            }
+            Msg::Mode(area, mode) => {
+                if area.replace_allowed()
+                    && self.modes.get(&area).copied().unwrap_or_default() != mode
+                {
+                    self.modes.insert(area, mode);
+                    self.refresh_preview();
+                }
+                None
+            }
+            Msg::Details(area) => {
+                if !self.details.remove(&area) {
+                    self.details.insert(area);
+                }
+                None
+            }
+            Msg::Import => self
+                .may_import()
+                .then(|| Request::Import(self.import_choices())),
+            Msg::Cancel => Some(Request::Cancel),
         }
     }
 }
@@ -177,6 +344,7 @@ fn path_row<'a>(
     on_input: impl Fn(String) -> Msg + 'a,
     submit: Option<Msg>,
     label: &str,
+    kind: ButtonKind,
 ) -> Element<'a, Message> {
     let mut input = text_input("~/patina-export.patina-export", value)
         .id(id)
@@ -191,7 +359,7 @@ fn path_row<'a>(
     let input = focus::control(input, Spec::text(id.into()), dim::radius_button_large());
     let on_press = submit.map(msg);
     let button = focus::control(
-        overlay::action(label.to_owned(), ButtonKind::Primary, on_press.clone()),
+        overlay::action(label.to_owned(), kind, on_press.clone()),
         Spec::press(on_press),
         dim::radius_button_large(),
     );
@@ -201,8 +369,20 @@ fn path_row<'a>(
         .into()
 }
 
+/// A small round label.
+fn pill<'a>(label: &str, kind: PillKind) -> Element<'a, Message> {
+    container(
+        text(label.to_owned())
+            .size(dim::font_caption())
+            .font(fonts::UI_SEMIBOLD),
+    )
+    .padding(theme::pill_padding())
+    .style(theme::pill_style(kind))
+    .into()
+}
+
 pub fn view(state: &State) -> Element<'_, Message> {
-    page(vec![export_section(state)])
+    page(vec![export_section(state), import_section(state)])
 }
 
 fn export_section(state: &State) -> Element<'_, Message> {
@@ -239,6 +419,7 @@ fn export_section(state: &State) -> Element<'_, Message> {
         Msg::ExportPath,
         submit,
         label,
+        ButtonKind::Primary,
     ));
     match (&state.path_error, &state.data.exported) {
         (Some(error), _) | (None, Some(Err(error))) => file.push(error_hint(error.clone())),
@@ -257,10 +438,194 @@ fn export_section(state: &State) -> Element<'_, Message> {
     section(Some(tr("Export")), rows)
 }
 
+/// "2025-12-23 14:05" in local time.
+fn local_time(unix: u64) -> String {
+    let local = (unix as i64)
+        .saturating_add(i64::from(crate::clock::local_offset(unix)))
+        .max(0) as u64;
+    let (year, month, day, hour, minute, _) = crate::clock::civil(local);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+}
+
+fn import_section(state: &State) -> Element<'_, Message> {
+    let mut rows: Vec<Element<'_, Message>> = Vec::new();
+    let (label, submit) = if state.data.loading {
+        (tr("Checking…"), None)
+    } else {
+        (tr("Load"), (!state.data.importing).then_some(Msg::Load))
+    };
+    let mut file: Vec<Element<'_, Message>> = vec![path_row(
+        IMPORT_FIELD,
+        &state.import_path,
+        Msg::ImportPath,
+        submit,
+        label,
+        ButtonKind::Secondary,
+    )];
+    file.push(muted(
+        tr("Or drop a .patina-export file on the window (X11 only). Nothing changes before you import.")
+            .to_owned(),
+    ));
+    match (&state.import_error, &state.data.loaded) {
+        (Some(error), _) | (None, Some(Err(error))) => file.push(error_hint(error.clone())),
+        _ => {}
+    }
+    if let Some(lines) = &state.data.imported {
+        for line in lines {
+            file.push(muted(line.clone()));
+        }
+    }
+    rows.push(column(file).spacing(dim::space_m()).into());
+    if let Some(loaded) = state.loaded() {
+        let meta = &loaded.imported.meta;
+        rows.push(muted(fill(
+            tr("{file}: from Patina {version}, exported {date}"),
+            &[
+                ("file", &loaded.source),
+                ("version", &meta.patina),
+                ("date", &local_time(meta.created)),
+            ],
+        )));
+        for preview in &state.previews {
+            rows.push(area_rows(state, preview));
+        }
+        let import = if state.data.importing {
+            button_of(tr("Importing…"), ButtonKind::Primary, None)
+        } else {
+            button_of(
+                tr("Import"),
+                ButtonKind::Primary,
+                state.may_import().then_some(msg(Msg::Import)),
+            )
+        };
+        let cancel = button_of(
+            tr("Cancel"),
+            ButtonKind::Secondary,
+            (!state.data.importing).then_some(msg(Msg::Cancel)),
+        );
+        rows.push(
+            row![import, cancel]
+                .spacing(dim::space_m())
+                .align_y(Alignment::Center)
+                .into(),
+        );
+    }
+    section(Some(tr("Import")), rows)
+}
+
+/// One area of the loaded file: its switch and mode, the summary, the notices and (shown on
+/// request) the changes.
+fn area_rows<'a>(state: &'a State, preview: &'a AreaPreview) -> Element<'a, Message> {
+    let area = preview.area;
+    let Some(problem) = &preview.problem else {
+        let on = !state.import_off.contains(&area);
+        let mut controls: Vec<Element<'a, Message>> = Vec::new();
+        if area.replace_allowed() {
+            let mode = state.modes.get(&area).copied().unwrap_or_default();
+            for (value, label) in [(Mode::Merge, tr("Merge")), (Mode::Replace, tr("Replace"))] {
+                let kind = if value == mode {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                };
+                controls.push(button_of(label, kind, Some(msg(Msg::Mode(area, value)))));
+            }
+        }
+        controls.push(switch_with(on, move |on| msg(Msg::ImportArea(area, on))));
+        let mut lines: Vec<Element<'a, Message>> = vec![setting(
+            area.label().to_owned(),
+            Some(preview.summary()),
+            row(controls)
+                .spacing(dim::space_s())
+                .align_y(Alignment::Center)
+                .into(),
+        )];
+        for notice in &preview.notices {
+            lines.push(muted(notice.clone()));
+        }
+        if !preview.changes.is_empty() {
+            let shown = state.details.contains(&area);
+            let label = if shown {
+                tr("Hide changes")
+            } else {
+                tr("Show changes")
+            };
+            lines.push(button_of(
+                label,
+                ButtonKind::Ghost,
+                Some(msg(Msg::Details(area))),
+            ));
+            if shown {
+                lines.push(changes(preview));
+            }
+        }
+        return column(lines).spacing(dim::space_s()).into();
+    };
+    column![
+        setting(
+            area.label().to_owned(),
+            None,
+            pill(tr("Unusable"), PillKind::Neutral)
+        ),
+        error_hint(fill(
+            tr("Cannot be imported: {reason}"),
+            &[("reason", problem)],
+        )),
+    ]
+    .spacing(dim::space_s())
+    .into()
+}
+
+/// The listed changes of an area, one per line.
+fn changes(preview: &AreaPreview) -> Element<'_, Message> {
+    let mut lines: Vec<Element<'_, Message>> = preview
+        .changes
+        .iter()
+        .map(|change| {
+            let mark = match change.kind {
+                ChangeKind::Added => "+",
+                ChangeKind::Changed => "~",
+                ChangeKind::Removed => "−",
+            };
+            let line = match &change.detail {
+                Some(detail) => format!("{mark} {}: {detail}", change.label),
+                None => format!("{mark} {}", change.label),
+            };
+            let mut parts: Vec<Element<'_, Message>> = vec![text(line)
+                .size(dim::font_small())
+                .width(Length::Fill)
+                .into()];
+            if change.sensitive {
+                parts.push(pill(tr("Check"), PillKind::Live));
+            }
+            row(parts)
+                .spacing(dim::space_s())
+                .align_y(Alignment::Center)
+                .into()
+        })
+        .collect();
+    if preview.more > 0 {
+        lines.push(muted(fill(
+            tr("and {count} more"),
+            &[("count", &preview.more.to_string())],
+        )));
+    }
+    column(lines).spacing(dim::space_xxs()).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_dir::TempDir;
+    use crate::transfer::merge::tests::{current, imported};
+
+    fn loaded() -> Arc<Loaded> {
+        Arc::new(Loaded {
+            imported: imported(),
+            current: current(),
+            source: "/tmp/a.patina-export".into(),
+        })
+    }
 
     #[test]
     fn areas_and_path() {
@@ -310,22 +675,106 @@ mod tests {
     }
 
     #[test]
+    fn a_loaded_file_is_previewed_and_imported_as_chosen() {
+        let mut state = State::default();
+        // A path is needed to load.
+        assert_eq!(state.update(Msg::Load), None);
+        assert!(state.import_error.is_some());
+        state.update(Msg::ImportPath("/tmp/a.patina-export".into()));
+        assert_eq!(
+            state.update(Msg::Load),
+            Some(Request::Load("/tmp/a.patina-export".into()))
+        );
+        assert!(!state.may_import());
+        state.set_data(Snapshot {
+            loaded: Some(Ok(loaded())),
+            ..Snapshot::default()
+        });
+        assert_eq!(state.previews.len(), Area::ALL.len());
+        let all = state.import_choices();
+        assert_eq!(all.len(), Area::ALL.len());
+        assert!(all.values().all(|mode| *mode == Mode::Merge));
+        // Replace changes the preview of that area only; Plugins have no Replace.
+        let before = state.previews.clone();
+        state.update(Msg::Mode(Area::Snippets, Mode::Replace));
+        state.update(Msg::Mode(Area::Plugins, Mode::Replace));
+        let index = |area| Area::ALL.iter().position(|known| *known == area).unwrap();
+        assert_ne!(
+            state.previews[index(Area::Snippets)],
+            before[index(Area::Snippets)]
+        );
+        assert_eq!(
+            state.previews[index(Area::Hosts)],
+            before[index(Area::Hosts)]
+        );
+        state.update(Msg::ImportArea(Area::Hosts, false));
+        let Some(Request::Import(choices)) = state.update(Msg::Import) else {
+            panic!("an import");
+        };
+        assert_eq!(choices.get(&Area::Snippets), Some(&Mode::Replace));
+        assert_eq!(choices.get(&Area::Plugins), Some(&Mode::Merge));
+        assert!(!choices.contains_key(&Area::Hosts));
+        // The same file again keeps the choices; another one starts fresh.
+        let same = state.data.clone();
+        state.set_data(same);
+        assert_eq!(state.modes.get(&Area::Snippets), Some(&Mode::Replace));
+        state.set_data(Snapshot {
+            loaded: Some(Ok(loaded())),
+            ..Snapshot::default()
+        });
+        assert!(state.modes.is_empty() && state.import_off.is_empty());
+        // An area with a problem is not imported.
+        let mut broken = (*loaded()).clone();
+        broken
+            .imported
+            .problems
+            .insert(Area::Hosts, "broken".into());
+        state.set_data(Snapshot {
+            loaded: Some(Ok(Arc::new(broken))),
+            ..Snapshot::default()
+        });
+        assert!(!state.import_choices().contains_key(&Area::Hosts));
+        // Nothing while an import runs.
+        state.data.importing = true;
+        assert_eq!(state.update(Msg::Import), None);
+        assert_eq!(state.update(Msg::Load), None);
+        assert_eq!(state.update(Msg::Cancel), Some(Request::Cancel));
+    }
+
+    #[test]
     fn the_page_builds_in_every_state() {
         let mut state = State::default();
         state.open(None);
         state.device_only = 2;
         let _ = view(&state);
         state.data.exporting = true;
+        state.data.loading = true;
         let _ = view(&state);
         state.data = Snapshot {
-            exporting: false,
             exported: Some(Ok(Exported {
                 path: "/tmp/a.patina-export".into(),
                 notices: vec!["left out".into()],
             })),
+            loaded: Some(Err("not an export".into())),
+            ..Snapshot::default()
         };
         let _ = view(&state);
         state.data.exported = Some(Err("failed".into()));
+        let mut broken = (*loaded()).clone();
+        broken
+            .imported
+            .problems
+            .insert(Area::Hosts, "broken".into());
+        state.set_data(Snapshot {
+            loaded: Some(Ok(Arc::new(broken))),
+            imported: Some(vec!["done".into()]),
+            ..Snapshot::default()
+        });
+        for area in Area::ALL {
+            state.update(Msg::Details(area));
+        }
+        let _ = view(&state);
+        state.data.importing = true;
         let _ = view(&state);
     }
 
