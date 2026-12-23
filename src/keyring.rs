@@ -92,8 +92,12 @@ fn store_error(error: secret_service::Error) -> SecretError {
         secret_service::Error::Zbus(zbus::Error::FDO(fdo)) if missing(&fdo) => {
             SecretError::Unavailable
         }
+        // No bus to connect to, or not one that talks to us.
         secret_service::Error::Zbus(
-            zbus::Error::InputOutput(_) | zbus::Error::Address(_) | zbus::Error::Handshake(_),
+            zbus::Error::Connection(..)
+            | zbus::Error::InputOutput(_)
+            | zbus::Error::Address(_)
+            | zbus::Error::Handshake(_),
         ) => SecretError::Unavailable,
         secret_service::Error::Prompt | secret_service::Error::PromptDisconnected => {
             SecretError::Failed(tr("The keyring's question was cancelled.").to_owned())

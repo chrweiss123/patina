@@ -437,12 +437,14 @@ mod tests {
     }
 
     type Answer = Box<dyn Fn(&Plan) -> Result<Fetched, FetchError> + Send + Sync>;
+    /// A request as the server got it: the plan, its time limit and the token header, if any.
+    type Seen = (Plan, Duration, Option<(String, String)>);
 
     /// A server that answers through `answer` and keeps what it was asked (with the token
     /// header, if one came).
     struct Server {
         answer: Answer,
-        seen: Mutex<Vec<(Plan, Duration, Option<(String, String)>)>>,
+        seen: Mutex<Vec<Seen>>,
     }
 
     impl Server {
