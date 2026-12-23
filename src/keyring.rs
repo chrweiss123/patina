@@ -83,6 +83,23 @@ fn missing(error: &zbus::fdo::Error) -> bool {
     )
 }
 
+/// Removes every item of `plugin` (with any key). A locked item cannot be deleted, so the locked
+/// ones are unlocked first: that asks the user, which is why only user actions remove tokens.
+/// Nothing is asked when the plugin has no locked item.
+fn remove_all<'a>(service: &'a SecretService<'a>, plugin: &str) -> Result<(), SecretError> {
+    let found = service
+        .search_items(attributes(plugin, None))
+        .map_err(store_error)?;
+    if !found.locked.is_empty() {
+        let locked: Vec<_> = found.locked.iter().collect();
+        service.unlock_all(&locked).map_err(store_error)?;
+    }
+    for item in found.unlocked.iter().chain(&found.locked) {
+        item.delete().map_err(store_error)?;
+    }
+    Ok(())
+}
+
 /// What a failure of the Secret Service means for Patina.
 fn store_error(error: secret_service::Error) -> SecretError {
     match error {
@@ -141,7 +158,6 @@ impl SecretStore for Keyring {
     }
 
     fn set(&self, plugin: &str, key: &str, label: &str, token: &Token) -> Result<(), SecretError> {
-        self.delete(plugin)?;
         let service = self.connect()?;
         let collection = service
             .get_default_collection()
@@ -153,6 +169,8 @@ impl SecretStore for Keyring {
             })?;
         // Asks the user only while the collection is locked.
         collection.unlock().map_err(store_error)?;
+        // In place of every token the plugin had.
+        remove_all(&service, plugin)?;
         collection
             .create_item(
                 label,
@@ -167,13 +185,7 @@ impl SecretStore for Keyring {
 
     fn delete(&self, plugin: &str) -> Result<(), SecretError> {
         let service = self.connect()?;
-        let found = service
-            .search_items(attributes(plugin, None))
-            .map_err(store_error)?;
-        for item in found.unlocked.iter().chain(&found.locked) {
-            item.delete().map_err(store_error)?;
-        }
-        Ok(())
+        remove_all(&service, plugin)
     }
 
     fn unlock(&self, plugin: &str, key: &str) -> Result<(), SecretError> {
@@ -380,6 +392,29 @@ mod tests {
         assert_eq!(keyring.get("alarm-feed", "K"), Err(SecretError::Locked));
         assert_eq!(keyring.state("alarm-feed", "K"), Ok(TokenState::Locked));
         assert!(!unlocked(&keyring), "still locked after reading");
+        // Removing or saving a token (user actions) asks to unlock it rather than failing as
+        // locked. Nobody answers here: the question is dismissed or still waits.
+        let removed = asks(&bus.address, |keyring| keyring.delete("alarm-feed"));
+        assert_ne!(removed, Some(Err(SecretError::Locked)));
+        let token = Token::new("tok3n-4").unwrap();
+        let saved = asks(&bus.address, move |keyring| {
+            keyring.set("alarm-feed", "K", "label", &token)
+        });
+        assert_ne!(saved, Some(Err(SecretError::Locked)));
+    }
+
+    /// Runs `operation` on a thread of its own for at most 5 s; `None`: it still waits (for an
+    /// answer to the keyring's question, which nobody gives in the tests).
+    fn asks(
+        address: &str,
+        operation: impl FnOnce(&Keyring) -> Result<(), SecretError> + Send + 'static,
+    ) -> Option<Result<(), SecretError>> {
+        let keyring = Keyring::at(address);
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(operation(&keyring));
+        });
+        result.recv_timeout(Duration::from_secs(5)).ok()
     }
 
     #[test]

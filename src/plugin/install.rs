@@ -163,11 +163,6 @@ impl Installed {
     pub fn has(&self, right: Right) -> bool {
         self.grants.rights.contains(&right)
     }
-
-    /// Granted both screen reading and sending.
-    pub fn powerful(&self) -> bool {
-        super::powerful(&self.grants.rights)
-    }
 }
 
 /// A plugin file read and checked, waiting for the user's decision.

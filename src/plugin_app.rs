@@ -707,7 +707,7 @@ impl App {
                         self.plugins.review_error = Some(error.clone());
                     }
                 }
-                self.plugins.tokens_checked = false;
+                // The keyring is asked again once the new list is loaded (`plugins_loaded`).
                 self.reload_plugins()
             }
             Msg::Dropped(path) => self.plugin_dropped(path),
@@ -781,6 +781,9 @@ impl App {
                 plugin
             })
             .collect();
+        // A new list (a plugin installed, removed or updated with another key): the page asks
+        // the keyring again about the plugins it has now.
+        self.plugins.tokens_checked = false;
         for plugin in &self.plugins.list {
             match &plugin.state {
                 State::Running => log::info!(
@@ -975,7 +978,7 @@ impl App {
                         plugin_title: plugin.title().to_owned(),
                         id: command.id.clone(),
                         title: command.title_in(lang).to_owned(),
-                        powerful: plugin.installed.powerful(),
+                        powerful: palette_entries::Powerful::of(&plugin.installed.grants.rights),
                     })
             })
             .collect()
@@ -1067,8 +1070,15 @@ impl App {
             return Task::none();
         }
         let title = plugin.title().to_owned();
+        let right = plugin.log_right(kind);
         let answer = match result {
             Ok(bytes) => api::parse_output(&kind.call(), &bytes, name, &title),
+            // The user took back a server or the token meanwhile: no failure, nothing to tell.
+            Err(CallError::Cancelled) => {
+                self.plugins.record(name, right, pane, Outcome::Refused);
+                log::info!("plugins: a call of {name} ended: its requests were stopped");
+                return Task::none();
+            }
             Err(error) => {
                 let failure = error.is_plugin_failure();
                 return self.plugin_failed(name, kind, pane, &error.message(), failure);
@@ -1689,7 +1699,8 @@ impl App {
     }
 
     /// The servers of the reviewed plugin that are approved before the user changes anything:
-    /// none, but an update keeps the ones approved for the installed version.
+    /// none, but an update signed with the installed version's key keeps the ones approved for
+    /// it. An unsigned file or another key starts with every server off, as a new plugin does.
     pub(crate) fn plugin_review_default_hosts(&self) -> BTreeSet<String> {
         let Some(review) = &self.plugins.review else {
             return BTreeSet::new();
@@ -1697,6 +1708,9 @@ impl App {
         let Some(installed) = self.plugins.find(&review.manifest.name) else {
             return BTreeSet::new();
         };
+        if review.trust.is_danger() || review.trust.key() != installed.installed.key.as_deref() {
+            return BTreeSet::new();
+        }
         review
             .manifest
             .network
@@ -1807,7 +1821,8 @@ impl App {
         self.plugins.review_error = None;
     }
 
-    /// Removes the installed plugin `name`, then loads the plugins again.
+    /// Removes the installed plugin `name` and its token, then loads the plugins again. A token
+    /// that stays in the keyring is told to the user.
     pub(crate) fn plugin_remove(&mut self, name: &str) -> Task<Message> {
         let Some(dir) = self.plugins.data_dir.clone() else {
             return Task::none();
@@ -1815,22 +1830,30 @@ impl App {
         if let Some(runtime) = &self.plugins.runtime {
             runtime.unload(name);
         }
-        let has_token = self.plugins.find_mut(name).is_some_and(|plugin| {
+        if let Some(plugin) = self.plugins.find_mut(name) {
             plugin.cancel_exchanges();
-            plugin.installed.manifest.secret.is_some()
-        });
+        }
         self.plugins.board().clear_plugin(name);
-        // Its token goes with it (no keyring: there is none to remove).
-        let store = has_token.then(|| self.plugins.store());
-        let name = name.to_owned();
+        // Its token goes with it whether or not this version asks for one: an older version may
+        // have saved one. The keyring asks to unlock only if it holds one of the plugin's.
+        let store = self.plugins.store();
+        let owner = name.to_owned();
+        let plugin = name.to_owned();
         Task::perform(
-            updater::blocking(move || remove_plugin(&dir, name, store.as_deref())),
-            |result| {
-                Message::Plugin(Msg::Changed(Arc::new(
-                    result.and_then(std::convert::identity),
-                )))
-            },
+            updater::blocking(move || remove_plugin(&dir, owner, &*store)),
+            |result| result.unwrap_or_else(|error| (Err(error), None)),
         )
+        .then(move |(removed, token)| {
+            let changed = Task::done(Message::Plugin(Msg::Changed(Arc::new(removed))));
+            match token {
+                Some(error) => changed.chain(Task::done(Message::Plugin(Msg::TokenDone {
+                    plugin: plugin.clone(),
+                    saved: false,
+                    result: Arc::new(Err(error)),
+                }))),
+                None => changed,
+            }
+        })
     }
 
     /// Switches plugin `name` on or off (saved in its folder); the plugins are loaded again.
@@ -2075,24 +2098,31 @@ pub(crate) fn check_plugin(file: &Path) -> i32 {
     i32::from(!ok)
 }
 
-/// Removes the files of plugin `name` and then, with `store`, its token (background thread). A
-/// keyring problem does not keep the plugin: it is only logged (no keyring: there is no token).
+/// Removes the files of plugin `name` and then its token (background thread): the plugin's name
+/// or why it stays, and why its token stays if it does. A keyring problem does not keep the
+/// plugin (no keyring: there is no token).
 fn remove_plugin(
     dir: &Path,
     name: String,
-    store: Option<&dyn SecretStore>,
-) -> Result<String, String> {
-    install::remove(dir, &name).map_err(|error| error.to_string())?;
-    if let Some(store) = store {
-        match store.delete(&name) {
-            Ok(()) | Err(SecretError::Unavailable) => {}
-            Err(error) => log::warn!(
+    store: &dyn SecretStore,
+) -> (Result<String, String>, Option<String>) {
+    if let Err(error) = install::remove(dir, &name) {
+        return (Err(error.to_string()), None);
+    }
+    let token = match store.delete(&name) {
+        Ok(()) | Err(SecretError::Unavailable) => None,
+        Err(error) => {
+            log::warn!(
                 "plugins: the token of {name} could not be removed: {}",
                 error.message()
-            ),
+            );
+            Some(fill(
+                tr("Removed, but its token could not be removed from the system keyring: {error}"),
+                &[("error", &error.message())],
+            ))
         }
-    }
-    Ok(name)
+    };
+    (Ok(name), token)
 }
 
 /// The report of `check_plugin`: whether the plugin passed, and the lines to print.
@@ -2766,7 +2796,10 @@ mod tests {
         );
         let snapshot = app.palette_snapshot();
         assert_eq!(snapshot.plugin_commands.len(), 1);
-        assert!(snapshot.plugin_commands[0].powerful);
+        assert_eq!(
+            snapshot.plugin_commands[0].powerful,
+            palette_entries::Powerful::Sends
+        );
         let entries = palette_entries::build(&snapshot);
         drop(snapshot);
         let command = entries
@@ -2774,6 +2807,7 @@ mod tests {
             .find(|entry| entry.id == "plugin:demo:go")
             .expect("the command is offered");
         assert!(command.hint.as_deref().unwrap().contains("demo"));
+        assert!(command.hint.as_deref().unwrap().contains("sends text"));
         assert!(entries
             .iter()
             .any(|entry| entry.id == "plugin-snippet:demo:Uptime"));
@@ -3603,20 +3637,52 @@ mod tests {
         // Removing the plugin removes its token; without a keyring it goes all the same.
         let dir = crate::test_dir::TempDir::new();
         assert_eq!(
-            remove_plugin(dir.path(), "net".into(), Some(&*store)),
-            Ok("net".to_owned())
+            remove_plugin(dir.path(), "net".into(), &*store),
+            (Ok("net".to_owned()), None)
         );
         assert!(store.kept("net").is_empty());
         let missing = MemoryStore::missing();
         assert_eq!(
-            remove_plugin(dir.path(), "net".into(), Some(&missing)),
-            Ok("net".to_owned())
+            remove_plugin(dir.path(), "net".into(), &missing),
+            (Ok("net".to_owned()), None)
         );
         store
             .set("net", "unsigned", "label", &Token::new("tok3n").unwrap())
             .unwrap();
-        assert!(remove_plugin(dir.path(), "../net".into(), Some(&*store)).is_err());
+        assert!(remove_plugin(dir.path(), "../net".into(), &*store)
+            .0
+            .is_err());
         assert_eq!(store.kept("net").len(), 1, "kept while the plugin stays");
+        // A locked keyring asks to be unlocked; if the user says no, the plugin goes, the token
+        // stays and the user is told.
+        use std::sync::atomic::Ordering::Relaxed;
+        store.locked.store(true, Relaxed);
+        store.refuse.store(true, Relaxed);
+        let (removed, token) = remove_plugin(dir.path(), "net".into(), &*store);
+        assert_eq!(removed, Ok("net".to_owned()));
+        let token = token.expect("the user hears of the token that stays");
+        assert!(token.contains("could not be removed"), "{token}");
+        assert_eq!(store.kept("net").len(), 1);
+        app.notices.clear();
+        let _ = app.update(Message::Plugin(Msg::TokenDone {
+            plugin: "net".to_owned(),
+            saved: false,
+            result: Arc::new(Err(token)),
+        }));
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("could not be removed")),
+            "{:?}",
+            app.notices
+        );
+        // Said yes: the token goes.
+        store.refuse.store(false, Relaxed);
+        assert_eq!(
+            remove_plugin(dir.path(), "net".into(), &*store),
+            (Ok("net".to_owned()), None)
+        );
+        assert!(store.kept("net").is_empty());
         // --check-plugin names the token and its servers, and reads none.
         let runtime = Runtime::start().unwrap();
         let file = fixtures::unsigned(&format!("{NET}{TOKEN}"), &fixtures::answer_wasm(ASK));
@@ -3686,5 +3752,138 @@ mod tests {
             app.notices
         );
         assert_eq!(app.plugins.token_notice, None);
+    }
+
+    #[test]
+    fn the_page_asks_the_keyring_about_a_new_plugin_once_it_is_loaded() {
+        use super::Startup;
+        use crate::settings_plugins::TokenStatus;
+        use crate::settings_ui::{Category, Message as UiMessage};
+        let dir = crate::test_dir::TempDir::new();
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        app.plugins = Plugins::with(Vec::new(), Arc::new(Fake::default()));
+        app.plugins.data_dir = Some(dir.path().to_owned());
+        // The page shows while no plugin asks for a token: nothing to ask the keyring.
+        app.open_settings();
+        let _ = app.update(Message::Settings(UiMessage::Select(Category::Plugins)));
+        assert!(app.plugins.tokens_checked);
+        // An install is done: the list is loaded again (the old one is not asked about) ...
+        let changed = app.plugin_message(Msg::Changed(Arc::new(Ok("net".to_owned()))));
+        assert_eq!(changed.units(), 1, "only the reload");
+        // ... and the keyring is asked about the plugins of the new list.
+        let startup = Startup {
+            plugins: vec![(fixtures::installed_from(&format!("{NET}{TOKEN}")), None)],
+            ..Startup::default()
+        };
+        let generation = app.plugins.generation;
+        let loaded = app.plugin_message(Msg::Loaded(generation, Arc::new(startup)));
+        assert_eq!(loaded.units(), 1, "the keyring is asked");
+        assert!(app.plugins.tokens_checked);
+        let row = app.plugin_snapshot().rows[0].secret.clone().unwrap();
+        assert_eq!(row.status, TokenStatus::Checking);
+    }
+
+    #[test]
+    fn a_stopped_exchange_is_no_failure_and_tells_nothing() {
+        let mut app = net_app(Arc::new(Offline));
+        app.w.toast = None;
+        app.notices.clear();
+        for _ in 0..4 {
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "net".to_owned(),
+                kind: Kind::Command,
+                pane: None,
+                result: Err(CallError::Cancelled),
+            }));
+        }
+        assert_eq!(app.plugins.list[0].state, State::Running);
+        assert!(app.w.toast.is_none(), "no toast");
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        assert_eq!(outcomes(&app, Right::Palette), [Outcome::Refused; 4]);
+    }
+
+    #[test]
+    fn an_update_keeps_the_approved_servers_only_when_signed_with_the_same_key() {
+        use crate::plugin::trust::Trust;
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = net_app(Arc::new(Offline));
+        app.plugins.list[0].installed.key = Some("K1".to_owned());
+        let file = fixtures::unsigned(&NET.replace("1.0.0", "1.1.0"), &fixtures::echo_wasm());
+        let mut review = crate::plugin::install::inspect_bytes(
+            &file,
+            std::path::Path::new("/x/net.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        let both: std::collections::BTreeSet<String> =
+            ["alarms.example.com".to_owned(), "other.example".to_owned()].into();
+        for (trust, kept) in [
+            (Trust::Known { key: "K1".into() }, true),
+            (
+                Trust::Changed {
+                    old: "K1".into(),
+                    new: "K2".into(),
+                },
+                false,
+            ),
+            (Trust::NewKey { key: "K2".into() }, false),
+            (Trust::Unsigned { was_signed: true }, false),
+        ] {
+            review.trust = trust.clone();
+            app.plugins.review = Some(review.clone());
+            let expected = if kept {
+                both.clone()
+            } else {
+                Default::default()
+            };
+            assert_eq!(app.plugin_review_default_hosts(), expected, "{trust:?}");
+            let shown = app.plugin_snapshot().review.expect("the review");
+            assert_eq!(shown.default_hosts, expected, "{trust:?}");
+        }
+        // An unsigned plugin replaced by an unsigned file: every server starts off as well.
+        app.plugins.list[0].installed.key = None;
+        review.trust = Trust::Unsigned { was_signed: false };
+        app.plugins.review = Some(review);
+        assert!(app.plugin_review_default_hosts().is_empty());
+    }
+
+    #[test]
+    fn the_palette_says_why_a_plugin_is_powerful() {
+        use palette_entries::Powerful;
+        let rights = |list: &[Right]| -> std::collections::BTreeSet<Right> {
+            list.iter().copied().collect()
+        };
+        for (list, powerful) in [
+            (&[Right::ScreenRead, Right::Palette][..], Powerful::No),
+            (&[Right::PaneSend, Right::Network][..], Powerful::No),
+            (&[Right::ScreenRead, Right::PaneSend][..], Powerful::Sends),
+            (&[Right::ScreenRead, Right::Network][..], Powerful::Network),
+            (
+                &[Right::ScreenRead, Right::PaneSend, Right::Network][..],
+                Powerful::SendsAndNetwork,
+            ),
+        ] {
+            assert_eq!(Powerful::of(&rights(list)), powerful, "{list:?}");
+        }
+        // Screen reading and an approved server: the command names that, not typing.
+        let manifest = NET.replace("\"status\"", "\"screen.read\"");
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        app.plugins = Plugins::with(
+            vec![fixtures::installed_from(&manifest)],
+            Arc::new(Fake::default()),
+        );
+        let snapshot = app.palette_snapshot();
+        assert_eq!(snapshot.plugin_commands[0].powerful, Powerful::Network);
+        let entries = palette_entries::build(&snapshot);
+        drop(snapshot);
+        let hint = entries
+            .iter()
+            .find(|entry| entry.id == "plugin:net:go")
+            .and_then(|entry| entry.hint.clone())
+            .expect("the command is offered");
+        assert!(hint.contains("can send it to its servers"), "{hint}");
+        assert!(!hint.contains("sends text"), "{hint}");
     }
 }

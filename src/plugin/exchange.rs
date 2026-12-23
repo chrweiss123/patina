@@ -169,7 +169,7 @@ fn rounds(
     let mut round = 1;
     loop {
         if job.cancel.load(Ordering::Relaxed) {
-            return Err(CallError::Stopped);
+            return Err(CallError::Cancelled);
         }
         let answer = caller.call(&job.plugin, request, job.timeout)?;
         let fetch = match api::parse_fetch(&answer) {
@@ -187,7 +187,7 @@ fn rounds(
         let mut responses = Vec::with_capacity(fetch.requests.len());
         for raw in &fetch.requests {
             if job.cancel.load(Ordering::Relaxed) {
-                return Err(CallError::Stopped);
+                return Err(CallError::Cancelled);
             }
             responses.push(Response {
                 id: raw.id.clone(),
@@ -803,8 +803,8 @@ mod tests {
             ok("{}")
         });
         let result = run(job, &plugin, Some(&server), None);
-        assert_eq!(result, Err(CallError::Stopped));
-        assert!(!CallError::Stopped.is_plugin_failure());
+        assert_eq!(result, Err(CallError::Cancelled));
+        assert!(!CallError::Cancelled.is_plugin_failure());
         assert_eq!(server.paths(), ["/a"]);
         assert_eq!(
             plugin.requests().len(),

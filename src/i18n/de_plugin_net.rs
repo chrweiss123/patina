@@ -141,4 +141,21 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "the data of a channel is larger than 16 KiB",
         "die Daten eines Kanals sind größer als 16 KiB",
     ),
+    // Review fixes
+    (
+        "Plugin: {plugin} · reads the screen and can send it to its servers",
+        "Plugin: {plugin} · liest den Bildschirm und kann ihn an seine Server senden",
+    ),
+    (
+        "Plugin: {plugin} · reads the screen, sends text and can send it to its servers",
+        "Plugin: {plugin} · liest den Bildschirm, sendet Text und kann ihn an seine Server senden",
+    ),
+    (
+        "The plugin's requests were stopped.",
+        "Die Anfragen des Plugins wurden angehalten.",
+    ),
+    (
+        "Removed, but its token could not be removed from the system keyring: {error}",
+        "Entfernt, aber sein Token konnte nicht aus dem System-Schlüsselbund entfernt werden: {error}",
+    ),
 ];

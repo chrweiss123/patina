@@ -119,7 +119,8 @@ pub trait SecretStore: Send + Sync {
     /// Saves `token` for `plugin` and `key` under `label`, in place of every token the plugin had
     /// (the keyring may ask the user to unlock it: called on a user action only).
     fn set(&self, plugin: &str, key: &str, label: &str, token: &Token) -> Result<(), SecretError>;
-    /// Removes every token of `plugin` (with any key).
+    /// Removes every token of `plugin` (with any key). A locked one is unlocked first, so the
+    /// keyring may ask the user: called on a user action only.
     fn delete(&self, plugin: &str) -> Result<(), SecretError>;
     /// Asks the user to unlock the keyring for the token of `plugin` (a user action).
     fn unlock(&self, plugin: &str, key: &str) -> Result<(), SecretError>;
@@ -131,8 +132,10 @@ pub trait SecretStore: Send + Sync {
 pub struct MemoryStore {
     /// (plugin, key) → (label, token)
     items: std::sync::Mutex<std::collections::BTreeMap<(String, String), (String, Token)>>,
-    /// Acts as a locked keyring (until `unlock`).
+    /// Acts as a locked keyring (until the user agrees to unlock it).
     pub locked: std::sync::atomic::AtomicBool,
+    /// The user cancels the keyring's question to unlock it.
+    pub refuse: std::sync::atomic::AtomicBool,
     /// Acts as if there were no keyring.
     pub missing: bool,
 }
@@ -167,6 +170,24 @@ impl MemoryStore {
         }
         Ok(())
     }
+
+    /// A user action on a locked keyring asks to unlock it, as the Secret Service does; the user
+    /// agrees unless `refuse`.
+    fn ask(&self) -> Result<(), SecretError> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.missing {
+            return Err(SecretError::Unavailable);
+        }
+        if self.locked.load(Relaxed) {
+            if self.refuse.load(Relaxed) {
+                return Err(SecretError::Failed(
+                    tr("The keyring's question was cancelled.").to_owned(),
+                ));
+            }
+            self.locked.store(false, Relaxed);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -189,12 +210,7 @@ impl SecretStore for MemoryStore {
     }
 
     fn set(&self, plugin: &str, key: &str, label: &str, token: &Token) -> Result<(), SecretError> {
-        if self.missing {
-            return Err(SecretError::Unavailable);
-        }
-        // Setting a token asks to unlock the keyring first.
-        self.locked
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.ask()?;
         self.delete(plugin)?;
         self.items.lock().unwrap().insert(
             (plugin.to_owned(), key.to_owned()),
@@ -207,20 +223,17 @@ impl SecretStore for MemoryStore {
         if self.missing {
             return Err(SecretError::Unavailable);
         }
-        self.items
-            .lock()
-            .unwrap()
-            .retain(|(name, _), _| name != plugin);
+        let mut items = self.items.lock().unwrap();
+        // A locked token goes only once the keyring is unlocked; without one nothing is asked.
+        if items.keys().any(|(name, _)| name == plugin) {
+            self.ask()?;
+        }
+        items.retain(|(name, _), _| name != plugin);
         Ok(())
     }
 
     fn unlock(&self, _plugin: &str, _key: &str) -> Result<(), SecretError> {
-        if self.missing {
-            return Err(SecretError::Unavailable);
-        }
-        self.locked
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
+        self.ask()
     }
 }
 
@@ -283,8 +296,21 @@ mod tests {
         assert_eq!(store.state("feed", "K2"), Ok(TokenState::Locked));
         store.unlock("feed", "K2").unwrap();
         assert_eq!(store.state("feed", "K2"), Ok(TokenState::Set));
+        // Removing or saving while locked asks to unlock; a cancelled question keeps the token.
+        use std::sync::atomic::Ordering::Relaxed;
+        store.locked.store(true, Relaxed);
+        store.refuse.store(true, Relaxed);
+        let cancelled = Err(SecretError::Failed(
+            "The keyring's question was cancelled.".to_owned(),
+        ));
+        assert_eq!(store.delete("feed"), cancelled);
+        assert_eq!(store.set("feed", "K2", "x", &token), cancelled);
+        assert_eq!(store.kept("feed").len(), 1);
+        assert_eq!(store.delete("other"), Ok(()), "nothing to unlock for");
+        store.refuse.store(false, Relaxed);
         store.delete("feed").unwrap();
         assert!(store.kept("feed").is_empty());
+        assert_eq!(store.state("feed", "K2"), Ok(TokenState::NotSet));
         let missing = MemoryStore::missing();
         assert_eq!(missing.state("feed", "K"), Err(SecretError::Unavailable));
         assert_eq!(

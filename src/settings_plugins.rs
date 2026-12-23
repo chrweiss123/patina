@@ -217,8 +217,8 @@ pub struct ReviewInfo {
     pub defaults: BTreeSet<Right>,
     /// The servers of the manifest (`HostEntry::id`), in its order.
     pub hosts: Vec<String>,
-    /// The servers approved before the user changes anything (an update keeps the approvals of
-    /// the installed version; otherwise none).
+    /// The servers approved before the user changes anything (an update signed with the same key
+    /// keeps the approvals of the installed version; otherwise none).
     pub default_hosts: BTreeSet<String>,
     /// The token it asks for: its label and the servers it goes to.
     pub secret: Option<(String, Vec<String>)>,
