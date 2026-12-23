@@ -90,3 +90,14 @@ debug = 1
 # Smaller binary; only built in CI
 strip = true
 lto = "thin"
+
+[profile.stress]
+# The CI job `stress` only (`cargo test --profile stress -- --ignored stress::`): the speed
+# of a release build with the checks of a debug build, and readable backtraces.
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+lto = false
+strip = false
+debug = "line-tables-only"
+incremental = false

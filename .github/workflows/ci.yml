@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# On every push: test, check formatting and clippy, build, build and check the example plugins,
-# create packages and check them on target systems, and check the dependencies (licences, sources,
-# known advisories).
+# On every push: test, run the stress tests, check formatting and clippy, build, build and check
+# the example plugins, create packages and check them on target systems, and check the
+# dependencies (licences, sources, known advisories).
 # On a v* tag: additionally sign and publish as a GitHub release.
 # Every Monday: only the cheap checks, so new advisories show up without a push.
 name: CI
@@ -52,6 +52,57 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: cargo test --locked -- --test-threads=1
+
+  stress:
+    name: Stress tests
+    # The whole app without a window (src/stress): real shells, large and hostile output,
+    # resizing, many tabs, panes and windows, images, plugins and the meter. Fails on leaks
+    # (heap, files, threads, child processes), panics and time budgets.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: stress-${{ hashFiles('Cargo.lock') }}
+      - name: Set up Rust
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - name: Build the tests (profile stress)
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --profile stress --locked --no-run
+      - name: Run the stress scenarios
+        env:
+          RUSTFLAGS: -D warnings
+          PATINA_STRESS_REPORT: ${{ runner.temp }}/stress.jsonl
+        run: 'cargo test --profile stress --locked stress:: -- --ignored --test-threads=1 --nocapture'
+      - name: Summary
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/stress.jsonl"
+          [ -f "$f" ] || exit 0
+          {
+            echo '### Stress scenarios'
+            echo
+            echo '| scenario | rounds | s (budget) | heap+stacks MiB first→last | RSS MiB first→last | highest MiB (cap) | files | threads | children | result |'
+            echo '|---|---|---|---|---|---|---|---|---|---|'
+            jq -r '"| \(.name) | \(.rounds) | \(.secs) (\(.budget_secs)) | \(.anon_base_mib)→\(.anon_last_mib) | \(.rss_base_mib)→\(.rss_last_mib) | \(.hwm_mib) (\(.hwm_cap_mib)) | \(.fds_base)→\(.fds_last) | \(.threads_base)→\(.threads_last) | \(.children_base)→\(.children_last) | \(.verdict) |"' "$f"
+            echo
+            echo 'Extra numbers per scenario:'
+            echo
+            jq -r '[.name, (to_entries | map(select(.key | IN("name","rounds","scale","secs","budget_secs","rss_base_mib","rss_last_mib","anon_base_mib","anon_last_mib","hwm_mib","hwm_cap_mib","fds_base","fds_last","threads_base","threads_last","children_base","children_last","verdict") | not) | "\(.key)=\(.value)") | join(", "))] | "- \(.[0]): \(.[1])"' "$f"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: stress-report
+          path: ${{ runner.temp }}/stress.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
 
   lint:
     name: Formatting and clippy
@@ -472,7 +523,7 @@ jobs:
   release:
     name: Sign and publish
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
-    needs: [test, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples]
+    needs: [test, stress, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write.
     # The environment requires manual approval and only applies to v* tags.

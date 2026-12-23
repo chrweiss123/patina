@@ -104,6 +104,13 @@ cargo run --release
 On slow machines, `cargo build -j 2` limits the load. The shell from `$SHELL`
 is started.
 
+Tests: `cargo test -- --test-threads=1`. The stress tests in `src/stress` (the
+whole app without a window, fed with large and hostile output, many tabs,
+windows, images and plugins; they fail on leaks, panics and time limits) are
+skipped there; CI runs them with
+`cargo test --profile stress stress:: -- --ignored --test-threads=1`.
+`PATINA_STRESS_SCALE=0.05` makes them small enough for a debug build.
+
 ## Keyboard shortcuts
 
 Defaults; all of them can be changed (see [Settings](#settings)).
@@ -1554,7 +1561,7 @@ Nothing ticks while no animation runs.
 
 Patina is developed with AI assistance (Claude Code). The maintainer plans the
 features, makes the decisions, reviews the changes and tests them. The checks in
-CI (tests, clippy, rustfmt, cargo-deny, cargo-audit, fuzzing; see
+CI (tests, stress tests, clippy, rustfmt, cargo-deny, cargo-audit, fuzzing; see
 [`SECURITY.md`](SECURITY.md)) run on every change.
 
 ## License
