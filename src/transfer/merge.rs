@@ -91,10 +91,10 @@ fn by_name<T: Clone>(
     let mut left_out = 0;
     for entry in file {
         match list
-            .iter_mut()
-            .find(|known| same_name(name(&**known), name(entry)))
+            .iter()
+            .position(|known| same_name(name(known), name(entry)))
         {
-            Some(known) => *known = entry.clone(),
+            Some(index) => list[index] = entry.clone(),
             None if list.len() < max => list.push(entry.clone()),
             None => left_out += 1,
         }
@@ -242,12 +242,12 @@ fn merge_settings(text: &str, current: &Settings, mode: Mode) -> (Settings, Vec<
             let mut left_out = 0;
             for profile in std::mem::take(&mut read.profiles.list) {
                 match list
-                    .iter_mut()
-                    .find(|known| same_name(&known.name, &profile.name))
+                    .iter()
+                    .position(|known| same_name(&known.name, &profile.name))
                 {
-                    Some(known) => {
-                        let name = std::mem::take(&mut known.name);
-                        *known = crate::profiles::Profile { name, ..profile };
+                    Some(index) => {
+                        let name = std::mem::take(&mut list[index].name);
+                        list[index] = crate::profiles::Profile { name, ..profile };
                     }
                     None if list.len() < crate::profiles::MAX_PROFILES => list.push(profile),
                     None => left_out += 1,
