@@ -1788,6 +1788,13 @@ mod tests {
         assert!(app.w.broadcast_menu.is_none());
         assert!(app.tab().broadcasting() && app.w.input_line_focused);
         assert_eq!(value(&app).as_deref(), Some("echo typed"));
+        // Another key closes it too and reaches no pane; the line keeps its text and the keys.
+        shortcut(&mut app);
+        type_into(&mut app, "x");
+        assert!(app.w.broadcast_menu.is_none());
+        assert!(app.w.input_line_focused && app.refocus_open_field().is_some());
+        assert_eq!(value(&app).as_deref(), Some("echo typed"));
+        assert_eq!(line_buffers(&app, &ids), before);
         // While the menu is open, what the field might still pass on changes and sends
         // nothing; its Enter chooses the highlighted row, "Stop broadcast".
         shortcut(&mut app);

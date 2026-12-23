@@ -4043,11 +4043,13 @@ impl App {
             return Task::none();
         }
         if !is_modifier
-            && (self.w.profile_menu.take().is_some()
-                || self.w.broadcast_menu.take().is_some()
-                || self.w.tab_menu.take().is_some())
+            && (self.w.profile_menu.take().is_some() || self.w.tab_menu.take().is_some())
         {
             return Task::none();
+        }
+        // The broadcast menu took the iced focus from the input line: the line gets it back.
+        if !is_modifier && self.w.broadcast_menu.take().is_some() {
+            return self.refocus_open_field().unwrap_or_else(Task::none);
         }
         // The name field of a tab: Enter keeps the name, Escape the old one.
         if let Some(task) = self.tab_rename_key(key) {
