@@ -72,3 +72,62 @@ pub fn plugin_manifest(data: &[u8]) {
         }
     }
 }
+
+/// A plugin's answer, for every kind of call: what is accepted keeps the rules the app relies on
+/// (valid ssh targets, snippets that never press Enter, few actions, harmless text to send).
+pub fn plugin_output(data: &[u8]) {
+    use crate::plugin::api::{self, Action, Call, Output};
+    let calls = [
+        Call::Command {
+            id: "x".into(),
+            context: None,
+        },
+        Call::Hosts,
+        Call::Snippets,
+        Call::Status,
+    ];
+    for call in &calls {
+        let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz") else {
+            continue;
+        };
+        match output {
+            Output::Hosts { hosts, .. } => {
+                assert!(hosts.len() <= api::MAX_HOSTS);
+                for host in &hosts {
+                    assert!(crate::hosts::validate_host(&host.name), "{:?}", host.name);
+                    assert!(!host.name.starts_with('-'));
+                    if let Some(user) = &host.user {
+                        assert!(crate::hosts::validate_user(user) && !user.starts_with('-'));
+                    }
+                }
+            }
+            Output::Snippets { snippets, .. } => {
+                assert!(snippets.len() <= api::MAX_SNIPPETS);
+                for snippet in &snippets {
+                    assert!(!snippet.enter, "a plugin snippet presses Enter");
+                    assert!(crate::snippets::check_text(&snippet.text).is_ok());
+                    assert!(snippet.scope.check().is_ok());
+                    assert!(!snippet.name.chars().any(crate::cleantext::is_hidden));
+                }
+            }
+            Output::Actions(actions) => {
+                assert!(actions.len() <= api::MAX_ACTIONS);
+                for action in &actions {
+                    match action {
+                        Action::Send { text, .. } => {
+                            assert!(*call != Call::Status, "a status call sends text");
+                            assert!(api::send_text_ok(text));
+                            assert!(text.len() <= api::MAX_SEND);
+                            assert!(!text.chars().any(|c| c.is_control() && c != '\n' && c != '\t'));
+                        }
+                        Action::Status { text, secs } => {
+                            assert!(!text.is_empty() && text.chars().count() <= api::MAX_STATUS_CHARS);
+                            assert!(!text.chars().any(crate::cleantext::is_hidden));
+                            assert!(api::STATUS_SECS.contains(secs));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

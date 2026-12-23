@@ -195,3 +195,8 @@ fn plugin_archive() {
 fn plugin_manifest() {
     run("plugin_manifest", patina_fuzz::plugin_manifest);
 }
+
+#[test]
+fn plugin_output() {
+    run("plugin_output", patina_fuzz::plugin_output);
+}

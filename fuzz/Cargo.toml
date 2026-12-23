@@ -184,3 +184,10 @@ path = "fuzz_targets/plugin_manifest.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "plugin_output"
+path = "fuzz_targets/plugin_output.rs"
+test = false
+doc = false
+bench = false

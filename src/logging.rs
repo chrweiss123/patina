@@ -169,6 +169,7 @@ pub fn now_secs() -> u64 {
 /// costs one `write` call and, once per megabyte, the rotation.
 pub struct Rotator {
     dir: PathBuf,
+    name: String,
     max_files: usize,
     max_bytes: u64,
     file: Option<File>,
@@ -178,9 +179,20 @@ pub struct Rotator {
 impl Rotator {
     /// Opens (creates) `patina.log` in `dir`; the directory gets mode 700 if it is new (or too open).
     pub fn open(dir: &Path, max_files: usize, max_bytes: u64) -> io::Result<Self> {
+        Self::open_named(dir, FILE_NAME, max_files, max_bytes)
+    }
+
+    /// [`Rotator::open`] for another log file `name` in `dir` (the plugin action log).
+    pub fn open_named(
+        dir: &Path,
+        name: &str,
+        max_files: usize,
+        max_bytes: u64,
+    ) -> io::Result<Self> {
         make_state_dir(dir)?;
         let mut rotator = Rotator {
             dir: dir.to_owned(),
+            name: name.to_owned(),
             max_files: max_files.max(1),
             max_bytes: max_bytes.max(1),
             file: None,
@@ -192,9 +204,9 @@ impl Rotator {
 
     fn path(&self, index: usize) -> PathBuf {
         if index == 0 {
-            self.dir.join(FILE_NAME)
+            self.dir.join(&self.name)
         } else {
-            self.dir.join(format!("{FILE_NAME}.{index}"))
+            self.dir.join(format!("{}.{index}", self.name))
         }
     }
 
@@ -231,6 +243,35 @@ impl Rotator {
         file.write_all(line.as_bytes())?;
         self.size += len;
         Ok(())
+    }
+
+    /// Removes every file of this log and starts an empty one.
+    pub fn clear(&mut self) -> io::Result<()> {
+        self.file = None;
+        for index in 0..self.max_files {
+            match fs::remove_file(self.path(index)) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err),
+            }
+        }
+        self.reopen()
+    }
+
+    /// The lines of the current file and the newest rotated one (oldest first), at most
+    /// `max_bytes` of each, for showing a log again after a start.
+    pub fn read_recent(&self, max_bytes: u64) -> Vec<String> {
+        let mut lines = Vec::new();
+        for index in [1, 0] {
+            if index >= self.max_files {
+                continue;
+            }
+            let Ok(bytes) = crate::config::read_capped_to(&self.path(index), max_bytes) else {
+                continue;
+            };
+            lines.extend(String::from_utf8_lossy(&bytes).lines().map(str::to_owned));
+        }
+        lines
     }
 
     /// `patina.log` becomes `.1`, `.1` becomes `.2` and so on; the oldest one goes.

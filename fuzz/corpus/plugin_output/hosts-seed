@@ -1,0 +1,1 @@
+{"hosts":[{"name":"db1.example.com","user":"admin"},{"name":"web","connect":"tsh"},{"name":"-oProxyCommand=x"}]}

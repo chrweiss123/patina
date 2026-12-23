@@ -161,4 +161,36 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "the answer lies outside the module's memory",
         "die Antwort liegt außerhalb des Modulspeichers",
     ),
+    // Answers of plugins
+    (
+        "The plugin reported an error.",
+        "Das Plugin hat einen Fehler gemeldet.",
+    ),
+    (
+        "the answer is not valid JSON of the plugin API",
+        "die Antwort ist kein gültiges JSON der Plugin-Schnittstelle",
+    ),
+    ("too many actions", "zu viele Aktionen"),
+    (
+        "a status call may not send text",
+        "ein Statusaufruf darf keinen Text senden",
+    ),
+    (
+        "unknown target of a send action",
+        "unbekanntes Ziel einer Sendeaktion",
+    ),
+    ("an empty status hint", "ein leerer Statushinweis"),
+    (
+        "the text to send is empty, too long or holds control characters",
+        "der zu sendende Text ist leer, zu lang oder enthält Steuerzeichen",
+    ),
+    // Action log
+    ("done", "erledigt"),
+    ("sent", "gesendet"),
+    ("waiting for confirmation", "wartet auf Bestätigung"),
+    ("declined", "abgelehnt"),
+    ("refused", "verweigert"),
+    ("too often", "zu oft"),
+    ("failed", "fehlgeschlagen"),
+    ("suspended", "ausgesetzt"),
 ];

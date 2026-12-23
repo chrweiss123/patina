@@ -8,9 +8,13 @@
 //! glue to the app in `plugin_app.rs`; the parts here reach the runtime only through
 //! [`Caller`].
 
+pub mod actlog;
+pub mod api;
 pub mod archive;
 pub mod install;
+pub mod limits;
 pub mod manifest;
+pub mod source;
 pub mod trust;
 
 #[cfg(test)]

@@ -727,6 +727,45 @@ impl Session {
         }
     }
 
+    /// What the pane shows as text, for a plugin allowed to read the screen: one line per row
+    /// (without trailing blanks), hidden text (SGR 8) and image cells as blanks, at most `max`
+    /// bytes (cut at a line end; a line that alone is longer is cut at a character).
+    #[allow(dead_code, reason = "used by the plugin glue (next step)")]
+    pub fn screen_text(&self, max: usize) -> String {
+        use alacritty_terminal::term::cell::Flags;
+
+        let term = self.term.lock();
+        let grid = term.grid();
+        let mut out = String::new();
+        let offset = grid.display_offset() as i32;
+        for line in 0..grid.screen_lines() {
+            let row = &grid[Line(line as i32 - offset)];
+            let mut text = String::new();
+            for col in 0..grid.columns() {
+                let cell = &row[Column(col)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let hidden = cell.flags.contains(Flags::HIDDEN) || crate::search::under_image(cell);
+                text.push(if hidden || cell.c == '\0' {
+                    ' '
+                } else {
+                    cell.c
+                });
+            }
+            let text = text.trim_end();
+            if out.len() + text.len() + 1 > max {
+                if out.is_empty() {
+                    out.push_str(crate::plugin::api::cut(text, max));
+                }
+                break;
+            }
+            out.push_str(text);
+            out.push('\n');
+        }
+        out
+    }
+
     /// Visible content as text (one line per grid row, without trailing whitespace).
     #[cfg(test)]
     pub fn visible_text(&self) -> String {
@@ -940,6 +979,29 @@ mod tests {
         }
         crate::blocks::tests::feed_session(&session, "\x1b]133;A\x07$ \x1b]133;B\x07");
         session
+    }
+
+    #[test]
+    fn screen_text_hides_hidden_text_and_keeps_the_cap() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let session = Session::idle(
+            1,
+            GridSize {
+                columns: 20,
+                lines: 3,
+            },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        );
+        crate::blocks::tests::feed_session(&session, "one \x1b[8msecret\x1b[0m two\r\nline2");
+        assert_eq!(session.screen_text(1000), "one        two\nline2\n\n");
+        assert_eq!(
+            session.screen_text(16),
+            "one        two\n",
+            "cut at a line end"
+        );
+        assert_eq!(session.screen_text(5), "one  ", "a long first line is cut");
     }
 
     fn display_offset(session: &Session) -> usize {
