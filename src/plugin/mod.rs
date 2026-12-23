@@ -282,6 +282,45 @@ mod tests {
     }
 
     #[test]
+    fn only_errors_of_the_plugin_count_towards_suspending_it() {
+        let blamed = [
+            CallError::Timeout,
+            CallError::OutOfFuel,
+            CallError::Trap("unreachable".into()),
+            CallError::BadOutput("too long".into()),
+        ];
+        let not_blamed = [
+            CallError::Busy,
+            CallError::Stopped,
+            CallError::NotLoaded,
+            CallError::Crashed,
+        ];
+        for error in &blamed {
+            assert!(error.is_plugin_failure(), "{error:?}");
+        }
+        for error in &not_blamed {
+            assert!(!error.is_plugin_failure(), "{error:?}");
+        }
+        // Every message is one line; what a plugin wrote into it is cleaned and cut.
+        let detail = format!("line one\nline two\u{202e} {}", "x".repeat(500));
+        for error in blamed.iter().chain(&not_blamed).cloned().chain([
+            CallError::Trap(detail.clone()),
+            CallError::BadOutput(detail.clone()),
+        ]) {
+            let message = error.message();
+            assert!(!message.is_empty(), "{error:?}");
+            assert!(
+                !message.chars().any(crate::cleantext::is_hidden),
+                "{message:?}"
+            );
+            assert!(message.chars().count() < 200, "{message:?}");
+        }
+        assert!(CallError::Trap(detail)
+            .message()
+            .contains("line one line two x"));
+    }
+
+    #[test]
     fn shown_text_is_one_line_and_cut() {
         assert_eq!(shown("a\nb\u{202E}c", 10), "a bc");
         assert_eq!(shown("abcdef", 4), "abc…");

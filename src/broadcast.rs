@@ -341,11 +341,35 @@ mod tests {
     }
 
     #[test]
+    fn a_snippet_that_presses_enter_counts_the_line_it_runs() {
+        let snippet = |text: &str, enter: bool| PendingPaste {
+            source: 1,
+            text: text.to_owned(),
+            panes: 3,
+            snippet: Some(enter),
+        };
+        let runs = snippet("reboot", true);
+        assert_eq!(runs.effective_text(), "reboot\n");
+        assert!(needs_confirmation(&runs.effective_text(), runs.panes));
+        assert_eq!(question(&runs), "Paste 1 line into 3 panes?");
+        assert_eq!(
+            question(&snippet("a\nb", true)),
+            "Paste 2 lines into 3 panes?"
+        );
+        // Without Enter the text stays as it is: one line without a break runs nothing.
+        let typed = snippet("reboot", false);
+        assert_eq!(typed.effective_text(), "reboot");
+        assert!(!needs_confirmation(&typed.effective_text(), typed.panes));
+    }
+
+    #[test]
     fn input_line_sends_the_line_and_enter() {
         assert_eq!(input_line_bytes("uptime"), b"uptime\r");
         assert_eq!(input_line_bytes(""), b"\r");
         // Control characters never get through; a tab does.
         assert_eq!(input_line_bytes("a\nb\x1b[31m\tc\r"), b"ab[31m\tc\r");
         assert_eq!(input_line_bytes("grüße"), "grüße\r".as_bytes());
+        // DEL and the C1 controls (a single-character CSI among them) are dropped too.
+        assert_eq!(input_line_bytes("a\x7fb\u{9b}31mc\u{85}"), b"ab31mc\r");
     }
 }

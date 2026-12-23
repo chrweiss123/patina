@@ -322,6 +322,45 @@ mod tests {
     }
 
     #[test]
+    fn a_reopened_log_keeps_its_newest_readable_entries() {
+        let dir = TempDir::new();
+        let mut log = ActionLog::open(Some(dir.path()));
+        for i in 0..KEEP + 5 {
+            log.push(entry(Outcome::Ok, Some(i as u64), None));
+        }
+        drop(log);
+        // A line that was changed by hand (or cut off by a crash) is skipped.
+        let path = dir.join(FILE_NAME);
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("2025-12-22T10:40:00Z\tsend-selection\tpane.send\tseven\tsent\n");
+        text.push_str("garbage without tabs\n");
+        text.push_str(&format_line(&entry(Outcome::Held, Some(9_999), None)));
+        std::fs::write(&path, text).unwrap();
+        let log = ActionLog::open(Some(dir.path()));
+        assert_eq!(log.entries().count(), KEEP);
+        assert_eq!(log.entries().next().unwrap().pane, Some(6));
+        let newest = log.entries().next_back().unwrap();
+        assert_eq!((newest.outcome, newest.pane), (Outcome::Held, Some(9_999)));
+    }
+
+    #[test]
+    fn a_poisoned_log_still_takes_entries() {
+        let shared = ActionLog::open(None).shared();
+        let other = shared.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = other.lock().unwrap();
+            panic!("poison the lock");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        record(&shared, entry(Outcome::Refused, None, Some(2)));
+        let log = shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(log.entries().next().map(|e| e.count), Some(Some(2)));
+    }
+
+    #[test]
     fn memory_keeps_the_newest_entries() {
         let mut log = ActionLog::open(None);
         for i in 0..KEEP + 10 {

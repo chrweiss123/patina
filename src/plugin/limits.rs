@@ -101,6 +101,20 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_allows_at_least_one_event_and_survives_a_clock_going_back() {
+        let start = Instant::now() + Duration::from_secs(60);
+        let mut none = RateLimit::new(0, Duration::from_secs(1));
+        assert!(none.allow(start), "a limit of 0 counts as 1");
+        assert!(!none.allow(start));
+        // An earlier time than the last event (another thread's clock reading) never frees
+        // a place early.
+        let mut limit = RateLimit::new(1, Duration::from_secs(1));
+        assert!(limit.allow(start));
+        assert!(!limit.allow(start - Duration::from_secs(30)));
+        assert!(limit.allow(start + Duration::from_secs(1)));
+    }
+
+    #[test]
     fn three_failures_in_a_row_suspend_once() {
         let mut failures = Failures::default();
         assert!(!failures.record(true));
