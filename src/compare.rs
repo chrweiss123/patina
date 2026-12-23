@@ -15,11 +15,6 @@
 //! - [`evaluate`]: equal normalised texts form a group; the largest group is the reference.
 //!   Panes that did not answer properly go to special groups that are never the reference.
 
-#![allow(
-    dead_code,
-    reason = "used by the comparison run of the broadcast input line (stage 6c)"
-)]
-
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
@@ -115,7 +110,8 @@ impl Own {
         }
     }
 
-    /// The names, longest first (for tests and the report).
+    /// The names, longest first (for tests).
+    #[cfg(test)]
     pub fn names(&self) -> Vec<String> {
         self.names
             .iter()

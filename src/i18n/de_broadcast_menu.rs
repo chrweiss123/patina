@@ -147,7 +147,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("{time} · {count} hosts", "{time} · {count} Hosts"),
     ("{time} · 1 host", "{time} · 1 Host"),
     ("Broadcast history: {command}", "Broadcast-Verlauf: {command}"),
-    ("Broadcast history", "Broadcast-Verlauf"),
+    ("Broadcast input line", "Broadcast-Eingabezeile"),
     (
         "Keep the broadcast history after a restart",
         "Broadcast-Verlauf nach einem Neustart behalten",
@@ -168,5 +168,44 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "The broadcast history file could not be deleted: {error}",
         "Die Datei des Broadcast-Verlaufs konnte nicht gelöscht werden: {error}",
+    ),
+    // Stage 6: comparing outputs.
+    ("Comparing… {done}/{total}", "Vergleiche … {done}/{total}"),
+    ("{count} groups", "{count} Gruppen"),
+    ("Same output", "Gleiche Ausgabe"),
+    ("Result of “{command}”", "Ergebnis von „{command}“"),
+    (
+        "{time} · {panes} panes · {groups} groups",
+        "{time} · {panes} Panes · {groups} Gruppen",
+    ),
+    ("Reference", "Referenz"),
+    ("differs from line {line} on", "weicht ab Zeile {line} ab"),
+    ("Ignore numbers", "Zahlen ignorieren"),
+    ("Ignore IP addresses", "IP-Adressen ignorieren"),
+    ("Output cut at 64 KiB", "Ausgabe bei 64 KiB abgeschnitten"),
+    ("Still running after 30 s", "Läuft nach 30 s noch"),
+    ("No answer", "Keine Antwort"),
+    ("Full-screen program", "Vollbildprogramm"),
+    ("Collecting… {done}/{total}", "Sammle … {done}/{total}"),
+    ("Stop and compare", "Jetzt vergleichen"),
+    (
+        "Same output on all {count} panes.",
+        "Gleiche Ausgabe auf allen {count} Panes.",
+    ),
+    ("Differs · {group}", "Weicht ab · {group}"),
+    ("Still running", "Läuft noch"),
+    ("Full-screen", "Vollbild"),
+    ("Clear marks", "Markierungen entfernen"),
+    ("This pane is closed.", "Dieses Pane ist geschlossen."),
+    ("Show last result", "Letztes Ergebnis zeigen"),
+    ("Broadcast: show last result", "Broadcast: letztes Ergebnis zeigen"),
+    ("No output", "Keine Ausgabe"),
+    (
+        "Compare outputs after input line commands",
+        "Ausgaben nach Befehlen der Eingabezeile vergleichen",
+    ),
+    (
+        "Collects each pane's output until it is quiet for 1.5 s (at most 30 s), only in memory, and groups equal outputs. Never runs anything.",
+        "Sammelt die Ausgabe jedes Panes, bis 1,5 s Ruhe ist (höchstens 30 s), nur im Speicher, und gruppiert gleiche Ausgaben. Führt nie etwas aus.",
     ),
 ];

@@ -19,6 +19,8 @@ mod cleantext;
 mod clock;
 mod colors;
 mod compare;
+mod compare_app;
+mod compare_card;
 mod config;
 mod connection;
 mod copyfmt;
@@ -861,6 +863,8 @@ struct App {
     ring_patterns: HashMap<broadcast::RingId, Vec<String>>,
     /// The commands sent with the broadcast input line (see `broadcast_history.rs`).
     broadcast_history: broadcast_history::History,
+    /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
+    compare: compare_app::Compare,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -942,8 +946,10 @@ enum Message {
     BroadcastMenu(broadcast_menu::Message),
     /// A message of the card that chooses the panes of a broadcast.
     BroadcastPick(broadcast_pick::Msg),
-    /// A message of a broadcast card ("Save selection…").
+    /// A message of a broadcast card ("Save selection…", the comparison's result).
     BroadcastCard(broadcast_app::CardMsg),
+    /// The comparison of a broadcast command's outputs (ticks, the background result).
+    Compare(compare_app::Msg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -1482,6 +1488,7 @@ impl App {
             selections,
             ring_patterns: HashMap::new(),
             broadcast_history,
+            compare: compare_app::Compare::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
@@ -3317,6 +3324,7 @@ impl App {
             Message::BroadcastMenu(message) => return self.broadcast_menu_message(message),
             Message::BroadcastPick(message) => return self.broadcast_pick_message(message),
             Message::BroadcastCard(message) => return self.broadcast_card_message(message),
+            Message::Compare(message) => return self.compare_message(message),
         }
         Task::none()
     }
@@ -4944,8 +4952,16 @@ impl App {
             // broadcast or while renaming; the canvas shrinks by it.
             let canvas: Element<'_, Message> = if pane.has_strip(pane.ring.is_some() || maximized) {
                 let broadcast = pane.ring.is_some().then(|| {
-                    Element::from(broadcast::badge(id, pane.broadcast_excluded))
-                        .map(Message::Broadcast)
+                    let badge = Element::from(broadcast::badge(id, pane.broadcast_excluded))
+                        .map(Message::Broadcast);
+                    // A pane whose output differed in the last comparison says so beside it.
+                    match self.compare_mark(id) {
+                        Some(mark) => iced::widget::row![badge, mark]
+                            .spacing(theme::dim::space_xs())
+                            .align_y(iced::Alignment::Center)
+                            .into(),
+                        None => badge,
+                    }
                 });
                 let strip = panename::strip(
                     panename::Strip {
@@ -5128,7 +5144,16 @@ impl App {
                 .map(|line| {
                     let targets = self.input_targets(Origin::InputLine(tab.id));
                     let live = self.live_targets(&targets);
-                    Element::from(broadcast::input_bar(line, targets.len(), live))
+                    let status = self.compare.status(tab.ring()).map(|status| match status {
+                        compare_app::Status::Collecting { done, total } => {
+                            broadcast::BarStatus::Collecting { done, total }
+                        }
+                        compare_app::Status::Comparing { total } => {
+                            broadcast::BarStatus::Collecting { done: total, total }
+                        }
+                        compare_app::Status::Groups(groups) => broadcast::BarStatus::Groups(groups),
+                    });
+                    Element::from(broadcast::input_bar(line, targets.len(), live, status))
                         .map(Message::Broadcast)
                 }),
         };
@@ -5340,11 +5365,10 @@ impl App {
                     .map(Message::BroadcastPick),
             );
         }
-        if let Some(card) = &win.broadcast_card {
-            layers.push(broadcast_app::card_view(
-                card,
-                appear(anim::Key::BroadcastCard),
-            ));
+        if let Some(layer) = win.broadcast_card.as_ref().and_then(|card| {
+            broadcast_app::card_view(card, &self.compare, appear(anim::Key::BroadcastCard))
+        }) {
+            layers.push(layer);
         }
         if let Some(palette) = &win.palette {
             layers.push(
@@ -5628,6 +5652,10 @@ impl App {
         }
         if self.windows().any(|win| win.hover_focus.is_some()) {
             subscriptions.push(Subscription::run(extras_app::focus_follow_ticks));
+        }
+        // The comparison of a broadcast command looks at its panes only while it collects.
+        if self.compare.run.is_some() {
+            subscriptions.push(Subscription::run(compare_app::ticks));
         }
         // The frame tick exists only while a transition is in flight.
         if self.windows().any(|win| win.anims.is_active()) {
@@ -6678,6 +6706,10 @@ impl App {
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
         let input_line = matches!(origin, Origin::InputLine(_));
+        // The comparison of the outputs starts before anything is written.
+        if input_line {
+            self.start_compare(targets, bytes, origin);
+        }
         let mut reached = Vec::new();
         for id in targets {
             let Some(pane) = self
@@ -7106,6 +7138,7 @@ impl App {
     fn broadcast_message(&mut self, message: broadcast::Msg) -> Task<Message> {
         match message {
             broadcast::Msg::TogglePane(id) => self.toggle_excluded(id),
+            broadcast::Msg::ShowResult => return self.show_result(None),
             // The field keeps its text while the live host confirmation or the question before
             // closing tabs is open (the Enter that answers the question never sends the line).
             broadcast::Msg::Input(_) | broadcast::Msg::Submit
@@ -7678,6 +7711,9 @@ impl App {
             broadcast: palette_entries::BroadcastState {
                 on: self.tab().ring().is_some(),
                 grouped: self.tab().group.is_some(),
+                result: self.tab().ring().is_some()
+                    && self.tab().ring() == self.compare.ring
+                    && self.compare.any(),
             },
             saved_selections: self
                 .selections

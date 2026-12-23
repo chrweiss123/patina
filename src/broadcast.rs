@@ -63,6 +63,8 @@ pub enum Msg {
     Input(String),
     /// Enter in the input line: send it to all participating panes.
     Submit,
+    /// The comparison's button in the input bar: show its result.
+    ShowResult,
     /// Answer of the paste confirmation.
     ConfirmPaste,
     CancelPaste,
@@ -224,7 +226,21 @@ pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
 /// The input line row at the bottom of a broadcasting tab: a copper-bordered
 /// card with the broadcast icon, the field, the number of target panes, how many of them
 /// are live (in red, when any is) and "Send".
-pub fn input_bar(line: &InputLine, panes: usize, live: usize) -> Element<'_, Msg> {
+/// What the input bar says about the comparison of the last command's outputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarStatus {
+    /// "Comparing… 2/6" (collecting, then comparing).
+    Collecting { done: usize, total: usize },
+    /// Done: a button with the number of groups ("Same output" for one).
+    Groups(usize),
+}
+
+pub fn input_bar(
+    line: &InputLine,
+    panes: usize,
+    live: usize,
+    status: Option<BarStatus>,
+) -> Element<'_, Msg> {
     let t = theme::tokens();
     let count = panes.to_string();
     let placeholder = fill(tr("Send to {panes} panes"), &[("panes", &count)]);
@@ -254,6 +270,28 @@ pub fn input_bar(line: &InputLine, panes: usize, live: usize) -> Element<'_, Msg
             .color(t.text_tertiary),
     ]
     .extend(live)
+    .extend(status.map(|status| {
+        match status {
+            BarStatus::Collecting { done, total } => Element::from(
+                text(fill(
+                    tr("Comparing… {done}/{total}"),
+                    &[("done", &done.to_string()), ("total", &total.to_string())],
+                ))
+                .size(theme::dim::font_small())
+                .color(t.text_tertiary),
+            ),
+            BarStatus::Groups(groups) => {
+                let label = if groups == 0 {
+                    tr("Show last result").to_owned()
+                } else if groups == 1 {
+                    tr("Same output").to_owned()
+                } else {
+                    fill(tr("{count} groups"), &[("count", &groups.to_string())])
+                };
+                overlay::compact_action(label, ButtonKind::Soft, Some(Msg::ShowResult))
+            }
+        }
+    }))
     .push(overlay::action(
         tr("Send"),
         ButtonKind::Copper,
@@ -321,6 +359,21 @@ pub fn confirm_dialog(pending: &PendingPaste, anim: f32, shown: Option<usize>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_input_bar_shows_the_comparison() {
+        let _ = crate::view::measure_cell(14.0);
+        let line = InputLine::new();
+        for status in [
+            None,
+            Some(BarStatus::Collecting { done: 1, total: 3 }),
+            Some(BarStatus::Groups(0)),
+            Some(BarStatus::Groups(1)),
+            Some(BarStatus::Groups(4)),
+        ] {
+            let _ = input_bar(&line, 3, 1, status);
+        }
+    }
 
     #[test]
     fn fan_out_reaches_included_panes_only() {

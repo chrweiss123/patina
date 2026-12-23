@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The sections "Saved broadcast selections" and "Broadcast history" on the "Hosts &
+//! The sections "Saved broadcast selections" and "Broadcast input line" on the "Hosts &
 //! Broadcast" page.
 //!
 //! The selections are the application's (`broadcast_saved::Store`, its own file): the page
 //! shows a copy and hands every change to the application as the whole new list
 //! ([`Request::Selections`]); the application writes the file and gives the page the list
-//! back (an error too, see [`State::saved`]). The history's file is a setting
-//! (`broadcast.history_file`); clearing it is a [`Request::ClearHistory`].
+//! back (an error too, see [`State::saved`]). Comparing outputs and the history's file are
+//! settings (`broadcast.compare_outputs`, `broadcast.history_file`); clearing the history is
+//! a [`Request::ClearHistory`].
 
 use iced::widget::{column, container, row, space, text};
 use iced::{Element, Length};
@@ -198,7 +199,7 @@ fn msg(msg: Msg) -> Message {
     Message::Selections(msg)
 }
 
-/// The sections "Saved broadcast selections" and "Broadcast history".
+/// The sections "Saved broadcast selections" and "Broadcast input line".
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     column![selections_view(state), history_view(state, settings)]
         .spacing(dim::space_xxl())
@@ -206,7 +207,8 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
         .into()
 }
 
-/// The section "Broadcast history": keep it after a restart, clear it.
+/// The section "Broadcast input line": compare the outputs, keep the history after a
+/// restart, clear it.
 fn history_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let mut clear = row![]
         .spacing(dim::space_m())
@@ -220,8 +222,19 @@ fn history_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
         Some(msg(Msg::ClearHistory)),
     ));
     section(
-        Some(tr("Broadcast history")),
+        Some(tr("Broadcast input line")),
         vec![
+            setting(
+                tr("Compare outputs after input line commands").to_owned(),
+                Some(
+                    tr("Collects each pane's output until it is quiet for 1.5 s (at most 30 s), only in memory, and groups equal outputs. Never runs anything.")
+                        .to_owned(),
+                ),
+                switch(
+                    settings.broadcast.compare_outputs,
+                    Change::BroadcastCompareOutputs,
+                ),
+            ),
             setting(
                 tr("Keep the broadcast history after a restart").to_owned(),
                 Some(

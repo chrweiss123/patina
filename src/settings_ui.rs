@@ -184,6 +184,8 @@ pub enum Change {
     ConfirmCommands(Vec<String>),
     /// Keep the broadcast history in a file too.
     BroadcastHistoryFile(bool),
+    /// Compare the outputs of broadcast input-line commands.
+    BroadcastCompareOutputs(bool),
     /// Replaces all shortcut overrides (action ID → chord).
     Keys(std::collections::BTreeMap<String, String>),
     /// The colour scheme of the profile at this index of the list (`None`: the global one).
@@ -245,6 +247,7 @@ impl Change {
             Change::LivePattern(value) => settings.broadcast.live_pattern = value,
             Change::ConfirmCommands(value) => settings.broadcast.confirm_commands = value,
             Change::BroadcastHistoryFile(value) => settings.broadcast.history_file = value,
+            Change::BroadcastCompareOutputs(value) => settings.broadcast.compare_outputs = value,
             Change::Keys(value) => settings.keys = value,
             Change::ProfileScheme(index, value) => {
                 if let Some(profile) = settings.profiles.list.get_mut(index) {
@@ -1221,6 +1224,10 @@ mod tests {
             (
                 Change::BroadcastHistoryFile(true),
                 Box::new(|s| s.broadcast.history_file = true),
+            ),
+            (
+                Change::BroadcastCompareOutputs(false),
+                Box::new(|s| s.broadcast.compare_outputs = false),
             ),
             (
                 Change::Extras(crate::extras::Extras {

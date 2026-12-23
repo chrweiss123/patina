@@ -816,7 +816,8 @@ Enter chooses, Esc closes it:
   [Saved selections and the broadcast history](#saved-selections-and-the-broadcast-history)).
 - While a broadcast is on, it shows "Broadcast to 3 of 4 panes", one check
   box per pane (Space or Enter leaves a pane out or takes it back in; the menu
-  stays open), "Add more panes…", "Click panes…", "Save selection…", the
+  stays open), "Add more panes…", "Click panes…", "Save selection…", "Show
+  last result" (see [Comparing the outputs](#comparing-the-outputs)), the
   recent commands and "Stop broadcast", where Enter lands.
 - Several broadcasts can run side by side, for example one per tab; a pane
   takes part in one at most. A pane split off a participating pane joins its
@@ -909,6 +910,35 @@ Hosts & Broadcast → "Broadcast history") is on: then the 200 newest are also
 kept in `~/.local/state/patina/broadcast-history.json`, readable only by you.
 Switching the setting off deletes that file; "Clear broadcast history"
 forgets everything.
+
+### Comparing the outputs
+
+After a command of the input line that goes to two panes or more, Patina
+collects what each pane prints, only in memory, until the pane has been quiet
+for 1.5 seconds after a new prompt (at most 30 seconds, or until the pane
+ends), and groups equal outputs. The input bar counts the panes meanwhile
+("Comparing… 4/6") and then shows "Same output" or "3 groups"; the largest
+group is the reference, and every pane whose output differs gets a pill
+"Differs · B" beside its "Broadcast" pill ("No answer", "Still running" or
+"Full-screen" for panes that ended, timed out or ran a full-screen program).
+Nothing opens by itself: the button in the bar, a pill, "Show last result"
+in the broadcast menu or "Broadcast: show last result" in the palette open
+the result card.
+
+- What naturally differs between hosts does not count: each pane's own host
+  names and addresses, dates, times and process ids. "Ignore numbers" and
+  "Ignore IP addresses" in the card group again without numbers or any
+  addresses.
+- The output is what came after the echo of the command and before the next
+  prompt; with Patina's shell integration the shell marks it exactly.
+- The card lists each group with its panes and the first lines of its output
+  ("B · 1 pane · differs from line 3 on"). A pane's chip shows that pane, in
+  whatever window and tab it is; the card never types anything. "Stop and
+  compare" stops waiting for slow panes, "Clear marks" removes the pills.
+- The output is kept for one command at a time, at most 64 KiB per pane, and
+  is dropped with the next command or when the broadcast ends; it is never
+  written anywhere. Settings → Hosts & Broadcast → "Compare outputs after
+  input line commands" switches it off.
 
 ### Host quick picker
 
@@ -1461,6 +1491,7 @@ confirm_commands = [
     # ...
 ]
 history_file = false       # keep the broadcast history across restarts
+compare_outputs = true     # compare the outputs of input line commands
 
 [extras]                   # all off by default; see Extras
 clean_paste = false        # typographic quotes, dashes and odd spaces become plain ones when pasting
@@ -1484,6 +1515,7 @@ confirm_close_running = false # closing asks while a program other than the shel
 | `broadcast.live_pattern`     | `"-live-"`      | Which hosts are live, see [Live hosts](#live-hosts); `""` = none |
 | `broadcast.confirm_commands` | built-in list   | Commands that ask before they run on a live host; `[]` = none |
 | `broadcast.history_file`     | `false`         | Also keep the broadcast history in a file, so it survives a restart |
+| `broadcast.compare_outputs`  | `true`          | Compare the outputs after an input line command to two panes or more |
 
 - `version` is the schema version (currently `1`).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord

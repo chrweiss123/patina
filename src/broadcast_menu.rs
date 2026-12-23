@@ -49,6 +49,8 @@ pub enum Choice {
     /// Put the command of the broadcast history entry with this number into the input line
     /// (never sends it).
     Recall(u64),
+    /// The result card of the last comparison of outputs.
+    ShowResult,
 }
 
 /// Most saved selections the menu lists (the palette has them all).
@@ -102,6 +104,8 @@ pub struct Context {
     pub saved: Vec<Saved>,
     /// The newest commands of the broadcast history.
     pub recent: Vec<Recent>,
+    /// The broadcast has a comparison of outputs to show.
+    pub result: bool,
 }
 
 /// A row of the menu: a heading (no choice) or something to choose.
@@ -208,6 +212,13 @@ pub fn rows(context: &Context) -> Vec<Row> {
         String::new(),
         Choice::Save,
     ));
+    if context.result {
+        rows.push(Row::choice(
+            tr("Show last result"),
+            String::new(),
+            Choice::ShowResult,
+        ));
+    }
     recent_rows(&context.recent, &mut rows);
     rows.push(Row::choice(
         tr("Stop broadcast"),
@@ -803,6 +814,25 @@ mod tests {
         assert_eq!(built[stop - 1].choice, Some(Choice::Recall(4)));
         assert_eq!(built[stop - 6].label, "Recent commands");
         assert_eq!(default_row(&built), Some(stop));
+        // A comparison to show: "Show last result" after "Save selection…".
+        let with_result = Context {
+            result: true,
+            recent: Vec::new(),
+            ..on.clone()
+        };
+        let built = rows(&with_result);
+        let save = built
+            .iter()
+            .position(|row| row.choice == Some(Choice::Save))
+            .unwrap();
+        assert_eq!(built[save + 1].choice, Some(Choice::ShowResult));
+        assert_eq!(built[save + 1].label, "Show last result");
+        assert!(!rows(&Context {
+            result: true,
+            ..Context::default()
+        })
+        .iter()
+        .any(|row| row.choice == Some(Choice::ShowResult)));
         // An empty history: no heading.
         assert!(!rows(&Context::default())
             .iter()
@@ -820,6 +850,9 @@ mod tests {
             include_str!("broadcast_save.rs"),
             include_str!("settings_selections.rs"),
             include_str!("broadcast_history.rs"),
+            include_str!("broadcast.rs"),
+            include_str!("compare_app.rs"),
+            include_str!("compare_card.rs"),
         ] {
             let source = crate::i18n::tests::join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {

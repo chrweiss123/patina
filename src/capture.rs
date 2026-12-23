@@ -11,11 +11,6 @@
 //! came" still work. Nothing is ever written anywhere: `take` hands the bytes over and forgets
 //! them.
 
-#![allow(
-    dead_code,
-    reason = "armed by the comparison run of the broadcast input line (stage 6c)"
-)]
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
@@ -155,6 +150,7 @@ impl Tap {
     }
 
     /// Whether the tap collects for a run.
+    #[cfg(test)]
     pub fn armed(&self) -> bool {
         self.armed.load(Ordering::Acquire)
     }

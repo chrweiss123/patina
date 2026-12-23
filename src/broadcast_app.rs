@@ -24,6 +24,7 @@ use crate::keymap::Action;
 use crate::session::PaneId;
 use crate::view::CellMetrics;
 use crate::{cleantext, clock, guard, session_state, settings_selections, settings_ui, titlebar};
+use crate::{compare_app, compare_card};
 use crate::{urlhost, windows::WinKey};
 use crate::{App, Message, Pane, Tab};
 
@@ -38,20 +39,29 @@ const COMMAND_CHARS: usize = 48;
 pub(crate) enum Card {
     /// "Save selection…".
     Save(SaveCard),
+    /// The result of comparing the outputs (see `compare_app.rs`).
+    Result(compare_card::State),
 }
 
 /// A message of a broadcast card.
 #[derive(Clone, Debug)]
 pub(crate) enum CardMsg {
     Save(broadcast_save::Msg),
+    Result(compare_card::Msg),
 }
 
-/// The open broadcast card as a layer over the window.
-pub(crate) fn card_view(card: &Card, anim: f32) -> Element<'_, Message> {
+/// The open broadcast card as a layer over the window (`None`: nothing to show).
+pub(crate) fn card_view<'a>(
+    card: &'a Card,
+    compare: &'a compare_app::Compare,
+    anim: f32,
+) -> Option<Element<'a, Message>> {
     match card {
-        Card::Save(card) => card
-            .view(anim)
-            .map(|msg| Message::BroadcastCard(CardMsg::Save(msg))),
+        Card::Save(card) => Some(
+            card.view(anim)
+                .map(|msg| Message::BroadcastCard(CardMsg::Save(msg))),
+        ),
+        Card::Result(state) => compare_app::card_view(state, compare, anim),
     }
 }
 
@@ -206,8 +216,8 @@ impl App {
     /// Closes the input lines of tabs without a broadcast; a window whose visible tab has no
     /// input line any more gives the keys back to its terminal.
     pub(crate) fn prune_input_lines(&mut self) {
-        // The patterns of broadcasts that ended are forgotten.
-        if !self.ring_patterns.is_empty() {
+        // The patterns and the comparison of broadcasts that ended are forgotten.
+        if !self.ring_patterns.is_empty() || self.compare.ring.is_some() {
             let alive: HashSet<RingId> = self
                 .windows()
                 .flat_map(|win| win.tabs.iter())
@@ -215,6 +225,7 @@ impl App {
                 .filter_map(|(_, pane)| pane.ring.map(|ring| ring.id))
                 .collect();
             self.ring_patterns.retain(|ring, _| alive.contains(ring));
+            self.compare_ring_check(|ring| alive.contains(&ring));
         }
         for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
             for tab in &mut win.tabs {
@@ -730,6 +741,11 @@ impl App {
                 let outcome = card.update(msg);
                 self.save_card_outcome(outcome);
             }
+            CardMsg::Result(msg) => {
+                if matches!(self.w.broadcast_card, Some(Card::Result(_))) {
+                    return self.compare_card_message(msg);
+                }
+            }
         }
         Task::none()
     }
@@ -743,6 +759,13 @@ impl App {
                 self.save_card_outcome(outcome);
                 task.map(|msg| Message::BroadcastCard(CardMsg::Save(msg)))
             }
+            // The result card only reads: Escape and Enter close it.
+            Some(Card::Result(_)) => match key {
+                Key::Named(
+                    iced::keyboard::key::Named::Escape | iced::keyboard::key::Named::Enter,
+                ) => self.compare_card_message(compare_card::Msg::Close),
+                _ => Task::none(),
+            },
             None => Task::none(),
         }
     }
@@ -988,6 +1011,7 @@ impl App {
                 Vec::new()
             },
             recent: self.menu_recent(),
+            result: ring.is_some() && ring == self.compare.ring && self.compare.any(),
         };
         (context, ring)
     }
@@ -1067,6 +1091,7 @@ impl App {
                 return self
                     .settings_message(settings_ui::Message::Select(settings_ui::Category::Hosts));
             }
+            Choice::ShowResult => return self.show_result(None),
             Choice::Recall(seq) => {
                 if let Some(entry) = self.broadcast_history.find(seq) {
                     let command = entry.command.clone();
@@ -1685,7 +1710,7 @@ mod tests {
     fn save_card(app: &App) -> &SaveCard {
         match app.w.broadcast_card.as_ref() {
             Some(Card::Save(card)) => card,
-            None => panic!("the save card is open"),
+            _ => panic!("the save card is open"),
         }
     }
 

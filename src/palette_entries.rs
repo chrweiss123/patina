@@ -298,6 +298,8 @@ pub struct BroadcastState {
     pub on: bool,
     /// The tab belongs to a host group.
     pub grouped: bool,
+    /// Its broadcast has a comparison of outputs to show.
+    pub result: bool,
 }
 
 /// The visible tab as its palette entries need it.
@@ -583,6 +585,13 @@ fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     // With a broadcast on, the card opens pre-checked with its members.
     offered.push(("broadcast:pick", "Broadcast: choose panes…", Choice::Pick));
     offered.push(("broadcast:click", "Broadcast: click panes…", Choice::Click));
+    if state.on && state.result {
+        offered.push((
+            "broadcast:result",
+            "Broadcast: show last result",
+            Choice::ShowResult,
+        ));
+    }
     let other = i18n::other_language();
     for (id, english, choice) in offered {
         out.push(PaletteEntry {
@@ -1358,7 +1367,11 @@ mod tests {
         let keymap = Keymap::default();
         let offered = |on: bool, grouped: bool| {
             build(&Snapshot {
-                broadcast: BroadcastState { on, grouped },
+                broadcast: BroadcastState {
+                    on,
+                    grouped,
+                    result: false,
+                },
                 ..snapshot(&keymap)
             })
             .into_iter()
@@ -1404,6 +1417,21 @@ mod tests {
             ]
         );
         assert_eq!(Kind::Broadcast.tag(), Some("Broadcast"));
+        // The last comparison's result while the broadcast is on.
+        let entries = build(&Snapshot {
+            broadcast: BroadcastState {
+                on: true,
+                grouped: false,
+                result: true,
+            },
+            ..snapshot(&keymap)
+        });
+        let result = entries
+            .iter()
+            .find(|entry| entry.id == "broadcast:result")
+            .expect("the result's entry");
+        assert_eq!(result.title, "Broadcast: show last result");
+        assert_eq!(result.command, Command::Broadcast(Choice::ShowResult));
         // One entry per saved selection, with its summary.
         let entries = build(&Snapshot {
             saved_selections: vec![SelectionInfo {
