@@ -359,6 +359,25 @@ fn action_button<'a>(label: &str, on_press: Option<Msg>, kind: ButtonKind) -> El
     button_of(label, kind, on_press.map(msg))
 }
 
+/// Line height of a text input as a multiple of its font size (iced's default).
+const INPUT_LINE_HEIGHT: f32 = 1.3;
+
+/// Vertical padding of the path field, so that it is exactly as high as the button next to it
+/// (`dim::control_height()`).
+fn path_field_padding_y() -> f32 {
+    ((dim::control_height() - dim::font_ui() * INPUT_LINE_HEIGHT) / 2.0).max(0.0)
+}
+
+/// The button next to the path field: as high as the field and with its corner radius.
+fn field_button<'a>(label: &str, on_press: Option<Msg>) -> Element<'a, Message> {
+    let on_press = on_press.map(msg);
+    focus::control(
+        overlay::action(label.to_owned(), ButtonKind::Secondary, on_press.clone()),
+        Spec::press(on_press),
+        dim::radius_button_large(),
+    )
+}
+
 /// A small round label.
 fn pill<'a>(label: &str, kind: PillKind) -> Element<'a, Message> {
     container(
@@ -503,7 +522,7 @@ fn install_section(state: &State) -> Element<'_, Message> {
         .on_input(|text| msg(Msg::Path(text)))
         .on_submit(msg(Msg::Load))
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([path_field_padding_y(), dim::space_l()])
         .width(Length::Fill)
         .style(overlay::input_style(dim::radius_button_large()));
     let input = focus::control(
@@ -512,9 +531,9 @@ fn install_section(state: &State) -> Element<'_, Message> {
         dim::radius_button_large(),
     );
     let load = if state.data.inspecting {
-        action_button(tr("Checking…"), None, ButtonKind::Secondary)
+        field_button(tr("Checking…"), None)
     } else {
-        action_button(tr("Load"), Some(Msg::Load), ButtonKind::Secondary)
+        field_button(tr("Load"), Some(Msg::Load))
     };
     rows.push(
         row![input, load]
@@ -842,6 +861,12 @@ fn log_section(state: &State) -> Element<'_, Message> {
 mod tests {
     use super::*;
     use crate::plugin::actlog::Outcome;
+
+    #[test]
+    fn the_path_field_is_as_high_as_the_load_button() {
+        let field = dim::font_ui() * INPUT_LINE_HEIGHT + 2.0 * path_field_padding_y();
+        assert!((field - dim::control_height()).abs() < 0.01, "{field}");
+    }
 
     fn review(trust: Trust) -> ReviewInfo {
         ReviewInfo {

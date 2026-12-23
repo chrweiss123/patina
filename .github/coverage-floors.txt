@@ -2,75 +2,75 @@
 # "Coverage": "<path> <minimum line %>". A file below its floor gets a warning in the job, the
 # job itself never fails for coverage.
 #
-# Provisional: these are the targets of the coverage plan, not measured values yet. Once a CI
-# run has measured them, a file above its target gets the measured value minus 2 points
-# (rounded down); a file below gets tests, or a lower floor with the reason next to it.
+# Each floor is the line coverage measured in CI (run 51318976319, version 0.8.0) minus 2 points,
+# rounded down, so small changes do not warn but a real drop does. Raise a floor when tests are
+# added; lower one only with the reason next to it.
 
 # Parsers of untrusted input
-src/osc133.rs 85
-src/tap.rs 85
-src/userhost.rs 85
-src/hyperlinks.rs 85
-src/links.rs 85
-src/urlhost.rs 85
-src/keymap.rs 85
-src/hosts/ssh_config.rs 85
-src/hosts/paste.rs 85
-src/hosts/lists.rs 85
-src/themefile.rs 85
-src/graphics/kitty.rs 85
-src/graphics/sixel.rs 85
-src/graphics/decode.rs 85
-src/graphics/mod.rs 85
-src/meter/sample.rs 85
-src/instance.rs 85
-src/plugin/manifest.rs 85
-src/plugin/archive.rs 85
+src/osc133.rs 93
+src/tap.rs 88
+src/userhost.rs 97
+src/hyperlinks.rs 97
+src/links.rs 92
+src/urlhost.rs 94
+src/keymap.rs 96
+src/hosts/ssh_config.rs 92
+src/hosts/paste.rs 98
+src/hosts/lists.rs 95
+src/themefile.rs 94
+src/graphics/kitty.rs 96
+src/graphics/sixel.rs 95
+src/graphics/decode.rs 93
+src/graphics/mod.rs 94
+src/meter/sample.rs 97
+src/instance.rs 84
+src/plugin/manifest.rs 91
+src/plugin/archive.rs 92
 
 # Updater (the network glue is not run by the tests)
-src/updater.rs 70
+src/updater.rs 81
 
 # Configuration and files
-src/config.rs 85
-src/profiles.rs 85
-src/snippets.rs 85
-src/layouts.rs 85
-src/hosts/files.rs 85
-src/logging.rs 85
-src/recorder.rs 75
+src/config.rs 96
+src/profiles.rs 95
+src/snippets.rs 96
+src/layouts.rs 96
+src/hosts/files.rs 86
+src/logging.rs 91
+src/recorder.rs 94
 
 # Session and windows
-src/session_state.rs 85
-src/session.rs 70
-src/windows.rs 70
+src/session_state.rs 96
+src/session.rs 96
+src/windows.rs 93
 
 # Broadcast and the live-host guard
-src/broadcast.rs 85
-src/guard.rs 85
-src/group.rs 85
+src/broadcast.rs 70  # measured 72.8 %: the rest is view code (badge, input_bar), not drawn in tests
+src/guard.rs 97
+src/group.rs 98
 
 # Snippets bound to hosts
-src/snippet_scope.rs 90
-src/snippet_card.rs 90
+src/snippet_scope.rs 98
+src/snippet_card.rs 94
 
 # Paste and copy cleanup
-src/cleantext.rs 90
-src/keys.rs 85
-src/selection_text.rs 85
-src/copyfmt.rs 85
+src/cleantext.rs 97
+src/keys.rs 94
+src/selection_text.rs 98
+src/copyfmt.rs 98
 
 # Plugins: runtime, rights, rate limits, action log
-src/plugin/mod.rs 75
-src/plugin/api.rs 75
-src/plugin/install.rs 75
-src/plugin/trust.rs 75
-src/plugin/limits.rs 75
-src/plugin/actlog.rs 75
-src/plugin/source.rs 75
-src/plugin_app.rs 75
+src/plugin/mod.rs 92
+src/plugin/api.rs 95
+src/plugin/install.rs 89
+src/plugin/trust.rs 97
+src/plugin/limits.rs 98
+src/plugin/actlog.rs 95
+src/plugin/source.rs 96
+src/plugin_app.rs 74
 
 # Smaller pieces of 0.8 (host links, progress reports, quit signals)
-src/hostlinks.rs 85
-src/progress.rs 85
+src/hostlinks.rs 97
+src/progress.rs 97
 # The signal handler itself only runs on a real signal; the tests cover the pipe around it.
-src/quit_signal.rs 60
+src/quit_signal.rs 62
