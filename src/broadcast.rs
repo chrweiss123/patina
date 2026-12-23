@@ -222,8 +222,9 @@ pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
 }
 
 /// The input line row at the bottom of a broadcasting tab: a copper-bordered
-/// card with the broadcast icon, the field, the number of target panes and "Send".
-pub fn input_bar(line: &InputLine, panes: usize) -> Element<'_, Msg> {
+/// card with the broadcast icon, the field, the number of target panes, how many of them
+/// are live (in red, when any is) and "Send".
+pub fn input_bar(line: &InputLine, panes: usize, live: usize) -> Element<'_, Msg> {
     let t = theme::tokens();
     let count = panes.to_string();
     let placeholder = fill(tr("Send to {panes} panes"), &[("panes", &count)]);
@@ -236,14 +237,28 @@ pub fn input_bar(line: &InputLine, panes: usize) -> Element<'_, Msg> {
         .padding(0)
         .width(Length::Fill)
         .style(overlay::bare_input_style);
+    // Live hosts among the targets (also in hidden tabs and other windows) are named here.
+    let live = (live > 0).then(|| {
+        Element::from(
+            text(fill(tr("{count} live"), &[("count", &live.to_string())]))
+                .size(theme::dim::font_small())
+                .font(fonts::UI_SEMIBOLD)
+                .color(t.live_text),
+        )
+    });
     let content = row![
         icons::icon(Glyph::Broadcast, t.copper_text, theme::dim::scaled(16.0)),
         field,
         text(fill(tr("to {panes} panes"), &[("panes", &count)]))
             .size(theme::dim::font_small())
             .color(t.text_tertiary),
-        overlay::action(tr("Send"), ButtonKind::Copper, Some(Msg::Submit)),
     ]
+    .extend(live)
+    .push(overlay::action(
+        tr("Send"),
+        ButtonKind::Copper,
+        Some(Msg::Submit),
+    ))
     .spacing(theme::dim::scaled(10.0))
     .align_y(iced::Alignment::Center);
     container(content)

@@ -226,8 +226,9 @@ pub struct TabLabel {
     pub live: bool,
     /// The tab belongs to a host group (broadcast spans the group's tabs).
     pub grouped: bool,
-    /// Broadcast is switched on for the tab.
-    pub broadcasting: bool,
+    /// Panes of the tab take part in a broadcast (which may span tabs and windows): how many
+    /// of them receive the input. `None`: none takes part.
+    pub broadcast: Option<usize>,
     /// How much the tab counts as hovered (0..1): 1 or 0 at rest, between while it fades.
     pub hover: f32,
     /// How much the tab counts as the active one (0..1), likewise.
@@ -276,7 +277,7 @@ impl TabLabel {
     pub fn status(&self) -> TabStatus {
         if self.live {
             TabStatus::Live
-        } else if self.grouped || self.broadcasting {
+        } else if self.grouped || self.broadcast.is_some() {
             TabStatus::Broadcast
         } else {
             TabStatus::Normal
@@ -741,6 +742,9 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
     let hovered = bar.hovered == Some(tab.id);
     // A pinned tab has no close button (closing it takes its menu or the shortcut).
     let show_close = (active || hovered) && !tab.pinned;
+    // How many of its panes receive a broadcast: a copper chip after the title (a pinned tab
+    // shows only its status dot).
+    let receiving = tab.broadcast.filter(|_| !tab.pinned);
     let room = if tab.pinned {
         pinned_title_width(width)
     } else {
@@ -749,7 +753,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         dim::scaled(12.0) + dim::space_m()
     } else {
         0.0
-    };
+    } - receiving.map_or(0.0, |count| count_chip_width(count) + dim::space_m());
     let label = text(fit_title(&tab.title, room, dim::font_ui()))
         .size(dim::font_ui())
         .font(if active {
@@ -818,6 +822,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         Space::new().width(close_size).height(close_size).into()
     };
     let mut content = row![status_dot(tab.status()), label];
+    content = content.extend(receiving.map(count_chip));
     content = content.extend(lock);
     if !tab.pinned {
         content = content.push(close);
@@ -836,7 +841,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         hover: tab.hover,
         select: tab.select,
         dragged,
-        broadcasting: tab.broadcasting,
+        broadcasting: tab.broadcast.is_some(),
     };
     let body = container(content)
         .width(width)
@@ -883,6 +888,30 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         area.on_middle_press(Event::CloseTab(tab.id))
     };
     lifted(area.into(), tab, width)
+}
+
+/// Width of the broadcast count chip of a tab.
+fn count_chip_width(count: usize) -> f32 {
+    let digits = count.max(1).ilog10() as f32 + 1.0;
+    dim::scaled(10.0) + digits * dim::scaled(7.0)
+}
+
+/// The number of panes of a tab that receive a broadcast, in a small copper chip.
+fn count_chip(count: usize) -> Element<'static, Event> {
+    let t = theme::tokens();
+    container(
+        text(count.to_string())
+            .size(dim::font_small())
+            .font(fonts::UI_SEMIBOLD)
+            .color(t.copper_text)
+            .wrapping(text::Wrapping::None),
+    )
+    .width(count_chip_width(count))
+    .height(dim::scaled(16.0))
+    .center_x(count_chip_width(count))
+    .center_y(dim::scaled(16.0))
+    .style(theme::pill_style(theme::PillKind::Copper))
+    .into()
 }
 
 /// The progress its programs report: a thin bar at the top edge of the tab, as long as the
@@ -1504,7 +1533,7 @@ mod tests {
             title: String::new(),
             live,
             grouped,
-            broadcasting,
+            broadcast: broadcasting.then_some(2),
             hover: 0.0,
             select: 0.0,
             finished: None,
@@ -1516,6 +1545,21 @@ mod tests {
             progress: None,
             bell: false,
         }
+    }
+
+    #[test]
+    fn the_broadcast_count_chip_grows_with_its_digits() {
+        assert!(count_chip_width(0) == count_chip_width(9));
+        assert!(count_chip_width(9) < count_chip_width(10));
+        assert!(count_chip_width(99) < count_chip_width(100));
+        let _ = count_chip(0);
+        let _ = count_chip(128);
+        // A tab whose broadcasting panes are all left out is still a broadcasting tab.
+        let muted = TabLabel {
+            broadcast: Some(0),
+            ..label(false, false, false)
+        };
+        assert_eq!(muted.status(), TabStatus::Broadcast);
     }
 
     #[test]

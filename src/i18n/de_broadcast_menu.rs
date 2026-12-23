@@ -61,4 +61,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Enter applies · Esc cancels",
         "Enter übernimmt · Esc bricht ab",
     ),
+    // Across tabs and windows
+    ("{count} live", "{count} Live"),
 ];

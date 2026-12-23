@@ -52,6 +52,17 @@ pub(crate) fn leave_rings(tab: &mut Tab, metrics: CellMetrics) {
     }
 }
 
+/// How many panes of `tab` receive a broadcast (`None`: none of them takes part in one), for
+/// the count chip of its tab.
+pub(crate) fn receiving(tab: &Tab) -> Option<usize> {
+    tab.broadcasting().then(|| {
+        tab.panes
+            .iter()
+            .filter(|(_, pane)| pane.ring.is_some() && !pane.broadcast_excluded)
+            .count()
+    })
+}
+
 /// How the broadcast menu and the selection name a pane: its host, else its name, else the
 /// title its program set, else `#id`; on one line, shortened in the middle.
 pub(crate) fn member_label(pane: &Pane) -> String {
@@ -205,6 +216,17 @@ impl App {
     /// its hosts (the ssh/tsh in it, the host its prompt shows) matches the live pattern.
     pub(crate) fn shows_live(&self, tab: &Tab, pane: &Pane) -> bool {
         self.pane_facts(tab, pane).live
+    }
+
+    /// How many of `targets` (in any window) are shown as live, for the input line.
+    pub(crate) fn live_targets(&self, targets: &[PaneId]) -> usize {
+        targets
+            .iter()
+            .filter(|id| {
+                self.tab_and_pane(**id)
+                    .is_some_and(|(tab, pane)| self.shows_live(tab, pane))
+            })
+            .count()
     }
 
     /// What the pattern filter of the selection knows about `pane` (of `tab`).
@@ -1088,6 +1110,153 @@ mod tests {
         app.pick_click = None;
         type_into(&mut app, "e");
         assert_eq!(app.any_pane(focused).unwrap().line.line(), "e");
+    }
+
+    // ---- Across tabs and windows ----
+
+    fn screen(app: &App, id: PaneId) -> String {
+        app.any_pane(id).expect("pane").session.visible_text()
+    }
+
+    fn shows(app: &App, id: PaneId, output: &str) -> bool {
+        screen(app, id)
+            .lines()
+            .any(|line| line.ends_with(output) && !line.contains("echo"))
+    }
+
+    /// Waits until every pane of `ids` shows `output`.
+    fn wait_for(app: &App, ids: &[PaneId], output: &str) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            if ids.iter().all(|id| shows(app, *id, output)) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    /// Nothing shows up in `ids` for a moment.
+    fn silent(app: &App, ids: &[PaneId], output: &str) -> bool {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        ids.iter().all(|id| !shows(app, *id, output))
+    }
+
+    /// Two windows: `a` in the first, `b` and `c` in the second (one tab each); the first
+    /// window is the current one, and `a` and `b` broadcast.
+    fn ring_over_two_windows() -> (App, WinKey, WinKey, [PaneId; 3], RingId) {
+        let (mut app, first, second) = two_windows();
+        app.split_focused(Axis::Vertical);
+        let (a, b) = (first_pane(&app, first), first_pane(&app, second));
+        let c = tab_pane_ids(app.tab())[1];
+        let ring = app.start_ring(&[a, b], false);
+        app.make_current(first);
+        assert!(app.make_acting(first));
+        (app, first, second, [a, b, c], ring)
+    }
+
+    fn send_line(app: &mut App, line: &str) {
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(line.to_owned())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+    }
+
+    #[test]
+    fn typing_and_the_input_line_reach_the_members_in_other_windows() {
+        let (mut app, _, second, [a, b, c], _) = ring_over_two_windows();
+        assert_eq!(app.focused().id, a);
+        type_into(&mut app, "echo tw-$((2*7))");
+        named(&mut app, iced::keyboard::key::Named::Enter);
+        assert!(wait_for(&app, &[a, b], "tw-14"), "{}", screen(&app, b));
+        assert!(silent(&app, &[c], "tw-14"));
+        // The input line of the first window sends to the second one too.
+        let _ = app.toggle_input_line();
+        let tab = app.tab().id;
+        assert_eq!(app.input_targets(Origin::InputLine(tab)), [a, b]);
+        send_line(&mut app, "echo il-$((3*5))");
+        assert!(wait_for(&app, &[a, b], "il-15"));
+        // A pane left out in the second window gets nothing.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(b)));
+        assert_eq!(app.input_targets(Origin::InputLine(tab)), [a]);
+        send_line(&mut app, "echo ex-$((4*4))");
+        assert!(wait_for(&app, &[a], "ex-16"));
+        assert!(silent(&app, &[b, c], "ex-16"));
+        // The tabs count their receiving panes; the input bar is drawn with them.
+        assert_eq!(receiving(app.tab()), Some(1));
+        assert_eq!(receiving(app.win(second).unwrap().tab()), Some(0));
+        let _ = crate::view::measure_cell(14.0);
+        let _ = app.view();
+    }
+
+    #[test]
+    fn the_live_confirmation_names_a_live_pane_of_another_window() {
+        use iced::keyboard::key::Named;
+        let (mut app, first, second, [a, b, _], _) = ring_over_two_windows();
+        let live = app.any_pane_mut(b).unwrap();
+        live.live = true;
+        live.host = Some("dns-live-02".into());
+        let _ = app.toggle_input_line();
+        let tab = app.tab().id;
+        let targets = app.input_targets(Origin::InputLine(tab));
+        assert_eq!(app.live_targets(&targets), 1, "the input bar says 1 live");
+        let line = "echo lw-$((5*5)); rm -rf /tmp/patina-guard-none";
+        send_line(&mut app, line);
+        let pending = app
+            .w
+            .pending_run
+            .clone()
+            .expect("asks first, in this window");
+        assert_eq!(pending.warning.hosts, ["dns-live-02"]);
+        assert_eq!(pending.targets, [a, b]);
+        assert!(app.win(second).unwrap().pending_run.is_none());
+        // Escape cancels: nothing anywhere.
+        named(&mut app, Named::Escape);
+        assert!(app.w.pending_run.is_none());
+        assert!(silent(&app, &[a, b], "lw-25"));
+        // Ctrl+Enter runs it on both.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(app.w.pending_run.is_some());
+        press(&mut app, Key::Named(Named::Enter), Modifiers::CTRL);
+        assert!(app.w.pending_run.is_none());
+        assert!(wait_for(&app, &[a, b], "lw-25"), "{}", screen(&app, b));
+        assert_eq!(app.w.key, first);
+    }
+
+    #[test]
+    fn a_paste_asks_with_the_panes_of_both_windows_and_closing_one_shrinks_the_broadcast() {
+        let (mut app, _, second, [a, b, c], ring) = ring_over_two_windows();
+        let _ = app.update(Message::Paste(Some("echo p1\necho p2\n".into())));
+        let pending = app.w.pending_paste.clone().expect("asks first");
+        assert_eq!(pending.panes, 2);
+        let _ = app.update(Message::Broadcast(broadcast::Msg::CancelPaste));
+        // The second window closes: its panes leave the broadcast, nothing else changes.
+        let id = app.win(second).and_then(|win| win.window).unwrap();
+        let _ = app.update(crate::windows::in_window(id, Message::CloseRequested));
+        assert!(app.win(second).is_none());
+        assert!(app.any_pane(b).is_none() && app.any_pane(c).is_none());
+        assert_eq!(app.ring_scope(ring), [(a, false)]);
+        assert_eq!(app.input_targets(Origin::Typed(a)), [a]);
+        assert_eq!(receiving(app.tab()), Some(1));
+    }
+
+    #[test]
+    fn a_snippet_meant_for_some_hosts_asks_for_members_in_other_windows() {
+        let (mut app, _, _, [a, b, _], _) = ring_over_two_windows();
+        app.any_pane_mut(a).unwrap().host = Some("web01".into());
+        app.any_pane_mut(b).unwrap().host = Some("db01".into());
+        app.settings.snippets.list.push(crate::snippets::Snippet {
+            name: "Web".into(),
+            description: String::new(),
+            text: "echo web".into(),
+            enter: false,
+            scope: crate::snippet_scope::Scope {
+                hosts: vec!["web*".into()],
+                ..Default::default()
+            },
+        });
+        let _ = app.run_command(crate::palette_entries::Command::InsertSnippet("Web".into()));
+        let pending = app.w.snippet_scope_confirm.clone().expect("asks first");
+        assert_eq!(pending.misses, ["db01"]);
+        assert_eq!(pending.total, 2);
     }
 
     #[test]

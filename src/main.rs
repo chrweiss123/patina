@@ -5079,8 +5079,10 @@ impl App {
                 .as_ref()
                 .filter(|_| tab.broadcasting())
                 .map(|line| {
-                    let panes = self.input_targets(Origin::InputLine(tab.id)).len();
-                    Element::from(broadcast::input_bar(line, panes)).map(Message::Broadcast)
+                    let targets = self.input_targets(Origin::InputLine(tab.id));
+                    let live = self.live_targets(&targets);
+                    Element::from(broadcast::input_bar(line, targets.len(), live))
+                        .map(Message::Broadcast)
                 }),
         };
         let grid: Element<'_, Message> = match bar {
@@ -5125,7 +5127,7 @@ impl App {
                 title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
                 grouped: tab.group.is_some(),
-                broadcasting: tab.broadcasting(),
+                broadcast: broadcast_app::receiving(tab),
                 hover: win.anims.value(
                     anim::Key::TabHover(tab.id),
                     now,

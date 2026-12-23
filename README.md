@@ -246,7 +246,9 @@ attention instead of taking the focus.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
   over the tab bar to scroll when there are many tabs. A dot in front of each
   tab title shows its state: green for an ordinary tab, copper for a host
-  group or broadcasting tab, red for a tab with live hosts (red wins).
+  group or broadcasting tab, red for a tab with live hosts (red wins). A tab
+  with panes in a broadcast also shows how many of them receive, in a small
+  copper chip after its title (not when pinned).
 - Drag a tab to move it (Esc cancels). Double click (or Ctrl+F2) renames it;
   an empty name brings the automatic title back. Right click opens the tab menu:
   rename, colour, pin, protect, duplicate, move to a new or another
@@ -672,9 +674,16 @@ local = true                               # panes without a remote host
 * To move a tab to another window, use the tab menu ("Move to new window",
   "Move to window 2", …) or drag the tab out of the tab bar: dropped on another
   Patina window it joins the tabs there, dropped anywhere else it opens in a new
-  window. A moved tab leaves its host group and its broadcast stops: broadcast
-  never spans windows. On Wayland the compositor decides whether Patina sees
-  where a tab was dropped; if not, the tab opens in a new window.
+  window. A moved tab leaves its host group, and its panes leave their
+  broadcast. On Wayland the compositor decides whether Patina sees where a tab
+  was dropped; if not, the tab opens in a new window.
+* A broadcast can span windows: choose its panes with "Choose panes…" or click
+  mode (see [Choosing panes for a broadcast](#choosing-panes-for-a-broadcast)).
+  Every tab with panes in a broadcast shows a copper count of the panes that
+  receive; the menu names the window of each pane ("Window 2 · web"). The
+  live confirmation, the paste question and the input line count and check
+  the panes of every window; the input line shows in red how many of its
+  targets are live ("2 live"), also in tabs and windows you do not see.
 * The close button of a window closes it with its tabs (protected tabs ask
   first). Patina ends with its last window.
 * The settings open in the window they were called from and apply to all
@@ -818,8 +827,9 @@ Enter chooses, Esc closes it:
 - A paste goes to all participating panes. If it contains a line break, Patina
   asks first ("Paste 3 lines into 4 panes?"; Enter pastes, Esc cancels).
 - The input line (Ctrl+Shift+I) at the bottom of the tab sends its text plus
-  Enter to all participating panes. Opening it starts a broadcast if the tab
-  has none (as Enter in the menu would); stopping the broadcast closes it.
+  Enter to all participating panes, also those in other tabs and windows; in
+  red it shows how many of them are live. Opening it starts a broadcast if the
+  tab has none (as Enter in the menu would); stopping the broadcast closes it.
 - Hosts whose names match the live pattern are marked, and dangerous commands
   ask before they reach them, see [Live hosts](#live-hosts).
 - When ssh/tsh ends in a pane opened for a host, the pane stays open with its
