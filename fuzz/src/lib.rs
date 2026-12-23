@@ -13,7 +13,14 @@
 //!
 //! Most of the program is not used here, hence the lints that are off.
 
-#![allow(dead_code, unused_imports, unused_macros, unused_variables, unused_mut, unreachable_code)]
+#![allow(
+    dead_code,
+    unused_imports,
+    unused_macros,
+    unused_variables,
+    unused_mut,
+    unreachable_code
+)]
 #![allow(clippy::all)]
 
 #[path = "../../src"]
@@ -39,6 +46,7 @@ mod patina {
     pub mod hyperlinks;
     pub mod i18n;
     pub mod icons;
+    pub mod instance;
     pub mod keymap;
     pub mod keys;
     pub mod layouts;
@@ -100,8 +108,6 @@ mod files;
 mod input;
 mod stream;
 
-pub use files::{
-    config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file,
-};
-pub use input::{chord, host_list, link_guard, prompt};
+pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
+pub use input::{chord, host_list, instance_request, link_guard, prompt};
 pub use stream::terminal;

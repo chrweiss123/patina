@@ -521,6 +521,11 @@ pub fn general(settings: &Settings) -> Element<'_, Message> {
                 switch(settings.general.restore_session, Change::RestoreSession),
             ),
             setting(
+                tr("One Patina for all windows").to_owned(),
+                Some(tr("Starting Patina again opens a window in the running one. Applies from the next start.").to_owned()),
+                switch(settings.general.single_instance, Change::SingleInstance),
+            ),
+            setting(
                 tr("Animations").to_owned(),
                 animations_hint(crate::anim::env_disabled(
                     std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref(),
@@ -533,7 +538,72 @@ pub fn general(settings: &Settings) -> Element<'_, Message> {
                 segmented(log_levels(), settings.general.log_level, Change::LogLevel),
             ),
         ],
-    )])
+    ),
+    section(Some(tr("Dropdown window")), dropdown_rows(&settings.dropdown, crate::startup::on_wayland()))])
+}
+
+/// The steps of the dropdown window's height and width, in percent.
+const DROPDOWN_STEP: f32 = 10.0;
+
+/// The rows of the dropdown window (`patina --toggle`); on Wayland the desktop decides where it
+/// opens and whether it stays on top, which the hints say.
+fn dropdown_rows(dropdown: &crate::config::Dropdown, wayland: bool) -> Vec<Element<'_, Message>> {
+    use crate::config::{DropdownScreen, DROPDOWN_HEIGHT_RANGE, DROPDOWN_WIDTH_RANGE};
+    let percent = |value: u32, range: (u32, u32), change: fn(u32) -> Change| {
+        let (down, up) = step_targets(value as f32, DROPDOWN_STEP, range.0 as f32, range.1 as f32);
+        stepper(
+            container(text(value.to_string()).size(dim::font_ui()))
+                .width(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)))
+                .center_x(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)))
+                .into(),
+            Some("%"),
+            down.map(|value| Message::Set(change(value as u32))),
+            up.map(|value| Message::Set(change(value as u32))),
+            false,
+        )
+    };
+    let mut screens = vec![
+        (DropdownScreen::Follow, tr("Follow").to_owned()),
+        (DropdownScreen::Primary, tr("Primary").to_owned()),
+    ];
+    let shown_numbers = match dropdown.screen {
+        DropdownScreen::Number(number) => number.max(3),
+        _ => 3,
+    };
+    screens.extend(
+        (1..=shown_numbers).map(|number| (DropdownScreen::Number(number), number.to_string())),
+    );
+    let placed_by_desktop = wayland.then(|| tr("On Wayland the desktop decides this.").to_owned());
+    vec![
+        overlay::hint(tr("patina --toggle shows and hides it; in GNOME give that command a keyboard shortcut (see the README). On GNOME (Wayland) it opens as a normal window of this size where the desktop puts it; Super+Up or Alt+Space (Always on Top) help.")),
+        setting(
+            tr("Height").to_owned(),
+            None,
+            percent(dropdown.height, DROPDOWN_HEIGHT_RANGE, Change::DropdownHeight),
+        ),
+        setting(
+            tr("Width").to_owned(),
+            None,
+            percent(dropdown.width, DROPDOWN_WIDTH_RANGE, Change::DropdownWidth),
+        ),
+        setting(
+            tr("Screen").to_owned(),
+            Some(placed_by_desktop.clone().unwrap_or_else(|| {
+                tr("Follow: the screen of the last Patina window.").to_owned()
+            })),
+            segmented(screens, dropdown.screen, Change::DropdownScreen),
+        ),
+        setting(
+            tr("Always on top").to_owned(),
+            placed_by_desktop,
+            switch(dropdown.always_on_top, Change::DropdownOnTop),
+        ),
+        setting(
+            tr("Hide when another app is focused").to_owned(),
+            None,
+            switch(dropdown.hide_on_unfocus, Change::DropdownHideOnUnfocus),
+        ),
+    ]
 }
 
 // ---------------------------------------------------------------------------

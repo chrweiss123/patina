@@ -16,6 +16,7 @@ mod de_config;
 mod de_connection;
 mod de_core;
 mod de_crash;
+mod de_dropdown;
 mod de_fixes;
 mod de_guard;
 mod de_hostdialog;
@@ -38,7 +39,7 @@ mod de_tips;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 27] = [
+const TABLES: [&[(&str, &str)]; 28] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -66,6 +67,7 @@ const TABLES: [&[(&str, &str)]; 27] = [
     de_tabs::ENTRIES,
     de_tips::ENTRIES,
     de_windows::ENTRIES,
+    de_dropdown::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

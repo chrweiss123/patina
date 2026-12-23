@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::hyperlinks::{self, Verdict};
+use crate::instance;
 use crate::keymap::{Action, Chord, Keymap};
 use crate::links;
 use crate::urlhost;
@@ -268,7 +269,10 @@ pub fn prompt(data: &[u8]) {
                 "a second name after the prompt's: {line:?}"
             );
         }
-        for found in [strict, userhost::parse_marked(&chars)].into_iter().flatten() {
+        for found in [strict, userhost::parse_marked(&chars)]
+            .into_iter()
+            .flatten()
+        {
             assert!(
                 found.start < found.end && found.end <= chars.len(),
                 "bad span in {line:?}"
@@ -286,7 +290,10 @@ pub fn prompt(data: &[u8]) {
             );
             assert!(identity.user.chars().count() <= userhost::MAX_USER_CHARS);
             assert!(identity.host.chars().count() <= userhost::MAX_HOST_CHARS);
-            assert!(identity.root || identity.user != "root", "root not seen: {identity:?}");
+            assert!(
+                identity.root || identity.user != "root",
+                "root not seen: {identity:?}"
+            );
             let label = identity.label();
             assert!(
                 label.chars().count() <= userhost::MAX_LABEL_CHARS
@@ -296,4 +303,25 @@ pub fn prompt(data: &[u8]) {
             let _ = userhost::tone(identity, "-live-, prod-*", false);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Requests of later starts (single instance)
+// ---------------------------------------------------------------------------
+
+/// A request on the single-instance socket (`instance::parse_request`): what is accepted is one
+/// of the two commands with an absolute folder and a plain token, and it reads back the same
+/// after it is written again.
+pub fn instance_request(data: &[u8]) {
+    let Ok(request) = instance::parse_request(data) else {
+        return;
+    };
+    if let Some(cwd) = &request.cwd {
+        assert!(cwd.is_absolute(), "relative folder accepted: {cwd:?}");
+    }
+    if let Some(token) = &request.token {
+        assert!(!token.chars().any(char::is_control), "{token:?}");
+    }
+    let again = instance::parse_request(&instance::encode(&request));
+    assert_eq!(again, Ok(request), "the request does not read back");
 }

@@ -606,6 +606,49 @@ local = true                               # panes without a remote host
   windows.
 * The [session](#session) keeps every window with its tabs and size.
 
+### One Patina, dropdown window
+
+* Starting `patina` while Patina runs opens a new window in the running
+  Patina (in the folder it was started in) instead of a second program.
+  `patina --new-instance` starts a separate Patina; **Settings, General, One
+  Patina for all windows** (`general.single_instance`) turns this off.
+* `patina --toggle` shows and hides the **dropdown window**: a Patina window
+  at the top of the screen with tabs of its own. It starts Patina if it is not
+  running. Its close button and minimise button hide it, its tabs keep
+  running; closing its last tab ends it. Patina keeps running while only the
+  hidden dropdown window is left; `patina` opens a normal window again.
+* **Settings, General, Dropdown window**: height and width (percent of the
+  screen), the screen, always on top, hide when another app gets the focus
+  (`[dropdown]` in `config.toml`). Changes apply the next time it shows.
+* A desktop shortcut for it, in GNOME: **Settings, Keyboard, View and
+  Customise Shortcuts, Custom Shortcuts, +**: name `Patina dropdown`, command
+  `patina --toggle` (for the AppImage its full path), shortcut e.g. F12.
+  Or in a terminal (the third command *replaces* the list of custom shortcuts:
+  add the entries the first command shows, if there are any):
+
+  ```sh
+  gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings
+  P=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/patina-toggle/
+  gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "['$P']"
+  gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$P name 'Patina dropdown'
+  gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$P command 'patina --toggle'
+  gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$P binding 'F12'
+  ```
+
+* Limits under Wayland (GNOME): an app cannot have a global shortcut of its
+  own (hence the desktop shortcut), cannot place its window, keep it on top or
+  hide it. So the dropdown window opens as a normal window of the chosen size
+  where the desktop puts it (usually on the screen with the pointer), and
+  hiding closes it on the screen while its tabs stay. **Super+Up** maximises
+  it, **Alt+Space** opens the window menu with "Always on Top". Without an
+  activation token from the launcher GNOME may show "Patina is ready" instead
+  of focusing the window. Top placement, the screen choice and always on top
+  work on X11.
+* The running Patina listens on a socket in `$XDG_RUNTIME_DIR/patina/`
+  (folder mode 700, socket mode 600, only your own user is accepted). A start
+  can only ask for a new window or the dropdown window; without
+  `$XDG_RUNTIME_DIR` every start is a separate Patina.
+
 ## Saved layouts
 
 A layout is a tab, a whole window or all windows kept under a name: its tabs, splits with
@@ -624,8 +667,9 @@ tab names and tab options. Host panes keep only host, user and ssh or tsh.
   Patina opens **on start**: the last session (default), a start layout,
   or both (the start layout, then the other tabs of the last session). With
   both, the start layout's tabs open as saved at every start: changes in them
-  are kept only by saving the layout again. A second Patina started while one
-  runs always starts with one fresh tab.
+  are kept only by saving the layout again. Starting Patina again while it
+  runs opens one new window with a fresh tab in the running Patina (a
+  separate `patina --new-instance` starts with one fresh tab).
 * They live in `$XDG_CONFIG_HOME/patina/layouts.toml` (mode 600, written
   atomically; at most 100 layouts, 64 tabs and 256 panes each); the start
   layout is `general.on_start` and `general.start_layout` in `config.toml`.
@@ -960,6 +1004,7 @@ version = 1
 language = "auto"          # "auto", "en", "de"
 check_updates = true
 restore_session = true
+single_instance = true     # a second start opens a window in the running Patina
 on_start = "session"       # "session", "layout", "both"; see Saved layouts
 start_layout = ""          # name of the start layout
 animations = true          # subtle fades; see Troubleshooting
@@ -989,6 +1034,13 @@ finished_after_secs = 10   # 1 to 3600
 [recording]
 folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
 keep_days = 0              # delete recordings older than this many days; 0 = never (0 to 3650)
+
+[dropdown]                 # the window of `patina --toggle`
+height = 40                # percent of the screen, 10 to 100
+width = 100                # percent of the screen, 20 to 100
+screen = "follow"          # "follow" (the last Patina window's), "primary", "1" to "8"; X11 only
+always_on_top = true       # X11 only
+hide_on_unfocus = false    # hide when another app gets the focus
 
 # [[profile]] entries and general.default_profile: see the Profiles section
 
@@ -1124,8 +1176,10 @@ longer exists falls back to your home directory; an unreadable or foreign
 file is ignored and a single fresh tab opens. Closing the last pane with
 `exit` does not overwrite the saved session with an empty one. Only the first
 Patina process restores and saves the session (a lock file `session.json.lock`
-next to it tells them apart); a second Patina started while it runs opens a
-single fresh tab and leaves the saved session alone. Up to 256 tabs
+next to it tells them apart). Starting Patina again normally opens a window in
+the running one (see [One Patina, dropdown window](#one-patina-dropdown-window));
+a separate Patina (`--new-instance`, or with **One Patina for all windows** off)
+opens a single fresh tab and leaves the saved session alone. Up to 256 tabs
 are restored; a tab with more than 256 panes or splits nested deeper than 100
 levels is left out.
 

@@ -178,20 +178,36 @@ impl App {
 
     /// Opens a new window with one fresh tab (default profile) that starts in `cwd`.
     pub(crate) fn open_window(&mut self, cwd: Option<std::path::PathBuf>) -> Task<Message> {
+        self.open_window_with(cwd, None)
+    }
+
+    /// Like `open_window`; `token` (a launcher's activation token) lets it take the focus on
+    /// Wayland.
+    pub(crate) fn open_window_with(
+        &mut self,
+        cwd: Option<std::path::PathBuf>,
+        token: Option<String>,
+    ) -> Task<Message> {
         if self.window_count() >= MAX_WINDOWS {
             return self.too_many_windows();
         }
-        let size = grid_size_of(&self.focused().session);
-        let Some(pane) = self.spawn_profile(size, cwd, None, true, false) else {
+        let Some(tab) = self.fresh_tab(cwd) else {
             return Task::none();
         };
+        self.add_window_with(tab, token)
+    }
+
+    /// A new tab with a shell of the default profile in `cwd` (not part of any window yet).
+    pub(crate) fn fresh_tab(&mut self, cwd: Option<std::path::PathBuf>) -> Option<Tab> {
+        let size = grid_size_of(&self.focused().session);
+        let pane = self.spawn_profile(size, cwd, None, true, false)?;
         let (panes, focus) = pane_grid::State::new(pane);
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        self.add_window(Tab::new(id, panes, focus))
+        Some(Tab::new(id, panes, focus))
     }
 
-    fn too_many_windows(&mut self) -> Task<Message> {
+    pub(crate) fn too_many_windows(&mut self) -> Task<Message> {
         self.add_notice(i18n::fill(
             tr("There are already {count} windows."),
             &[("count", &MAX_WINDOWS.to_string())],
@@ -202,28 +218,40 @@ impl App {
     /// Opens a window that shows `tab`, of the size of the acting window; it becomes the current
     /// window.
     pub(crate) fn add_window(&mut self, tab: Tab) -> Task<Message> {
-        let size = Size::new(self.w.window_width, self.w.window_height);
-        let (key, open) = self.park_window(vec![tab], 0, size, false);
-        // The new window gets the keyboard focus (the window system says so soon too).
-        self.w.focused = false;
-        self.close_tab_menus();
-        self.make_current(key);
-        if let Some(win) = self.win_mut(key) {
-            win.focused = true;
-        }
+        self.add_window_with(tab, None)
+    }
+
+    fn add_window_with(&mut self, tab: Tab, token: Option<String>) -> Task<Message> {
+        let size = self.new_window_size();
+        let (key, open) = self.park_window(vec![tab], 0, size, false, token);
+        self.focus_new_window(key);
         log::info!("window opened ({} now)", self.window_count());
         open
     }
 
-    /// Opens a window of `size` with `tabs` (`active` shown) behind the others; maximised if
-    /// `maximized`. `tabs` must not be empty.
-    fn park_window(
-        &mut self,
-        tabs: Vec<Tab>,
-        active: usize,
-        size: Size,
-        maximized: bool,
-    ) -> (WinKey, Task<Message>) {
+    /// The size of a new normal window: that of the acting one (a hidden dropdown has none
+    /// to give).
+    fn new_window_size(&self) -> Size {
+        if self.w.dropdown {
+            scaled_size(crate::INITIAL_SIZE)
+        } else {
+            Size::new(self.w.window_width, self.w.window_height)
+        }
+    }
+
+    /// The window `key` was just opened: it is the current one and has the keyboard focus (the
+    /// window system says so soon too).
+    pub(crate) fn focus_new_window(&mut self, key: WinKey) {
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            win.focused = win.key == key;
+        }
+        self.close_tab_menus();
+        self.make_current(key);
+    }
+
+    /// A window of `size` with `tabs` (`active` shown) that is not on the screen yet. `tabs`
+    /// must not be empty.
+    pub(crate) fn new_win(&mut self, tabs: Vec<Tab>, active: usize, size: Size) -> Win {
         let key = WinKey(self.next_win);
         self.next_win += 1;
         let mut win = Win::new(key);
@@ -235,17 +263,57 @@ impl App {
         win.anims.set_enabled(self.animations_wanted());
         win.tabs = tabs;
         win.focused = false;
+        win
+    }
+
+    /// Opens a window of `size` with `tabs` (`active` shown) behind the others; maximised if
+    /// `maximized`. `tabs` must not be empty.
+    fn park_window(
+        &mut self,
+        tabs: Vec<Tab>,
+        active: usize,
+        size: Size,
+        maximized: bool,
+        token: Option<String>,
+    ) -> (WinKey, Task<Message>) {
+        let mut win = self.new_win(tabs, active, size);
+        let key = win.key;
         let (id, open) = iced::window::open(Self::window_settings(size));
         win.window = Some(id);
         self.parked.push(win);
-        let open = open.then(move |id| {
-            if maximized {
-                iced::window::maximize(id, true)
-            } else {
-                Task::none()
-            }
-        });
-        (key, open)
+        (key, Self::after_open(open, maximized, token))
+    }
+
+    /// What follows when a window is open: maximised if `maximized`, activated with `token`
+    /// (Wayland), and the size of its screen is asked for (the dropdown window's size).
+    pub(crate) fn after_open(
+        open: Task<iced::window::Id>,
+        maximized: bool,
+        token: Option<String>,
+    ) -> Task<Message> {
+        open.then(move |id| {
+            Task::batch([
+                if maximized {
+                    iced::window::maximize(id, true)
+                } else {
+                    Task::none()
+                },
+                token
+                    .clone()
+                    .map_or_else(Task::none, |token| crate::startup::activate_with(id, token)),
+                Self::ask_monitor(id),
+            ])
+        })
+    }
+
+    /// Asks for the size of the screen of the window `id` and the scale factor (answered as
+    /// `Message::Monitor` and `Message::ScaleFactor`).
+    pub(crate) fn ask_monitor(id: iced::window::Id) -> Task<Message> {
+        Task::batch([
+            iced::window::monitor_size(id).map(move |size| in_window(id, Message::Monitor(size))),
+            iced::window::scale_factor(id)
+                .map(move |scale| in_window(id, Message::ScaleFactor(scale))),
+        ])
     }
 
     /// After a session with several windows was restored into the acting window: the tabs from
@@ -260,7 +328,7 @@ impl App {
     ) -> Task<Message> {
         let counts = snapshot.window_counts();
         let parts = &snapshot.windows;
-        if counts.len() < 2 || first > self.w.tabs.len() {
+        if parts.is_empty() || first > self.w.tabs.len() {
             return Task::none();
         }
         let mut starts = Vec::with_capacity(counts.len());
@@ -287,6 +355,13 @@ impl App {
                 continue;
             }
             let part = &parts[window];
+            // The dropdown window stays hidden until it is shown (`patina --toggle`).
+            if part.dropdown && !self.windows().any(|win| win.dropdown) {
+                let shown = shown_of(window, &tabs);
+                let tabs = tabs.into_iter().map(|(_, tab)| tab).collect();
+                self.add_hidden_dropdown(tabs, shown);
+                continue;
+            }
             // Without room for another window, the tabs join the first one.
             if window == 0 || self.w.tabs.is_empty() || self.window_count() >= MAX_WINDOWS {
                 // Into the first window: `active` points at its shown tab already (or else
@@ -304,7 +379,7 @@ impl App {
                 part.height.unwrap_or(self.w.window_height),
             );
             let tabs = tabs.into_iter().map(|(_, tab)| tab).collect();
-            tasks.push(self.park_window(tabs, shown, size, part.maximized).1);
+            tasks.push(self.park_window(tabs, shown, size, part.maximized, None).1);
         }
         if self.w.active >= self.w.tabs.len() {
             self.w.active = 0;
@@ -316,6 +391,10 @@ impl App {
     /// The acting window is to close (its close button, the window system): with protected tabs
     /// in it, ask first. The last window ends Patina (`quit`).
     pub(crate) fn request_close_window(&mut self) -> Task<Message> {
+        // The dropdown window only hides: its tabs stay for the next `patina --toggle`.
+        if self.w.dropdown {
+            return self.hide_dropdown();
+        }
         let protected = self.w.tabs.iter().filter(|tab| tab.protected).count();
         if protected == 0 {
             return self.close_window();
@@ -350,11 +429,12 @@ impl App {
     /// screen; the most recent other window acts from now on. The last window is never removed:
     /// Patina ends instead.
     pub(crate) fn drop_acting_window(&mut self) -> Task<Message> {
+        // A window on the screen before the hidden dropdown window.
         let Some(next) = self
             .parked
             .iter()
             .enumerate()
-            .max_by_key(|(_, win)| win.serial)
+            .max_by_key(|(_, win)| (!win.hidden(), win.serial))
             .map(|(index, _)| index)
         else {
             return iced::exit();
@@ -383,16 +463,25 @@ impl App {
     /// The other windows a tab of the acting window can move into, in the order they were
     /// opened (as many as the tab menu shows).
     pub(crate) fn move_targets(&self) -> Vec<WinKey> {
-        self.window_keys()
+        self.shown_keys()
             .into_iter()
             .filter(|key| *key != self.w.key)
             .take(usize::from(tabmenu::MAX_TARGETS))
             .collect()
     }
 
+    /// The keys of the windows on the screen (not the hidden dropdown window), in the order
+    /// they were opened: "Window N" counts these.
+    pub(crate) fn shown_keys(&self) -> Vec<WinKey> {
+        self.window_keys()
+            .into_iter()
+            .filter(|key| self.win(*key).is_some_and(|win| !win.hidden()))
+            .collect()
+    }
+
     /// The other windows as the tab menu of `win` names them: number and visible tab.
     pub(crate) fn target_labels(&self, win: &Win) -> Vec<tabmenu::Target> {
-        let keys = self.window_keys();
+        let keys = self.shown_keys();
         keys.iter()
             .enumerate()
             .filter(|(_, key)| **key != win.key)
@@ -600,8 +689,14 @@ impl Win {
             width: side(self.window_width),
             height: side(self.window_height),
             maximized: self.maximized,
-            dropdown: false,
+            dropdown: self.dropdown,
         }
+    }
+
+    /// The dropdown window while it is hidden: it keeps its tabs, but there is nothing on the
+    /// screen to show, focus or move a tab into.
+    pub(crate) fn hidden(&self) -> bool {
+        self.dropdown && self.window.is_none()
     }
 
     /// The visible tab.

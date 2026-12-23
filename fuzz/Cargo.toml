@@ -130,3 +130,10 @@ path = "fuzz_targets/prompt.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "instance"
+path = "fuzz_targets/instance.rs"
+test = false
+doc = false
+bench = false

@@ -371,10 +371,10 @@ impl Snapshot {
     }
 
     /// The snapshot with its tabs shared out over `windows` (their `tabs` must add up to
-    /// the number of tabs). One window (or none) leaves the field empty: the file stays
-    /// the same as before 0.8.
+    /// the number of tabs). One normal window (or none) leaves the field empty: the file
+    /// stays the same as before 0.8.
     pub fn with_windows(mut self, windows: Vec<WindowSnap>) -> Self {
-        self.windows = if windows.len() > 1 {
+        self.windows = if worth_listing(&windows) {
             windows
         } else {
             Vec::new()
@@ -707,7 +707,7 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
         None => wanted - dropped_before.min(wanted),
     };
     let active = if active < tabs.len() { active } else { 0 };
-    let windows = if windows.len() > 1 {
+    let windows = if worth_listing(&windows) {
         windows
     } else {
         Vec::new()
@@ -720,12 +720,18 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     })
 }
 
+/// Whether the windows are written to the session: several of them, or the dropdown window
+/// alone (it opens hidden). One normal window is the whole tab list, as before 0.8.
+fn worth_listing(windows: &[WindowSnap]) -> bool {
+    windows.len() > 1 || windows.iter().any(|window| window.dropdown)
+}
+
 /// The saved windows if they share out the `total` saved tabs (each one has tabs, the
 /// numbers add up, at most `MAX_WINDOWS`), with sizes kept in bounds and at most one
 /// dropdown window; `None` for one window or a partition that does not fit (logged: then
 /// every tab opens in one window).
 fn window_partition(windows: &[WindowSnap], total: usize) -> Option<Vec<WindowSnap>> {
-    if windows.len() < 2 {
+    if !worth_listing(windows) {
         return None;
     }
     let sum = windows
@@ -2285,6 +2291,21 @@ mod tests {
         );
         assert_eq!(second.active, 1);
         assert_eq!(sanitize(clean.clone()), Some(clean));
+    }
+
+    #[test]
+    fn the_dropdown_window_alone_is_kept_and_one_normal_window_is_not_listed() {
+        let alone = Snapshot::new(1, plain_tabs(2)).with_windows(vec![WindowSnap {
+            dropdown: true,
+            ..part(2, 1)
+        }]);
+        assert_eq!(alone.windows.len(), 1);
+        let clean = sanitize(alone.clone()).unwrap();
+        assert_eq!(clean, alone);
+        assert!(Snapshot::new(0, plain_tabs(2))
+            .with_windows(vec![part(2, 1)])
+            .windows
+            .is_empty());
     }
 
     #[test]

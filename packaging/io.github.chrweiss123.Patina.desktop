@@ -12,3 +12,14 @@ Categories=System;TerminalEmulator;
 Keywords=shell;prompt;command;commandline;cmd;terminal;
 StartupNotify=false
 StartupWMClass=io.github.chrweiss123.Patina
+Actions=new-window;dropdown;
+
+[Desktop Action new-window]
+Name=New Window
+Name[de]=Neues Fenster
+Exec=patina
+
+[Desktop Action dropdown]
+Name=Show or Hide the Dropdown Window
+Name[de]=Dropdown-Fenster ein- oder ausblenden
+Exec=patina --toggle

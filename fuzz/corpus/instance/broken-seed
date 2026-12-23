@@ -1,0 +1,6 @@
+patina 1
+open-window
+cwd /a
+cwd /b
+exec /bin/sh
+

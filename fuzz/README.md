@@ -18,6 +18,7 @@ Targets:
 - `link_guard`: The OSC 8 link guard (first line: target, then the visible text) and the URL helpers
 - `chord`: Shortcut texts and the keymap built from them
 - `prompt`: The `user@host` of shell prompts (one text left of the cursor per line): only exact, valid names, only prompts that end at the cursor
+- `instance`: Requests of a later start on the single-instance socket: only the two commands with an absolute folder and a plain token; what is accepted reads back the same
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no

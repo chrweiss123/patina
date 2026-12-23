@@ -160,3 +160,8 @@ fn chord() {
 fn prompt() {
     run("prompt", patina_fuzz::prompt);
 }
+
+#[test]
+fn instance() {
+    run("instance", patina_fuzz::instance_request);
+}

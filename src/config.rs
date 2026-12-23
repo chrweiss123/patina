@@ -79,6 +79,8 @@ pub struct Settings {
     pub shell: ShellSettings,
     pub notifications: Notifications,
     pub recording: RecordingSettings,
+    /// The dropdown window (`patina --toggle`, see `dropdown.rs`).
+    pub dropdown: Dropdown,
     /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
     pub profiles: Profiles,
     /// The command snippets. They live in their own file (`snippets.toml`, see
@@ -101,6 +103,87 @@ pub struct RecordingSettings {
     /// Recordings older than this many days are deleted (at start and once a day);
     /// 0: never (the default). At most `MAX_RECORDING_KEEP_DAYS`.
     pub keep_days: u32,
+}
+
+/// Smallest and largest height of the dropdown window, in percent of the screen.
+pub const DROPDOWN_HEIGHT_RANGE: (u32, u32) = (10, 100);
+/// Smallest and largest width of the dropdown window, in percent of the screen.
+pub const DROPDOWN_WIDTH_RANGE: (u32, u32) = (20, 100);
+/// The highest screen number the dropdown can be put on.
+pub const MAX_DROPDOWN_SCREEN: u8 = 8;
+
+/// The dropdown window (`patina --toggle`): its size, where it opens and how it behaves. Where
+/// it opens and "always on top" only work where the window system lets an app decide (X11).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dropdown {
+    /// Percent of the screen height (`DROPDOWN_HEIGHT_RANGE`).
+    pub height: u32,
+    /// Percent of the screen width (`DROPDOWN_WIDTH_RANGE`).
+    pub width: u32,
+    pub screen: DropdownScreen,
+    pub always_on_top: bool,
+    /// Hide it when another app gets the keyboard focus.
+    pub hide_on_unfocus: bool,
+}
+
+impl Default for Dropdown {
+    fn default() -> Self {
+        Self {
+            height: 40,
+            width: 100,
+            screen: DropdownScreen::Follow,
+            always_on_top: true,
+            hide_on_unfocus: false,
+        }
+    }
+}
+
+impl Dropdown {
+    fn clamped(mut self) -> Self {
+        self.height = self
+            .height
+            .clamp(DROPDOWN_HEIGHT_RANGE.0, DROPDOWN_HEIGHT_RANGE.1);
+        self.width = self
+            .width
+            .clamp(DROPDOWN_WIDTH_RANGE.0, DROPDOWN_WIDTH_RANGE.1);
+        if let DropdownScreen::Number(number) = self.screen {
+            self.screen = DropdownScreen::Number(number.clamp(1, MAX_DROPDOWN_SCREEN));
+        }
+        self
+    }
+}
+
+/// The screen the dropdown window opens on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DropdownScreen {
+    /// The screen of the last Patina window (the primary one without any).
+    #[default]
+    Follow,
+    Primary,
+    /// The screen with this number (1 = the first one the window system lists).
+    Number(u8),
+}
+
+impl DropdownScreen {
+    pub fn id(self) -> String {
+        match self {
+            DropdownScreen::Follow => "follow".to_owned(),
+            DropdownScreen::Primary => "primary".to_owned(),
+            DropdownScreen::Number(number) => number.to_string(),
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.to_ascii_lowercase().as_str() {
+            "follow" => Some(DropdownScreen::Follow),
+            "primary" => Some(DropdownScreen::Primary),
+            number => number
+                .parse::<u8>()
+                .ok()
+                .filter(|number| (1..=MAX_DROPDOWN_SCREEN).contains(number))
+                .map(DropdownScreen::Number),
+        }
+    }
 }
 
 /// Desktop notifications for long commands that finish out of sight (see `notify.rs`).
@@ -141,6 +224,9 @@ pub struct General {
     pub language: LanguageSetting,
     pub check_updates: bool,
     pub restore_session: bool,
+    /// A second start opens a window in the running Patina (see `instance.rs`); off: every
+    /// start is a Patina of its own.
+    pub single_instance: bool,
     /// What the first window opens at start (see `layouts::start`).
     pub on_start: OnStart,
     /// Subtle fades and slides (overlays, tabs); also off when the system turns animations off.
@@ -345,6 +431,7 @@ impl Default for General {
             language: LanguageSetting::Auto,
             check_updates: true,
             restore_session: true,
+            single_instance: true,
             on_start: OnStart::Session,
             animations: true,
             log_level: LogLevelSetting::Info,
@@ -453,6 +540,7 @@ impl Settings {
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
         self.recording.keep_days = self.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS);
+        self.dropdown = self.dropdown.clamped();
         self.broadcast
             .confirm_commands
             .truncate(MAX_CONFIRM_COMMANDS);
@@ -959,6 +1047,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
                         | "shell"
                         | "notifications"
                         | "recording"
+                        | "dropdown"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -1091,6 +1180,11 @@ impl Reader<'_> {
             ("general", "restore_session") => {
                 self.out.general.restore_session =
                     self.boolean(&name, &value, base.general.restore_session);
+                true
+            }
+            ("general", "single_instance") => {
+                self.out.general.single_instance =
+                    self.boolean(&name, &value, base.general.single_instance);
                 true
             }
             ("general", "on_start") => {
@@ -1286,6 +1380,40 @@ impl Reader<'_> {
                 };
                 true
             }
+            ("dropdown", "height") => {
+                self.out.dropdown.height =
+                    self.percent(&name, &value, DROPDOWN_HEIGHT_RANGE, base.dropdown.height);
+                true
+            }
+            ("dropdown", "width") => {
+                self.out.dropdown.width =
+                    self.percent(&name, &value, DROPDOWN_WIDTH_RANGE, base.dropdown.width);
+                true
+            }
+            ("dropdown", "screen") => {
+                self.out.dropdown.screen = match &value {
+                    Value::Str(id) => DropdownScreen::from_id(id.trim()),
+                    Value::Int(number) => u8::try_from(*number)
+                        .ok()
+                        .and_then(|number| DropdownScreen::from_id(&number.to_string())),
+                    _ => None,
+                }
+                .unwrap_or_else(|| {
+                    self.invalid(&name);
+                    base.dropdown.screen
+                });
+                true
+            }
+            ("dropdown", "always_on_top") => {
+                self.out.dropdown.always_on_top =
+                    self.boolean(&name, &value, base.dropdown.always_on_top);
+                true
+            }
+            ("dropdown", "hide_on_unfocus") => {
+                self.out.dropdown.hide_on_unfocus =
+                    self.boolean(&name, &value, base.dropdown.hide_on_unfocus);
+                true
+            }
             ("recording", "folder") => {
                 self.out.recording.folder = match &value {
                     Value::Str(folder) if usable_text(folder) => folder.trim().to_owned(),
@@ -1403,6 +1531,23 @@ impl Reader<'_> {
         } else {
             self.dropped += 1;
             self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", &name));
+        }
+    }
+
+    /// A whole number in `range` (a number outside is limited to it, with a notice).
+    fn percent(&mut self, name: &str, value: &Value, range: (u32, u32), fallback: u32) -> u32 {
+        match value {
+            Value::Int(number) => {
+                let clamped = (*number).clamp(i64::from(range.0), i64::from(range.1));
+                if clamped != *number {
+                    self.limited(name, &clamped.to_string());
+                }
+                clamped as u32
+            }
+            _ => {
+                self.invalid(name);
+                fallback
+            }
         }
     }
 
@@ -1700,6 +1845,10 @@ pub fn serialize(settings: &Settings) -> String {
         settings.general.restore_session
     ));
     out.push_str(&format!(
+        "single_instance = {}\n",
+        settings.general.single_instance
+    ));
+    out.push_str(&format!(
         "on_start = {}\n",
         quote(settings.general.on_start.id())
     ));
@@ -1779,6 +1928,17 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!(
         "keep_days = {}\n\n",
         settings.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS)
+    ));
+
+    let dropdown = settings.dropdown.clone().clamped();
+    out.push_str("[dropdown]\n");
+    out.push_str(&format!("height = {}\n", dropdown.height));
+    out.push_str(&format!("width = {}\n", dropdown.width));
+    out.push_str(&format!("screen = {}\n", quote(&dropdown.screen.id())));
+    out.push_str(&format!("always_on_top = {}\n", dropdown.always_on_top));
+    out.push_str(&format!(
+        "hide_on_unfocus = {}\n\n",
+        dropdown.hide_on_unfocus
     ));
 
     let hosts = &settings.hosts;
@@ -2266,6 +2426,7 @@ mod tests {
         settings.general.language = LanguageSetting::German;
         settings.general.check_updates = false;
         settings.general.restore_session = false;
+        settings.general.single_instance = false;
         settings.general.animations = false;
         settings.general.log_level = LogLevelSetting::Debug;
         settings.appearance.scheme = SchemeSetting::System;
@@ -2318,6 +2479,7 @@ mod tests {
                 language: LanguageSetting::Auto,
                 check_updates: true,
                 restore_session: true,
+                single_instance: true,
                 on_start: OnStart::Session,
                 animations: true,
                 log_level: LogLevelSetting::Info
@@ -2674,6 +2836,58 @@ mod tests {
         );
         assert_eq!(parse(&text).settings.recording.folder, "/data/\"x\"");
         assert!(serialize(&Settings::default()).contains("[recording]\nfolder = \"\"\n"));
+    }
+
+    #[test]
+    fn dropdown_settings_have_defaults_limits_and_round_trip() {
+        let defaults = parse("").settings.dropdown;
+        assert_eq!(defaults, Dropdown::default());
+        assert_eq!((defaults.height, defaults.width), (40, 100));
+        assert!(defaults.always_on_top && !defaults.hide_on_unfocus);
+        assert!(serialize(&Settings::default()).contains(
+            "[dropdown]\nheight = 40\nwidth = 100\nscreen = \"follow\"\nalways_on_top = true\nhide_on_unfocus = false\n"
+        ));
+        let report = parse("[dropdown]\nheight = 5\nwidth = 500\nscreen = 2\nalways_on_top = false\nhide_on_unfocus = true\n");
+        let dropdown = &report.settings.dropdown;
+        assert_eq!((dropdown.height, dropdown.width), (10, 100));
+        assert_eq!(dropdown.screen, DropdownScreen::Number(2));
+        assert!(!dropdown.always_on_top && dropdown.hide_on_unfocus);
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+        for bad in ["\"9\"", "0", "\"left\"", "true"] {
+            let report = parse(&format!("[dropdown]\nscreen = {bad}\n"));
+            assert_eq!(
+                report.settings.dropdown.screen,
+                DropdownScreen::Follow,
+                "{bad}"
+            );
+            assert!(report.notices[0].contains("dropdown.screen"));
+        }
+        assert_eq!(
+            parse("[dropdown]\nscreen = \"Primary\"\n")
+                .settings
+                .dropdown
+                .screen,
+            DropdownScreen::Primary
+        );
+        let mut settings = Settings {
+            dropdown: Dropdown {
+                height: 55,
+                width: 70,
+                screen: DropdownScreen::Number(3),
+                always_on_top: false,
+                hide_on_unfocus: true,
+            },
+            ..Settings::default()
+        };
+        assert_eq!(
+            parse(&serialize(&settings)).settings.dropdown,
+            settings.dropdown
+        );
+        settings.dropdown.height = 0;
+        settings.dropdown.screen = DropdownScreen::Number(200);
+        let clamped = settings.clamped().dropdown;
+        assert_eq!(clamped.height, 10);
+        assert_eq!(clamped.screen, DropdownScreen::Number(MAX_DROPDOWN_SCREEN));
     }
 
     #[test]
@@ -3797,7 +4011,9 @@ mod tests {
         // Defaults: the last session, no start layout (nothing written for it).
         let text = serialize(&Settings::default());
         assert!(
-            text.contains("restore_session = true\non_start = \"session\"\n"),
+            text.contains(
+                "restore_session = true\nsingle_instance = true\non_start = \"session\"\n"
+            ),
             "{text}"
         );
         assert!(!text.contains("start_layout"));

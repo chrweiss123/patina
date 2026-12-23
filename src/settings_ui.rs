@@ -119,6 +119,13 @@ pub enum Change {
     LogLevel(crate::config::LogLevelSetting),
     CheckUpdates(bool),
     RestoreSession(bool),
+    SingleInstance(bool),
+    /// The dropdown window's height and width, in percent of the screen.
+    DropdownHeight(u32),
+    DropdownWidth(u32),
+    DropdownScreen(crate::config::DropdownScreen),
+    DropdownOnTop(bool),
+    DropdownHideOnUnfocus(bool),
     Animations(bool),
     Scheme(SchemeSetting),
     FontFamily(Option<String>),
@@ -170,6 +177,12 @@ impl Change {
             Change::LogLevel(value) => settings.general.log_level = value,
             Change::CheckUpdates(value) => settings.general.check_updates = value,
             Change::RestoreSession(value) => settings.general.restore_session = value,
+            Change::SingleInstance(value) => settings.general.single_instance = value,
+            Change::DropdownHeight(value) => settings.dropdown.height = value,
+            Change::DropdownWidth(value) => settings.dropdown.width = value,
+            Change::DropdownScreen(value) => settings.dropdown.screen = value,
+            Change::DropdownOnTop(value) => settings.dropdown.always_on_top = value,
+            Change::DropdownHideOnUnfocus(value) => settings.dropdown.hide_on_unfocus = value,
             Change::Animations(value) => settings.general.animations = value,
             Change::Scheme(value) => settings.appearance.scheme = value,
             Change::FontFamily(value) => settings.appearance.font_family = value,
@@ -870,6 +883,30 @@ mod tests {
                 Box::new(|s| s.general.restore_session = false),
             ),
             (
+                Change::SingleInstance(false),
+                Box::new(|s| s.general.single_instance = false),
+            ),
+            (
+                Change::DropdownHeight(60),
+                Box::new(|s| s.dropdown.height = 60),
+            ),
+            (
+                Change::DropdownWidth(80),
+                Box::new(|s| s.dropdown.width = 80),
+            ),
+            (
+                Change::DropdownScreen(crate::config::DropdownScreen::Primary),
+                Box::new(|s| s.dropdown.screen = crate::config::DropdownScreen::Primary),
+            ),
+            (
+                Change::DropdownOnTop(false),
+                Box::new(|s| s.dropdown.always_on_top = false),
+            ),
+            (
+                Change::DropdownHideOnUnfocus(true),
+                Box::new(|s| s.dropdown.hide_on_unfocus = true),
+            ),
+            (
                 Change::Animations(false),
                 Box::new(|s| s.general.animations = false),
             ),
@@ -1532,15 +1569,15 @@ mod tests {
             slots.iter().filter(|slot| slot.kind == kind).count()
         };
         let general = slots_of(&mut state, Category::General, &settings);
-        // Language (3) and log level (5) segments, three switches.
+        // Language (3), log level (5) and dropdown screen (5) segments, six switches.
         assert_eq!(
             count(&general, focus::Kind::Radio) - Category::ALL.len(),
-            3 + 5
+            3 + 5 + 5
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            3 + 1,
-            "three switches and the close button"
+            6 + 1,
+            "six switches and the close button"
         );
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(

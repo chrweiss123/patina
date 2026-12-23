@@ -43,8 +43,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Both", "Beides"),
     ("Open at start", "Beim Start öffnen"),
     (
-        "Start layout: only the start layout. Both: the start layout, then the other tabs of the last session. A second Patina started while one runs always starts with one fresh tab.",
-        "Startlayout: nur das Startlayout. Beides: das Startlayout, dann die übrigen Tabs der letzten Sitzung. Ein zweites Patina, gestartet während eines läuft, beginnt immer mit einem neuen Tab.",
+        "Start layout: only the start layout. Both: the start layout, then the other tabs of the last session. Starting Patina again while it runs opens one new window with a fresh tab.",
+        "Startlayout: nur das Startlayout. Beides: das Startlayout, dann die übrigen Tabs der letzten Sitzung. Ein erneuter Start, während Patina läuft, öffnet ein neues Fenster mit einem neuen Tab.",
     ),
     (
         "Used when “On start” is “Start layout” or “Both”. Only one layout opens at start.",

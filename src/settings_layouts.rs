@@ -243,7 +243,7 @@ fn start_section(settings: &Settings) -> Element<'_, Message> {
     let mode = settings.general.on_start;
     let mut rows = vec![setting(
         tr("On start").to_owned(),
-        Some(tr("Start layout: only the start layout. Both: the start layout, then the other tabs of the last session. A second Patina started while one runs always starts with one fresh tab.").to_owned()),
+        Some(tr("Start layout: only the start layout. Both: the start layout, then the other tabs of the last session. Starting Patina again while it runs opens one new window with a fresh tab.").to_owned()),
         segmented(modes, mode, Change::OnStart),
     )];
     if mode != OnStart::Session && settings.layouts.start_layout().is_none() {

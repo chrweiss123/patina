@@ -12,6 +12,7 @@ mod config;
 mod connection;
 mod crashlog;
 mod divider;
+mod dropdown;
 mod envpath;
 mod focus;
 mod fonts;
@@ -22,6 +23,7 @@ mod hosts;
 mod hyperlinks;
 mod i18n;
 mod icons;
+mod instance;
 mod keymap;
 mod keys;
 mod layouts;
@@ -227,10 +229,48 @@ mod debug_panic {
 }
 
 fn main() -> iced::Result {
-    // `--version` for package smoke tests and bug reports; does not open a window.
-    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
-        println!("patina {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+    let (toggle, new_instance) = match instance::parse_args(std::env::args_os().skip(1)) {
+        // For package smoke tests and bug reports; does not open a window.
+        instance::Cli::Version => {
+            println!("patina {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        instance::Cli::Help => {
+            print!("{}", instance::USAGE);
+            return Ok(());
+        }
+        instance::Cli::Run {
+            toggle,
+            new_instance,
+            unknown,
+        } => {
+            for arg in unknown {
+                eprintln!("patina: unknown argument {arg:?} ignored (see patina --help)");
+            }
+            (toggle, new_instance)
+        }
+    };
+    // The settings decide whether a running Patina takes this start, and the interface scale.
+    let early = config::config_path().map(|path| config::load_from(&path).settings);
+    // A second start hands its request to the running Patina before it writes anything (log,
+    // crash reports) and ends.
+    let mut socket = None;
+    let mut standalone = None;
+    if !new_instance
+        && early
+            .as_ref()
+            .is_none_or(|settings| settings.general.single_instance)
+    {
+        let command = if toggle {
+            instance::Command::ToggleDropdown
+        } else {
+            instance::Command::OpenWindow
+        };
+        match instance::start(command) {
+            instance::Role::Forwarded => return Ok(()),
+            instance::Role::Primary(server) => socket = Some(server),
+            instance::Role::Standalone(reason) => standalone = Some(reason),
+        }
     }
     // The crash report and the log come first, so that problems of everything below are caught.
     let state_dir = logging::state_dir();
@@ -246,14 +286,21 @@ fn main() -> iced::Result {
     startup::remember_token();
     session::clear_startup_env();
     // The interface scale decides the window sizes below, so it is read first.
-    if let Some(path) = config::config_path() {
-        let settings = config::load_from(&path).settings;
+    if let Some(settings) = &early {
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
         logging::set_setting(settings.general.log_level);
     }
+    if let Some(reason) = standalone {
+        log::info!("single instance: this Patina runs on its own ({reason})");
+    }
+    // Later starts hand their requests to this Patina (`Message::Instance`).
+    let socket = socket.map(|server| {
+        log::info!("single instance: later starts open their windows here");
+        instance::serve_app(server)
+    });
     // A daemon: the app opens and closes its windows itself (`App::open_window`) and ends when
     // the last tab is closed.
-    let mut app = iced::daemon(App::new, App::update, App::view_of);
+    let mut app = iced::daemon(move || App::new(toggle), App::update, App::view_of);
     for font in fonts::FONT_FILES {
         app = app.font(font);
     }
@@ -263,12 +310,19 @@ fn main() -> iced::Result {
         .theme(App::theme_of)
         .subscription(App::subscription)
         .run();
+    // Later starts run on their own from now on (nothing here would open their windows).
+    drop(socket);
     // The window is gone and every recording has been told to finish: a writer that is
     // still busy (a slow disk) gets a little longer, so the last lines are not lost.
     if !recorder::wait_for_writers(EXIT_WAIT_FOR_RECORDINGS) {
         log::warn!("a recording was still being written when Patina ended");
     }
     result
+}
+
+/// The requests of later starts of Patina.
+fn instance_requests() -> impl iced::futures::Stream<Item = Message> {
+    instance::requests().map(Message::Instance)
 }
 
 /// How often old recordings are cleaned up at most (see `App::sweep_recordings_if_due`).
@@ -413,8 +467,12 @@ impl Tab {
 struct Win {
     /// Stays the same while the window exists (orders the windows: "Window 2").
     key: WinKey,
-    /// The window on the screen (`None` in tests, which open none).
+    /// The window on the screen (`None` in tests, which open none, and while the dropdown
+    /// window is hidden).
     window: Option<iced::window::Id>,
+    /// The dropdown window (`patina --toggle`; at most one): hidden, not closed, by its close
+    /// button (see `dropdown.rs`).
+    dropdown: bool,
     /// When the window last became the current one (`App::serial`): the most recent of the
     /// others becomes current when it closes.
     serial: u64,
@@ -488,6 +546,7 @@ impl Win {
         Self {
             key,
             window: None,
+            dropdown: false,
             serial: 0,
             tabs: Vec::new(),
             active: 0,
@@ -540,6 +599,11 @@ struct App {
     settings_window: Option<WinKey>,
     /// A tab released outside its window, until the window it was dropped on shows.
     pending_tear: Option<windows::Tear>,
+    /// The size of the screen of the window last opened (logical pixels; the dropdown
+    /// window's size is a share of it).
+    last_monitor: Option<Size>,
+    /// The window system's scale factor as last asked (X11: places the dropdown window).
+    last_scale: f32,
     /// Pane IDs are unique across all tabs.
     next_id: PaneId,
     next_tab_id: TabId,
@@ -715,6 +779,14 @@ enum Message {
     TearLanded(iced::Point),
     /// No window reported the pointer soon after a tab was released outside its window.
     TearTimeout,
+    /// A later start of Patina asks for a window or the dropdown window (see `instance.rs`).
+    Instance(instance::Request),
+    /// The size of the screen of a window (logical pixels; `None`: unknown).
+    Monitor(Option<Size>),
+    /// The window system's scale factor of a window.
+    ScaleFactor(f32),
+    /// Time to hide the dropdown window that lost the focus (see `App::dropdown_blurred`).
+    DropdownBlur,
     /// The menu of a tab.
     TabMenu(tabmenu::Message),
     /// The answer to the question before protected tabs are closed.
@@ -833,7 +905,8 @@ enum Zoom {
 }
 
 impl App {
-    fn new() -> (Self, Task<Message>) {
+    /// The app as it starts; `toggle`: `patina --toggle` started it (the dropdown window shows).
+    fn new(toggle: bool) -> (Self, Task<Message>) {
         let config_path = config::config_path();
         // The custom color schemes first: the settings refer to them by id.
         let theme_notices =
@@ -876,10 +949,15 @@ impl App {
         // The first window; the launcher's startup notification ends once it exists.
         let (id, open) = iced::window::open(Self::window_settings(scaled_size(INITIAL_SIZE)));
         app.w.window = Some(id);
-        let open = open.then(startup::finish_for);
+        let open = open.then(|id| Task::batch([startup::finish_for(id), Self::ask_monitor(id)]));
         #[cfg(debug_assertions)]
         let open = Task::batch([open, app.debug_windows()]);
-        (app, Task::batch([task, open, system]))
+        let toggle = if toggle {
+            Self::toggle_at_start()
+        } else {
+            Task::none()
+        };
+        (app, Task::batch([task, open, system, toggle]))
     }
 
     /// Debug builds only: `PATINA_DEBUG_WINDOWS=n` opens n windows at start (screenshots in a
@@ -1045,6 +1123,8 @@ impl App {
             serial: 0,
             settings_window: None,
             pending_tear: None,
+            last_monitor: None,
+            last_scale: 1.0,
             next_id: 1,
             next_tab_id: 1,
             tx,
@@ -1268,13 +1348,23 @@ impl App {
     /// (host, user, ssh/tsh only: never the command or credentials), its name and
     /// its broadcast exclusion; a group tab keeps its title and group.
     fn snapshot(&self) -> session_state::Snapshot {
-        let tabs = self.ordered_tabs().map(Self::tab_snap).collect();
-        let windows: Vec<_> = self
+        self.snapshot_of(|_| true)
+    }
+
+    /// Like `snapshot`, with only the windows `keep` says so.
+    fn snapshot_of(&self, keep: impl Fn(&Win) -> bool) -> session_state::Snapshot {
+        let wins: Vec<&Win> = self
             .window_keys()
             .into_iter()
             .filter_map(|key| self.win(key))
-            .map(Win::snap)
+            .filter(|win| keep(win))
             .collect();
+        let tabs = wins
+            .iter()
+            .flat_map(|win| &win.tabs)
+            .map(Self::tab_snap)
+            .collect();
+        let windows: Vec<_> = wins.iter().map(|win| win.snap()).collect();
         let active = windows.first().map_or(0, |window| window.active);
         session_state::Snapshot::new(active, tabs).with_windows(windows)
     }
@@ -2048,6 +2138,8 @@ impl App {
                     }
                 });
             }
+            // The dropdown window hides instead (a minimised one could not be toggled back).
+            Bar::Minimize if self.w.dropdown => return self.hide_dropdown(),
             Bar::Minimize => return self.window_task(|id| iced::window::minimize(id, true)),
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
@@ -2268,7 +2360,7 @@ impl App {
                 self.settle_hover(!focused);
                 if !focused {
                     self.w.tab_drag = None;
-                    return Task::none();
+                    return self.dropdown_blurred();
                 }
                 // The window the user works in now. With several windows, a focus change in
                 // another one took the keyboard focus from this window's open field.
@@ -2289,6 +2381,15 @@ impl App {
             }
             Message::TearLanded(position) => return self.tear_landed(position),
             Message::TearTimeout => return self.tear_timeout(),
+            Message::Instance(request) => return self.instance_request(request),
+            Message::Monitor(screen) => return self.monitor_known(screen),
+            Message::ScaleFactor(scale) => {
+                if scale.is_finite() && scale > 0.0 {
+                    self.last_scale = scale;
+                }
+                return Task::none();
+            }
+            Message::DropdownBlur => return self.dropdown_blur(),
             Message::Settings(message) => return self.settings_message(message),
             Message::SettingsClick => {
                 return iced::advanced::widget::operate(focus::focused_text_field()).map(|id| {
@@ -4756,6 +4857,8 @@ impl App {
             iced::window::resize_events()
                 .map(|(id, size)| in_window(id, Message::WindowResized(size))),
             iced::window::close_requests().map(|id| in_window(id, Message::CloseRequested)),
+            // Later starts of Patina (nothing without the socket, see `instance.rs`).
+            Subscription::run(instance_requests),
         ];
         // One timer for both chores (each message makes the window redraw); it only
         // exists while a chore has something to do: the layout is remembered, or
@@ -6776,7 +6879,7 @@ impl App {
             profiles: self.profile_choices(),
             snippets,
             show_hidden_snippets: self.w.snippets_show_hidden,
-            several_windows: self.window_count() > 1,
+            several_windows: self.windows().filter(|win| !win.dropdown).count() > 1,
             layouts: self
                 .settings
                 .layouts
@@ -7079,9 +7182,11 @@ impl App {
                 snapshot.active,
                 &snapshot.tabs,
             ),
-            LayoutScope::AllWindows => {
-                layouts::SavedLayout::from_snapshot(tr("Windows").to_owned(), &self.snapshot())
-            }
+            // The dropdown window is never part of a layout.
+            LayoutScope::AllWindows => layouts::SavedLayout::from_snapshot(
+                tr("Windows").to_owned(),
+                &self.snapshot_of(|win| !win.dropdown),
+            ),
         };
         let mut settings = self.settings.clone();
         let added = layout.and_then(|layout| settings.layouts.add(layout));
@@ -7102,7 +7207,11 @@ impl App {
                 }
             }
             LayoutScope::Window => self.mark_layout_tabs(0, id),
-            LayoutScope::AllWindows => self.for_each_window(|app| app.mark_layout_tabs(0, id)),
+            LayoutScope::AllWindows => self.for_each_window(|app| {
+                if !app.w.dropdown {
+                    app.mark_layout_tabs(0, id);
+                }
+            }),
         }
         let saved = self.update_message(Message::SettingsChanged(settings));
         self.open_settings();
