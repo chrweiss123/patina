@@ -2,7 +2,9 @@
 //! The windows of the app: how they open, which window a message is for, and what each one shows.
 
 use iced::widget::pane_grid;
-use iced::{Element, Size, Task, Theme};
+use std::time::Duration;
+
+use iced::{Element, Point, Size, Task, Theme};
 
 use crate::broadcast::{self, Origin};
 use crate::i18n::{self, tr};
@@ -16,10 +18,30 @@ use crate::{
 /// At most this many windows are open at the same time.
 pub(crate) const MAX_WINDOWS: usize = 16;
 
+/// Longest title of a window's visible tab in the tab menu, in characters.
+const TARGET_TITLE_CHARS: usize = 28;
+
 /// Names a window for as long as it exists (unlike its `iced::window::Id`, which a window that
 /// is closed and opened again would change). Windows are numbered in the order of their keys.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(crate) struct WinKey(pub(crate) u64);
+
+/// How long a tab released outside its window waits for the window it was dropped on to show
+/// (the pointer moving over it); then it opens in a new window.
+const TEAR_WAIT: Duration = Duration::from_millis(300);
+
+/// A tab released outside its window (see `App::tear_landed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Tear {
+    pub(crate) tab: TabId,
+    /// The window it was dragged out of.
+    pub(crate) from: WinKey,
+}
+
+/// The tick after which a torn-off tab opens in a new window.
+pub(crate) fn tear_ticks() -> impl iced::futures::Stream<Item = Message> {
+    crate::ticker::every(TEAR_WAIT, || Message::TearTimeout)
+}
 
 /// `message` as a message of the window `id`.
 pub(crate) fn in_window(id: iced::window::Id, message: Message) -> Message {
@@ -189,6 +211,7 @@ impl App {
         win.window = Some(id);
         // The new window gets the keyboard focus (the window system says so soon too).
         self.w.focused = false;
+        self.close_tab_menus();
         self.parked.push(win);
         self.make_current(key);
         log::info!("window opened ({} now)", self.window_count());
@@ -241,23 +264,169 @@ impl App {
         else {
             return iced::exit();
         };
-        let settings = if self.settings_window == Some(self.w.key) {
-            self.close_settings()
-        } else {
-            Task::none()
-        };
         let next = self.parked.swap_remove(next);
         let closed = std::mem::replace(&mut self.w, next);
         if self.current == closed.key {
             self.make_current(self.w.key);
         }
+        // The settings dialog closes with its window (what is typed in it is applied).
+        let settings = if self.settings_window == Some(closed.key) {
+            self.close_settings()
+        } else {
+            Task::none()
+        };
         focus::forget_window(closed.key.0);
+        self.close_tab_menus();
         focus::set_window(self.w.key.0);
         log::info!("window closed ({} left)", self.window_count());
         let close = closed.window.map_or_else(Task::none, iced::window::close);
         // Its tabs go with it: their shells end.
         drop(closed);
         Task::batch([settings, close])
+    }
+
+    /// The other windows a tab of the acting window can move into, in the order they were
+    /// opened (as many as the tab menu shows).
+    pub(crate) fn move_targets(&self) -> Vec<WinKey> {
+        self.window_keys()
+            .into_iter()
+            .filter(|key| *key != self.w.key)
+            .take(usize::from(tabmenu::MAX_TARGETS))
+            .collect()
+    }
+
+    /// The other windows as the tab menu of `win` names them: number and visible tab.
+    pub(crate) fn target_labels(&self, win: &Win) -> Vec<tabmenu::Target> {
+        let keys = self.window_keys();
+        keys.iter()
+            .enumerate()
+            .filter(|(_, key)| **key != win.key)
+            .take(usize::from(tabmenu::MAX_TARGETS))
+            .filter_map(|(index, key)| {
+                let shown = self.win(*key)?.tab();
+                Some(tabmenu::Target {
+                    number: index + 1,
+                    title: crate::urlhost::truncate_middle(
+                        &crate::cleantext::one_line(&Self::tab_label(shown)),
+                        TARGET_TITLE_CHARS,
+                    ),
+                })
+            })
+            .collect()
+    }
+
+    /// Moves the tab `id` of the acting window into another window (`to`: `None` for a new one;
+    /// `at`: where in its strip, `None`: at the end). Its panes keep running, recordings
+    /// included. It leaves its host group and its broadcast goes off: input never goes to the
+    /// panes of a window out of sight. The window it leaves closes when it has no tab left; the
+    /// window it goes to becomes the current one.
+    pub(crate) fn move_tab_to(
+        &mut self,
+        id: TabId,
+        to: Option<WinKey>,
+        at: Option<usize>,
+    ) -> Task<Message> {
+        let Some(index) = self.tab_index(id) else {
+            return Task::none();
+        };
+        let alone = self.w.tabs.len() == 1;
+        match to {
+            // Its window already is "that tab".
+            None if alone => return Task::none(),
+            None if self.window_count() >= MAX_WINDOWS => return self.too_many_windows(),
+            Some(key) if key == self.w.key || self.win(key).is_none() => return Task::none(),
+            _ => {}
+        }
+        let mut tab = self.detach_tab(index);
+        if tab.group.take().is_some() {
+            self.add_notice(tr("The tab left its host group.").to_owned());
+        }
+        tab.broadcast = false;
+        tab.input_line = None;
+        tab.finished = None;
+        for (_, pane) in tab.panes.iter() {
+            pane.cache.clear();
+        }
+        let mut tasks = Vec::new();
+        if alone {
+            // Nothing is left in this window: it closes (a recording goes on in the tab).
+            tasks.push(self.drop_acting_window());
+        }
+        let Some(key) = to else {
+            tasks.push(self.add_window(tab));
+            return Task::batch(tasks);
+        };
+        self.make_acting(key);
+        let pinned = self.pinned_count();
+        let at = at.unwrap_or(self.w.tabs.len());
+        let at = if tab.pinned {
+            at.min(pinned)
+        } else {
+            at.clamp(pinned, self.w.tabs.len())
+        };
+        self.w.tabs.insert(at, tab);
+        self.select_tab(at);
+        self.make_current(key);
+        // The window system decides on Wayland; X11 brings the window to the front.
+        if let Some(window) = self.w.window {
+            tasks.push(iced::window::gain_focus(window));
+        }
+        Task::batch(tasks)
+    }
+
+    /// Whether `position` (window coordinates) is inside the acting window.
+    pub(crate) fn inside_window(&self, position: Point) -> bool {
+        (0.0..=self.w.window_width).contains(&position.x)
+            && (0.0..=self.w.window_height).contains(&position.y)
+    }
+
+    /// The pointer is over the acting window after a tab was released outside its own: dropped
+    /// on another window, the tab moves there (into its strip where the pointer is, or at its
+    /// end); back over its own window, nothing happens.
+    pub(crate) fn tear_landed(&mut self, position: Point) -> Task<Message> {
+        let Some(tear) = self.pending_tear else {
+            return Task::none();
+        };
+        if tear.from == self.w.key {
+            // Its own window still reports positions outside it: not landed yet.
+            if self.inside_window(position) {
+                self.pending_tear = None;
+            }
+            return Task::none();
+        }
+        self.pending_tear = None;
+        let pinned = self
+            .win(tear.from)
+            .and_then(|win| win.tabs.iter().find(|tab| tab.id == tear.tab))
+            .is_some_and(|tab| tab.pinned);
+        let at = (position.y <= crate::theme::dim::header_height()).then(|| {
+            let x = titlebar::strip_x(position.x, self.w.tab_scroll);
+            tabdrag::insert_index(x, &self.strip(), self.w.tabs.len(), pinned)
+        });
+        let target = self.w.key;
+        if !self.make_acting(tear.from) {
+            return Task::none();
+        }
+        self.move_tab_to(tear.tab, Some(target), at)
+    }
+
+    /// No window showed the pointer after a tab was released outside its window: it opens in a
+    /// new one (the only tab of a window stays where it is).
+    pub(crate) fn tear_timeout(&mut self) -> Task<Message> {
+        let Some(tear) = self.pending_tear.take() else {
+            return Task::none();
+        };
+        if !self.make_acting(tear.from) {
+            return Task::none();
+        }
+        self.move_tab_to(tear.tab, None, None)
+    }
+
+    /// Their windows to move a tab into changed: open tab menus close.
+    fn close_tab_menus(&mut self) {
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            win.tab_menu = None;
+        }
     }
 
     /// Gives the keyboard focus back to the field that had it in the acting window: a focus
@@ -713,6 +882,181 @@ mod tests {
         let (mut app, _first, _second) = two_windows();
         let _ = app.run_action(crate::keymap::Action::NewTab);
         assert_eq!(app.snapshot().tabs.len(), 3);
+    }
+
+    fn pane_ids(app: &App, key: WinKey, tab: TabId) -> Vec<PaneId> {
+        let win = app.win(key).unwrap();
+        let tab = win.tabs.iter().find(|t| t.id == tab).unwrap();
+        tab.panes.iter().map(|(_, pane)| pane.id).collect()
+    }
+
+    fn choose(app: &mut App, key: WinKey, tab: TabId, choice: tabmenu::Choice) {
+        let id = id_of(app, key);
+        let _ = app.update(in_window(id, Message::Title(titlebar::Event::TabMenu(tab))));
+        assert_eq!(
+            app.win(key).unwrap().tab_menu.map(|menu| menu.tab),
+            Some(tab)
+        );
+        let _ = app.update(in_window(
+            id,
+            Message::TabMenu(tabmenu::Message::Choose(tab, choice)),
+        ));
+    }
+
+    #[test]
+    fn a_tab_moves_into_a_new_window_with_its_panes() {
+        let mut app = app();
+        app.w.window = Some(iced::window::Id::unique());
+        let first = app.w.key;
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let _ = app.run_action(crate::keymap::Action::SplitBelow);
+        let moved = app.tab().id;
+        let panes = pane_ids(&app, first, moved);
+        assert_eq!(panes.len(), 2);
+        // The only other entry of its window to move to: a new one.
+        let _ = app.update(Message::Title(titlebar::Event::TabMenu(moved)));
+        let menu = app.w.tab_menu.unwrap();
+        assert!(menu.new_window);
+        assert_eq!(menu.targets, 0);
+        app.w.tab_menu = None;
+        choose(&mut app, first, moved, tabmenu::Choice::MoveToNewWindow);
+        assert_eq!(app.window_count(), 2);
+        let second = app.current;
+        assert_ne!(second, first);
+        assert_eq!(app.w.key, second);
+        assert_eq!(tab_ids(&app, second), vec![moved]);
+        assert_eq!(pane_ids(&app, second, moved), panes, "the same panes");
+        assert_eq!(tab_ids(&app, first).len(), 1);
+        // A window with one tab offers no new window for it, but the other window.
+        let only = tab_ids(&app, first)[0];
+        let _ = app.update(in_window(
+            id_of(&app, first),
+            Message::Title(titlebar::Event::TabMenu(only)),
+        ));
+        let menu = app.win(first).unwrap().tab_menu.unwrap();
+        assert!(!menu.new_window);
+        assert_eq!(menu.targets, 1);
+        let _ = app.move_tab_to(only, None, None);
+        assert_eq!(app.window_count(), 2, "its window already is that tab");
+    }
+
+    #[test]
+    fn a_tab_moves_into_another_window_and_an_empty_window_closes() {
+        let (mut app, first, second) = two_windows();
+        let kept = tab_ids(&app, second)[0];
+        let moved = tab_ids(&app, first)[0];
+        let panes = pane_ids(&app, first, moved);
+        choose(&mut app, first, moved, tabmenu::Choice::MoveToWindow(0));
+        assert_eq!(app.window_count(), 1, "the window it left had no tab left");
+        assert!(app.win(first).is_none());
+        assert_eq!((app.current, app.w.key), (second, second));
+        assert_eq!(tab_ids(&app, second), vec![kept, moved]);
+        assert_eq!(app.tab().id, moved, "shown in its new window");
+        assert_eq!(pane_ids(&app, second, moved), panes);
+        // Its panes still get their events there.
+        let _ = app.update(Message::Term(
+            panes[0],
+            crate::TermEvent::Title("moved".into()),
+        ));
+        assert_eq!(app.any_pane(panes[0]).unwrap().title, "moved");
+    }
+
+    #[test]
+    fn a_moved_tab_leaves_its_group_and_its_broadcast() {
+        let (mut app, first, second) = two_windows();
+        app.make_acting(first);
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let moved = app.tab().id;
+        app.w.tabs[1].group = Some(crate::group::GroupTag {
+            id: 3,
+            name: "web".into(),
+        });
+        app.w.tabs[1].title = Some("web (1/2)".into());
+        app.w.tabs[1].broadcast = true;
+        app.w.tabs[1].pinned = true;
+        let _ = app.move_tab_to(moved, Some(second), Some(1));
+        let win = app.win(second).unwrap();
+        let tab = win.tabs.iter().find(|tab| tab.id == moved).unwrap();
+        assert!(tab.group.is_none() && !tab.broadcast);
+        assert_eq!(tab.title.as_deref(), Some("web (1/2)"));
+        // A pinned tab goes among the pinned tabs, before the others.
+        assert_eq!(win.tabs[0].id, moved);
+        assert!(app.notices.iter().any(|notice| notice.contains("group")));
+        assert_eq!(tab_ids(&app, first).len(), 1);
+    }
+
+    #[test]
+    fn a_tab_dragged_out_lands_in_the_window_under_the_pointer() {
+        let (mut app, first, second) = two_windows();
+        app.make_acting(first);
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let moved = app.tab().id;
+        app.make_acting(second);
+        let source = id_of(&app, first);
+        // Pressed, pulled down out of the window, released there.
+        let _ = app.update(in_window(
+            source,
+            Message::Title(titlebar::Event::SelectTab(moved)),
+        ));
+        let _ = app.update(in_window(
+            source,
+            Message::TabDragMove(Point::new(300.0, 20.0)),
+        ));
+        let below = Point::new(300.0, 5000.0);
+        let _ = app.update(in_window(source, Message::TabDragMove(below)));
+        assert!(app.win(first).unwrap().tab_drag.unwrap().is_outside());
+        let _ = app.update(in_window(source, Message::TabDragEnd));
+        assert_eq!(
+            app.pending_tear,
+            Some(Tear {
+                tab: moved,
+                from: first
+            })
+        );
+        // Its own window still reports a position outside: nothing yet.
+        let _ = app.update(in_window(source, Message::TearLanded(below)));
+        assert!(app.pending_tear.is_some());
+        // The pointer shows up over the strip of the other window, left of its tab.
+        let _ = app.update(in_window(
+            id_of(&app, second),
+            Message::TearLanded(Point::new(0.0, 10.0)),
+        ));
+        assert!(app.pending_tear.is_none());
+        assert_eq!(tab_ids(&app, second)[0], moved);
+        assert_eq!(tab_ids(&app, first).len(), 1);
+        assert_eq!(app.current, second);
+    }
+
+    #[test]
+    fn a_tab_dragged_out_onto_nothing_opens_in_a_new_window() {
+        let mut app = app();
+        app.w.window = Some(iced::window::Id::unique());
+        let first = app.w.key;
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let moved = app.tab().id;
+        let _ = app.update(Message::Title(titlebar::Event::SelectTab(moved)));
+        let _ = app.update(Message::TabDragMove(Point::new(300.0, 20.0)));
+        // The window system reports no position outside, only that the pointer left.
+        let _ = app.update(Message::PointerLeft);
+        let _ = app.update(Message::TabDragEnd);
+        assert!(app.pending_tear.is_some());
+        let _ = app.update(Message::TearTimeout);
+        assert!(app.pending_tear.is_none());
+        assert_eq!(app.window_count(), 2);
+        assert_eq!(tab_ids(&app, app.current), vec![moved]);
+        assert_eq!(tab_ids(&app, first).len(), 1);
+        // Back over its own window instead: nothing moves.
+        let _ = app.update(Message::Title(titlebar::Event::SelectTab(
+            tab_ids(&app, app.current)[0],
+        )));
+        let _ = app.update(Message::TabDragMove(Point::new(300.0, 20.0)));
+        let _ = app.update(Message::TabDragMove(Point::new(300.0, -400.0)));
+        let _ = app.update(Message::TabDragEnd);
+        let _ = app.update(Message::TearLanded(Point::new(30.0, 30.0)));
+        assert!(app.pending_tear.is_none());
+        let _ = app.update(Message::TearTimeout);
+        assert_eq!(app.window_count(), 2);
     }
 
     #[test]

@@ -538,6 +538,8 @@ struct App {
     serial: u64,
     /// The window the settings dialog is shown in (there is only one dialog).
     settings_window: Option<WinKey>,
+    /// A tab released outside its window, until the window it was dropped on shows.
+    pending_tear: Option<windows::Tear>,
     /// Pane IDs are unique across all tabs.
     next_id: PaneId,
     next_tab_id: TabId,
@@ -708,6 +710,11 @@ enum Message {
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
     TabDragMove(iced::Point),
+    /// After a tab was released outside its window: the pointer is over a window (window
+    /// coordinates), maybe the one the tab was dropped on.
+    TearLanded(iced::Point),
+    /// No window reported the pointer soon after a tab was released outside its window.
+    TearTimeout,
     /// The menu of a tab.
     TabMenu(tabmenu::Message),
     /// The answer to the question before protected tabs are closed.
@@ -1037,6 +1044,7 @@ impl App {
             next_win: 2,
             serial: 0,
             settings_window: None,
+            pending_tear: None,
             next_id: 1,
             next_tab_id: 1,
             tx,
@@ -1245,57 +1253,63 @@ impl App {
     /// (host, user, ssh/tsh only: never the command or credentials), its name and
     /// its broadcast exclusion; a group tab keeps its title and group.
     fn snapshot(&self) -> session_state::Snapshot {
-        use session_state::{GroupSnap, LaunchSnap, Layout, PaneSnap, TabSnap};
-        let tabs = self
-            .ordered_tabs()
-            .map(|tab| {
-                let layout = Layout::from_node(tab.panes.layout(), &|handle| {
-                    let Some(pane) = tab.panes.get(handle) else {
-                        return PaneSnap::default();
-                    };
-                    let launch = pane.launch.as_ref().and_then(|launch| {
-                        LaunchSnap::new(&launch.host, launch.user.as_deref(), launch.connect)
-                    });
-                    PaneSnap {
-                        // The directory of a host pane is that of ssh/tsh; it comes back without one.
-                        cwd: if launch.is_some() {
-                            None
-                        } else {
-                            pane.session
-                                .working_directory()
-                                .and_then(|p| p.to_str().map(str::to_owned))
-                        },
-                        // A pane started with another program (no host launch) comes back as a
-                        // plain shell: the program's name would mislead.
-                        name: if pane.launched && launch.is_none() {
-                            None
-                        } else {
-                            pane.name.clone()
-                        },
-                        launch,
-                        excluded: pane.broadcast_excluded,
-                        profile: pane.profile.clone(),
-                    }
-                });
-                let focus = session_state::leaf_handles(tab.panes.layout())
-                    .iter()
-                    .position(|h| *h == tab.focus);
-                let group = tab
-                    .group
-                    .as_ref()
-                    .map(|tag| GroupSnap::new(tag.id, &tag.name));
-                TabSnap {
-                    title: tab.title.clone(),
-                    focus: focus.unwrap_or(0),
-                    layout,
-                    group,
-                    options: tab.options(),
-                }
-            })
-            .collect();
+        let tabs = self.ordered_tabs().map(Self::tab_snap).collect();
         let first = self.window_keys()[0];
         let active = self.win(first).map_or(0, |win| win.active);
         session_state::Snapshot::new(active, tabs)
+    }
+
+    /// The tabs of the acting window only (a copy of a tab, "Save window as layout").
+    fn window_snapshot(&self) -> session_state::Snapshot {
+        let tabs = self.w.tabs.iter().map(Self::tab_snap).collect();
+        session_state::Snapshot::new(self.w.active, tabs)
+    }
+
+    /// What the session keeps of `tab`.
+    fn tab_snap(tab: &Tab) -> session_state::TabSnap {
+        use session_state::{GroupSnap, LaunchSnap, Layout, PaneSnap, TabSnap};
+        let layout = Layout::from_node(tab.panes.layout(), &|handle| {
+            let Some(pane) = tab.panes.get(handle) else {
+                return PaneSnap::default();
+            };
+            let launch = pane.launch.as_ref().and_then(|launch| {
+                LaunchSnap::new(&launch.host, launch.user.as_deref(), launch.connect)
+            });
+            PaneSnap {
+                // The directory of a host pane is that of ssh/tsh; it comes back without one.
+                cwd: if launch.is_some() {
+                    None
+                } else {
+                    pane.session
+                        .working_directory()
+                        .and_then(|p| p.to_str().map(str::to_owned))
+                },
+                // A pane started with another program (no host launch) comes back as a
+                // plain shell: the program's name would mislead.
+                name: if pane.launched && launch.is_none() {
+                    None
+                } else {
+                    pane.name.clone()
+                },
+                launch,
+                excluded: pane.broadcast_excluded,
+                profile: pane.profile.clone(),
+            }
+        });
+        let focus = session_state::leaf_handles(tab.panes.layout())
+            .iter()
+            .position(|h| *h == tab.focus);
+        let group = tab
+            .group
+            .as_ref()
+            .map(|tag| GroupSnap::new(tag.id, &tag.name));
+        TabSnap {
+            title: tab.title.clone(),
+            focus: focus.unwrap_or(0),
+            layout,
+            group,
+            options: tab.options(),
+        }
     }
 
     /// The tabs of all windows, window by window in the order they were opened.
@@ -1876,8 +1890,16 @@ impl App {
     fn end_tab_drag(&mut self) {
         let layout = self.strip();
         if let Some(drag) = self.w.tab_drag.take() {
-            if let tabdrag::Outcome::Move { from, to } = drag.release(&layout) {
-                self.move_tab(from, to);
+            match drag.release(&layout) {
+                tabdrag::Outcome::Move { from, to } => self.move_tab(from, to),
+                // Where it lands shows soon (see `App::tear_landed`).
+                tabdrag::Outcome::TearOff => {
+                    self.pending_tear = Some(windows::Tear {
+                        tab: drag.tab,
+                        from: self.w.key,
+                    });
+                }
+                tabdrag::Outcome::Click | tabdrag::Outcome::Nothing => {}
             }
         }
     }
@@ -1900,6 +1922,14 @@ impl App {
         if self.w.tabs.len() <= 1 {
             return self.drop_acting_window();
         }
+        // Its shells end with it.
+        drop(self.detach_tab(index));
+        Task::none()
+    }
+
+    /// Takes the tab `index` out of the acting window (to close or move it); its name field and
+    /// its menu go with it. The last tab leaves the window empty: the caller closes it.
+    fn detach_tab(&mut self, index: usize) -> Tab {
         let closed = self.w.tabs.remove(index);
         if self.w.hovered_tab == Some(closed.id) {
             self.w.hovered_tab = None;
@@ -1917,13 +1947,15 @@ impl App {
         if self.w.tab_menu.is_some_and(|menu| menu.tab == closed.id) {
             self.w.tab_menu = None;
         }
-        if index < self.w.active {
+        if self.w.tabs.is_empty() {
+            self.w.active = 0;
+        } else if index < self.w.active {
             self.w.active -= 1;
         } else {
             self.w.active = self.w.active.min(self.w.tabs.len() - 1);
             self.select_tab(self.w.active);
         }
-        Task::none()
+        closed
     }
 
     /// Title of a tab: the name or else the shell title of its active pane, otherwise `None`.
@@ -2228,8 +2260,15 @@ impl App {
             }
             Message::PointerLeft => {
                 self.settle_hover(true);
+                // A dragged tab left the window (also where the window system reports no
+                // positions outside it).
+                if let Some(drag) = &mut self.w.tab_drag {
+                    drag.set_outside(true);
+                }
                 return Task::none();
             }
+            Message::TearLanded(position) => return self.tear_landed(position),
+            Message::TearTimeout => return self.tear_timeout(),
             Message::Settings(message) => return self.settings_message(message),
             Message::SettingsClick => {
                 return iced::advanced::widget::operate(focus::focused_text_field()).map(|id| {
@@ -2648,8 +2687,10 @@ impl App {
             Message::TabDragMove(position) => {
                 let layout = self.strip();
                 let x = titlebar::strip_x(position.x, self.w.tab_scroll);
+                let outside = !self.inside_window(position);
                 if let Some(drag) = &mut self.w.tab_drag {
                     drag.moved(x, &layout);
+                    drag.set_outside(outside);
                 }
             }
             Message::TabDragEnd => self.end_tab_drag(),
@@ -4440,8 +4481,13 @@ impl App {
         }
         if let Some(state) = win.tab_menu {
             layers.push(
-                tabmenu::overlay(state, &self.keymap, appear(anim::Key::Menu))
-                    .map(Message::TabMenu),
+                tabmenu::overlay(
+                    state,
+                    &self.keymap,
+                    appear(anim::Key::Menu),
+                    self.target_labels(win),
+                )
+                .map(Message::TabMenu),
             );
         }
         if let Some(pending) = &win.pending_paste {
@@ -4714,6 +4760,19 @@ impl App {
                 };
                 Some(in_window(window, message))
             }));
+        }
+        // A tab released outside its window: the next window the pointer moves over is where it
+        // was dropped; without one soon it opens in a window of its own.
+        if self.pending_tear.is_some() {
+            subscriptions.push(iced::event::listen_with(
+                |event, _status, window| match event {
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                        Some(in_window(window, Message::TearLanded(position)))
+                    }
+                    _ => None,
+                },
+            ));
+            subscriptions.push(Subscription::run(windows::tear_ticks));
         }
         // While a tab is renamed, a click elsewhere keeps the name (the field lost the focus).
         if self.windows().any(|win| win.tab_rename.is_some()) {
@@ -5123,6 +5182,8 @@ impl App {
             color: tab.color,
             others: self.w.tabs.len() > 1,
             right: index + 1 < self.w.tabs.len(),
+            new_window: self.w.tabs.len() > 1,
+            targets: self.move_targets().len() as u8,
             highlight: None,
         });
     }
@@ -5147,6 +5208,13 @@ impl App {
             Choice::TogglePin => self.set_pinned(index, !self.w.tabs[index].pinned),
             Choice::ToggleProtect => self.w.tabs[index].protected = !self.w.tabs[index].protected,
             Choice::Duplicate => self.duplicate_tab(index),
+            Choice::MoveToNewWindow => return self.move_tab_to(id, None, None),
+            Choice::MoveToWindow(target) => {
+                let key = self.move_targets().get(usize::from(target)).copied();
+                if let Some(key) = key {
+                    return self.move_tab_to(id, Some(key), None);
+                }
+            }
             Choice::CloseOthers => {
                 let others = self
                     .w
@@ -5201,7 +5269,7 @@ impl App {
     /// profiles, pane and tab names and options. Host panes come back disconnected (as after
     /// a restart): nothing connects by itself.
     fn duplicate_tab(&mut self, index: usize) {
-        let mut saved = self.snapshot();
+        let mut saved = self.window_snapshot();
         if index >= saved.tabs.len() {
             return;
         }
@@ -6966,7 +7034,7 @@ impl App {
     /// "Save tab as layout…" and "Save window as layout…": adds a layout of the visible tab or of
     /// all tabs under a free name and shows it in the settings, with the cursor in its name.
     fn save_as_layout(&mut self, whole_window: bool) -> Task<Message> {
-        let snapshot = self.snapshot();
+        let snapshot = self.window_snapshot();
         let (base, active, tabs) = if whole_window {
             (tr("Window").to_owned(), snapshot.active, snapshot.tabs)
         } else {

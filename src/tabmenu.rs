@@ -46,6 +46,10 @@ pub enum Choice {
     /// Protect or stop protecting.
     ToggleProtect,
     Duplicate,
+    /// Move the tab into a window of its own.
+    MoveToNewWindow,
+    /// Move the tab into another window: an index into the move targets (`State::targets`).
+    MoveToWindow(u8),
     CloseOthers,
     CloseRight,
     Close,
@@ -72,6 +76,10 @@ pub struct State {
     pub others: bool,
     /// There are tabs to the right to close.
     pub right: bool,
+    /// The tab can move into a new window (its window has other tabs).
+    pub new_window: bool,
+    /// The number of other windows the tab can move into (at most `MAX_TARGETS`).
+    pub targets: u8,
     /// The stop the keyboard is on (an index into [`choices`]).
     pub highlight: Option<usize>,
 }
@@ -79,6 +87,18 @@ pub struct State {
 /// The colour choices in display order: none first.
 fn colors() -> impl Iterator<Item = Option<TabColor>> {
     std::iter::once(None).chain(TabColor::ALL.into_iter().map(Some))
+}
+
+/// The menu offers at most this many other windows to move a tab into.
+pub const MAX_TARGETS: u8 = 8;
+
+/// A window a tab can move into, as the menu shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// Its number ("Window 2").
+    pub number: usize,
+    /// The title of its visible tab (one plain line).
+    pub title: String,
 }
 
 /// What each keyboard stop chooses, in display order; `None` for a disabled row.
@@ -89,6 +109,10 @@ pub fn choices(state: &State) -> Vec<Option<Choice>> {
         Some(Choice::TogglePin),
         Some(Choice::ToggleProtect),
         Some(Choice::Duplicate),
+        state.new_window.then_some(Choice::MoveToNewWindow),
+    ]);
+    list.extend((0..state.targets.min(MAX_TARGETS)).map(|index| Some(Choice::MoveToWindow(index))));
+    list.extend([
         state.others.then_some(Choice::CloseOthers),
         state.right.then_some(Choice::CloseRight),
         Some(Choice::Close),
@@ -144,21 +168,30 @@ fn width() -> f32 {
     dim::menu_width().max(dim::scaled(240.0))
 }
 
-/// Height of the card: eight rows (the colour row counts as one), two separators.
-fn height() -> f32 {
-    8.0 * dim::menu_row_height() + 2.0 * separator_height() + 2.0 * padding()
+/// Height of the card: nine rows (the colour row counts as one), a row per window to move to,
+/// three separators.
+fn height(targets: usize) -> f32 {
+    (9 + targets) as f32 * dim::menu_row_height() + 3.0 * separator_height() + 2.0 * padding()
 }
 
-/// The menu as a layer over the whole window; a click outside closes it.
-pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Message> {
+/// The menu as a layer over the whole window; a click outside closes it. `targets`: the other
+/// windows the tab can move into (`State::targets` of them are shown).
+pub fn overlay<'a>(
+    state: State,
+    keymap: &Keymap,
+    anim: f32,
+    targets: Vec<Target>,
+) -> Element<'a, Message> {
     let rename_key = keymap.shortcut_label(Action::RenameTab);
     let close_key = keymap.shortcut_label(Action::CloseTab);
+    let mut targets = targets;
+    targets.truncate(usize::from(state.targets.min(MAX_TARGETS)));
     responsive(move |window: Size| {
-        let size = Size::new(width(), height());
+        let size = Size::new(width(), height(targets.len()));
         let x = state.position.x.min(window.width - size.width).max(0.0);
         let y = state.position.y.min(window.height - size.height).max(0.0);
         let card = overlay::card(
-            menu_rows(&state, &rename_key, &close_key),
+            menu_rows(&state, &rename_key, &close_key, &targets),
             CardKind::Menu,
             anim,
         )
@@ -184,7 +217,12 @@ pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Mess
     .into()
 }
 
-fn menu_rows<'a>(state: &State, rename_key: &str, close_key: &str) -> Element<'a, Message> {
+fn menu_rows<'a>(
+    state: &State,
+    rename_key: &str,
+    close_key: &str,
+    targets: &[Target],
+) -> Element<'a, Message> {
     let tab = state.tab;
     let lit = |choice: Choice| {
         state
@@ -209,6 +247,23 @@ fn menu_rows<'a>(state: &State, rename_key: &str, close_key: &str) -> Element<'a
             .height(Length::Fixed(separator_height()))
             .into()
     };
+    // "Move to window 2", with the title of that window's visible tab where a shortcut would be.
+    let moves = targets.iter().enumerate().map(|(index, target)| {
+        let choice = Choice::MoveToWindow(index as u8);
+        crate::menu::row_widget_text(
+            Glyph::Restore,
+            fill(
+                tr("Move to window {number}"),
+                &[("number", &target.number.to_string())],
+            ),
+            &target.title,
+            true,
+            false,
+            lit(choice),
+            Some(Message::Choose(tab, choice)),
+        )
+    });
+    let moves = column(moves).spacing(0);
     column![
         entry(
             Glyph::Pencil,
@@ -238,6 +293,15 @@ fn menu_rows<'a>(state: &State, rename_key: &str, close_key: &str) -> Element<'a
             true
         ),
         entry(Glyph::Copy, "Duplicate tab", "", Choice::Duplicate, true),
+        separator(),
+        entry(
+            Glyph::Restore,
+            "Move to new window",
+            "",
+            Choice::MoveToNewWindow,
+            state.new_window
+        ),
+        moves,
         separator(),
         entry(
             Glyph::Close,
@@ -503,6 +567,8 @@ mod tests {
             color: None,
             others: true,
             right: false,
+            new_window: false,
+            targets: 0,
             highlight: None,
         }
     }
@@ -515,10 +581,11 @@ mod tests {
     fn the_keyboard_walks_the_rows_and_the_swatches() {
         let mut state = state();
         let list = choices(&state);
-        assert_eq!(list.len(), 1 + 5 + 6);
+        assert_eq!(list.len(), 1 + 5 + 7);
         assert_eq!(list[1], Some(Choice::Color(None)));
         assert_eq!(list[5], Some(Choice::Color(Some(TabColor::Red))));
-        assert_eq!(list[10], None, "nothing to the right: disabled");
+        assert_eq!(list[9], None, "the only tab of its window: disabled");
+        assert_eq!(list[11], None, "nothing to the right: disabled");
         assert_eq!(
             press(&mut state, Named::Enter),
             Step::Other,
@@ -583,7 +650,14 @@ mod tests {
                         let mut state = state();
                         state.highlight = highlight;
                         state.color = Some(TabColor::Blue);
-                        let _ = overlay(state, &keymap, 1.0);
+                        let _ = overlay(state, &keymap, 1.0, Vec::new());
+                        state.new_window = true;
+                        state.targets = 2;
+                        let target = |number| Target {
+                            number,
+                            title: "vim".into(),
+                        };
+                        let _ = overlay(state, &keymap, 1.0, vec![target(1), target(3)]);
                     }
                     for why in [
                         CloseWhy::Tab("a".into()),

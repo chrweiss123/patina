@@ -11,6 +11,9 @@
 //! Pinned tabs stay among the pinned tabs at the left, the others among the others: the
 //! lifted tab cannot leave its area. Positions are strip coordinates (the left edge of
 //! the first tab is 0); the geometry comes from [`StripLayout`].
+//!
+//! A tab dragged out of the window and released there is torn off ([`Outcome::TearOff`]):
+//! the app moves it into the window it is dropped on, or into a new one.
 
 use crate::theme::dim;
 use crate::titlebar::{StripLayout, TabId};
@@ -26,8 +29,13 @@ pub fn threshold(pinned: bool) -> f32 {
 enum Phase {
     /// Pressed, not moved far enough yet. `origin` is where the pointer was seen first.
     Pending { origin: Option<f32> },
-    /// Dragging: the pointer is at `pointer`, `grab` pixels right of the tab's left edge.
-    Active { pointer: f32, grab: f32 },
+    /// Dragging: the pointer is at `pointer`, `grab` pixels right of the tab's left edge;
+    /// `outside`: the pointer is out of the window (the tab is shown in its slot meanwhile).
+    Active {
+        pointer: f32,
+        grab: f32,
+        outside: bool,
+    },
 }
 
 /// A drag of a tab in the strip.
@@ -57,6 +65,8 @@ pub enum Outcome {
     Move { from: usize, to: usize },
     /// Released where it started.
     Nothing,
+    /// Released outside the window: the tab leaves it.
+    TearOff,
 }
 
 impl Drag {
@@ -99,7 +109,11 @@ impl Drag {
                     // The tab keeps its place under the pointer where it was grabbed.
                     let grab = (start - layout.slot_left(self.from))
                         .clamp(0.0, layout.slot_width(self.from));
-                    self.phase = Phase::Active { pointer: x, grab };
+                    self.phase = Phase::Active {
+                        pointer: x,
+                        grab,
+                        outside: false,
+                    };
                     true
                 }
                 Some(_) => false,
@@ -112,9 +126,36 @@ impl Drag {
         }
     }
 
-    /// The left edge of the lifted tab while dragging: under the pointer, kept inside its area.
+    /// The pointer left the window (`true`) or came back. Leaving it starts the drag even
+    /// before the threshold: nothing but a drag gets there with the button down.
+    pub fn set_outside(&mut self, outside: bool) {
+        match &mut self.phase {
+            Phase::Active { outside: now, .. } => *now = outside,
+            Phase::Pending { origin } if outside => {
+                self.phase = Phase::Active {
+                    pointer: origin.unwrap_or_default(),
+                    grab: 0.0,
+                    outside: true,
+                };
+            }
+            Phase::Pending { .. } => {}
+        }
+    }
+
+    /// The pointer is out of the window while dragging.
+    pub fn is_outside(&self) -> bool {
+        matches!(self.phase, Phase::Active { outside: true, .. })
+    }
+
+    /// The left edge of the lifted tab while dragging: under the pointer, kept inside its area
+    /// (`None` while the pointer is out of the window: the tab is shown in its slot).
     pub fn left(&self, layout: &StripLayout) -> Option<f32> {
-        let Phase::Active { pointer, grab } = self.phase else {
+        let Phase::Active {
+            pointer,
+            grab,
+            outside: false,
+        } = self.phase
+        else {
             return None;
         };
         let lowest = layout.slot_left(self.start);
@@ -134,6 +175,9 @@ impl Drag {
 
     /// The button was released.
     pub fn release(self, layout: &StripLayout) -> Outcome {
+        if self.is_outside() {
+            return Outcome::TearOff;
+        }
         match self.target(layout) {
             None => Outcome::Click,
             Some(to) if to == self.from => Outcome::Nothing,
@@ -153,6 +197,21 @@ pub fn display_order(count: usize, from: usize, to: usize) -> Vec<usize> {
         order.insert(to, moved);
     }
     order
+}
+
+/// Where a tab dropped at `x` (strip coordinates) into a strip of `count` tabs goes: before
+/// the first tab whose middle is right of `x`, kept among the pinned tabs if it is `pinned`,
+/// else among the others.
+pub fn insert_index(x: f32, layout: &StripLayout, count: usize, pinned: bool) -> usize {
+    let index = (0..count)
+        .find(|&i| x < layout.slot_left(i) + layout.slot_width(i) / 2.0)
+        .unwrap_or(count);
+    let pinned_tabs = layout.pinned.min(count);
+    if pinned {
+        index.min(pinned_tabs)
+    } else {
+        index.clamp(pinned_tabs, count)
+    }
 }
 
 /// The index a tab may move to by `delta` steps (keyboard): it stays among the pinned or
@@ -177,6 +236,52 @@ mod tests {
     fn start(drag: &mut Drag, layout: &StripLayout) {
         let x = layout.slot_left(drag.from) + 10.0;
         drag.moved(x, layout);
+    }
+
+    #[test]
+    fn a_tab_released_outside_the_window_is_torn_off() {
+        let layout = layout(3, 0);
+        let mut drag = Drag::press(7, 1, 3, 0);
+        start(&mut drag, &layout);
+        assert!(drag.moved(layout.slot_left(1) + 60.0, &layout));
+        assert!(drag.left(&layout).is_some());
+        drag.set_outside(true);
+        assert!(drag.is_active() && drag.is_outside());
+        assert_eq!(drag.left(&layout), None, "shown in its slot meanwhile");
+        assert_eq!(drag.target(&layout), None);
+        assert_eq!(drag.release(&layout), Outcome::TearOff);
+        // Back inside, it is an ordinary drag again.
+        drag.set_outside(false);
+        assert!(!drag.is_outside());
+        assert_ne!(drag.release(&layout), Outcome::TearOff);
+        // Pressed and pulled out at once (no movement seen in the strip): a drag too.
+        let mut quick = Drag::press(7, 1, 3, 0);
+        quick.set_outside(true);
+        assert_eq!(quick.release(&layout), Outcome::TearOff);
+        // Pinned tabs tear off as well.
+        let mut pinned = Drag::press(1, 0, 3, 1);
+        pinned.set_outside(true);
+        assert_eq!(pinned.release(&layout), Outcome::TearOff);
+        // Without leaving the window nothing tears off.
+        let mut pending = Drag::press(7, 1, 3, 0);
+        pending.set_outside(false);
+        assert_eq!(pending.release(&layout), Outcome::Click);
+    }
+
+    #[test]
+    fn a_dropped_tab_goes_before_the_tab_under_the_pointer_in_its_area() {
+        let layout = layout(4, 1);
+        let middle = |i: usize| layout.slot_left(i) + layout.slot_width(i) / 2.0;
+        // Unpinned: never among the pinned tab.
+        assert_eq!(insert_index(-50.0, &layout, 4, false), 1);
+        assert_eq!(insert_index(middle(2) - 1.0, &layout, 4, false), 2);
+        assert_eq!(insert_index(middle(2) + 1.0, &layout, 4, false), 3);
+        assert_eq!(insert_index(10_000.0, &layout, 4, false), 4);
+        // Pinned: only among the pinned tabs.
+        assert_eq!(insert_index(-50.0, &layout, 4, true), 0);
+        assert_eq!(insert_index(10_000.0, &layout, 4, true), 1);
+        // An empty strip (cannot happen in a window, but no panic).
+        assert_eq!(insert_index(5.0, &layout, 0, false), 0);
     }
 
     #[test]

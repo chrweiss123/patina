@@ -382,6 +382,12 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
     if snapshot.tabs.len() > 1 {
         push(
+            "tab-option:new-window".into(),
+            "Move tab to new window",
+            None,
+            Choice::MoveToNewWindow,
+        );
+        push(
             "tab-option:close-others".into(),
             "Close other tabs",
             None,

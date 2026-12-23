@@ -365,6 +365,27 @@ pub(crate) fn row_widget<'a, M: Clone + 'a>(
     highlighted: bool,
     on_press: Option<M>,
 ) -> Element<'a, M> {
+    row_widget_text(
+        glyph,
+        tr(label).to_owned(),
+        shortcut,
+        enabled,
+        danger,
+        highlighted,
+        on_press,
+    )
+}
+
+/// Like `row_widget`, with a label that is translated already (or made up at run time).
+pub(crate) fn row_widget_text<'a, M: Clone + 'a>(
+    glyph: Glyph,
+    label: String,
+    shortcut: &str,
+    enabled: bool,
+    danger: bool,
+    highlighted: bool,
+    on_press: Option<M>,
+) -> Element<'a, M> {
     let t = theme::tokens();
     let (text_color, icon_color, shortcut_color) = match (enabled, danger) {
         (false, _) => (t.text_weak, t.text_weak, t.text_weak),
@@ -373,7 +394,7 @@ pub(crate) fn row_widget<'a, M: Clone + 'a>(
     };
     let mut content = row![
         icons::icon(glyph, icon_color, dim::scaled(15.0)),
-        text(tr(label))
+        text(label)
             .size(dim::font_ui())
             .color(text_color)
             .width(Length::Fill)
