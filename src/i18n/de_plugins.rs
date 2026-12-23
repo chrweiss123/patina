@@ -48,6 +48,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Plugin-Datei ist nur teilweise signiert.",
     ),
     (
+        "The signatures of the manifest and the module do not belong together.",
+        "Die Signaturen von Manifest und Modul gehören nicht zusammen.",
+    ),
+    (
         "plugin.wasm is not a WebAssembly module.",
         "plugin.wasm ist kein WebAssembly-Modul.",
     ),

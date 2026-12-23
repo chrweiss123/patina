@@ -2,9 +2,12 @@
 //! Signatures of plugins and the keys Patina remembers (trust on first use).
 //!
 //! A signed plugin carries `minisign.pub` and one minisign signature each for `manifest.toml`
-//! and `plugin.wasm` (made with `minisign -S -m manifest.toml plugin.wasm`). The key of the first
-//! installed version of a plugin is remembered in `plugin-keys.toml`; a later version signed with
-//! another key is called out as a danger, and so is an unsigned one.
+//! and `plugin.wasm` (`examples/plugins/pack.sh` makes them). The module's signature binds the
+//! pair: its trusted comment is `patina-plugin manifest <signature line of manifest.toml.minisig>`,
+//! so a manifest and a module signed for different versions or plugins (with the same key) do not
+//! verify together. The key of the first installed version of a plugin is remembered in
+//! `plugin-keys.toml`; a later version signed with another key is called out as a danger, and so
+//! is an unsigned one.
 
 use super::archive::SignatureFiles;
 use super::valid_name;
@@ -56,7 +59,15 @@ pub fn key_line(public_key_file: &str) -> Result<String, String> {
     Ok(line.to_owned())
 }
 
-/// Verifies both signatures with the archive's key; returns the key line.
+/// The trusted comment the module's signature must carry: it names the manifest's signature
+/// (the second line of `manifest.toml.minisig`).
+pub fn binding(manifest_sig: &str) -> String {
+    let line = manifest_sig.lines().nth(1).unwrap_or_default().trim();
+    format!("patina-plugin manifest {line}")
+}
+
+/// Verifies both signatures with the archive's key and that they were made for each other;
+/// returns the key line.
 pub fn verify(sig: &SignatureFiles, manifest: &[u8], wasm: &[u8]) -> Result<String, String> {
     let key = key_line(&sig.public_key)?;
     let check = |what: &str, data: &[u8], signature: &str| {
@@ -64,7 +75,13 @@ pub fn verify(sig: &SignatureFiles, manifest: &[u8], wasm: &[u8]) -> Result<Stri
             .map_err(|error| fill(tr("{file}: {error}"), &[("file", what), ("error", &error)]))
     };
     check(super::archive::MANIFEST, manifest, &sig.manifest_sig)?;
-    check(super::archive::WASM, wasm, &sig.wasm_sig)?;
+    let module = check(super::archive::WASM, wasm, &sig.wasm_sig)?;
+    // The comment is signed with the module: it was made for exactly this manifest.
+    if module.trusted_comment() != binding(&sig.manifest_sig) {
+        return Err(
+            tr("The signatures of the manifest and the module do not belong together.").to_owned(),
+        );
+    }
     Ok(key)
 }
 
@@ -163,7 +180,8 @@ pub fn serialize(store: &KeyStore) -> String {
 }
 
 /// How the archive's signature (`signed`: its verified key line) relates to the remembered key.
-/// `installed_signed`: the version installed now is signed.
+/// `installed_signed`: the version installed now is signed. An unsigned file counts as a step
+/// down also when only the remembered key says the plugin was signed (it was removed since).
 pub fn assess(
     store: &KeyStore,
     plugin: &str,
@@ -171,8 +189,8 @@ pub fn assess(
     installed_signed: bool,
 ) -> Trust {
     match (signed, store.get(plugin)) {
-        (None, _) => Trust::Unsigned {
-            was_signed: installed_signed,
+        (None, known) => Trust::Unsigned {
+            was_signed: installed_signed || known.is_some(),
         },
         (Some(key), None) => Trust::NewKey {
             key: key.to_owned(),
@@ -225,9 +243,39 @@ mod tests {
         assert!(verify(&swapped, fixtures::MANIFEST.as_bytes(), fixtures::WASM).is_err());
         let garbage = SignatureFiles {
             public_key: "untrusted comment: x\nnot a key\n".into(),
-            ..sig
+            ..sig.clone()
         };
         assert!(verify(&garbage, fixtures::MANIFEST.as_bytes(), fixtures::WASM).is_err());
+    }
+
+    #[test]
+    fn manifest_and_module_of_different_versions_do_not_verify_together() {
+        let v1 = fixtures::signature_a();
+        let v2 = fixtures::signature_a2();
+        let manifest_v2 = fixtures::MANIFEST_V2.as_bytes();
+        assert_eq!(
+            verify(&v2, manifest_v2, fixtures::WASM_V2).unwrap(),
+            fixtures::KEY_A
+        );
+        // Each signature is valid for its file, with the same key, but they were not made for
+        // each other: the old module under the new manifest, and the other way round.
+        for (manifest_sig, wasm_sig, manifest, wasm) in [
+            (&v2.manifest_sig, &v1.wasm_sig, manifest_v2, fixtures::WASM),
+            (
+                &v1.manifest_sig,
+                &v2.wasm_sig,
+                fixtures::MANIFEST.as_bytes(),
+                fixtures::WASM_V2,
+            ),
+        ] {
+            let mixed = SignatureFiles {
+                manifest_sig: manifest_sig.clone(),
+                wasm_sig: wasm_sig.clone(),
+                ..v1.clone()
+            };
+            let error = verify(&mixed, manifest, wasm).unwrap_err();
+            assert!(error.contains("do not belong together"), "{error}");
+        }
     }
 
     #[test]
@@ -260,6 +308,15 @@ mod tests {
             Trust::Unsigned { was_signed: true }
         );
         assert!(assess(&store, "other", None, false).is_danger());
+        // Removed meanwhile (the key stays remembered): an unsigned file is still a step down.
+        assert_eq!(
+            assess(&store, "demo", None, false),
+            Trust::Unsigned { was_signed: true }
+        );
+        assert_eq!(
+            assess(&store, "other", None, false),
+            Trust::Unsigned { was_signed: false }
+        );
         assert_eq!(
             assess(&store, "other", Some(fixtures::KEY_A), false),
             Trust::NewKey {

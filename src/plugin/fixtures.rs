@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Tests only: fixed plugin files. Two minisign keys (made once with `minisign -G -W`) and the
-//! signatures of [`MANIFEST`] and [`WASM`] with each of them (`minisign -S -m manifest.toml
-//! plugin.wasm`); archives built from them; a manifest for any wasm module.
+//! signatures of [`MANIFEST`] and [`WASM`] with each of them, made as `examples/plugins/pack.sh`
+//! makes them (the module's trusted comment names the manifest's signature, see
+//! `trust::verify`); a second version signed with key A; archives built from them; a manifest
+//! for any wasm module.
 
 use super::archive::{self, SignatureFiles};
 
@@ -11,13 +13,29 @@ pub const WASM: &[u8] = archive::WASM_MAGIC;
 
 pub const PUB_A: &str = "untrusted comment: minisign public key 6FCDB88B55A37CFF\nRWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91\n";
 pub const KEY_A: &str = "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91";
-const MANIFEST_SIG_A: &str = "untrusted comment: signature from minisign secret key\nRUT/fKNVi7jNbxdB0elhPqQqYGG0O2sSnwLfJGDY+SxxETFIg2Y0aaJDb76iUdNGJ9F+RZe4d7jMJRt0D+3QpyKqpqw8xNofqQY=\ntrusted comment: demo 1.0.0\nmDmEsKqysTgh625flWh6Vy1fikBXNHWG3P/dKqvbGg62Z/mflS7+qMyhnLItaxtLyfmx3E9ph7vo+MtVic08Bw==\n";
-const WASM_SIG_A: &str = "untrusted comment: signature from minisign secret key\nRUT/fKNVi7jNb5rNfmN2228mA15DL+860CHEJ0Sqsvimcg2xZRxszH7Mjxe6j8uVSN34+dxmiuJIji0n/5tlGbNo5DhMIrbWtwA=\ntrusted comment: demo 1.0.0\nY0IagItfWL1zD2sqqhsOdKkEKGx+8BVaMMA3Ab4USHd6wtyRIeRhy6JagqUiQXuKz7YyFemesdl4MVR+1S/yAA==\n";
+const MANIFEST_SIG_A: &str = "untrusted comment: signature from minisign secret key\nRUT/fKNVi7jNbxdB0elhPqQqYGG0O2sSnwLfJGDY+SxxETFIg2Y0aaJDb76iUdNGJ9F+RZe4d7jMJRt0D+3QpyKqpqw8xNofqQY=\ntrusted comment: patina-plugin manifest.toml\nsWuPMIWRiCOZC7UbN8kvqfrigcFsMM5CNs3OwdYTh2+oKRA4EBWLJLaEesP74Um6A4kpb0y+2j8/EN027Y/dCg==\n";
+const WASM_SIG_A: &str = "untrusted comment: signature from minisign secret key\nRUT/fKNVi7jNb5rNfmN2228mA15DL+860CHEJ0Sqsvimcg2xZRxszH7Mjxe6j8uVSN34+dxmiuJIji0n/5tlGbNo5DhMIrbWtwA=\ntrusted comment: patina-plugin manifest RUT/fKNVi7jNbxdB0elhPqQqYGG0O2sSnwLfJGDY+SxxETFIg2Y0aaJDb76iUdNGJ9F+RZe4d7jMJRt0D+3QpyKqpqw8xNofqQY=\nRCJwQ5fTN19+qQ6EUPv+TdR8jNJUffv5jv0QohOv5GJpGtZy7vPBIhmaDg7yH7b8G1RFMvHLPQxtz/V4SIuYCw==\n";
 
 pub const PUB_B: &str = "untrusted comment: minisign public key 6354408E7EE075DA\nRWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK\n";
 pub const KEY_B: &str = "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK";
-const MANIFEST_SIG_B: &str = "untrusted comment: signature from minisign secret key\nRUTadeB+jkBUY7eN4UDuv0QQ20uoZi4mxzT9LBT+zqCJ4h/qKs7vk0XyEPMkMe1SL5tvV5w3/ftLbZEU8d6n8Dzq0AaqqydsjAo=\ntrusted comment: demo 1.0.0\nJlPW1grwFmGb6GMlDVpH72v/d5/6+uOTJZolZYVsHdDLYIWWuMN0YxZ5X4oF9sBiraNE50w7oErCkSA8lpJBBg==\n";
-const WASM_SIG_B: &str = "untrusted comment: signature from minisign secret key\nRUTadeB+jkBUY/h2pKhHW39kdzMFdg1Qok/eE9DQ0Zm9R9QwEzogQ5yFDm38/WCg4K2zAqL7ZUtlU+IWRacJlTAx0VPGYHEJHw8=\ntrusted comment: demo 1.0.0\nQGcadtmKxgz8cRFOrgs51021d0eaPFCplx5IPJh+ev4Md+Kc9ic0DgICaplUlkMt4hYM3RLORrnrAWGIljdTAg==\n";
+const MANIFEST_SIG_B: &str = "untrusted comment: signature from minisign secret key\nRUTadeB+jkBUY7eN4UDuv0QQ20uoZi4mxzT9LBT+zqCJ4h/qKs7vk0XyEPMkMe1SL5tvV5w3/ftLbZEU8d6n8Dzq0AaqqydsjAo=\ntrusted comment: patina-plugin manifest.toml\nN8db8xOuKYHZbkp/VYco/1zUt3TjXRbt3meddeaN9plQeoUQb5HYUOVwq60EOzmk0FHQWGyl60d4cibRsQJYAw==\n";
+const WASM_SIG_B: &str = "untrusted comment: signature from minisign secret key\nRUTadeB+jkBUY/h2pKhHW39kdzMFdg1Qok/eE9DQ0Zm9R9QwEzogQ5yFDm38/WCg4K2zAqL7ZUtlU+IWRacJlTAx0VPGYHEJHw8=\ntrusted comment: patina-plugin manifest RUTadeB+jkBUY7eN4UDuv0QQ20uoZi4mxzT9LBT+zqCJ4h/qKs7vk0XyEPMkMe1SL5tvV5w3/ftLbZEU8d6n8Dzq0AaqqydsjAo=\n7x+zchFdOBkmNpd8pgf+DvmxlBXDsBuKlKpdp+dr8my4XnZCzqkvudyEr62J2Nfqwwr1Vq81BxmNepDNinvKCA==\n";
+
+/// Version 1.0.1 of the demo plugin (another module: an empty one with a custom section), signed
+/// with key A.
+pub const MANIFEST_V2: &str = "api = 1\nname = \"demo\"\nversion = \"1.0.1\"\nauthor = \"Test\"\ndescription = \"A test plugin.\"\nrights = [\"hosts\"]\n";
+pub const WASM_V2: &[u8] = b"\0asm\x01\0\0\0\0\x02\x01x";
+const MANIFEST_SIG_A2: &str = "untrusted comment: signature from minisign secret key\nRUT/fKNVi7jNbx1BwLS3IbsoBhCStMCX670OJbEBacOUTXbk9VNqucauQy/KJtj7+mI8ctUJpS8KWXeBhU1WEi9HGaTgZmxyzQI=\ntrusted comment: patina-plugin manifest.toml\njo0q6mKYBqrjEnM/2zovQhtGOnnNcg6ktQ86pQJmkVXOxi6rm0vJiOrW1jl0yMNQF04BQeUALGq8FzW9LZhUDg==\n";
+const WASM_SIG_A2: &str = "untrusted comment: signature from minisign secret key\nRUT/fKNVi7jNb1z4UbrNbfTeYO6iGL2ESp0k1ZwQBiCOZ3QVfjUfPDuFSawi0eISak/YkdgjTazGdwoq67j6YKpyipSuD/XCvwY=\ntrusted comment: patina-plugin manifest RUT/fKNVi7jNbx1BwLS3IbsoBhCStMCX670OJbEBacOUTXbk9VNqucauQy/KJtj7+mI8ctUJpS8KWXeBhU1WEi9HGaTgZmxyzQI=\nm+kjyG/RL2CU3sHiLNzt3l5/OpJ8o7xHXWaEGJafh2dllmXiGwqniWl0LQxrQL2x2M5gy0yOEhxYaAtgaqZdBg==\n";
+
+/// The signatures of version 1.0.1 with key A.
+pub fn signature_a2() -> SignatureFiles {
+    SignatureFiles {
+        public_key: PUB_A.to_owned(),
+        manifest_sig: MANIFEST_SIG_A2.to_owned(),
+        wasm_sig: WASM_SIG_A2.to_owned(),
+    }
+}
 
 pub fn signature_a() -> SignatureFiles {
     SignatureFiles {

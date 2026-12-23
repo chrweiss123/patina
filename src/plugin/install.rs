@@ -671,6 +671,32 @@ mod tests {
         };
         assert!(inspect_bytes(&fixtures::signed(&mixed), Path::new("/x"), &data).is_err());
         assert!(!plugins_dir(&data).exists());
+        // Version 1.0.1's manifest (and its signature) with version 1.0.0's module (and its):
+        // every file verifies on its own with the same key, the pair does not.
+        let v1 = fixtures::signature_a();
+        let v2 = fixtures::signature_a2();
+        let combined = archive::write(&[
+            (archive::MANIFEST, fixtures::MANIFEST_V2.as_bytes()),
+            (archive::WASM, fixtures::WASM),
+            (archive::PUBLIC_KEY, fixtures::PUB_A.as_bytes()),
+            (archive::MANIFEST_SIG, v2.manifest_sig.as_bytes()),
+            (archive::WASM_SIG, v1.wasm_sig.as_bytes()),
+        ]);
+        assert!(inspect_bytes(&combined, Path::new("/x"), &data).is_err());
+    }
+
+    #[test]
+    fn an_unsigned_file_after_a_removed_signed_plugin_is_a_step_down() {
+        let data = TempDir::missing("patina");
+        install(&data, &fixtures::signed(&fixtures::signature_a()), &[]).unwrap();
+        remove(&data, "demo").unwrap();
+        let review = inspect_bytes(
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert_eq!(review.trust, Trust::Unsigned { was_signed: true });
     }
 
     #[test]

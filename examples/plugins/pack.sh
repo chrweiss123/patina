@@ -7,7 +7,9 @@
 #
 # <plugin-dir> holds manifest.toml. With a key pair (minisign -G), manifest.toml and plugin.wasm
 # are signed and minisign.pub goes into the archive; Patina remembers that key at the first
-# install and warns if a later version is signed with another one.
+# install and warns if a later version is signed with another one. The module's signature names
+# the manifest's in its trusted comment, so the two only verify together (minisign asks for the
+# key's password twice, if it has one).
 set -eu
 
 usage() {
@@ -37,8 +39,11 @@ members="manifest.toml plugin.wasm"
 
 if [ -n "$key" ]; then
     [ -f "$key" ] && [ -f "$pub" ] || { echo "$0: key files not found" >&2; exit 1; }
-    # One signature per file, same key (minisign asks for the key's password, if it has one).
-    minisign -S -s "$key" -m "$tmp/manifest.toml" "$tmp/plugin.wasm"
+    # One signature per file, same key. The module's trusted comment binds it to this manifest:
+    # "patina-plugin manifest <the signature line of manifest.toml.minisig>".
+    minisign -S -s "$key" -m "$tmp/manifest.toml" -t "patina-plugin manifest.toml"
+    line=$(sed -n 2p "$tmp/manifest.toml.minisig")
+    minisign -S -s "$key" -m "$tmp/plugin.wasm" -t "patina-plugin manifest $line"
     cp "$pub" "$tmp/minisign.pub"
     members="$members minisign.pub manifest.toml.minisig plugin.wasm.minisig"
 fi

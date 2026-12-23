@@ -41,7 +41,9 @@ minisign -G -p plugins.pub -s plugins.key
 
 Patina shows the key at the first install and remembers it for that plugin; a
 later version signed with another key, or an unsigned one, gets a clear warning
-and needs the user's explicit confirmation. Keep the secret key safe.
+and needs the user's explicit confirmation (also after the signed plugin was
+removed: the key stays remembered). Keep the secret key safe. With a password
+on the key, minisign asks for it twice (manifest and module).
 
 Check a file the way an install would (format, manifest, signature, module) and
 call it once per call it offers, without installing anything:
@@ -68,8 +70,14 @@ A `.patina-plugin` file is a plain `ustar` archive with exactly these members
 | `manifest.toml`         | required |
 | `plugin.wasm`           | required, a WebAssembly core module (at most 4 MiB) |
 | `minisign.pub`          | optional; then also the two signatures below |
-| `manifest.toml.minisig` | `minisign -S -m manifest.toml plugin.wasm` creates both |
-| `plugin.wasm.minisig`   | |
+| `manifest.toml.minisig` | `minisign -S -m manifest.toml` |
+| `plugin.wasm.minisig`   | `minisign -S -m plugin.wasm -t "patina-plugin manifest <line>"` |
+
+The module's signature binds it to this manifest: its trusted comment must be
+`patina-plugin manifest ` followed by the second line of
+`manifest.toml.minisig` (the signature itself). A manifest and a module signed
+for different versions or plugins therefore do not verify together, even with
+the same key. `pack.sh` does all of this.
 
 The whole file may be 8 MiB at most.
 

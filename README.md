@@ -1141,6 +1141,8 @@ right, pane; never the text) in `plugins.log` in the state folder.
 
 Unsigned plugins get a strong warning; a signed plugin's key is remembered at
 the first install, and a later version signed with another key is called out.
+The signatures of manifest and module are bound to each other, so parts of
+different versions cannot be combined.
 
 ### Installing and managing plugins
 
