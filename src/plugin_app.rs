@@ -1119,10 +1119,20 @@ impl App {
             available: self.plugins.data_dir.is_some(),
             off: self.plugins.off,
             rows,
-            problems: self.plugins.problems.clone(),
+            // Folder and file names come from the disk: shown without hidden characters.
+            problems: self
+                .plugins
+                .problems
+                .iter()
+                .map(|problem| plugin::shown(problem, 300))
+                .collect(),
             inspecting: self.plugins.inspecting,
             review,
-            review_error: self.plugins.review_error.clone(),
+            review_error: self
+                .plugins
+                .review_error
+                .as_ref()
+                .map(|error| plugin::shown(error, 300)),
             log,
         }
     }
