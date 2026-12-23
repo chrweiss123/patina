@@ -110,6 +110,10 @@ windows, images and plugins; they fail on leaks, panics and time limits) are
 skipped there; CI runs them with
 `cargo test --profile stress stress:: -- --ignored --test-threads=1`.
 `PATINA_STRESS_SCALE=0.05` makes them small enough for a debug build.
+`ci/perf.py` compares the start time, idle CPU, output speed and memory of
+Patina binaries in a headless sway (`python3 ci/perf.py --binary
+branch=target/release/patina --binary old=/usr/bin/patina --gate old`; it uses
+only temporary folders).
 
 ## Keyboard shortcuts
 
@@ -1561,7 +1565,8 @@ Nothing ticks while no animation runs.
 
 Patina is developed with AI assistance (Claude Code). The maintainer plans the
 features, makes the decisions, reviews the changes and tests them. The checks in
-CI (tests, stress tests, clippy, rustfmt, cargo-deny, cargo-audit, fuzzing; see
+CI (tests, stress tests, a performance comparison with earlier releases, clippy,
+rustfmt, cargo-deny, cargo-audit, fuzzing; see
 [`SECURITY.md`](SECURITY.md)) run on every change.
 
 ## License
