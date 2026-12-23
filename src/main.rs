@@ -9121,6 +9121,16 @@ mod tests {
         assert_eq!(app.update, UpdateState::Available(arch));
         let _ = app.update(Message::UpdateDismiss);
 
+        // Installed from the Patina repository: the notice names the package manager.
+        let repo = offer(updater::InstallKind::Repo(updater::RepoTool::Apt), false);
+        app.update_dismissed = None;
+        let _ = app.update(Message::UpdateFound(repo.clone()));
+        let _ = app.update(Message::UpdateAccept);
+        assert_eq!(app.update, UpdateState::Available(repo.clone()));
+        assert!(repo.manual_hint().contains("apt"));
+        assert!(app.update_banner().is_some());
+        let _ = app.update(Message::UpdateDismiss);
+
         // The Arch package of the release offers "Update now" like a .deb.
         let pacman = offer(updater::InstallKind::Pacman, true);
         assert!(pacman.installable());

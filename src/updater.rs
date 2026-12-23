@@ -67,6 +67,17 @@ pub enum InstallKind {
     Arch,
     /// Tarball or unknown: hint only.
     Manual,
+    /// The Patina package repository is set up for the package manager, which updates Patina
+    /// from there: hint only.
+    Repo(RepoTool),
+}
+
+/// The package manager that updates Patina from the Patina package repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepoTool {
+    Apt,
+    Dnf,
+    Pacman,
 }
 
 /// A package together with its signature.
@@ -101,6 +112,18 @@ impl Available {
             InstallKind::Arch => {
                 tr("Update through your AUR helper, e.g.: yay -Syu patina-bin").to_owned()
             }
+            InstallKind::Repo(RepoTool::Apt) => tr(
+                "Installed from the Patina repository: update with apt, e.g. sudo apt update && sudo apt upgrade",
+            )
+            .to_owned(),
+            InstallKind::Repo(RepoTool::Dnf) => tr(
+                "Installed from the Patina repository: update with dnf, e.g. sudo dnf upgrade patina",
+            )
+            .to_owned(),
+            InstallKind::Repo(RepoTool::Pacman) => tr(
+                "Installed from the Patina repository: update with pacman, e.g. sudo pacman -Syu",
+            )
+            .to_owned(),
             _ => fill(
                 tr("Download the new package from {url}"),
                 &[("url", RELEASES_URL)],
@@ -208,7 +231,7 @@ fn parse_release(
     }
 
     let asset = match kind {
-        InstallKind::Arch | InstallKind::Manual => None,
+        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) => None,
         InstallKind::Deb | InstallKind::Rpm | InstallKind::Pacman | InstallKind::AppImage(_) => {
             // Every file of a release carries the same signed comment, so the
             // signature alone does not tell the packages apart: the name must
@@ -286,7 +309,7 @@ fn package_name_matches(kind: &InstallKind, name: &str, version: &str) -> bool {
             .strip_prefix(&format!("patina-{version}-"))
             .and_then(|rest| rest.strip_suffix("-x86_64.pkg.tar.zst"))
             .is_some_and(all_digits),
-        InstallKind::Arch | InstallKind::Manual => false,
+        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) => false,
     }
 }
 
@@ -346,8 +369,15 @@ fn appimage_path(appimage: Option<&OsStr>, appdir: Option<&OsStr>, exe: &Path) -
     inside.then(|| appimage.to_path_buf())
 }
 
-/// Detects how Patina was installed.
+/// Detects how Patina is updated: by the package manager from the Patina repository, or as
+/// the package (or file) it was installed as.
 fn detect_kind() -> InstallKind {
+    let kind = detect_package_kind();
+    repo_tool(Path::new("/"), &kind).map_or(kind, InstallKind::Repo)
+}
+
+/// Detects how Patina was installed.
+fn detect_package_kind() -> InstallKind {
     let Ok(exe) = std::env::current_exe() else {
         return InstallKind::Manual;
     };
@@ -419,6 +449,161 @@ fn pacman_owner(db: &Path, exe: &Path) -> Option<String> {
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
     })
+}
+
+// ---------------------------------------------------------------------------
+// Installations from the Patina package repository
+// ---------------------------------------------------------------------------
+
+/// How apt names the files it fetched from the Patina repository in `/var/lib/apt/lists`
+/// (`chrweiss123.github.io_patina_apt_dists_stable_InRelease`, …).
+const APT_LISTS_PREFIX: &[u8] = b"chrweiss123.github.io_patina_apt_";
+/// The URL of the rpm repository as a `.repo` file names it.
+const RPM_REPO_URL: &str = "chrweiss123.github.io/patina/rpm";
+/// Most folder entries looked at in `/var/lib/apt/lists` and `/etc/yum.repos.d`.
+const MAX_APT_LISTS: usize = 10_000;
+const MAX_REPO_FILES: usize = 256;
+/// Largest apt source or dnf `.repo` file read, and the largest `pacman.conf`.
+const MAX_REPO_FILE_BYTES: u64 = 256 << 10;
+const MAX_PACMAN_CONF_BYTES: u64 = 1 << 20;
+
+/// Is the Patina repository set up for the package manager of `kind`? Then that package
+/// manager updates Patina (also a package installed directly from the release). `root` is `/`
+/// (in tests a folder standing in for it). Only file names and configuration files are read:
+/// nothing is started, nothing needs root.
+fn repo_tool(root: &Path, kind: &InstallKind) -> Option<RepoTool> {
+    let (tool, set_up) = match kind {
+        InstallKind::Deb => (RepoTool::Apt, apt_repo(root)),
+        InstallKind::Rpm => (RepoTool::Dnf, dnf_repo(root)),
+        InstallKind::Pacman => (RepoTool::Pacman, pacman_repo(root)),
+        // The AUR package keeps its own hint; no package manager updates an AppImage.
+        InstallKind::AppImage(_)
+        | InstallKind::Arch
+        | InstallKind::Manual
+        | InstallKind::Repo(_) => return None,
+    };
+    set_up.then_some(tool)
+}
+
+/// The text of a configuration file; `None` if it is missing, unreadable or too large.
+fn read_config(path: &Path, max: u64) -> Option<String> {
+    crate::config::read_bounded(path, max).ok().flatten()
+}
+
+/// apt: `sources.list.d/patina.sources` (or `patina.list`) of the README exists, or apt has
+/// fetched from the repository under any source name. The file's name is enough: hardened
+/// systems keep sources unreadable for users. A readable one that is switched off does not
+/// count.
+fn apt_repo(root: &Path) -> bool {
+    let parts = root.join("etc/apt/sources.list.d");
+    let configured = [("patina.sources", true), ("patina.list", false)]
+        .into_iter()
+        .any(|(name, deb822)| {
+            let path = parts.join(name);
+            path.is_file()
+                && !read_config(&path, MAX_REPO_FILE_BYTES)
+                    .is_some_and(|text| apt_source_off(&text, deb822))
+        });
+    configured
+        || has_entry(
+            &root.join("var/lib/apt/lists"),
+            APT_LISTS_PREFIX,
+            MAX_APT_LISTS,
+        )
+}
+
+/// Is a readable apt source switched off: `Enabled: no` (deb822), or no `deb` line (one-line
+/// format, everything commented out)?
+fn apt_source_off(text: &str, deb822: bool) -> bool {
+    if deb822 {
+        text.lines().any(|line| {
+            line.split_once(':').is_some_and(|(key, value)| {
+                key.trim().eq_ignore_ascii_case("enabled")
+                    && value.trim().eq_ignore_ascii_case("no")
+            })
+        })
+    } else {
+        !text
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("deb"))
+    }
+}
+
+/// Does the folder have an entry whose name starts with `prefix`? At most `limit` entries are
+/// looked at.
+fn has_entry(dir: &Path, prefix: &[u8], limit: usize) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .take(limit)
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name().as_encoded_bytes().starts_with(prefix))
+    })
+}
+
+/// dnf: `yum.repos.d/patina.repo` of the README exists (unreadable: its name is enough; readable:
+/// one section must be switched on), or another `.repo` file has a switched-on section with the
+/// repository's URL.
+fn dnf_repo(root: &Path) -> bool {
+    let dir = root.join("etc/yum.repos.d");
+    let own = dir.join("patina.repo");
+    if own.is_file() {
+        match read_config(&own, MAX_REPO_FILE_BYTES) {
+            None => return true,
+            Some(text) if dnf_sections(&text).iter().any(|(on, _)| *on) => return true,
+            Some(_) => {}
+        }
+    }
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return false;
+    };
+    entries
+        .take(MAX_REPO_FILES)
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| *path != own && path.extension().is_some_and(|ext| ext == "repo"))
+        .any(|path| {
+            read_config(&path, MAX_REPO_FILE_BYTES).is_some_and(|text| {
+                dnf_sections(&text)
+                    .iter()
+                    .any(|(on, patina)| *on && *patina)
+            })
+        })
+}
+
+/// The sections of a dnf `.repo` file: (switched on, names the Patina repository's URL).
+fn dnf_sections(text: &str) -> Vec<(bool, bool)> {
+    let mut sections: Vec<(bool, bool)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with(['#', ';']) {
+            continue;
+        }
+        if line.starts_with('[') {
+            sections.push((true, false));
+            continue;
+        }
+        let Some(section) = sections.last_mut() else {
+            continue;
+        };
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim().eq_ignore_ascii_case("enabled") {
+                let value = value.trim();
+                section.0 = !["0", "no", "false", "off"]
+                    .iter()
+                    .any(|off| value.eq_ignore_ascii_case(off));
+            }
+        }
+        if line.contains(RPM_REPO_URL) {
+            section.1 = true;
+        }
+    }
+    sections
+}
+
+/// pacman: `pacman.conf` has the section `[patina]` (the README adds it there; included files
+/// are not followed).
+fn pacman_repo(root: &Path) -> bool {
+    read_config(&root.join("etc/pacman.conf"), MAX_PACMAN_CONF_BYTES)
+        .is_some_and(|text| text.lines().any(|line| line.trim() == "[patina]"))
 }
 
 // ---------------------------------------------------------------------------
@@ -570,7 +755,9 @@ pub fn install(available: &Available) -> Result<(), String> {
         // `--noconfirm` is safe here: the package conflicts with nothing installed (the AUR's
         // `patina-bin` is the `Arch` kind and never gets this far).
         InstallKind::Pacman => install_package(&data, &asset.name, PACMAN, &["-U", "--noconfirm"]),
-        InstallKind::Arch | InstallKind::Manual => Err(tr("Self-update not possible").to_owned()),
+        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) => {
+            Err(tr("Self-update not possible").to_owned())
+        }
     }
 }
 
@@ -587,7 +774,7 @@ fn check_format(kind: &InstallKind, data: &[u8]) -> Result<(), String> {
         InstallKind::Rpm => data.starts_with(b"\xed\xab\xee\xdb"),
         // A zstd frame (the compressed tar of a pacman package).
         InstallKind::Pacman => data.starts_with(b"\x28\xb5\x2f\xfd"),
-        InstallKind::Arch | InstallKind::Manual => false,
+        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) => false,
     };
     if ok {
         Ok(())
@@ -1182,6 +1369,175 @@ mod tests {
         assert_eq!(pacman_owner(&broken, exe), None);
         // Nothing of this reads through a program: the real database path is absolute.
         assert!(Path::new(PACMAN_DB).is_absolute());
+    }
+
+    /// A folder standing in for `/` with `files` (path below it, contents), and the package
+    /// manager `repo_tool` sees for `kind` there.
+    fn repo_tool_with(kind: &InstallKind, files: &[(&str, &[u8])]) -> Option<RepoTool> {
+        let temp = crate::test_dir::TempDir::new();
+        for (path, contents) in files {
+            let path = temp.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        repo_tool(temp.path(), kind)
+    }
+
+    const APT_SOURCES: &str = "Types: deb\nURIs: https://chrweiss123.github.io/patina/apt\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/patina.asc\n";
+    const DNF_REPO: &str = "[patina]\nname=Patina\nbaseurl=https://chrweiss123.github.io/patina/rpm\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://chrweiss123.github.io/patina/patina-repo.asc\n";
+    const PACMAN_CONF: &str = "[options]\nArchitecture = auto\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n\n[patina]\nSigLevel = Required\nServer = https://chrweiss123.github.io/patina/arch/$arch\n";
+
+    #[test]
+    fn repository_setup_is_recognised_per_package_manager() {
+        let deb = &InstallKind::Deb;
+        let rpm = &InstallKind::Rpm;
+        let pacman = &InstallKind::Pacman;
+        for kind in [deb, rpm, pacman] {
+            assert_eq!(repo_tool_with(kind, &[]), None, "{kind:?}");
+        }
+
+        // apt: the README's source file, or what apt fetched from the repository.
+        let sources = "etc/apt/sources.list.d/patina.sources";
+        let list = "etc/apt/sources.list.d/patina.list";
+        let apt = Some(RepoTool::Apt);
+        assert_eq!(
+            repo_tool_with(deb, &[(sources, APT_SOURCES.as_bytes())]),
+            apt
+        );
+        let off = format!("{APT_SOURCES}Enabled: no\n");
+        assert_eq!(repo_tool_with(deb, &[(sources, off.as_bytes())]), None);
+        let off = format!("{APT_SOURCES} enabled :  No \n");
+        assert_eq!(repo_tool_with(deb, &[(sources, off.as_bytes())]), None);
+        let on = format!("{APT_SOURCES}Enabled: yes\n");
+        assert_eq!(repo_tool_with(deb, &[(sources, on.as_bytes())]), apt);
+        // A file that cannot be read (here: not text) counts by its name.
+        assert_eq!(repo_tool_with(deb, &[(sources, &b"\xff\xfe"[..])]), apt);
+        let line = "deb [signed-by=/etc/apt/keyrings/patina.asc] https://chrweiss123.github.io/patina/apt stable main\n";
+        assert_eq!(repo_tool_with(deb, &[(list, line.as_bytes())]), apt);
+        let commented = format!("# {line}");
+        assert_eq!(repo_tool_with(deb, &[(list, commented.as_bytes())]), None);
+        let lists = "var/lib/apt/lists/chrweiss123.github.io_patina_apt_dists_stable_InRelease";
+        assert_eq!(repo_tool_with(deb, &[(lists, &b""[..])]), apt);
+        let other = "var/lib/apt/lists/deb.debian.org_debian_dists_bookworm_InRelease";
+        assert_eq!(repo_tool_with(deb, &[(other, &b""[..])]), None);
+        let other = "etc/apt/sources.list.d/debian.sources";
+        assert_eq!(
+            repo_tool_with(deb, &[(other, APT_SOURCES.as_bytes())]),
+            None
+        );
+
+        // dnf: the README's .repo file, or any .repo file with the repository's URL.
+        let own = "etc/yum.repos.d/patina.repo";
+        let dnf = Some(RepoTool::Dnf);
+        assert_eq!(repo_tool_with(rpm, &[(own, DNF_REPO.as_bytes())]), dnf);
+        let off = DNF_REPO.replace("enabled=1", "enabled = 0");
+        assert_eq!(repo_tool_with(rpm, &[(own, off.as_bytes())]), None);
+        let off = DNF_REPO.replace("enabled=1", "Enabled=False");
+        assert_eq!(repo_tool_with(rpm, &[(own, off.as_bytes())]), None);
+        assert_eq!(repo_tool_with(rpm, &[(own, &b"\xff\xfe"[..])]), dnf);
+        assert_eq!(
+            repo_tool_with(rpm, &[(own, &b""[..])]),
+            None,
+            "nothing set up"
+        );
+        let other = "etc/yum.repos.d/other.repo";
+        let named = "[mine]\nbaseurl=https://chrweiss123.github.io/patina/rpm\n";
+        assert_eq!(repo_tool_with(rpm, &[(other, named.as_bytes())]), dnf);
+        let commented = "[mine]\n#baseurl=https://chrweiss123.github.io/patina/rpm\n";
+        assert_eq!(repo_tool_with(rpm, &[(other, commented.as_bytes())]), None);
+        let off = format!("{named}enabled=0\n");
+        assert_eq!(repo_tool_with(rpm, &[(other, off.as_bytes())]), None);
+        // Another section switched off does not matter.
+        let two = format!("[a]\nbaseurl=https://example.org/\nenabled=0\n\n{named}");
+        assert_eq!(repo_tool_with(rpm, &[(other, two.as_bytes())]), dnf);
+        let text = "etc/yum.repos.d/other.repo.rpmsave";
+        assert_eq!(repo_tool_with(rpm, &[(text, named.as_bytes())]), None);
+
+        // pacman: the section [patina] in pacman.conf.
+        let conf = "etc/pacman.conf";
+        let section = Some(RepoTool::Pacman);
+        assert_eq!(
+            repo_tool_with(pacman, &[(conf, PACMAN_CONF.as_bytes())]),
+            section
+        );
+        let indented = PACMAN_CONF.replace("[patina]", "  [patina]  ");
+        assert_eq!(
+            repo_tool_with(pacman, &[(conf, indented.as_bytes())]),
+            section
+        );
+        for other in ["#[patina]", "[patina-testing]", "[patina-bin]"] {
+            let changed = PACMAN_CONF.replace("[patina]", other);
+            assert_eq!(
+                repo_tool_with(pacman, &[(conf, changed.as_bytes())]),
+                None,
+                "{other}"
+            );
+        }
+    }
+
+    #[test]
+    fn repository_files_of_another_manager_do_not_count() {
+        let everything: &[(&str, &[u8])] = &[
+            (
+                "etc/apt/sources.list.d/patina.sources",
+                APT_SOURCES.as_bytes(),
+            ),
+            ("etc/yum.repos.d/patina.repo", DNF_REPO.as_bytes()),
+            ("etc/pacman.conf", PACMAN_CONF.as_bytes()),
+        ];
+        assert_eq!(
+            repo_tool_with(&InstallKind::Deb, &everything[2..]),
+            None,
+            "a .deb with pacman's repository"
+        );
+        assert_eq!(repo_tool_with(&InstallKind::Rpm, &everything[..1]), None);
+        assert_eq!(repo_tool_with(&InstallKind::Pacman, &everything[..2]), None);
+        // The AUR package, an AppImage and manual installs keep their behaviour.
+        for kind in [
+            InstallKind::Arch,
+            InstallKind::Manual,
+            InstallKind::AppImage("/x/P.AppImage".into()),
+            InstallKind::Repo(RepoTool::Apt),
+        ] {
+            assert_eq!(repo_tool_with(&kind, everything), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn repository_installs_get_a_hint_and_no_package() {
+        let json = release_json("v0.2.1", "");
+        let zstd = b"\x28\xb5\x2f\xfd\x04\x58\x00\x00".to_vec();
+        let deb = b"!<arch>\ndebian-binary   1342943816  0     0     100644  4         `\n2.0\n";
+        for (tool, word) in [
+            (RepoTool::Apt, "sudo apt update"),
+            (RepoTool::Dnf, "sudo dnf upgrade"),
+            (RepoTool::Pacman, "sudo pacman -Syu"),
+        ] {
+            let kind = InstallKind::Repo(tool);
+            let offer = parse_release(&json, "0.2.0", kind.clone())
+                .unwrap()
+                .unwrap();
+            assert_eq!(offer.version, "0.2.1");
+            assert_eq!(offer.asset, None);
+            assert!(!offer.installable());
+            let hint = offer.manual_hint();
+            assert!(
+                hint.contains("Patina repository") && hint.contains(word),
+                "{hint}"
+            );
+            assert!(install(&offer).is_err());
+            for name in [
+                "patina_0.2.1_amd64.deb",
+                "patina-0.2.1-1.x86_64.rpm",
+                "patina-0.2.1-1-x86_64.pkg.tar.zst",
+            ] {
+                assert!(!package_name_matches(&kind, name, "0.2.1"), "{name}");
+            }
+            assert!(check_format(&kind, &zstd).is_err());
+            assert!(check_format(&kind, deb).is_err());
+            // Same or older: nothing to say.
+            assert_eq!(parse_release(&json, "0.2.1", kind), Ok(None));
+        }
     }
 
     #[test]

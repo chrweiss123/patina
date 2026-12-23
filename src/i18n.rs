@@ -41,10 +41,11 @@ mod de_snippets;
 mod de_tabs;
 mod de_terminal;
 mod de_tips;
+mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 33] = [
+const TABLES: [&[(&str, &str)]; 34] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -72,6 +73,7 @@ const TABLES: [&[(&str, &str)]; 33] = [
     de_schemes::ENTRIES,
     de_tabs::ENTRIES,
     de_tips::ENTRIES,
+    de_updates::ENTRIES,
     de_windows::ENTRIES,
     de_images::ENTRIES,
     de_dropdown::ENTRIES,
