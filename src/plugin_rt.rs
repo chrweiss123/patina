@@ -506,6 +506,50 @@ mod tests {
         ));
     }
 
+    /// Rust's wasm32-unknown-unknown target turns these on by default (bulk memory, sign
+    /// extension, saturating float conversion, multi-value, mutable globals, reference types
+    /// with two function tables): plugins built with it must load without extra flags.
+    #[test]
+    fn modules_with_the_features_rust_emits_load_and_run() {
+        let runtime = Runtime::start().unwrap();
+        let wasm = wat::parse_str(
+            r#"(module
+                (type $pair (func (result i32 i32)))
+                (memory (export "memory") 2)
+                (global $next (mut i32) (i32.const 1024))
+                (table $a 1 funcref)
+                (table $b 1 funcref)
+                (elem (table $a) (i32.const 0) func $two)
+                (elem declare func $two)
+                (data $answer "{\"actions\":[]}")
+                (func $two (type $pair) (i32.const 14) (i32.const -1))
+                (func (export "patina_alloc") (param $len i32) (result i32)
+                    (local $p i32)
+                    (local.set $p (global.get $next))
+                    (global.set $next (i32.add (global.get $next) (local.get $len)))
+                    (local.get $p))
+                (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
+                    (local $n i32)
+                    (table.set $b (i32.const 0) (ref.func $two))
+                    (drop (i32.trunc_sat_f32_s (f32.const 1e20)))
+                    (drop (i32.extend8_s (i32.const 255)))
+                    (call_indirect $b (type $pair) (i32.const 0))
+                    (drop)
+                    (local.set $n)
+                    (memory.init $answer (i32.const 4096) (i32.const 0) (local.get $n))
+                    (memory.copy (i32.const 8192) (i32.const 4096) (local.get $n))
+                    (memory.fill (i32.const 4096) (i32.const 0) (local.get $n))
+                    (i64.or (i64.shl (i64.const 8192) (i64.const 32))
+                        (i64.extend_i32_u (local.get $n)))))"#,
+        )
+        .unwrap();
+        runtime.load("rusty", wasm, T).unwrap();
+        assert_eq!(
+            runtime.call("rusty", b"{}".to_vec(), T).unwrap(),
+            br#"{"actions":[]}"#
+        );
+    }
+
     #[test]
     fn modules_that_break_the_rules_are_refused() {
         let runtime = Runtime::start().unwrap();

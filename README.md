@@ -1133,6 +1133,24 @@ Settings → **Plugins**:
 * **Activity**: the newest entries of the action log (time, plugin, right,
   pane, result; never any content), with "Clear".
 
+### Writing plugins
+
+[examples/plugins](examples/plugins/README.md) has two example plugins (a host
+source, and a palette command that sends the selection to the next pane), a
+small Rust SDK and `pack.sh`. In short:
+
+```sh
+cd examples/plugins
+rustup target add wasm32-unknown-unknown
+cargo build --release --target wasm32-unknown-unknown
+./pack.sh hosts-list target/wasm32-unknown-unknown/release/hosts_list.wasm hosts-list.patina-plugin
+patina --check-plugin hosts-list.patina-plugin
+```
+
+Pass a minisign key pair to `pack.sh` to sign the plugin. The README there
+describes the manifest, the JSON calls and the module interface (any language
+that compiles to WebAssembly without imports works).
+
 ## Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or

@@ -1914,6 +1914,31 @@ mod tests {
         assert_eq!(first_line("ls\npwd"), "ls …");
     }
 
+    /// The example plugins in examples/plugins keep to the format of this version.
+    #[test]
+    fn the_example_manifests_pass_the_check() {
+        let runtime = Runtime::start().unwrap();
+        for (manifest, answer, powerful) in [
+            (
+                include_str!("../examples/plugins/hosts-list/manifest.toml"),
+                r#"{"hosts":[{"name":"web-1.example.org"}]}"#,
+                false,
+            ),
+            (
+                include_str!("../examples/plugins/send-selection/manifest.toml"),
+                r#"{"actions":[{"status":{"text":"Nothing selected","secs":5}}]}"#,
+                true,
+            ),
+        ] {
+            let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
+            assert_eq!(crate::plugin::powerful(&parsed.rights), powerful);
+            assert!(parsed.rights.iter().all(|right| right.available()));
+            let file = fixtures::unsigned(manifest, &fixtures::answer_wasm(answer));
+            let (ok, lines) = check_report(&file, &runtime);
+            assert!(ok, "{lines:?}");
+        }
+    }
+
     #[test]
     fn the_check_reports_a_good_and_a_bad_plugin() {
         let runtime = Runtime::start().unwrap();

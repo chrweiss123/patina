@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# On every push: test, check formatting and clippy, build, create packages and check them on target systems,
-# and check the dependencies (licences, sources, known advisories).
+# On every push: test, check formatting and clippy, build, build and check the example plugins,
+# create packages and check them on target systems, and check the dependencies (licences, sources,
+# known advisories).
 # On a v* tag: additionally sign and publish as a GitHub release.
 # Every Monday: only the cheap checks, so new advisories show up without a push.
 name: CI
@@ -142,6 +143,69 @@ jobs:
         with:
           name: binary
           path: target/release/patina
+          if-no-files-found: error
+
+  plugin-examples:
+    name: Plugin examples
+    # examples/plugins (a workspace of its own): format, clippy and tests of the SDK and the
+    # examples, then the plugins built for WebAssembly, packed (one signed with a throwaway key,
+    # one unsigned) and checked end to end with the binary of the build job.
+    if: github.event_name != 'schedule'
+    needs: build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/plugins
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            examples/plugins/target
+          key: plugin-examples-${{ hashFiles('examples/plugins/Cargo.lock') }}
+      - name: Set up Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
+            --target wasm32-unknown-unknown --component rustfmt,clippy
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run clippy (native with tests, and for WebAssembly)
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      - name: Run tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --locked
+      - name: Build the plugins
+        run: cargo build --release --locked --target wasm32-unknown-unknown
+      - name: Install minisign
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary
+          path: bin
+      - name: Pack and check with patina --check-plugin
+        run: |
+          chmod +x "$GITHUB_WORKSPACE/bin/patina"
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          minisign -G -W -p "$keys/example.pub" -s "$keys/example.key"
+          release=target/wasm32-unknown-unknown/release
+          mkdir -p out
+          ./pack.sh hosts-list "$release/hosts_list.wasm" out/hosts-list.patina-plugin \
+            "$keys/example.key" "$keys/example.pub"
+          ./pack.sh send-selection "$release/send_selection.wasm" out/send-selection.patina-plugin
+          ls -la out
+          for file in out/*.patina-plugin; do
+            "$GITHUB_WORKSPACE/bin/patina" --check-plugin "$file"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-examples
+          path: examples/plugins/out/*.patina-plugin
           if-no-files-found: error
 
   package:
@@ -408,7 +472,7 @@ jobs:
   release:
     name: Sign and publish
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
-    needs: [test, lint, deny, audit, fuzz, package, arch-package, smoke]
+    needs: [test, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write.
     # The environment requires manual approval and only applies to v* tags.
