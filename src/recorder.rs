@@ -707,6 +707,66 @@ pub fn is_recording_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// When old recordings are cleaned up (`recording.keep_days`): when Patina starts, then at most
+/// once a day. A changed number of days counts only once it has stayed the same for
+/// [`SweepPlan::SETTLE`] while the settings are closed: the stepper in the settings walks
+/// through every value on the way (Off → 1 → 2 → … → 30), and a sweep at "1 day" would delete
+/// what the user wanted to keep for 30.
+#[derive(Debug, Default)]
+pub struct SweepPlan {
+    /// The last sweep: when, and with which number of days.
+    last: Option<(Instant, u32)>,
+    /// A number of days other than the last sweep's, and since when it holds.
+    changed: Option<(Instant, u32)>,
+}
+
+impl SweepPlan {
+    /// How often old recordings are cleaned up at most.
+    pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+    /// How long a changed number of days must hold before it is used.
+    pub const SETTLE: Duration = Duration::from_secs(30);
+
+    /// Whether to clean up now with `days` (and then notes the sweep). `editing`: the settings
+    /// are open, so a changed value may still be on its way somewhere else.
+    pub fn due(&mut self, days: u32, now: Instant, editing: bool) -> bool {
+        let Some((at, swept)) = self.last else {
+            self.last = Some((now, days));
+            return true;
+        };
+        if days == swept {
+            self.changed = None;
+            if now.saturating_duration_since(at) < Self::EVERY {
+                return false;
+            }
+        } else {
+            let since = match self.changed {
+                Some((since, value)) if value == days => since,
+                _ => {
+                    self.changed = Some((now, days));
+                    now
+                }
+            };
+            if editing || now.saturating_duration_since(since) < Self::SETTLE {
+                return false;
+            }
+            self.changed = None;
+        }
+        self.last = Some((now, days));
+        true
+    }
+
+    /// A changed number of days waits to be used (the housekeeping tick checks it).
+    pub fn waiting(&self) -> bool {
+        self.changed.is_some()
+    }
+
+    /// When the last sweep was.
+    #[cfg(test)]
+    pub fn last_at(&self) -> Option<Instant> {
+        self.last.map(|(at, _)| at)
+    }
+}
+
 /// Deletes the recordings in `folder` that were last written more than `keep_days` days
 /// before `now`; returns how many. Only regular files with a recording's name (see
 /// `is_recording_name`) are touched, never a link, a folder or another file, and never one
@@ -1153,6 +1213,38 @@ impl Drop for Recording {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_number_of_days_counts_only_once_it_has_settled() {
+        let start = Instant::now();
+        let mut plan = SweepPlan::default();
+        // At start: at once, with the configured value.
+        assert!(plan.due(0, start, false));
+        assert!(!plan.due(0, start + Duration::from_secs(60), false));
+        // The stepper walks Off → 1 → 2 → 3 → 7 → 14 → 30 within a few seconds: no step sweeps.
+        for (n, days) in [1, 2, 3, 7, 14, 30].into_iter().enumerate() {
+            let at = start + Duration::from_secs(n as u64);
+            assert!(!plan.due(days, at, true), "{days}");
+            assert!(plan.waiting());
+        }
+        // Still open, long after: nothing.
+        let later = start + Duration::from_secs(600);
+        assert!(!plan.due(30, later, true));
+        // Closed, but 30 has held for long enough already: now, once.
+        assert!(plan.due(30, later, false));
+        assert!(!plan.waiting());
+        assert!(!plan.due(30, later + Duration::from_secs(1), false));
+        // A value changed while the settings are closed (a hand edit) waits too.
+        assert!(!plan.due(1, later + Duration::from_secs(2), false));
+        assert!(!plan.due(1, later + Duration::from_secs(31), false));
+        assert!(plan.due(1, later + Duration::from_secs(32), false));
+        // Changed back before it settled: the old value keeps its daily rhythm.
+        let at = later + Duration::from_secs(40);
+        assert!(!plan.due(7, at, false));
+        assert!(!plan.due(1, at + SweepPlan::SETTLE, false));
+        assert!(!plan.waiting());
+        assert!(plan.due(1, later + Duration::from_secs(32) + SweepPlan::EVERY, false));
+    }
 
     fn strip(bytes: &[u8]) -> String {
         strip_all(&[bytes])

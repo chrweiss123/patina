@@ -492,8 +492,11 @@ itself, is not part of broadcast and is not restored with the session.
 * Old recordings can be deleted automatically: **Delete recordings after** (or
   `[recording] keep_days = 30`), off by default. At start and then once a day,
   files in the recording folder that were last written longer ago are deleted.
-  Only regular files with a recording's name (`<name>-<YYYYmmdd-HHMMSS>.log`)
-  are touched, never links, other files or running recordings.
+  A changed value is only used once the settings are closed and it has held
+  for 30 seconds, so the values on the way (Off → 1 → 2 → … → 30 days) delete
+  nothing. Only regular files with a recording's name
+  (`<name>-<YYYYmmdd-HHMMSS>.log`) are touched, never links, other files or
+  running recordings.
 * Nothing recorded is written to `patina.log` or sent anywhere.
 
 ## Profiles

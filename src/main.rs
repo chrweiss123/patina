@@ -392,9 +392,6 @@ fn quit_signals() -> impl iced::futures::Stream<Item = Message> {
     quit_signal::messages().map(|()| Message::QuitSignal)
 }
 
-/// How often old recordings are cleaned up at most (see `App::sweep_recordings_if_due`).
-const RECORDING_SWEEP_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-
 /// How long the end of the process waits for recordings that are still being written.
 const EXIT_WAIT_FOR_RECORDINGS: Duration = Duration::from_secs(5);
 
@@ -737,9 +734,8 @@ struct App {
     system_scheme: Option<colors::Scheme>,
     /// What recording folders are resolved from (the process environment; tests: temporary folders).
     recording_env: recorder::Env,
-    /// When old recordings were last cleaned up, and for which number of days (see
-    /// `sweep_recordings_if_due`).
-    recording_sweep: Option<(Instant, u32)>,
+    /// When old recordings are cleaned up (see `sweep_recordings_if_due`).
+    recording_sweep: recorder::SweepPlan,
     logo: titlebar::Logo,
     /// The performance meter while it is switched on (see `meter_app.rs`).
     meter: Option<meter::Meter>,
@@ -1345,7 +1341,7 @@ impl App {
             } else {
                 recorder::Env::from_process()
             },
-            recording_sweep: None,
+            recording_sweep: recorder::SweepPlan::default(),
             logo: titlebar::Logo::new(),
             meter: None,
             plugins: plugin_app::Plugins::none(),
@@ -3081,7 +3077,7 @@ impl App {
             }
             Message::Housekeeping => {
                 self.expire_progress(Instant::now());
-                self.sweep_recordings_if_due();
+                self.sweep_recordings_if_due(Instant::now());
                 self.catch_up_prompts();
                 self.save_session();
                 return self.watch_connections();
@@ -4021,7 +4017,7 @@ impl App {
         self.snippets_changed();
         self.reevaluate_live();
         self.apply_user_host();
-        self.sweep_recordings_if_due();
+        self.sweep_recordings_if_due(Instant::now());
         // A profile may have got another scheme (its panes are drawn from a cache).
         self.note_system_scheme();
         self.clear_profile_pane_caches();
@@ -5484,6 +5480,7 @@ impl App {
             || self.settings.hosts.history
             || self.settings.extras.tab_name_from_host
             || self.progress_shown()
+            || self.recording_sweep.waiting()
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
@@ -8174,7 +8171,7 @@ impl App {
                 return Task::none();
             }
         }
-        self.sweep_recordings_if_due();
+        self.sweep_recordings_if_due(Instant::now());
         let now = logging::now_secs();
         let (file, path) = match recorder::create_file(&folder, &recorder::file_name(&label, now)) {
             Ok(created) => created,
@@ -8272,20 +8269,14 @@ impl App {
         Task::none()
     }
 
-    /// Deletes old recordings (`recording.keep_days`, 0: never) in the background: when the
-    /// setting is applied (at start, or changed), then at most once a day, checked on the
-    /// housekeeping tick and when a recording starts. Running recordings are never deleted.
-    fn sweep_recordings_if_due(&mut self) {
+    /// Deletes old recordings (`recording.keep_days`, 0: never) in the background: at start,
+    /// then at most once a day, and after a change once the new value has settled (see
+    /// `recorder::SweepPlan`); checked when the settings are applied, on the housekeeping tick
+    /// and when a recording starts. Running recordings are never deleted.
+    fn sweep_recordings_if_due(&mut self, now: Instant) {
         let days = self.settings.recording.keep_days;
-        let due = match self.recording_sweep {
-            Some((at, swept_days)) => swept_days != days || at.elapsed() >= RECORDING_SWEEP_EVERY,
-            None => true,
-        };
-        if !due {
-            return;
-        }
-        self.recording_sweep = Some((Instant::now(), days));
-        if days == 0 {
+        let editing = self.settings_dialog.is_some();
+        if !self.recording_sweep.due(days, now, editing) || days == 0 {
             return;
         }
         let (Some(folder), _) =
@@ -17149,6 +17140,11 @@ mod tests {
         assert!(old.exists());
         app.settings.recording.keep_days = 7;
         app.apply_settings();
+        // A changed value is used once it has settled.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(old.exists());
+        let settled = Instant::now() + recorder::SweepPlan::SETTLE;
+        app.sweep_recordings_if_due(settled);
         let end = Instant::now() + Duration::from_secs(5);
         while old.exists() {
             assert!(Instant::now() < end, "the old recording is still there");
@@ -17156,10 +17152,54 @@ mod tests {
         }
         assert!(running.exists() && other.exists());
         // Not again before a day has passed.
-        let first = app.recording_sweep.unwrap().0;
-        app.sweep_recordings_if_due();
-        assert_eq!(app.recording_sweep.unwrap().0, first);
+        let first = app.recording_sweep.last_at().unwrap();
+        app.sweep_recordings_if_due(settled + Duration::from_secs(60));
+        assert_eq!(app.recording_sweep.last_at().unwrap(), first);
         let _ = app.stop_recording(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stepping_the_days_to_keep_through_small_values_deletes_nothing() {
+        let dir = recording_dir("sweep-steps");
+        let mut app = recording_app(&dir);
+        let id = app.focused().id;
+        let _ = app.start_recording(id);
+        let folder = recording_path(&app, id).parent().unwrap().to_owned();
+        let _ = app.stop_recording(id);
+        let five_days = std::time::SystemTime::now() - Duration::from_secs(5 * 86_400);
+        let old = folder.join("old-20240101-000000.log");
+        std::fs::File::create(&old)
+            .unwrap()
+            .set_modified(five_days)
+            .unwrap();
+        app.apply_settings();
+        // In the settings, Off → 1 → 2 → 3 → 7 → 14 → 30 with the stepper.
+        app.open_settings();
+        for days in [1, 2, 3, 7, 14, 30] {
+            app.settings.recording.keep_days = days;
+            app.apply_settings();
+            let _ = app.update(Message::Housekeeping);
+        }
+        // Long after, while the settings are still open: nothing.
+        app.sweep_recordings_if_due(Instant::now() + Duration::from_secs(600));
+        app.settings_dialog = None;
+        // Closed: 30 days are used, so the 5-day-old recording stays.
+        app.sweep_recordings_if_due(Instant::now() + Duration::from_secs(600));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(old.exists(), "a step on the way deleted the recording");
+        // Settled at 3 days, it goes.
+        app.settings.recording.keep_days = 3;
+        app.apply_settings();
+        assert!(app.housekeeping_wanted(), "the tick checks the new value");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(old.exists());
+        app.sweep_recordings_if_due(Instant::now() + recorder::SweepPlan::SETTLE);
+        let end = Instant::now() + Duration::from_secs(5);
+        while old.exists() {
+            assert!(Instant::now() < end, "the old recording is still there");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
