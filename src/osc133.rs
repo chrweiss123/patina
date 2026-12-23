@@ -12,8 +12,9 @@
 //! grid later, never from the sequence. Anything else (other kinds, parameters
 //! such as `aid=` or `cl=`, malformed or oversized sequences) is ignored.
 //!
-//! The scanner also follows synchronized updates (DEC mode 2026, exactly `CSI ? 2026 h` and
-//! `CSI ? 2026 l`, the forms the terminal core's parser acts on inside an update): while one is
+//! The scanner also follows synchronized updates (DEC mode 2026) by the core's rules: outside an
+//! update any private mode set (`CSI ? … h`) whose parameters include 2026 begins one; inside
+//! one only the exact forms `CSI ? 2026 h` (extend) and `CSI ? 2026 l` (end) count. While one is
 //! open, the core holds the bytes back, so the tap must not record a mark there (see `tap.rs`).
 //!
 //! It is the one scanner of the PTY tap: it also finds image commands (kitty graphics in
@@ -60,8 +61,8 @@ enum State {
     Body,
     /// After an ESC inside the body (a string terminator `ESC \` may follow).
     BodyEsc,
-    /// After `ESC [`: this many bytes of `?2026` matched.
-    Sync(u8),
+    /// After `ESC [`: a control sequence (only synchronized updates matter).
+    Csi(Csi),
     /// After `ESC _` (an APC string; `G` makes it a kitty graphics command).
     ApcFirst,
     /// Inside the body of a kitty graphics command.
@@ -81,6 +82,96 @@ const PREFIX: &[u8; 4] = b"133;";
 
 /// The bytes after `ESC [` that make a synchronized update's begin (`h`) or end (`l`).
 const SYNC_PREFIX: &[u8; 5] = b"?2026";
+
+/// What the bytes of a control sequence so far say about a synchronized update, read the
+/// way the core's parser (vte) reads them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Csi {
+    /// Bytes of [`SYNC_PREFIX`] matched exactly, with nothing else (`None`: not exact).
+    exact: Option<u8>,
+    /// A byte other than a control character came after `ESC [`.
+    started: bool,
+    /// It is a private mode sequence (`?` first) that the core does not ignore.
+    private: bool,
+    /// The value being read, and whether it is the first of its parameter (not after `:`).
+    value: u16,
+    subparameter: bool,
+    /// `;` and `:` so far (the core ignores a sequence with more than 32 values).
+    separators: u8,
+    /// The first value of a parameter was 2026.
+    mode_2026: bool,
+}
+
+impl Csi {
+    fn new() -> Self {
+        Self {
+            exact: Some(0),
+            ..Self::default()
+        }
+    }
+
+    fn end_value(&mut self) {
+        if !self.subparameter && self.value == 2026 {
+            self.mode_2026 = true;
+        }
+        self.value = 0;
+    }
+
+    /// The next byte of the sequence; `Err` with how it ended once it has.
+    fn byte(mut self, byte: u8) -> Result<Self, CsiEnd> {
+        let exact = self.exact.and_then(|matched| {
+            (SYNC_PREFIX.get(usize::from(matched)) == Some(&byte)).then_some(matched + 1)
+        });
+        match byte {
+            0x1b => return Err(CsiEnd::Esc),
+            0x18 | 0x1a => return Err(CsiEnd::Cancelled),
+            // Control characters are carried out without ending the sequence; DEL and bytes
+            // past ASCII are ignored.
+            0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => {}
+            b'0'..=b'9' => {
+                self.value = self
+                    .value
+                    .saturating_mul(10)
+                    .saturating_add(u16::from(byte - b'0'));
+            }
+            b';' | b':' => {
+                self.end_value();
+                self.subparameter = byte == b':';
+                self.separators = self.separators.saturating_add(1);
+            }
+            b'<'..=b'?' if !self.started => self.private = byte == b'?',
+            0x40..=0x7e => {
+                self.end_value();
+                return Err(CsiEnd::Final {
+                    byte,
+                    exact: self.exact == Some(SYNC_PREFIX.len() as u8),
+                    begins: byte == b'h' && self.private && self.separators < 32 && self.mode_2026,
+                });
+            }
+            // Intermediates, or a private marker after the start: not a plain private mode.
+            _ => self.private = false,
+        }
+        if !matches!(byte, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff) {
+            self.started = true;
+        }
+        self.exact = exact;
+        Ok(self)
+    }
+}
+
+/// How a control sequence ended.
+enum CsiEnd {
+    /// An ESC begins another escape.
+    Esc,
+    Cancelled,
+    /// With its final byte: whether it was exactly `CSI ? 2026` and whether the core begins
+    /// a synchronized update with it (outside of one).
+    Final {
+        byte: u8,
+        exact: bool,
+        begins: bool,
+    },
+}
 
 /// Looks for OSC 133 sequences in a stream that arrives in arbitrary pieces.
 #[derive(Debug)]
@@ -220,7 +311,7 @@ impl Scanner {
                 State::Esc => {
                     self.state = match byte {
                         b']' => State::Prefix(0),
-                        b'[' => State::Sync(0),
+                        b'[' => State::Csi(Csi::new()),
                         b'_' => State::ApcFirst,
                         b'P' => State::DcsParams,
                         // The core's parser stays in the escape for these (and executes the
@@ -275,28 +366,29 @@ impl Scanner {
                         return Some((i, Found::Graphics(cut)));
                     }
                 }
-                State::Sync(matched) if usize::from(matched) == SYNC_PREFIX.len() => {
-                    self.state = match byte {
-                        b'h' => {
-                            self.sync = true;
-                            self.sync_begun = true;
+                State::Csi(csi) => {
+                    self.state = match csi.byte(byte) {
+                        Ok(csi) => State::Csi(csi),
+                        Err(CsiEnd::Esc) => State::Esc,
+                        Err(CsiEnd::Cancelled) => State::Ground,
+                        Err(CsiEnd::Final {
+                            byte,
+                            exact,
+                            begins,
+                        }) => {
+                            if self.sync {
+                                // Inside an update the core acts on the exact forms only.
+                                match byte {
+                                    b'h' if exact => self.sync_begun = true,
+                                    b'l' if exact => self.sync = false,
+                                    _ => {}
+                                }
+                            } else if begins {
+                                self.sync = true;
+                                self.sync_begun = true;
+                            }
                             State::Ground
                         }
-                        b'l' => {
-                            self.sync = false;
-                            State::Ground
-                        }
-                        0x1b => State::Esc,
-                        _ => State::Ground,
-                    }
-                }
-                State::Sync(matched) => {
-                    self.state = if byte == SYNC_PREFIX[usize::from(matched)] {
-                        State::Sync(matched + 1)
-                    } else if byte == 0x1b {
-                        State::Esc
-                    } else {
-                        State::Ground
                     }
                 }
                 State::Prefix(matched) => {
@@ -582,18 +674,54 @@ mod tests {
         // The terminal's timeout ends it too.
         scanner.end_sync();
         assert!(!scanner.in_sync());
-        // Only the exact forms count.
-        for other in [
+        // Outside an update, any private mode set with 2026 among its parameters begins one,
+        // as in the core.
+        for begins in [
             &b"\x1b[?2026;1h"[..],
-            b"\x1b[2026h",
+            b"\x1b[?1;2026h",
+            b"\x1b[?1;2026:5;7h",
+            b"\x1b[?02026h",
+            b"\x1b[?20\n26h",
+            b"\x1b[?;2026h",
+        ] {
+            let mut scanner = Scanner::new();
+            assert_eq!(scanner.scan(begins), None);
+            assert!(scanner.in_sync(), "{:?}", String::from_utf8_lossy(begins));
+            assert!(scanner.take_sync_begun());
+        }
+        for other in [
+            &b"\x1b[2026h"[..],
             b"\x1b[?20261h",
             b"\x1b[?202h",
             b"\x1b]?2026h",
+            b"\x1b[?1:2026h",
+            b"\x1b[?1;2026l",
+            b"\x1b[?2026$h",
+            b"\x1b[?1?2026h",
+            b"\x1b[>2026h",
+            b"\x1b[?20\x1826h",
         ] {
             let mut scanner = Scanner::new();
             assert_eq!(scanner.scan(other), None);
             assert!(!scanner.in_sync(), "{:?}", String::from_utf8_lossy(other));
         }
+        // More than 32 values: the core ignores the sequence.
+        let mut many = b"\x1b[?2026".to_vec();
+        many.extend(b";1".repeat(32));
+        many.push(b'h');
+        let mut scanner = Scanner::new();
+        assert_eq!(scanner.scan(&many), None);
+        assert!(!scanner.in_sync());
+        // Inside an update only the exact forms extend or end it.
+        let mut scanner = Scanner::new();
+        scanner.scan(b"\x1b[?2026h");
+        scanner.take_sync_begun();
+        scanner.scan(b"\x1b[?1;2026h\x1b[?1;2026l");
+        assert!(scanner.in_sync() && !scanner.take_sync_begun());
+        scanner.scan(b"\x1b[?2026h");
+        assert!(scanner.take_sync_begun());
+        scanner.scan(b"\x1b[?2026l");
+        assert!(!scanner.in_sync());
         // Split anywhere.
         let stream: &[u8] = b"\x1b[?2026h";
         for split in 0..=stream.len() {
