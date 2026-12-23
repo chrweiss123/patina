@@ -3,13 +3,19 @@
 //!
 //! The PTY tap's scanner (`osc133.rs`) hands the bodies of `ESC _ G … ESC \` and
 //! `ESC P … q … ESC \` to a pane's [`Receiver`]. Every finished command ends the read like a
-//! shell mark does (`tap.rs`), and in the next pass of the event loop it is carried out
-//! ([`resolve_guarded`]): first decoded without any lock, then placed with the terminal locked.
+//! shell mark does (`tap.rs`). In the next pass of the event loop it goes to the pane's
+//! [`Decoder`], a thread of its own, and the pass ends, so the loop holds nothing on the
+//! terminal while the image decodes (everything after the command is held back meanwhile).
+//! Once it is decoded, the next pass applies it with the terminal locked ([`apply_guarded`]),
+//! in the state right after its sequence.
 //!
 //! Placing an image stamps the cells it covers with an internal hyperlink
-//! (`patina-image:<placement>:<row>:<column>`), so the image moves with its cells through
-//! scrolling and the history, and disappears where text overwrites them or an erase clears
-//! them. The view collects those cells while it paints and draws the images over them.
+//! (`patina-image-<random>:<placement>:<row>:<column>`, the random part chosen per process so
+//! a program cannot forge a stamp with an OSC 8 link), so the image moves with its cells
+//! through scrolling and the history, and disappears where text overwrites them or an erase
+//! clears them. The cells of one row share one stamp. The view collects those cells while it
+//! paints and draws the images over them; the text under an image counts as blank for
+//! addresses and the search.
 //!
 //! Hard limits on sizes, pixels, pending data and memory (per pane and in total) keep a
 //! program from using more than a bounded amount of memory and time; only direct
@@ -23,14 +29,14 @@ pub mod sixel;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Hyperlink;
+use alacritty_terminal::term::cell::{Cell, Hyperlink};
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::Handler;
 use iced::advanced::image::Handle;
@@ -85,22 +91,51 @@ pub fn global_bytes() -> usize {
     GLOBAL.load(Ordering::Relaxed)
 }
 
-/// The scheme of the internal hyperlinks that anchor images to cells.
-const SCHEME: &str = "patina-image:";
+/// The start of the scheme of the internal hyperlinks that anchor images to cells.
+const SCHEME_START: &str = "patina-image-";
+
+/// The scheme of the image links of this process: `patina-image-<random>:`. A program can
+/// print any OSC 8 link, but it cannot guess this one, so it cannot forge an image stamp.
+fn scheme() -> &'static str {
+    static SCHEME: OnceLock<String> = OnceLock::new();
+    SCHEME.get_or_init(|| {
+        use std::hash::{BuildHasher, Hasher};
+        // `RandomState` is seeded from the system's random source.
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u32(std::process::id());
+        format!("{SCHEME_START}{:016x}:", hasher.finish())
+    })
+}
 
 /// The link stamped on the cells of `row` of a placement starting at `column`.
 pub fn uri(placement: u64, row: u32, column: usize) -> String {
-    format!("{SCHEME}{placement}:{row}:{column}")
+    format!("{}{placement}:{row}:{column}", scheme())
+}
+
+/// Whether a cell's link is an image stamp of this process (its text is covered by the image).
+pub fn is_image_uri(uri: &str) -> bool {
+    uri.starts_with(scheme())
 }
 
 /// The placement, image row and start column a cell's link names, if it is an image link.
+/// The row and column are bounded far above what any placement or grid has, so arithmetic on
+/// them cannot overflow.
 pub fn parse_uri(uri: &str) -> Option<(u64, u32, usize)> {
-    let mut parts = uri.strip_prefix(SCHEME)?.split(':');
+    let mut parts = uri.strip_prefix(scheme())?.split(':');
     let placement = parts.next()?.parse().ok()?;
-    let row = parts.next()?.parse().ok()?;
-    let column = parts.next()?.parse().ok()?;
+    let row = parts.next()?.parse().ok().filter(|row| *row <= MAX_ROW)?;
+    let column = parts
+        .next()?
+        .parse()
+        .ok()
+        .filter(|column| *column <= MAX_COLUMN)?;
     parts.next().is_none().then_some((placement, row, column))
 }
+
+/// The largest row of a placement in an image link (any limits a pane may have).
+const MAX_ROW: u32 = 1 << 20;
+/// The largest start column in an image link.
+const MAX_COLUMN: usize = 1 << 20;
 
 /// The settings that decide whether a pane shows images.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,8 +286,7 @@ impl Shared {
                 return remote;
             }
         }
-        let remote = crate::session::foreground_argv(pid)
-            .is_some_and(|argv| crate::picker::seen_connection(&argv).is_some());
+        let remote = crate::session::foreground_argv(pid).is_some_and(|argv| follows_ssh(&argv));
         *last = Some((now, remote));
         remote
     }
@@ -262,6 +296,31 @@ impl Shared {
         self.0.failed.store(true, Ordering::Relaxed);
         self.store().clear();
     }
+}
+
+/// Programs in the foreground that may show another host's output without being ssh or tsh
+/// themselves: terminal multiplexers (ssh may run in one of their windows, and tmux passes
+/// Sixel images on) and `sshpass`.
+const MAY_BE_REMOTE: &[&str] = &["tmux", "screen", "zellij", "byobu", "sshpass"];
+
+/// Whether images under the foreground program `argv` follow the ssh setting: ssh/tsh to a
+/// host, or a program of [`MAY_BE_REMOTE`]. (A script that runs ssh is not seen.)
+fn follows_ssh(argv: &[String]) -> bool {
+    if crate::picker::seen_connection(argv).is_some() {
+        return true;
+    }
+    // tmux renames its client to `tmux: client (…)`: the program is the first word.
+    let Some(first) = argv.first().and_then(|arg0| arg0.split([' ', ':']).next()) else {
+        return false;
+    };
+    std::path::Path::new(first)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            MAY_BE_REMOTE
+                .iter()
+                .any(|program| name.eq_ignore_ascii_case(program))
+        })
 }
 
 /// One stored image.
@@ -307,7 +366,18 @@ pub struct Store {
     bytes: usize,
     limits: Limits,
     global: &'static AtomicUsize,
+    /// When the grid was last scanned for placements that are gone (see `make_room`), and
+    /// the bytes stored since then.
+    last_collect: Option<Instant>,
+    stored_since_collect: usize,
+    /// Scans so far (for tests).
+    #[cfg(test)]
+    collects: usize,
 }
+
+/// How often the grid is scanned at most when stored images take little memory each
+/// (otherwise once per quarter of the pane's budget stored).
+const COLLECT_EVERY: Duration = Duration::from_millis(250);
 
 /// The ids Patina picks for images sent with a number (`I`) start here, far from the small
 /// ids programs choose.
@@ -326,6 +396,10 @@ impl Store {
             bytes: 0,
             limits,
             global,
+            last_collect: None,
+            stored_since_collect: 0,
+            #[cfg(test)]
+            collects: 0,
         }
     }
 
@@ -342,6 +416,11 @@ impl Store {
     #[cfg(any(test, fuzzing))]
     pub fn placement_count(&self) -> usize {
         self.placements.len()
+    }
+
+    #[cfg(any(test, fuzzing))]
+    pub fn number_count(&self) -> usize {
+        self.by_number.len()
     }
 
     /// Drops everything.
@@ -372,6 +451,11 @@ impl Store {
                 .checked_add(1)
                 .unwrap_or(FIRST_PICKED_ID);
             if !self.by_client.contains_key(&id) {
+                if self.by_number.len() >= self.limits.max_images {
+                    // Numbers whose image is gone (refused or evicted before it was stored).
+                    let by_client = &self.by_client;
+                    self.by_number.retain(|_, id| by_client.contains_key(id));
+                }
                 self.by_number.insert(number, id);
                 return id;
             }
@@ -403,6 +487,7 @@ impl Store {
         self.tick += 1;
         self.global.fetch_add(bytes, Ordering::Relaxed);
         self.bytes += bytes;
+        self.stored_since_collect += bytes;
         let image = Image {
             width: rgba.width,
             height: rgba.height,
@@ -438,6 +523,7 @@ impl Store {
             self.bytes -= image.bytes;
             if image.client_id != 0 && self.by_client.get(&image.client_id) == Some(&key) {
                 self.by_client.remove(&image.client_id);
+                self.by_number.retain(|_, id| *id != image.client_id);
             }
         }
         self.placements
@@ -522,6 +608,12 @@ impl Store {
     /// Forgets the placements of the active screen whose cells are gone (overwritten,
     /// erased, out of the history), and the images without an id that nothing shows then.
     fn collect<T>(&mut self, term: &Term<T>) {
+        #[cfg(test)]
+        {
+            self.collects += 1;
+        }
+        self.last_collect = Some(Instant::now());
+        self.stored_since_collect = 0;
         let alt = term.mode().contains(TermMode::ALT_SCREEN);
         let mut live = HashSet::new();
         let grid = term.grid();
@@ -795,10 +887,20 @@ pub fn apply<T: EventListener>(
     kitty::reply(&control, id, result)
 }
 
-/// Before an image of `bytes` is stored: once the pane's images use half its budget,
-/// forget the placements whose cells are gone, so evicting hits garbage first.
+/// Before an image of `bytes` is stored: if storing it would evict an image, forget the
+/// placements whose cells are gone first, so evicting hits garbage first. That scans the
+/// whole grid with the terminal locked, so it is done at most once per quarter of the
+/// pane's budget stored, or after [`COLLECT_EVERY`] (a flood of tiny images while large ones
+/// fill the budget would scan for every image otherwise).
 fn make_room<T>(store: &mut Store, term: &Term<T>, bytes: usize) {
-    if store.bytes + bytes > store.limits.pane_budget / 2 {
+    let would_evict = store.bytes + bytes > store.limits.pane_budget
+        || store.global.load(Ordering::Relaxed) + bytes > store.limits.global_budget
+        || store.images.len() >= store.limits.max_images;
+    let due = store.stored_since_collect + bytes >= store.limits.pane_budget / 4
+        || store
+            .last_collect
+            .is_none_or(|at| at.elapsed() >= COLLECT_EVERY);
+    if would_evict && due {
         store.collect(term);
     }
 }
@@ -890,10 +992,18 @@ fn place_image<T: EventListener>(
             }
         }
         let uri = uri(placement, row, col0);
-        let link = Hyperlink::new(Some(uri.clone()), uri);
+        // One link for the whole row: cells without other extras share it (one allocation
+        // per row, not per cell); the others get it added to theirs.
+        let mut stamp = Cell::default();
+        stamp.set_hyperlink(Some(Hyperlink::new(Some(uri.clone()), uri)));
         let grid_row = &mut term.grid_mut()[Line(line)];
         for column in col0..(col0 + visible).min(last_column + 1) {
-            grid_row[Column(column)].set_hyperlink(Some(link.clone()));
+            let cell = &mut grid_row[Column(column)];
+            if cell.zerowidth().is_none_or(<[char]>::is_empty) && cell.underline_color().is_none() {
+                cell.extra.clone_from(&stamp.extra);
+            } else {
+                cell.set_hyperlink(stamp.hyperlink());
+            }
         }
     }
     let cursor = &mut term.grid_mut().cursor;
@@ -908,34 +1018,165 @@ fn place_image<T: EventListener>(
     cursor.input_needs_wrap = false;
 }
 
-/// Carries out a cut: decodes it without a lock, then applies it with the terminal locked
-/// (`wait`: wait for the lock; otherwise only if the terminal is free right now, else the
-/// command is dropped). A panic in here turns images off for the pane (and is logged)
-/// instead of ending the event loop. Returns the reply for the program, if one is due.
-pub fn resolve_guarded<T: EventListener>(
+/// Applies a decoded command with the terminal locked (see [`apply`]). A panic in here turns
+/// images off for the pane (and is logged) instead of ending the event loop. Returns the
+/// reply for the program, if one is due.
+pub fn apply_guarded<T: EventListener>(
     shared: &Shared,
     term: &FairMutex<Term<T>>,
-    cut: Cut,
+    prepared: Prepared,
     place: bool,
-    wait: bool,
 ) -> Option<String> {
     if shared.0.failed.load(Ordering::Relaxed) {
         return None;
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let prepared = prepare(cut, &shared.limits());
-        let mut term = if wait {
-            term.lock_unfair()
-        } else {
-            term.try_lock_unfair()?
-        };
+        let mut term = term.lock_unfair();
         apply(shared, &mut term, prepared, place)
     }));
     result.unwrap_or_else(|_| {
-        shared.fail();
-        log::error!(target: "patina::graphics", "showing an image failed; images are off for this pane");
+        failed(shared);
         None
     })
+}
+
+fn failed(shared: &Shared) {
+    shared.fail();
+    log::error!(target: "patina::graphics", "showing an image failed; images are off for this pane");
+}
+
+/// Calls its function when dropped.
+struct WakeOnDrop(Arc<dyn Fn() + Send + Sync>);
+
+impl Drop for WakeOnDrop {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+/// The answer of [`Decoder::take`].
+pub enum Decoded {
+    /// Still decoding.
+    Pending,
+    /// Done; `None`: nothing to apply (decoding failed, images are off for the pane now).
+    Done(Option<Prepared>),
+}
+
+/// A command handed to the decoder's thread, with its number.
+type Job = (u64, Cut);
+/// A decoded command with its number (`None`: decoding panicked).
+type Outcome = (u64, Option<Prepared>);
+
+/// Decodes the image commands of one pane on a thread of its own (started with the first
+/// image), so the terminal's event loop never decodes while it holds its lease on the
+/// terminal: a large PNG or Sixel image takes a while, and the GUI waits for that lease.
+/// One command at a time: the PTY tap holds everything after it back until it is applied.
+pub struct Decoder {
+    shared: Shared,
+    /// Called on the decoder's thread when a command is decoded (asks for another pass).
+    wake: Arc<dyn Fn() + Send + Sync>,
+    worker: Option<(mpsc::Sender<Job>, mpsc::Receiver<Outcome>)>,
+    /// The number of the command being decoded.
+    current: Option<u64>,
+    next: u64,
+}
+
+impl Decoder {
+    pub fn new(shared: Shared, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            shared,
+            wake: Arc::new(wake),
+            worker: None,
+            current: None,
+            next: 0,
+        }
+    }
+
+    /// Starts decoding `cut`. `false`: it cannot be (images are off for the pane, or there is
+    /// no thread for it), the command is dropped.
+    pub fn start(&mut self, cut: Cut) -> bool {
+        if self.shared.0.failed.load(Ordering::Relaxed) {
+            return false;
+        }
+        if self.worker.is_none() {
+            self.worker = self.spawn();
+        }
+        let Some((jobs, _)) = &self.worker else {
+            return false;
+        };
+        let number = self.next;
+        self.next += 1;
+        if jobs.send((number, cut)).is_err() {
+            self.worker = None;
+            return false;
+        }
+        self.current = Some(number);
+        true
+    }
+
+    fn spawn(&self) -> Option<(mpsc::Sender<Job>, mpsc::Receiver<Outcome>)> {
+        let (jobs_tx, jobs) = mpsc::channel::<Job>();
+        let (outcomes, outcomes_rx) = mpsc::channel::<Outcome>();
+        let limits = self.shared.limits();
+        let wake = self.wake.clone();
+        let spawned = std::thread::Builder::new()
+            .name("patina-images".to_owned())
+            .spawn(move || {
+                // Should the thread ever end early, the loop still gets its pass (and finds the
+                // decoder gone instead of waiting for it with the PTY paused).
+                let _wake_at_end = WakeOnDrop(wake.clone());
+                // Ends when the pane goes (its decoder drops the sender).
+                for (number, cut) in jobs {
+                    let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        prepare(cut, &limits)
+                    }))
+                    .ok();
+                    if outcomes.send((number, prepared)).is_err() {
+                        break;
+                    }
+                    wake();
+                }
+            });
+        match spawned {
+            Ok(_) => Some((jobs_tx, outcomes_rx)),
+            Err(err) => {
+                log::warn!(target: "patina::graphics", "no thread to decode images ({:?})", err.kind());
+                None
+            }
+        }
+    }
+
+    /// The command started last, once it is decoded.
+    pub fn take(&mut self) -> Decoded {
+        let (Some(current), Some((_, outcomes))) = (self.current, &self.worker) else {
+            self.current = None;
+            return Decoded::Done(None);
+        };
+        loop {
+            match outcomes.try_recv() {
+                Ok((number, prepared)) if number == current => {
+                    self.current = None;
+                    if prepared.is_none() {
+                        failed(&self.shared);
+                    }
+                    return Decoded::Done(prepared);
+                }
+                // One that was abandoned.
+                Ok(_) => {}
+                Err(mpsc::TryRecvError::Empty) => return Decoded::Pending,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.worker = None;
+                    self.current = None;
+                    return Decoded::Done(None);
+                }
+            }
+        }
+    }
+
+    /// Forgets the command being decoded (its result is dropped when it comes).
+    pub fn abandon(&mut self) {
+        self.current = None;
+    }
 }
 
 #[cfg(test)]
@@ -964,15 +1205,38 @@ pub(crate) mod tests {
     #[test]
     fn uris_round_trip_and_others_are_not_images() {
         assert_eq!(parse_uri(&uri(7, 3, 12)), Some((7, 3, 12)));
+        let scheme = scheme();
+        assert!(scheme.starts_with(SCHEME_START) && scheme.len() == SCHEME_START.len() + 17);
         for other in [
-            "https://x",
-            "patina-image:",
-            "patina-image:1:2",
-            "patina-image:1:2:3:4",
-            "patina-image:a:2:3",
+            "https://x".to_owned(),
+            scheme.to_owned(),
+            format!("{scheme}1:2"),
+            format!("{scheme}1:2:3:4"),
+            format!("{scheme}a:2:3"),
+            format!("{scheme}1:4294967295:0"),
+            format!("{scheme}1:0:99999999"),
+            // The scheme without this process's number: what a program could print.
+            "patina-image:1:2:3".to_owned(),
+            "patina-image-0000000000000000:1:2:3".to_owned(),
         ] {
-            assert_eq!(parse_uri(other), None, "{other}");
+            assert_eq!(parse_uri(&other), None, "{other}");
         }
+        assert!(is_image_uri(&uri(1, 2, 3)));
+        assert!(!is_image_uri("patina-image:1:2:3"));
+    }
+
+    #[test]
+    fn a_program_cannot_forge_an_image_stamp_with_an_osc_8_link() {
+        let mut term = term_with_history(4, 20, 10, "");
+        crate::search::tests::feed(
+            &mut term,
+            "\x1b]8;;patina-image:1:0:0\x1b\\X\x1b]8;;patina-image-0123456789abcdef:1:0:0\x1b\\Y",
+        );
+        let mut runs = paint::Runs::default();
+        for column in 0..2 {
+            runs.cell(0, column, &term.grid()[Line(0)][Column(column)]);
+        }
+        assert!(runs.is_empty());
     }
 
     #[test]
@@ -1138,6 +1402,40 @@ pub(crate) mod tests {
         // An erase of the screen clears every stamp.
         crate::search::tests::feed(&mut term, "\x1b[2J");
         assert_eq!(stamp(&term, 1, 3), None);
+    }
+
+    #[test]
+    fn the_cells_of_a_row_share_one_stamp() {
+        let shared = shared();
+        let mut term = term_with_history(10, 40, 2000, "");
+        // An underline colour on one cell: it keeps its own extra, with the link added.
+        crate::search::tests::feed(&mut term, "\x1b[58:2::1:2:3m\x1b[4mU\x1b[0m\r");
+        run(&shared, &mut term, image_command("c=30,r=1000"));
+        let history = term.history_size() as i32;
+        assert!(history > 900, "the rows scrolled into the history");
+        for line in [-history, -1, 0] {
+            let row = &term.grid()[Line(line)];
+            let first = row[Column(1)].extra.clone().expect("stamped");
+            for column in 1..30 {
+                let extra = row[Column(column)].extra.as_ref().expect("stamped");
+                assert!(Arc::ptr_eq(&first, extra), "line {line} column {column}");
+            }
+        }
+        let top = &term.grid()[Line(-history)][Column(0)];
+        assert!(top.underline_color().is_some());
+        assert!(top.hyperlink().is_some_and(|link| is_image_uri(link.uri())));
+    }
+
+    #[test]
+    fn text_under_an_image_is_neither_a_link_nor_found() {
+        let shared = shared();
+        let mut term = term_with_history(10, 40, 100, "https://evil.example/\r");
+        assert!(crate::links::link_at(&term, 0, 3).is_some());
+        assert_eq!(crate::search::find_all(&term, "evil", false).0.len(), 1);
+        // The image covers the address (c=25: 25 cells wide).
+        run(&shared, &mut term, image_command("c=25,r=1"));
+        assert!(crate::links::link_at(&term, 0, 3).is_none());
+        assert!(crate::search::find_all(&term, "evil", false).0.is_empty());
     }
 
     #[test]
@@ -1309,6 +1607,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_flood_of_tiny_images_next_to_large_ones_scans_the_grid_rarely() {
+        let limits = Limits {
+            pane_budget: 40_000,
+            ..Limits::DEFAULT
+        };
+        let shared = Shared::with_limits(PolicySetting::default(), limits, counter());
+        let mut term = term_with_history(10, 20, 1000, "");
+        // Two images with an id fill the budget; they are never collected.
+        let large = |id: u32| {
+            let mut body = format!("a=t,f=32,s=100,v=48,i={id};").into_bytes();
+            body.extend(b64(&vec![0x80; 100 * 48 * 4]));
+            kitty(&body)
+        };
+        run(&shared, &mut term, large(1));
+        run(&shared, &mut term, large(2));
+        for _ in 0..1000 {
+            run(&shared, &mut term, Cut::Sixel(b"~".to_vec()));
+        }
+        let store = shared.store();
+        assert!(store.collects <= 30, "{} scans", store.collects);
+        assert!(store.bytes() <= limits.pane_budget);
+    }
+
+    #[test]
+    fn image_numbers_are_forgotten_with_their_images() {
+        let limits = Limits {
+            max_images: 8,
+            ..Limits::DEFAULT
+        };
+        let shared = Shared::with_limits(PolicySetting::default(), limits, counter());
+        let mut term = term_with_history(10, 20, 100, "");
+        for number in 1..=1000 {
+            let body = format!("a=t,I={number},s=1,v=1,f=24;AAAA");
+            run(&shared, &mut term, kitty(body.as_bytes()));
+            // A refused one (too large) leaves no number behind either.
+            let body = format!("a=t,I={},s=1,v=1,f=24;AAAAAAAA", number + 5000);
+            run(&shared, &mut term, kitty(body.as_bytes()));
+        }
+        let store = shared.store();
+        assert!(store.image_count() <= limits.max_images);
+        assert!(
+            store.number_count() <= limits.max_images + 1,
+            "{} numbers",
+            store.number_count()
+        );
+    }
+
+    #[test]
     fn policies_follow_local_and_ssh_settings() {
         let shared = shared();
         assert!(shared.allowed_now());
@@ -1332,15 +1678,89 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn multiplexers_and_sshpass_follow_the_ssh_setting() {
+        let argv = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        for remote in [
+            argv(&["ssh", "host"]),
+            argv(&["tmux", "attach"]),
+            argv(&["/usr/bin/tmux"]),
+            argv(&["tmux: client (/tmp/tmux-1000/default)"]),
+            argv(&["SCREEN", "-r"]),
+            argv(&["zellij"]),
+            argv(&["sshpass", "-e", "ssh", "host"]),
+        ] {
+            assert!(follows_ssh(&remote), "{remote:?}");
+        }
+        for local in [
+            argv(&["vim", "tmux.conf"]),
+            argv(&["bash"]),
+            argv(&["./connect.sh"]),
+            argv(&["mosh", "host"]),
+            argv(&[]),
+        ] {
+            assert!(!follows_ssh(&local), "{local:?}");
+        }
+    }
+
+    #[test]
     fn a_failed_pane_shows_no_more_images() {
         let shared = shared();
         shared.fail();
         assert!(!shared.allowed_now());
         let term = FairMutex::new(term_with_history(10, 20, 100, ""));
+        let prepared = prepare(image_command(""), &shared.limits());
+        assert_eq!(apply_guarded(&shared, &term, prepared, true), None);
+        assert_eq!(shared.store().image_count(), 0);
+        let mut decoder = Decoder::new(shared, || {});
+        assert!(!decoder.start(image_command("")));
+    }
+
+    /// Waits for the decoder's answer (at most a few seconds).
+    fn wait_decoded(decoder: &mut Decoder) -> Option<Prepared> {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            match decoder.take() {
+                Decoded::Done(prepared) => return prepared,
+                Decoded::Pending => {
+                    assert!(Instant::now() < until, "the decoder does not answer");
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_decoder_decodes_on_its_own_thread_and_wakes_the_loop() {
+        let shared = shared();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = wakes.clone();
+        let mut decoder = Decoder::new(shared.clone(), move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        // Nothing started: nothing to wait for.
+        assert!(matches!(decoder.take(), Decoded::Done(None)));
+        assert!(decoder.start(image_command("")));
+        let prepared = wait_decoded(&mut decoder).expect("decoded");
         assert_eq!(
-            resolve_guarded(&shared, &term, image_command(""), true, true),
-            None
+            prepared.image().map(|i| (i.width, i.height)),
+            Some((16, 32))
         );
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        let term = FairMutex::new(term_with_history(10, 20, 100, ""));
+        assert_eq!(
+            apply_guarded(&shared, &term, prepared, true).as_deref(),
+            Some("\x1b_Gi=4;OK\x1b\\")
+        );
+        // An abandoned command's result is dropped; the next one is answered.
+        assert!(decoder.start(Cut::Sixel(b"#1~".to_vec())));
+        decoder.abandon();
+        assert!(decoder.start(image_command("i=7")));
+        let prepared = wait_decoded(&mut decoder).expect("decoded");
+        assert_eq!(
+            prepared.image().map(|i| (i.width, i.height)),
+            Some((16, 32))
+        );
+        assert!(matches!(decoder.take(), Decoded::Done(None)));
     }
 
     #[test]

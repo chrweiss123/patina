@@ -107,7 +107,7 @@ impl LineCell {
 }
 
 /// Appends the cells of a grid row; empty cells become spaces, and so do hidden ones
-/// (SGR 8): what is not shown is not found by the search, not part of a URL and not
+/// (SGR 8) and those an image covers: what is not shown is not found by the search, not part of a URL and not
 /// part of a link's text. Spacers of wide characters are skipped, also the one at the
 /// end of a row whose wide character moved to the next row.
 fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
@@ -120,7 +120,7 @@ fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
         {
             continue;
         }
-        let c = if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) {
+        let c = if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) || under_image(cell) {
             ' '
         } else {
             cell.c
@@ -137,6 +137,14 @@ fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
             width,
         });
     }
+}
+
+/// Whether an image covers the cell (its text is not shown).
+fn under_image(cell: &Cell) -> bool {
+    cell.extra.is_some()
+        && cell
+            .hyperlink()
+            .is_some_and(|link| crate::graphics::is_image_uri(link.uri()))
 }
 
 /// Does the row continue on the next one (soft wrap)? The terminal marks this

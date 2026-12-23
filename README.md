@@ -414,8 +414,10 @@ size; a window resize can cut them.
 
 **Settings, Terminal, Images** turns them off (`[terminal] images`). In panes
 of a host and in panes running `ssh` or `tsh` in the foreground they are off
-unless you turn on **Also in ssh panes** (`images_ssh`); mosh, docker or
-kubectl count as local.
+unless you turn on **Also in ssh panes** (`images_ssh`). tmux, screen, zellij,
+byobu and sshpass in the foreground count as ssh too (another host may show
+through them). Patina only sees the program in the foreground: a script that
+runs ssh, mosh, docker or kubectl counts as local.
 
 What is supported: kitty's direct transfer (`t=d`) of PNG, RGB and RGBA data,
 also zlib-compressed and in chunks, with display (`a=T`, `a=p` with `c`/`r`

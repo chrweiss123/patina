@@ -3,6 +3,8 @@
 //! while it paints the grid ([`Runs::cell`]), merges them into rectangles ([`Runs::rects`])
 //! and draws each with one image, clipped to the cells that are still there ([`draw`]).
 
+use std::collections::HashMap;
+
 use alacritty_terminal::term::cell::{Cell, Hyperlink};
 use iced::advanced::image::{FilterMethod, Image};
 use iced::widget::canvas::Frame;
@@ -65,6 +67,7 @@ impl Runs {
         let Some((placement, image_row, column)) = parsed else {
             return;
         };
+        let count = self.runs.len();
         match self.runs.last_mut() {
             Some(run)
                 if run.placement == placement
@@ -74,6 +77,8 @@ impl Runs {
             {
                 run.end += 1;
             }
+            // More pieces than real images can make on one screen: the rest is not drawn.
+            _ if count >= MAX_RUNS => {}
             _ => self.runs.push(Run {
                 placement,
                 image_row,
@@ -90,41 +95,68 @@ impl Runs {
     }
 
     /// The runs merged into rectangles: the same placement and columns on consecutive
-    /// screen rows that are consecutive rows of the placement.
+    /// screen rows that are consecutive rows of the placement. Linear in the number of runs:
+    /// each open rectangle is found by the run that would continue it.
     pub fn rects(&self) -> Vec<Rect> {
         let mut rects: Vec<Rect> = Vec::new();
+        // (placement, column, first, end, next screen row, next placement row) -> rectangle.
+        let mut open: HashMap<(u64, usize, usize, usize, i32, u32), usize> = HashMap::new();
         for run in &self.runs {
-            let merged = rects.iter_mut().rev().find(|rect| {
-                rect.placement == run.placement
-                    && rect.column == run.column
-                    && rect.first == run.first
-                    && rect.end == run.end
-                    && rect.top + rect.rows as i32 == run.screen_row
-                    && rect.image_row + rect.rows == run.image_row
-            });
-            match merged {
-                Some(rect) => rect.rows += 1,
-                None => rects.push(Rect {
-                    placement: run.placement,
-                    column: run.column,
-                    top: run.screen_row,
-                    image_row: run.image_row,
-                    rows: 1,
-                    first: run.first,
-                    end: run.end,
-                }),
+            let key = (
+                run.placement,
+                run.column,
+                run.first,
+                run.end,
+                run.screen_row,
+                run.image_row,
+            );
+            let index = match open.remove(&key) {
+                Some(index) => {
+                    rects[index].rows += 1;
+                    index
+                }
+                None => {
+                    rects.push(Rect {
+                        placement: run.placement,
+                        column: run.column,
+                        top: run.screen_row,
+                        image_row: run.image_row,
+                        rows: 1,
+                        first: run.first,
+                        end: run.end,
+                    });
+                    rects.len() - 1
+                }
+            };
+            if let (Some(screen_row), Some(image_row)) =
+                (run.screen_row.checked_add(1), run.image_row.checked_add(1))
+            {
+                open.insert(
+                    (
+                        run.placement,
+                        run.column,
+                        run.first,
+                        run.end,
+                        screen_row,
+                        image_row,
+                    ),
+                    index,
+                );
             }
         }
         rects
     }
 }
 
+/// Most pieces of image rows collected for one frame.
+const MAX_RUNS: usize = 16_384;
+
 /// Where a rectangle's placement is drawn and the part of it to show (in pixels).
 pub fn geometry(rect: &Rect, size: (f32, f32), cell: Size) -> (Rectangle, Rectangle) {
     let image = Rectangle::new(
         Point::new(
             rect.column as f32 * cell.width,
-            (rect.top - rect.image_row as i32) as f32 * cell.height,
+            (i64::from(rect.top) - i64::from(rect.image_row)) as f32 * cell.height,
         ),
         Size::new(size.0 * cell.width, size.1 * cell.height),
     );
@@ -225,6 +257,46 @@ mod tests {
             shown,
             Rectangle::new(Point::new(8.0, 16.0), Size::new(8.0, 16.0))
         );
+    }
+
+    #[test]
+    fn many_runs_merge_in_linear_time_and_are_capped() {
+        let mut runs = Runs::default();
+        let started = std::time::Instant::now();
+        // 50 000 placements, one cell each (more than the cap).
+        for n in 0..50_000u64 {
+            let (row, col) = ((n / 400) as i32, (n % 400) as usize);
+            runs.cell(row, col, &cell_with(n + 1, 0, col));
+        }
+        let rects = runs.rects();
+        assert_eq!(rects.len(), MAX_RUNS);
+        // A tall placement: every row continues the one above.
+        let mut tall = Runs::default();
+        for row in 0..MAX_RUNS as i32 {
+            tall.cell(row, 0, &cell_with(1, row as u32, 0));
+        }
+        assert_eq!(tall.rects().len(), 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn extreme_rows_neither_overflow_nor_merge() {
+        // Hand-made runs at the ends of the number ranges (links never carry such rows).
+        let mut runs = Runs::default();
+        for (row, image_row) in [(0, u32::MAX), (1, 0), (i32::MAX, 5)] {
+            runs.runs.push(Run {
+                placement: 1,
+                image_row,
+                column: 0,
+                screen_row: row,
+                first: 0,
+                end: 1,
+            });
+        }
+        let rects = runs.rects();
+        assert_eq!(rects.len(), 3);
+        let (image, _) = geometry(&rects[0], (1.0, 1.0), Size::new(8.0, 16.0));
+        assert!(image.y < 0.0);
     }
 
     #[test]

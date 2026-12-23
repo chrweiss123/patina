@@ -71,6 +71,8 @@ struct World {
     held: Cell<bool>,
     /// Another pass was asked for.
     wake: Cell<bool>,
+    /// The image command being "decoded" (done at once here; applied in the next pass).
+    decoded: RefCell<Option<graphics::Prepared>>,
     /// Everything the parser got, in order.
     parsed: RefCell<Vec<u8>>,
 }
@@ -98,7 +100,7 @@ impl Read for Pipe {
 struct FuzzSink(Rc<World>);
 
 impl Sink for FuzzSink {
-    fn resolve(&mut self, found: Found, at: Instant, place: bool) {
+    fn resolve(&mut self, found: Found, at: Instant, _place: bool) {
         // With the real event loop this would wait for the lock forever.
         assert!(
             !self.0.held.get(),
@@ -111,8 +113,36 @@ impl Sink for FuzzSink {
                 // pane); under the fuzzer it aborts and is reported, which is what we want.
                 blocks::record_guarded(&self.0.blocks, &term, mark, at);
             }
-            Found::Graphics(cut) => self.carry_out(cut, place, true),
+            // Images go through `start_decode`.
+            Found::Graphics(_) => {}
         }
+    }
+
+    fn start_decode(&mut self, cut: graphics::Cut) -> bool {
+        let prepared = graphics::prepare(cut, &IMAGE_LIMITS);
+        assert!(self.0.decoded.replace(Some(prepared)).is_none(), "one image at a time");
+        // The decoder asks for a pass when it is done.
+        self.0.wake.set(true);
+        true
+    }
+
+    fn finish_decode(&mut self, place: bool) -> bool {
+        assert!(
+            !self.0.held.get(),
+            "an image is placed while the event loop holds the terminal"
+        );
+        let prepared = self.0.decoded.take().expect("an image being decoded");
+        let mut term = self.0.term.lock_unfair();
+        // As `graphics::apply_guarded`, without catching a panic.
+        if let Some(reply) = graphics::apply(&self.0.images, &mut term, prepared, place) {
+            crate::graphics::kitty::check_reply(&reply);
+            self.0.replies.borrow_mut().push(reply);
+        }
+        true
+    }
+
+    fn abandon_decode(&mut self) {
+        self.0.decoded.take();
     }
 
     fn request_pass(&mut self) {
@@ -123,7 +153,7 @@ impl Sink for FuzzSink {
         self.0.wake.set(false);
     }
 
-    fn try_resolve(&mut self, found: Found, at: Instant, place: bool) -> bool {
+    fn try_resolve(&mut self, found: Found, at: Instant, _place: bool) -> bool {
         match found {
             Found::Mark(mark) => {
                 let Some(term) = self.0.term.try_lock_unfair() else {
@@ -131,31 +161,13 @@ impl Sink for FuzzSink {
                 };
                 blocks::record_guarded(&self.0.blocks, &term, mark, at);
             }
-            Found::Graphics(cut) => self.carry_out(cut, place, false),
+            // After the child has ended there is no pass to place an image in.
+            Found::Graphics(_) => return false,
         }
         true
     }
 
     fn wait_for_terminal(&mut self) {}
-}
-
-impl FuzzSink {
-    /// Carries out an image command as `tap::PtySink` does, without catching a panic.
-    fn carry_out(&self, cut: graphics::Cut, place: bool, wait: bool) {
-        let prepared = graphics::prepare(cut, &IMAGE_LIMITS);
-        let term = if wait {
-            Some(self.0.term.lock_unfair())
-        } else {
-            self.0.term.try_lock_unfair()
-        };
-        let Some(mut term) = term else {
-            return;
-        };
-        if let Some(reply) = graphics::apply(&self.0.images, &mut term, prepared, place) {
-            crate::graphics::kitty::check_reply(&reply);
-            self.0.replies.borrow_mut().push(reply);
-        }
-    }
 }
 
 /// One pass of the core's event loop over the reader (`EventLoop::pty_read`): read, take the
@@ -276,6 +288,7 @@ pub fn terminal(data: &[u8]) {
         pipe: RefCell::new(stream.chunks(piece).map(<[u8]>::to_vec).collect()),
         held: Cell::new(false),
         wake: Cell::new(false),
+        decoded: RefCell::new(None),
         parsed: RefCell::new(Vec::with_capacity(stream.len())),
     });
     let mut reader = TapReader::new(Pipe(world.clone()), FuzzSink(world.clone()))
