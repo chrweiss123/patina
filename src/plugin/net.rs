@@ -12,12 +12,9 @@
 //!
 //! Plain Rust (compiled in the fuzz crate too).
 
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the request check is wired into the app with the fetch exchange"
-    )
+#![allow(
+    dead_code,
+    reason = "the limits and the request check are wired into the app with the HTTPS client"
 )]
 
 use std::time::Duration;
