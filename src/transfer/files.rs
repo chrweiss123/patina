@@ -76,14 +76,24 @@ pub fn collect(
                     .insert(*area, crate::config::serialize_portable(settings));
             }
             Area::Snippets => {
-                bundle
-                    .texts
-                    .insert(*area, crate::snippets::serialize(&settings.snippets));
+                let (text, left_out) = crate::snippets::serialize_capped(&settings.snippets);
+                bundle.texts.insert(*area, text);
+                if left_out > 0 {
+                    notices.push(fill(
+                        tr("{count} snippets do not fit and are left out."),
+                        &[("count", &left_out.to_string())],
+                    ));
+                }
             }
             Area::Layouts => {
-                bundle
-                    .texts
-                    .insert(*area, crate::layouts::serialize(&settings.layouts));
+                let (text, left_out) = crate::layouts::serialize_capped(&settings.layouts);
+                bundle.texts.insert(*area, text);
+                if left_out > 0 {
+                    notices.push(fill(
+                        tr("{count} layouts do not fit and are left out."),
+                        &[("count", &left_out.to_string())],
+                    ));
+                }
             }
             Area::Hosts => {
                 let file = match &sources.hosts {
