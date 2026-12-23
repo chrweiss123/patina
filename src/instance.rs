@@ -196,38 +196,58 @@ pub enum Cli {
         toggle: bool,
         /// `--new-instance`: a Patina of its own, not a window of the running one.
         new_instance: bool,
+        /// `--no-plugins`: safe mode, no plugin is loaded (also a Patina of its own, so it
+        /// takes effect while another one runs).
+        no_plugins: bool,
         /// Arguments that mean nothing to Patina (warned about, then left alone).
         unknown: Vec<String>,
     },
     Version,
     Help,
+    /// `--check-plugin <file>`: check a plugin file and print a report (no window).
+    CheckPlugin(std::path::PathBuf),
+    /// `--check-plugin` without a file.
+    MissingFile,
 }
 
 /// The help of `patina --help`.
-pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance]\n\
+pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins]\n\
+       patina --check-plugin <file>\n\
 \n\
-  (no option)     open a window (in the running Patina, if there is one)\n\
-  --toggle        show or hide the dropdown window\n\
-  --new-instance  start a Patina of its own instead\n\
-  --version, -V   print the version\n\
-  --help, -h      print this help\n";
+  (no option)            open a window (in the running Patina, if there is one)\n\
+  --toggle               show or hide the dropdown window\n\
+  --new-instance         start a Patina of its own instead\n\
+  --no-plugins           start a Patina of its own without plugins (safe mode)\n\
+  --check-plugin <file>  check a .patina-plugin file and print a report\n\
+  --version, -V          print the version\n\
+  --help, -h             print this help\n";
 
 pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Cli {
     let mut toggle = false;
     let mut new_instance = false;
+    let mut no_plugins = false;
     let mut unknown = Vec::new();
-    for arg in args {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--version" | "-V") => return Cli::Version,
             Some("--help" | "-h") => return Cli::Help,
+            Some("--check-plugin") => {
+                return match args.next() {
+                    Some(file) => Cli::CheckPlugin(file.into()),
+                    None => Cli::MissingFile,
+                }
+            }
             Some("--toggle") => toggle = true,
             Some("--new-instance") => new_instance = true,
+            Some("--no-plugins") => no_plugins = true,
             _ => unknown.push(crate::cleantext::one_line(&arg.to_string_lossy())),
         }
     }
     Cli::Run {
         toggle,
         new_instance,
+        no_plugins,
         unknown,
     }
 }
@@ -678,6 +698,7 @@ mod tests {
         let run = |toggle, new_instance| Cli::Run {
             toggle,
             new_instance,
+            no_plugins: false,
             unknown: Vec::new(),
         };
         assert_eq!(args(&[]), run(false, false));
@@ -691,9 +712,24 @@ mod tests {
             Cli::Run {
                 toggle: false,
                 new_instance: false,
+                no_plugins: false,
                 unknown: vec!["-e".to_owned(), "top".to_owned()],
             }
         );
+        assert_eq!(
+            args(&["--no-plugins"]),
+            Cli::Run {
+                toggle: false,
+                new_instance: false,
+                no_plugins: true,
+                unknown: Vec::new(),
+            }
+        );
+        assert_eq!(
+            args(&["--toggle", "--check-plugin", "x.patina-plugin", "--version"]),
+            Cli::CheckPlugin("x.patina-plugin".into())
+        );
+        assert_eq!(args(&["--check-plugin"]), Cli::MissingFile);
     }
 
     #[test]

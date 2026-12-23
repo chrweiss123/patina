@@ -730,7 +730,6 @@ impl Session {
     /// What the pane shows as text, for a plugin allowed to read the screen: one line per row
     /// (without trailing blanks), hidden text (SGR 8) and image cells as blanks, at most `max`
     /// bytes (cut at a line end; a line that alone is longer is cut at a character).
-    #[allow(dead_code, reason = "used by the plugin glue (next step)")]
     pub fn screen_text(&self, max: usize) -> String {
         use alacritty_terminal::term::cell::Flags;
 

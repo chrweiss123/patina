@@ -101,6 +101,10 @@ impl Right {
     }
 
     /// What the right allows, for the settings.
+    #[allow(
+        dead_code,
+        reason = "shown by the Plugins settings page, which is not built yet"
+    )]
     pub fn label(self) -> &'static str {
         match self {
             Right::Palette => tr("Commands in the command palette"),
@@ -155,6 +159,13 @@ pub fn plugins_dir(data_dir: &Path) -> PathBuf {
 /// The remembered signing keys (trust on first use).
 pub fn keys_path(data_dir: &Path) -> PathBuf {
     data_dir.join("plugin-keys.toml")
+}
+
+/// The plugin behind a held send (for the confirmation's wording and the action log).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sender {
+    pub name: String,
+    pub title: String,
 }
 
 /// Why a call into a plugin gave no answer.

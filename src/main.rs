@@ -53,12 +53,8 @@ mod panegap;
 mod panelayout;
 mod panename;
 mod picker;
-#[allow(
-    dead_code,
-    reason = "wired into the app step by step (plugin runtime, then the app glue)"
-)]
 mod plugin;
-#[allow(dead_code, reason = "used by the app glue (next step)")]
+mod plugin_app;
 mod plugin_rt;
 mod portal;
 mod profile_menu;
@@ -251,7 +247,8 @@ mod debug_panic {
 }
 
 fn main() -> iced::Result {
-    let (toggle, new_instance) = match instance::parse_args(std::env::args_os().skip(1)) {
+    let (toggle, new_instance, no_plugins) = match instance::parse_args(std::env::args_os().skip(1))
+    {
         // For package smoke tests and bug reports; does not open a window.
         instance::Cli::Version => {
             println!("patina {}", env!("CARGO_PKG_VERSION"));
@@ -261,15 +258,25 @@ fn main() -> iced::Result {
             print!("{}", instance::USAGE);
             return Ok(());
         }
+        // For plugin authors; checks a file, never touches the installed plugins.
+        instance::Cli::CheckPlugin(file) => std::process::exit(plugin_app::check_plugin(&file)),
+        instance::Cli::MissingFile => {
+            eprintln!("patina: --check-plugin needs a file (see patina --help)");
+            std::process::exit(2);
+        }
         instance::Cli::Run {
             toggle,
             new_instance,
+            no_plugins,
             unknown,
         } => {
             for arg in unknown {
                 eprintln!("patina: unknown argument {arg:?} ignored (see patina --help)");
             }
-            (toggle, new_instance)
+            let no_plugins = no_plugins
+                || plugin_app::env_safe_mode(std::env::var("PATINA_NO_PLUGINS").ok().as_deref());
+            // The safe mode runs on its own: a running Patina would keep its plugins.
+            (toggle, new_instance || no_plugins, no_plugins)
         }
     };
     // The settings decide whether a running Patina takes this start, and the interface scale.
@@ -327,7 +334,11 @@ fn main() -> iced::Result {
     });
     // A daemon: the app opens and closes its windows itself (`App::open_window`) and ends when
     // the last tab is closed.
-    let mut app = iced::daemon(move || App::new(toggle), App::update, App::view_of);
+    let mut app = iced::daemon(
+        move || App::new(toggle, no_plugins),
+        App::update,
+        App::view_of,
+    );
     for font in fonts::FONT_FILES {
         app = app.font(font);
     }
@@ -602,6 +613,8 @@ struct Win {
     focused: bool,
     /// The items of the performance meter (empty while it is off; see `meter_app.rs`).
     meter_items: Vec<meter::Item>,
+    /// The newest plugin hint, shown in every window's header (see `plugin_app.rs`).
+    plugin_hint: Option<plugin_app::Hint>,
     /// The meter's detail card is open in this window.
     meter_card: bool,
     /// Minimised by its own button (or as the window system said) until it gets the focus
@@ -660,6 +673,7 @@ impl Win {
             anim_seen: AnimSeen::default(),
             focused: true,
             meter_items: Vec::new(),
+            plugin_hint: None,
             meter_card: false,
             minimised: false,
             toast: None,
@@ -717,6 +731,8 @@ struct App {
     logo: titlebar::Logo,
     /// The performance meter while it is switched on (see `meter_app.rs`).
     meter: Option<meter::Meter>,
+    /// The installed plugins and their runtime (see `plugin_app.rs`).
+    plugins: plugin_app::Plugins,
     /// Last known keyboard modifier state.
     modifiers: Modifiers,
     /// File the layout is remembered in (`None`: do not remember).
@@ -962,6 +978,8 @@ enum Message {
     WhatsNew(whatsnew::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
+    /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
+    Plugin(plugin_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
     /// Frame tick while a transition is in flight.
@@ -1026,8 +1044,9 @@ enum Zoom {
 }
 
 impl App {
-    /// The app as it starts; `toggle`: `patina --toggle` started it (the dropdown window shows).
-    fn new(toggle: bool) -> (Self, Task<Message>) {
+    /// The app as it starts; `toggle`: `patina --toggle` started it (the dropdown window shows);
+    /// `no_plugins`: the safe mode (`--no-plugins`), no plugin is loaded.
+    fn new(toggle: bool, no_plugins: bool) -> (Self, Task<Message>) {
         let config_path = config::config_path();
         // The custom color schemes first: the settings refer to them by id.
         let theme_notices =
@@ -1093,7 +1112,8 @@ impl App {
         } else {
             Task::none()
         };
-        (app, Task::batch([task, open, system, toggle]))
+        let plugins = app.start_plugins(no_plugins);
+        (app, Task::batch([task, open, system, toggle, plugins]))
     }
 
     /// Debug builds only: `PATINA_DEBUG_WINDOWS=n` opens n windows at start (screenshots in a
@@ -1281,6 +1301,7 @@ impl App {
             recording_sweep: None,
             logo: titlebar::Logo::new(),
             meter: None,
+            plugins: plugin_app::Plugins::none(),
             modifiers: Modifiers::empty(),
             state_file,
             _session_lock: None,
@@ -2477,6 +2498,7 @@ impl App {
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
                     self.apply_extras(&old.extras, old.meter.clock);
+                    return self.sync_plugins_setting();
                 }
                 return Task::none();
             }
@@ -2633,6 +2655,7 @@ impl App {
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Guard(message) => return self.guard_message(message),
+            Message::Plugin(message) => return self.plugin_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
@@ -2641,7 +2664,7 @@ impl App {
                 self.reload_settings();
                 self.reload_snippets();
                 self.reload_layouts();
-                return Task::none();
+                return self.sync_plugins_setting();
             }
             Message::NoticesDismiss => {
                 self.notices.clear();
@@ -4946,6 +4969,10 @@ impl App {
                     }),
                 keymap: &self.keymap,
                 meter: self.bar_meter(win),
+                hint: win
+                    .plugin_hint
+                    .as_ref()
+                    .map(|hint| (hint.text.as_str(), hint.tip.as_str())),
                 strip_offset: win.tab_scroll,
             },
             &self.logo,
@@ -5308,6 +5335,7 @@ impl App {
         }
         subscriptions.push(self.blink_subscription());
         subscriptions.push(self.meter_subscription());
+        subscriptions.push(self.plugin_subscription());
         if self.windows().any(|win| win.toast.is_some()) {
             subscriptions.push(Subscription::run(toast_ticks));
         }
@@ -6376,7 +6404,7 @@ impl App {
                     keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode())
                 }
                 // The text is pasted (bracketed if the program asked for it); Enter follows outside of it.
-                Origin::Snippet(_, enter) => {
+                Origin::Snippet(_, enter) | Origin::Plugin(_, enter) => {
                     let mut data =
                         keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode());
                     if enter {
@@ -6473,7 +6501,8 @@ impl App {
                     }
                 }
                 // A snippet counts like a paste that ends with a line break when it sends Enter.
-                Origin::Snippet(_, enter) => {
+                // (Plugin text is always confirmed for live panes before it gets here.)
+                Origin::Snippet(_, enter) | Origin::Plugin(_, enter) => {
                     let full = if enter {
                         format!("{text}\n")
                     } else {
@@ -6501,6 +6530,7 @@ impl App {
             rule,
             hosts,
             uncertain,
+            plugin: None,
         })
     }
 
@@ -6617,6 +6647,7 @@ impl App {
         if message == guard::Msg::Run {
             self.deliver(&pending.targets, &pending.bytes, pending.origin);
         }
+        self.plugin_answered(&pending, message == guard::Msg::Run);
         let Origin::InputLine(tab) = pending.origin else {
             return Task::none();
         };
@@ -7111,8 +7142,9 @@ impl App {
             teleport,
             ..
         } = self.settings.hosts;
+        let extra = self.plugin_host_sources();
         let load = Task::perform(
-            updater::blocking(move || picker::load(ssh_config, lists, history, teleport)),
+            updater::blocking(move || picker::load(ssh_config, lists, history, teleport, extra)),
             move |result| Message::Picker(picker::Msg::Loaded(id, result)),
         );
         Task::batch([iced::widget::operation::focus(search), load])
@@ -7294,6 +7326,10 @@ impl App {
             .list
             .iter()
             .any(|snippet| !snippet.scope.is_everywhere())
+            || self
+                .plugin_snippets()
+                .iter()
+                .any(|(_, _, snippet)| !snippet.scope.is_everywhere())
         {
             self.snippet_targets()
         } else {
@@ -7316,8 +7352,28 @@ impl App {
                         Self::scope_misses(&snippet.scope, &reached, &host_lists)
                     },
                     panes: reached.len(),
+                    plugin: None,
                 }
             })
+            .chain(
+                self.plugin_snippets()
+                    .into_iter()
+                    .map(|(plugin, title, snippet)| {
+                        let everywhere = snippet.scope.is_everywhere();
+                        palette_entries::SnippetInfo {
+                            name: snippet.name.clone(),
+                            hint: snippets::hint_of(snippet),
+                            scope: (!everywhere).then(|| snippet.scope.describe()),
+                            misses: if everywhere {
+                                Vec::new()
+                            } else {
+                                Self::scope_misses(&snippet.scope, &reached, &host_lists)
+                            },
+                            panes: reached.len(),
+                            plugin: Some((plugin.to_owned(), title.to_owned())),
+                        }
+                    }),
+            )
             .collect();
         let lists = host_lists
             .into_iter()
@@ -7339,6 +7395,7 @@ impl App {
                 .then(|| self.focused().session.is_recording()),
             profiles: self.profile_choices(),
             snippets,
+            plugin_commands: self.plugin_palette_commands(),
             show_hidden_snippets: self.w.snippets_show_hidden,
             copy_markdown: self.settings.extras.copy_markdown,
             pane_zoomed: self.focused().zoom != 0,
@@ -7523,6 +7580,11 @@ impl App {
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
+            Command::InsertPluginSnippet { plugin, name } => {
+                let snippet = self.plugin_snippet(&plugin, &name);
+                self.insert_snippet_checked(snippet, Some(&plugin))
+            }
+            Command::Plugin { plugin, command } => self.run_plugin_command(&plugin, &command),
             // Only meaningful in the open palette (`palette_run` handles it there).
             Command::ShowHiddenSnippets(on) => {
                 self.w.snippets_show_hidden = on;
@@ -7721,6 +7783,17 @@ impl App {
     /// Inserts the snippet `name` into the focused pane. With placeholders the card asks for their
     /// values first; the text then goes the way a paste goes (`snippet_send`).
     fn insert_snippet(&mut self, name: &str) -> Task<Message> {
+        let snippet = self.settings.snippets.get(name).cloned();
+        self.insert_snippet_checked(snippet, None)
+    }
+
+    /// Inserts `snippet` (the user's own, or one of the plugin `plugin`) after the checks of
+    /// `insert_snippet`: one question at a time, not into a search bar, scope asked first.
+    pub(crate) fn insert_snippet_checked(
+        &mut self,
+        snippet: Option<snippets::Snippet>,
+        plugin: Option<&str>,
+    ) -> Task<Message> {
         // Another question is open: one at a time.
         if self.w.pending_run.is_some()
             || self.w.pending_paste.is_some()
@@ -7734,7 +7807,7 @@ impl App {
             self.add_notice(tr("Close the search bar or the name field first.").to_owned());
             return Task::none();
         }
-        let Some(snippet) = self.settings.snippets.get(name).cloned() else {
+        let Some(snippet) = snippet else {
             return Task::none();
         };
         // Meant for other panes: asked first (the panes are looked at again, they may have changed).
@@ -7753,6 +7826,7 @@ impl App {
                     scope: snippet.scope.describe(),
                     misses,
                     total: reached.len(),
+                    plugin: plugin.map(str::to_owned),
                 });
                 // Cancel (the first button) has the focus; Enter keeps cancelling.
                 self.w.confirm_focus = focus::Ring::starting_at(0);
@@ -7863,7 +7937,11 @@ impl App {
             return Task::none();
         }
         // The snippet may have changed or gone meanwhile; the checks of a paste still follow.
-        match self.settings.snippets.get(&pending.name).cloned() {
+        let snippet = match &pending.plugin {
+            Some(plugin) => self.plugin_snippet(plugin, &pending.name),
+            None => self.settings.snippets.get(&pending.name).cloned(),
+        };
+        match snippet {
             Some(snippet) => self.insert_snippet_now(snippet),
             None => Task::none(),
         }
@@ -9895,6 +9973,7 @@ mod tests {
                     rule: "reboot".into(),
                     hosts: vec!["db-live-1".into()],
                     uncertain: true,
+                    plugin: None,
                 },
             });
             app.w.host_dialog = Some(hostdialog::State::new(vec!["list".into()]));
@@ -15432,6 +15511,7 @@ mod tests {
                 rule: "echo".to_owned(),
                 hosts: vec!["db-live-01".to_owned()],
                 uncertain: false,
+                plugin: None,
             },
         }
     }

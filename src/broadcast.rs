@@ -31,6 +31,9 @@ pub enum Origin {
     /// A snippet inserted into this pane (see `snippets.rs`): its text is sent like a paste, and
     /// with the flag set Enter follows, outside of the bracketed paste.
     Snippet(PaneId, bool),
+    /// Text a plugin sends to this pane (see `plugin_app.rs`): delivered like a snippet, with
+    /// Enter after it if the flag is set; always confirmed first for a live pane or several panes.
+    Plugin(PaneId, bool),
     /// The broadcast input line of this tab.
     InputLine(TabId),
 }

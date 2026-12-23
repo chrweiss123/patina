@@ -70,6 +70,10 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::TabMenu(_)
             | Message::ProfileMenu(_)
             | Message::CloseConfirm(_)
+            | Message::Plugin(crate::plugin_app::Msg::Reply {
+                kind: crate::plugin_app::Kind::Command,
+                ..
+            })
     );
     if own {
         Message::For(key, Box::new(message))
@@ -829,11 +833,17 @@ impl Win {
 
     /// The geometry of the tab strip now.
     pub(crate) fn strip(&self) -> titlebar::StripLayout {
+        let meter = titlebar::meter_space(&self.meter_items, self.window_width);
+        let hint = titlebar::hint_space(
+            self.plugin_hint.as_ref().map(|hint| hint.text.as_str()),
+            self.window_width,
+            meter,
+        );
         titlebar::strip_layout(
             self.window_width,
             self.tabs.len(),
             self.pinned_count(),
-            titlebar::meter_space(&self.meter_items, self.window_width),
+            meter + hint,
         )
     }
 
@@ -867,8 +877,10 @@ impl Win {
     /// The panes input from `origin` goes to (see `broadcast::targets`).
     pub(crate) fn input_targets(&self, origin: Origin) -> Vec<PaneId> {
         let (index, source) = match origin {
-            Origin::Typed(id) | Origin::Paste(id) | Origin::Snippet(id, _) => match self.locate(id)
-            {
+            Origin::Typed(id)
+            | Origin::Paste(id)
+            | Origin::Snippet(id, _)
+            | Origin::Plugin(id, _) => match self.locate(id) {
                 Some((index, _)) => (index, Some(id)),
                 None => return Vec::new(),
             },

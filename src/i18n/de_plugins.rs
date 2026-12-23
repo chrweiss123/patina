@@ -193,4 +193,45 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("too often", "zu oft"),
     ("failed", "fehlgeschlagen"),
     ("suspended", "ausgesetzt"),
+    // The app glue: palette, header hint, live host confirmation, notices.
+    ("Plugin", "Plugin"),
+    ("Plugin: {plugin}", "Plugin: {plugin}"),
+    (
+        "Plugin: {plugin} · reads the screen and sends text",
+        "Plugin: {plugin} · liest den Bildschirm und sendet Text",
+    ),
+    ("Plugin: {plugin} · {hint}", "Plugin: {plugin} · {hint}"),
+    (
+        "Plugin “{plugin}” wants to send “{command}” to {host}.",
+        "Plugin „{plugin}“ will „{command}“ an {host} senden.",
+    ),
+    (
+        "Plugin “{plugin}” wants to send “{command}” to {count} panes.",
+        "Plugin „{plugin}“ will „{command}“ an {count} Panes senden.",
+    ),
+    (
+        "A plugin wants to type this. Send it only if you expect it.",
+        "Ein Plugin will das eintippen. Sende es nur, wenn du damit rechnest.",
+    ),
+    (
+        "Plugin “{plugin}” could not be loaded: {error}",
+        "Plugin „{plugin}“ konnte nicht geladen werden: {error}",
+    ),
+    (
+        "Plugin “{plugin}” is still busy.",
+        "Plugin „{plugin}“ ist noch beschäftigt.",
+    ),
+    (
+        "Plugin “{plugin}” wanted to send text while a question was open.",
+        "Plugin „{plugin}“ wollte Text senden, während eine Rückfrage offen war.",
+    ),
+    (
+        "Plugin “{plugin}” was stopped after repeated errors: {error}",
+        "Plugin „{plugin}“ wurde nach wiederholten Fehlern angehalten: {error}",
+    ),
+    ("Plugin “{plugin}”: {error}", "Plugin „{plugin}“: {error}"),
+    (
+        "The plugin runtime could not start: {error}",
+        "Die Plugin-Laufzeit konnte nicht starten: {error}",
+    ),
 ];

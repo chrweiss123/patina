@@ -72,6 +72,7 @@ impl Failures {
         self.in_a_row == MAX_FAILURES
     }
 
+    #[cfg(test)]
     pub fn reset(&mut self) {
         self.in_a_row = 0;
     }

@@ -1077,6 +1077,45 @@ Display and control:
 Copying never includes text a program hid (SGR 8): hidden cells are copied as
 blanks, with or without the extras.
 
+## Plugins
+
+Plugins add palette commands, hosts for quick connect, snippets and a short
+hint in the header. A plugin is a `.patina-plugin` file (a tar archive with
+`manifest.toml`, `plugin.wasm` and optionally a minisign signature). It is
+installed into `~/.local/share/patina/plugins/<name>/` and asks for rights,
+which you grant one by one and can take back at any time:
+
+| Right | What it allows |
+|---|---|
+| `palette` | commands in the command palette |
+| `status` | a short hint in the header |
+| `hosts` | hosts for quick connect |
+| `snippets` | snippets (they never press Enter by themselves) |
+| `screen.read` | read the active pane's screen when you run one of its commands |
+| `pane.send` | type text into the active or the next pane |
+
+A plugin with `screen.read` and `pane.send` is marked as **powerful**
+everywhere. Text a plugin types into a live pane, or into several panes
+(broadcast), always needs your confirmation first. `network`, `files` and
+`programs` are known but refused in this version.
+
+Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
+(no WASI, no imports: no files, no network, no programs), a fresh instance per
+call, a memory limit (32 MiB), a CPU budget per call and a time limit. A plugin
+that keeps failing is stopped. Patina uses Wasmtime directly rather than a
+plugin framework such as Extism: plugins exchange plain JSON through two
+exported functions, so no host functions are needed at all. Every plugin action is logged (time, plugin,
+right, pane; never the text) in `plugins.log` in the state folder.
+
+* `patina --no-plugins` (or `PATINA_NO_PLUGINS=1`) starts a separate Patina
+  without any plugin (safe mode).
+* `patina --check-plugin file.patina-plugin` checks a plugin file (format,
+  manifest, signature, module) and calls it once, without installing it.
+* `[plugins] enabled = false` switches all plugins off.
+
+Unsigned plugins get a strong warning; a signed plugin's key is remembered at
+the first install, and a later version signed with another key is called out.
+
 ## Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or
@@ -1209,6 +1248,9 @@ width = 100                # percent of the screen, 20 to 100
 screen = "follow"          # "follow" (the last Patina window's), "primary", "1" to "8"; X11 only
 always_on_top = true       # X11 only
 hide_on_unfocus = false    # hide when another app gets the focus
+
+[plugins]
+enabled = true             # false: no plugin is loaded
 
 [meter]                    # performance meter in the title bar
 enabled = false
@@ -1419,6 +1461,9 @@ overridden under Settings, General, Language.
 - The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
   is read from the screen text only; it colours the text and the header label and
   never triggers anything.
+- Plugins (see [Plugins](#plugins)) run as WebAssembly without any access to
+  the system (no files, network or programs), only with the rights you grant;
+  text they type into live panes or several panes needs your confirmation.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No

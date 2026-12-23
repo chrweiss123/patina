@@ -772,6 +772,8 @@ pub struct LiveWarning {
     /// Patina's copy of a typed line may differ from the shell's
     /// (see `LineBuffer::uncertain`).
     pub uncertain: bool,
+    /// The plugin that sends the text (`rule` is then empty and `hosts` names every target).
+    pub plugin: Option<crate::plugin::Sender>,
 }
 
 /// Input held back until the user answers the confirmation.
@@ -815,6 +817,29 @@ fn shown_command(line: &str) -> String {
 pub fn question(pending: &PendingRun) -> String {
     let command = shown_command(&pending.warning.line);
     let count = pending.warning.hosts.len();
+    if let Some(plugin) = &pending.warning.plugin {
+        let template = if count == 1 {
+            tr("Plugin “{plugin}” wants to send “{command}” to {host}.")
+        } else {
+            tr("Plugin “{plugin}” wants to send “{command}” to {count} panes.")
+        };
+        let host = pending
+            .warning
+            .hosts
+            .first()
+            .map(|host| shown_command(host))
+            .unwrap_or_default();
+        // Fixed values first: the command and the plugin's title are not ours.
+        return fill(
+            template,
+            &[
+                ("count", &count.to_string()),
+                ("host", &host),
+                ("plugin", &shown_command(&plugin.title)),
+                ("command", &command),
+            ],
+        );
+    }
     let template = if count == 1 {
         tr("Run “{command}” on 1 live host?")
     } else {
@@ -833,7 +858,7 @@ pub fn paste_note(pending: &PendingRun) -> Option<String> {
     let (source, snippet) = match pending.origin {
         Origin::Paste(source) => (source, None),
         Origin::Snippet(source, enter) => (source, Some(enter)),
-        _ => return None,
+        Origin::Typed(_) | Origin::InputLine(_) | Origin::Plugin(..) => return None,
     };
     let text = String::from_utf8_lossy(&pending.bytes).into_owned();
     let paste = crate::broadcast::PendingPaste {
@@ -881,7 +906,9 @@ pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
 pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
     let t = theme::tokens();
     // A paste (or a snippet without Enter) only inserts text; the rest runs something.
-    let run = if matches!(pending.origin, Origin::Paste(_) | Origin::Snippet(_, false)) {
+    let run = if matches!(pending.origin, Origin::Plugin(..)) {
+        "Send"
+    } else if matches!(pending.origin, Origin::Paste(_) | Origin::Snippet(_, false)) {
         "Paste"
     } else {
         "Run"
@@ -916,11 +943,17 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
             .padding([theme::dim::space_m(), theme::dim::space_l()])
             .width(Length::Fill),
     );
-    let rule = fill(
-        tr("Matches the rule “{rule}”."),
-        &[("rule", &shown_command(&pending.warning.rule))],
-    );
-    content = content.push(overlay::hint(rule));
+    if pending.warning.plugin.is_some() {
+        content = content.push(overlay::hint(tr(
+            "A plugin wants to type this. Send it only if you expect it.",
+        )));
+    } else {
+        let rule = fill(
+            tr("Matches the rule “{rule}”."),
+            &[("rule", &shown_command(&pending.warning.rule))],
+        );
+        content = content.push(overlay::hint(rule));
+    }
     if pending.warning.uncertain {
         content = content.push(overlay::hint(tr(
             "The line was edited in ways Patina cannot follow; the shell may see more.",
@@ -1467,6 +1500,7 @@ mod tests {
                 rule: "rm -rf".to_owned(),
                 hosts: (1..=hosts).map(|i| format!("dns-live-{i:02}")).collect(),
                 uncertain: false,
+                plugin: None,
             },
         }
     }

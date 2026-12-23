@@ -88,6 +88,32 @@ pub fn meter_space(items: &[meter::Item], window_width: f32) -> f32 {
     }
 }
 
+/// Longest plugin hint shown in the header, in characters (the tooltip has the rest).
+pub const HINT_CHARS: usize = 32;
+
+/// The text of a plugin hint as the pill shows it.
+fn hint_label(text: &str) -> String {
+    crate::plugin::shown(text, HINT_CHARS)
+}
+
+/// The width a plugin hint takes in the header (with the gap before it) beside a meter taking
+/// `meter_space`; 0 without a hint or when it would take the room of the last two tabs.
+pub fn hint_space(hint: Option<&str>, window_width: f32, meter_space: f32) -> f32 {
+    let Some(text) = hint else {
+        return 0.0;
+    };
+    let padding = theme::pill_padding();
+    let width = text_width(&hint_label(text), dim::font_caption())
+        + padding.left
+        + padding.right
+        + dim::bar_gap();
+    if meter_room(window_width) - meter_space >= width {
+        width
+    } else {
+        0.0
+    }
+}
+
 /// Side of the square top corner zones. They lie above the header bar's
 /// window buttons (which are centred vertically), so a click on a button
 /// never starts a resize.
@@ -267,6 +293,8 @@ pub struct Bar<'a> {
     pub keymap: &'a Keymap,
     /// The performance meter, while it is switched on.
     pub meter: Option<BarMeter<'a>>,
+    /// The newest plugin hint (`text`, and the tooltip `tip` naming the plugin).
+    pub hint: Option<(&'a str, &'a str)>,
     /// Horizontal scroll offset of the tab strip (for the fades at its edges).
     pub strip_offset: f32,
 }
@@ -982,13 +1010,20 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .meter
         .as_ref()
         .map_or(&[][..], |m| meter_items(m.items, bar.window_width));
+    let meter_width = bar
+        .meter
+        .as_ref()
+        .map_or(0.0, |m| meter_space(m.items, bar.window_width));
+    let hint_width = hint_space(
+        bar.hint.map(|(text, _)| text),
+        bar.window_width,
+        meter_width,
+    );
     let layout = strip_layout(
         bar.window_width,
         bar.tabs.len(),
         pinned,
-        bar.meter
-            .as_ref()
-            .map_or(0.0, |m| meter_space(m.items, bar.window_width)),
+        meter_width + hint_width,
     );
     let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
     let mut tabs = row![]
@@ -1120,7 +1155,20 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
                 Event::OpenMeter,
             )
         });
+    // A plugin's hint: a plain pill (no button), the plugin named in the tooltip.
+    let hint: Option<Element<'_, Event>> =
+        bar.hint.filter(|_| hint_width > 0.0).map(|(text, tip)| {
+            let pill = container(
+                iced::widget::text(hint_label(text))
+                    .size(dim::font_caption())
+                    .wrapping(iced::widget::text::Wrapping::None),
+            )
+            .padding(theme::pill_padding())
+            .style(theme::pill_style(theme::PillKind::Info));
+            tip::tip(pill, tip.to_owned(), tip::Position::Bottom)
+        });
     let controls = row![
+        hint,
         search,
         meter,
         broadcast_button(bar.broadcast, bar.keymap),
@@ -1299,6 +1347,22 @@ pub fn resize_edges(enabled: bool) -> Element<'static, Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_hint_takes_room_only_when_there_is_some() {
+        assert_eq!(hint_space(None, 1200.0, 0.0), 0.0);
+        let short = hint_space(Some("3 alerts"), 1200.0, 0.0);
+        assert!(short > 0.0);
+        // Long hints are cut: they take no more room than the cut text.
+        let long = hint_space(Some(&"x".repeat(500)), 1200.0, 0.0);
+        assert_eq!(
+            long,
+            hint_space(Some(&"x".repeat(HINT_CHARS + 10)), 1200.0, 0.0)
+        );
+        // A narrow window or a wide meter leaves no room.
+        assert_eq!(hint_space(Some("3 alerts"), 200.0, 0.0), 0.0);
+        assert_eq!(hint_space(Some("3 alerts"), 1200.0, 5000.0), 0.0);
+    }
 
     #[test]
     fn tab_gap_matches_the_design() {

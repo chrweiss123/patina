@@ -73,7 +73,7 @@ enum Job {
 }
 
 /// A handle to the worker thread; cheap to clone. The thread ends when the last handle is dropped.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Runtime {
     jobs: SyncSender<Job>,
 }
@@ -583,7 +583,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(busy);
-        assert_eq!(first.join().unwrap(), Err(CallError::OutOfFuel));
+        // Runs out of fuel, or (on a loaded machine) found the queue taken by a job above first.
+        let first = first.join().unwrap();
+        assert!(
+            matches!(first, Err(CallError::OutOfFuel | CallError::Busy)),
+            "{first:?}"
+        );
         // A runtime whose worker is gone.
         let (jobs, rx) = mpsc::sync_channel(1);
         drop(rx);

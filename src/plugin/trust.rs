@@ -101,6 +101,7 @@ impl KeyStore {
         });
     }
 
+    #[cfg(test)]
     pub fn entries(&self) -> &[KeyEntry] {
         &self.entries
     }

@@ -88,6 +88,8 @@ pub struct Settings {
     pub meter: MeterSettings,
     /// Small conveniences, all off by default (see `extras.rs`).
     pub extras: crate::extras::Extras,
+    /// Plugins (see `plugin/`).
+    pub plugins: PluginSettings,
     /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
     pub profiles: Profiles,
     /// The command snippets. They live in their own file (`snippets.toml`, see
@@ -99,6 +101,20 @@ pub struct Settings {
     /// (`layouts.toml`) and is neither read from nor written to the config file; only the name
     /// of the start layout (`layouts.start`) is `general.start_layout` here.
     pub layouts: Layouts,
+}
+
+/// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
+/// with each plugin (`$XDG_DATA_HOME/patina/plugins/<name>/grants.toml`), not here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginSettings {
+    /// Off: no plugin is loaded (as with `patina --no-plugins`).
+    pub enabled: bool,
+}
+
+impl Default for PluginSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 /// Recording the output of a pane to a file (see `recorder.rs`).
@@ -1149,6 +1165,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
                         | "dropdown"
                         | "meter"
                         | "extras"
+                        | "plugins"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -1537,6 +1554,10 @@ impl Reader<'_> {
             ("dropdown", "always_on_top") => {
                 self.out.dropdown.always_on_top =
                     self.boolean(&name, &value, base.dropdown.always_on_top);
+                true
+            }
+            ("plugins", "enabled") => {
+                self.out.plugins.enabled = self.boolean(&name, &value, base.plugins.enabled);
                 true
             }
             ("dropdown", "hide_on_unfocus") => {
@@ -2335,6 +2356,9 @@ pub fn serialize(settings: &Settings) -> String {
         "hide_on_unfocus = {}\n\n",
         dropdown.hide_on_unfocus
     ));
+
+    out.push_str("[plugins]\n");
+    out.push_str(&format!("enabled = {}\n\n", settings.plugins.enabled));
 
     let meter = settings.meter.clone().clamped();
     out.push_str("[meter]\n");
@@ -3534,6 +3558,28 @@ mod tests {
         let clamped = settings.clamped().dropdown;
         assert_eq!(clamped.height, 10);
         assert_eq!(clamped.screen, DropdownScreen::Number(MAX_DROPDOWN_SCREEN));
+    }
+
+    #[test]
+    fn plugins_are_on_by_default_and_the_switch_round_trips() {
+        assert!(Settings::default().plugins.enabled);
+        let report = parse("[plugins]\nenabled = false\n");
+        assert!(!report.settings.plugins.enabled);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let settings = Settings {
+            plugins: PluginSettings { enabled: false },
+            ..Settings::default()
+        };
+        assert_eq!(
+            parse(&serialize(&settings)).settings.plugins,
+            settings.plugins
+        );
+        let report = parse("[plugins]\nenabled = 3\n");
+        assert!(
+            report.settings.plugins.enabled,
+            "an invalid value keeps the default"
+        );
+        assert_eq!(report.notices.len(), 1);
     }
 
     #[test]

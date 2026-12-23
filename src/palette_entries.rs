@@ -42,6 +42,8 @@ pub enum Kind {
     Profile,
     /// Insert a snippet into the focused pane.
     Snippet,
+    /// A command of a plugin (Settings → Plugins).
+    Plugin,
     /// Open a saved layout, or save the tab or the window as one.
     Layout,
     Tab,
@@ -59,6 +61,7 @@ impl Kind {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
             Kind::Snippet => Some(tr("Snippet")),
+            Kind::Plugin => Some(tr("Plugin")),
             Kind::Layout => Some(tr("Saved layout")),
             Kind::Tab => Some(tr("Tab")),
             Kind::Settings => Some(tr("Settings")),
@@ -72,6 +75,7 @@ impl Kind {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
             Kind::Snippet => Some("Snippet"),
+            Kind::Plugin => Some("Plugin"),
             Kind::Layout => Some("Saved layout"),
             Kind::Tab => Some("Tab"),
             Kind::Settings => Some("Settings"),
@@ -101,6 +105,11 @@ pub enum Command {
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
     /// the text then takes the path of a paste: broadcast, confirmations, the live host guard).
     InsertSnippet(String),
+    /// Insert the snippet `name` a plugin offers (the same path as the user's own snippets, but
+    /// it never presses Enter by itself).
+    InsertPluginSnippet { plugin: String, name: String },
+    /// Run the command `command` of the plugin `plugin`.
+    Plugin { plugin: String, command: String },
     /// List the snippets meant for other panes too (dimmed), or hide them again.
     ShowHiddenSnippets(bool),
     /// Open the saved layout of this name: its tabs are added (host panes open disconnected).
@@ -175,6 +184,19 @@ pub struct SnippetInfo {
     pub misses: Vec<String>,
     /// How many panes it would reach (more than one with broadcast on).
     pub panes: usize,
+    /// The plugin that offers it (its name and title); `None`: one of the user's own.
+    pub plugin: Option<(String, String)>,
+}
+
+/// A command of a plugin as the palette sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginCommandInfo {
+    pub plugin: String,
+    pub plugin_title: String,
+    pub id: String,
+    pub title: String,
+    /// The plugin may read the screen and send text ("powerful").
+    pub powerful: bool,
 }
 
 /// A saved layout as the palette sees it.
@@ -213,8 +235,10 @@ pub struct Snapshot<'a> {
     pub recording: Option<bool>,
     /// The profiles, the built-in one first.
     pub profiles: Vec<ProfileInfo>,
-    /// The snippets, in the user's order.
+    /// The snippets, in the user's order, then those of plugins.
     pub snippets: Vec<SnippetInfo>,
+    /// The commands of running plugins with the right `palette`.
+    pub plugin_commands: Vec<PluginCommandInfo>,
     /// List the snippets that do not fit the focused pane too (dimmed).
     pub show_hidden_snippets: bool,
     /// "Copy as Markdown" is switched on (offered with a selection).
@@ -305,6 +329,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
+    plugin_commands(snapshot, &mut entries);
     layouts(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     settings_pages(&mut entries);
@@ -556,15 +581,34 @@ fn snippets(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
                 fill(tr("Only for {scope}"), &[("scope", &scope)])
             }
         };
+        let (id, command, hint) = match &snippet.plugin {
+            // A plugin's snippet always names the plugin, so it cannot pass for one of the user's.
+            Some((plugin, plugin_title)) => (
+                format!("plugin-snippet:{plugin}:{}", snippet.name),
+                Command::InsertPluginSnippet {
+                    plugin: plugin.clone(),
+                    name: snippet.name.clone(),
+                },
+                fill(
+                    tr("Plugin: {plugin} · {hint}"),
+                    &[("hint", &hint), ("plugin", &plain(plugin_title))],
+                ),
+            ),
+            None => (
+                format!("snippet:{}", snippet.name),
+                Command::InsertSnippet(snippet.name.clone()),
+                hint,
+            ),
+        };
         out.push(PaletteEntry {
             dimmed: !fits,
-            id: format!("snippet:{}", snippet.name),
+            id,
             kind: Kind::Snippet,
             title,
             alt_title: None,
             hint: Some(plain(&hint)).filter(|hint| !hint.is_empty()),
             shortcut: None,
-            command: Command::InsertSnippet(snippet.name.clone()),
+            command,
         });
     }
     let toggle = if hidden > 0 {
@@ -591,6 +635,42 @@ fn snippets(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             hint,
             shortcut: None,
             command: Command::ShowHiddenSnippets(on),
+        });
+    }
+}
+
+/// Most plugin commands offered.
+const MAX_PLUGIN_COMMANDS: usize = 200;
+
+/// One entry per command of a running plugin; the hint always names the plugin (a plugin cannot
+/// pass a command off as one of Patina's own) and marks a powerful one.
+fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    for command in snapshot.plugin_commands.iter().take(MAX_PLUGIN_COMMANDS) {
+        let title = plain(&command.title);
+        if title.is_empty() {
+            continue;
+        }
+        let plugin = plain(&command.plugin_title);
+        let hint = if command.powerful {
+            fill(
+                tr("Plugin: {plugin} · reads the screen and sends text"),
+                &[("plugin", &plugin)],
+            )
+        } else {
+            fill(tr("Plugin: {plugin}"), &[("plugin", &plugin)])
+        };
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: format!("plugin:{}:{}", command.plugin, command.id),
+            kind: Kind::Plugin,
+            title,
+            alt_title: None,
+            hint: Some(hint),
+            shortcut: None,
+            command: Command::Plugin {
+                plugin: command.plugin.clone(),
+                command: command.id.clone(),
+            },
         });
     }
 }
@@ -843,6 +923,7 @@ mod tests {
                 },
             ],
             show_hidden_snippets: false,
+            plugin_commands: Vec::new(),
             copy_markdown: false,
             pane_zoomed: false,
             several_windows: false,
@@ -1187,6 +1268,7 @@ mod tests {
             scope: Some("web-*".into()),
             misses: misses.iter().map(|m| (*m).to_owned()).collect(),
             panes,
+            plugin: None,
         }
     }
 
@@ -1274,6 +1356,7 @@ mod tests {
         crate::i18n::set_language(crate::i18n::Lang::De);
         let german = snippet_rows(&Snapshot {
             show_hidden_snippets: false,
+            plugin_commands: Vec::new(),
             copy_markdown: false,
             pane_zoomed: false,
             ..state.clone()

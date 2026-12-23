@@ -129,6 +129,10 @@ impl Installed {
 /// A plugin file read and checked, waiting for the user's decision.
 #[derive(Clone, Debug)]
 pub struct Review {
+    #[allow(
+        dead_code,
+        reason = "shown by the Plugins settings page, which is not built yet"
+    )]
     pub source: PathBuf,
     pub archive: Archive,
     pub manifest: Manifest,

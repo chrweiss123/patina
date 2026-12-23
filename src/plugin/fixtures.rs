@@ -113,3 +113,21 @@ pub fn echo_wasm() -> Vec<u8> {
     )
     .expect("valid test module")
 }
+
+/// An installed, enabled plugin `name` (unsigned, in no real folder) asking for `rights` (ids),
+/// all of them granted, with these commands (ids): for tests of the app glue and stress tests.
+pub fn installed(name: &str, rights: &[&str], commands: &[&str]) -> super::install::Installed {
+    let manifest =
+        super::manifest::parse(&manifest(name, rights, commands)).expect("valid manifest");
+    let rights = manifest.rights.iter().copied().collect();
+    super::install::Installed {
+        dir: std::path::PathBuf::from("/nonexistent/patina-test-plugins").join(name),
+        grants: super::install::Grants {
+            enabled: true,
+            rights: super::install::effective(&rights, &manifest),
+            installed: 0,
+        },
+        manifest,
+        key: None,
+    }
+}
