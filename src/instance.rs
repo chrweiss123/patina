@@ -522,7 +522,13 @@ impl Server {
                 for stream in listener.incoming() {
                     let Ok(stream) = stream else { continue };
                     match answer(stream, uid) {
-                        Ok(request) => sink(request),
+                        // The folder it ran in, if it is still one (it may have gone
+                        // meanwhile). Looked at here, not in the app: a `stat` on a dead
+                        // network mount can hang, and the app's thread draws every window.
+                        Ok(mut request) => {
+                            request.cwd = request.cwd.filter(|cwd| cwd.is_dir());
+                            sink(request)
+                        }
                         Err(reason) if !refused_logged => {
                             refused_logged = true;
                             log::warn!("single instance: a request was refused ({reason})");
@@ -759,6 +765,15 @@ mod tests {
         };
         assert!(matches!(claim(&dir, "test", &sent), Role::Forwarded));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(sent));
+        // A folder that is gone reaches the app as none (checked on the socket's thread).
+        let gone = Request {
+            command: Command::OpenWindow,
+            cwd: Some(runtime.join("gone")),
+            token: None,
+        };
+        assert!(matches!(claim(&dir, "test", &gone), Role::Forwarded));
+        let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((got.command, got.cwd), (Command::OpenWindow, None));
         // A broken request is answered with an error and never reaches the app.
         let mut raw = UnixStream::connect(&socket).unwrap();
         raw.write_all(b"patina 1\nexec sh\n\n").unwrap();

@@ -113,8 +113,8 @@ fn x11_screens() -> Vec<Screen> {
 impl App {
     /// A later start of Patina asks for something (see `instance.rs`).
     pub(crate) fn instance_request(&mut self, request: Request) -> Task<Message> {
-        // The folder it ran in, if it is still one (it may have gone meanwhile).
-        let cwd = request.cwd.filter(|cwd| cwd.is_dir());
+        // The folder it ran in; the socket's thread made sure it is one.
+        let cwd = request.cwd;
         log::info!("single instance: request {:?}", request.command);
         match request.command {
             Command::OpenWindow => self.open_window_with(cwd, request.token),
