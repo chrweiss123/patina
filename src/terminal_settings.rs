@@ -314,7 +314,7 @@ mod tests {
     fn change(app: &mut App, edit: impl FnOnce(&mut Settings)) {
         let mut settings = app.settings.clone();
         edit(&mut settings);
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
     }
 
     fn key(named: Named) -> Message {

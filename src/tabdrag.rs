@@ -230,7 +230,7 @@ mod tests {
 
     /// A strip wide enough for every tab (no scrolling).
     fn layout(count: usize, pinned: usize) -> StripLayout {
-        strip_layout(4000.0, count, pinned)
+        strip_layout(4000.0, count, pinned, 0.0)
     }
 
     fn start(drag: &mut Drag, layout: &StripLayout) {

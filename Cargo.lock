@@ -2193,6 +2193,7 @@ dependencies = [
  "flate2",
  "iced",
  "libc",
+ "libloading",
  "log",
  "memchr",
  "minisign-verify",

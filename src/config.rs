@@ -84,6 +84,8 @@ pub struct Settings {
     pub recording: RecordingSettings,
     /// The dropdown window (`patina --toggle`, see `dropdown.rs`).
     pub dropdown: Dropdown,
+    /// The performance meter in the header bar (see `meter/`).
+    pub meter: MeterSettings,
     /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
     pub profiles: Profiles,
     /// The command snippets. They live in their own file (`snippets.toml`, see
@@ -187,6 +189,73 @@ impl DropdownScreen {
                 .map(DropdownScreen::Number),
         }
     }
+}
+
+/// The most entries of the meter's interface pattern lists.
+pub const MAX_METER_PATTERNS: usize = 16;
+/// The longest interface pattern, device, sensor or card name of the meter.
+pub const MAX_METER_NAME: usize = 64;
+
+/// The performance meter in the header bar (see `meter/`). Off by default.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeterSettings {
+    pub enabled: bool,
+    /// Milliseconds between samples (`meter::INTERVAL_MS`).
+    pub interval_ms: u32,
+    /// The shown items in their order (`meter::Item` ids; empty: the defaults).
+    pub items: Vec<String>,
+    /// The zone of the clock (also used for the start times of command blocks).
+    pub clock: crate::clock::ClockZone,
+    /// Patterns (`*`, `?`) of the interfaces that count as VPN.
+    pub vpn_interfaces: Vec<String>,
+    /// Patterns of the interfaces the network value adds up (empty: the physical ones).
+    pub net_interfaces: Vec<String>,
+    /// The disk of the disk rate (`nvme0n1`; empty: all physical disks).
+    pub disk_device: String,
+    /// The mount point whose fill is shown (absolute).
+    pub mount: String,
+    /// The temperature sensor as `<hwmon name>/<label>` (empty: the CPU package).
+    pub temp_sensor: String,
+    /// The graphics card (`card0`; empty: found automatically).
+    pub gpu_card: String,
+    /// Thresholds set by the user: item id, warn, critical (only those differing from the defaults).
+    pub thresholds: Vec<(String, f32, f32)>,
+}
+
+impl Default for MeterSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_ms: crate::meter::INTERVAL_MS.0,
+            items: crate::meter::DEFAULT_ITEMS.map(String::from).to_vec(),
+            clock: crate::clock::ClockZone::Utc,
+            vpn_interfaces: ["cscotun*", "tun*", "wg*"].map(String::from).to_vec(),
+            net_interfaces: Vec::new(),
+            disk_device: String::new(),
+            mount: "/".to_owned(),
+            temp_sensor: String::new(),
+            gpu_card: String::new(),
+            thresholds: Vec::new(),
+        }
+    }
+}
+
+impl MeterSettings {
+    fn clamped(mut self) -> Self {
+        let (_, min, max) = crate::meter::INTERVAL_MS;
+        self.interval_ms = self.interval_ms.clamp(min, max);
+        self.items.truncate(crate::meter::MAX_ITEMS);
+        self.vpn_interfaces.truncate(MAX_METER_PATTERNS);
+        self.net_interfaces.truncate(MAX_METER_PATTERNS);
+        self.thresholds.truncate(crate::meter::Item::ALL.len());
+        self
+    }
+}
+
+/// A name the meter may use as an interface pattern, device, sensor or card: short, no
+/// control characters, no path separators except inside a sensor name.
+pub(crate) fn meter_name_ok(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_METER_NAME && !text.chars().any(char::is_control)
 }
 
 /// Desktop notifications for long commands that finish out of sight (see `notify.rs`).
@@ -560,6 +629,7 @@ impl Settings {
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
         self.recording.keep_days = self.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS);
         self.dropdown = self.dropdown.clamped();
+        self.meter = self.meter.clamped();
         self.broadcast
             .confirm_commands
             .truncate(MAX_CONFIRM_COMMANDS);
@@ -1071,6 +1141,7 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
                         | "notifications"
                         | "recording"
                         | "dropdown"
+                        | "meter"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -1466,6 +1537,7 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.dropdown.hide_on_unfocus);
                 true
             }
+            ("meter", _) => return self.meter_pair(key, &name, value),
             ("recording", "folder") => {
                 self.out.recording.folder = match &value {
                     Value::Str(folder) if usable_text(folder) => folder.trim().to_owned(),
@@ -1584,6 +1656,185 @@ impl Reader<'_> {
             self.dropped += 1;
             self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", &name));
         }
+    }
+
+    /// A key of `[meter]`.
+    fn meter_pair(&mut self, key: &str, name: &str, value: Value) {
+        let all = self.base;
+        let base = &all.meter;
+        let out = match key {
+            "enabled" => {
+                let enabled = self.boolean(name, &value, base.enabled);
+                self.out.meter.enabled = enabled;
+                true
+            }
+            "interval_ms" => {
+                let (_, min, max) = crate::meter::INTERVAL_MS;
+                self.out.meter.interval_ms = match value {
+                    Value::Int(ms) => {
+                        let clamped = ms.clamp(i64::from(min), i64::from(max));
+                        if clamped != ms {
+                            self.limited(name, &clamped.to_string());
+                        }
+                        clamped as u32
+                    }
+                    _ => {
+                        self.invalid(name);
+                        base.interval_ms
+                    }
+                };
+                true
+            }
+            "items" => {
+                let fallback = base.items.clone();
+                self.out.meter.items = match self.meter_list(name, value, crate::meter::MAX_ITEMS) {
+                    Some(list) => {
+                        let mut items: Vec<String> = Vec::new();
+                        for id in list {
+                            match crate::meter::Item::from_id(&id) {
+                                Some(item) if !items.contains(&item.id()) => items.push(item.id()),
+                                Some(_) => {}
+                                None => self.notice(fill(
+                                    tr("Setting '{name}': '{value}' is not known and was left out."),
+                                    &[("name", name), ("value", &shown_name(&id))],
+                                )),
+                            }
+                        }
+                        items
+                    }
+                    None => fallback,
+                };
+                true
+            }
+            "clock" => {
+                let zone = self.choice(name, &value, crate::clock::ClockZone::from_id, base.clock);
+                self.out.meter.clock = zone;
+                true
+            }
+            "vpn_interfaces" | "net_interfaces" => {
+                let fallback = if key == "vpn_interfaces" {
+                    base.vpn_interfaces.clone()
+                } else {
+                    base.net_interfaces.clone()
+                };
+                let list = self
+                    .meter_list(name, value, MAX_METER_PATTERNS)
+                    .unwrap_or(fallback);
+                if key == "vpn_interfaces" {
+                    self.out.meter.vpn_interfaces = list;
+                } else {
+                    self.out.meter.net_interfaces = list;
+                }
+                true
+            }
+            "disk_device" | "temp_sensor" | "gpu_card" | "mount" => {
+                let fallback = match key {
+                    "disk_device" => &base.disk_device,
+                    "temp_sensor" => &base.temp_sensor,
+                    "gpu_card" => &base.gpu_card,
+                    _ => &base.mount,
+                }
+                .clone();
+                let text = match &value {
+                    Value::Str(text) if text.trim().is_empty() && key != "mount" => String::new(),
+                    Value::Str(text)
+                        if meter_name_ok(text.trim())
+                            && (key != "mount" || text.trim().starts_with('/')) =>
+                    {
+                        text.trim().to_owned()
+                    }
+                    _ => {
+                        self.invalid(name);
+                        fallback
+                    }
+                };
+                match key {
+                    "disk_device" => self.out.meter.disk_device = text,
+                    "temp_sensor" => self.out.meter.temp_sensor = text,
+                    "gpu_card" => self.out.meter.gpu_card = text,
+                    _ => self.out.meter.mount = text,
+                }
+                true
+            }
+            "thresholds" => {
+                let fallback = base.thresholds.clone();
+                self.out.meter.thresholds = match self.meter_list(
+                    name,
+                    value,
+                    crate::meter::Item::ALL.len(),
+                ) {
+                    Some(list) => {
+                        let mut thresholds: Vec<(String, f32, f32)> = Vec::new();
+                        for entry in list {
+                            let parsed = crate::meter::sample::parse_threshold(&entry)
+                                .filter(|(id, _, _)| {
+                                    crate::meter::Item::from_id(id)
+                                        .is_some_and(|item| item.default_thresholds().is_some())
+                                })
+                                .filter(|(id, _, _)| {
+                                    !thresholds.iter().any(|(seen, _, _)| seen == id)
+                                });
+                            match parsed {
+                                    Some(threshold) => thresholds.push(threshold),
+                                    None => self.notice(fill(
+                                        tr("Setting '{name}': '{value}' is not known and was left out."),
+                                        &[("name", name), ("value", &shown_name(&entry))],
+                                    )),
+                                }
+                        }
+                        thresholds
+                    }
+                    None => fallback,
+                };
+                true
+            }
+            _ => false,
+        };
+        if out {
+            self.recognized += 1;
+        } else {
+            self.dropped += 1;
+            self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", name));
+        }
+    }
+
+    /// A list of short names (meter settings): trimmed, empty entries dropped, at most `max`;
+    /// `None` (with a notice) for a value that is not a list of usable names.
+    fn meter_list(&mut self, name: &str, value: Value, max: usize) -> Option<Vec<String>> {
+        self.meter_list_of(name, value, max, meter_name_ok)
+    }
+
+    /// Like `meter_list`, with the check each entry must pass.
+    fn meter_list_of(
+        &mut self,
+        name: &str,
+        value: Value,
+        max: usize,
+        valid: fn(&str) -> bool,
+    ) -> Option<Vec<String>> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return None;
+        };
+        let mut list: Vec<String> = items
+            .iter()
+            .map(|item| item.trim())
+            .filter(|item| !item.is_empty())
+            .map(String::from)
+            .collect();
+        if !list.iter().all(|item| valid(item)) {
+            self.invalid(name);
+            return None;
+        }
+        if list.len() > max {
+            list.truncate(max);
+            self.dropped += 1;
+            self.notice(fill(
+                tr("Setting '{name}' has more than {count} entries; only the first {count} are used."),
+                &[("name", name), ("count", &max.to_string())],
+            ));
+        }
+        Some(list)
     }
 
     /// A whole number in `range` (a number outside is limited to it, with a notice).
@@ -2002,6 +2253,31 @@ pub fn serialize(settings: &Settings) -> String {
         "hide_on_unfocus = {}\n\n",
         dropdown.hide_on_unfocus
     ));
+
+    let meter = settings.meter.clone().clamped();
+    out.push_str("[meter]\n");
+    out.push_str(&format!("enabled = {}\n", meter.enabled));
+    out.push_str(&format!("interval_ms = {}\n", meter.interval_ms));
+    out.push_str(&format!("items = {}\n", array(&meter.items)));
+    out.push_str(&format!("clock = {}\n", quote(meter.clock.id())));
+    out.push_str(&format!(
+        "vpn_interfaces = {}\n",
+        array(&meter.vpn_interfaces)
+    ));
+    out.push_str(&format!(
+        "net_interfaces = {}\n",
+        array(&meter.net_interfaces)
+    ));
+    out.push_str(&format!("disk_device = {}\n", quote(&meter.disk_device)));
+    out.push_str(&format!("mount = {}\n", quote(&meter.mount)));
+    out.push_str(&format!("temp_sensor = {}\n", quote(&meter.temp_sensor)));
+    out.push_str(&format!("gpu_card = {}\n", quote(&meter.gpu_card)));
+    let thresholds: Vec<String> = meter
+        .thresholds
+        .iter()
+        .map(|(id, warn, crit)| format!("{id}={},{}", float(*warn), float(*crit)))
+        .collect();
+    out.push_str(&format!("thresholds = {}\n\n", array(&thresholds)));
 
     let hosts = &settings.hosts;
     out.push_str("[hosts]\n");
@@ -2875,6 +3151,92 @@ mod tests {
         let report = parse(&text);
         assert_eq!(report.settings, settings);
         assert!(report.notices.is_empty(), "{:?}", report.notices);
+    }
+
+    #[test]
+    fn meter_settings_are_read_checked_and_written() {
+        let defaults = MeterSettings::default();
+        assert!(!defaults.enabled);
+        assert_eq!(defaults.interval_ms, 2000);
+        assert_eq!(
+            defaults.items,
+            ["cpu", "load1", "ram", "net", "vpn", "clock"]
+        );
+        assert_eq!(defaults.vpn_interfaces, ["cscotun*", "tun*", "wg*"]);
+        assert_eq!(defaults.clock, crate::clock::ClockZone::Utc);
+        assert_eq!(defaults.mount, "/");
+        assert_eq!(parse("").settings.meter, defaults);
+        let report = parse(
+            "[meter]\nenabled = true\ninterval_ms = 500\nitems = [\"ram\", \"net:wlan0\", \"ram\", \"clock_other\"]\n\
+             clock = \"local\"\nvpn_interfaces = [\"wg*\"]\nnet_interfaces = [\"en*\"]\ndisk_device = \"nvme0n1\"\n\
+             mount = \"/home\"\ntemp_sensor = \"coretemp/Package id 0\"\ngpu_card = \"card1\"\n\
+             thresholds = [\"cpu=60,85\", \"battery=25,10\"]\n",
+        );
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let meter = &report.settings.meter;
+        assert!(meter.enabled);
+        assert_eq!(meter.interval_ms, 500);
+        assert_eq!(
+            meter.items,
+            ["ram", "net:wlan0", "clock_other"],
+            "duplicates dropped"
+        );
+        assert_eq!(meter.clock, crate::clock::ClockZone::Local);
+        assert_eq!(meter.vpn_interfaces, ["wg*"]);
+        assert_eq!(meter.net_interfaces, ["en*"]);
+        assert_eq!(
+            (meter.disk_device.as_str(), meter.mount.as_str()),
+            ("nvme0n1", "/home")
+        );
+        assert_eq!(meter.temp_sensor, "coretemp/Package id 0");
+        assert_eq!(meter.gpu_card, "card1");
+        assert_eq!(
+            meter.thresholds,
+            vec![
+                ("cpu".to_owned(), 60.0, 85.0),
+                ("battery".to_owned(), 25.0, 10.0)
+            ]
+        );
+        // Written and read back the same.
+        let again = parse(&serialize(&report.settings));
+        assert!(again.notices.is_empty(), "{:?}", again.notices);
+        assert_eq!(again.settings.meter, *meter);
+        // Out of range, unknown and wrong values: one notice each, the rest is kept.
+        let report = parse(
+            "[meter]\ninterval_ms = 10\nitems = [\"cpu\", \"bogus\"]\nclock = \"mars\"\nmount = \"relative\"\n\
+             thresholds = [\"net=1,2\", \"cpu=x\", \"ram=50,60\"]\nvpn_interfaces = 3\nwhat = 1\n",
+        );
+        let meter = &report.settings.meter;
+        assert_eq!(meter.interval_ms, 500);
+        assert_eq!(meter.items, ["cpu"]);
+        assert_eq!(meter.clock, crate::clock::ClockZone::Utc);
+        assert_eq!(meter.mount, "/");
+        assert_eq!(meter.thresholds, vec![("ram".to_owned(), 50.0, 60.0)]);
+        assert_eq!(meter.vpn_interfaces, defaults.vpn_interfaces);
+        // interval, bogus, clock, mount, net=…, cpu=x, vpn_interfaces, what.
+        assert_eq!(report.notices.len(), 8, "{:?}", report.notices);
+        assert!(report.notices.iter().any(|n| n.contains("meter.what")));
+        // Too many patterns are cut.
+        let many: Vec<String> = (0..20).map(|i| format!("\"tun{i}\"")).collect();
+        let report = parse(&format!(
+            "[meter]\nvpn_interfaces = [{}]\n",
+            many.join(", ")
+        ));
+        assert_eq!(
+            report.settings.meter.vpn_interfaces.len(),
+            MAX_METER_PATTERNS
+        );
+        assert_eq!(report.notices.len(), 1);
+        // Values from the interface are limited.
+        let settings = Settings {
+            meter: MeterSettings {
+                interval_ms: 1_000_000,
+                ..MeterSettings::default()
+            },
+            ..Settings::default()
+        }
+        .clamped();
+        assert_eq!(settings.meter.interval_ms, 60_000);
     }
 
     #[test]

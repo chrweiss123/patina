@@ -312,6 +312,7 @@ impl App {
         win.anims.set_enabled(self.animations_wanted());
         win.tabs = tabs;
         win.focused = false;
+        win.meter_items = self.w.meter_items.clone();
         win
     }
 
@@ -820,7 +821,12 @@ impl Win {
 
     /// The geometry of the tab strip now.
     pub(crate) fn strip(&self) -> titlebar::StripLayout {
-        titlebar::strip_layout(self.window_width, self.tabs.len(), self.pinned_count())
+        titlebar::strip_layout(
+            self.window_width,
+            self.tabs.len(),
+            self.pinned_count(),
+            titlebar::meter_space(&self.meter_items, self.window_width),
+        )
     }
 
     /// Indices of the tabs a broadcast in tab `index` spans: all tabs of its group,

@@ -175,3 +175,8 @@ fn kitty_graphics() {
 fn sixel() {
     run("sixel", patina_fuzz::sixel);
 }
+
+#[test]
+fn meter() {
+    run("meter", patina_fuzz::meter);
+}

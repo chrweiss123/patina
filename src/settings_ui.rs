@@ -33,6 +33,7 @@ use crate::overlay::{self, CardKind, Place};
 use crate::settings_hosts;
 use crate::settings_keys;
 use crate::settings_layouts;
+use crate::settings_meter;
 use crate::settings_pages;
 use crate::settings_profiles;
 use crate::settings_snippets;
@@ -59,6 +60,7 @@ pub enum Category {
     General,
     Appearance,
     Terminal,
+    Meter,
     Profiles,
     Snippets,
     Layouts,
@@ -67,10 +69,11 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 8] = [
+    pub const ALL: [Category; 9] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
+        Category::Meter,
         Category::Profiles,
         Category::Snippets,
         Category::Layouts,
@@ -84,6 +87,7 @@ impl Category {
             Category::General => "General",
             Category::Appearance => "Appearance",
             Category::Terminal => "Terminal",
+            Category::Meter => "Performance meter",
             Category::Profiles => "Profiles",
             Category::Snippets => "Snippets",
             Category::Layouts => "Layouts",
@@ -103,6 +107,7 @@ impl Category {
             Category::General => Glyph::Clock,
             Category::Appearance => Glyph::Palette,
             Category::Terminal => Glyph::Prompt,
+            Category::Meter => Glyph::Gauge,
             Category::Profiles => Glyph::List,
             Category::Snippets => Glyph::Snippet,
             Category::Layouts => Glyph::SplitBeside,
@@ -275,6 +280,8 @@ pub enum Message {
     Snippets(settings_snippets::Msg),
     /// A message of the "Layouts" page.
     Layouts(settings_layouts::Msg),
+    /// A message of the "Performance meter" page.
+    Meter(settings_meter::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -319,6 +326,8 @@ pub struct State {
     pub snippets: settings_snippets::State,
     /// State of the "Layouts" page (the selected layout, its name being edited).
     pub layouts: settings_layouts::State,
+    /// State of the "Performance meter" page (text being edited, what the machine has).
+    pub meter: settings_meter::State,
 }
 
 impl State {
@@ -339,6 +348,7 @@ impl State {
             profiles: settings_profiles::State::new(),
             snippets: settings_snippets::State::new(),
             layouts: settings_layouts::State::new(),
+            meter: settings_meter::State::new(),
         }
     }
 
@@ -351,7 +361,9 @@ impl State {
         let snippets = self.snippets.flush(base);
         let base = snippets.as_ref().unwrap_or(base);
         let layouts = self.layouts.flush(base);
-        let pages = layouts.or(snippets).or(profiles).or(hosts);
+        let base = layouts.as_ref().unwrap_or(base);
+        let meter = self.meter.flush(base);
+        let pages = meter.or(layouts).or(snippets).or(profiles).or(hosts);
         let scale = self.commit_ui_scale(pages.as_ref().unwrap_or(current));
         scale.or(pages)
     }
@@ -434,6 +446,9 @@ impl State {
                     if category == Category::Layouts {
                         self.layouts.open(flushed.as_ref().unwrap_or(current));
                     }
+                    if category == Category::Meter {
+                        self.meter.open(flushed.as_ref().unwrap_or(current));
+                    }
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -464,6 +479,10 @@ impl State {
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::Layouts(msg) => self
                 .layouts
+                .update(msg, current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Meter(msg) => self
+                .meter
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::FontSizeInput(text) => {
@@ -514,6 +533,7 @@ impl State {
         self.profiles.settings_reloaded(settings);
         self.snippets.settings_reloaded(settings);
         self.layouts.settings_reloaded(settings);
+        self.meter.settings_reloaded(settings);
     }
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
@@ -528,6 +548,7 @@ impl State {
             self.profiles.subscription().map(Message::Profiles),
             self.snippets.subscription().map(Message::Snippets),
             self.layouts.subscription().map(Message::Layouts),
+            self.meter.subscription().map(Message::Meter),
         ])
     }
 
@@ -633,6 +654,7 @@ impl State {
                     settings_pages::appearance(settings, &self.edits, &self.fonts)
                 }
                 Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
+                Category::Meter => settings_meter::view(&self.meter, settings),
                 Category::Profiles => settings_profiles::view(&self.profiles, settings),
                 Category::Snippets => settings_snippets::view(&self.snippets, settings),
                 Category::Layouts => settings_layouts::view(&self.layouts, settings),
@@ -1698,7 +1720,7 @@ mod tests {
             "the ring stays on the category list"
         );
         // A page change by the mouse forgets a ring that was inside the old page.
-        state.focus.set(8, &slots);
+        state.focus.set(Category::ALL.len(), &slots);
         let _ = state.update(
             Message::Select(Category::Terminal),
             &settings,
@@ -1875,6 +1897,7 @@ mod tests {
                 "General",
                 "Appearance",
                 "Terminal",
+                "Performance meter",
                 "Profiles",
                 "Snippets",
                 "Layouts",

@@ -263,7 +263,6 @@ pub fn tokens() -> &'static Tokens {
 }
 
 /// `color` (with its alpha) drawn over the opaque `background`.
-#[cfg(test)]
 pub fn over(color: Color, background: Color) -> Color {
     let a = color.a;
     Color {

@@ -47,6 +47,9 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # Already in the tree through winit (with these features and more); lists the screens of an
 # X11 desktop (RandR), so the dropdown window can open on the chosen one (dropdown.rs).
 x11rb = { version = "=0.13.2", default-features = false, features = ["randr"] }
+# Already in the tree through wgpu; loads NVIDIA's NVML on demand for the GPU values of the
+# performance meter (meter/nvml.rs).
+libloading = "0.8.9"
 
 # Lint level, the same for local runs and CI (where warnings are errors): clippy's default
 # groups plus a few cheap extra checks. Exceptions only on the smallest item, with a reason.

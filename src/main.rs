@@ -8,6 +8,7 @@ mod boxdraw;
 mod broadcast;
 mod changelog;
 mod cleantext;
+mod clock;
 mod colors;
 mod config;
 mod connection;
@@ -34,6 +35,8 @@ mod links;
 mod listwindow;
 mod logging;
 mod menu;
+mod meter;
+mod meter_app;
 mod mouse_report;
 mod notify;
 mod osc133;
@@ -57,6 +60,7 @@ mod session_state;
 mod settings_hosts;
 mod settings_keys;
 mod settings_layouts;
+mod settings_meter;
 mod settings_pages;
 mod settings_profiles;
 mod settings_snippets;
@@ -569,6 +573,13 @@ struct Win {
     anim_seen: AnimSeen,
     /// The window has the keyboard focus; the cursor does not blink otherwise.
     focused: bool,
+    /// The items of the performance meter (empty while it is off; see `meter_app.rs`).
+    meter_items: Vec<meter::Item>,
+    /// The meter's detail card is open in this window.
+    meter_card: bool,
+    /// Minimised by its own button (or as the window system said) until it gets the focus
+    /// again: the meter pauses while no window is visible.
+    minimised: bool,
 }
 
 impl Win {
@@ -614,6 +625,9 @@ impl Win {
             anims: anim::Anims::new(false),
             anim_seen: AnimSeen::default(),
             focused: true,
+            meter_items: Vec::new(),
+            meter_card: false,
+            minimised: false,
         }
     }
 }
@@ -664,6 +678,8 @@ struct App {
     /// `sweep_recordings_if_due`).
     recording_sweep: Option<(Instant, u32)>,
     logo: titlebar::Logo,
+    /// The performance meter while it is switched on (see `meter_app.rs`).
+    meter: Option<meter::Meter>,
     /// Last known keyboard modifier state.
     modifiers: Modifiers,
     /// File the layout is remembered in (`None`: do not remember).
@@ -857,8 +873,9 @@ enum Message {
     CloseRequested,
     /// Regular chores: write the remembered layout if it changed, look for new ssh/tsh connections.
     Housekeeping,
-    /// New settings (from the settings dialog): stored, saved and applied.
-    SettingsChanged(config::Settings),
+    /// New settings (from the settings dialog): stored, saved and applied (boxed: the
+    /// settings are large and messages are moved around a lot; see `Message::settings_changed`).
+    SettingsChanged(Box<config::Settings>),
     /// Time to check whether the config file was changed from outside.
     ConfigPoll,
     /// "Close" in the notice bar.
@@ -871,6 +888,12 @@ enum Message {
     BlinkTick,
     /// The window gained (`true`) or lost the keyboard focus.
     WindowFocus(bool),
+    /// New values of the performance meter.
+    Meter(std::sync::Arc<meter::Snapshot>),
+    /// A click beside the meter's detail card.
+    MeterCardClose,
+    /// Whether the window is minimised, as the window system answers (`None`: it does not say).
+    Minimised(Option<bool>),
     /// The mouse pointer left the window (also when another app or the desktop takes it).
     PointerLeft,
     /// Message from the settings dialog.
@@ -924,6 +947,13 @@ enum Message {
         pane: PaneId,
         info: blocks::FinishedBlock,
     },
+}
+
+impl Message {
+    /// `SettingsChanged` with `settings`.
+    fn settings_changed(settings: config::Settings) -> Self {
+        Message::SettingsChanged(Box::new(settings))
+    }
 }
 
 /// The events of the terminal core that matter to the GUI.
@@ -1202,6 +1232,7 @@ impl App {
             },
             recording_sweep: None,
             logo: titlebar::Logo::new(),
+            meter: None,
             modifiers: Modifiers::empty(),
             state_file,
             _session_lock: None,
@@ -2201,7 +2232,11 @@ impl App {
             }
             // The dropdown window hides instead (a minimised one could not be toggled back).
             Bar::Minimize if self.w.dropdown => return self.hide_dropdown(),
-            Bar::Minimize => return self.window_task(|id| iced::window::minimize(id, true)),
+            Bar::Minimize => {
+                self.w.minimised = true;
+                return self.window_task(|id| iced::window::minimize(id, true));
+            }
+            Bar::OpenMeter => self.w.meter_card = !self.w.meter_card && self.meter.is_some(),
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
             Bar::Resize(direction) => {
@@ -2349,7 +2384,7 @@ impl App {
             // Unwrapped by `update`.
             Message::In(..) | Message::For(..) => {}
             Message::SettingsChanged(settings) => {
-                let settings = settings.clamped();
+                let settings = (*settings).clamped();
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
                     let old = std::mem::replace(&mut self.settings, settings);
@@ -2429,7 +2464,21 @@ impl App {
                 self.system_animations = answer;
                 return Task::none();
             }
+            Message::Meter(snapshot) => return self.meter_snapshot(snapshot),
+            Message::MeterCardClose => {
+                self.w.meter_card = false;
+                return Task::none();
+            }
+            Message::Minimised(answer) => {
+                if let Some(minimised) = answer {
+                    self.w.minimised = minimised && !self.w.focused;
+                }
+                return Task::none();
+            }
             Message::WindowFocus(focused) => {
+                if focused {
+                    self.w.minimised = false;
+                }
                 self.set_window_focus(focused);
                 // Switching to another app leaves everything as it is, without a fade; a tab
                 // being dragged goes back (its release may never arrive).
@@ -3396,7 +3445,7 @@ impl App {
             settings_ui::Outcome::Nothing => Task::none(),
             settings_ui::Outcome::Close => self.close_settings(),
             settings_ui::Outcome::Apply(settings) => {
-                self.update_message(Message::SettingsChanged(settings))
+                self.update_message(Message::settings_changed(settings))
             }
         }
     }
@@ -3414,7 +3463,7 @@ impl App {
             .take()
             .and_then(|mut dialog| dialog.finish(&self.settings));
         pending.map_or_else(Task::none, |settings| {
-            self.update_message(Message::SettingsChanged(settings))
+            self.update_message(Message::settings_changed(settings))
         })
     }
 
@@ -3431,7 +3480,7 @@ impl App {
                 settings_keys::handle_key(&mut dialog.keys, &self.keymap, key, modifiers)
             {
                 let settings = settings_ui::Change::Keys(keys).applied_to(&self.settings);
-                return self.update_message(Message::SettingsChanged(settings));
+                return self.update_message(Message::settings_changed(settings));
             }
             return Task::none();
         }
@@ -3577,6 +3626,11 @@ impl App {
                 return task;
             }
         }
+        // Escape closes the meter's detail card (other keys go on to the terminal).
+        if self.w.meter_card && matches!(key, Key::Named(Named::Escape)) {
+            self.w.meter_card = false;
+            return Task::none();
+        }
         // The menu of profiles and the menu of a tab work like the context menu.
         if let Some(task) = self.profile_menu_key(key, modifiers) {
             return task;
@@ -3693,6 +3747,7 @@ impl App {
     /// `settings.general.check_updates` in `subscription()`.
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
+        self.sync_meter();
         logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
         let size = self.settings.appearance.font_size;
@@ -4715,6 +4770,8 @@ impl App {
                         value: &rename.value,
                     }),
                 keymap: &self.keymap,
+                meter: self.bar_meter(win),
+                strip_offset: win.tab_scroll,
             },
             &self.logo,
         )
@@ -4738,6 +4795,9 @@ impl App {
             layers.push(
                 profile_menu::overlay(state, appear(anim::Key::Menu)).map(Message::ProfileMenu),
             );
+        }
+        if let Some(card) = self.meter_card(win) {
+            layers.push(card);
         }
         if let Some(state) = win.tab_menu {
             layers.push(
@@ -5068,6 +5128,7 @@ impl App {
             }));
         }
         subscriptions.push(self.blink_subscription());
+        subscriptions.push(self.meter_subscription());
         // The frame tick exists only while a transition is in flight.
         if self.windows().any(|win| win.anims.is_active()) {
             subscriptions.push(Subscription::run(anim_ticks));
@@ -7236,7 +7297,7 @@ impl App {
                 // The same change as choosing the card in the settings (saved after a short while).
                 Some(setting) => {
                     let settings = settings_ui::Change::Scheme(setting).applied_to(&self.settings);
-                    self.update_message(Message::SettingsChanged(settings))
+                    self.update_message(Message::settings_changed(settings))
                 }
                 None => Task::none(),
             },
@@ -7374,7 +7435,7 @@ impl App {
                 }
             }),
         }
-        let saved = self.update_message(Message::SettingsChanged(settings));
+        let saved = self.update_message(Message::settings_changed(settings));
         self.open_settings();
         let page =
             self.settings_message(settings_ui::Message::Select(settings_ui::Category::Layouts));
@@ -9964,7 +10025,7 @@ mod tests {
             .collect();
         let mut settings = app.settings.clone();
         settings.keys = overrides;
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         ctrl_comma(&mut app);
         assert!(app.settings_dialog.is_none(), "the old chord is free now");
         let _ = app.update(press(
@@ -9979,7 +10040,7 @@ mod tests {
         settings.keys = [("open_settings".to_owned(), "ctrl+q+z".to_owned())]
             .into_iter()
             .collect();
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(app.notices.len(), 1);
         let _ = app.update(Message::Settings(settings_ui::Message::Close));
         ctrl_comma(&mut app);
@@ -11007,7 +11068,7 @@ mod tests {
         assert!(app.settings.general.check_updates);
         let mut settings = app.settings.clone();
         settings.general.check_updates = false;
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert!(!app.settings.general.check_updates);
     }
 
@@ -11019,7 +11080,7 @@ mod tests {
         settings.appearance.font_size = 20.0;
         settings.general.language = config::LanguageSetting::German;
         settings.terminal.scrollback_lines = 7;
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(app.metrics.font_size, 20.0);
         assert_eq!(i18n::language(), i18n::Lang::De);
         let saved = config::load_from(&dir.join("patina").join("config.toml")).settings;
@@ -11028,12 +11089,12 @@ mod tests {
         // Out-of-range input is limited.
         let mut settings = app.settings.clone();
         settings.appearance.font_size = 1000.0;
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(app.settings.appearance.font_size, MAX_FONT_SIZE);
         // Back to English for the other tests.
         let mut settings = app.settings.clone();
         settings.general.language = config::LanguageSetting::English;
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(i18n::language(), i18n::Lang::En);
         assert!(app.notices.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -11171,7 +11232,7 @@ mod tests {
             format!("{TWO_SNIPPETS}\n[[snippet]]\nname = \"By hand\"\ntext = \"uptime\"\n"),
         )
         .unwrap();
-        let _ = app.update(Message::SettingsChanged(with_new(&app)));
+        let _ = app.update(Message::settings_changed(with_new(&app)));
         let names = |app: &App| -> Vec<String> {
             app.settings
                 .snippets
@@ -11196,7 +11257,7 @@ mod tests {
             app.notices
         );
         // The user repeats the change: it is saved now, with the edit kept.
-        let _ = app.update(Message::SettingsChanged(with_new(&app)));
+        let _ = app.update(Message::settings_changed(with_new(&app)));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(
             text.contains("By hand") && text.contains("\"New\""),
@@ -11246,7 +11307,7 @@ mod tests {
 
         let mut settings = app.settings.clone();
         settings.appearance.ui_scale = 150;
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(theme::dim::ui_scale(), 1.5);
         assert_eq!(scaled_size(MIN_SIZE), Size::new(960.0, 540.0));
         assert_ne!(
@@ -11266,7 +11327,7 @@ mod tests {
         // A value from outside the range is limited.
         let mut settings = app.settings.clone();
         settings.appearance.ui_scale = 5000;
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(app.settings.appearance.ui_scale, theme::dim::UI_SCALE_MAX);
         assert_eq!(theme::dim::ui_scale(), 2.0);
 
@@ -12918,14 +12979,14 @@ mod tests {
         };
         let mut settings = app.settings.clone();
         settings.broadcast.live_pattern = "prod-*".to_owned();
-        let _ = app.update(Message::SettingsChanged(settings.clone()));
+        let _ = app.update(Message::settings_changed(settings.clone()));
         assert_eq!(live(&app), [true, false, true]);
         assert!(app.pane_by_id(ids[0]).unwrap().has_strip(false));
         settings.broadcast.live_pattern = "-live-, prod-*".to_owned();
-        let _ = app.update(Message::SettingsChanged(settings.clone()));
+        let _ = app.update(Message::settings_changed(settings.clone()));
         assert_eq!(live(&app), [true, true, true]);
         settings.broadcast.live_pattern = String::new();
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(live(&app), [false, false, true]);
     }
 
@@ -12962,14 +13023,14 @@ mod tests {
         // Switched off: no label and no row; output brings nothing back.
         let mut settings = app.settings.clone();
         settings.terminal.highlight_user_host = false;
-        let _ = app.update(Message::SettingsChanged(settings.clone()));
+        let _ = app.update(Message::settings_changed(settings.clone()));
         assert_eq!(label(&app), None);
         assert!(!app.focused().has_strip(false));
         feed(&mut app, "exit\r\nchris@laptop:~$ ");
         assert_eq!(label(&app), None);
         // On again: the prompt at the cursor is read right away.
         settings.terminal.highlight_user_host = true;
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(label(&app).as_deref(), Some("chris@laptop"));
         assert!(app.focused().has_strip(false));
     }
@@ -13651,7 +13712,7 @@ mod tests {
         // With the setting off, an ended connection closes its pane too.
         let mut settings = app.settings.clone();
         settings.hosts.keep_ended_connections = false;
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         launch_script(&mut app, "exit 3");
         let id = open_host(&mut app, "web01");
         finish(&mut app, id);
@@ -16924,7 +16985,7 @@ mod tests {
         // Renamed in the settings: the open pane keeps its scheme under the new name.
         let mut settings = app.settings.clone();
         settings.profiles.list[0].name = "Office".into();
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(
             pane(&app, id),
             (Some("Office".into()), Some(colors::Scheme::PatinaLight))
@@ -16933,7 +16994,7 @@ mod tests {
         // Another scheme: at once.
         let mut settings = app.settings.clone();
         settings.profiles.list[0].scheme = Some(config::SchemeSetting::PatinaDark);
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(pane(&app, id).1, Some(colors::Scheme::PatinaDark));
         // A split of the pane starts the renamed profile.
         let tab = app.locate(id).unwrap().0;
@@ -16943,7 +17004,7 @@ mod tests {
         // Moving profiles is no rename.
         let mut settings = app.settings.clone();
         settings.profiles.list.swap(0, 1);
-        let _ = app.update(Message::SettingsChanged(settings));
+        let _ = app.update(Message::settings_changed(settings));
         assert_eq!(pane(&app, id).0.as_deref(), Some("Office"));
         colors::set_scheme(colors::Scheme::PatinaDark);
     }
@@ -17941,7 +18002,7 @@ mod tests {
             enter: false,
             scope: Default::default(),
         });
-        let _ = app.update(Message::SettingsChanged(changed));
+        let _ = app.update(Message::settings_changed(changed));
         assert!(
             !folder.join("config.toml").exists(),
             "only the snippets changed: the config file is left alone"
@@ -18016,7 +18077,7 @@ mod tests {
             "the snippets are not in config.toml"
         );
         // And config.toml never holds a snippet.
-        let _ = app.update(Message::SettingsChanged({
+        let _ = app.update(Message::settings_changed({
             let mut settings = app.settings.clone();
             settings.appearance.font_size = 17.0;
             settings
@@ -18116,7 +18177,7 @@ mod tests {
         ops.tabs[0].focus = 1;
         let mut changed = app.settings.clone();
         changed.layouts.list.push(ops.clone());
-        let _ = app.update(Message::SettingsChanged(changed));
+        let _ = app.update(Message::settings_changed(changed));
         // Saved to layouts.toml (0600), not to config.toml.
         let file = dir.join("patina").join("layouts.toml");
         assert_eq!(mode_of(&file), 0o600);
@@ -18443,7 +18504,7 @@ mod tests {
             );
             let mut changed = app.settings.clone();
             change(&mut changed);
-            let _ = app.update(Message::SettingsChanged(changed));
+            let _ = app.update(Message::settings_changed(changed));
             app.save_session();
             assert_eq!(
                 saved_names(&file),
@@ -18468,7 +18529,7 @@ mod tests {
         let _ = app.open_layout("Morning");
         let mut both = app.settings.clone();
         both.general.on_start = OnStart::Both;
-        let _ = app.update(Message::SettingsChanged(both));
+        let _ = app.update(Message::settings_changed(both));
         app.save_session();
         assert_eq!(saved_names(&file), ["Rest"]);
         let (again, _) = App::with_settings(sh(), Some(file.clone()), app.settings.clone());
@@ -18491,7 +18552,7 @@ mod tests {
         changed.layouts.rename(index, "Desk").unwrap();
         changed.layouts.start = "Desk".into();
         changed.general.on_start = OnStart::Both;
-        let _ = app.update(Message::SettingsChanged(changed));
+        let _ = app.update(Message::settings_changed(changed));
         app.save_session();
         assert!(saved_names(&file).is_empty(), "the layout brings them all");
         let (again, _) = App::with_settings(sh(), Some(file.clone()), app.settings.clone());
@@ -18520,7 +18581,7 @@ mod tests {
             let mut settings = app.settings.clone();
             settings.layouts.list = vec![layout_of("Work", &cwd, &["a"])];
             settings.layouts.start = "Work".into();
-            let _ = app.update(Message::SettingsChanged(settings));
+            let _ = app.update(Message::settings_changed(settings));
             assert!(app_with_config(&dir)
                 .settings
                 .layouts
@@ -18530,7 +18591,7 @@ mod tests {
             let mut renamed = app.settings.clone();
             renamed.layouts.rename(0, "Office").unwrap();
             assert_eq!(renamed.layouts.start, "Office");
-            let _ = app.update(Message::SettingsChanged(renamed));
+            let _ = app.update(Message::settings_changed(renamed));
             let start = app.settings.layouts.start_layout().map(|l| l.name.clone());
             assert_eq!(
                 start.as_deref(),

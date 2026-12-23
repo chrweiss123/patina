@@ -30,6 +30,7 @@ mod patina {
     pub mod boxdraw;
     pub mod broadcast;
     pub mod changelog;
+    pub mod clock;
     pub mod cleantext;
     pub mod colors;
     pub mod config;
@@ -56,6 +57,7 @@ mod patina {
     pub mod listwindow;
     pub mod logging;
     pub mod menu;
+    pub mod meter;
     pub mod mouse_report;
     pub mod notify;
     pub mod osc133;
@@ -78,6 +80,7 @@ mod patina {
     pub mod settings_hosts;
     pub mod settings_keys;
     pub mod settings_layouts;
+    pub mod settings_meter;
     pub mod settings_pages;
     pub mod settings_profiles;
     pub mod settings_snippets;
@@ -108,9 +111,11 @@ pub(crate) use patina::*;
 mod files;
 mod images;
 mod input;
+mod readings;
 mod stream;
 
 pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
 pub use input::{chord, host_list, instance_request, link_guard, prompt};
 pub use images::{kitty_graphics, sixel};
+pub use readings::meter;
 pub use stream::terminal;

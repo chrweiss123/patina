@@ -27,6 +27,7 @@ mod de_keymap;
 mod de_keysui;
 mod de_layouts;
 mod de_links;
+mod de_meter;
 mod de_palette;
 mod de_panes;
 mod de_picker;
@@ -41,7 +42,7 @@ mod de_tips;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 30] = [
+const TABLES: [&[(&str, &str)]; 31] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -72,6 +73,7 @@ const TABLES: [&[(&str, &str)]; 30] = [
     de_windows::ENTRIES,
     de_images::ENTRIES,
     de_dropdown::ENTRIES,
+    de_meter::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

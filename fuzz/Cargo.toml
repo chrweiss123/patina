@@ -48,6 +48,9 @@ png = "0.18.1"
 flate2 = "1.1.11"
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+# Already in the tree through wgpu; loads NVIDIA's NVML on demand for the GPU values of the
+# performance meter (meter/nvml.rs).
+libloading = "0.8.9"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
@@ -150,6 +153,13 @@ bench = false
 [[bin]]
 name = "sixel"
 path = "fuzz_targets/sixel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "meter"
+path = "fuzz_targets/meter.rs"
 test = false
 doc = false
 bench = false

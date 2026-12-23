@@ -44,6 +44,23 @@ pub enum Glyph {
     Lock,
     /// A pushpin: pinning a tab.
     Pin,
+    /// Performance meter: a chip (CPU), a memory module, a half dial (load, pressure, the
+    /// settings page), arrows (received, sent), a shield (VPN), a disk, a thermometer, a fan,
+    /// a graphics card, a battery, a bolt (charging), an hourglass (uptime), swap arrows.
+    Cpu,
+    Memory,
+    Gauge,
+    ArrowDown,
+    ArrowUp,
+    Shield,
+    Disk,
+    Thermometer,
+    Fan,
+    Gpu,
+    Battery,
+    Bolt,
+    Hourglass,
+    Swap,
 }
 
 impl Glyph {
@@ -71,6 +88,20 @@ impl Glyph {
             | Glyph::Server
             | Glyph::Snippet => (16.0, 2.0),
             Glyph::Lock | Glyph::Pin => (15.0, 2.0),
+            Glyph::Cpu
+            | Glyph::Memory
+            | Glyph::Gauge
+            | Glyph::ArrowDown
+            | Glyph::ArrowUp
+            | Glyph::Shield
+            | Glyph::Disk
+            | Glyph::Thermometer
+            | Glyph::Fan
+            | Glyph::Gpu
+            | Glyph::Battery
+            | Glyph::Bolt
+            | Glyph::Hourglass
+            | Glyph::Swap => (14.0, 2.0),
         }
     }
 }
@@ -365,6 +396,182 @@ impl<M> Program<M> for GlyphProgram {
                 });
                 frame.stroke(&head, stroke);
                 line(&mut frame, (12.0, 13.5), (12.0, 20.5));
+            }
+            Glyph::Cpu => {
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(6.0, 6.0),
+                        Size::new(12.0 * k, 12.0 * k),
+                        (2.0 * k).into(),
+                    ),
+                    stroke,
+                );
+                frame.stroke(
+                    &Path::rectangle(p(10.0, 10.0), Size::new(4.0 * k, 4.0 * k)),
+                    stroke,
+                );
+                for at in [9.5, 14.5] {
+                    line(&mut frame, (at, 2.5), (at, 6.0));
+                    line(&mut frame, (at, 18.0), (at, 21.5));
+                    line(&mut frame, (2.5, at), (6.0, at));
+                    line(&mut frame, (18.0, at), (21.5, at));
+                }
+            }
+            Glyph::Memory => {
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(3.0, 7.0),
+                        Size::new(18.0 * k, 9.0 * k),
+                        (1.5 * k).into(),
+                    ),
+                    stroke,
+                );
+                for x in [7.5, 12.0, 16.5] {
+                    line(&mut frame, (x, 10.0), (x, 13.0));
+                }
+                for x in [6.0, 10.0, 14.0, 18.0] {
+                    line(&mut frame, (x, 16.0), (x, 19.0));
+                }
+            }
+            Glyph::Gauge => {
+                arc(&mut frame, 9.0, 180.0, 360.0);
+                line(&mut frame, (3.0, 12.0), (3.0, 16.0));
+                line(&mut frame, (21.0, 12.0), (21.0, 16.0));
+                line(&mut frame, (12.0, 14.0), (16.5, 8.0));
+                frame.fill(&Path::circle(p(12.0, 14.0), 1.6 * k), self.color);
+            }
+            Glyph::ArrowDown | Glyph::ArrowUp => {
+                let (tip, tail) = if self.glyph == Glyph::ArrowDown {
+                    (19.0, 5.0)
+                } else {
+                    (5.0, 19.0)
+                };
+                let wing = if self.glyph == Glyph::ArrowDown {
+                    tip - 6.0
+                } else {
+                    tip + 6.0
+                };
+                line(&mut frame, (12.0, tail), (12.0, tip));
+                line(&mut frame, (6.0, wing), (12.0, tip));
+                line(&mut frame, (18.0, wing), (12.0, tip));
+            }
+            Glyph::Shield => {
+                let shield = Path::new(|b| {
+                    b.move_to(p(12.0, 3.0));
+                    b.line_to(p(19.5, 6.0));
+                    b.line_to(p(19.5, 11.5));
+                    b.quadratic_curve_to(p(19.5, 18.0), p(12.0, 21.0));
+                    b.quadratic_curve_to(p(4.5, 18.0), p(4.5, 11.5));
+                    b.line_to(p(4.5, 6.0));
+                    b.close();
+                });
+                frame.stroke(&shield, stroke);
+            }
+            Glyph::Disk => {
+                let body = Path::new(|b| {
+                    b.move_to(p(4.5, 6.5));
+                    b.line_to(p(4.5, 17.5));
+                    b.quadratic_curve_to(p(12.0, 22.0), p(19.5, 17.5));
+                    b.line_to(p(19.5, 6.5));
+                });
+                frame.stroke(&body, stroke);
+                let top = Path::new(|b| {
+                    b.move_to(p(4.5, 6.5));
+                    b.quadratic_curve_to(p(12.0, 2.0), p(19.5, 6.5));
+                    b.quadratic_curve_to(p(12.0, 11.0), p(4.5, 6.5));
+                });
+                frame.stroke(&top, stroke);
+            }
+            Glyph::Thermometer => {
+                let tube = Path::new(|b| {
+                    b.move_to(p(10.0, 14.5));
+                    b.line_to(p(10.0, 5.0));
+                    b.arc(canvas::path::Arc {
+                        center: p(12.0, 5.0),
+                        radius: 2.0 * k,
+                        start_angle: Radians(std::f32::consts::PI),
+                        end_angle: Radians(2.0 * std::f32::consts::PI),
+                    });
+                    b.line_to(p(14.0, 14.5));
+                });
+                frame.stroke(&tube, stroke);
+                frame.stroke(&Path::circle(p(12.0, 17.5), 3.5 * k), stroke);
+                line(&mut frame, (12.0, 9.0), (12.0, 15.0));
+            }
+            Glyph::Fan => {
+                frame.fill(&Path::circle(p(12.0, 12.0), 1.8 * k), self.color);
+                for degrees in [0.0f32, 120.0, 240.0] {
+                    let blade = Path::new(|b| {
+                        let at = |radius: f32, offset: f32| {
+                            let (sin, cos) = (degrees + offset).to_radians().sin_cos();
+                            p(12.0 + radius * cos, 12.0 + radius * sin)
+                        };
+                        b.move_to(at(2.5, 0.0));
+                        b.quadratic_curve_to(at(9.0, -25.0), at(9.0, 25.0));
+                        b.quadratic_curve_to(at(6.0, 40.0), at(2.5, 0.0));
+                    });
+                    frame.stroke(&blade, stroke);
+                }
+            }
+            Glyph::Gpu => {
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(3.0, 6.0),
+                        Size::new(18.0 * k, 11.0 * k),
+                        (2.0 * k).into(),
+                    ),
+                    stroke,
+                );
+                frame.stroke(&Path::circle(p(9.0, 11.5), 3.0 * k), stroke);
+                line(&mut frame, (15.0, 10.0), (18.0, 10.0));
+                line(&mut frame, (15.0, 13.0), (18.0, 13.0));
+                line(&mut frame, (6.0, 17.0), (6.0, 20.0));
+            }
+            Glyph::Battery => {
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(2.5, 7.0),
+                        Size::new(16.5 * k, 10.0 * k),
+                        (2.0 * k).into(),
+                    ),
+                    stroke,
+                );
+                line(&mut frame, (21.5, 10.5), (21.5, 13.5));
+                frame.fill(
+                    &Path::rectangle(p(5.5, 10.0), Size::new(7.0 * k, 4.0 * k)),
+                    self.color,
+                );
+            }
+            Glyph::Bolt => {
+                let bolt = Path::new(|b| {
+                    b.move_to(p(13.5, 2.5));
+                    b.line_to(p(5.5, 13.5));
+                    b.line_to(p(11.5, 13.5));
+                    b.line_to(p(10.5, 21.5));
+                    b.line_to(p(18.5, 10.5));
+                    b.line_to(p(12.5, 10.5));
+                    b.close();
+                });
+                frame.stroke(&bolt, stroke);
+            }
+            Glyph::Hourglass => {
+                line(&mut frame, (6.0, 3.5), (18.0, 3.5));
+                line(&mut frame, (6.0, 20.5), (18.0, 20.5));
+                let glass = Path::new(|b| {
+                    b.move_to(p(7.5, 3.5));
+                    b.line_to(p(16.5, 20.5));
+                    b.move_to(p(16.5, 3.5));
+                    b.line_to(p(7.5, 20.5));
+                });
+                frame.stroke(&glass, stroke);
+            }
+            Glyph::Swap => {
+                line(&mut frame, (4.0, 8.0), (18.0, 8.0));
+                line(&mut frame, (14.5, 4.5), (18.0, 8.0));
+                line(&mut frame, (14.5, 11.5), (18.0, 8.0));
+                line(&mut frame, (20.0, 16.0), (6.0, 16.0));
+                line(&mut frame, (9.5, 12.5), (6.0, 16.0));
+                line(&mut frame, (9.5, 19.5), (6.0, 16.0));
             }
             Glyph::Server => {
                 for top in [4.0, 13.0] {

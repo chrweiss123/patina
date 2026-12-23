@@ -2210,6 +2210,7 @@ dependencies = [
  "iced",
  "libc",
  "libfuzzer-sys",
+ "libloading",
  "log",
  "memchr",
  "minisign-verify",
