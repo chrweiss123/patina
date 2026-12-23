@@ -1624,6 +1624,11 @@ releases, clippy, rustfmt, cargo-deny, cargo-audit, fuzzing; see
 
 GPL-3.0-or-later, see `LICENSE`. Licenses of the crates used: `THIRDPARTY.md`.
 
+The plugin SDK and the example plugins in `examples/plugins` are licensed under
+`MIT OR Apache-2.0` (see `examples/plugins/LICENSE-MIT` and
+`examples/plugins/LICENSE-APACHE`), so plugins written with the SDK can use any
+licence.
+
 ## Font
 
 All fonts are bundled (`assets/fonts`, static files; no network access):

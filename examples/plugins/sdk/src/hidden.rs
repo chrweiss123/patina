@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! The characters Patina refuses in text to send. Patina's own tests read this file, too, and
 //! check it against the host's set (`cleantext::is_invisible_format`), so the two stay equal.
 

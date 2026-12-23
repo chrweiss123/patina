@@ -4,6 +4,12 @@ Patina is a hobby project, licensed under GPL-3.0-or-later and provided as is,
 without any warranty (see `LICENSE`). There is no security guarantee. The
 measures below lower the risk; they do not rule out bugs.
 
+The plugin SDK and the example plugins in `examples/plugins` are licensed under
+`MIT OR Apache-2.0`, also without any warranty. A plugin is not covered by
+Patina's licence or by this policy: Patina's protections against a plugin
+(described under "Plugins" below) do not depend on how the plugin is licensed
+or built.
+
 ## Supported versions
 
 | Version | Supported |
@@ -146,7 +152,9 @@ CI runs on every push to `main`, every pull request and every release tag:
 - `cargo deny` (licences, sources, duplicate crates, known vulnerabilities,
   unsound and unmaintained crates; configuration and exceptions with reasons in
   `deny.toml`) and `cargo audit`. Both also run once a week, so new advisories
-  show up without a code change.
+  show up without a code change. The plugin SDK and examples are checked with
+  their own `examples/plugins/deny.toml`, which allows only permissive
+  licences.
 - Fuzzing of the parsers (terminal input including images, configuration and
   state files, colour schemes, shortcuts, the link check, the prompt
   detection, the instance socket's requests, the plugin archive, manifest and

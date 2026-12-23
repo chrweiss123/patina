@@ -2,7 +2,7 @@
 name = "send-selection"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MIT OR Apache-2.0"
 publish.workspace = true
 
 # cdylib: the WebAssembly module; rlib: so the handler can be tested natively (cargo test).

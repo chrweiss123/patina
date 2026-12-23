@@ -166,3 +166,12 @@ seconds (a call over it is stopped and counts as a failure), an answer of at
 most 256 KiB. A plugin that fails three times in a row
 is stopped until it is switched on again. The SDK's `patina_plugin!(handler)`
 writes both functions for a `fn(&Request) -> Response`.
+
+## License
+
+The SDK and the example plugins in this folder are licensed under either of
+the MIT license (`LICENSE-MIT`) or the Apache License, Version 2.0
+(`LICENSE-APACHE`), at your option (`MIT OR Apache-2.0`). A plugin built with
+the SDK can therefore use any licence, including a proprietary one. Patina
+itself stays under GPL-3.0-or-later; a plugin only talks to it through the
+documented JSON interface.

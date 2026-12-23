@@ -195,7 +195,8 @@ jobs:
 
   deny:
     name: Dependencies (cargo-deny)
-    # Licences, duplicate crates, sources and advisories, configured in deny.toml.
+    # Licences, duplicate crates, sources and advisories, configured in deny.toml (and for the
+    # plugin SDK and examples in examples/plugins/deny.toml, which allows no copyleft licence).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,6 +214,10 @@ jobs:
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
       - name: Check dependencies
         run: cargo deny --locked check
+      - name: Check the dependencies of the plugin SDK and examples (permissive licences only)
+        run: >-
+          cargo deny --manifest-path examples/plugins/Cargo.toml --locked
+          check --config examples/plugins/deny.toml
 
   audit:
     name: Advisories (cargo-audit)

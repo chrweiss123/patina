@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Example plugin "send-selection": a palette command that types the selection into the next
 //! pane of the tab.
 //!

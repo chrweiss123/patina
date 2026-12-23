@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Example plugin "hosts-list": a host source for quick connect.
 //!
 //! It answers the `hosts` call with a fixed list and nothing else. A plugin has no files, no
