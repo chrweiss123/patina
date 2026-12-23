@@ -798,11 +798,13 @@ many panes receive your input) opens the broadcast menu; Up / Down move,
 Enter chooses, Esc closes it:
 
 - Without a broadcast it offers "To all panes in this tab" and, in a group
-  tab, "To all panes of the group" (every pane of all its tabs). Enter right
-  away starts the group's broadcast in a group tab and the tab's otherwise.
+  tab, "To all panes of the group" (every pane of all its tabs), and "Choose
+  panes…" (see [Choosing panes for a broadcast](#choosing-panes-for-a-broadcast)).
+  Enter right away starts the group's broadcast in a group tab and the tab's
+  otherwise.
 - While a broadcast is on, it shows "Broadcast to 3 of 4 panes", one check
   box per pane (Space or Enter leaves a pane out or takes it back in; the menu
-  stays open) and "Stop broadcast", where Enter lands.
+  stays open), "Add more panes…" and "Stop broadcast", where Enter lands.
 - Several broadcasts can run side by side, for example one per tab; a pane
   takes part in one at most. A pane split off a participating pane joins its
   broadcast.
@@ -833,6 +835,26 @@ and every host pane keeps its name and broadcast exclusion. The panes come
 back disconnected ("Disconnected – host"): nothing connects by itself.
 "Connect" (Enter) connects one pane, "Connect all" every pane of the group
 across all its tabs. Broadcast starts off.
+
+### Choosing panes for a broadcast
+
+"Choose panes…" in the broadcast menu (or "Broadcast: choose panes…" in the
+command palette) opens a card with every pane of every window: a check box,
+its tab (with "Window 2 · …" while several windows are open), its name, the
+`user@host` its prompt shows and a LIVE mark. "Start broadcast" makes the
+checked panes one broadcast; with a broadcast on, "Add more panes…" opens the
+card with its members checked, and "Apply" makes the broadcast exactly the
+checked panes. A broadcast chosen this way stays as it is: a pane split off
+one of its panes does not join it.
+
+- The filter field takes patterns separated by commas or spaces, such as
+  `*-live-*, dns-*`. A pattern with `*` or `?` must match a whole host name or
+  the whole pane name; one without them matches anywhere in either, as for
+  the [live pattern](#live-hosts). Case does not matter.
+- "All panes", "Only live" and "Without live" narrow the list further; "All",
+  "None" and "Invert" change only the panes the filters show.
+- Up / Down move, Tab checks or unchecks a pane and moves on, Enter applies,
+  Esc cancels. What you type goes to the filter, never to a pane.
 
 ### Host quick picker
 

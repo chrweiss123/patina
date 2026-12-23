@@ -13,8 +13,11 @@ use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
 use crate::broadcast::{self, Origin, Ring, RingId};
+use crate::broadcast_filter::Facts;
 use crate::broadcast_menu::{self, Choice};
+use crate::broadcast_pick::{self, Outcome, PickRow};
 use crate::i18n::{fill, tr};
+use crate::keymap::Action;
 use crate::session::PaneId;
 use crate::view::CellMetrics;
 use crate::{cleantext, guard, session_state, titlebar, urlhost, windows::WinKey};
@@ -60,6 +63,18 @@ pub(crate) fn member_label(pane: &Pane) -> String {
         .or_else(|| Some(pane.title.clone()).filter(|title| !title.trim().is_empty()))
         .unwrap_or_else(|| format!("#{}", pane.id));
     urlhost::truncate_middle(&cleantext::one_line(&label), LABEL_CHARS)
+}
+
+/// How the selection names a pane: the name given to it, else the title its program set,
+/// else `#id`.
+fn pick_name(pane: &Pane) -> String {
+    let name = pane
+        .name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| Some(pane.title.clone()).filter(|title| !title.trim().is_empty()))
+        .unwrap_or_else(|| format!("#{}", pane.id));
+    urlhost::truncate_middle(&cleantext::one_line(&name), LABEL_CHARS)
 }
 
 impl App {
@@ -189,13 +204,201 @@ impl App {
     /// Whether `pane` (of `tab`) is shown as live: it was opened for a live host, or one of
     /// its hosts (the ssh/tsh in it, the host its prompt shows) matches the live pattern.
     pub(crate) fn shows_live(&self, tab: &Tab, pane: &Pane) -> bool {
+        self.pane_facts(tab, pane).live
+    }
+
+    /// What the pattern filter of the selection knows about `pane` (of `tab`).
+    pub(crate) fn pane_facts(&self, tab: &Tab, pane: &Pane) -> Facts {
         let pattern = &self.settings.broadcast.live_pattern;
-        pane.live
-            || self
-                .scope_target(tab, pane)
-                .hosts
-                .iter()
-                .any(|host| guard::is_live(host, pattern))
+        let hosts = self.scope_target(tab, pane).hosts;
+        let live = pane.live || hosts.iter().any(|host| guard::is_live(host, pattern));
+        Facts {
+            name: pick_name(pane),
+            hosts,
+            live,
+        }
+    }
+
+    /// Every pane of every window as the selection lists it; checked: the receiving members
+    /// of `ring`.
+    fn pick_rows(&self, ring: Option<RingId>) -> Vec<PickRow> {
+        let mut rows = Vec::new();
+        for key in self.window_keys() {
+            let Some(win) = self.win(key) else {
+                continue;
+            };
+            for tab in &win.tabs {
+                let place = self.place_label(key, tab);
+                for handle in session_state::leaf_handles(tab.panes.layout()) {
+                    let Some(pane) = tab.panes.get(handle) else {
+                        continue;
+                    };
+                    let facts = self.pane_facts(tab, pane);
+                    let user_host = pane
+                        .prompt
+                        .current()
+                        .map(crate::userhost::Identity::label)
+                        .or_else(|| facts.hosts.first().cloned())
+                        .unwrap_or_default();
+                    let member = ring.is_some_and(|ring| {
+                        pane.ring.is_some_and(|own| own.id == ring) && !pane.broadcast_excluded
+                    });
+                    rows.push(PickRow {
+                        pane: pane.id,
+                        place: place.clone(),
+                        name: facts.name.clone(),
+                        user_host,
+                        facts,
+                        checked: member,
+                    });
+                }
+            }
+        }
+        rows
+    }
+
+    /// Opens the card that chooses panes from all windows: for a new broadcast, or for
+    /// `editing` (pre-checked with its receiving members).
+    pub(crate) fn open_broadcast_pick(&mut self, editing: Option<RingId>) -> Task<Message> {
+        self.w.menu = None;
+        self.w.profile_menu = None;
+        self.w.broadcast_menu = None;
+        self.w.tab_menu = None;
+        self.w.picker = None;
+        let state = broadcast_pick::State::new(self.pick_rows(editing), editing);
+        let focus = iced::widget::operation::focus(state.filter_id.clone());
+        self.w.broadcast_pick = Some(state);
+        focus
+    }
+
+    /// A message of the selection card.
+    pub(crate) fn broadcast_pick_message(&mut self, message: broadcast_pick::Msg) -> Task<Message> {
+        let scrolled = matches!(message, broadcast_pick::Msg::Scrolled(_));
+        let Some(state) = self.w.broadcast_pick.as_mut() else {
+            return Task::none();
+        };
+        let outcome = state.update(message);
+        if scrolled {
+            return Task::none();
+        }
+        self.pick_outcome(outcome)
+    }
+
+    /// Keys while the selection card is open; none of them reaches a shell. `captured`: its
+    /// filter field has handled the key already. The broadcast shortcut closes the card; zoom
+    /// keeps working.
+    pub(crate) fn broadcast_pick_key(
+        &mut self,
+        key: &Key,
+        modifiers: Modifiers,
+        text: Option<&str>,
+        captured: bool,
+    ) -> Task<Message> {
+        let action = self.keymap.action_for(key, modifiers, text);
+        let Some(state) = self.w.broadcast_pick.as_mut() else {
+            return Task::none();
+        };
+        if let Some(outcome) = state.key(key, modifiers) {
+            return self.pick_outcome(outcome);
+        }
+        match action {
+            Some(Action::ToggleBroadcast) => {
+                self.w.broadcast_pick = None;
+                Task::none()
+            }
+            Some(action @ (Action::ZoomIn | Action::ZoomOut | Action::ZoomReset)) => {
+                self.run_action(action)
+            }
+            // Typing while the filter does not have the focus (after a click elsewhere).
+            _ if !captured && !matches!(key, Key::Named(_)) => {
+                iced::widget::operation::focus(state.filter_id.clone())
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Acts on what the selection card asks for.
+    fn pick_outcome(&mut self, outcome: Outcome) -> Task<Message> {
+        let Some(state) = self.w.broadcast_pick.as_mut() else {
+            return Task::none();
+        };
+        let focus = iced::widget::operation::focus(state.filter_id.clone());
+        match outcome {
+            // A button or a row took the focus from the filter field: back into it.
+            Outcome::Nothing => focus,
+            Outcome::Moved => {
+                let Some(offset) = state.scroll_target() else {
+                    return focus;
+                };
+                state.view.offset = offset;
+                Task::batch([
+                    focus,
+                    iced::widget::operation::scroll_to(
+                        broadcast_pick::LIST,
+                        iced::widget::operation::AbsoluteOffset { x: 0.0, y: offset },
+                    ),
+                ])
+            }
+            Outcome::Filtered => {
+                state.view.offset = 0.0;
+                Task::batch([
+                    focus,
+                    iced::widget::operation::scroll_to(
+                        broadcast_pick::LIST,
+                        iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 },
+                    ),
+                ])
+            }
+            Outcome::Cancel => {
+                self.w.broadcast_pick = None;
+                Task::none()
+            }
+            Outcome::Apply { panes, editing } => {
+                self.w.broadcast_pick = None;
+                self.pick_apply(&panes, editing);
+                Task::none()
+            }
+        }
+    }
+
+    /// Makes `panes` (those still open) the broadcast `editing` (former members that are not
+    /// among them leave it), or a new one. They all receive: none is left out. A picked
+    /// broadcast does not take in panes split off later.
+    pub(crate) fn pick_apply(&mut self, panes: &[PaneId], editing: Option<RingId>) {
+        let open: Vec<PaneId> = panes
+            .iter()
+            .copied()
+            .filter(|id| self.any_pane(*id).is_some())
+            .collect();
+        if open.is_empty() {
+            return;
+        }
+        let former = editing
+            .map(|ring| self.ring_scope(ring))
+            .unwrap_or_default();
+        match editing {
+            Some(id) if !former.is_empty() => {
+                // Joining first: a tab keeps its input line when one member replaces another.
+                self.set_ring(&open, Some(Ring { id, whole: false }));
+                let leaving: Vec<PaneId> = former
+                    .into_iter()
+                    .map(|(pane, _)| pane)
+                    .filter(|pane| !open.contains(pane))
+                    .collect();
+                self.set_ring(&leaving, None);
+            }
+            _ => {
+                self.start_ring(&open, false);
+            }
+        }
+        for id in open {
+            if let Some(pane) = self.any_pane_mut(id) {
+                if pane.broadcast_excluded {
+                    pane.broadcast_excluded = false;
+                    pane.cache.clear();
+                }
+            }
+        }
     }
 
     /// Where a pane is, for a row of the broadcast menu or the selection: its tab's title, with
@@ -317,6 +520,7 @@ impl App {
         }
         self.w.broadcast_menu = None;
         match choice {
+            Choice::Pick => return self.open_broadcast_pick(ring.or_else(|| self.tab().ring())),
             Choice::AllInTab => {
                 let ids = tab_pane_ids(self.tab());
                 self.start_ring(&ids, true);
@@ -519,15 +723,15 @@ mod tests {
         let ids = tab_pane_ids(app.tab());
         app.set_broadcast(0, true);
         shortcut(&mut app);
-        // Heading, two members, "Stop broadcast".
-        assert_eq!(checks(&app), [None, Some(true), Some(true), None]);
+        // Heading, two members, "Add more panes…", "Stop broadcast".
+        assert_eq!(checks(&app), [None, Some(true), Some(true), None, None]);
         choose(&mut app, Choice::Toggle(ids[1]));
-        assert_eq!(checks(&app), [None, Some(true), Some(false), None]);
+        assert_eq!(checks(&app), [None, Some(true), Some(false), None, None]);
         let menu = app.w.broadcast_menu.as_ref().unwrap();
         assert_eq!(menu.rows[0].label, "Broadcast to 1 of 2 panes");
         assert_eq!(app.input_targets(Origin::Typed(ids[0])), [ids[0]]);
         choose(&mut app, Choice::Toggle(ids[1]));
-        assert_eq!(checks(&app), [None, Some(true), Some(true), None]);
+        assert_eq!(checks(&app), [None, Some(true), Some(true), None, None]);
         assert_eq!(app.input_targets(Origin::Typed(ids[0])), ids);
         assert!(app.w.broadcast_menu.is_some());
     }
@@ -560,6 +764,123 @@ mod tests {
         };
         assert_eq!(context(&mut app, ids[0]), Some((ids[0], false)));
         assert_eq!(context(&mut app, ids[1]), None);
+    }
+
+    fn pick(app: &mut App, message: broadcast_pick::Msg) {
+        let _ = app.update(Message::BroadcastPick(message));
+    }
+
+    fn type_into(app: &mut App, text: &str) {
+        for c in text.chars() {
+            let s = c.to_string();
+            let _ = app.update(Message::Key(iced::keyboard::Event::KeyPressed {
+                key: Key::Character(s.as_str().into()),
+                modified_key: Key::Character(s.as_str().into()),
+                physical_key: iced::keyboard::key::Physical::Unidentified(
+                    iced::keyboard::key::NativeCode::Unidentified,
+                ),
+                location: iced::keyboard::Location::Standard,
+                modifiers: Modifiers::empty(),
+                text: Some(s.as_str().into()),
+                repeat: false,
+            }));
+        }
+    }
+
+    #[test]
+    fn the_selection_lists_the_panes_of_every_window_and_starts_a_picked_broadcast() {
+        let (mut app, first, second) = two_windows();
+        app.split_focused(Axis::Vertical);
+        let (a, b) = (first_pane(&app, first), first_pane(&app, second));
+        let c = tab_pane_ids(app.tab())[1];
+        app.any_pane_mut(a).unwrap().host = Some("dns-live-01".into());
+        // From the menu: "Choose panes…".
+        shortcut(&mut app);
+        choose(&mut app, Choice::Pick);
+        assert!(app.w.broadcast_menu.is_none());
+        let card = app.w.broadcast_pick.as_ref().expect("the card is open");
+        assert_eq!(card.editing, None);
+        let listed: Vec<(PaneId, String, bool)> = card
+            .rows
+            .iter()
+            .map(|row| (row.pane, row.place.clone(), row.checked))
+            .collect();
+        let place = |window: usize, key| format!("Window {window} · {}", tab_title(&app, key));
+        assert_eq!(
+            listed,
+            [
+                (a, place(1, first), false),
+                (b, place(2, second), false),
+                (c, place(2, second), false),
+            ]
+        );
+        assert!(card.rows[0].facts.live, "a live pattern match is marked");
+        // Typing goes to the filter, never to a pane.
+        type_into(&mut app, "x");
+        assert_eq!(app.any_pane(b).unwrap().line.line(), "");
+        // The filter keeps the live pane; "All" checks it, Apply starts a picked broadcast.
+        pick(&mut app, broadcast_pick::Msg::Query("*-live-*".into()));
+        pick(&mut app, broadcast_pick::Msg::All);
+        pick(&mut app, broadcast_pick::Msg::Query(String::new()));
+        pick(&mut app, broadcast_pick::Msg::Click(2));
+        pick(&mut app, broadcast_pick::Msg::Apply);
+        assert!(app.w.broadcast_pick.is_none());
+        let ring = app.any_pane(a).unwrap().ring.expect("a member");
+        assert!(!ring.whole);
+        assert_eq!(app.ring_scope(ring.id), [(a, false), (c, false)]);
+        assert_eq!(app.input_targets(Origin::Typed(c)), [a, c]);
+        // A pane split off a picked member stays out.
+        let handle = app.w.locate(c).unwrap().1;
+        app.set_focus(handle);
+        app.split_focused(Axis::Horizontal);
+        assert_eq!(app.ring_scope(ring.id).len(), 2);
+    }
+
+    fn tab_title(app: &App, key: WinKey) -> String {
+        let win = app.win(key).unwrap();
+        let title = App::tab_label(win.tab(), app.settings.extras.tab_name_from_host);
+        urlhost::truncate_middle(&cleantext::one_line(&title), TAB_CHARS)
+    }
+
+    #[test]
+    fn editing_a_broadcast_checks_its_members_and_drops_the_unchecked_ones() {
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        app.set_broadcast(0, true);
+        let ring = app.tab().ring().unwrap();
+        // A muted member is shown unchecked.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        shortcut(&mut app);
+        choose(&mut app, Choice::Pick);
+        let card = app.w.broadcast_pick.as_ref().unwrap();
+        assert_eq!(card.editing, Some(ring));
+        assert_eq!(
+            card.rows.iter().map(|row| row.checked).collect::<Vec<_>>(),
+            [true, true, false]
+        );
+        // Unchecking the first and checking the muted one: it receives, the first leaves.
+        pick(&mut app, broadcast_pick::Msg::Click(0));
+        pick(&mut app, broadcast_pick::Msg::Click(2));
+        pick(&mut app, broadcast_pick::Msg::Apply);
+        assert_eq!(app.ring_scope(ring), [(ids[1], false), (ids[2], false)]);
+        assert!(app.any_pane(ids[0]).unwrap().ring.is_none());
+        assert!(!app.any_pane(ids[1]).unwrap().ring.unwrap().whole);
+        // With nothing checked Apply does nothing; Escape and the shortcut close the card.
+        let _ = app.open_broadcast_pick(Some(ring));
+        pick(&mut app, broadcast_pick::Msg::None);
+        pick(&mut app, broadcast_pick::Msg::Apply);
+        assert!(app.w.broadcast_pick.is_some());
+        named(&mut app, iced::keyboard::key::Named::Escape);
+        assert!(app.w.broadcast_pick.is_none());
+        let _ = app.open_broadcast_pick(None);
+        shortcut(&mut app);
+        assert!(app.w.broadcast_pick.is_none() && app.w.broadcast_menu.is_none());
+        assert_eq!(app.ring_scope(ring).len(), 2, "nothing changed");
+        // Panes that closed while the card was open are left out.
+        app.pick_apply(&[999_999], None);
+        assert_eq!(app.ring_scope(ring).len(), 2);
     }
 
     #[test]

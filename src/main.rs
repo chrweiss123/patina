@@ -7,7 +7,9 @@ mod blocks;
 mod boxdraw;
 mod broadcast;
 mod broadcast_app;
+mod broadcast_filter;
 mod broadcast_menu;
+mod broadcast_pick;
 mod changelog;
 mod cleantext;
 mod clock;
@@ -586,6 +588,8 @@ struct Win {
     profile_menu: Option<profile_menu::State>,
     /// The broadcast menu at the broadcast button while it is open.
     broadcast_menu: Option<broadcast_menu::State>,
+    /// The card that chooses the panes of a broadcast, while it is open.
+    broadcast_pick: Option<broadcast_pick::State>,
     /// Tab under the mouse pointer.
     hovered_tab: Option<TabId>,
     /// A tab pressed or dragged with the mouse.
@@ -678,6 +682,7 @@ impl Win {
             menu: None,
             profile_menu: None,
             broadcast_menu: None,
+            broadcast_pick: None,
             hovered_tab: None,
             tab_drag: None,
             tab_menu: None,
@@ -918,6 +923,8 @@ enum Message {
     ProfileMenu(profile_menu::Message),
     /// A choice in (or a click outside) the broadcast menu at the broadcast button.
     BroadcastMenu(broadcast_menu::Message),
+    /// A message of the card that chooses the panes of a broadcast.
+    BroadcastPick(broadcast_pick::Msg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -2587,6 +2594,9 @@ impl App {
         if let Some(picker) = &self.w.picker {
             return Some(picker.search_id.clone());
         }
+        if let Some(pick) = &self.w.broadcast_pick {
+            return Some(pick.filter_id.clone());
+        }
         if let Some(palette) = &self.w.palette {
             return Some(palette.input_id.clone());
         }
@@ -3093,6 +3103,9 @@ impl App {
                 if self.w.picker.is_some() {
                     return self.picker_key(&key, modifiers, text.as_deref(), true);
                 }
+                if self.w.broadcast_pick.is_some() {
+                    return self.broadcast_pick_key(&key, modifiers, text.as_deref(), true);
+                }
                 if self.w.palette.is_some() {
                     return self.palette_key(&key, modifiers, text.as_deref(), true);
                 }
@@ -3166,6 +3179,7 @@ impl App {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
                 if self.w.picker.is_some()
+                    || self.w.broadcast_pick.is_some()
                     || self.w.palette.is_some()
                     || self.w.all_search.is_some()
                     || self.w.whats_new.is_some()
@@ -3257,6 +3271,7 @@ impl App {
             Message::Menu(message) => return self.menu_message(message),
             Message::ProfileMenu(message) => return self.profile_menu_message(message),
             Message::BroadcastMenu(message) => return self.broadcast_menu_message(message),
+            Message::BroadcastPick(message) => return self.broadcast_pick_message(message),
         }
         Task::none()
     }
@@ -3892,6 +3907,10 @@ impl App {
         // The host picker is modal as well: nothing reaches a shell.
         if self.w.picker.is_some() {
             return self.picker_key(key, modifiers, text, false);
+        }
+        // So is the card that chooses the panes of a broadcast.
+        if self.w.broadcast_pick.is_some() {
+            return self.broadcast_pick_key(key, modifiers, text, false);
         }
         // So is the command palette.
         if self.w.palette.is_some() {
@@ -5228,6 +5247,12 @@ impl App {
         }
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
+        }
+        if let Some(pick) = &win.broadcast_pick {
+            layers.push(
+                pick.view(appear(anim::Key::BroadcastPick))
+                    .map(Message::BroadcastPick),
+            );
         }
         if let Some(palette) = &win.palette {
             layers.push(
@@ -8583,6 +8608,7 @@ impl App {
             (self.w.host_dialog.is_some(), Key::HostDialog),
             (self.w.snippet_card.is_some(), Key::SnippetCard),
             (self.w.picker.is_some(), Key::Picker),
+            (self.w.broadcast_pick.is_some(), Key::BroadcastPick),
             (self.w.palette.is_some(), Key::Palette),
             (self.w.all_search.is_some(), Key::AllSearch),
             (self.w.whats_new.is_some(), Key::WhatsNew),

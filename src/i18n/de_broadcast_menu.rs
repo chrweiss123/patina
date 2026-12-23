@@ -20,4 +20,30 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Broadcast to all panes of the group",
         "Broadcast an alle Panes der Gruppe",
     ),
+    // Choosing panes
+    ("Choose panes…", "Panes auswählen …"),
+    ("Add more panes…", "Weitere hinzufügen …"),
+    ("Broadcast: choose panes…", "Broadcast: Panes auswählen …"),
+    (
+        "Choose panes for broadcast",
+        "Panes für Broadcast auswählen",
+    ),
+    (
+        "Filter by host or pane name, e.g. *-live-*, dns-*",
+        "Nach Host oder Pane-Name filtern, z. B. *-live-*, dns-*",
+    ),
+    (
+        "Some patterns are ignored (at most 32, no control characters).",
+        "Einige Muster werden ignoriert (höchstens 32, keine Steuerzeichen).",
+    ),
+    ("All panes", "Alle Panes"),
+    ("Only live", "Nur Live"),
+    ("Without live", "Ohne Live"),
+    ("All", "Alle"),
+    ("None", "Keine"),
+    ("Invert", "Umkehren"),
+    ("No pane matches the filter.", "Kein Pane passt zum Filter."),
+    ("{n} of {total} selected", "{n} von {total} ausgewählt"),
+    ("Start broadcast", "Broadcast starten"),
+    ("Apply", "Übernehmen"),
 ];

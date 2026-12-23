@@ -70,6 +70,7 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::TabMenu(_)
             | Message::ProfileMenu(_)
             | Message::BroadcastMenu(_)
+            | Message::BroadcastPick(_)
             | Message::CloseConfirm(_)
     );
     if own {
@@ -799,6 +800,7 @@ impl App {
     pub(crate) fn refocus_target(&self) -> Option<iced::widget::Id> {
         let modal = self.dialog_open()
             || self.w.picker.is_some()
+            || self.w.broadcast_pick.is_some()
             || self.w.palette.is_some()
             || self.w.all_search.is_some();
         if modal {

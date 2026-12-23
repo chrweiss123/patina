@@ -29,6 +29,9 @@ pub enum Choice {
     AllInTab,
     /// A new broadcast over all panes of the tab's group (all its tabs).
     AllInGroup,
+    /// The card that chooses panes from all windows: for a new broadcast, or for the running
+    /// one (pre-checked with its members).
+    Pick,
     /// Exclude the member from the broadcast or include it again (the menu stays open).
     Toggle(PaneId),
     /// End the broadcast, in every tab and window.
@@ -118,6 +121,11 @@ pub fn rows(context: &Context) -> Vec<Row> {
                 Choice::AllInGroup,
             ));
         }
+        rows.push(Row::choice(
+            tr("Choose panes…"),
+            String::new(),
+            Choice::Pick,
+        ));
         return rows;
     };
     let receiving = members.iter().filter(|member| !member.excluded).count();
@@ -135,6 +143,11 @@ pub fn rows(context: &Context) -> Vec<Row> {
         checked: Some(!member.excluded),
         choice: Some(Choice::Toggle(member.pane)),
     }));
+    rows.push(Row::choice(
+        tr("Add more panes…"),
+        String::new(),
+        Choice::Pick,
+    ));
     rows.push(Row::choice(
         tr("Stop broadcast"),
         String::new(),
@@ -466,7 +479,11 @@ mod tests {
             ..Context::default()
         };
         let built = rows(&plain);
-        assert_eq!(choices(&built), [Some(Choice::AllInTab)]);
+        assert_eq!(
+            choices(&built),
+            [Some(Choice::AllInTab), Some(Choice::Pick)]
+        );
+        assert_eq!(built[1].label, "Choose panes…");
         assert_eq!(built[0].label, "To all panes in this tab");
         assert_eq!(built[0].detail, "3 panes");
         assert_eq!(default_row(&built), Some(0));
@@ -478,7 +495,11 @@ mod tests {
         let built = rows(&grouped);
         assert_eq!(
             choices(&built),
-            [Some(Choice::AllInTab), Some(Choice::AllInGroup)]
+            [
+                Some(Choice::AllInTab),
+                Some(Choice::AllInGroup),
+                Some(Choice::Pick)
+            ]
         );
         assert_eq!(built[0].detail, "1 pane");
         assert_eq!(built[1].detail, "13 panes");
@@ -506,9 +527,11 @@ mod tests {
                 Some(Choice::Toggle(1)),
                 Some(Choice::Toggle(2)),
                 Some(Choice::Toggle(3)),
+                Some(Choice::Pick),
                 Some(Choice::Stop)
             ]
         );
+        assert_eq!(built[4].label, "Add more panes…");
         assert_eq!(built[0].label, "Broadcast to 2 of 3 panes");
         assert_eq!(
             built[1..4]
@@ -519,13 +542,13 @@ mod tests {
         );
         assert!(built[2].live && !built[1].live);
         let mut state = State::new(Point::ORIGIN, &context, Some(RingId(4)));
-        assert_eq!(state.highlight, Some(4));
+        assert_eq!(state.highlight, Some(5));
         assert_eq!(press(&mut state, Named::Enter), Step::Choose(Choice::Stop));
         // The keys skip the heading, wrapping in both directions.
         assert_eq!(press(&mut state, Named::Home), Step::Moved);
         assert_eq!(state.highlight, Some(1));
         assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
-        assert_eq!(state.highlight, Some(4), "wraps over the heading");
+        assert_eq!(state.highlight, Some(5), "wraps over the heading");
         assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
         assert_eq!(state.highlight, Some(1));
         assert_eq!(
@@ -533,7 +556,7 @@ mod tests {
             Step::Choose(Choice::Toggle(1))
         );
         assert_eq!(press(&mut state, Named::End), Step::Moved);
-        assert_eq!(state.highlight, Some(4));
+        assert_eq!(state.highlight, Some(5));
         // After a toggle the highlight stays on the member's row.
         state.highlight = Some(2);
         let mut changed = context.clone();
@@ -565,14 +588,14 @@ mod tests {
             members: Some(members),
         };
         let mut state = State::new(Point::new(500.0, 40.0), &context, Some(RingId(1)));
-        assert_eq!(state.rows.len(), 42);
+        assert_eq!(state.rows.len(), 43);
         // It opens on "Stop broadcast", at the end: the window shows it.
-        assert!(profile_menu::visible(42, state.first).contains(&41));
+        assert!(profile_menu::visible(43, state.first).contains(&42));
         // Home goes to the first member, and the window shows the heading above it too.
         assert_eq!(press(&mut state, Named::Home), Step::Moved);
         assert_eq!((state.highlight, state.first), (Some(1), 0));
         scroll(&mut state, 100);
-        assert_eq!(state.first, 42 - MAX_ROWS);
+        assert_eq!(state.first, 43 - MAX_ROWS);
         scroll(&mut state, -100);
         assert_eq!(state.first, 0);
         let _ = crate::view::measure_cell(14.0);
@@ -588,6 +611,8 @@ mod tests {
         for source in [
             include_str!("broadcast_menu.rs"),
             include_str!("broadcast_app.rs"),
+            include_str!("broadcast_pick.rs"),
+            include_str!("broadcast_filter.rs"),
         ] {
             let source = crate::i18n::tests::join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {
