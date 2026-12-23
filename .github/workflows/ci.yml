@@ -1014,9 +1014,29 @@ jobs:
           Verify with: \`minisign -Vm <file> -P $pubkey\`
           NOTES
           sed -i 's/^          //' notes.md
-          # Re-runnable: when a later step failed, "Re-run jobs" continues without a new tag.
+          # Re-runnable: when a later step failed, "Re-run failed jobs" continues without a new
+          # tag (it keeps this run's packages; minisign signatures are deterministic). The
+          # repositories and the PKGBUILD below are built from out/, so an existing release
+          # must be published and carry every file of out/ with the same bytes.
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "::notice::The release $GITHUB_REF_NAME exists already: not created again."
+            redo="delete the release $GITHUB_REF_NAME, then re-run"
+            if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft)" != false ]; then
+              echo "::error::The release $GITHUB_REF_NAME is a draft (an upload was cut off?): $redo."
+              exit 1
+            fi
+            existing="$RUNNER_TEMP/existing-release"
+            rm -rf "$existing"
+            mkdir -p "$existing"
+            gh release download "$GITHUB_REF_NAME" -D "$existing"
+            for file in out/*; do
+              name=${file#out/}
+              if ! cmp -s "$file" "$existing/$name"; then
+                echo "::error::The release $GITHUB_REF_NAME has no $name with the bytes of this run (packages built again?): $redo."
+                exit 1
+              fi
+            done
+            rm -rf "$existing"
+            echo "::notice::The release $GITHUB_REF_NAME exists already with the files of this run: not created again."
           else
             gh release create "$GITHUB_REF_NAME" --verify-tag \
               --title "Patina $version" --notes-file notes.md out/*
