@@ -202,6 +202,14 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             match found {
                 Some((end, found)) => {
                     offset += end;
+                    // After the child has ended no image is placed any more (see
+                    // `Sink::try_resolve`), so an image command is no cut. Cutting there would
+                    // even hand out nothing at all for a Sixel image whose closing ESC ended
+                    // the previous read (it ends at offset 0 of this one): an empty read ends
+                    // the last pass with the rest of the output still unread.
+                    if self.exited && matches!(found, Found::Graphics(_)) {
+                        continue;
+                    }
                     let in_sync = self.scanner.in_sync();
                     if matches!(found, Found::Graphics(_)) || !in_sync {
                         return (offset, Some((found, in_sync)));
@@ -1223,6 +1231,54 @@ mod tests {
             pass(&mut reader, &world, busy);
         }
         assert!(reader.inner.0.is_empty() && reader.pending.is_empty());
+        let result = std::mem::take(&mut *world.borrow_mut());
+        result
+    }
+
+    #[test]
+    fn after_the_child_ended_an_image_ending_at_a_read_boundary_leaves_nothing_behind() {
+        // The ESC that ends the Sixel image is the last byte of a read; the next read starts
+        // with the byte after it, where the image ends. Without a child no image is placed,
+        // and the one last pass must still bring everything.
+        let stream: &[u8] = b"a\x1bPq#1~\x1b]7;x\x07tail\r\n\x1b]133;A\x07$ ";
+        let esc = stream.iter().rposition(|&b| b == 0x1b).unwrap();
+        let sixel_end = stream[..esc].iter().rposition(|&b| b == 0x1b).unwrap();
+        for busy in [0, 1] {
+            let pieces = [&stream[..=sixel_end], &stream[sixel_end + 1..]];
+            let world = run_images_exited(&pieces, busy);
+            assert_eq!(world.parsed, stream, "busy {busy}");
+            assert!(world.cuts.is_empty(), "nothing is placed after the exit");
+            // Every split, also into single bytes.
+            for split in 1..stream.len() {
+                let world = run_images_exited(&[&stream[..split], &stream[split..]], busy);
+                assert_eq!(world.parsed, stream, "split {split}, busy {busy}");
+            }
+            let singles: Vec<&[u8]> = stream.chunks(1).collect();
+            assert_eq!(run_images_exited(&singles, busy).parsed, stream);
+        }
+    }
+
+    /// Like `run_images`, after the child has ended: one pass must bring everything.
+    fn run_images_exited(pieces: &[&[u8]], busy: usize) -> World {
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = Pipe(pieces.iter().map(|piece| piece.to_vec()).collect());
+        let shared = graphics::Shared::with_limits(
+            graphics::PolicySetting::default(),
+            graphics::Limits::DEFAULT,
+            graphics::tests::counter(),
+        );
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()))
+            .with_scanner(Scanner::with_images(shared));
+        reader.finish();
+        pass(&mut reader, &world, busy);
+        assert!(
+            reader.inner.0.is_empty() && reader.pending.is_empty(),
+            "the pass of an ended child left data behind"
+        );
+        assert!(
+            !world.borrow().wake_requested,
+            "no further pass is asked for"
+        );
         let result = std::mem::take(&mut *world.borrow_mut());
         result
     }
