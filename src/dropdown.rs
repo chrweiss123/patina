@@ -242,6 +242,7 @@ impl App {
         win.pane_drag = None;
         win.hovered_tab = None;
         win.pending_paste = None;
+        win.pending_group = None;
         win.link_confirm = None;
         win.snippet_scope_confirm = None;
         win.snippet_card = None;

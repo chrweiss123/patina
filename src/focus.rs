@@ -277,6 +277,8 @@ pub enum Scope {
     SnippetCard,
     /// The question before protected tabs are closed.
     CloseConfirm,
+    /// The question before a group action ends running connections.
+    GroupConfirm,
 }
 
 /// What a control sends when it is activated or adjusted.

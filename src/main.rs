@@ -24,6 +24,7 @@ mod focus;
 mod fonts;
 mod graphics;
 mod group;
+mod group_app;
 mod guard;
 mod hostdialog;
 mod hostlinks;
@@ -572,6 +573,8 @@ struct Win {
     tab_rename: Option<(TabId, RenameState)>,
     /// The question before protected tabs are closed.
     pending_close: Option<tabmenu::PendingClose>,
+    /// The question before a group action ends running connections (see `group_app.rs`).
+    pending_group: Option<group::PendingGroup>,
     /// A pane being moved by its name (pressed, or dragged past the threshold).
     pane_drag: Option<panedrag::Drag>,
     window_width: f32,
@@ -658,6 +661,7 @@ impl Win {
             tab_menu: None,
             tab_rename: None,
             pending_close: None,
+            pending_group: None,
             pane_drag: None,
             window_width: scaled_size(INITIAL_SIZE).width,
             normal_size: None,
@@ -912,6 +916,8 @@ enum Message {
     TabMenu(tabmenu::Message),
     /// The answer to the question before protected tabs are closed.
     CloseConfirm(tabmenu::CloseMsg),
+    /// The answer to the question before a group action ends running connections.
+    GroupConfirm(tabmenu::CloseMsg),
     /// A mouse button went down while a tab is renamed: did the field keep the focus?
     TabRenameClick,
     /// The text field that has the keyboard focus after that click.
@@ -3014,6 +3020,9 @@ impl App {
                 if self.w.pending_close.is_some() {
                     return self.close_confirm_key(&key, modifiers);
                 }
+                if self.w.pending_group.is_some() {
+                    return self.group_confirm_key(&key, modifiers);
+                }
                 // Input of the settings dialog's own fields (including the Escape that
                 // only leaves a field); nothing for the terminal behind it.
                 if self.settings_here() {
@@ -3134,6 +3143,7 @@ impl App {
                     || self.focused().rename.is_some()
                     || self.w.tab_rename.is_some()
                     || self.w.pending_close.is_some()
+                    || self.w.pending_group.is_some()
                     || self.w.host_dialog.is_some()
                     || self.w.snippet_card.is_some()
                     || self.w.link_confirm.is_some()
@@ -3149,6 +3159,7 @@ impl App {
             Message::Title(event) => return self.update_title(event),
             Message::TabMenu(message) => return self.tab_menu_message(message),
             Message::CloseConfirm(answer) => return self.close_confirm_message(answer),
+            Message::GroupConfirm(answer) => return self.group_confirm_message(answer),
             Message::TabRenameClick => {
                 return iced::advanced::widget::operate(focus::focused_text_field())
                     .map(Message::TabRenameFocus);
@@ -3614,6 +3625,7 @@ impl App {
     fn dialog_open(&self) -> bool {
         self.settings_here()
             || self.w.pending_close.is_some()
+            || self.w.pending_group.is_some()
             || self.w.host_dialog.is_some()
             || self.w.snippet_card.is_some()
             || self.w.whats_new.is_some()
@@ -3822,6 +3834,10 @@ impl App {
         // The question before protected tabs close is on top: Enter and Escape keep them.
         if self.w.pending_close.is_some() {
             return self.close_confirm_key(key, modifiers);
+        }
+        // So is the question before a group action ends connections: Enter and Escape cancel.
+        if self.w.pending_group.is_some() {
+            return self.group_confirm_key(key, modifiers);
         }
         if self.settings_here() {
             return self.dialog_key(key, modifiers, text);
@@ -5215,6 +5231,16 @@ impl App {
                     .map(Message::Settings),
             );
         }
+        if let Some(pending) = &win.pending_group {
+            layers.push(
+                group::confirm_dialog(
+                    pending,
+                    appear(anim::Key::GroupConfirm),
+                    win.confirm_focus.shown(),
+                )
+                .map(Message::GroupConfirm),
+            );
+        }
         // Except the question before protected tabs close: it can come at any time (the
         // window is closed from outside, a shell ends), so it is on top and gets the keys first.
         if let Some(pending) = &win.pending_close {
@@ -5784,7 +5810,7 @@ impl App {
     /// Handles a message of the dialog; "Open" saves the list if asked to and opens the hosts.
     /// Nothing while the question before closing covers it (its text stays as it was).
     fn host_dialog_message(&mut self, message: hostdialog::Msg) -> Task<Message> {
-        if self.w.pending_close.is_some() {
+        if self.w.pending_close.is_some() || self.w.pending_group.is_some() {
             return Task::none();
         }
         let Some(dialog) = &mut self.w.host_dialog else {
@@ -5847,6 +5873,7 @@ impl App {
         self.w.tab_drag = None;
         let layout = self.strip();
         let x = layout.slot_left(index) - self.w.tab_scroll - titlebar::strip_x(0.0, 0.0);
+        let hosts = self.host_counts(&self.group_action_panes(index));
         let tab = &self.w.tabs[index];
         self.w.tab_menu = Some(tabmenu::State {
             tab: id,
@@ -5861,6 +5888,9 @@ impl App {
             right: index + 1 < self.w.tabs.len(),
             new_window: self.w.tabs.len() > 1,
             group_hosts: self.settings.extras.copy_group_hosts && tab.group.is_some(),
+            hosts: hosts.total > 0,
+            hosts_running: hosts.running > 0,
+            hosts_stopped: hosts.stopped > 0,
             targets: self.move_targets().len() as u8,
             highlight: None,
         });
@@ -5887,6 +5917,7 @@ impl App {
             Choice::ToggleProtect => self.w.tabs[index].protected = !self.w.tabs[index].protected,
             Choice::Duplicate => self.duplicate_tab(index),
             Choice::CopyHosts => return self.copy_group_hosts(index),
+            Choice::Group(action) => return self.group_action(index, action),
             Choice::MoveToNewWindow => return self.move_tab_to(id, None, None),
             Choice::MoveToWindow(target) => {
                 let key = self.move_targets().get(usize::from(target)).copied();
@@ -6970,7 +7001,9 @@ impl App {
             // The field keeps its text while the live host confirmation or the question before
             // closing tabs is open (the Enter that answers the question never sends the line).
             broadcast::Msg::Input(_) | broadcast::Msg::Submit
-                if self.w.pending_run.is_some() || self.w.pending_close.is_some() => {}
+                if self.w.pending_run.is_some()
+                    || self.w.pending_close.is_some()
+                    || self.w.pending_group.is_some() => {}
             broadcast::Msg::Input(value) => {
                 self.w.input_line_focused = true;
                 if let Some(line) = self.tab_mut().input_line.as_mut() {
@@ -7247,24 +7280,10 @@ impl App {
         Some(pane)
     }
 
-    /// Connects every disconnected or ended pane in the broadcast scope of tab
-    /// `tab_index` (all tabs of its group, or the tab alone).
+    /// Connects every disconnected or ended host pane of tab `tab_index`, or of every tab of
+    /// its group in every window ("Reconnect ended connections", see `group_app.rs`).
     fn connect_group(&mut self, tab_index: usize) -> Task<Message> {
-        let ids: Vec<PaneId> = self
-            .scope_tabs(tab_index)
-            .into_iter()
-            .flat_map(|index| {
-                let panes = &self.w.tabs[index].panes;
-                session_state::leaf_handles(panes.layout())
-                    .into_iter()
-                    .filter_map(|handle| panes.get(handle))
-                    .filter(|pane| pane.launch.is_some() && !pane.status.is_running())
-                    .map(|pane| pane.id)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        let tasks: Vec<Task<Message>> = ids.into_iter().map(|id| self.connect_pane(id)).collect();
-        Task::batch(tasks)
+        self.group_action(tab_index, group::GroupAction::ReconnectEnded)
     }
 }
 
@@ -7536,6 +7555,7 @@ impl App {
                 name: list.name,
             })
             .collect();
+        let hosts = self.host_counts(&self.group_action_panes(self.w.active));
         palette_entries::Snapshot {
             keymap: &self.keymap,
             tabs,
@@ -7571,6 +7591,9 @@ impl App {
                 color: self.tab().color,
                 right: self.w.active + 1 < self.w.tabs.len(),
                 group_hosts: self.settings.extras.copy_group_hosts && self.tab().group.is_some(),
+                hosts: hosts.total > 0,
+                hosts_running: hosts.running > 0,
+                hosts_stopped: hosts.stopped > 0,
             },
         }
     }
@@ -8122,7 +8145,7 @@ impl App {
 
     fn snippet_card_message(&mut self, message: snippet_card::Msg) -> Task<Message> {
         // Covered by the close question: the card takes nothing until it is answered.
-        if self.w.pending_close.is_some() {
+        if self.w.pending_close.is_some() || self.w.pending_group.is_some() {
             return Task::none();
         }
         let Some(card) = &mut self.w.snippet_card else {
@@ -8586,6 +8609,7 @@ impl App {
                 Key::Menu,
             ),
             (self.w.pending_close.is_some(), Key::CloseConfirm),
+            (self.w.pending_group.is_some(), Key::GroupConfirm),
             (self.w.pending_paste.is_some(), Key::PasteConfirm),
             (self.w.pending_run.is_some(), Key::RunConfirm),
             (self.w.link_confirm.is_some(), Key::LinkConfirm),

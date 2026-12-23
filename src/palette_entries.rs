@@ -12,6 +12,7 @@
 //! the confirmations and the host checks apply unchanged).
 
 use crate::config::SchemeSetting;
+use crate::group::GroupAction;
 use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
 use crate::session_state::TabColor;
@@ -265,6 +266,12 @@ pub struct TabState {
     pub right: bool,
     /// "Copy host names" is offered (the extra is on and the tab belongs to a group).
     pub group_hosts: bool,
+    /// The tab (or its group, in any window) has host panes: the group actions are offered.
+    pub hosts: bool,
+    /// One of them runs ("Disconnect all").
+    pub hosts_running: bool,
+    /// One of them has ended or is disconnected ("Reconnect ended connections").
+    pub hosts_stopped: bool,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -444,6 +451,30 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Copy host names",
             None,
             Choice::CopyHosts,
+        );
+    }
+    if state.hosts {
+        push(
+            "tab-option:reconnect-all".into(),
+            "Reconnect all",
+            None,
+            Choice::Group(GroupAction::ReconnectAll),
+        );
+    }
+    if state.hosts_stopped {
+        push(
+            "tab-option:reconnect-ended".into(),
+            "Reconnect ended connections",
+            None,
+            Choice::Group(GroupAction::ReconnectEnded),
+        );
+    }
+    if state.hosts_running {
+        push(
+            "tab-option:disconnect-all".into(),
+            "Disconnect all",
+            None,
+            Choice::Group(GroupAction::DisconnectAll),
         );
     }
     for color in TabColor::ALL
@@ -962,12 +993,14 @@ mod tests {
             .unwrap();
         assert_eq!(pin.title, "Pin tab");
         assert_eq!(pin.command, Command::TabChoice(Choice::TogglePin));
+        assert!(!has(&entries, "tab-option:reconnect-all"), "no host panes");
         state.tab = TabState {
             pinned: true,
             protected: true,
             color: Some(TabColor::Copper),
             right: true,
             group_hosts: true,
+            ..TabState::default()
         };
         state.tabs.truncate(1);
         let entries = build(&state);
@@ -990,6 +1023,33 @@ mod tests {
         assert!(!has(&entries, "tab-option:close-others"), "a single tab");
         assert!(has(&entries, "tab-option:close-right"));
         assert_eq!(title("tab-option:copy-hosts"), "Copy host names");
+        assert!(!has(&entries, "tab-option:reconnect-all"));
+        // A tab with host panes offers the group actions that do something now.
+        state.tab.hosts = true;
+        state.tab.hosts_running = true;
+        let entries = build(&state);
+        let command = |id: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .map(|entry| entry.command.clone())
+        };
+        assert_eq!(
+            command("tab-option:reconnect-all"),
+            Some(Command::TabChoice(Choice::Group(GroupAction::ReconnectAll)))
+        );
+        assert_eq!(
+            command("tab-option:disconnect-all"),
+            Some(Command::TabChoice(Choice::Group(
+                GroupAction::DisconnectAll
+            )))
+        );
+        assert_eq!(command("tab-option:reconnect-ended"), None, "nothing ended");
+        state.tab.hosts_running = false;
+        state.tab.hosts_stopped = true;
+        let entries = build(&state);
+        assert!(has(&entries, "tab-option:reconnect-ended"));
+        assert!(!has(&entries, "tab-option:disconnect-all"), "nothing runs");
     }
 
     fn ids(entries: &[PaletteEntry]) -> Vec<&str> {
