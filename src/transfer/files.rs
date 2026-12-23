@@ -878,4 +878,30 @@ mod tests {
         assert_eq!(imported.snippets.unwrap().list[0].name, "Disk");
         assert!(imported.problems.is_empty());
     }
+
+    #[test]
+    fn only_the_newest_backups_are_kept() {
+        let dir = TempDir::new();
+        let backups = dir.0.join("backups");
+        let paths: Vec<PathBuf> = (0..7)
+            .map(|n| write_backup(&backups, b"x", 1_766_500_000 + n).unwrap())
+            .collect();
+        assert!(paths[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(BACKUP_PREFIX));
+        // Other files of the folder are not touched.
+        fs::write(backups.join("notes.txt"), "mine").unwrap();
+        let newest = write_backup(&backups, b"x", 1_766_500_100).unwrap();
+        let names: Vec<String> = fs::read_dir(&backups)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), KEEP_BACKUPS + 1, "{names:?}");
+        assert!(names.contains(&"notes.txt".to_owned()));
+        assert!(!paths[2].exists() && paths[3].exists() && newest.exists());
+        assert_eq!(mode(&newest), 0o600);
+        assert_eq!(mode(&backups), 0o700);
+    }
 }
