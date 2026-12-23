@@ -8,6 +8,12 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [0.8.1] - 2026-12-23
+
+### Fixed
+
+- The VPN value of the performance meter also finds VPNs set up through NetworkManager (openconnect, e.g. Cisco AnyConnect), which use the interface `vpn0`: `vpn*` is now one of the default patterns, and a config that still has the old default list gets the new one.
+
 ## [0.8.0] - 2026-12-23
 
 ### Added
