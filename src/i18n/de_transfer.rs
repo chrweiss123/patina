@@ -195,4 +195,13 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{file} would be larger than allowed; it was not changed.",
         "{file} wäre größer als erlaubt; die Datei wurde nicht geändert.",
     ),
+    // Imported plugins in the install review
+    (
+        "From the import: its rights are asked for again. Only those on by default that the other device allowed are on.",
+        "Aus dem Import: Seine Rechte werden neu abgefragt. Eingeschaltet sind nur die standardmäßig aktiven, die das andere Gerät erlaubt hat.",
+    ),
+    (
+        "More plugins from the import wait for your review: {count}",
+        "Weitere Plugins aus dem Import warten auf deine Prüfung: {count}",
+    ),
 ];

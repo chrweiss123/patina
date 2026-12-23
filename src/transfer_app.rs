@@ -8,16 +8,22 @@
 //! scheme files and `hosts.toml` are written by the background task; the settings, snippets and
 //! layouts come back to the application and take the way of every settings change
 //! (`Message::SettingsChanged`: limits, protected saves, applying).
+//!
+//! Plugins are never installed by the import itself: each one that is new or differs goes
+//! through the install review on the Plugins page, one after another, and its rights are
+//! confirmed again there.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use iced::Task;
 
 use crate::i18n::{fill, tr};
+use crate::plugin_app::FromImport;
 use crate::settings_transfer::{Exported, Request, Snapshot};
 use crate::transfer::files::{self, Applied, Loaded};
+use crate::transfer::imported::PluginImport;
 use crate::transfer::{Area, Mode};
 use crate::{hosts, settings_ui, updater};
 use crate::{App, Message};
@@ -53,6 +59,12 @@ pub(crate) struct State {
     pub(crate) hosts: Option<PathBuf>,
     /// Where the backups before an import go (`None` in tests: no import).
     pub(crate) backups: Option<PathBuf>,
+    /// Imported plugins waiting for the install review, in the order of the file.
+    pub(crate) plugin_queue: VecDeque<PluginImport>,
+    /// The imported plugin whose review is open (or being read, or being installed).
+    pub(crate) reviewing: Option<String>,
+    /// The export file the queued plugins come from (shown in their review).
+    plugin_source: PathBuf,
 }
 
 impl State {
@@ -219,7 +231,10 @@ impl App {
             applied.areas.len(),
             applied.notices.len()
         );
-        self.transfer.loaded = None;
+        let source = match self.transfer.loaded.take() {
+            Some(Ok(loaded)) => loaded.path.clone(),
+            _ => PathBuf::new(),
+        };
         // A color scheme the settings name may be new.
         if applied.themes {
             self.reload_themes();
@@ -233,12 +248,6 @@ impl App {
         }
         if let Some(file) = &applied.hosts {
             self.set_host_notes(&hosts::lists::Notes::new(&file.notes));
-        }
-        if !applied.plugins.is_empty() {
-            log::info!(
-                "import: {} plugins wait for the install review",
-                applied.plugins.len()
-            );
         }
         let summary = fill(
             tr("Imported: {areas}. The previous state was saved as {path}; import that file with “Replace” to go back."),
@@ -254,7 +263,75 @@ impl App {
             self.add_notice(notice.clone());
         }
         self.transfer.imported = Some(lines);
-        task
+        if applied.plugins.is_empty() {
+            return task;
+        }
+        log::info!(
+            "import: {} plugins go to the install review",
+            applied.plugins.len()
+        );
+        let review = self.transfer_review_plugins(applied.plugins.clone(), source);
+        Task::batch([task, review])
+    }
+
+    /// The imported plugins go to the install review one after another, on the Plugins page.
+    fn transfer_review_plugins(
+        &mut self,
+        plugins: Vec<PluginImport>,
+        source: PathBuf,
+    ) -> Task<Message> {
+        if self.plugins.data_dir.is_none() {
+            return Task::none();
+        }
+        self.transfer.plugin_queue = plugins.into();
+        self.transfer.plugin_source = source;
+        self.open_settings();
+        let shown =
+            self.settings_message(settings_ui::Message::Select(settings_ui::Category::Plugins));
+        let next = self.transfer_next_plugin();
+        self.plugin_page_refresh();
+        Task::batch([shown, next])
+    }
+
+    /// Reads the next imported plugin for its review (none left: the queue is done).
+    fn transfer_next_plugin(&mut self) -> Task<Message> {
+        let Some(plugin) = self.transfer.plugin_queue.pop_front() else {
+            self.transfer.reviewing = None;
+            if self.plugins.review.is_none() {
+                self.plugins.imported = None;
+            }
+            return Task::none();
+        };
+        self.transfer.reviewing = Some(plugin.name);
+        let from = FromImport {
+            granted: plugin.granted,
+            waiting: self.transfer.plugin_queue.len(),
+        };
+        let source = self.transfer.plugin_source.clone();
+        self.plugin_inspect_bytes(plugin.archive, source, from)
+    }
+
+    /// The install review may have ended: the plugin was installed (or could not be), the review
+    /// was put aside, or the plugin could not be read (`error`). While imported plugins wait, the
+    /// next one goes to the review. (A plugin file opened meanwhile took the place of the
+    /// imported plugin under review: that one is left out.)
+    pub(crate) fn transfer_review_ended(&mut self, error: Option<&str>) -> Task<Message> {
+        if self.plugins.review.is_some() || self.plugins.inspecting {
+            return Task::none();
+        }
+        let Some(name) = self.transfer.reviewing.take() else {
+            return Task::none();
+        };
+        // The error is the imported plugin's only if its review was not replaced.
+        let error = error.filter(|_| self.plugins.imported.is_some());
+        if let Some(error) = error {
+            log::warn!("import: plugin {name} not installed: {error}");
+            self.add_notice(fill(
+                tr("The plugin {name} cannot be imported: {error}"),
+                &[("name", &name), ("error", error)],
+            ));
+        }
+        self.transfer_next_plugin()
     }
 
     /// An export file dropped on the window: the settings open on Export & Import and read it.
@@ -298,9 +375,14 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::plugin::{fixtures, install, Right};
+    use crate::plugin_app;
+    use crate::settings_plugins::{self, Msg as PluginMsg};
     use crate::settings_transfer::{self, Msg as PageMsg};
     use crate::settings_ui::Message as UiMessage;
     use crate::test_dir::TempDir;
+    use crate::transfer::imported::plugin_hash;
+    use crate::transfer::merge::tests::{current, imported};
 
     fn app() -> App {
         App::with_shell(Some(crate::test_env::shell())).0
@@ -467,6 +549,177 @@ mod tests {
             .as_ref()
             .is_some_and(|lines| lines.len() == 1));
         assert!(!dir.0.join("hosts.toml").exists());
+    }
+
+    /// A plugin of an export file (unsigned), asking for `rights`; the other device granted
+    /// `granted`.
+    fn plugin_import(name: &str, rights: &[&str], granted: &[Right]) -> PluginImport {
+        let manifest = fixtures::manifest(name, rights, &[]);
+        PluginImport {
+            name: name.into(),
+            archive: fixtures::unsigned(&manifest, fixtures::WASM),
+            version: "1.0.0".into(),
+            signed: false,
+            granted: granted.iter().copied().collect(),
+            hash: plugin_hash(&manifest, fixtures::WASM),
+        }
+    }
+
+    /// An app whose import of `file` (with these plugins) is done.
+    fn imported_plugins(app: &mut App, file: &Path, plugins: Vec<PluginImport>) {
+        app.transfer.loaded = Some(Ok(Arc::new(Loaded {
+            imported: imported(),
+            current: current(),
+            source: files::shown(file),
+            path: file.to_owned(),
+        })));
+        app.transfer.importing = true;
+        let applied = Applied {
+            settings: None,
+            hosts: None,
+            themes: false,
+            plugins,
+            areas: vec![Area::Plugins],
+            backup: file.with_file_name("before-import-1.patina-export"),
+            notices: Vec::new(),
+        };
+        let _ = app.update(Message::Transfer(Msg::Imported(Arc::new(Ok(applied)))));
+    }
+
+    /// The background work of the review, as the task runs it (the module is not compiled).
+    fn reviewed(app: &mut App, plugin: &PluginImport, file: &Path) {
+        let data = app.plugins.data_dir.clone().expect("a data folder");
+        let review = install::inspect_bytes(&plugin.archive, file, &data);
+        assert!(review.is_ok(), "{review:?}");
+        let _ = app.update(Message::Plugin(plugin_app::Msg::Reviewed(Arc::new(review))));
+    }
+
+    fn plugin_page(app: &App) -> &settings_plugins::State {
+        &app.settings_dialog.as_ref().expect("the dialog").plugins
+    }
+
+    fn rights(list: &[Right]) -> BTreeSet<Right> {
+        list.iter().copied().collect()
+    }
+
+    #[test]
+    fn imported_plugins_are_reviewed_one_after_another() {
+        let dir = TempDir::new();
+        let data = dir.0.join("plugins");
+        let file = dir.0.join("other.patina-export");
+        let mut app = app();
+        app.plugins.data_dir = Some(data.clone());
+        // Putting aside a review that is not of an import changes nothing here.
+        let _ = app.plugin_request(settings_plugins::Request::CancelReview);
+        assert!(app.transfer.reviewing.is_none());
+        let alpha = plugin_import(
+            "alpha",
+            &["palette", "hosts", "screen.read"],
+            &[Right::Palette, Right::ScreenRead],
+        );
+        let beta = plugin_import("beta", &["snippets", "status"], &[Right::Snippets]);
+        imported_plugins(&mut app, &file, vec![alpha.clone(), beta.clone()]);
+        // The settings show the Plugins page; the first plugin is read for its review.
+        let dialog = app.settings_dialog.as_ref().expect("the dialog");
+        assert_eq!(dialog.category, settings_ui::Category::Plugins);
+        assert!(app.plugins.inspecting && plugin_page(&app).data.inspecting);
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("alpha"));
+        assert_eq!(app.transfer.plugin_queue.len(), 1);
+        assert!(app.transfer.loaded.is_none());
+        reviewed(&mut app, &alpha, &file);
+        // Its rights are confirmed again: of what the other device granted, only the right that
+        // is on by default anyway is on; reading the screen is not.
+        assert_eq!(app.plugin_review_defaults(), rights(&[Right::Palette]));
+        let info = plugin_page(&app).data.review.clone().expect("the review");
+        assert_eq!(info.imported, Some(1));
+        assert!(info.source.contains("other.patina-export"), "{info:?}");
+        assert_eq!(plugin_page(&app).review_rights(), rights(&[Right::Palette]));
+        let _ = settings_plugins::view(plugin_page(&app), &app.settings);
+        // Put aside: the next plugin is read.
+        let _ = app.update(Message::Settings(UiMessage::Plugins(
+            PluginMsg::ReviewCancel,
+        )));
+        assert!(app.plugins.review.is_none() && app.plugins.inspecting);
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("beta"));
+        assert!(app.transfer.plugin_queue.is_empty());
+        reviewed(&mut app, &beta, &file);
+        assert_eq!(app.plugin_review_defaults(), rights(&[Right::Snippets]));
+        assert_eq!(
+            app.plugin_snapshot().review.map(|info| info.imported),
+            Some(Some(0))
+        );
+        // Unsigned: nothing is installed before the box is ticked and "Install" pressed.
+        assert!(!plugin_page(&app).may_install());
+        let _ = app.update(Message::Settings(UiMessage::Plugins(
+            PluginMsg::ReviewInstall,
+        )));
+        assert!(app.plugins.review.is_some());
+        let _ = app.update(Message::Settings(UiMessage::Plugins(
+            PluginMsg::ReviewTrust(true),
+        )));
+        let _ = app.update(Message::Settings(UiMessage::Plugins(
+            PluginMsg::ReviewInstall,
+        )));
+        assert!(app.plugins.review.is_none());
+        // Installing is still running: the queue waits for it.
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("beta"));
+        assert!(install::list(&data).0.is_empty());
+        let _ = app.update(Message::Plugin(plugin_app::Msg::Changed(Arc::new(Ok(
+            "beta".into(),
+        )))));
+        assert!(app.transfer.reviewing.is_none() && app.plugins.imported.is_none());
+        assert!(!app.plugins.inspecting);
+    }
+
+    #[test]
+    fn an_imported_plugin_that_cannot_be_read_or_installed_is_reported() {
+        let dir = TempDir::new();
+        let file = dir.0.join("other.patina-export");
+        let mut app = app();
+        app.plugins.data_dir = Some(dir.0.join("plugins"));
+        let plugins = vec![
+            plugin_import("alpha", &["palette"], &[]),
+            plugin_import("beta", &["palette"], &[]),
+            plugin_import("gamma", &["palette"], &[]),
+        ];
+        imported_plugins(&mut app, &file, plugins.clone());
+        let _ = app.update(Message::Plugin(plugin_app::Msg::Reviewed(Arc::new(Err(
+            "broken module".into(),
+        )))));
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.contains("alpha") && notice.contains("broken module")));
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("beta"));
+        // Nothing the other device granted: nothing is on, not even the harmless right.
+        reviewed(&mut app, &plugins[1], &file);
+        assert!(app.plugin_review_defaults().is_empty());
+        let _ = app.plugin_install(rights(&[Right::Palette]), true);
+        let _ = app.update(Message::Plugin(plugin_app::Msg::Changed(Arc::new(Err(
+            "disk full".into(),
+        )))));
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.contains("beta") && notice.contains("disk full")));
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("gamma"));
+    }
+
+    #[test]
+    fn without_a_plugins_folder_no_plugin_is_reviewed() {
+        let dir = TempDir::new();
+        let mut app = app();
+        app.plugins.data_dir = None;
+        let file = dir.0.join("other.patina-export");
+        imported_plugins(
+            &mut app,
+            &file,
+            vec![plugin_import("alpha", &["palette"], &[])],
+        );
+        assert!(app.transfer.reviewing.is_none() && app.transfer.plugin_queue.is_empty());
+        assert!(!app.plugins.inspecting);
+        assert!(app.settings_dialog.is_none());
+        assert!(app.transfer.imported.is_some());
     }
 
     #[test]

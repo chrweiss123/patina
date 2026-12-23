@@ -406,6 +406,8 @@ pub struct Loaded {
     pub current: Current,
     /// The file (shown).
     pub source: String,
+    /// The file as it was opened (the source of its plugins in the install review).
+    pub path: PathBuf,
 }
 
 /// What an import changed.
@@ -518,6 +520,7 @@ pub fn load(path: &Path, sources: &Sources) -> Result<Loaded, String> {
         imported,
         current,
         source: shown(path),
+        path: path.to_owned(),
     })
 }
 

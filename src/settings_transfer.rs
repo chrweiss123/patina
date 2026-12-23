@@ -624,6 +624,7 @@ mod tests {
             imported: imported(),
             current: current(),
             source: "/tmp/a.patina-export".into(),
+            path: "/tmp/a.patina-export".into(),
         })
     }
 

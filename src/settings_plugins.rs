@@ -133,6 +133,9 @@ pub struct ReviewInfo {
     pub rights: Vec<Right>,
     /// The rights that are on before the user changes anything.
     pub defaults: BTreeSet<Right>,
+    /// From an export file: how many plugins of it wait for the review after this one (`None`:
+    /// a plugin file).
+    pub imported: Option<usize>,
 }
 
 /// Why no plugin runs at all.
@@ -631,6 +634,18 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         )));
     }
     rows.push(muted(fill(tr("File: {path}"), &[("path", &review.source)])));
+    if let Some(waiting) = review.imported {
+        rows.push(muted(
+            tr("From the import: its rights are asked for again. Only those on by default that the other device allowed are on.")
+                .to_owned(),
+        ));
+        if waiting > 0 {
+            rows.push(muted(fill(
+                tr("More plugins from the import wait for your review: {count}"),
+                &[("count", &waiting.to_string())],
+            )));
+        }
+    }
     rows.extend(trust_rows(state, &review.trust));
     rows.push(overlay::section_label(tr("What it may do")));
     rows.extend(right_rows(&review.rights, &granted, |right, on| {
@@ -885,6 +900,7 @@ mod tests {
                 Right::Network,
             ],
             defaults: [Right::Palette].into(),
+            imported: None,
         }
     }
 

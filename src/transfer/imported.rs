@@ -29,10 +29,6 @@ pub struct ThemeImport {
 pub struct PluginImport {
     pub name: String,
     /// The plugin archive as it was exported.
-    #[allow(
-        dead_code,
-        reason = "read by the install review of imported plugins (next step)"
-    )]
     pub archive: Vec<u8>,
     pub version: String,
     pub signed: bool,
