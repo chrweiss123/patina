@@ -117,7 +117,7 @@ pub(crate) fn check_link(text: &str, uri: &str) {
         // What the opener gets is still a valid link to the same host.
         let escaped = links::for_opener(uri);
         assert!(
-            links::validate_link(&escaped).is_ok(),
+            links::validate_escaped(&escaped).is_ok(),
             "the escaped link is refused: {uri:?} -> {escaped:?}"
         );
         assert_eq!(
