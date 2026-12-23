@@ -16,25 +16,41 @@ fn check_manifest(manifest: &Manifest) {
     let mut ids = BTreeSet::new();
     for command in &manifest.commands {
         assert!(valid_name(&command.id), "command id {:?}", command.id);
-        assert!(ids.insert(&command.id), "command id twice: {:?}", command.id);
+        assert!(
+            ids.insert(&command.id),
+            "command id twice: {:?}",
+            command.id
+        );
         for title in std::iter::once(&command.title).chain(&command.title_de) {
             assert!(title.chars().count() <= manifest::MAX_TITLE);
-            assert!(!title.chars().any(crate::cleantext::is_hidden), "hidden: {title:?}");
+            assert!(
+                !title.chars().any(crate::cleantext::is_hidden),
+                "hidden: {title:?}"
+            );
         }
     }
     let rights: BTreeSet<Right> = manifest.rights.iter().copied().collect();
     assert_eq!(rights.len(), manifest.rights.len(), "a right twice");
-    for text in [&manifest.title, &manifest.author, &manifest.description, &manifest.version]
-        .into_iter()
-        .chain(&manifest.title_de)
-        .chain(&manifest.description_de)
+    for text in [
+        &manifest.title,
+        &manifest.author,
+        &manifest.description,
+        &manifest.version,
+    ]
+    .into_iter()
+    .chain(&manifest.title_de)
+    .chain(&manifest.description_de)
     {
         assert!(!text.is_empty() && text.trim() == text.as_str());
-        assert!(!text.chars().any(crate::cleantext::is_hidden), "hidden: {text:?}");
+        assert!(
+            !text.chars().any(crate::cleantext::is_hidden),
+            "hidden: {text:?}"
+        );
         assert!(text.chars().count() <= manifest::MAX_DESCRIPTION);
     }
     assert!(
-        manifest.status_interval == 0 || manifest::STATUS_INTERVAL.contains(&manifest.status_interval)
+        manifest.status_interval == 0
+            || manifest::STATUS_INTERVAL.contains(&manifest.status_interval)
     );
 }
 
@@ -118,10 +134,14 @@ pub fn plugin_output(data: &[u8]) {
                             assert!(*call != Call::Status, "a status call sends text");
                             assert!(api::send_text_ok(text));
                             assert!(text.len() <= api::MAX_SEND);
-                            assert!(!text.chars().any(|c| c.is_control() && c != '\n' && c != '\t'));
+                            assert!(!text
+                                .chars()
+                                .any(|c| c.is_control() && c != '\n' && c != '\t'));
                         }
                         Action::Status { text, secs } => {
-                            assert!(!text.is_empty() && text.chars().count() <= api::MAX_STATUS_CHARS);
+                            assert!(
+                                !text.is_empty() && text.chars().count() <= api::MAX_STATUS_CHARS
+                            );
                             assert!(!text.chars().any(crate::cleantext::is_hidden));
                             assert!(api::STATUS_SECS.contains(secs));
                         }

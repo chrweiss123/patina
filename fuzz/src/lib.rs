@@ -30,8 +30,8 @@ mod patina {
     pub mod boxdraw;
     pub mod broadcast;
     pub mod changelog;
-    pub mod clock;
     pub mod cleantext;
+    pub mod clock;
     pub mod colors;
     pub mod config;
     pub mod connection;
@@ -125,8 +125,8 @@ mod readings;
 mod stream;
 
 pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
-pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use images::{kitty_graphics, sixel};
+pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use plugin_files::{plugin_archive, plugin_manifest, plugin_output};
 pub use readings::meter;
 pub use stream::terminal;

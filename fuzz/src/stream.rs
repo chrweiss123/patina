@@ -120,7 +120,10 @@ impl Sink for FuzzSink {
 
     fn start_decode(&mut self, cut: graphics::Cut) -> bool {
         let prepared = graphics::prepare(cut, &IMAGE_LIMITS);
-        assert!(self.0.decoded.replace(Some(prepared)).is_none(), "one image at a time");
+        assert!(
+            self.0.decoded.replace(Some(prepared)).is_none(),
+            "one image at a time"
+        );
         // The decoder asks for a pass when it is done.
         self.0.wake.set(true);
         true
@@ -371,7 +374,10 @@ pub fn terminal(data: &[u8]) {
     let _ = session.copy_text(false);
     // Without prompts: never more text than the plain copy (only prompts and spaces go).
     if let (Some(stripped), Some(plain)) = (session.copy_text(true), session.copy_text(false)) {
-        assert!(stripped.len() <= plain.len(), "copying without prompts added text");
+        assert!(
+            stripped.len() <= plain.len(),
+            "copying without prompts added text"
+        );
     }
 
     // A resize to another width, looked at right before and after as the app does it
@@ -424,7 +430,10 @@ fn check_images<T>(images: &graphics::Shared, term: &Term<T>, size: GridSize) {
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line};
     let mut store = images.store();
-    assert!(store.bytes() <= IMAGE_LIMITS.pane_budget, "over the pane budget");
+    assert!(
+        store.bytes() <= IMAGE_LIMITS.pane_budget,
+        "over the pane budget"
+    );
     assert!(IMAGE_BYTES.load(std::sync::atomic::Ordering::Relaxed) <= IMAGE_LIMITS.global_budget);
     assert!(store.image_count() <= IMAGE_LIMITS.max_images);
     assert!(store.placement_count() <= IMAGE_LIMITS.max_placements);
@@ -438,7 +447,10 @@ fn check_images<T>(images: &graphics::Shared, term: &Term<T>, size: GridSize) {
                 assert!(col0 <= col, "an image cell left of its start");
                 if let Some((placement, image)) = store.lookup(placement) {
                     assert!(row <= IMAGE_LIMITS.max_rows);
-                    assert!(image.width <= IMAGE_LIMITS.max_side && image.height <= IMAGE_LIMITS.max_side);
+                    assert!(
+                        image.width <= IMAGE_LIMITS.max_side
+                            && image.height <= IMAGE_LIMITS.max_side
+                    );
                     assert!(placement.size.0 > 0.0 && placement.size.1 > 0.0);
                 }
             }

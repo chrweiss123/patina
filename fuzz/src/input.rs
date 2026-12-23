@@ -249,7 +249,10 @@ pub fn text_tools(data: &[u8]) {
 
     let fence = copyfmt::fence_for(text);
     assert!(fence.len() >= 3 && fence.bytes().all(|b| b == b'`'));
-    assert!(!text.contains(fence.as_str()), "fence {fence} inside the text");
+    assert!(
+        !text.contains(fence.as_str()),
+        "fence {fence} inside the text"
+    );
     let block = copyfmt::markdown_block(text, "");
     assert!(block.starts_with(fence.as_str()) && block.ends_with(fence.as_str()));
 }

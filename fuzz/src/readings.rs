@@ -57,7 +57,10 @@ pub fn meter(data: &[u8]) {
         }
         1 => {
             let info = sample::parse_meminfo(text);
-            for share in [info.used_percent(), info.swap_percent()].into_iter().flatten() {
+            for share in [info.used_percent(), info.swap_percent()]
+                .into_iter()
+                .flatten()
+            {
                 assert!((0.0..=100.0).contains(&share), "{share}");
             }
         }
@@ -101,7 +104,10 @@ pub fn meter(data: &[u8]) {
         }
         9 => {
             // Formatters keep their widths for any number.
-            let bytes: [u8; 8] = rest.get(..8).and_then(|b| b.try_into().ok()).unwrap_or([0; 8]);
+            let bytes: [u8; 8] = rest
+                .get(..8)
+                .and_then(|b| b.try_into().ok())
+                .unwrap_or([0; 8]);
             let n = u64::from_le_bytes(bytes);
             let f = f64::from_bits(n);
             assert!(sample::fmt_bytes(f).chars().count() <= 4);
@@ -114,7 +120,11 @@ pub fn meter(data: &[u8]) {
         _ => {
             // Whole samples over files that all hold the input.
             let settings = MeterSettings {
-                items: Item::ALL.iter().filter(|i| **i != Item::Gpu && **i != Item::GpuTemp).map(Item::id).collect(),
+                items: Item::ALL
+                    .iter()
+                    .filter(|i| **i != Item::Gpu && **i != Item::GpuTemp)
+                    .map(Item::id)
+                    .collect(),
                 ..MeterSettings::default()
             };
             let plan = Plan::new(&settings, which % 2 == 0);

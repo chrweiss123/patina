@@ -113,7 +113,9 @@ skipped there; CI runs them with
 `ci/perf.py` compares the start time, idle CPU, output speed and memory of
 Patina binaries in a headless sway (`python3 ci/perf.py --binary
 branch=target/release/patina --binary old=/usr/bin/patina --gate old`; it uses
-only temporary folders).
+only temporary folders). The CI job "Coverage" runs the tests with
+`cargo llvm-cov` and lists the coverage of the critical files against their
+floors in `.github/coverage-floors.txt`.
 
 ## Keyboard shortcuts
 
@@ -1571,8 +1573,8 @@ Nothing ticks while no animation runs.
 
 Patina is developed with AI assistance (Claude Code). The maintainer plans the
 features, makes the decisions, reviews the changes and tests them. The checks in
-CI (tests, stress tests, a performance comparison with earlier releases, clippy,
-rustfmt, cargo-deny, cargo-audit, fuzzing; see
+CI (tests, test coverage, stress tests, a performance comparison with earlier
+releases, clippy, rustfmt, cargo-deny, cargo-audit, fuzzing; see
 [`SECURITY.md`](SECURITY.md)) run on every change.
 
 ## License

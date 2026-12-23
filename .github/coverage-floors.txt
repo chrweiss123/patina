@@ -1,0 +1,76 @@
+# Line coverage floors of the critical files, read by ci/coverage-summary.sh in the CI job
+# "Coverage": "<path> <minimum line %>". A file below its floor gets a warning in the job, the
+# job itself never fails for coverage.
+#
+# Provisional: these are the targets of the coverage plan, not measured values yet. Once a CI
+# run has measured them, a file above its target gets the measured value minus 2 points
+# (rounded down); a file below gets tests, or a lower floor with the reason next to it.
+
+# Parsers of untrusted input
+src/osc133.rs 85
+src/tap.rs 85
+src/userhost.rs 85
+src/hyperlinks.rs 85
+src/links.rs 85
+src/urlhost.rs 85
+src/keymap.rs 85
+src/hosts/ssh_config.rs 85
+src/hosts/paste.rs 85
+src/hosts/lists.rs 85
+src/themefile.rs 85
+src/graphics/kitty.rs 85
+src/graphics/sixel.rs 85
+src/graphics/decode.rs 85
+src/graphics/mod.rs 85
+src/meter/sample.rs 85
+src/instance.rs 85
+src/plugin/manifest.rs 85
+src/plugin/archive.rs 85
+
+# Updater (the network glue is not run by the tests)
+src/updater.rs 70
+
+# Configuration and files
+src/config.rs 85
+src/profiles.rs 85
+src/snippets.rs 85
+src/layouts.rs 85
+src/hosts/files.rs 85
+src/logging.rs 85
+src/recorder.rs 75
+
+# Session and windows
+src/session_state.rs 85
+src/session.rs 70
+src/windows.rs 70
+
+# Broadcast and the live-host guard
+src/broadcast.rs 85
+src/guard.rs 85
+src/group.rs 85
+
+# Snippets bound to hosts
+src/snippet_scope.rs 90
+src/snippet_card.rs 90
+
+# Paste and copy cleanup
+src/cleantext.rs 90
+src/keys.rs 85
+src/selection_text.rs 85
+src/copyfmt.rs 85
+
+# Plugins: runtime, rights, rate limits, action log
+src/plugin/mod.rs 75
+src/plugin/api.rs 75
+src/plugin/install.rs 75
+src/plugin/trust.rs 75
+src/plugin/limits.rs 75
+src/plugin/actlog.rs 75
+src/plugin/source.rs 75
+src/plugin_app.rs 75
+
+# Smaller pieces of 0.8 (host links, progress reports, quit signals)
+src/hostlinks.rs 85
+src/progress.rs 85
+# The signal handler itself only runs on a real signal; the tests cover the pipe around it.
+src/quit_signal.rs 60

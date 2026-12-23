@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# On every push: test, run the stress tests, check formatting and clippy, build, build and check
+# On every push: test, measure the test coverage, run the stress tests, check formatting and
+# clippy, build, build and check
 # the example plugins, compare the performance with earlier releases, create packages and check
 # them on target systems, and check the dependencies (licences, sources, known advisories).
 # On a v* tag: additionally sign and publish as a GitHub release.
@@ -29,6 +30,9 @@ env:
   CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
   CARGO_AUDIT_VERSION: '0.23.0'
   CARGO_AUDIT_SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+  # Coverage only (job coverage): a pinned cargo-llvm-cov release binary, verified checksum.
+  CARGO_LLVM_COV_VERSION: '0.9.4'
+  CARGO_LLVM_COV_SHA256: bbb821cd0a04d712d80a667724b86139373fdf534e51cdbf158ece6d90613267
   # Release build only (job build): rustup-init of a pinned rustup version, verified checksum.
   RUSTUP_VERSION: '1.29.4'
   RUSTUP_INIT_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
@@ -57,6 +61,62 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: cargo test --locked -- --test-threads=1
+
+  coverage:
+    name: Coverage
+    # The unit tests once more, instrumented (cargo-llvm-cov): line, function and region
+    # coverage per file in the job summary, a warning for every file below its floor in
+    # .github/coverage-floors.txt, the full reports as an artifact. Informative: it never
+    # fails for low coverage, and releases do not wait for it.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Only the registry: the instrumented build lives in target/llvm-cov-target.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry
+          key: coverage-${{ hashFiles('Cargo.lock') }}
+      - name: Set up Rust
+        # llvm-tools-preview of the same toolchain matches its LLVM.
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component llvm-tools-preview && rustup default "$RUST_TOOLCHAIN"
+      - name: Install cargo-llvm-cov (pinned version, verified checksum)
+        run: |
+          curl -fsSL -o cov.tar.gz \
+            "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz"
+          echo "$CARGO_LLVM_COV_SHA256  cov.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tools"
+          tar -xzf cov.tar.gz -C "$RUNNER_TEMP/tools" cargo-llvm-cov
+          rm cov.tar.gz
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Install zsh and fish (their shell-integration tests run when present)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish
+      - name: Run the tests with coverage
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo llvm-cov --locked --no-report -- --test-threads=1
+      - name: Reports
+        run: |
+          # Translations, the test folder helper and the stress scenarios (run in their own
+          # job, ignored here) are left out.
+          ignore='(^|/)(i18n/de_[a-z_]+\.rs|test_dir\.rs|stress/)'
+          cargo llvm-cov report --ignore-filename-regex "$ignore" --lcov --output-path lcov.info
+          cargo llvm-cov report --ignore-filename-regex "$ignore" --json --summary-only --output-path cov.json
+          cargo llvm-cov report --ignore-filename-regex "$ignore" --html --output-dir cov-html
+          cargo llvm-cov report --ignore-filename-regex "$ignore" --summary-only --show-missing-lines > missing.txt
+          ci/coverage-summary.sh cov.json .github/coverage-floors.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: coverage
+          path: |
+            lcov.info
+            cov.json
+            missing.txt
+            cov-html/
+          if-no-files-found: ignore
+          retention-days: 30
 
   stress:
     name: Stress tests
@@ -126,6 +186,8 @@ jobs:
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy && rustup default "$RUST_TOOLCHAIN"
       - name: Check formatting
         run: cargo fmt --all --check
+      - name: Check formatting of the fuzz crate
+        run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - name: Run clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
