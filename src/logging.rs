@@ -150,6 +150,20 @@ pub fn iso_time(unix_secs: u64) -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
 }
 
+/// `2026-12-22T04:15:00+01:00` for seconds since the Unix epoch, as local time `offset` seconds
+/// east of UTC (RFC 3339; the offset always written, `+00:00` for UTC).
+pub fn iso_time_with_offset(unix_secs: u64, offset: i32) -> String {
+    let shifted = (unix_secs as i64).saturating_add(i64::from(offset)).max(0) as u64;
+    let (y, mo, d, h, mi, s) = crate::clock::civil(shifted);
+    let sign = if offset < 0 { '-' } else { '+' };
+    let minutes = offset.unsigned_abs() / 60;
+    format!(
+        "{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}{sign}{:02}:{:02}",
+        minutes / 60,
+        minutes % 60
+    )
+}
+
 /// `20261222-031500` for seconds since the Unix epoch (UTC), for file names.
 pub fn file_stamp(unix_secs: u64) -> String {
     let (y, mo, d, h, mi, s) = crate::clock::civil(unix_secs);
@@ -632,6 +646,24 @@ mod tests {
         assert_eq!(iso_time(951_782_400), "2000-02-29T00:00:00Z");
         assert_eq!(iso_time(951_868_800), "2000-03-01T00:00:00Z");
         assert_eq!(iso_time(4_102_444_799), "2099-12-31T23:59:59Z");
+        // With the local offset: east, west, half hours, across midnight and the year.
+        assert_eq!(
+            iso_time_with_offset(1_797_909_300, 3600),
+            "2026-12-22T04:15:00+01:00"
+        );
+        assert_eq!(
+            iso_time_with_offset(1_797_909_300, 0),
+            "2026-12-22T03:15:00+00:00"
+        );
+        assert_eq!(
+            iso_time_with_offset(1_797_909_300, -(3 * 3600 + 1800)),
+            "2026-12-21T23:45:00-03:30"
+        );
+        assert_eq!(
+            iso_time_with_offset(4_102_444_799, 5 * 3600 + 2700),
+            "2100-01-01T05:44:59+05:45"
+        );
+        assert_eq!(iso_time_with_offset(0, -3600), "1970-01-01T00:00:00-01:00");
     }
 
     #[test]

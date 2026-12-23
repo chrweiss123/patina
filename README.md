@@ -467,7 +467,8 @@ itself, is not part of broadcast and is not restored with the session.
   recorded; one line, `[full-screen program: output not recorded]`, marks each
   switch.
 * The file starts with `# Patina output log`, the pane name or host as shown,
-  the start time (UTC) and the Patina version, and ends with
+  the start time (local time with its offset from UTC, e.g.
+  `2026-12-23T05:26:40+01:00`) and the Patina version, and ends with
   `# Recording ended <time>`. Names look like `<pane or host>-<YYYYmmdd-HHMMSS>.log`
   (UTC; the name is reduced to letters, digits, `.`, `_` and `-`). A file is
   never overwritten and a symbolic link in its place is never followed: a

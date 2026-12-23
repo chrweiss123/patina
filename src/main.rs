@@ -8167,7 +8167,12 @@ impl App {
             &[("path", &shown)],
         );
         let started = self.with_strip_update(id, |pane| {
-            let header = recorder::header(pane.name.as_deref(), pane.host.as_deref(), now);
+            let header = recorder::header(
+                pane.name.as_deref(),
+                pane.host.as_deref(),
+                now,
+                clock::local_offset(now),
+            );
             let result = pane.session.start_recording(Box::new(file), header);
             if result.is_ok() {
                 pane.recording = Some(RecordingInfo {

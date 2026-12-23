@@ -763,8 +763,9 @@ pub fn sweep(
     Ok(deleted)
 }
 
-/// The first lines of a log: what was recorded, where and since when.
-pub fn header(pane_name: Option<&str>, host: Option<&str>, started: u64) -> String {
+/// The first lines of a log: what was recorded, where and since when (local time with its
+/// offset from UTC, `offset` seconds east; file names stay in UTC, so they sort).
+pub fn header(pane_name: Option<&str>, host: Option<&str>, started: u64, offset: i32) -> String {
     let mut text = String::from("# Patina output log\n");
     match (pane_name, host) {
         (None, None) => text.push_str("# Pane: (unnamed)\n"),
@@ -777,14 +778,20 @@ pub fn header(pane_name: Option<&str>, host: Option<&str>, started: u64) -> Stri
             }
         }
     }
-    text.push_str(&format!("# Started: {}\n", logging::iso_time(started)));
+    text.push_str(&format!(
+        "# Started: {}\n",
+        logging::iso_time_with_offset(started, offset)
+    ));
     text.push_str(&format!("# Patina {}\n\n", env!("CARGO_PKG_VERSION")));
     text
 }
 
-/// `# Recording ended <time>`.
-pub fn footer(ended: u64) -> String {
-    format!("# Recording ended {}\n", logging::iso_time(ended))
+/// `# Recording ended <time>` (local time with its offset, like the header).
+pub fn footer(ended: u64, offset: i32) -> String {
+    format!(
+        "# Recording ended {}\n",
+        logging::iso_time_with_offset(ended, offset)
+    )
 }
 
 /// A name or host as one safe line of the header.
@@ -1086,7 +1093,8 @@ fn write_loop(
     if let Some(reason) = shared.reason() {
         out.write_all(format!("# Recording stopped early: {reason}\n").as_bytes())?;
     }
-    out.write_all(footer(logging::now_secs()).as_bytes())?;
+    let ended = logging::now_secs();
+    out.write_all(footer(ended, crate::clock::local_offset(ended)).as_bytes())?;
     out.flush()?;
     out.get_mut().sync()
 }
@@ -1759,19 +1767,23 @@ mod tests {
 
     #[test]
     fn header_and_footer_say_what_was_recorded() {
-        let text = header(Some("build"), Some("web-01"), 1_798_000_000);
+        let text = header(Some("build"), Some("web-01"), 1_798_000_000, 3600);
         assert_eq!(
             text,
-            format!("# Patina output log\n# Pane: build\n# Host: web-01\n# Started: 2026-12-23T04:26:40Z\n# Patina {}\n\n", env!("CARGO_PKG_VERSION"))
+            format!("# Patina output log\n# Pane: build\n# Host: web-01\n# Started: 2026-12-23T05:26:40+01:00\n# Patina {}\n\n", env!("CARGO_PKG_VERSION"))
         );
-        assert!(header(None, None, 0).contains("# Pane: (unnamed)\n"));
-        assert!(!header(None, Some("h"), 0).contains("Pane:"));
+        assert!(header(None, None, 0, 0).contains("# Pane: (unnamed)\n"));
+        assert!(!header(None, Some("h"), 0, 0).contains("Pane:"));
         // Control characters of a name never break the header apart.
-        let odd = header(Some("a\nb\u{1b}[31m\u{202e}c\u{200b}"), None, 0);
+        let odd = header(Some("a\nb\u{1b}[31m\u{202e}c\u{200b}"), None, 0, 0);
         assert_eq!(odd.lines().nth(1), Some("# Pane: ab[31mc"));
         assert_eq!(
-            footer(1_798_000_000),
-            "# Recording ended 2026-12-23T04:26:40Z\n"
+            footer(1_798_000_000, 0),
+            "# Recording ended 2026-12-23T04:26:40+00:00\n"
+        );
+        assert_eq!(
+            footer(1_798_000_000, -5 * 3600),
+            "# Recording ended 2026-12-22T23:26:40-05:00\n"
         );
     }
 
@@ -1821,7 +1833,7 @@ mod tests {
         let recording = start(
             &slot,
             Box::new(sink.clone()),
-            header(Some("p"), None, 0),
+            header(Some("p"), None, 0, 0),
             false,
         )
         .unwrap();
@@ -1830,7 +1842,9 @@ mod tests {
         assert_eq!(recording.stop(), None);
         let text = sink.text();
         assert!(
-            text.starts_with("# Patina output log\n# Pane: p\n# Started: 1970-01-01T00:00:00Z\n"),
+            text.starts_with(
+                "# Patina output log\n# Pane: p\n# Started: 1970-01-01T00:00:00+00:00\n"
+            ),
             "{text}"
         );
         let body = text.split_once("\n\n").unwrap().1;
@@ -1839,7 +1853,12 @@ mod tests {
             body.starts_with("hello\nworld\n# Recording ended 20"),
             "{body:?}"
         );
-        assert!(body.ends_with("Z\n"));
+        // Local time with its offset: `...+01:00` or `...-05:00`.
+        let tail = &body.as_bytes()[body.len() - 7..];
+        assert!(
+            matches!(tail[0], b'+' | b'-') && tail[3] == b':' && tail[6] == b'\n',
+            "{body:?}"
+        );
         // After the stop nothing more is taken.
         feed(&slot, b"late");
         assert!(!sink.text().contains("late"));
