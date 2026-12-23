@@ -91,6 +91,7 @@ impl App {
             panes,
             running: counts.running,
             live: counts.live_running,
+            focus: focus::Ring::starting_at(0),
         })
     }
 
@@ -119,8 +120,8 @@ impl App {
     }
 
     /// Opens the question before a group action ends running connections (Cancel has the
-    /// focus). Menus and the cards that take typing close first; fields under it lose the
-    /// keyboard focus, so nothing typed now lands in them.
+    /// focus, in the question's own ring). Menus and the cards that take typing close first;
+    /// fields under it lose the keyboard focus, so nothing typed now lands in them.
     fn ask_group(&mut self, pending: PendingGroup) -> Task<Message> {
         self.w.menu = None;
         self.w.profile_menu = None;
@@ -131,7 +132,6 @@ impl App {
         self.w.all_search = None;
         self.w.picker = None;
         self.w.pending_group = Some(pending);
-        self.w.confirm_focus = focus::Ring::starting_at(0);
         focus::clear(focus::Scope::GroupConfirm);
         if self.takes_text_focus() {
             focus::release_text()
@@ -167,8 +167,11 @@ impl App {
         if matches!(key, Key::Named(Named::Escape)) {
             return self.group_confirm_message(CloseMsg::Cancel);
         }
+        let Some(pending) = self.w.pending_group.as_mut() else {
+            return Task::none();
+        };
         match focus::card_key(
-            &mut self.w.confirm_focus,
+            &mut pending.focus,
             focus::Scope::GroupConfirm,
             key,
             modifiers,
@@ -478,6 +481,37 @@ mod tests {
         assert!(app.w.pending_group.is_none());
         // "Reconnect all" now asks nothing either and connects them all.
         choose(&mut app, index, GroupAction::ReconnectAll);
+        assert!(app.w.pending_group.is_none());
+        assert!(ids
+            .iter()
+            .all(|id| status(&app, *id) == connection::Status::Running));
+    }
+
+    #[test]
+    fn the_group_question_keeps_cancel_under_the_close_question() {
+        let mut app = app();
+        launch_script(&mut app, "read line");
+        let index = open_group(&mut app, &["k1", "k2"]);
+        let ids = app.group_action_panes(index);
+        choose(&mut app, index, GroupAction::DisconnectAll);
+        assert!(app.w.pending_group.is_some());
+        // The question before a protected tab closes comes on top; Tab moves its ring to
+        // "Close", Escape keeps everything.
+        let tab = app.w.tabs[index].id;
+        let _ = app.ask_close(tabmenu::PendingClose::new(
+            vec![tab],
+            tabmenu::CloseWhy::Tab("g".to_owned()),
+        ));
+        let _ = app.view();
+        let _ = app.update(press(Named::Tab));
+        assert_eq!(app.w.confirm_focus.shown(), Some(1));
+        let _ = app.update(press(Named::Escape));
+        assert!(app.w.pending_close.is_none());
+        // The group question still has Cancel: Enter keeps every connection.
+        let pending = app.w.pending_group.clone().expect("still asking");
+        assert_eq!(pending.focus.current(), Some(0));
+        let _ = app.view();
+        let _ = app.update(press(Named::Enter));
         assert!(app.w.pending_group.is_none());
         assert!(ids
             .iter()

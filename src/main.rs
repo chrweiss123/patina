@@ -5289,7 +5289,7 @@ impl App {
                 group::confirm_dialog(
                     pending,
                     appear(anim::Key::GroupConfirm),
-                    win.confirm_focus.shown(),
+                    pending.focus.shown(),
                 )
                 .map(Message::GroupConfirm),
             );

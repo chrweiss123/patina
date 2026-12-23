@@ -207,6 +207,9 @@ pub struct PendingGroup {
     /// How many of them run now, and how many of those are live hosts.
     pub running: usize,
     pub live: usize,
+    /// The keyboard focus on its buttons (Cancel first). Its own: the question before
+    /// protected tabs close can come on top and moves the ring of the other questions.
+    pub focus: focus::Ring,
 }
 
 /// The question in the header of the card.
@@ -471,6 +474,7 @@ mod tests {
             panes: (1..=running as u64).collect(),
             running,
             live,
+            focus: focus::Ring::starting_at(0),
         }
     }
 
