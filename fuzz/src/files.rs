@@ -59,6 +59,17 @@ pub fn session_json(data: &[u8]) {
         "the active tab is out of range"
     );
 
+    if !clean.windows.is_empty() {
+        let counts = clean.window_counts();
+        assert!(counts.len() > 1, "one window is written without windows");
+        assert!(counts.iter().all(|&tabs| tabs > 0), "a window without tabs");
+        assert_eq!(counts.iter().sum::<usize>(), clean.tabs.len());
+        assert!(clean
+            .windows
+            .iter()
+            .all(|window| window.active < window.tabs));
+    }
+
     // Saving and loading again changes nothing.
     let saved = serde_json::to_string(&clean).expect("a snapshot can be written");
     let reread = serde_json::from_str::<Snapshot>(&saved).expect("a written snapshot reads back");

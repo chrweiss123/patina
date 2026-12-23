@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// At most this many windows are open at the same time.
-pub(crate) const MAX_WINDOWS: usize = 16;
+pub(crate) const MAX_WINDOWS: usize = crate::session_state::MAX_WINDOWS;
 
 /// Longest title of a window's visible tab in the tab menu, in characters.
 const TARGET_TITLE_CHARS: usize = 28;
@@ -84,6 +84,12 @@ impl App {
         self.windows().find(|win| win.key == key)
     }
 
+    fn win_mut(&mut self, key: WinKey) -> Option<&mut Win> {
+        std::iter::once(&mut self.w)
+            .chain(self.parked.iter_mut())
+            .find(|win| win.key == key)
+    }
+
     /// The window with the `iced` id `id`.
     pub(crate) fn key_of(&self, id: iced::window::Id) -> Option<WinKey> {
         self.windows()
@@ -132,10 +138,7 @@ impl App {
     pub(crate) fn make_current(&mut self, key: WinKey) {
         self.serial += 1;
         let serial = self.serial;
-        if let Some(win) = std::iter::once(&mut self.w)
-            .chain(self.parked.iter_mut())
-            .find(|win| win.key == key)
-        {
+        if let Some(win) = self.win_mut(key) {
             win.serial = serial;
             self.current = key;
         }
@@ -199,23 +202,114 @@ impl App {
     /// Opens a window that shows `tab`, of the size of the acting window; it becomes the current
     /// window.
     pub(crate) fn add_window(&mut self, tab: Tab) -> Task<Message> {
-        let key = WinKey(self.next_win);
-        self.next_win += 1;
         let size = Size::new(self.w.window_width, self.w.window_height);
-        let mut win = Win::new(key);
-        (win.window_width, win.window_height) = (size.width, size.height);
-        win.anim_seen.active = tab.id;
-        win.anims.set_enabled(self.animations_wanted());
-        win.tabs.push(tab);
-        let (id, open) = iced::window::open(Self::window_settings(size));
-        win.window = Some(id);
+        let (key, open) = self.park_window(vec![tab], 0, size, false);
         // The new window gets the keyboard focus (the window system says so soon too).
         self.w.focused = false;
         self.close_tab_menus();
-        self.parked.push(win);
         self.make_current(key);
+        if let Some(win) = self.win_mut(key) {
+            win.focused = true;
+        }
         log::info!("window opened ({} now)", self.window_count());
-        open.discard()
+        open
+    }
+
+    /// Opens a window of `size` with `tabs` (`active` shown) behind the others; maximised if
+    /// `maximized`. `tabs` must not be empty.
+    fn park_window(
+        &mut self,
+        tabs: Vec<Tab>,
+        active: usize,
+        size: Size,
+        maximized: bool,
+    ) -> (WinKey, Task<Message>) {
+        let key = WinKey(self.next_win);
+        self.next_win += 1;
+        let mut win = Win::new(key);
+        (win.window_width, win.window_height) = (size.width, size.height);
+        win.active = if active < tabs.len() { active } else { 0 };
+        win.anim_seen.active = tabs
+            .get(win.active)
+            .map_or(win.anim_seen.active, |tab| tab.id);
+        win.anims.set_enabled(self.animations_wanted());
+        win.tabs = tabs;
+        win.focused = false;
+        let (id, open) = iced::window::open(Self::window_settings(size));
+        win.window = Some(id);
+        self.parked.push(win);
+        let open = open.then(move |id| {
+            if maximized {
+                iced::window::maximize(id, true)
+            } else {
+                Task::none()
+            }
+        });
+        (key, open)
+    }
+
+    /// After a session with several windows was restored into the acting window: the tabs from
+    /// `first` on (from the snapshot indices `restored`) go to the windows of `snapshot`, the
+    /// first window's tabs stay. A window whose tabs all failed to start stays closed; if the
+    /// acting window has none, the next window's tabs take its place.
+    pub(crate) fn restore_windows(
+        &mut self,
+        first: usize,
+        restored: &[usize],
+        snapshot: &session_state::Snapshot,
+    ) -> Task<Message> {
+        let counts = snapshot.window_counts();
+        let parts = &snapshot.windows;
+        if counts.len() < 2 || first > self.w.tabs.len() {
+            return Task::none();
+        }
+        let mut starts = Vec::with_capacity(counts.len());
+        let mut owner = Vec::new();
+        for (window, &count) in counts.iter().enumerate() {
+            starts.push(owner.len());
+            owner.extend(std::iter::repeat_n(window, count));
+        }
+        let mut groups: Vec<Vec<(usize, Tab)>> =
+            std::iter::repeat_with(Vec::new).take(parts.len()).collect();
+        for (&saved, tab) in restored.iter().zip(self.w.tabs.split_off(first)) {
+            let window = owner.get(saved).copied().unwrap_or(0);
+            groups[window].push((saved, tab));
+        }
+        let shown_of = |window: usize, tabs: &[(usize, Tab)]| {
+            let shown = starts[window] + parts[window].active;
+            tabs.iter()
+                .position(|(saved, _)| *saved == shown)
+                .unwrap_or(0)
+        };
+        let mut tasks = Vec::new();
+        for (window, tabs) in groups.into_iter().enumerate() {
+            if tabs.is_empty() {
+                continue;
+            }
+            let part = &parts[window];
+            if window == 0 || self.w.tabs.is_empty() {
+                // Into the first window: `active` points at its shown tab already (or else
+                // at that of the window whose tabs take its place).
+                let shown = shown_of(window, &tabs);
+                if window > 0 {
+                    self.w.active = first + shown;
+                }
+                self.w.tabs.extend(tabs.into_iter().map(|(_, tab)| tab));
+                continue;
+            }
+            let shown = shown_of(window, &tabs);
+            let size = Size::new(
+                part.width.unwrap_or(self.w.window_width),
+                part.height.unwrap_or(self.w.window_height),
+            );
+            let tabs = tabs.into_iter().map(|(_, tab)| tab).collect();
+            tasks.push(self.park_window(tabs, shown, size, part.maximized).1);
+        }
+        if self.w.active >= self.w.tabs.len() {
+            self.w.active = 0;
+        }
+        log::info!("session: {} window(s) restored", self.window_count());
+        Task::batch(tasks)
     }
 
     /// The acting window is to close (its close button, the window system): with protected tabs
@@ -496,6 +590,19 @@ impl App {
 }
 
 impl Win {
+    /// What the session keeps of the window besides its tabs.
+    pub(crate) fn snap(&self) -> session_state::WindowSnap {
+        let side = |value: f32| (value > 0.0).then_some(value);
+        session_state::WindowSnap {
+            tabs: self.tabs.len(),
+            active: self.active,
+            width: side(self.window_width),
+            height: side(self.window_height),
+            maximized: self.maximized,
+            dropdown: false,
+        }
+    }
+
     /// The visible tab.
     pub(crate) fn tab(&self) -> &Tab {
         &self.tabs[self.active]
@@ -882,6 +989,51 @@ mod tests {
         let (mut app, _first, _second) = two_windows();
         let _ = app.run_action(crate::keymap::Action::NewTab);
         assert_eq!(app.snapshot().tabs.len(), 3);
+    }
+
+    #[test]
+    fn a_session_with_several_windows_opens_them_again() {
+        let dir = crate::test_dir::TempDir::sub("windows-session");
+        let file = dir.join("session.json");
+        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
+        app.w.window = Some(iced::window::Id::unique());
+        let first = app.w.key;
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let _ = app.update(Message::WindowResized(Size::new(1100.0, 640.0)));
+        let second = app.open_window_for_test();
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let _ = app.update(Message::WindowResized(Size::new(900.0, 500.0)));
+        app.make_acting(second);
+        app.w.active = 1;
+        app.make_acting(first);
+        app.w.active = 0;
+        let snapshot = app.snapshot();
+        assert_eq!(snapshot.window_counts(), [2, 3]);
+        assert_eq!(
+            (snapshot.windows[1].width, snapshot.windows[1].height),
+            (Some(900.0), Some(500.0))
+        );
+        app.save_session();
+        drop(app);
+        let (app, _) = App::with_state(shell(), Some(file.clone()), true);
+        assert_eq!(app.window_count(), 2);
+        let keys = app.window_keys();
+        assert_eq!(app.w.key, keys[0], "the first window is the one at start");
+        let other = app.win(keys[1]).unwrap();
+        assert_eq!((app.w.tabs.len(), other.tabs.len()), (2, 3));
+        assert_eq!((app.w.active, other.active), (0, 1));
+        assert_eq!((other.window_width, other.window_height), (900.0, 500.0));
+        assert!(other.window.is_some() && !other.focused);
+        assert_eq!(app.snapshot().window_counts(), [2, 3]);
+        // One window again: the file is that of one window.
+        let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
+        app.make_acting(app.window_keys()[1]);
+        let _ = app.close_window();
+        assert_eq!(app.window_count(), 1);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("windows"), "{text}");
     }
 
     fn pane_ids(app: &App, key: WinKey, tab: TabId) -> Vec<PaneId> {

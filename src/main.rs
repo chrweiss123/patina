@@ -1132,12 +1132,16 @@ impl App {
         let snapshot = restore
             .then(|| app.state_file.as_deref().and_then(session_state::load))
             .flatten();
+        let mut windows = Task::none();
         if let Some(snapshot) = &snapshot {
-            app.restore_tabs(snapshot, size);
+            let first = app.w.tabs.len();
+            let restored = app.restore_tabs(snapshot, size);
+            // The tabs of the other windows go to windows of their own.
+            windows = app.restore_windows(first, &restored, snapshot);
             app.last_saved = Some(snapshot.clone());
             log::info!(
                 "session restored: {} of {} tab(s) opened",
-                app.w.tabs.len(),
+                restored.len(),
                 snapshot.tabs.len()
             );
         } else if restore && app.state_file.is_some() {
@@ -1166,7 +1170,7 @@ impl App {
         // Programs are told about focus changes from now on, not about the start.
         app.focus_reported = app.focus_holder();
         app.booted = true;
-        (app, Task::stream(events))
+        (app, Task::batch([Task::stream(events), windows]))
     }
 
     /// Rebuilds the remembered tabs, split layouts and panes. A plain pane gets a
@@ -1175,7 +1179,10 @@ impl App {
     /// process that shows its host and waits for "Connect"; nothing connects by
     /// itself. The tabs of a saved host group form one group again (with a fresh
     /// id); broadcast starts off everywhere. Tabs whose panes cannot start are skipped.
-    fn restore_tabs(&mut self, snapshot: &session_state::Snapshot, size: GridSize) {
+    ///
+    /// Returns the index in the snapshot of every tab added, in order.
+    fn restore_tabs(&mut self, snapshot: &session_state::Snapshot, size: GridSize) -> Vec<usize> {
+        let mut restored = Vec::new();
         let home = envpath::home();
         let mut groups = std::collections::HashMap::new();
         for indices in session_state::groups(snapshot) {
@@ -1246,7 +1253,9 @@ impl App {
             tab.group = groups.get(&index).cloned();
             tab.set_options(saved.options.clone());
             self.w.tabs.push(tab);
+            restored.push(index);
         }
+        restored
     }
 
     /// The current layout, ready to be written. A host pane keeps its connection
@@ -1254,9 +1263,14 @@ impl App {
     /// its broadcast exclusion; a group tab keeps its title and group.
     fn snapshot(&self) -> session_state::Snapshot {
         let tabs = self.ordered_tabs().map(Self::tab_snap).collect();
-        let first = self.window_keys()[0];
-        let active = self.win(first).map_or(0, |win| win.active);
-        session_state::Snapshot::new(active, tabs)
+        let windows: Vec<_> = self
+            .window_keys()
+            .into_iter()
+            .filter_map(|key| self.win(key))
+            .map(Win::snap)
+            .collect();
+        let active = windows.first().map_or(0, |window| window.active);
+        session_state::Snapshot::new(active, tabs).with_windows(windows)
     }
 
     /// The tabs of the acting window only (a copy of a tab, "Save window as layout").
@@ -1339,7 +1353,7 @@ impl App {
                 .ordered_tabs()
                 .map(|tab| !tab.layouts.contains(&start))
                 .collect();
-            snapshot = layouts::keep_tabs(snapshot, &keep);
+            snapshot = snapshot.keep_tabs(&keep);
         }
         if self.last_saved.as_ref() == Some(&snapshot) {
             return;
@@ -4177,8 +4191,7 @@ impl App {
         let appear = |key: anim::Key| win.anims.value(key, now, 1.0);
         let several = tab.panes.len() > 1;
         // While a pane is dragged by its name, every pane of the tab gets the drop overlay.
-        let dragged = self
-            .w
+        let dragged = win
             .pane_drag
             .filter(|drag| drag.is_active() && drag.tab == tab.id);
         let dragged_name = dragged
@@ -4420,8 +4433,7 @@ impl App {
                 pinned: tab.pinned,
                 shift: left - layout.slot_left(slot)
                     + win.anims.value(anim::Key::TabShift(tab.id), now, 0.0),
-                lifted: self
-                    .w
+                lifted: win
                     .tab_drag
                     .is_some_and(|drag| drag.is_active() && drag.tab == tab.id),
                 color: tab.color,
@@ -4446,8 +4458,7 @@ impl App {
                 maximized: win.maximized,
                 broadcast,
                 search_open: win.focused().search.is_some(),
-                rename: self
-                    .w
+                rename: win
                     .tab_rename
                     .as_ref()
                     .map(|(tab, rename)| titlebar::TabRename {
@@ -11720,6 +11731,7 @@ mod tests {
             }),
         };
         let snapshot = Snapshot {
+            windows: Vec::new(),
             version: session_state::VERSION,
             active: 1,
             tabs: vec![

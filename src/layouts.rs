@@ -462,24 +462,6 @@ pub fn start(
     }
 }
 
-/// The snapshot with only the tabs for which `keep` says so (missing entries: kept); the
-/// active tab follows (the first one if it is left out). With "Both" the tabs of the start
-/// layout are not written to the session: the start layout brings them back.
-pub fn keep_tabs(snapshot: Snapshot, keep: &[bool]) -> Snapshot {
-    let active = snapshot.active;
-    let mut kept_active = 0;
-    let mut tabs = Vec::new();
-    for (index, tab) in snapshot.tabs.into_iter().enumerate() {
-        if keep.get(index).copied().unwrap_or(true) {
-            if index == active {
-                kept_active = tabs.len();
-            }
-            tabs.push(tab);
-        }
-    }
-    Snapshot::new(kept_active, tabs)
-}
-
 // ---------------------------------------------------------------------------
 // Split trees as text
 // ---------------------------------------------------------------------------
@@ -1574,21 +1556,21 @@ mod tests {
         let mut three = snapshot.clone();
         three.tabs.push(snapshot.tabs[0].clone());
         three.active = 2;
-        let kept = keep_tabs(three.clone(), &[false, true, true]);
+        let kept = three.clone().keep_tabs(&[false, true, true]);
         assert_eq!((kept.tabs.len(), kept.active), (2, 1));
-        let kept = keep_tabs(three.clone(), &[true, true, false]);
+        let kept = three.clone().keep_tabs(&[true, true, false]);
         assert_eq!(
             (kept.tabs.len(), kept.active),
             (2, 0),
             "the active tab is left out"
         );
-        let kept = keep_tabs(three.clone(), &[false]);
+        let kept = three.clone().keep_tabs(&[false]);
         assert_eq!(
             (kept.tabs.len(), kept.active),
             (2, 1),
             "missing entries are kept"
         );
-        assert!(keep_tabs(three, &[false; 3]).tabs.is_empty());
+        assert!(three.keep_tabs(&[false; 3]).tabs.is_empty());
     }
 
     // --- the file ---
