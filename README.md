@@ -1467,7 +1467,8 @@ saved tabs do not fit together comes back as plain tabs.
 The state is written to `$XDG_STATE_HOME/patina/session.json`, by default
 `~/.local/state/patina/session.json` (directory mode 700, file mode 600),
 when you close the window, when Patina is ended with SIGTERM or SIGHUP (for
-example at logout) and every few seconds while something changes. At
+example at logout; a second signal two or more seconds later ends a Patina
+that hangs at once) and every few seconds while something changes. At
 the next start it is restored if "Restore session" is on. A directory that no
 longer exists falls back to your home directory; an unreadable or foreign
 file is ignored and a single fresh tab opens. Closing the last pane with

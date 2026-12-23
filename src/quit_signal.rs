@@ -4,15 +4,17 @@
 //! the session and finish the recordings, as closing the last window does.
 //!
 //! The handler only writes one byte to a pipe (`write` is async-signal-safe). A thread reads
-//! the pipe and hands each signal to the app as a message ([`messages`]). A second signal
-//! while the first is still being handled ends Patina at once (the default action), so a
-//! Patina that hangs can still be stopped with another `kill`.
+//! the pipe and hands each signal to the app as a message ([`messages`]). A repeat that comes
+//! [`BURST`] or more after the first signal ends Patina at once (the default action), so a
+//! Patina that hangs can still be stopped with another `kill`. Repeats within that time are
+//! one burst and are ignored: systemd sends SIGHUP right after SIGTERM, and a shell forwards
+//! SIGHUP while its session is being stopped; neither may cut the save short.
 //!
 //! SIGINT (Ctrl+C in the terminal Patina was started from) keeps its default: it ends
 //! Patina at once, as a developer expects.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use iced::futures::channel::mpsc;
@@ -23,8 +25,10 @@ const SIGNALS: [libc::c_int; 2] = [libc::SIGTERM, libc::SIGHUP];
 
 /// The write end of the pipe (-1 before [`install`]); never closed while the process runs.
 static WRITE_FD: AtomicI32 = AtomicI32::new(-1);
-/// Set by the first signal; a second one gets the default action.
-static RECEIVED: AtomicBool = AtomicBool::new(false);
+/// When the first signal came (CLOCK_MONOTONIC in ns, at least 1); 0 before it.
+static FIRST_AT: AtomicU64 = AtomicU64::new(0);
+/// A repeat this long or longer after the first signal ends Patina at once.
+const BURST: u64 = 2_000_000_000;
 /// The signals for the app, taken once by [`messages`].
 static INBOX: Mutex<Option<mpsc::UnboundedReceiver<()>>> = Mutex::new(None);
 
@@ -42,19 +46,54 @@ fn notify(fd: libc::c_int) {
     }
 }
 
+/// What a quit signal does.
+#[derive(Debug, PartialEq, Eq)]
+enum Action {
+    /// The first one: the app quits cleanly.
+    Notify,
+    /// A repeat in the same burst: the clean quit is already under way.
+    Ignore,
+    /// A repeat well after the first: Patina hangs, the default action ends it.
+    Kill,
+}
+
+/// Decides about a signal at `now` (ns, monotonic) and remembers the first one in `first`.
+/// Lock-free (one compare-exchange), so it may run in the signal handler.
+fn decide(first: &AtomicU64, now: u64) -> Action {
+    let now = now.max(1);
+    match first.compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst) {
+        Ok(_) => Action::Notify,
+        Err(at) if now.saturating_sub(at) >= BURST => Action::Kill,
+        Err(_) => Action::Ignore,
+    }
+}
+
+/// CLOCK_MONOTONIC in ns. Async-signal-safe (`clock_gettime` is on the POSIX list).
+fn monotonic_ns() -> u64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is valid for the write; CLOCK_MONOTONIC always exists on Linux.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    (ts.tv_sec as u64)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(ts.tv_nsec as u64)
+}
+
 extern "C" fn on_signal(signal: libc::c_int) {
     // SAFETY: `__errno_location` returns the calling thread's errno; it is saved and restored
     // around the handler, so the interrupted code sees its own value.
     let errno = unsafe { *libc::__errno_location() };
-    if RECEIVED.swap(true, Ordering::SeqCst) {
+    match decide(&FIRST_AT, monotonic_ns()) {
+        Action::Notify => notify(WRITE_FD.load(Ordering::SeqCst)),
+        Action::Ignore => {}
         // SAFETY: `signal` and `raise` are async-signal-safe; the default action ends the
         // process.
-        unsafe {
+        Action::Kill => unsafe {
             libc::signal(signal, libc::SIG_DFL);
             libc::raise(signal);
-        }
-    } else {
-        notify(WRITE_FD.load(Ordering::SeqCst));
+        },
     }
     // SAFETY: as above.
     unsafe { *libc::__errno_location() = errno };
@@ -173,6 +212,24 @@ mod tests {
         unsafe { libc::close(read_fd) };
         // Nothing is written to a descriptor that was never opened.
         notify(-1);
+    }
+
+    #[test]
+    fn a_second_signal_kills_only_well_after_the_first() {
+        let first = AtomicU64::new(0);
+        let t = 5_000_000_000;
+        assert_eq!(decide(&first, t), Action::Notify);
+        // systemd's SIGHUP right after SIGTERM, a shell's SIGHUP a moment later.
+        assert_eq!(decide(&first, t + 1_000), Action::Ignore);
+        assert_eq!(decide(&first, t + BURST - 1), Action::Ignore);
+        // Patina hangs: a later `kill` ends it.
+        assert_eq!(decide(&first, t + BURST), Action::Kill);
+        assert_eq!(decide(&first, t + 3 * BURST), Action::Kill);
+        // A clock read of 0 still counts as a first signal.
+        let zero = AtomicU64::new(0);
+        assert_eq!(decide(&zero, 0), Action::Notify);
+        assert_eq!(decide(&zero, 0), Action::Ignore);
+        assert!(monotonic_ns() > 0);
     }
 
     #[test]
