@@ -644,6 +644,8 @@ mod tests {
     #[test]
     fn vpn_state_from_flags_and_operstate() {
         assert!(vpn_up("0x1091\n", "unknown\n"));
+        // vpn0 of NetworkManager's openconnect (AnyConnect): a tun device, up, state unknown.
+        assert!(vpn_up("0x1091", "unknown"));
         assert!(vpn_up("0x1003", "up"));
         assert!(!vpn_up("0x1002", "up"), "not IFF_UP");
         assert!(!vpn_up("0x1003", "down"));

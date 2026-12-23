@@ -616,8 +616,8 @@ fn sources_section(state: &State) -> Element<'_, Message> {
         vec![
             setting(
                 tr("VPN interfaces").to_owned(),
-                hint(Field::Vpn, tr("Patterns with * and ?, separated by commas. The VPN counts as connected while one of them is up.").to_owned()),
-                text_field(Field::Vpn, "cscotun*, tun*, wg*"),
+                hint(Field::Vpn, tr("Patterns with * and ?, separated by commas, e.g. vpn* for NetworkManager VPNs (openconnect, AnyConnect). The VPN counts as connected while one of them is up.").to_owned()),
+                text_field(Field::Vpn, "cscotun*, tun*, vpn*, wg*"),
             ),
             setting(
                 tr("Network interfaces").to_owned(),
@@ -740,7 +740,7 @@ mod tests {
         let mut state = State::new();
         let settings = Settings::default();
         state.open_with(&settings, &FakeFs::default());
-        assert_eq!(state.texts[0], "cscotun*, tun*, wg*");
+        assert_eq!(state.texts[0], "cscotun*, tun*, vpn*, wg*");
         assert_eq!(
             state.update(Msg::Text(Field::Vpn, "wg*, ppp0".into()), &settings),
             None
