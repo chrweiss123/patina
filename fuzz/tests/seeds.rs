@@ -200,3 +200,8 @@ fn plugin_manifest() {
 fn plugin_output() {
     run("plugin_output", patina_fuzz::plugin_output);
 }
+
+#[test]
+fn plugin_fetch() {
+    run("plugin_fetch", patina_fuzz::plugin_fetch);
+}

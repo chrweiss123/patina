@@ -1,0 +1,1 @@
+{"fetch":[{"id":"alarms","method":"GET","url":"https://alarms.example.com/api/v1/alarms?state=open","headers":{"accept":"application/json"},"secret":true},{"id":"post","method":"post","url":"https://x.test:8443/q?a=1","body":"{\"n\":1}","headers":{"x-trace":"1","content-type":"application/json"}}],"state":"page 2 tok3n-XYZ"}
