@@ -219,6 +219,19 @@ impl App {
         let Some(id) = self.w.window.take() else {
             return Task::none();
         };
+        // Its questions end as if cancelled: a tab whose shell ended and that stays gets a new
+        // shell, a plugin's held text counts as declined.
+        let mut restarts = Vec::new();
+        if let Some(pending) = self.w.pending_close.take() {
+            restarts = pending
+                .ended
+                .iter()
+                .map(|tab| self.restart_shell(*tab))
+                .collect();
+        }
+        if let Some(pending) = self.w.pending_run.take() {
+            self.plugin_answered(&pending, false);
+        }
         let win = &mut self.w;
         win.focused = false;
         win.menu = None;
@@ -228,9 +241,7 @@ impl App {
         win.tab_drag = None;
         win.pane_drag = None;
         win.hovered_tab = None;
-        win.pending_close = None;
         win.pending_paste = None;
-        win.pending_run = None;
         win.link_confirm = None;
         win.snippet_scope_confirm = None;
         win.snippet_card = None;
@@ -263,7 +274,8 @@ impl App {
             self.make_current(next);
         }
         log::info!("dropdown window hidden");
-        Task::batch([settings, iced::window::close(id)])
+        restarts.extend([settings, iced::window::close(id)]);
+        Task::batch(restarts)
     }
 
     /// The size and position of the dropdown window as it opens now.
@@ -637,6 +649,31 @@ mod tests {
             .collect();
         assert!(tabs.contains(&boot_tab), "the boot tab survives: {tabs:?}");
         assert!(!tabs.contains(&moved), "{tabs:?}");
+    }
+
+    #[test]
+    fn hiding_cancels_the_question_of_an_ended_protected_tab_and_restarts_its_shell() {
+        let mut app = app();
+        toggle(&mut app);
+        let key = dropdown(&app).key;
+        assert_eq!(app.w.key, key);
+        app.w.tabs[0].protected = true;
+        let old = app.w.tab().panes.iter().next().unwrap().1.id;
+        let _ = app.update(Message::Term(old, crate::TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::Term(old, crate::TermEvent::Exit(None)));
+        let tab = dropdown(&app).tab().id;
+        let asked = dropdown(&app).pending_close.as_ref().expect("asked");
+        assert_eq!(asked.ended, [tab]);
+        toggle(&mut app);
+        assert!(dropdown(&app).hidden());
+        assert!(dropdown(&app).pending_close.is_none());
+        toggle(&mut app);
+        let win = dropdown(&app);
+        assert_eq!(win.tabs.len(), 1, "the protected tab stays");
+        let pane = win.tab().panes.iter().next().unwrap().1;
+        assert_ne!(pane.id, old, "a new shell runs in it");
+        assert!(pane.status.is_running());
+        assert!(app.any_pane(old).is_none());
     }
 
     /// A Patina without the instance socket (single instance off, `--new-instance`, no

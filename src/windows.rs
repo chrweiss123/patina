@@ -52,7 +52,8 @@ pub(crate) fn in_window(id: iced::window::Id, message: Message) -> Message {
 /// one of its own (a paste, a dialog's or card's answer, a focus query): `route` would otherwise
 /// give it to the current window, which on Wayland need not be the one the user works in (a
 /// tab was moved, the focus did not follow). Messages of a pane, of the settings dialog and of
-/// the whole app stay as they are.
+/// the whole app stay as they are; so does a plugin's answer, which `route` gives to the window
+/// that has its pane now.
 pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
     let own = matches!(
         message,
@@ -70,10 +71,6 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::TabMenu(_)
             | Message::ProfileMenu(_)
             | Message::CloseConfirm(_)
-            | Message::Plugin(crate::plugin_app::Msg::Reply {
-                kind: crate::plugin_app::Kind::Command,
-                ..
-            })
     );
     if own {
         Message::For(key, Box::new(message))
@@ -215,6 +212,15 @@ impl App {
             | Message::RecordingStop(pane) => Some(*pane),
             _ => None,
         };
+        // A plugin's answer goes where its pane is now, and is never dropped: it also ends the
+        // plugin's "busy" (the window it came from may be gone).
+        if let Message::Plugin(crate::plugin_app::Msg::Reply {
+            pane: Some(pane), ..
+        }) = &message
+        {
+            let key = self.owner_of(*pane).unwrap_or(self.current);
+            return Some((key, message));
+        }
         let key = match pane {
             Some(pane) => self.owner_of(pane)?,
             None if matches!(message, Message::Settings(_) | Message::SettingsClick) => self

@@ -1610,6 +1610,30 @@ mod tests {
     }
 
     #[test]
+    fn a_held_text_counts_as_declined_when_the_dropdown_window_hides() {
+        use crate::instance::{Command, Request};
+        let mut app = app_with(&["palette", "pane.send"]);
+        app.w.window = Some(iced::window::Id::unique());
+        let toggle = |app: &mut App| {
+            let _ = app.update(Message::Instance(Request::new(Command::ToggleDropdown)));
+        };
+        toggle(&mut app);
+        assert!(app.w.dropdown);
+        let id = app.focused().id;
+        app.focused_mut().live = true;
+        send(&mut app, id, "active", "uptime");
+        assert!(app.w.pending_run.is_some(), "asks first");
+        toggle(&mut app);
+        let win = app.windows().find(|win| win.dropdown).unwrap();
+        assert!(win.hidden() && win.pending_run.is_none());
+        assert_eq!(
+            outcomes(&app, Right::PaneSend),
+            [Outcome::Held, Outcome::Declined]
+        );
+        assert_eq!(app.any_pane(id).unwrap().line.line(), "", "nothing typed");
+    }
+
+    #[test]
     fn broadcast_asks_first_and_next_wraps() {
         let mut app = app_with(&["palette", "pane.send"]);
         let first = app.focused().id;
@@ -1814,6 +1838,51 @@ mod tests {
         let mut app = app_with(&["palette", "screen.read"]);
         let _ = app.run_plugin_command("demo", "go");
         assert_eq!(outcomes(&app, Right::ScreenRead), [Outcome::Ok]);
+    }
+
+    #[test]
+    fn a_commands_answer_follows_its_pane_and_ends_the_busy_state_when_its_window_is_gone() {
+        use crate::instance::{Command, Request};
+        let mut app = app_with(&["palette", "pane.send"]);
+        app.w.window = Some(iced::window::Id::unique());
+        let first = app.w.key;
+        let open = |app: &mut App| {
+            let _ = app.update(Message::Instance(Request::new(Command::OpenWindow)));
+            assert_ne!(app.w.key, first);
+            app.w.key
+        };
+        let answer = |pane: PaneId, json: &str| {
+            Message::Plugin(Msg::Reply {
+                plugin: "demo".to_owned(),
+                kind: Kind::Command,
+                pane: Some(pane),
+                result: Ok(json.as_bytes().to_vec()),
+            })
+        };
+        // Started in a second window, which closes before the answer comes.
+        let second = open(&mut app);
+        let pane = app.focused().id;
+        let _ = app.run_plugin_command("demo", "go");
+        assert!(app.plugins.list[0].busy);
+        let id = app.w.window.unwrap();
+        let _ = app.update(crate::windows::in_window(id, Message::CloseRequested));
+        assert!(app.win(second).is_none());
+        let late = crate::windows::for_window(second, answer(pane, r#"{"actions":[]}"#));
+        let _ = app.update(late);
+        assert!(!app.plugins.list[0].busy, "the answer was not dropped");
+        // Started in a third window, whose tab moved to the first one meanwhile.
+        let third = open(&mut app);
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let pane = app.focused().id;
+        let tab = app.tab().id;
+        let _ = app.run_plugin_command("demo", "go");
+        let _ = app.move_tab_to(tab, Some(first), None);
+        assert!(app.win(third).is_some());
+        let send = r#"{"actions":[{"send":{"to":"active","text":"ls"}}]}"#;
+        let _ = app.update(crate::windows::for_window(third, answer(pane, send)));
+        assert!(!app.plugins.list[0].busy);
+        assert_eq!(app.any_pane(pane).unwrap().line.line(), "ls");
+        assert_eq!(outcomes(&app, Right::PaneSend), [Outcome::Sent]);
     }
 
     #[test]
