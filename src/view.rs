@@ -287,6 +287,8 @@ pub struct ViewState {
     last_click: Option<(Instant, GridPoint, u8)>,
     /// Fractions of lines from scrolling that have not been applied yet.
     wheel_remainder: f32,
+    /// Fractions of sideways wheel notches (tilting wheel, touchpad) not reported yet.
+    wheel_remainder_side: f32,
     /// Ctrl is held (URLs are then highlighted and clickable).
     ctrl: bool,
     /// Whether Shift is held (the mouse then belongs to the terminal, not the program).
@@ -512,7 +514,15 @@ impl Program<ViewEvent> for TerminalView<'_> {
         state.wheel_remainder += lines;
         let steps = state.wheel_remainder.trunc();
         state.wheel_remainder -= steps;
-        if steps == 0.0 {
+        // Sideways: one notch is one report (positive `x` moves the content right, which is
+        // scrolling to the left).
+        state.wheel_remainder_side += match *delta {
+            ScrollDelta::Lines { x, .. } => x,
+            ScrollDelta::Pixels { x, .. } => x / self.metrics.height / WHEEL_LINES,
+        };
+        let side_steps = state.wheel_remainder_side.trunc();
+        state.wheel_remainder_side -= side_steps;
+        if steps == 0.0 && side_steps == 0.0 {
             return None;
         }
 
@@ -527,16 +537,33 @@ impl Program<ViewEvent> for TerminalView<'_> {
         };
         let up = steps > 0.0;
         let count = steps.abs() as usize;
-        let message = if mouse_report::program_owns_mouse(mode, state.shift, offset, self.running) {
-            let (column, row) = report_cell(position, self.metrics, columns, lines);
-            let report = mouse_report::encode(
-                mode,
-                mouse_report::Event::Wheel { up },
-                self.modifiers(state),
-                column,
-                row,
-            );
-            ViewEvent::Write(report.unwrap_or_default().repeat(count))
+        let owned = mouse_report::program_owns_mouse(mode, state.shift, offset, self.running);
+        let (column, row) = report_cell(position, self.metrics, columns, lines);
+        let report = |event| {
+            mouse_report::encode(mode, event, self.modifiers(state), column, row)
+                .unwrap_or_default()
+        };
+        // Only a program that owns the mouse hears about sideways scrolling; nothing of
+        // Patina's own scrolls sideways.
+        if steps == 0.0 {
+            if !owned {
+                return None;
+            }
+            let left = side_steps > 0.0;
+            let bytes =
+                report(mouse_report::Event::WheelSide { left }).repeat(side_steps.abs() as usize);
+            return Some(Action::publish(ViewEvent::Write(bytes)).and_capture());
+        }
+        let message = if owned {
+            let mut bytes = report(mouse_report::Event::Wheel { up }).repeat(count);
+            if side_steps != 0.0 {
+                let left = side_steps > 0.0;
+                bytes.extend(
+                    report(mouse_report::Event::WheelSide { left })
+                        .repeat(side_steps.abs() as usize),
+                );
+            }
+            ViewEvent::Write(bytes)
         } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
             // Alternate screen (less, vim): the mouse wheel becomes arrow keys.
             let arrow: &[u8] = match (up, mode.contains(TermMode::APP_CURSOR)) {
@@ -3078,6 +3105,37 @@ mod tests {
         let cursor = at(5.0, 5.0);
         let result = mouse_event(&pane, &mut state, true, press(mouse::Button::Left), cursor);
         assert_eq!(written(result), Some(b"\x1b[<24;1;1M".to_vec()));
+    }
+
+    #[test]
+    fn sideways_scrolling_is_reported_only_to_a_program_that_owns_the_mouse() {
+        let side = |x: f32, y: f32| mouse::Event::WheelScrolled {
+            delta: ScrollDelta::Lines { x, y },
+        };
+        let cursor = at(45.0, 61.0);
+        let pane = pane_with("\x1b[?1000h\x1b[?1006h");
+        let mut state = state();
+        // Positive x moves the content right: scrolling left (button 6).
+        let result = mouse_event(&pane, &mut state, true, side(1.0, 0.0), cursor);
+        assert_eq!(written(result), Some(b"\x1b[<66;5;4M".to_vec()));
+        let result = mouse_event(&pane, &mut state, true, side(-2.0, 0.0), cursor);
+        assert_eq!(written(result), Some(b"\x1b[<67;5;4M".repeat(2)));
+        // Diagonal (a touchpad): both directions.
+        let result = mouse_event(&pane, &mut state, true, side(1.0, 1.0), cursor);
+        let mut both = b"\x1b[<64;5;4M".repeat(3);
+        both.extend_from_slice(b"\x1b[<66;5;4M");
+        assert_eq!(written(result), Some(both));
+        // Half a notch waits for the other half.
+        assert!(mouse_event(&pane, &mut state, true, side(0.5, 0.0), cursor).is_none());
+        let result = mouse_event(&pane, &mut state, true, side(0.5, 0.0), cursor);
+        assert_eq!(written(result), Some(b"\x1b[<66;5;4M".to_vec()));
+        // Without a mouse mode, or with Shift, sideways scrolling does nothing.
+        let mut state = self::state();
+        let plain = pane_with("");
+        assert!(mouse_event(&plain, &mut state, true, side(1.0, 0.0), cursor).is_none());
+        let mut state = self::state();
+        state.shift = true;
+        assert!(mouse_event(&pane, &mut state, true, side(1.0, 0.0), cursor).is_none());
     }
 
     #[test]

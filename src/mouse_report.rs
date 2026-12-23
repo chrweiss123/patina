@@ -36,6 +36,11 @@ pub enum Event {
     Wheel {
         up: bool,
     },
+    /// One notch sideways (a tilting wheel, a touchpad): to the left or to the right
+    /// (buttons 6 and 7, codes 66 and 67).
+    WheelSide {
+        left: bool,
+    },
 }
 
 /// Whether a program owns the mouse: it asked for mouse reports, Shift (the
@@ -99,6 +104,7 @@ pub fn encode(
         Event::Motion(Some(button)) => (32 + button.code(), false),
         Event::Motion(None) => (32 + 3, false),
         Event::Wheel { up } => (if up { 64 } else { 65 }, false),
+        Event::WheelSide { left } => (if left { 66 } else { 67 }, false),
     };
     let code = base
         + 4 * u32::from(modifiers.shift())
@@ -245,6 +251,42 @@ mod tests {
         assert_eq!(
             send(CLICK, Event::Wheel { up: false }, NONE, 5, 7),
             Some(vec![0x1b, b'[', b'M', 97, 37, 39])
+        );
+    }
+
+    #[test]
+    fn sideways_wheel_buttons() {
+        assert_eq!(
+            send(CLICK | SGR, Event::WheelSide { left: true }, NONE, 5, 7),
+            Some(b"\x1b[<66;5;7M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK | SGR, Event::WheelSide { left: false }, NONE, 5, 7),
+            Some(b"\x1b[<67;5;7M".to_vec())
+        );
+        assert_eq!(
+            send(CLICK, Event::WheelSide { left: true }, NONE, 5, 7),
+            Some(vec![0x1b, b'[', b'M', 98, 37, 39])
+        );
+        assert_eq!(
+            send(
+                CLICK | SGR,
+                Event::WheelSide { left: false },
+                Modifiers::SHIFT | Modifiers::CTRL,
+                1,
+                1
+            ),
+            Some(b"\x1b[<87;1;1M".to_vec())
+        );
+        assert_eq!(
+            send(
+                TermMode::empty(),
+                Event::WheelSide { left: true },
+                NONE,
+                1,
+                1
+            ),
+            None
         );
     }
 
