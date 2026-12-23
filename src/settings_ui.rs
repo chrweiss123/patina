@@ -1786,6 +1786,7 @@ mod tests {
                 name: format!("list {n}"),
                 user: None,
                 hosts: vec!["web-01".into()],
+                ..Default::default()
             })
             .collect();
         let slots = slots_of(&mut state, Category::Hosts, &settings);

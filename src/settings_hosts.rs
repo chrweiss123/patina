@@ -8,7 +8,7 @@
 //! left and when the dialog closes, so the config file is not rewritten on
 //! every keystroke.
 //!
-//! Host lists and the history are separate files: they are written at once on
+//! Host lists, host notes and the history are separate files: they are written at once on
 //! Save, Delete and Clear through `hosts::lists` and `hosts::history`, never
 //! through the config.
 
@@ -22,13 +22,13 @@ use crate::config::{
     self, GroupLayout, Settings, MAX_CONFIRM_COMMANDS, MAX_HOSTS_PER_TAB, MIN_HOSTS_PER_TAB,
 };
 use crate::focus::{self, Spec};
-use crate::hosts::{self, history, lists, lists::HostList};
+use crate::hosts::{self, history, lists, lists::HostList, lists::HostNote};
 use crate::i18n::{fill, tr};
 use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
     button_of, error_hint, field, page, range_hint, section, segmented, setting, step_targets,
-    stepper, switch, value_input, SaveTimer,
+    stepper, switch, switch_with, value_input, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
@@ -38,6 +38,10 @@ const TEXT_FIELD_WIDTH: f32 = 220.0;
 const VERDICT_WIDTH: f32 = 100.0;
 const COMMANDS_HEIGHT: f32 = 140.0;
 const LIST_HOSTS_HEIGHT: f32 = 110.0;
+/// The editor of the host notes.
+const NOTES_HEIGHT: f32 = 110.0;
+/// Invalid note lines named below the editor (the rest are counted in).
+const SHOWN_NOTE_PROBLEMS: usize = 3;
 /// Host name shown in the pattern tester until the user types one.
 const SAMPLE_HOST: &str = "dns-live-01";
 
@@ -63,8 +67,12 @@ pub enum Msg {
     EditorName(String),
     EditorUser(String),
     EditorHosts(text_editor::Action),
+    EditorDeviceOnly(bool),
     EditorSave,
     EditorCancel,
+    NotesEdit(text_editor::Action),
+    NotesSave,
+    NotesRevert,
     /// The box of a long list of host lists was scrolled.
     ListsScrolled(listwindow::View),
 }
@@ -78,6 +86,8 @@ pub struct ListEditor {
     pub hosts: text_editor::Content,
     /// The hosts text, parsed after every edit.
     pub parsed: ParsedHosts,
+    /// "Only on this device": an export leaves the list out.
+    pub device_only: bool,
     pub error: Option<String>,
 }
 
@@ -103,6 +113,71 @@ pub fn parse_hosts(text: &str) -> ParsedHosts {
         }
     }
     out
+}
+
+/// What is wrong with a line of the host notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteProblem {
+    /// The first word is no host name (or has a user).
+    NotAHost,
+    /// Nothing after the host name.
+    NoText,
+    /// The host has a note on a line above.
+    Twice,
+}
+
+/// The host notes typed into the page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParsedNotes {
+    pub notes: Vec<HostNote>,
+    /// The lines (numbered from 1) that are no note, and why.
+    pub invalid: Vec<(usize, NoteProblem)>,
+    /// Notes longer than `lists::MAX_NOTE_CHARS` characters (they are cut).
+    pub too_long: usize,
+}
+
+/// The notes text of the page: one note per line, the host name first, then the note (cleaned,
+/// see `lists::sanitize_note`). Blank lines are skipped.
+pub fn parse_notes(text: &str) -> ParsedNotes {
+    let mut out = ParsedNotes::default();
+    let mut seen = std::collections::HashSet::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let number = index + 1;
+        let (host, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        if !hosts::launch::validate_host(host) {
+            out.invalid.push((number, NoteProblem::NotAHost));
+            continue;
+        }
+        let Some(note) = lists::sanitize_note(rest) else {
+            out.invalid.push((number, NoteProblem::NoText));
+            continue;
+        };
+        if !seen.insert(lists::note_key(host)) {
+            out.invalid.push((number, NoteProblem::Twice));
+            continue;
+        }
+        if crate::cleantext::one_line(rest).chars().count() > lists::MAX_NOTE_CHARS {
+            out.too_long += 1;
+        }
+        out.notes.push(HostNote {
+            host: host.to_owned(),
+            text: note,
+        });
+    }
+    out
+}
+
+/// The notes as the page shows them: one per line.
+fn notes_text(notes: &[HostNote]) -> String {
+    notes
+        .iter()
+        .map(|note| format!("{} {}", note.host, note.text))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The commands of the editor text: one per line, blanks collapsed, empty
@@ -172,6 +247,14 @@ pub struct State {
     pub editor: Option<ListEditor>,
     /// Where the box of a long list of host lists is scrolled to.
     pub lists_view: listwindow::View,
+    /// The host notes being edited, parsed after every edit, and as they are stored.
+    pub notes: text_editor::Content,
+    pub notes_parsed: ParsedNotes,
+    pub notes_stored: Vec<HostNote>,
+    /// Reading or saving the notes failed.
+    pub notes_error: Option<String>,
+    /// "Saved", or the backup the save made.
+    pub notes_notice: Option<String>,
 }
 
 impl State {
@@ -207,6 +290,11 @@ impl State {
             confirm_delete: None,
             editor: None,
             lists_view: listwindow::View::default(),
+            notes: text_editor::Content::new(),
+            notes_parsed: ParsedNotes::default(),
+            notes_stored: Vec::new(),
+            notes_error: None,
+            notes_notice: None,
         }
     }
 
@@ -229,6 +317,13 @@ impl State {
         self.confirm_delete = None;
         self.editor = None;
         self.reload_lists();
+        self.reload_notes();
+        self.notes_notice = None;
+    }
+
+    /// The typed notes differ from the stored ones.
+    pub fn notes_changed(&self) -> bool {
+        !self.notes_parsed.invalid.is_empty() || self.notes_parsed.notes != self.notes_stored
     }
 
     /// The settings changed from outside (config file): show them unless the
@@ -407,6 +502,12 @@ impl State {
                 }
                 None
             }
+            Msg::EditorDeviceOnly(on) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.device_only = on;
+                }
+                None
+            }
             Msg::EditorSave => {
                 self.save_editor();
                 None
@@ -418,6 +519,69 @@ impl State {
             Msg::ListsScrolled(view) => {
                 self.lists_view = view;
                 None
+            }
+            Msg::NotesEdit(action) => {
+                let edit = action.is_edit();
+                self.notes.perform(action);
+                if edit {
+                    self.notes_parsed = parse_notes(&self.notes.text());
+                    self.notes_error = None;
+                    self.notes_notice = None;
+                }
+                None
+            }
+            Msg::NotesSave => {
+                self.save_notes();
+                None
+            }
+            Msg::NotesRevert => {
+                self.reload_notes();
+                self.notes_notice = None;
+                None
+            }
+        }
+    }
+
+    /// Reads the notes again; the editor shows them as they are stored.
+    fn reload_notes(&mut self) {
+        let stored = match &self.lists_path {
+            Some(path) => lists::load_file(path).map(|file| file.notes),
+            None => Ok(Vec::new()),
+        };
+        match stored {
+            Ok(notes) => {
+                self.notes_error = None;
+                self.notes_stored = notes;
+            }
+            Err(err) => {
+                self.notes_error = Some(err);
+                self.notes_stored = Vec::new();
+            }
+        }
+        let text = notes_text(&self.notes_stored);
+        self.notes_parsed = parse_notes(&text);
+        self.notes = text_editor::Content::with_text(&text);
+    }
+
+    /// Writes the typed notes (when every line is one); the editor then shows them as stored.
+    fn save_notes(&mut self) {
+        let Some(path) = self.lists_path.clone() else {
+            return;
+        };
+        if !self.notes_parsed.invalid.is_empty() {
+            return;
+        }
+        match lists::set_notes(&path, self.notes_parsed.notes.clone()) {
+            Ok(notice) => {
+                self.reload_notes();
+                self.notes_notice =
+                    Some(notice.unwrap_or_else(|| tr("Host notes saved.").to_owned()));
+            }
+            Err(err) => {
+                self.notes_error = Some(fill(
+                    tr("Host notes could not be saved: {error}"),
+                    &[("error", &err)],
+                ));
             }
         }
     }
@@ -477,6 +641,7 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<Option<String>, String>
         name: editor.name.clone(),
         user,
         hosts: editor.parsed.valid.clone(),
+        device_only: editor.device_only,
     }
     .normalized()?;
     let renamed = editor
@@ -516,6 +681,7 @@ impl ListEditor {
             user: list.user.clone().unwrap_or_default(),
             parsed: parse_hosts(&text),
             hosts: text_editor::Content::with_text(&text),
+            device_only: list.device_only,
             error: None,
         }
     }
@@ -576,6 +742,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
         live_hosts(state),
         history_section(state),
         lists_section(state),
+        notes_section(state),
     ])
 }
 
@@ -993,11 +1160,13 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
         Some(user) => format!("{} · {hosts}", hosts::printable(user)),
         None => hosts,
     };
-    let texts = column![
-        text(hosts::printable(&list.name)).size(dim::font_ui()),
-        muted(details)
-    ]
-    .spacing(dim::space_xxs());
+    let mut name = row![text(hosts::printable(&list.name)).size(dim::font_ui())]
+        .spacing(dim::space_m())
+        .align_y(iced::Alignment::Center);
+    if list.device_only {
+        name = name.push(overlay::tag(tr("This device"), theme::PillKind::Neutral));
+    }
+    let texts = column![name, muted(details)].spacing(dim::space_xxs());
     let mut controls = row![]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
@@ -1056,6 +1225,11 @@ fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
             tr("Valid hosts: {count}"),
             &[("count", &editor.parsed.valid.len().to_string())]
         )),
+        setting(
+            tr("Only on this device").to_owned(),
+            Some(tr("An export of the settings leaves this list out.").to_owned()),
+            switch_with(editor.device_only, |on| msg(Msg::EditorDeviceOnly(on)))
+        ),
     ]
     .spacing(dim::space_m());
     if !editor.parsed.invalid.is_empty() {
@@ -1101,6 +1275,88 @@ fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
         .into()
 }
 
+fn notes_section<'a>(state: &'a State) -> Element<'a, Message> {
+    let title = Some(tr("Host notes"));
+    if state.lists_path.is_none() {
+        return section(
+            title,
+            vec![muted(
+                tr("Not available: no folder for the host lists.").to_owned(),
+            )],
+        );
+    }
+    let mut rows: Vec<Element<'a, Message>> = vec![
+        muted(
+            tr("One note per line: the host name, then the note (at most 120 characters). It is shown beside the host.")
+                .to_owned(),
+        ),
+        editor_control(
+            "host-notes",
+            text_editor(&state.notes)
+                .id("host-notes")
+                .placeholder(tr("web01 Primary web server"))
+                .on_action(|action| msg(Msg::NotesEdit(action)))
+                .size(dim::font_ui())
+                .padding(dim::space_m() + dim::space_xxs())
+                .height(Length::Fixed(dim::scaled(NOTES_HEIGHT)))
+                .style(overlay::editor_style(dim::radius_button_large())),
+        ),
+    ];
+    let parsed = &state.notes_parsed;
+    for (line, problem) in parsed.invalid.iter().take(SHOWN_NOTE_PROBLEMS) {
+        let problem = match problem {
+            NoteProblem::NotAHost => tr("the first word is no host name"),
+            NoteProblem::NoText => tr("no note after the host name"),
+            NoteProblem::Twice => tr("this host has a note above"),
+        };
+        rows.push(error_hint(fill(
+            tr("Invalid note line {line}: {problem}"),
+            &[("line", &line.to_string()), ("problem", problem)],
+        )));
+    }
+    if parsed.invalid.len() > SHOWN_NOTE_PROBLEMS {
+        rows.push(error_hint(fill(
+            tr("{count} more invalid lines"),
+            &[(
+                "count",
+                &(parsed.invalid.len() - SHOWN_NOTE_PROBLEMS).to_string(),
+            )],
+        )));
+    }
+    if parsed.too_long > 0 {
+        rows.push(muted(count_text(
+            parsed.too_long,
+            "1 note is cut to 120 characters.",
+            "{count} notes are cut to 120 characters.",
+        )));
+    }
+    if let Some(err) = &state.notes_error {
+        rows.push(error_hint(err.clone()));
+    }
+    if let Some(notice) = &state.notes_notice {
+        rows.push(muted(notice.clone()));
+    }
+    let changed = state.notes_changed();
+    rows.push(
+        row![
+            space::horizontal(),
+            action_button(
+                "Revert notes",
+                changed.then_some(Msg::NotesRevert),
+                ButtonKind::Secondary
+            ),
+            action_button(
+                "Save notes",
+                (changed && parsed.invalid.is_empty()).then_some(Msg::NotesSave),
+                ButtonKind::Primary
+            ),
+        ]
+        .spacing(dim::space_m())
+        .into(),
+    );
+    section(title, vec![column(rows).spacing(dim::space_m()).into()])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1132,7 +1388,27 @@ mod tests {
             name: name.into(),
             user: user.map(String::from),
             hosts: hosts.iter().map(|h| h.to_string()).collect(),
+            device_only: false,
         }
+    }
+
+    fn only(lists: Vec<HostList>) -> lists::HostsFile {
+        lists::HostsFile {
+            lists,
+            notes: Vec::new(),
+        }
+    }
+
+    fn type_notes(state: &mut State, content: &str, settings: &Settings) {
+        let edit = |edit| Msg::NotesEdit(text_editor::Action::Edit(edit));
+        let _ = state.update(Msg::NotesEdit(text_editor::Action::SelectAll), settings);
+        let _ = state.update(edit(text_editor::Edit::Delete), settings);
+        let _ = state.update(
+            edit(text_editor::Edit::Paste(std::sync::Arc::new(
+                content.to_owned(),
+            ))),
+            settings,
+        );
     }
 
     fn type_text(content: &str) -> Vec<Msg> {
@@ -1371,7 +1647,11 @@ mod tests {
     fn renaming_a_list_removes_the_old_one() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        lists::save(&path, &[list("A", None, &["a1"]), list("B", None, &["b1"])]).unwrap();
+        lists::save(
+            &path,
+            &only(vec![list("A", None, &["a1"]), list("B", None, &["b1"])]),
+        )
+        .unwrap();
         let settings = Settings::default();
         let mut state = state(&dir);
         state.open(&settings);
@@ -1415,7 +1695,11 @@ mod tests {
     fn deleting_a_list_asks_first() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        lists::save(&path, &[list("A", None, &["a1"]), list("B", None, &["b1"])]).unwrap();
+        lists::save(
+            &path,
+            &only(vec![list("A", None, &["a1"]), list("B", None, &["b1"])]),
+        )
+        .unwrap();
         let settings = Settings::default();
         let mut state = state(&dir);
         state.open(&settings);
@@ -1472,6 +1756,111 @@ mod tests {
     }
 
     #[test]
+    fn a_list_can_be_kept_on_this_device() {
+        let dir = TempDir::new();
+        let path = dir.0.join("hosts.toml");
+        let settings = Settings::default();
+        let mut state = state(&dir);
+        state.open(&settings);
+        let _ = state.update(Msg::NewList, &settings);
+        assert!(!state.editor.as_ref().unwrap().device_only);
+        let _ = state.update(Msg::EditorName("Lab".into()), &settings);
+        editor_hosts(&mut state, "lab1 lab2", &settings);
+        let _ = state.update(Msg::EditorDeviceOnly(true), &settings);
+        let _ = state.update(Msg::EditorSave, &settings);
+        assert!(state.editor.is_none());
+        assert!(lists::load(&path).unwrap()[0].device_only);
+        let _ = view(&state, &settings);
+        // Editing shows the mark; switched off, the list is exported again.
+        let _ = state.update(Msg::EditList("Lab".into()), &settings);
+        assert!(state.editor.as_ref().unwrap().device_only);
+        let _ = view(&state, &settings);
+        let _ = state.update(Msg::EditorDeviceOnly(false), &settings);
+        let _ = state.update(Msg::EditorSave, &settings);
+        assert!(!lists::load(&path).unwrap()[0].device_only);
+    }
+
+    #[test]
+    fn notes_are_parsed_line_by_line() {
+        let long = "y".repeat(lists::MAX_NOTE_CHARS + 1);
+        let parsed = parse_notes(&format!(
+            "web01   Primary web server  \n\n  db1\tbackups at 3:00\nroot@db2 x\n-bad y\ndb3\nWEB01 again\nlong1 {long}\n"
+        ));
+        let note = |host: &str, text: &str| HostNote {
+            host: host.into(),
+            text: text.into(),
+        };
+        assert_eq!(
+            parsed.notes,
+            [
+                note("web01", "Primary web server"),
+                note("db1", "backups at 3:00"),
+                note("long1", &"y".repeat(lists::MAX_NOTE_CHARS)),
+            ]
+        );
+        assert_eq!(
+            parsed.invalid,
+            [
+                (4, NoteProblem::NotAHost),
+                (5, NoteProblem::NotAHost),
+                (6, NoteProblem::NoText),
+                (7, NoteProblem::Twice),
+            ]
+        );
+        assert_eq!(parsed.too_long, 1);
+        assert_eq!(parse_notes(""), ParsedNotes::default());
+        let shown = notes_text(&parsed.notes);
+        assert_eq!(parse_notes(&shown).notes, parsed.notes);
+    }
+
+    #[test]
+    fn notes_are_saved_and_reverted_and_keep_the_lists() {
+        let dir = TempDir::new();
+        let path = dir.0.join("hosts.toml");
+        lists::save(&path, &only(vec![list("A", None, &["a1"])])).unwrap();
+        let settings = Settings::default();
+        let mut state = state(&dir);
+        state.open(&settings);
+        assert!(!state.notes_changed());
+        type_notes(&mut state, "a1 first\n-bad x", &settings);
+        assert!(state.notes_changed());
+        // An invalid line blocks saving.
+        let _ = state.update(Msg::NotesSave, &settings);
+        assert!(lists::load_file(&path).unwrap().notes.is_empty());
+        let _ = view(&state, &settings);
+        type_notes(&mut state, "a1   first \nb1 second", &settings);
+        let _ = state.update(Msg::NotesSave, &settings);
+        let file = lists::load_file(&path).unwrap();
+        assert_eq!(file.lists, [list("A", None, &["a1"])]);
+        assert_eq!(file.notes.len(), 2);
+        assert_eq!(state.notes.text().trim_end(), "a1 first\nb1 second");
+        assert!(!state.notes_changed());
+        assert_eq!(state.notes_notice.as_deref(), Some("Host notes saved."));
+        // Saving a list keeps the notes; Revert brings back what is stored.
+        let _ = state.update(Msg::EditList("A".into()), &settings);
+        let _ = state.update(Msg::EditorUser("root".into()), &settings);
+        let _ = state.update(Msg::EditorSave, &settings);
+        assert_eq!(lists::load_file(&path).unwrap().notes.len(), 2);
+        type_notes(&mut state, "", &settings);
+        assert!(state.notes_changed());
+        let _ = state.update(Msg::NotesRevert, &settings);
+        assert!(!state.notes_changed());
+        assert_eq!(state.notes_parsed.notes.len(), 2);
+        // A file that cannot be read is not overwritten.
+        std::fs::write(&path, "[[note]]\nhost = ").unwrap();
+        state.open(&settings);
+        assert!(state.notes_error.is_some());
+        type_notes(&mut state, "a1 x", &settings);
+        let _ = state.update(Msg::NotesSave, &settings);
+        assert!(state
+            .notes_error
+            .as_deref()
+            .is_some_and(|err| err.contains("could not be saved")));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[[note]]\nhost = ");
+        let _ = view(&state, &settings);
+    }
+
+    #[test]
     fn clearing_the_history_asks_with_the_count() {
         let dir = TempDir::new();
         let path = dir.0.join("history.json");
@@ -1498,12 +1887,17 @@ mod tests {
     fn page_builds_in_every_state_and_language() {
         let _ = crate::view::measure_cell(14.0);
         let dir = TempDir::new();
+        let mut b = list("B", None, &["b1", "b2"]);
+        b.device_only = true;
         lists::save(
             &dir.0.join("hosts.toml"),
-            &[
-                list("A", Some("root"), &["a1"]),
-                list("B", None, &["b1", "b2"]),
-            ],
+            &lists::HostsFile {
+                lists: vec![list("A", Some("root"), &["a1"]), b],
+                notes: vec![HostNote {
+                    host: "a1".into(),
+                    text: "the first".into(),
+                }],
+            },
         )
         .unwrap();
         let settings = Settings::default();
@@ -1522,6 +1916,12 @@ mod tests {
                 let _ = view(&state, &settings);
                 let _ = state.update(Msg::EditorCancel, &settings);
                 let _ = state.update(Msg::NewList, &settings);
+                let _ = view(&state, &settings);
+                type_notes(
+                    &mut state,
+                    &format!("a1 x\n-bad y\nb1\na1 z\nroot@c d\nc1 {}", "w".repeat(200)),
+                    &settings,
+                );
                 let _ = view(&state, &settings);
             }
         }
@@ -1547,6 +1947,10 @@ mod tests {
         }
         assert!(keys.len() > 15, "{keys:?}");
         crate::i18n::set_language(crate::i18n::Lang::De);
+        keys.extend([
+            "1 note is cut to 120 characters.",
+            "{count} notes are cut to 120 characters.",
+        ]);
         let identical = [
             "Broadcast",
             "Hosts",

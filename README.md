@@ -903,6 +903,24 @@ any list of host names: paste it from a spreadsheet, a ticket or a file.
 - Ctrl+Enter or "Open" opens one host in a new pane, several as a group (see
   above). Esc cancels.
 
+### Host notes
+
+Settings → Hosts & Broadcast → "Host notes" keeps a short note per host, one
+per line: the host name, then the note (`web01 Primary web server`). A note is
+one plain line of at most 120 characters (line breaks, control and invisible
+characters are removed); a line without a valid host name (also `user@host`),
+without a note, or for a host that already has one is named in red, and
+"Save notes" waits until every line is a note. Host names are matched without
+regard to case.
+
+A host list can be marked "Only on this device" in its editor (the list shows
+"This device"): an export of the settings leaves such lists out. Saving a list
+from the "Open hosts" dialog keeps that mark.
+
+Notes and the mark live in `hosts.toml` (`[[note]]` tables with `host` and
+`text`, `device_only = true` in a `[[list]]`). An older Patina still reads the
+lists of such a file and backs it up to `hosts.toml.bak` before it rewrites it.
+
 ## Colour schemes
 
 Besides **Patina Dark** and **Patina Light** (and "Follow system", which always
@@ -1269,19 +1287,20 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Live host pattern      | `-live-`, comma-separated (see [Live hosts](#live-hosts)); a test field shows whether a name counts as live |
 | Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
 | Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
-| Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts), delete (asks first)  |
+| Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts, only on this device), delete (asks first) |
+| Hosts & Broadcast  | Host notes             | one per line, "Save notes" / "Revert notes" (see [Host notes](#host-notes)) |
 | Performance meter  | values, order, thresholds, interval | off; see [Performance meter](#performance-meter) |
 | Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](#extras)) |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
 | Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, activity (see [Plugins](#plugins)) |
 
 The live host pattern and the command list are applied after a short pause
-in typing, when you switch pages or when you close the dialog. Host lists
-(`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
+in typing, when you switch pages or when you close the dialog. Host lists and
+notes (`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
 (`$XDG_STATE_HOME/patina/host-history.json`) are separate files, mode 600:
 Save, Delete and Clear write them at once. Before a save rewrites a
 `hosts.toml` with content Patina cannot keep (comments, unknown keys or
-tables, lists without a name or with a duplicate name), the file is first
+tables, lists without a name or with a duplicate name, notes it drops), the file is first
 copied to `hosts.toml.bak`, as for `config.toml`.
 
 "Follow system" reads the desktop's `color-scheme` from the XDG desktop

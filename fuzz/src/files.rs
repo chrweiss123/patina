@@ -110,19 +110,35 @@ pub fn session_json(data: &[u8]) {
     }
 }
 
-/// `hosts.toml` (the host lists): parse, write, parse again.
+/// `hosts.toml` (the host lists and notes): parse, write, parse again; the notes as Patina
+/// keeps them are clean and stay so.
 pub fn hosts_toml(data: &[u8]) {
     let Some(text) = utf8(data) else {
         return;
     };
-    let Ok(parsed) = lists::parse(text) else {
+    let Ok(parsed) = lists::parse_file(text) else {
         return;
     };
     let written = lists::serialize(&parsed);
     assert_eq!(
-        lists::parse(&written).as_ref(),
+        lists::parse_file(&written).as_ref(),
         Ok(&parsed),
         "the written host lists do not read back:\n{written}"
+    );
+    let notes = lists::clean_notes(parsed.notes);
+    assert!(notes.len() <= lists::MAX_NOTES);
+    for note in &notes {
+        assert!(note.text.chars().count() <= lists::MAX_NOTE_CHARS);
+        assert!(
+            !note.text.chars().any(|c| c.is_control()),
+            "{:?}",
+            note.text
+        );
+    }
+    assert_eq!(
+        lists::clean_notes(notes.clone()),
+        notes,
+        "cleaning twice changes notes"
     );
 }
 

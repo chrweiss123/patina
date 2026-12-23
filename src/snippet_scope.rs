@@ -442,6 +442,7 @@ mod tests {
             name: name.to_owned(),
             user: None,
             hosts: strings(hosts),
+            ..HostList::default()
         }
     }
 

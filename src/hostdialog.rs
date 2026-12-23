@@ -231,6 +231,8 @@ impl Form {
                 .iter()
                 .map(|parsed| parsed.host.clone())
                 .collect(),
+            // A list it replaces keeps its mark (see `lists::add_list_keeping_mark`).
+            device_only: false,
         });
         let name = list_name.or_else(|| self.group.clone()).unwrap_or_else(|| {
             fill(
@@ -666,6 +668,7 @@ mod tests {
             name: "DNS live".into(),
             user: Some("root".into()),
             hosts: vec!["dns1".into(), "dns2".into(), "-bad".into()],
+            ..HostList::default()
         };
         let mut state = State::with_list(vec!["DNS live".to_owned()], &list);
         assert_eq!(state.form.count_text(), "2 hosts");
@@ -693,6 +696,7 @@ mod tests {
             name: "\u{1b}".into(),
             user: None,
             hosts: vec!["a".into(), "b".into()],
+            ..HostList::default()
         };
         assert_eq!(
             State::with_list(Vec::new(), &nameless)
@@ -843,6 +847,7 @@ mod tests {
                 name: "DNS live".into(),
                 user: Some("root".into()),
                 hosts: vec!["dns-live-01".into(), "dns-live-02".into()],
+                ..HostList::default()
             })
         );
         assert!(!list.users_lost());

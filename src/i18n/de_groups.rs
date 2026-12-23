@@ -66,4 +66,43 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Pane closed", "Pane geschlossen"),
     ("Reconnect all ended", "Alle beendeten neu verbinden"),
     ("Clear the list", "Liste leeren"),
+    // Host notes and lists kept on this device (Settings → Hosts & Broadcast).
+    ("Only on this device", "Nur auf diesem Gerät"),
+    (
+        "An export of the settings leaves this list out.",
+        "Ein Export der Einstellungen lässt diese Liste aus.",
+    ),
+    ("This device", "Dieses Gerät"),
+    ("Host notes", "Host-Notizen"),
+    (
+        "One note per line: the host name, then the note (at most 120 characters). It is shown beside the host.",
+        "Eine Notiz pro Zeile: erst der Hostname, dann die Notiz (höchstens 120 Zeichen). Sie wird neben dem Host gezeigt.",
+    ),
+    ("web01 Primary web server", "web01 Haupt-Webserver"),
+    ("the first word is no host name", "das erste Wort ist kein Hostname"),
+    ("no note after the host name", "keine Notiz nach dem Hostnamen"),
+    (
+        "this host has a note above",
+        "dieser Host hat weiter oben schon eine Notiz",
+    ),
+    (
+        "Invalid note line {line}: {problem}",
+        "Ungültige Notizzeile {line}: {problem}",
+    ),
+    ("{count} more invalid lines", "{count} weitere ungültige Zeilen"),
+    (
+        "1 note is cut to 120 characters.",
+        "1 Notiz wird auf 120 Zeichen gekürzt.",
+    ),
+    (
+        "{count} notes are cut to 120 characters.",
+        "{count} Notizen werden auf 120 Zeichen gekürzt.",
+    ),
+    ("Host notes saved.", "Host-Notizen gespeichert."),
+    (
+        "Host notes could not be saved: {error}",
+        "Host-Notizen konnten nicht gespeichert werden: {error}",
+    ),
+    ("Revert notes", "Notizen zurücksetzen"),
+    ("Save notes", "Notizen speichern"),
 ];

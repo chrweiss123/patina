@@ -5852,7 +5852,7 @@ impl App {
                 self.w.host_dialog = None;
                 // A failed save (or the backup it made) is reported, the hosts are opened anyway.
                 if let (Some(list), Some(path)) = (request.save, hosts::lists::default_path()) {
-                    match hosts::lists::add_list(&path, list) {
+                    match hosts::lists::add_list_keeping_mark(&path, list) {
                         Ok(None) => {}
                         Ok(Some(notice)) | Err(notice) => self.add_notice(notice),
                     }
