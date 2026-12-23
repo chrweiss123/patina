@@ -61,9 +61,13 @@ pub fn session_json(data: &[u8]) {
 
     if !clean.windows.is_empty() {
         let counts = clean.window_counts();
-        // Several windows, or a lone dropdown window (`session_state::worth_listing`).
+        // Several windows, a lone dropdown window or one window with its size or maximised
+        // state (`session_state::worth_listing`).
         assert!(
-            counts.len() > 1 || clean.windows.iter().any(|window| window.dropdown),
+            counts.len() > 1
+                || clean.windows.iter().any(|window| window.dropdown
+                    || window.maximized
+                    || (window.width.is_some() && window.height.is_some())),
             "one window is written without windows"
         );
         assert!(counts.iter().all(|&tabs| tabs > 0), "a window without tabs");

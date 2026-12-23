@@ -720,10 +720,16 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     })
 }
 
-/// Whether the windows are written to the session: several of them, or the dropdown window
-/// alone (it opens hidden). One normal window is the whole tab list, as before 0.8.
+/// Whether the windows are written to the session: several of them, the dropdown window
+/// alone (it opens hidden), or one normal window with its size or maximised state (since
+/// 0.8.0; versions before 0.8 ignore the field and open the tabs as one list, as before).
 fn worth_listing(windows: &[WindowSnap]) -> bool {
-    windows.len() > 1 || windows.iter().any(|window| window.dropdown)
+    windows.len() > 1
+        || windows.iter().any(|window| {
+            window.dropdown
+                || window.maximized
+                || (window.width.is_some() && window.height.is_some())
+        })
 }
 
 /// The saved windows if they share out the `total` saved tabs (each one has tabs, the
@@ -2155,14 +2161,39 @@ mod tests {
     }
 
     #[test]
-    fn one_window_is_written_as_before() {
-        let one = Snapshot::new(0, plain_tabs(2)).with_windows(vec![part(2, 0)]);
+    fn one_window_is_written_as_before_with_only_its_size() {
+        let sizeless = WindowSnap {
+            tabs: 2,
+            ..WindowSnap::default()
+        };
+        let one = Snapshot::new(0, plain_tabs(2)).with_windows(vec![sizeless]);
         assert!(one.windows.is_empty());
         let text = serde_json::to_string(&one).unwrap();
         assert!(!text.contains("windows"), "{text}");
         // A file of 0.7 (no windows) reads as one window.
         let read: Snapshot = serde_json::from_str(&text).unwrap();
         assert_eq!(sanitize(read).unwrap().windows, Vec::new());
+        // One window with its size (or maximised) keeps it; the tabs stay one list.
+        let sized = Snapshot::new(1, plain_tabs(2)).with_windows(vec![part(2, 1)]);
+        let text = serde_json::to_string(&sized).unwrap();
+        assert!(text.contains("\"width\":800"), "{text}");
+        let read = sanitize(serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(read.window_counts(), [2]);
+        assert_eq!(
+            (read.windows[0].width, read.windows[0].height),
+            (Some(800.0), Some(600.0))
+        );
+        assert_eq!(read.active, 1);
+        let maximized = WindowSnap {
+            tabs: 2,
+            maximized: true,
+            ..WindowSnap::default()
+        };
+        let one = Snapshot::new(0, plain_tabs(2)).with_windows(vec![maximized]);
+        assert!(one.windows[0].maximized);
+        // Versions before 0.8 read the same file as one list of tabs.
+        let old: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(old["tabs"].as_array().unwrap().len(), 2);
     }
 
     #[test]
@@ -2236,7 +2267,7 @@ mod tests {
         assert_eq!(clean.window_counts(), [2, 2]);
         assert_eq!(clean.windows[1].active, 1);
         assert_eq!(clean.active, 1);
-        // A window without tabs goes; one window left: no windows.
+        // A window without tabs goes; the one window left keeps its size.
         tabs[2].layout = chain.clone();
         tabs[4].layout = chain;
         let snapshot = Snapshot {
@@ -2247,7 +2278,7 @@ mod tests {
         };
         let clean = sanitize(snapshot).unwrap();
         assert_eq!(titles(&clean), ["tab 0", "tab 1"]);
-        assert!(clean.windows.is_empty());
+        assert_eq!(clean.window_counts(), [2]);
         assert_eq!(clean.active, 1);
     }
 
@@ -2294,7 +2325,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dropdown_window_alone_is_kept_and_one_normal_window_is_not_listed() {
+    fn the_dropdown_window_alone_is_kept_and_one_normal_window_only_with_its_size() {
         let alone = Snapshot::new(1, plain_tabs(2)).with_windows(vec![WindowSnap {
             dropdown: true,
             ..part(2, 1)
@@ -2302,8 +2333,18 @@ mod tests {
         assert_eq!(alone.windows.len(), 1);
         let clean = sanitize(alone.clone()).unwrap();
         assert_eq!(clean, alone);
+        assert_eq!(
+            Snapshot::new(0, plain_tabs(2))
+                .with_windows(vec![part(2, 1)])
+                .windows
+                .len(),
+            1
+        );
         assert!(Snapshot::new(0, plain_tabs(2))
-            .with_windows(vec![part(2, 1)])
+            .with_windows(vec![WindowSnap {
+                tabs: 2,
+                ..WindowSnap::default()
+            }])
             .windows
             .is_empty());
     }
@@ -2320,7 +2361,7 @@ mod tests {
         assert_eq!(kept.windows[1].active, 1, "the shown tab follows");
         assert_eq!(kept.active, 1);
         let kept = three.keep_tabs(&[false, false]);
-        assert!(kept.windows.is_empty(), "one window left");
+        assert_eq!(kept.window_counts(), [3], "one window left");
         assert_eq!(titles(&kept), ["tab 2", "tab 3", "tab 4"]);
         assert_eq!(kept.active, 2);
     }

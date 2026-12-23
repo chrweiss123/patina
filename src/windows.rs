@@ -1239,13 +1239,20 @@ mod tests {
         assert_eq!((other.window_width, other.window_height), (900.0, 500.0));
         assert!(other.window.is_some() && !other.focused);
         assert_eq!(app.snapshot().window_counts(), [2, 3]);
-        // One window again: the file is that of one window.
+        // One window again: the file is that of one window, with its size, which the next
+        // start opens with.
         let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
+        let _ = app.update(Message::WindowResized(Size::new(1100.0, 640.0)));
         app.make_acting(app.window_keys()[1]);
         let _ = app.close_window();
         assert_eq!(app.window_count(), 1);
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(!text.contains("windows"), "{text}");
+        let saved = session_state::load(&file).unwrap();
+        assert_eq!(saved.window_counts(), [2]);
+        assert_eq!(saved.tabs.len(), 2);
+        drop(app);
+        let (app, _) = App::with_state(shell(), Some(file.clone()), true);
+        assert_eq!(app.window_count(), 1);
+        assert_eq!(app.boot_window, Some((Size::new(1100.0, 640.0), false)));
     }
 
     #[test]
