@@ -184,7 +184,7 @@ pub fn draw(frame: &mut Frame, runs: &Runs, store: &mut Store, cell: Size, dimme
         let picture = Image::new(image.handle.clone())
             .filter_method(FilterMethod::Linear)
             .snap(true)
-            .opacity(if dimmed { 0.5 } else { 1.0 });
+            .opacity(if dimmed { 0.5_f32 } else { 1.0_f32 });
         if shown.contains(bounds.position())
             && shown.x + shown.width >= bounds.x + bounds.width
             && shown.y + shown.height >= bounds.y + bounds.height
