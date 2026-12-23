@@ -39,6 +39,7 @@ use crate::settings_pages;
 use crate::settings_plugins;
 use crate::settings_profiles;
 use crate::settings_snippets;
+use crate::settings_transfer;
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
 
@@ -72,10 +73,11 @@ pub enum Category {
     Extras,
     Keys,
     Plugins,
+    Transfer,
 }
 
 impl Category {
-    pub const ALL: [Category; 11] = [
+    pub const ALL: [Category; 12] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -87,6 +89,7 @@ impl Category {
         Category::Extras,
         Category::Keys,
         Category::Plugins,
+        Category::Transfer,
     ];
 
     /// English name of the page (the translation key).
@@ -103,6 +106,7 @@ impl Category {
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Plugins => "Plugins",
+            Category::Transfer => "Export & Import",
         }
     }
 
@@ -125,6 +129,7 @@ impl Category {
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
             Category::Plugins => Glyph::Bolt,
+            Category::Transfer => Glyph::Swap,
         }
     }
 }
@@ -304,6 +309,8 @@ pub enum Message {
     Extras(settings_extras::Msg),
     /// A message of the "Plugins" page.
     Plugins(settings_plugins::Msg),
+    /// A message of the "Export & Import" page.
+    Transfer(settings_transfer::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -320,6 +327,8 @@ pub enum Outcome {
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
     /// application's.
     Plugins(settings_plugins::Request),
+    /// Something for the export or import (the files are the application's).
+    Transfer(settings_transfer::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -357,6 +366,8 @@ pub struct State {
     pub extras: settings_extras::State,
     /// State of the "Plugins" page (the path typed, the review, what the application shows).
     pub plugins: settings_plugins::State,
+    /// State of the "Export & Import" page (the areas and paths, what the application shows).
+    pub transfer: settings_transfer::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
 }
@@ -382,6 +393,7 @@ impl State {
             meter: settings_meter::State::new(),
             extras: settings_extras::State::default(),
             plugins: settings_plugins::State::default(),
+            transfer: settings_transfer::State::default(),
             reveal: None,
         }
     }
@@ -493,6 +505,9 @@ impl State {
                     if category == Category::Extras {
                         self.extras.open();
                     }
+                    if category == Category::Transfer {
+                        self.transfer.open(self.hosts.lists_path());
+                    }
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -559,6 +574,10 @@ impl State {
                 .plugins
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Plugins),
+            Message::Transfer(msg) => self
+                .transfer
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Transfer),
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -748,6 +767,7 @@ impl State {
                 Category::Extras => settings_extras::view(&self.extras, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
                 Category::Plugins => settings_plugins::view(&self.plugins, settings),
+                Category::Transfer => settings_transfer::view(&self.transfer),
             };
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys {

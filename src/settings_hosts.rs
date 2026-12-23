@@ -301,6 +301,11 @@ impl State {
         }
     }
 
+    /// `hosts.toml` (`None` in tests).
+    pub fn lists_path(&self) -> Option<&Path> {
+        self.lists_path.as_deref()
+    }
+
     /// The page is shown: read the files once and fill the text fields.
     pub fn open(&mut self, settings: &Settings) {
         self.per_tab_edit = None;

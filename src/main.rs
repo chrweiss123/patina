@@ -79,6 +79,7 @@ mod settings_pages;
 mod settings_plugins;
 mod settings_profiles;
 mod settings_snippets;
+mod settings_transfer;
 mod settings_ui;
 mod shellint;
 mod snippet_card;
@@ -102,8 +103,12 @@ mod ticker;
 mod tip;
 mod titlebar;
 mod toast;
-#[allow(dead_code, reason = "wired into the settings by the next steps")]
+#[allow(
+    dead_code,
+    reason = "the import is wired into the settings by the next step"
+)]
 mod transfer;
+mod transfer_app;
 mod updater;
 mod urlhost;
 mod userhost;
@@ -847,6 +852,8 @@ struct App {
     failures: failures::Failures,
     /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
     host_notes: Arc<hosts::lists::Notes>,
+    /// Export and import of the settings (see `transfer_app.rs`).
+    transfer: transfer_app::State,
 }
 
 /// The state the animations were last started from.
@@ -1019,6 +1026,8 @@ enum Message {
     Guard(guard::Msg),
     /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
     Plugin(plugin_app::Msg),
+    /// A finished export or import of the settings (see `transfer_app.rs`).
+    Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
     /// Frame tick while a transition is in flight.
@@ -1449,6 +1458,7 @@ impl App {
             launch_program: None,
             failures: failures::Failures::default(),
             host_notes: Arc::new(notes_app::read()),
+            transfer: transfer_app::State::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -2759,6 +2769,7 @@ impl App {
             Message::Failures(message) => return self.failures_message(message),
             Message::Guard(message) => return self.guard_message(message),
             Message::Plugin(message) => return self.plugin_message(message),
+            Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
@@ -3716,8 +3727,10 @@ impl App {
             )
         });
         let saved_notes = dialog.hosts.take_saved_notes();
-        // The Plugins page shows the application's plugins (after it was chosen, too).
+        // The Plugins page shows the application's plugins (after it was chosen, too), the
+        // Export & Import page what the application did.
         self.plugin_page_refresh();
+        self.transfer_page_refresh();
         if let Some(notes) = saved_notes {
             self.set_host_notes(&hosts::lists::Notes::new(&notes));
         }
@@ -3730,6 +3743,7 @@ impl App {
                 task
             }
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
+            settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
         };
         Task::batch([task, reveal])
     }

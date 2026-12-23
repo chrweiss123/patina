@@ -384,7 +384,6 @@ fn meta_text(meta: &Meta) -> String {
 }
 
 /// Writes an export file: the description first, then the areas in the order of `AREAS`.
-#[cfg(any(test, fuzzing))]
 pub fn write(bundle: &Bundle) -> Result<Vec<u8>, BundleError> {
     check(bundle)?;
     let meta = meta_text(&bundle.meta);

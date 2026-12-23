@@ -153,7 +153,6 @@ pub fn read<'a>(
 
 /// Writes members like `tar --format=ustar` (mode 600, owner 0, time 0), closed by two zero
 /// blocks. A name that is empty or longer than [`MAX_NAME`] bytes is refused.
-#[cfg(any(test, fuzzing))]
 pub fn write(members: &[(&str, &[u8])]) -> Result<Vec<u8>, TarError> {
     let mut out = Vec::new();
     for (name, data) in members {

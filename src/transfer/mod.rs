@@ -14,6 +14,7 @@
 //! in the modules that do so.
 
 pub mod bundle;
+pub mod files;
 pub mod imported;
 pub mod merge;
 pub mod preview;

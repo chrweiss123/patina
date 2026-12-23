@@ -103,4 +103,50 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Signed", "Signiert"),
     ("allowed there: {rights}", "dort erlaubt: {rights}"),
+    // The settings page.
+    ("Export & Import", "Export & Import"),
+    ("Export", "Exportieren"),
+    ("Exporting…", "Exportiere …"),
+    ("Exported to {path}.", "Exportiert nach {path}."),
+    (
+        "{count} lists marked “Only on this device” are left out.",
+        "{count} als „Nur auf diesem Gerät“ markierte Listen werden ausgelassen.",
+    ),
+    (
+        "Never exported: the session, histories, secrets, host lists marked “Only on this device” and settings of this device (font size, interface size, blur, log level, recording folder, dropdown screen, meter hardware, profile environment variables).",
+        "Nie exportiert: die Sitzung, Verläufe, Geheimnisse, als „Nur auf diesem Gerät“ markierte Hostlisten und Einstellungen dieses Geräts (Schriftgröße, Größe der Oberfläche, Unschärfe, Log-Stufe, Ordner für Aufzeichnungen, Bildschirm des Dropdowns, Hardware der Leistungsanzeige, Umgebungsvariablen der Profile).",
+    ),
+    // Writing the export file.
+    (
+        "{count} color scheme files cannot be used and are left out.",
+        "{count} Farbschema-Dateien sind nicht brauchbar und werden ausgelassen.",
+    ),
+    (
+        "The plugin {name} cannot be exported: {error}",
+        "Das Plugin {name} kann nicht exportiert werden: {error}",
+    ),
+    (
+        "The export would be larger than 64 MB; leave out the plugins and try again.",
+        "Der Export wäre größer als 64 MB; lass die Plugins weg und versuche es noch einmal.",
+    ),
+    (
+        "Enter a full path (or one starting with ~/).",
+        "Gib einen vollständigen Pfad ein (oder einen, der mit ~/ beginnt).",
+    ),
+    (
+        "Enter the path of a file, not of a folder.",
+        "Gib den Pfad einer Datei ein, nicht den eines Ordners.",
+    ),
+    (
+        "The folder {folder} does not exist.",
+        "Den Ordner {folder} gibt es nicht.",
+    ),
+    (
+        "{file} already exists; choose another name.",
+        "{file} gibt es schon; wähle einen anderen Namen.",
+    ),
+    (
+        "Could not write {file}: {error}",
+        "{file} konnte nicht geschrieben werden: {error}",
+    ),
 ];
