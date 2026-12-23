@@ -79,8 +79,11 @@ pub fn profile_menu_origin(strip: &StripLayout) -> iced::Point {
     iced::Point::new(x, dim::header_height() - dim::space_xs())
 }
 
-/// Identifier of the scrollable tab strip.
-const STRIP_ID: &str = "tab-strip";
+/// Identifier of the scrollable tab strip of the window `window` (each window has its own: a
+/// scroll operation reaches every window).
+fn strip_id(window: u64) -> iced::widget::Id {
+    iced::widget::Id::from(format!("tab-strip-{window}"))
+}
 
 /// Brand colours of the logo mark (they do not change with the colour scheme).
 const LOGO_TILE: Color = Color::from_rgb(
@@ -217,6 +220,8 @@ pub struct BroadcastInfo {
 
 /// Everything the header bar needs to draw.
 pub struct Bar<'a> {
+    /// The window (`WinKey`) the bar belongs to.
+    pub window: u64,
     pub tabs: &'a [TabLabel],
     pub active: TabId,
     pub hovered: Option<TabId>,
@@ -385,10 +390,10 @@ pub fn wheel_delta(delta: ScrollDelta) -> f32 {
     }
 }
 
-/// Task that scrolls the tab strip to `offset`.
-pub fn scroll_strip<M: Send + 'static>(offset: f32) -> iced::Task<M> {
+/// Task that scrolls the tab strip of the window `window` to `offset`.
+pub fn scroll_strip<M: Send + 'static>(window: u64, offset: f32) -> iced::Task<M> {
     iced::widget::operation::scroll_to(
-        STRIP_ID,
+        strip_id(window),
         AbsoluteOffset {
             x: Some(offset),
             y: Some(0.0),
@@ -884,7 +889,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     }
     // The strip scrolls (wheel handling is in `Bar` below); "+" stays next to it.
     let strip = iced::widget::scrollable(tabs)
-        .id(STRIP_ID)
+        .id(strip_id(bar.window))
         .direction(scrollable::Direction::Horizontal(
             Scrollbar::new().width(0).scroller_width(0).margin(0),
         ))

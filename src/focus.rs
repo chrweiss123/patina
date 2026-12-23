@@ -298,7 +298,25 @@ struct Frame {
 
 thread_local! {
     static BUILDING: RefCell<Option<Frame>> = const { RefCell::new(None) };
-    static LAST: RefCell<HashMap<Scope, Frame>> = RefCell::new(HashMap::new());
+    /// The slots of each scope as last built, per window (each window has its own overlays).
+    static LAST: RefCell<HashMap<(u64, Scope), Frame>> = RefCell::new(HashMap::new());
+    /// The window whose overlays are built or handled now (see `set_window`).
+    static WINDOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The window the following builds and key handling are for (the app sets it before it draws a
+/// window or handles a message of one).
+pub fn set_window(window: u64) {
+    WINDOW.with(|current| current.set(window));
+}
+
+fn key(scope: Scope) -> (u64, Scope) {
+    (WINDOW.with(std::cell::Cell::get), scope)
+}
+
+/// Forgets everything of the window `window` (it closed).
+pub fn forget_window(window: u64) {
+    LAST.with(|last| last.borrow_mut().retain(|(of, _), _| *of != window));
 }
 
 /// Runs `build` (which creates the controls of one overlay) and keeps the slots they
@@ -316,7 +334,7 @@ pub fn scoped<T>(scope: Scope, shown: Option<usize>, build: impl FnOnce() -> T) 
     let result = build();
     let frame = BUILDING.with(|building| building.replace(previous));
     if let Some(frame) = frame {
-        LAST.with(|last| last.borrow_mut().insert(scope, frame));
+        LAST.with(|last| last.borrow_mut().insert(key(scope), frame));
     }
     result
 }
@@ -325,7 +343,7 @@ pub fn scoped<T>(scope: Scope, shown: Option<usize>, build: impl FnOnce() -> T) 
 pub fn slots(scope: Scope) -> Vec<Slot> {
     LAST.with(|last| {
         last.borrow()
-            .get(&scope)
+            .get(&key(scope))
             .map(|frame| frame.slots.clone())
             .unwrap_or_default()
     })
@@ -334,7 +352,7 @@ pub fn slots(scope: Scope) -> Vec<Slot> {
 /// Forgets the slots of `scope` (its overlay closed).
 pub fn clear(scope: Scope) {
     LAST.with(|last| {
-        last.borrow_mut().remove(&scope);
+        last.borrow_mut().remove(&key(scope));
     });
 }
 
@@ -379,7 +397,7 @@ fn action<M: Clone + 'static>(
 ) -> Option<M> {
     LAST.with(|last| {
         let last = last.borrow();
-        let actions = last.get(&scope)?.actions.get(index)?;
+        let actions = last.get(&key(scope))?.actions.get(index)?;
         pick(actions).as_ref()?.downcast_ref::<M>().cloned()
     })
 }

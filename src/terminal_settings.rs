@@ -135,7 +135,7 @@ impl App {
         let options = term_options(&self.settings);
         if options != self.fx.options {
             self.fx.options = options;
-            for tab in &self.w.tabs {
+            for tab in self.windows().flat_map(|win| &win.tabs) {
                 for (_, pane) in tab.panes.iter() {
                     pane.session.set_options(options);
                     pane.cache.clear();

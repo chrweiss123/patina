@@ -36,8 +36,9 @@ mod de_tabs;
 mod de_terminal;
 mod de_tips;
 mod de_whatsnew;
+mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 26] = [
+const TABLES: [&[(&str, &str)]; 27] = [
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -64,6 +65,7 @@ const TABLES: [&[(&str, &str)]; 26] = [
     de_schemes::ENTRIES,
     de_tabs::ENTRIES,
     de_tips::ENTRIES,
+    de_windows::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

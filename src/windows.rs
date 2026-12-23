@@ -1,16 +1,285 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The windows of the app: how they open, which window a message is for, and what each one shows.
 
-use iced::{Element, Size, Theme};
+use iced::widget::pane_grid;
+use iced::{Element, Size, Task, Theme};
 
-use crate::{scaled_size, window_icon, App, Message, MIN_SIZE};
+use crate::broadcast::{self, Origin};
+use crate::i18n::{self, tr};
+use crate::session::PaneId;
+use crate::titlebar::{self, TabId};
+use crate::{
+    focus, grid_size_of, scaled_size, session_state, tabdrag, tabmenu, window_icon, App, Message,
+    Pane, Tab, Win, MIN_SIZE,
+};
+
+/// At most this many windows are open at the same time.
+pub(crate) const MAX_WINDOWS: usize = 16;
+
+/// Names a window for as long as it exists (unlike its `iced::window::Id`, which a window that
+/// is closed and opened again would change). Windows are numbered in the order of their keys.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(crate) struct WinKey(pub(crate) u64);
 
 /// `message` as a message of the window `id`.
 pub(crate) fn in_window(id: iced::window::Id, message: Message) -> Message {
     Message::In(id, Box::new(message))
 }
 
+/// The tabs of every window, mutable (`w` and `parked` of the app, so its other fields stay
+/// usable meanwhile).
+pub(crate) fn all_tabs_mut<'a>(
+    w: &'a mut Win,
+    parked: &'a mut [Win],
+) -> impl Iterator<Item = &'a mut Tab> {
+    std::iter::once(w)
+        .chain(parked.iter_mut())
+        .flat_map(|win| win.tabs.iter_mut())
+}
+
+/// Which windows exist and which one a message is for. The app acts on one window at a time:
+/// `App::w`. The others wait in `App::parked`; a message of one of them swaps it in first
+/// (`make_acting`), and after the message the current window is swapped back in.
 impl App {
+    /// Every window, the acting one first.
+    pub(crate) fn windows(&self) -> impl Iterator<Item = &Win> {
+        std::iter::once(&self.w).chain(&self.parked)
+    }
+
+    pub(crate) fn window_count(&self) -> usize {
+        1 + self.parked.len()
+    }
+
+    /// The keys of all windows in the order they were opened.
+    pub(crate) fn window_keys(&self) -> Vec<WinKey> {
+        let mut keys: Vec<WinKey> = self.windows().map(|win| win.key).collect();
+        keys.sort();
+        keys
+    }
+
+    /// The window `key`, acting or parked.
+    pub(crate) fn win(&self, key: WinKey) -> Option<&Win> {
+        self.windows().find(|win| win.key == key)
+    }
+
+    /// The window with the `iced` id `id`.
+    pub(crate) fn key_of(&self, id: iced::window::Id) -> Option<WinKey> {
+        self.windows()
+            .find(|win| win.window == Some(id))
+            .map(|win| win.key)
+    }
+
+    /// The window that has the pane `id`.
+    pub(crate) fn owner_of(&self, id: PaneId) -> Option<WinKey> {
+        self.windows()
+            .find(|win| win.locate(id).is_some())
+            .map(|win| win.key)
+    }
+
+    /// A pane of any window.
+    pub(crate) fn any_pane(&self, id: PaneId) -> Option<&Pane> {
+        self.windows().find_map(|win| win.pane_by_id(id))
+    }
+
+    /// Makes the window `key` the acting one (`self.w`); false if there is no such window.
+    pub(crate) fn make_acting(&mut self, key: WinKey) -> bool {
+        if self.w.key == key {
+            return true;
+        }
+        let Some(index) = self.parked.iter().position(|win| win.key == key) else {
+            return false;
+        };
+        std::mem::swap(&mut self.w, &mut self.parked[index]);
+        focus::set_window(self.w.key.0);
+        true
+    }
+
+    /// Runs `f` with every window acting in turn (in the order they were opened). `f` must not
+    /// close a window.
+    pub(crate) fn for_each_window(&mut self, mut f: impl FnMut(&mut Self)) {
+        let back = self.w.key;
+        for key in self.window_keys() {
+            if self.make_acting(key) {
+                f(self);
+            }
+        }
+        self.make_acting(back);
+    }
+
+    /// The window `key` is the one the user works in now.
+    pub(crate) fn make_current(&mut self, key: WinKey) {
+        self.serial += 1;
+        let serial = self.serial;
+        if let Some(win) = std::iter::once(&mut self.w)
+            .chain(self.parked.iter_mut())
+            .find(|win| win.key == key)
+        {
+            win.serial = serial;
+            self.current = key;
+        }
+    }
+
+    /// The window a message is for, and the message itself. A message of a window carries its
+    /// id (`Message::In`); the events of a pane go to the window that has the pane; the settings
+    /// dialog's own messages go to its window; everything else (timers, answers of background
+    /// work, tests) goes to the current window. `None`: the window or pane is gone.
+    pub(crate) fn route(&self, message: Message) -> Option<(WinKey, Message)> {
+        let pane = match &message {
+            Message::In(id, _) => {
+                let key = self.key_of(*id)?;
+                let Message::In(_, message) = message else {
+                    return None;
+                };
+                return Some((key, *message));
+            }
+            Message::Term(pane, _)
+            | Message::CommandFinished { pane, .. }
+            | Message::View(pane, _)
+            | Message::Search(pane, _)
+            | Message::Rename(pane, _)
+            | Message::RecordingStop(pane) => Some(*pane),
+            _ => None,
+        };
+        let key = match pane {
+            Some(pane) => self.owner_of(pane)?,
+            None if matches!(message, Message::Settings(_) | Message::SettingsClick) => self
+                .settings_window
+                .filter(|key| self.win(*key).is_some())
+                .unwrap_or(self.current),
+            None => self.current,
+        };
+        Some((key, message))
+    }
+
+    /// Opens a new window with one fresh tab (default profile) that starts in `cwd`.
+    pub(crate) fn open_window(&mut self, cwd: Option<std::path::PathBuf>) -> Task<Message> {
+        if self.window_count() >= MAX_WINDOWS {
+            return self.too_many_windows();
+        }
+        let size = grid_size_of(&self.focused().session);
+        let Some(pane) = self.spawn_profile(size, cwd, None, true, false) else {
+            return Task::none();
+        };
+        let (panes, focus) = pane_grid::State::new(pane);
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        self.add_window(Tab::new(id, panes, focus))
+    }
+
+    fn too_many_windows(&mut self) -> Task<Message> {
+        self.add_notice(i18n::fill(
+            tr("There are already {count} windows."),
+            &[("count", &MAX_WINDOWS.to_string())],
+        ));
+        Task::none()
+    }
+
+    /// Opens a window that shows `tab`, of the size of the acting window; it becomes the current
+    /// window.
+    pub(crate) fn add_window(&mut self, tab: Tab) -> Task<Message> {
+        let key = WinKey(self.next_win);
+        self.next_win += 1;
+        let size = Size::new(self.w.window_width, self.w.window_height);
+        let mut win = Win::new(key);
+        (win.window_width, win.window_height) = (size.width, size.height);
+        win.anim_seen.active = tab.id;
+        win.anims.set_enabled(self.animations_wanted());
+        win.tabs.push(tab);
+        let (id, open) = iced::window::open(Self::window_settings(size));
+        win.window = Some(id);
+        // The new window gets the keyboard focus (the window system says so soon too).
+        self.w.focused = false;
+        self.parked.push(win);
+        self.make_current(key);
+        log::info!("window opened ({} now)", self.window_count());
+        open.discard()
+    }
+
+    /// The acting window is to close (its close button, the window system): with protected tabs
+    /// in it, ask first. The last window ends Patina (`quit`).
+    pub(crate) fn request_close_window(&mut self) -> Task<Message> {
+        let protected = self.w.tabs.iter().filter(|tab| tab.protected).count();
+        if protected == 0 {
+            return self.close_window();
+        }
+        self.ask_close(tabmenu::PendingClose::new(
+            Vec::new(),
+            tabmenu::CloseWhy::Window { protected },
+        ))
+    }
+
+    /// Closes the acting window with its tabs (their recordings are finished first) and writes
+    /// the session without them. The last window ends Patina instead (`quit`).
+    pub(crate) fn close_window(&mut self) -> Task<Message> {
+        if self.parked.is_empty() {
+            return self.quit();
+        }
+        // All writers are told first, so the waiting for them overlaps.
+        for tab in &self.w.tabs {
+            tab.panes
+                .iter()
+                .for_each(|(_, pane)| pane.session.signal_stop_recording());
+        }
+        for index in 0..self.w.tabs.len() {
+            self.stop_recordings_in_tab(index);
+        }
+        let task = self.drop_acting_window();
+        self.save_session();
+        task
+    }
+
+    /// Removes the acting window (it has no tab left, or they end with it) and closes it on the
+    /// screen; the most recent other window acts from now on. The last window is never removed:
+    /// Patina ends instead.
+    pub(crate) fn drop_acting_window(&mut self) -> Task<Message> {
+        let Some(next) = self
+            .parked
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, win)| win.serial)
+            .map(|(index, _)| index)
+        else {
+            return iced::exit();
+        };
+        let settings = if self.settings_window == Some(self.w.key) {
+            self.close_settings()
+        } else {
+            Task::none()
+        };
+        let next = self.parked.swap_remove(next);
+        let closed = std::mem::replace(&mut self.w, next);
+        if self.current == closed.key {
+            self.make_current(self.w.key);
+        }
+        focus::forget_window(closed.key.0);
+        focus::set_window(self.w.key.0);
+        log::info!("window closed ({} left)", self.window_count());
+        let close = closed.window.map_or_else(Task::none, iced::window::close);
+        // Its tabs go with it: their shells end.
+        drop(closed);
+        Task::batch([settings, close])
+    }
+
+    /// Gives the keyboard focus back to the field that had it in the acting window: a focus
+    /// change in another window took it away (iced focuses in every window).
+    pub(crate) fn refocus_window(&self) -> Task<Message> {
+        if let Some(dialog) = &self.w.host_dialog {
+            return dialog.refocus().map(Message::HostDialog);
+        }
+        self.refocus_open_field()
+            .unwrap_or_else(|| self.focus_search())
+    }
+
+    /// Tests (and stress tests): opens a window as the new-window shortcut does and returns its
+    /// key. As after every message, the new (current) window is the acting one.
+    #[cfg(test)]
+    pub(crate) fn open_window_for_test(&mut self) -> WinKey {
+        let _ = self.open_window(None);
+        let key = self.current;
+        self.make_acting(key);
+        key
+    }
+
     /// How a window of `size` (logical pixels) opens.
     pub(crate) fn window_settings(size: Size) -> iced::window::Settings {
         iced::window::Settings {
@@ -30,8 +299,12 @@ impl App {
     }
 
     /// The title of the window `id`.
-    pub(crate) fn title_of(&self, _id: iced::window::Id) -> String {
-        self.title()
+    pub(crate) fn title_of(&self, id: iced::window::Id) -> String {
+        let tab = self
+            .windows()
+            .find(|win| win.window == Some(id))
+            .map_or_else(|| self.tab(), Win::tab);
+        Self::tab_title(tab).unwrap_or(crate::APP_TITLE).to_owned()
     }
 
     /// Every window has the same theme.
@@ -42,10 +315,135 @@ impl App {
     /// The view of the window `id`; its messages say which window they come from. A window
     /// that is not known (any more) shows nothing.
     pub(crate) fn view_of(&self, id: iced::window::Id) -> Element<'_, Message> {
-        if self.w.window != Some(id) {
+        let Some(win) = self.windows().find(|win| win.window == Some(id)) else {
             return iced::widget::Space::new().into();
+        };
+        // The keyboard focus rings of its overlays belong to this window.
+        focus::set_window(win.key.0);
+        let view = self.render(win).map(move |message| in_window(id, message));
+        focus::set_window(self.w.key.0);
+        view
+    }
+}
+
+impl Win {
+    /// The visible tab.
+    pub(crate) fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    /// Tab index and pane in any tab (including hidden ones).
+    pub(crate) fn locate(&self, id: PaneId) -> Option<(usize, pane_grid::Pane)> {
+        self.tabs.iter().enumerate().find_map(|(index, tab)| {
+            tab.panes
+                .iter()
+                .find(|(_, pane)| pane.id == id)
+                .map(|(handle, _)| (index, *handle))
+        })
+    }
+
+    pub(crate) fn tab_index(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id)
+    }
+
+    pub(crate) fn focused(&self) -> &Pane {
+        let tab = self.tab();
+        tab.panes.get(tab.focus).expect("focused pane exists")
+    }
+
+    /// The number of pinned tabs (they come first).
+    pub(crate) fn pinned_count(&self) -> usize {
+        self.tabs.iter().take_while(|tab| tab.pinned).count()
+    }
+
+    /// The geometry of the tab strip now.
+    pub(crate) fn strip(&self) -> titlebar::StripLayout {
+        titlebar::strip_layout(self.window_width, self.tabs.len(), self.pinned_count())
+    }
+
+    /// Indices of the tabs a broadcast in tab `index` spans: all tabs of its group,
+    /// or the tab alone.
+    pub(crate) fn scope_tabs(&self, index: usize) -> Vec<usize> {
+        match self.tabs.get(index).and_then(|tab| tab.group.as_ref()) {
+            Some(tag) => (0..self.tabs.len())
+                .filter(|i| self.tabs[*i].group.as_ref().map(|g| g.id) == Some(tag.id))
+                .collect(),
+            None if index < self.tabs.len() => vec![index],
+            None => Vec::new(),
         }
-        self.view().map(move |message| in_window(id, message))
+    }
+
+    /// Every pane in the broadcast scope of tab `index` with its "excluded" flag, in display order.
+    pub(crate) fn broadcast_scope(&self, index: usize) -> Vec<(PaneId, bool)> {
+        self.scope_tabs(index)
+            .into_iter()
+            .flat_map(|i| {
+                let panes = &self.tabs[i].panes;
+                session_state::leaf_handles(panes.layout())
+                    .into_iter()
+                    .filter_map(|handle| panes.get(handle))
+                    .map(|pane| (pane.id, pane.broadcast_excluded))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// The panes input from `origin` goes to (see `broadcast::targets`).
+    pub(crate) fn input_targets(&self, origin: Origin) -> Vec<PaneId> {
+        let (index, source) = match origin {
+            Origin::Typed(id) | Origin::Paste(id) | Origin::Snippet(id, _) => match self.locate(id)
+            {
+                Some((index, _)) => (index, Some(id)),
+                None => return Vec::new(),
+            },
+            Origin::InputLine(tab) => match self.tab_index(tab) {
+                Some(index) => (index, None),
+                None => return Vec::new(),
+            },
+        };
+        // Ended and disconnected panes have no process to write to.
+        broadcast::targets(
+            source,
+            self.tabs[index].broadcast,
+            &self.broadcast_scope(index),
+        )
+        .into_iter()
+        .filter(|id| {
+            self.pane_by_id(*id)
+                .is_some_and(|pane| pane.status.is_running())
+        })
+        .collect()
+    }
+
+    /// A pane in any tab, by ID.
+    pub(crate) fn pane_by_id(&self, id: PaneId) -> Option<&Pane> {
+        let (index, handle) = self.locate(id)?;
+        self.tabs[index].panes.get(handle)
+    }
+
+    /// The tabs in the order the strip shows them, with where each is drawn (strip
+    /// coordinates): their slots, except while a tab is dragged: then the strip shows the
+    /// order of the drop and the dragged tab under the pointer.
+    pub(crate) fn tab_slots(&self) -> Vec<(usize, f32)> {
+        let layout = self.strip();
+        let drag = self.tab_drag.filter(|drag| drag.is_active());
+        let order = match drag.and_then(|drag| Some((drag, drag.target(&layout)?))) {
+            Some((drag, to)) => tabdrag::display_order(self.tabs.len(), drag.from, to),
+            None => (0..self.tabs.len()).collect(),
+        };
+        order
+            .into_iter()
+            .enumerate()
+            .map(|(slot, index)| {
+                let left = match drag {
+                    Some(drag) if drag.from == index => {
+                        drag.left(&layout).unwrap_or(layout.slot_left(slot))
+                    }
+                    _ => layout.slot_left(slot),
+                };
+                (index, left)
+            })
+            .collect()
     }
 }
 
@@ -96,6 +494,225 @@ mod tests {
                 .map(|pending| pending.why.clone()),
             Some(crate::tabmenu::CloseWhy::Window { protected: 1 })
         );
+    }
+
+    /// The `iced` id of the window `key`.
+    fn id_of(app: &App, key: WinKey) -> iced::window::Id {
+        app.win(key).and_then(|win| win.window).expect("window id")
+    }
+
+    fn tab_ids(app: &App, key: WinKey) -> Vec<TabId> {
+        app.win(key)
+            .map(|win| win.tabs.iter().map(|tab| tab.id).collect())
+            .unwrap_or_default()
+    }
+
+    fn first_pane(app: &App, key: WinKey) -> PaneId {
+        app.win(key)
+            .expect("window")
+            .tab()
+            .panes
+            .iter()
+            .next()
+            .unwrap()
+            .1
+            .id
+    }
+
+    /// The app with a second window (the current one now); returns both keys.
+    fn two_windows() -> (App, WinKey, WinKey) {
+        let mut app = app();
+        app.w.window = Some(iced::window::Id::unique());
+        let first = app.w.key;
+        let second = app.open_window_for_test();
+        (app, first, second)
+    }
+
+    #[test]
+    fn a_new_window_has_its_own_tabs() {
+        let (mut app, first, second) = two_windows();
+        assert_eq!(app.window_count(), 2);
+        assert_eq!((app.current, app.w.key), (second, second));
+        assert_eq!(tab_ids(&app, first).len(), 1);
+        assert_eq!(tab_ids(&app, second).len(), 1);
+        assert_ne!(tab_ids(&app, first), tab_ids(&app, second));
+        // A new tab from the strip of the first window lands there.
+        let _ = app.update(in_window(
+            id_of(&app, first),
+            Message::Title(titlebar::Event::NewTab),
+        ));
+        assert_eq!(tab_ids(&app, first).len(), 2);
+        assert_eq!(tab_ids(&app, second).len(), 1);
+        // The shortcut acts in the current window.
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        assert_eq!(tab_ids(&app, second).len(), 2);
+        // Between messages the current window acts.
+        assert_eq!(app.w.key, second);
+        // The view of each window is its own.
+        let _ = app.view_of(id_of(&app, first));
+        let _ = app.view_of(id_of(&app, second));
+    }
+
+    #[test]
+    fn the_shortcut_opens_a_window_and_their_number_is_bounded() {
+        let mut app = app();
+        let _ = app.update(press_new_window());
+        assert_eq!(app.window_count(), 2);
+        assert_eq!(app.current, app.w.key);
+        for _ in 0..MAX_WINDOWS + 2 {
+            let _ = app.run_action(crate::keymap::Action::NewWindow);
+        }
+        assert_eq!(app.window_count(), MAX_WINDOWS);
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.contains(&MAX_WINDOWS.to_string())));
+    }
+
+    fn press_new_window() -> Message {
+        Message::Key(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Character("M".into()),
+            modified_key: iced::keyboard::Key::Character("M".into()),
+            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::KeyM),
+            location: iced::keyboard::Location::Standard,
+            modifiers: iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT,
+            text: None,
+            repeat: false,
+        })
+    }
+
+    #[test]
+    fn events_of_a_pane_reach_it_in_a_window_in_the_background() {
+        let (mut app, first, _second) = two_windows();
+        let pane = first_pane(&app, first);
+        let _ = app.update(Message::Term(
+            pane,
+            crate::TermEvent::Title("in the background".into()),
+        ));
+        let win = app.win(first).unwrap();
+        assert_eq!(win.pane_by_id(pane).unwrap().title, "in the background");
+        assert_eq!(app.title_of(id_of(&app, first)), "in the background");
+        assert_ne!(
+            app.title(),
+            "in the background",
+            "the current window's title"
+        );
+        // Events of panes that are gone are dropped.
+        let _ = app.update(Message::Term(9999, crate::TermEvent::ResetTitle));
+    }
+
+    #[test]
+    fn settings_reach_the_panes_of_every_window() {
+        let (mut app, first, _second) = two_windows();
+        let pane = first_pane(&app, first);
+        let columns = |app: &App| {
+            app.win(first)
+                .unwrap()
+                .pane_by_id(pane)
+                .unwrap()
+                .session
+                .window_size()
+                .num_cols
+        };
+        let before = columns(&app);
+        app.zoom(crate::Zoom::In);
+        app.zoom(crate::Zoom::In);
+        app.zoom(crate::Zoom::In);
+        assert!(columns(&app) < before, "bigger font, fewer columns");
+        assert!(app.any_pane(pane).is_some());
+    }
+
+    #[test]
+    fn closing_a_window_keeps_the_others() {
+        let (mut app, first, second) = two_windows();
+        let kept = tab_ids(&app, first);
+        let _ = app.update(in_window(id_of(&app, second), Message::CloseRequested));
+        assert_eq!(app.window_count(), 1);
+        assert!(app.win(second).is_none());
+        assert_eq!((app.current, app.w.key), (first, first));
+        assert_eq!(tab_ids(&app, first), kept);
+        // A message of the closed window is dropped.
+        let _ = app.update(in_window(
+            iced::window::Id::unique(),
+            Message::Title(titlebar::Event::NewTab),
+        ));
+        assert_eq!(tab_ids(&app, first), kept);
+    }
+
+    #[test]
+    fn the_last_tab_of_a_window_closes_only_that_window() {
+        let (mut app, first, second) = two_windows();
+        let _ = app.update(Message::Title(titlebar::Event::CloseTab(
+            tab_ids(&app, second)[0],
+        )));
+        assert_eq!(app.window_count(), 1);
+        assert_eq!(app.w.key, first);
+        assert_eq!(tab_ids(&app, first).len(), 1);
+    }
+
+    #[test]
+    fn protected_tabs_ask_in_their_own_window() {
+        let (mut app, first, second) = two_windows();
+        app.make_acting(first);
+        app.w.tabs[0].protected = true;
+        app.make_acting(second);
+        let _ = app.update(in_window(id_of(&app, first), Message::CloseRequested));
+        assert_eq!(app.window_count(), 2, "asked first");
+        assert!(app.win(first).unwrap().pending_close.is_some());
+        assert!(app.win(second).unwrap().pending_close.is_none());
+        let _ = app.update(in_window(
+            id_of(&app, first),
+            Message::CloseConfirm(tabmenu::CloseMsg::Confirm),
+        ));
+        assert_eq!(app.window_count(), 1);
+        assert!(app.win(first).is_none());
+        // The other window closes at once: it has no protected tab.
+        assert_eq!(app.w.key, second);
+    }
+
+    #[test]
+    fn focus_reports_and_the_current_window_follow_the_focus() {
+        let (mut app, first, second) = two_windows();
+        let (a, b) = (first_pane(&app, first), first_pane(&app, second));
+        let _ = app.update(in_window(id_of(&app, second), Message::WindowFocus(true)));
+        assert_eq!(app.focus_reported, Some(b));
+        let _ = app.update(in_window(id_of(&app, second), Message::WindowFocus(false)));
+        let _ = app.update(in_window(id_of(&app, first), Message::WindowFocus(true)));
+        assert_eq!((app.current, app.w.key), (first, first));
+        assert_eq!(app.focus_reported, Some(a));
+        // Closing it makes the window that was current before it the current one.
+        let _ = app.update(in_window(id_of(&app, first), Message::CloseRequested));
+        assert_eq!(app.current, second);
+    }
+
+    #[test]
+    fn the_settings_dialog_is_shown_in_one_window() {
+        let (mut app, first, second) = two_windows();
+        let _ = app.update(in_window(
+            id_of(&app, first),
+            Message::Title(titlebar::Event::OpenSettings),
+        ));
+        assert_eq!(app.settings_window, Some(first));
+        assert!(app.settings_dialog.is_some());
+        // Keys in the other window are not the dialog's.
+        assert!(!app.settings_here());
+        app.make_acting(first);
+        assert!(app.settings_here());
+        app.make_acting(second);
+        // Opened in the other window, it moves there.
+        app.open_settings();
+        assert_eq!(app.settings_window, Some(second));
+        // Its window closes: the dialog closes with it.
+        let _ = app.update(in_window(id_of(&app, second), Message::CloseRequested));
+        assert!(app.settings_dialog.is_none());
+        assert_eq!(app.settings_window, None);
+    }
+
+    #[test]
+    fn the_session_keeps_the_tabs_of_every_window() {
+        let (mut app, _first, _second) = two_windows();
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        assert_eq!(app.snapshot().tabs.len(), 3);
     }
 
     #[test]

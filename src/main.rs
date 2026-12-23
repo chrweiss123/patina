@@ -108,7 +108,7 @@ use search::{SearchMsg, SearchState};
 use session::{sanitize_title, GridSize, PaneId, Session};
 use titlebar::{Bar, TabId, TabLabel};
 use view::{measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent};
-use windows::in_window;
+use windows::{all_tabs_mut, in_window, WinKey};
 
 const APP_TITLE: &str = "Patina";
 /// Window icon (256 px), embedded in the binary.
@@ -411,8 +411,13 @@ impl Tab {
 /// One window: its tabs and everything shown on top of them (menus, cards, confirmations).
 /// Only the settings dialog is shared by all windows (see `App::settings_dialog`).
 struct Win {
+    /// Stays the same while the window exists (orders the windows: "Window 2").
+    key: WinKey,
     /// The window on the screen (`None` in tests, which open none).
     window: Option<iced::window::Id>,
+    /// When the window last became the current one (`App::serial`): the most recent of the
+    /// others becomes current when it closes.
+    serial: u64,
     tabs: Vec<Tab>,
     /// Index of the visible tab in `tabs`.
     active: usize,
@@ -479,9 +484,11 @@ struct Win {
 
 impl Win {
     /// A window without tabs yet (the caller adds the first one), of the initial size.
-    fn new() -> Self {
+    fn new(key: WinKey) -> Self {
         Self {
+            key,
             window: None,
+            serial: 0,
             tabs: Vec::new(),
             active: 0,
             menu: None,
@@ -519,8 +526,18 @@ impl Win {
 }
 
 struct App {
-    /// The window this message is for (between messages: the current window).
+    /// The window this message is for (between messages: the current window, `current`).
     w: Win,
+    /// Every other window (see `App::make_acting`).
+    parked: Vec<Win>,
+    /// The window the user works in: the one that last got the focus or was opened last.
+    current: WinKey,
+    /// The key of the next window.
+    next_win: u64,
+    /// Counts the changes of the current window (see `Win::serial`).
+    serial: u64,
+    /// The window the settings dialog is shown in (there is only one dialog).
+    settings_window: Option<WinKey>,
     /// Pane IDs are unique across all tabs.
     next_id: PaneId,
     next_tab_id: TabId,
@@ -853,7 +870,25 @@ impl App {
         let (id, open) = iced::window::open(Self::window_settings(scaled_size(INITIAL_SIZE)));
         app.w.window = Some(id);
         let open = open.then(startup::finish_for);
+        #[cfg(debug_assertions)]
+        let open = Task::batch([open, app.debug_windows()]);
         (app, Task::batch([task, open, system]))
+    }
+
+    /// Debug builds only: `PATINA_DEBUG_WINDOWS=n` opens n windows at start (screenshots in a
+    /// headless session).
+    #[cfg(debug_assertions)]
+    fn debug_windows(&mut self) -> Task<Message> {
+        let count: usize = std::env::var("PATINA_DEBUG_WINDOWS")
+            .ok()
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(1);
+        let opened: Vec<_> = (1..count.min(windows::MAX_WINDOWS))
+            .map(|_| self.open_window(None))
+            .collect();
+        let current = self.current;
+        self.make_acting(current);
+        Task::batch(opened)
     }
 
     /// Debug builds only: `PATINA_DEBUG_PAGE=appearance` (or another page name) opens the settings on
@@ -996,7 +1031,12 @@ impl App {
             Some(Message::Term(id, event))
         });
         let mut app = Self {
-            w: Win::new(),
+            w: Win::new(WinKey(1)),
+            parked: Vec::new(),
+            current: WinKey(1),
+            next_win: 2,
+            serial: 0,
+            settings_window: None,
             next_id: 1,
             next_tab_id: 1,
             tx,
@@ -1207,9 +1247,7 @@ impl App {
     fn snapshot(&self) -> session_state::Snapshot {
         use session_state::{GroupSnap, LaunchSnap, Layout, PaneSnap, TabSnap};
         let tabs = self
-            .w
-            .tabs
-            .iter()
+            .ordered_tabs()
             .map(|tab| {
                 let layout = Layout::from_node(tab.panes.layout(), &|handle| {
                     let Some(pane) = tab.panes.get(handle) else {
@@ -1255,7 +1293,17 @@ impl App {
                 }
             })
             .collect();
-        session_state::Snapshot::new(self.w.active, tabs)
+        let first = self.window_keys()[0];
+        let active = self.win(first).map_or(0, |win| win.active);
+        session_state::Snapshot::new(active, tabs)
+    }
+
+    /// The tabs of all windows, window by window in the order they were opened.
+    fn ordered_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.window_keys()
+            .into_iter()
+            .filter_map(|key| self.win(key))
+            .flat_map(|win| &win.tabs)
     }
 
     /// Writes the remembered layout if it changed since the last write.
@@ -1263,7 +1311,7 @@ impl App {
         let Some(file) = self.state_file.clone() else {
             return;
         };
-        if !self.settings.general.restore_session || self.w.tabs.is_empty() {
+        if !self.settings.general.restore_session {
             return;
         }
         let mut snapshot = self.snapshot();
@@ -1274,9 +1322,7 @@ impl App {
             .flatten();
         if let Some(start) = start {
             let keep: Vec<bool> = self
-                .w
-                .tabs
-                .iter()
+                .ordered_tabs()
                 .map(|tab| !tab.layouts.contains(&start))
                 .collect();
             snapshot = layouts::keep_tabs(snapshot, &keep);
@@ -1323,7 +1369,7 @@ impl App {
 
     /// The visible tab.
     fn tab(&self) -> &Tab {
-        &self.w.tabs[self.w.active]
+        self.w.tab()
     }
 
     fn tab_mut(&mut self) -> &mut Tab {
@@ -1338,21 +1384,15 @@ impl App {
 
     /// Tab index and pane in any tab (including hidden ones).
     fn locate(&self, id: PaneId) -> Option<(usize, pane_grid::Pane)> {
-        self.w.tabs.iter().enumerate().find_map(|(index, tab)| {
-            tab.panes
-                .iter()
-                .find(|(_, pane)| pane.id == id)
-                .map(|(handle, _)| (index, *handle))
-        })
+        self.w.locate(id)
     }
 
     fn tab_index(&self, id: TabId) -> Option<usize> {
-        self.w.tabs.iter().position(|tab| tab.id == id)
+        self.w.tab_index(id)
     }
 
     fn focused(&self) -> &Pane {
-        let tab = self.tab();
-        tab.panes.get(tab.focus).expect("focused pane exists")
+        self.w.focused()
     }
 
     fn focused_mut(&mut self) -> &mut Pane {
@@ -1378,13 +1418,16 @@ impl App {
         }
     }
 
-    /// The pane whose program has the keyboard focus: the focused pane of the shown tab, while
-    /// the window is focused.
+    /// The pane whose program has the keyboard focus: the focused pane of the shown tab of the
+    /// window that has the keyboard focus.
     fn focus_holder(&self) -> Option<PaneId> {
-        if !self.w.focused {
-            return None;
-        }
-        let tab = self.w.tabs.get(self.w.active)?;
+        // The window system focuses one window at a time; should two say so (no event yet),
+        // the current one wins.
+        let win = self
+            .windows()
+            .filter(|win| win.focused)
+            .max_by_key(|win| (win.key == self.current, win.serial))?;
+        let tab = win.tabs.get(win.active)?;
         tab.panes.get(tab.focus).map(|pane| pane.id)
     }
 
@@ -1399,7 +1442,7 @@ impl App {
             return;
         }
         for (id, focused) in [(self.focus_reported, false), (holder, true)] {
-            let Some(pane) = id.and_then(|id| self.pane_by_id(id)) else {
+            let Some(pane) = id.and_then(|id| self.any_pane(id)) else {
                 continue;
             };
             if !pane.status.is_running() {
@@ -1804,12 +1847,12 @@ impl App {
 
     /// The number of pinned tabs (they come first).
     fn pinned_count(&self) -> usize {
-        self.w.tabs.iter().take_while(|tab| tab.pinned).count()
+        self.w.pinned_count()
     }
 
     /// The geometry of the tab strip now.
     fn strip(&self) -> titlebar::StripLayout {
-        titlebar::strip_layout(self.w.window_width, self.w.tabs.len(), self.pinned_count())
+        self.w.strip()
     }
 
     /// A tab drag ends when the tabs changed under it (one was opened, closed, pinned or moved
@@ -1850,11 +1893,12 @@ impl App {
         dragging
     }
 
-    /// Closes a tab together with its shells; closing the last tab closes the window.
+    /// Closes a tab together with its shells; closing the last tab closes the window (the last
+    /// window ends Patina without writing the session: the previous snapshot stays).
     fn close_tab(&mut self, index: usize) -> Task<Message> {
         self.stop_recordings_in_tab(index);
         if self.w.tabs.len() <= 1 {
-            return iced::exit();
+            return self.drop_acting_window();
         }
         let closed = self.w.tabs.remove(index);
         if self.w.hovered_tab == Some(closed.id) {
@@ -1954,35 +1998,42 @@ impl App {
             }
             Bar::Minimize => return self.window_task(|id| iced::window::minimize(id, true)),
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
-            Bar::CloseWindow => return self.request_quit(),
+            Bar::CloseWindow => return self.request_close_window(),
             Bar::Resize(direction) => {
                 return self.window_task(move |id| iced::window::drag_resize(id, direction))
             }
             Bar::Wheel(delta) => {
                 let layout = self.strip();
                 self.w.tab_scroll = layout.clamp(self.w.tab_scroll + titlebar::wheel_delta(delta));
-                return titlebar::scroll_strip(self.w.tab_scroll);
+                return titlebar::scroll_strip(self.w.key.0, self.w.tab_scroll);
             }
             Bar::Scrolled(offset) => self.w.tab_scroll = offset,
         }
         Task::none()
     }
 
-    /// Handles a message; afterwards keeps the tab strip and the search field
-    /// in step with whatever tab became active.
+    /// Handles a message in the window it is for (see `App::route`).
     fn update(&mut self, message: Message) -> Task<Message> {
         #[cfg(debug_assertions)]
         debug_panic::on_update();
-        let message = match message {
-            Message::In(id, message) => {
-                // A message of a window that is closed meanwhile has nothing left to act on.
-                if self.w.window != Some(id) {
-                    return Task::none();
-                }
-                *message
-            }
-            message => message,
+        let Some((target, message)) = self.route(message) else {
+            return Task::none();
         };
+        self.make_acting(target);
+        focus::set_window(self.w.key.0);
+        let task = self.update_acting(message);
+        // Between messages the current window is the acting one.
+        let current = self.current;
+        self.make_acting(current);
+        focus::set_window(self.w.key.0);
+        // Programs learn about focus changes in any window.
+        self.sync_focus_reports();
+        task
+    }
+
+    /// Handles a message for the acting window `self.w`; afterwards keeps its tab strip and
+    /// search field in step with whatever tab became active.
+    fn update_acting(&mut self, message: Message) -> Task<Message> {
         let before = self.tab_view_state();
         let shown_before = self.w.tabs.get(self.w.active).map(|tab| tab.id);
         let animations_before = self.settings.general.animations;
@@ -1994,7 +2045,6 @@ impl App {
         self.check_pane_drag();
         self.check_tab_drag();
         self.commit_stale_renames();
-        self.sync_focus_reports();
         let task = Task::batch([
             task,
             self.sync_animations(animations_before),
@@ -2019,7 +2069,11 @@ impl App {
             return Task::none();
         }
         let min = scaled_size(MIN_SIZE);
-        self.window_task(move |id| iced::window::set_min_size(id, Some(min)))
+        Task::batch(
+            self.windows()
+                .filter_map(|win| win.window)
+                .map(|id| iced::window::set_min_size(id, Some(min))),
+        )
     }
 
     /// What decides the tab strip position and the search focus: the active
@@ -2039,7 +2093,7 @@ impl App {
     fn scroll_active_tab_into_view(&mut self) -> Task<Message> {
         let layout = self.strip();
         self.w.tab_scroll = layout.ensure_visible(self.w.tab_scroll, self.w.active);
-        titlebar::scroll_strip(self.w.tab_scroll)
+        titlebar::scroll_strip(self.w.key.0, self.w.tab_scroll)
     }
 
     /// Puts the keyboard focus into the search field of the focused pane, if
@@ -2093,7 +2147,10 @@ impl App {
                 return Task::none();
             }
             Message::AnimTick => {
-                self.w.anims.prune(Instant::now());
+                let now = Instant::now();
+                for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+                    win.anims.prune(now);
+                }
                 return Task::none();
             }
             Message::PromptTick => {
@@ -2130,8 +2187,11 @@ impl App {
             }
             Message::SearchTick => {
                 let now = Instant::now();
-                // Only the tab that is shown is searched (the others catch up in `tab_shown`).
-                if let Some(tab) = self.w.tabs.get_mut(self.w.active) {
+                // Only the tabs that are shown are searched (the others catch up in `tab_shown`).
+                for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+                    let Some(tab) = win.tabs.get_mut(win.active) else {
+                        continue;
+                    };
                     for (_, pane) in tab.panes.iter_mut() {
                         if let Some(search) = &mut pane.search {
                             // The terminal is locked only for a scan; highlights are part of the
@@ -2156,6 +2216,13 @@ impl App {
                 self.settle_hover(!focused);
                 if !focused {
                     self.w.tab_drag = None;
+                    return Task::none();
+                }
+                // The window the user works in now. With several windows, a focus change in
+                // another one took the keyboard focus from this window's open field.
+                self.make_current(self.w.key);
+                if !self.parked.is_empty() {
+                    return self.refocus_window();
                 }
                 return Task::none();
             }
@@ -2442,9 +2509,11 @@ impl App {
                 }
                 // Input of the settings dialog's own fields (including the Escape that
                 // only leaves a field); nothing for the terminal behind it.
-                if let Some(dialog) = &mut self.settings_dialog {
-                    if matches!(key, Key::Named(Named::Escape)) {
-                        dialog.leave_field();
+                if self.settings_here() {
+                    if let Some(dialog) = &mut self.settings_dialog {
+                        if matches!(key, Key::Named(Named::Escape)) {
+                            dialog.leave_field();
+                        }
                     }
                     return Task::none();
                 }
@@ -2527,7 +2596,7 @@ impl App {
             }
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => self.command_finished(pane, &info),
-            Message::CloseRequested => return self.request_quit(),
+            Message::CloseRequested => return self.request_close_window(),
             Message::Housekeeping => {
                 self.sweep_recordings_if_due();
                 self.catch_up_prompts();
@@ -2727,6 +2796,10 @@ impl App {
             Action::MovePaneDown => self.move_focused_pane(Direction::Down),
             Action::FocusBars => self.focus_bars(),
             Action::NewTab => self.new_tab(),
+            Action::NewWindow => {
+                let cwd = self.focused().session.working_directory();
+                return self.open_window(cwd);
+            }
             Action::NextTab => self.step_tab(1),
             Action::PrevTab => self.step_tab(-1),
             Action::MoveTabLeft => self.move_active_tab(-1),
@@ -2989,7 +3062,7 @@ impl App {
 
     /// Is a dialog or card with buttons open (one that Enter and Space operate)?
     fn dialog_open(&self) -> bool {
-        self.settings_dialog.is_some()
+        self.settings_here()
             || self.w.pending_close.is_some()
             || self.w.host_dialog.is_some()
             || self.w.snippet_card.is_some()
@@ -3011,6 +3084,11 @@ impl App {
     fn open_settings(&mut self) {
         self.w.menu = None;
         self.w.profile_menu = None;
+        // There is one settings dialog: opened in another window, it moves there.
+        if self.settings_window != Some(self.w.key) {
+            focus::clear(focus::Scope::Settings);
+            self.settings_window = Some(self.w.key);
+        }
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
             self.settings_dialog = Some(settings_ui::State::new());
@@ -3053,7 +3131,13 @@ impl App {
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
+    /// The settings dialog is open in the acting window.
+    fn settings_here(&self) -> bool {
+        self.settings_dialog.is_some() && self.settings_window == Some(self.w.key)
+    }
+
     fn close_settings(&mut self) -> Task<Message> {
+        self.settings_window = None;
         let pending = self
             .settings_dialog
             .take()
@@ -3174,7 +3258,7 @@ impl App {
         if self.w.pending_close.is_some() {
             return self.close_confirm_key(key, modifiers);
         }
-        if self.settings_dialog.is_some() {
+        if self.settings_here() {
             return self.dialog_key(key, modifiers, text);
         }
         // The live host confirmation is modal: Ctrl+Enter runs, Enter and Escape cancel.
@@ -3320,8 +3404,8 @@ impl App {
         let old = self.metrics;
         self.metrics = self.fx.measure(size);
         let metrics = self.metrics;
-        // Hidden tabs too: their drawing areas do not report a new size.
-        for tab in &mut self.w.tabs {
+        // Hidden tabs and other windows too: their drawing areas do not report a new size.
+        for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (_, pane) in tab.panes.iter_mut() {
                 pane.apply_metrics(old, metrics);
             }
@@ -3398,7 +3482,7 @@ impl App {
         if renames.is_empty() {
             return;
         }
-        for tab in &mut self.w.tabs {
+        for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (_, pane) in tab.panes.iter_mut() {
                 if let Some((_, new)) = renames
                     .iter()
@@ -3411,7 +3495,7 @@ impl App {
     }
 
     fn clear_profile_pane_caches(&self) {
-        for tab in &self.w.tabs {
+        for tab in self.windows().flat_map(|win| &win.tabs) {
             for (_, pane) in tab.panes.iter() {
                 if pane.profile.is_some() {
                     pane.cache.clear();
@@ -3735,12 +3819,14 @@ impl App {
         let snippets = &self.settings.snippets;
         self.snippet_values
             .retain(|name, _| snippets.get(name).is_some());
-        if let Some(card) = &self.w.snippet_card {
-            if snippets
-                .get(&card.snippet.name)
-                .is_none_or(|snippet| *snippet != card.snippet)
-            {
-                self.w.snippet_card = None;
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            let changed = win.snippet_card.as_ref().is_some_and(|card| {
+                snippets
+                    .get(&card.snippet.name)
+                    .is_none_or(|snippet| *snippet != card.snippet)
+            });
+            if changed {
+                win.snippet_card = None;
             }
         }
     }
@@ -4027,8 +4113,16 @@ impl App {
         Task::none()
     }
 
+    /// The view of the window the app acts on (tests).
+    #[cfg(test)]
     fn view(&self) -> Element<'_, Message> {
-        let tab = self.tab();
+        focus::set_window(self.w.key.0);
+        self.render(&self.w)
+    }
+
+    /// What the window `win` shows.
+    fn render<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
+        let tab = win.tab();
         let single = tab.panes.len() == 1;
         // "Connect all" in the bar of a disconnected pane: in a group, or with several in the tab.
         let connect_all = tab.group.is_some()
@@ -4039,7 +4133,7 @@ impl App {
                 .count()
                 > 1;
         let now = Instant::now();
-        let appear = |key: anim::Key| self.w.anims.value(key, now, 1.0);
+        let appear = |key: anim::Key| win.anims.value(key, now, 1.0);
         let several = tab.panes.len() > 1;
         // While a pane is dragged by its name, every pane of the tab gets the drop overlay.
         let dragged = self
@@ -4047,7 +4141,7 @@ impl App {
             .pane_drag
             .filter(|drag| drag.is_active() && drag.tab == tab.id);
         let dragged_name = dragged
-            .and_then(|drag| self.pane_by_id(drag.pane))
+            .and_then(|drag| win.pane_by_id(drag.pane))
             .map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()));
         let show_user_host = self.settings.terminal.highlight_user_host;
         let grid = PaneGrid::new(&tab.panes, |handle, pane, maximized| {
@@ -4228,7 +4322,7 @@ impl App {
         });
         let grid: Element<'_, Message> = match tab.input_line.as_ref().filter(|_| tab.broadcast) {
             Some(line) => {
-                let panes = self.input_targets(Origin::InputLine(tab.id)).len();
+                let panes = win.input_targets(Origin::InputLine(tab.id)).len();
                 let bar = Element::from(broadcast::input_bar(line, panes)).map(Message::Broadcast);
                 // The bar keeps the same gap to the window edge below it.
                 let bar = container(bar).padding(Padding {
@@ -4244,7 +4338,7 @@ impl App {
         // The bars' buttons register for the keyboard focus from the top down.
         let (notices, crash, update) = focus::scoped(
             focus::Scope::Bars,
-            self.w.bar_focus.as_ref().and_then(focus::Ring::shown),
+            win.bar_focus.as_ref().and_then(focus::Ring::shown),
             || (self.notice_bar(), self.crash_banner(), self.update_banner()),
         );
         let body: Element<'_, Message> = match update {
@@ -4259,32 +4353,32 @@ impl App {
             Some(notices) => column![notices, body].into(),
             None => body,
         };
-        let slots = self.tab_slots();
-        let layout = self.strip();
+        let slots = win.tab_slots();
+        let layout = win.strip();
         let labels: Vec<TabLabel> = slots
             .iter()
             .enumerate()
-            .map(|(slot, &(index, left))| (slot, &self.w.tabs[index], left))
+            .map(|(slot, &(index, left))| (slot, &win.tabs[index], left))
             .map(|(slot, tab, left)| TabLabel {
                 id: tab.id,
                 title: Self::tab_label(tab),
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
                 grouped: tab.group.is_some(),
                 broadcasting: tab.broadcast,
-                hover: self.w.anims.value(
+                hover: win.anims.value(
                     anim::Key::TabHover(tab.id),
                     now,
-                    f32::from(self.w.hovered_tab == Some(tab.id)),
+                    f32::from(win.hovered_tab == Some(tab.id)),
                 ),
-                select: self.w.anims.value(
+                select: win.anims.value(
                     anim::Key::TabSelect(tab.id),
                     now,
-                    f32::from(tab.id == self.tab().id),
+                    f32::from(tab.id == win.tab().id),
                 ),
                 finished: tab.finished,
                 pinned: tab.pinned,
                 shift: left - layout.slot_left(slot)
-                    + self.w.anims.value(anim::Key::TabShift(tab.id), now, 0.0),
+                    + win.anims.value(anim::Key::TabShift(tab.id), now, 0.0),
                 lifted: self
                     .w
                     .tab_drag
@@ -4294,7 +4388,7 @@ impl App {
             })
             .collect();
         let broadcast = tab.broadcast.then(|| {
-            let scope = self.broadcast_scope(self.w.active);
+            let scope = win.broadcast_scope(win.active);
             titlebar::BroadcastInfo {
                 targets: scope.iter().filter(|(_, excluded)| !excluded).count(),
                 total: scope.len(),
@@ -4302,14 +4396,15 @@ impl App {
         });
         let bar = titlebar::view(
             &Bar {
+                window: win.key.0,
                 tabs: &labels,
                 active: tab.id,
-                hovered: self.w.hovered_tab,
-                dragging: self.w.tab_drag.map(|drag| drag.tab),
-                window_width: self.w.window_width,
-                maximized: self.w.maximized,
+                hovered: win.hovered_tab,
+                dragging: win.tab_drag.map(|drag| drag.tab),
+                window_width: win.window_width,
+                maximized: win.maximized,
                 broadcast,
-                search_open: self.focused().search.is_some(),
+                search_open: win.focused().search.is_some(),
                 rename: self
                     .w
                     .tab_rename
@@ -4324,102 +4419,106 @@ impl App {
             &self.logo,
         )
         .map(Message::Title);
-        let edges = titlebar::resize_edges(!self.w.maximized).map(Message::Title);
+        let edges = titlebar::resize_edges(!win.maximized).map(Message::Title);
         let mut layers: Vec<Element<'_, Message>> = vec![column![bar, body].into(), edges];
         // The context menu covers the whole window view (mouse position = window coordinates).
-        if let Some(state) = self.w.menu {
+        if let Some(state) = win.menu {
             layers.push(
                 menu::overlay(
                     state,
                     &self.keymap,
                     appear(anim::Key::Menu),
-                    self.w.menu_highlight,
+                    win.menu_highlight,
                 )
                 .map(Message::Menu),
             );
         }
-        if let Some(state) = &self.w.profile_menu {
+        if let Some(state) = &win.profile_menu {
             layers.push(
                 profile_menu::overlay(state, appear(anim::Key::Menu)).map(Message::ProfileMenu),
             );
         }
-        if let Some(state) = self.w.tab_menu {
+        if let Some(state) = win.tab_menu {
             layers.push(
                 tabmenu::overlay(state, &self.keymap, appear(anim::Key::Menu))
                     .map(Message::TabMenu),
             );
         }
-        if let Some(pending) = &self.w.pending_paste {
+        if let Some(pending) = &win.pending_paste {
             layers.push(
                 Element::from(broadcast::confirm_dialog(
                     pending,
                     appear(anim::Key::PasteConfirm),
-                    self.w.confirm_focus.shown(),
+                    win.confirm_focus.shown(),
                 ))
                 .map(Message::Broadcast),
             );
         }
-        if let Some(pending) = &self.w.pending_run {
+        if let Some(pending) = &win.pending_run {
             layers.push(
                 Element::from(guard::confirm_dialog(
                     pending,
                     appear(anim::Key::RunConfirm),
-                    self.w.confirm_focus.shown(),
+                    win.confirm_focus.shown(),
                 ))
                 .map(Message::Guard),
             );
         }
-        if let Some(pending) = &self.w.link_confirm {
+        if let Some(pending) = &win.link_confirm {
             layers.push(
                 Element::from(linkcard::dialog(
                     pending,
                     appear(anim::Key::LinkConfirm),
-                    self.w.confirm_focus.shown(),
+                    win.confirm_focus.shown(),
                 ))
                 .map(Message::LinkCard),
             );
         }
-        if let Some(pending) = &self.w.snippet_scope_confirm {
+        if let Some(pending) = &win.snippet_scope_confirm {
             layers.push(
                 Element::from(snippet_scope::dialog(
                     pending,
                     appear(anim::Key::SnippetScopeConfirm),
-                    self.w.confirm_focus.shown(),
+                    win.confirm_focus.shown(),
                 ))
                 .map(Message::SnippetScope),
             );
         }
-        if let Some(dialog) = &self.w.host_dialog {
+        if let Some(dialog) = &win.host_dialog {
             layers.push(
                 dialog
                     .view(appear(anim::Key::HostDialog))
                     .map(Message::HostDialog),
             );
         }
-        if let Some(card) = &self.w.snippet_card {
+        if let Some(card) = &win.snippet_card {
             layers.push(
                 card.view(appear(anim::Key::SnippetCard))
                     .map(Message::SnippetCard),
             );
         }
-        if let Some(picker) = &self.w.picker {
+        if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
         }
-        if let Some(palette) = &self.w.palette {
+        if let Some(palette) = &win.palette {
             layers.push(
                 palette
                     .view(appear(anim::Key::Palette))
                     .map(Message::Palette),
             );
         }
-        if let Some(card) = &self.w.whats_new {
+        if let Some(card) = &win.whats_new {
             layers.push(
                 card.view(appear(anim::Key::WhatsNew), card.focus.shown())
                     .map(Message::WhatsNew),
             );
         }
         // The settings dialog covers everything, the menu included.
-        if let Some(dialog) = &self.settings_dialog {
+        if let Some(dialog) = self
+            .settings_dialog
+            .as_ref()
+            .filter(|_| self.settings_window == Some(win.key))
+        {
             layers.push(
                 dialog
                     .view(&self.settings, &self.keymap, appear(anim::Key::Settings))
@@ -4428,12 +4527,12 @@ impl App {
         }
         // Except the question before protected tabs close: it can come at any time (the
         // window is closed from outside, a shell ends), so it is on top and gets the keys first.
-        if let Some(pending) = &self.w.pending_close {
+        if let Some(pending) = &win.pending_close {
             layers.push(
                 tabmenu::confirm_dialog(
                     pending,
                     appear(anim::Key::CloseConfirm),
-                    self.w.confirm_focus.shown(),
+                    win.confirm_focus.shown(),
                 )
                 .map(Message::CloseConfirm),
             );
@@ -4602,7 +4701,7 @@ impl App {
             subscriptions.push(Subscription::run(housekeeping_ticks));
         }
         // A pressed tab follows the pointer; the release can happen anywhere in the window.
-        if self.w.tab_drag.is_some() {
+        if self.windows().any(|win| win.tab_drag.is_some()) {
             subscriptions.push(iced::event::listen_with(|event, _status, window| {
                 let message = match event {
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -4617,7 +4716,7 @@ impl App {
             }));
         }
         // While a tab is renamed, a click elsewhere keeps the name (the field lost the focus).
-        if self.w.tab_rename.is_some() {
+        if self.windows().any(|win| win.tab_rename.is_some()) {
             subscriptions.push(iced::event::listen_with(|event, _status, window| {
                 matches!(
                     event,
@@ -4627,7 +4726,7 @@ impl App {
             }));
         }
         // A pane name is pressed: follow the pointer and the release anywhere in the window.
-        if self.w.pane_drag.is_some() {
+        if self.windows().any(|win| win.pane_drag.is_some()) {
             subscriptions.push(iced::event::listen_with(|event, _status, window| {
                 let message = match event {
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -4643,7 +4742,7 @@ impl App {
         }
         subscriptions.push(self.blink_subscription());
         // The frame tick exists only while a transition is in flight.
-        if self.w.anims.is_active() {
+        if self.windows().any(|win| win.anims.is_active()) {
             subscriptions.push(Subscription::run(anim_ticks));
         }
         // Checking the desktop's scheme only makes sense while the scheme follows it.
@@ -4692,10 +4791,9 @@ impl App {
     fn prompt_retry_wanted(&self) -> bool {
         self.settings.terminal.highlight_user_host
             && self
-                .w
-                .tabs
-                .get(self.w.active)
-                .is_some_and(|tab| tab.panes.iter().any(|(_, pane)| pane.prompt_due))
+                .windows()
+                .map(Win::tab)
+                .any(|tab| tab.panes.iter().any(|(_, pane)| pane.prompt_due))
     }
 
     /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
@@ -4757,9 +4855,8 @@ impl App {
     fn scheme_watch_wanted(&self) -> bool {
         self.settings.appearance.scheme == config::SchemeSetting::System
             || self
-                .w
-                .tabs
-                .iter()
+                .windows()
+                .flat_map(|win| &win.tabs)
                 .flat_map(|tab| tab.panes.iter())
                 .any(|(_, pane)| {
                     pane.profile
@@ -4812,7 +4909,7 @@ impl App {
 
     /// Does any open search have output it has not looked at yet?
     fn search_pending(&self) -> bool {
-        self.w.tabs.get(self.w.active).is_some_and(|tab| {
+        self.windows().map(Win::tab).any(|tab| {
             tab.panes
                 .iter()
                 .any(|(_, pane)| pane.search.as_ref().is_some_and(SearchState::pending))
@@ -4844,18 +4941,22 @@ impl App {
             return;
         }
         let metrics = self.metrics;
-        let Some(tab) = self.w.tabs.get_mut(self.w.active) else {
-            return;
-        };
-        let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
-        for (handle, pane) in tab.panes.iter_mut() {
-            if pane.prompt_due {
-                pane.follow_prompt(broadcast || maximised == Some(*handle), metrics);
+        // The shown tab of every window.
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            let Some(tab) = win.tabs.get_mut(win.active) else {
+                continue;
+            };
+            let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
+            for (handle, pane) in tab.panes.iter_mut() {
+                if pane.prompt_due {
+                    pane.follow_prompt(broadcast || maximised == Some(*handle), metrics);
+                }
             }
         }
     }
 
     /// Window title: title of the active tab (the shell's title in the focused pane).
+    #[cfg(test)]
     fn title(&self) -> String {
         Self::tab_title(self.tab()).unwrap_or(APP_TITLE).to_owned()
     }
@@ -4879,7 +4980,7 @@ impl App {
     /// the terminal canvases additionally need their caches cleared.
     fn apply_scheme(&self, scheme: colors::Scheme) {
         colors::set_scheme(scheme);
-        for tab in &self.w.tabs {
+        for tab in self.windows().flat_map(|win| &win.tabs) {
             for (_, pane) in tab.panes.iter() {
                 pane.cache.clear();
             }
@@ -5261,7 +5362,11 @@ impl App {
         self.w.palette = None;
         self.w.picker = None;
         self.w.snippet_card = None;
-        let settings = self.close_settings();
+        let settings = if self.settings_here() {
+            self.close_settings()
+        } else {
+            Task::none()
+        };
         let mut ended = self
             .w
             .pending_close
@@ -5293,24 +5398,14 @@ impl App {
         Task::batch([focus::release_text(), settings])
     }
 
-    /// The window is to close: with protected tabs open, ask first.
-    fn request_quit(&mut self) -> Task<Message> {
-        let protected = self.w.tabs.iter().filter(|tab| tab.protected).count();
-        if protected == 0 {
-            return self.quit();
-        }
-        self.ask_close(tabmenu::PendingClose::new(
-            Vec::new(),
-            tabmenu::CloseWhy::Window { protected },
-        ))
-    }
-
     fn close_confirm_message(&mut self, answer: tabmenu::CloseMsg) -> Task<Message> {
         let Some(pending) = self.w.pending_close.take() else {
             return Task::none();
         };
         let closing: &[TabId] = match (answer, &pending.why) {
-            (tabmenu::CloseMsg::Confirm, tabmenu::CloseWhy::Window { .. }) => return self.quit(),
+            (tabmenu::CloseMsg::Confirm, tabmenu::CloseWhy::Window { .. }) => {
+                return self.close_window()
+            }
             (tabmenu::CloseMsg::Confirm, _) => &pending.tabs,
             (tabmenu::CloseMsg::Cancel, _) => &[],
         };
@@ -5597,55 +5692,12 @@ impl App {
     /// Indices of the tabs a broadcast in tab `index` spans: all tabs of its group,
     /// or the tab alone.
     fn scope_tabs(&self, index: usize) -> Vec<usize> {
-        match self.w.tabs.get(index).and_then(|tab| tab.group.as_ref()) {
-            Some(tag) => (0..self.w.tabs.len())
-                .filter(|i| self.w.tabs[*i].group.as_ref().map(|g| g.id) == Some(tag.id))
-                .collect(),
-            None if index < self.w.tabs.len() => vec![index],
-            None => Vec::new(),
-        }
-    }
-
-    /// Every pane in the broadcast scope of tab `index` with its "excluded" flag, in display order.
-    fn broadcast_scope(&self, index: usize) -> Vec<(PaneId, bool)> {
-        self.scope_tabs(index)
-            .into_iter()
-            .flat_map(|i| {
-                let panes = &self.w.tabs[i].panes;
-                session_state::leaf_handles(panes.layout())
-                    .into_iter()
-                    .filter_map(|handle| panes.get(handle))
-                    .map(|pane| (pane.id, pane.broadcast_excluded))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        self.w.scope_tabs(index)
     }
 
     /// The panes input from `origin` goes to (see `broadcast::targets`).
     fn input_targets(&self, origin: Origin) -> Vec<PaneId> {
-        let (index, source) = match origin {
-            Origin::Typed(id) | Origin::Paste(id) | Origin::Snippet(id, _) => match self.locate(id)
-            {
-                Some((index, _)) => (index, Some(id)),
-                None => return Vec::new(),
-            },
-            Origin::InputLine(tab) => match self.tab_index(tab) {
-                Some(index) => (index, None),
-                None => return Vec::new(),
-            },
-        };
-        // Ended and disconnected panes have no process to write to.
-        broadcast::targets(
-            source,
-            self.w.tabs[index].broadcast,
-            &self.broadcast_scope(index),
-        )
-        .into_iter()
-        .filter(|id| {
-            self.pane_by_id(*id)
-                .is_some_and(|pane| pane.status.is_running())
-        })
-        .collect()
+        self.w.input_targets(origin)
     }
 
     /// Keyboard input (encoded keys, word editing actions) for the focused pane;
@@ -5730,8 +5782,7 @@ impl App {
 
     /// A pane in any tab, by ID.
     fn pane_by_id(&self, id: PaneId) -> Option<&Pane> {
-        let (index, handle) = self.locate(id)?;
-        self.w.tabs[index].panes.get(handle)
+        self.w.pane_by_id(id)
     }
 
     /// What would make `bytes` from `origin` need a confirmation: a dangerous
@@ -5956,7 +6007,7 @@ impl App {
     fn reevaluate_live(&mut self) {
         let pattern = self.settings.broadcast.live_pattern.clone();
         let metrics = self.metrics;
-        for tab in &mut self.w.tabs {
+        for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
             for (handle, pane) in tab.panes.iter_mut() {
                 let broadcasting = broadcast || maximised == Some(*handle);
@@ -5980,7 +6031,7 @@ impl App {
     fn apply_user_host(&mut self) {
         let enabled = self.settings.terminal.highlight_user_host;
         let metrics = self.metrics;
-        for tab in &mut self.w.tabs {
+        for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
             for (handle, pane) in tab.panes.iter_mut() {
                 let broadcasting = broadcast || maximised == Some(*handle);
@@ -6534,7 +6585,7 @@ impl App {
             return Task::none();
         }
         let mut found = Vec::new();
-        for tab in &mut self.w.tabs {
+        for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (_, pane) in tab.panes.iter_mut().filter(|(_, pane)| !pane.launched) {
                 let current = pane
                     .session
@@ -7368,9 +7419,8 @@ impl App {
             return;
         };
         let running: Vec<PathBuf> = self
-            .w
-            .tabs
-            .iter()
+            .windows()
+            .flat_map(|win| &win.tabs)
             .flat_map(|tab| tab.panes.iter())
             .filter_map(|(_, pane)| pane.recording.as_ref().map(|info| info.path.clone()))
             .collect();
@@ -7407,14 +7457,16 @@ impl App {
     /// Finishes every recording (the window closes).
     fn stop_all_recordings(&mut self) {
         // All writers are told first, so the waiting for them overlaps.
-        for tab in &self.w.tabs {
+        for tab in self.windows().flat_map(|win| &win.tabs) {
             tab.panes
                 .iter()
                 .for_each(|(_, pane)| pane.session.signal_stop_recording());
         }
-        for index in 0..self.w.tabs.len() {
-            self.stop_recordings_in_tab(index);
-        }
+        self.for_each_window(|app| {
+            for index in 0..app.w.tabs.len() {
+                app.stop_recordings_in_tab(index);
+            }
+        });
     }
 }
 
@@ -7598,7 +7650,7 @@ impl App {
             (self.w.picker.is_some(), Key::Picker),
             (self.w.palette.is_some(), Key::Palette),
             (self.w.whats_new.is_some(), Key::WhatsNew),
-            (self.settings_dialog.is_some(), Key::Settings),
+            (self.settings_here(), Key::Settings),
         ];
         keys.extend(
             flags
@@ -7693,25 +7745,7 @@ impl App {
     /// coordinates): their slots, except while a tab is dragged: then the strip shows the
     /// order of the drop and the dragged tab under the pointer.
     fn tab_slots(&self) -> Vec<(usize, f32)> {
-        let layout = self.strip();
-        let drag = self.w.tab_drag.filter(|drag| drag.is_active());
-        let order = match drag.and_then(|drag| Some((drag, drag.target(&layout)?))) {
-            Some((drag, to)) => tabdrag::display_order(self.w.tabs.len(), drag.from, to),
-            None => (0..self.w.tabs.len()).collect(),
-        };
-        order
-            .into_iter()
-            .enumerate()
-            .map(|(slot, index)| {
-                let left = match drag {
-                    Some(drag) if drag.from == index => {
-                        drag.left(&layout).unwrap_or(layout.slot_left(slot))
-                    }
-                    _ => layout.slot_left(slot),
-                };
-                (index, left)
-            })
-            .collect()
+        self.w.tab_slots()
     }
 
     /// While a tab is dragged (and when it is dropped), the tabs that change their place
@@ -9155,6 +9189,7 @@ mod tests {
                 let mut dialog =
                     settings_ui::State::with_hosts(settings_hosts::State::with_paths(None, None));
                 dialog.category = category;
+                app.settings_window = Some(app.w.key);
                 app.settings_dialog = Some(dialog);
                 let _ = app.view();
             }
@@ -13808,6 +13843,7 @@ mod tests {
 
     fn settings_app() -> App {
         let mut app = app();
+        app.settings_window = Some(app.w.key);
         app.settings_dialog = Some(settings_ui::State::with_hosts(
             settings_hosts::State::with_paths(None, None),
         ));
@@ -13818,6 +13854,7 @@ mod tests {
     /// The views build lazily inside `responsive`; the tests build the panel by hand so the
     /// controls register for the keyboard focus, like a frame of the running app does.
     fn rebuild_settings(app: &App) {
+        focus::set_window(app.w.key.0);
         if let Some(dialog) = &app.settings_dialog {
             dialog.rebuild(&app.settings, &app.keymap);
         }
@@ -13990,6 +14027,7 @@ mod tests {
     fn a_pending_settings_edit_is_saved_when_the_window_closes() {
         let dir = temp_dir("quit-flush");
         let mut app = app_with_config(&dir);
+        app.settings_window = Some(app.w.key);
         app.settings_dialog = Some(settings_ui::State::with_hosts(
             settings_hosts::State::with_paths(None, None),
         ));
@@ -16111,6 +16149,7 @@ mod tests {
                 &keymap,
             );
             let mut app = app();
+            app.settings_window = Some(app.w.key);
             app.settings_dialog = Some(dialog);
             let _ = app.view();
         }

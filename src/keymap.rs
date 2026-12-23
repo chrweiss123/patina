@@ -55,6 +55,8 @@ use crate::i18n::{fill, tr};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Action {
     NewTab,
+    /// Open a new window with one tab.
+    NewWindow,
     NextTab,
     PrevTab,
     MoveTabLeft,
@@ -112,8 +114,9 @@ pub enum Action {
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 42] = [
+    pub const ALL: [Action; 43] = [
         Action::NewTab,
+        Action::NewWindow,
         Action::NextTab,
         Action::PrevTab,
         Action::MoveTabLeft,
@@ -161,6 +164,7 @@ impl Action {
     pub fn id(self) -> &'static str {
         match self {
             Action::NewTab => "new_tab",
+            Action::NewWindow => "new_window",
             Action::NextTab => "next_tab",
             Action::PrevTab => "prev_tab",
             Action::MoveTabLeft => "move_tab_left",
@@ -213,6 +217,7 @@ impl Action {
     pub fn english_label(self) -> &'static str {
         match self {
             Action::NewTab => "New tab",
+            Action::NewWindow => "New window",
             Action::NextTab => "Next tab",
             Action::PrevTab => "Previous tab",
             Action::MoveTabLeft => "Move tab left",
@@ -270,6 +275,7 @@ impl Action {
         let ctrl_shift_alt = |key: NamedKey| Chord::new(true, true, true, ChordKey::Named(key));
         match self {
             Action::NewTab => ctrl_shift('t'),
+            Action::NewWindow => ctrl_shift('m'),
             Action::NextTab => ctrl(ChordKey::Named(NamedKey::PageDown)),
             Action::PrevTab => ctrl(ChordKey::Named(NamedKey::PageUp)),
             Action::MoveTabLeft => Chord::new(true, true, false, ChordKey::Named(NamedKey::PageUp)),
@@ -773,9 +779,11 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 1] = [
+const ADDED_DEFAULTS: [Action; 2] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
+    // 0.8.0: Ctrl+Shift+M opens a new window.
+    Action::NewWindow,
 ];
 
 /// The current assignment of chords to actions.
