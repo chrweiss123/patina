@@ -113,6 +113,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The plugin did not answer in time.",
         "Das Plugin hat nicht rechtzeitig geantwortet.",
     ),
+    (
+        "Other plugins kept the plugin runtime busy; the call did not run.",
+        "Andere Plugins haben die Plugin-Laufzeit belegt; der Aufruf lief nicht.",
+    ),
     ("The plugin is not loaded.", "Das Plugin ist nicht geladen."),
     (
         "The plugin worked too long and was stopped.",

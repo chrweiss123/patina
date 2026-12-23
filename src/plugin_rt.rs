@@ -3,10 +3,14 @@
 //!
 //! A plugin gets nothing from the host: a module with any import is refused (no WASI, no host
 //! functions), so all it can do is compute an answer from the request it is handed. Each call runs
-//! in a fresh instance with a fuel budget (bounded computing time, deterministic) and a memory
-//! limit, and the instance is dropped afterwards, so nothing builds up between calls and a broken
-//! call cannot affect the next one. A trap is an error, never a crash; the worker survives panics
-//! of a job. The UI never waits for the worker: callers block on their own threads with a timeout.
+//! in a fresh instance with a fuel budget and a memory limit, and the instance is dropped
+//! afterwards, so nothing builds up between calls and a broken call cannot affect the next one.
+//! Fuel counts instructions, not their cost (one `memory.fill` of many MiB is one instruction), so
+//! each call also has a time limit: a clock thread advances the engine's epoch while the runtime
+//! exists, and a call that runs past its deadline traps. A trap is an error, never a crash; the
+//! worker survives panics of a job. The UI never waits for the worker: callers block on their own
+//! threads with a timeout, and a call that is still waiting in the queue when its caller gives up
+//! never runs.
 //!
 //! The call ABI (see examples/plugins/README.md): the host calls `patina_alloc(len) -> ptr`, writes
 //! the request (JSON) there and calls `patina_call(ptr, len) -> i64`; the answer is at
@@ -17,7 +21,9 @@
 use std::collections::HashMap;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use wasmtime::{
@@ -30,6 +36,10 @@ use crate::plugin::{CallError, Caller};
 
 /// The computing budget of one call (about a second of plugin code at most).
 pub const FUEL_PER_CALL: u64 = 500_000_000;
+/// How often the clock that ends long calls ticks.
+const TICK: Duration = Duration::from_millis(100);
+/// How long one call may run, in ticks of [`TICK`] (two seconds; below the callers' timeouts).
+pub const CALL_TICKS: u64 = 20;
 /// The most linear memory one call may use.
 pub const MEMORY_LIMIT: usize = 32 << 20;
 /// The largest answer that is read.
@@ -66,37 +76,62 @@ enum Job {
         name: String,
         input: Vec<u8>,
         reply: Reply<Result<Vec<u8>, CallError>>,
+        /// `WAITING`, then `RUNNING` (the worker took it) or `GIVEN_UP` (the caller stopped
+        /// waiting first; the worker skips it).
+        state: Arc<AtomicU8>,
     },
     /// Tests: a job that panics inside the worker.
     #[cfg(test)]
     Panic,
 }
 
-/// A handle to the worker thread; cheap to clone. The thread ends when the last handle is dropped.
+/// Where a queued call stands (`Job::Call::state`).
+const WAITING: u8 = 0;
+const RUNNING: u8 = 1;
+const GIVEN_UP: u8 = 2;
+
+/// A handle to the worker thread; cheap to clone. The thread ends when the last handle is dropped
+/// (after the call it runs, which its time limit ends).
 #[derive(Clone, Debug)]
 pub struct Runtime {
     jobs: SyncSender<Job>,
+    /// How long one call may run.
+    limit: Duration,
+    /// Tests: gone once the worker thread has ended.
+    #[cfg(test)]
+    alive: std::sync::Weak<()>,
 }
 
 impl Runtime {
-    /// Starts the worker thread (the engine is made there).
+    /// Starts the worker thread (the engine and its clock are made there).
     pub fn start() -> io::Result<Runtime> {
-        Self::spawn(FUEL_PER_CALL, QUEUE)
+        Self::spawn(FUEL_PER_CALL, QUEUE, CALL_TICKS)
     }
 
-    /// Tests: a runtime with another fuel budget and queue length.
+    /// Tests: a runtime with another fuel budget, queue length and time limit (in ticks).
     #[cfg(test)]
-    pub fn with_limits(fuel: u64, queue: usize) -> io::Result<Runtime> {
-        Self::spawn(fuel, queue)
+    pub fn with_limits(fuel: u64, queue: usize, ticks: u64) -> io::Result<Runtime> {
+        Self::spawn(fuel, queue, ticks)
     }
 
-    fn spawn(fuel: u64, queue: usize) -> io::Result<Runtime> {
+    fn spawn(fuel: u64, queue: usize, ticks: u64) -> io::Result<Runtime> {
         let (jobs, rx) = mpsc::sync_channel(queue);
+        let alive = Arc::new(());
+        #[cfg(test)]
+        let watched = Arc::downgrade(&alive);
         std::thread::Builder::new()
             .name("patina-plugins".into())
             .stack_size(THREAD_STACK)
-            .spawn(move || worker(rx, fuel))?;
-        Ok(Runtime { jobs })
+            .spawn(move || {
+                let _alive = alive;
+                worker(rx, fuel, ticks);
+            })?;
+        Ok(Runtime {
+            jobs,
+            limit: TICK * u32::try_from(ticks).unwrap_or(u32::MAX),
+            #[cfg(test)]
+            alive: watched,
+        })
     }
 
     /// Queues a job without waiting; a full queue is `Busy`, a gone worker `Stopped`.
@@ -107,7 +142,7 @@ impl Runtime {
         })
     }
 
-    fn wait<T>(rx: Receiver<T>, timeout: Duration) -> Result<T, CallError> {
+    fn wait<T>(rx: &Receiver<T>, timeout: Duration) -> Result<T, CallError> {
         rx.recv_timeout(timeout).map_err(|err| match err {
             mpsc::RecvTimeoutError::Timeout => CallError::Timeout,
             // The job was dropped without an answer: it panicked in the worker.
@@ -120,7 +155,7 @@ impl Runtime {
         let (reply, rx) = mpsc::sync_channel(1);
         self.send(Job::Validate { wasm, reply })
             .map_err(|err| err.message())?;
-        Self::wait(rx, timeout).map_err(|err| err.message())?
+        Self::wait(&rx, timeout).map_err(|err| err.message())?
     }
 
     /// Compiles, checks and keeps the module of plugin `name` (replacing an older one).
@@ -132,7 +167,7 @@ impl Runtime {
             reply,
         })
         .map_err(|err| err.message())?;
-        Self::wait(rx, timeout).map_err(|err| err.message())?
+        Self::wait(&rx, timeout).map_err(|err| err.message())?
     }
 
     /// Forgets the module of plugin `name`.
@@ -149,6 +184,10 @@ impl Runtime {
 }
 
 impl Caller for Runtime {
+    /// Waits at most `timeout` for the call to start and answer. A call that is still queued
+    /// then (behind other plugins' calls) is given up and never runs: `Queued`, not the plugin's
+    /// fault. One that runs already is waited for until its own time limit ends it, so its
+    /// answer, or the plugin's failure, is what counts.
     fn call(&self, plugin: &str, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>, CallError> {
         if input.len() > MAX_INPUT {
             return Err(CallError::BadOutput(
@@ -156,20 +195,34 @@ impl Caller for Runtime {
             ));
         }
         let (reply, rx) = mpsc::sync_channel(1);
+        let state = Arc::new(AtomicU8::new(WAITING));
         self.send(Job::Call {
             name: plugin.to_owned(),
             input,
             reply,
+            state: state.clone(),
         })?;
-        Self::wait(rx, timeout)?
+        match Self::wait(&rx, timeout) {
+            Err(CallError::Timeout) => {}
+            answer => return answer?,
+        }
+        if state
+            .compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return Err(CallError::Queued);
+        }
+        // Running: its deadline ends it within its limit (plus a little for the rest).
+        Self::wait(&rx, self.limit + TICK * 10)?
     }
 }
 
-/// The engine: fuel on, small memory reservations, a small wasm stack.
+/// The engine: fuel and epoch deadlines on, small memory reservations, a small wasm stack.
 fn engine() -> wasmtime::Result<Engine> {
     let mut config = Config::new();
     config
         .consume_fuel(true)
+        .epoch_interruption(true)
         .max_wasm_stack(WASM_STACK)
         .memory_reservation(64 << 20)
         .memory_guard_size(64 << 10)
@@ -232,18 +285,20 @@ fn first_line(err: &wasmtime::Error) -> String {
 
 fn call_error(err: wasmtime::Error) -> CallError {
     match err.downcast_ref::<Trap>() {
-        Some(Trap::OutOfFuel) => CallError::OutOfFuel,
+        // The time limit (epoch deadline) ended it: worked too long, like no fuel left.
+        Some(Trap::OutOfFuel | Trap::Interrupt) => CallError::OutOfFuel,
         Some(trap) => CallError::Trap(trap.to_string()),
         None => CallError::Trap(first_line(&err)),
     }
 }
 
-/// One call in a fresh store and instance.
+/// One call in a fresh store and instance, ended by a trap after `ticks` of the clock.
 fn run_call(
     engine: &Engine,
     pre: &InstancePre<State>,
     input: &[u8],
     fuel: u64,
+    ticks: u64,
 ) -> Result<Vec<u8>, CallError> {
     let limits = StoreLimitsBuilder::new()
         .memory_size(MEMORY_LIMIT)
@@ -255,6 +310,8 @@ fn run_call(
     let mut store = Store::new(engine, State { limits });
     store.limiter(|state| &mut state.limits);
     store.set_fuel(fuel).map_err(call_error)?;
+    store.set_epoch_deadline(ticks);
+    store.epoch_deadline_trap();
     let instance = pre.instantiate(&mut store).map_err(call_error)?;
     let bad = |what: &'static str| CallError::BadOutput(tr(what).to_owned());
     let memory = instance
@@ -287,11 +344,30 @@ fn run_call(
     Ok(out)
 }
 
-fn worker(rx: Receiver<Job>, fuel: u64) {
-    let engine = match engine() {
-        Ok(engine) => engine,
-        Err(err) => {
-            let message = first_line(&err);
+/// The clock of `engine`'s call deadlines: a thread that advances its epoch every [`TICK`]
+/// until the returned sender is dropped (when the worker ends).
+fn start_clock(engine: &Engine) -> Result<mpsc::Sender<()>, String> {
+    let (stop, stopped) = mpsc::channel::<()>();
+    let engine = engine.clone();
+    std::thread::Builder::new()
+        .name("patina-plugin-clock".into())
+        .spawn(move || {
+            while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(TICK) {
+                engine.increment_epoch();
+            }
+        })
+        .map_err(|err| err.to_string())?;
+    Ok(stop)
+}
+
+fn worker(rx: Receiver<Job>, fuel: u64, ticks: u64) {
+    let setup = engine()
+        .map_err(|err| first_line(&err))
+        .and_then(|engine| start_clock(&engine).map(|clock| (engine, clock)));
+    // `_clock` keeps the clock thread running as long as this worker.
+    let (engine, _clock) = match setup {
+        Ok(setup) => setup,
+        Err(message) => {
             log::error!(target: "patina::plugins", "no plugin runtime: {message}");
             for job in rx {
                 match job {
@@ -329,9 +405,21 @@ fn worker(rx: Receiver<Job>, fuel: u64) {
             Job::Unload { name } => {
                 plugins.remove(&name);
             }
-            Job::Call { name, input, reply } => {
+            Job::Call {
+                name,
+                input,
+                reply,
+                state,
+            } => {
+                // Given up while it waited: its caller is gone, it never runs.
+                if state
+                    .compare_exchange(WAITING, RUNNING, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_err()
+                {
+                    return;
+                }
                 let answer = match plugins.get(&name) {
-                    Some(pre) => run_call(&engine, pre, &input, fuel),
+                    Some(pre) => run_call(&engine, pre, &input, fuel, ticks),
                     None => Err(CallError::NotLoaded),
                 };
                 let _ = reply.send(answer);
@@ -414,7 +502,7 @@ mod tests {
 
     #[test]
     fn an_endless_loop_runs_out_of_fuel() {
-        let runtime = Runtime::with_limits(5_000_000, 4).unwrap();
+        let runtime = Runtime::with_limits(5_000_000, 4, CALL_TICKS).unwrap();
         runtime
             .load("p", module("", "(loop $l (br $l)) (i64.const 0)"), T)
             .unwrap();
@@ -602,9 +690,22 @@ mod tests {
         assert_eq!(runtime.call("p", Vec::new(), T).unwrap(), b"{}");
     }
 
+    /// A call of `name` for `send` (queued by hand), and its state.
+    fn job(name: &str) -> (Job, Arc<AtomicU8>) {
+        let (reply, _rx) = mpsc::sync_channel(1);
+        let state = Arc::new(AtomicU8::new(WAITING));
+        let job = Job::Call {
+            name: name.into(),
+            input: Vec::new(),
+            reply,
+            state: state.clone(),
+        };
+        (job, state)
+    }
+
     #[test]
     fn a_full_queue_is_busy_and_a_gone_worker_is_stopped() {
-        let runtime = Runtime::with_limits(FUEL_PER_CALL, 1).unwrap();
+        let runtime = Runtime::with_limits(FUEL_PER_CALL, 1, CALL_TICKS).unwrap();
         runtime
             .load("slow", module("", "(loop $l (br $l)) (i64.const 0)"), T)
             .unwrap();
@@ -613,20 +714,21 @@ mod tests {
         let worker = runtime.clone();
         let first = std::thread::spawn(move || worker.call("slow", Vec::new(), T));
         let mut busy = false;
+        let mut queued = Vec::new();
         for _ in 0..200 {
-            let (reply, _rx) = mpsc::sync_channel(1);
-            let job = Job::Call {
-                name: "slow".into(),
-                input: Vec::new(),
-                reply,
-            };
+            let (job, state) = job("slow");
             if runtime.send(job) == Err(CallError::Busy) {
                 busy = true;
                 break;
             }
+            queued.push(state);
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(busy);
+        // Nobody waits for the ones queued by hand: given up, they never run.
+        for state in queued {
+            let _ = state.compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst);
+        }
         // Runs out of fuel, or (on a loaded machine) found the queue taken by a job above first.
         let first = first.join().unwrap();
         assert!(
@@ -636,21 +738,89 @@ mod tests {
         // A runtime whose worker is gone.
         let (jobs, rx) = mpsc::sync_channel(1);
         drop(rx);
-        let gone = Runtime { jobs };
+        let gone = Runtime {
+            jobs,
+            limit: TICK,
+            alive: std::sync::Weak::new(),
+        };
         assert_eq!(gone.call("p", Vec::new(), T), Err(CallError::Stopped));
         assert!(gone.load("p", fixtures::echo_wasm(), T).is_err());
     }
 
+    /// Clears 31 MiB per loop: a few instructions each, so fuel lasts for days of it.
+    fn memset_wasm() -> Vec<u8> {
+        wat::parse_str(
+            r#"(module
+                (memory (export "memory") 496)
+                (func (export "patina_alloc") (param i32) (result i32) (i32.const 1024))
+                (func (export "patina_call") (param i32 i32) (result i64)
+                    (loop $l
+                        (memory.fill (i32.const 0) (i32.const 0) (i32.const 0x1f00000))
+                        (br $l))
+                    (i64.const 0)))"#,
+        )
+        .unwrap()
+    }
+
     #[test]
-    fn a_short_timeout_gives_up_waiting() {
-        let runtime = Runtime::with_limits(FUEL_PER_CALL, 4).unwrap();
-        runtime
-            .load("slow", module("", "(loop $l (br $l)) (i64.const 0)"), T)
-            .unwrap();
+    fn a_call_ends_at_its_time_limit_even_with_fuel_left() {
+        let runtime = loaded(memset_wasm());
+        runtime.load("ok", fixtures::answer_wasm("{}"), T).unwrap();
+        let started = std::time::Instant::now();
         assert_eq!(
-            runtime.call("slow", Vec::new(), Duration::from_millis(1)),
-            Err(CallError::Timeout)
+            runtime.call("p", Vec::new(), Duration::from_secs(10)),
+            Err(CallError::OutOfFuel)
         );
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(6), "{took:?}");
+        assert!(took >= Duration::from_millis(1500), "{took:?}");
+        // The worker is free again at once.
+        let started = std::time::Instant::now();
+        assert_eq!(runtime.call("ok", Vec::new(), T).unwrap(), b"{}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_call_queued_behind_another_plugin_is_given_up_and_not_the_plugins_fault() {
+        let runtime = loaded(memset_wasm());
+        runtime.load("ok", fixtures::answer_wasm("{}"), T).unwrap();
+        let worker = runtime.clone();
+        let slow = std::thread::spawn(move || worker.call("p", Vec::new(), T));
+        // Wait until the slow call runs.
+        std::thread::sleep(Duration::from_millis(300));
+        let waited = runtime.call("ok", Vec::new(), Duration::from_millis(100));
+        assert_eq!(waited, Err(CallError::Queued));
+        assert!(!CallError::Queued.is_plugin_failure());
+        // The slow one ran into its own limit; the one given up never ran (nothing is in the way).
+        assert_eq!(slow.join().unwrap(), Err(CallError::OutOfFuel));
+        assert_eq!(runtime.call("ok", Vec::new(), T).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn a_dropped_runtime_leaves_no_busy_worker_behind() {
+        let runtime = loaded(memset_wasm());
+        let alive = runtime.alive.clone();
+        // One call runs, a few wait; then every handle goes (as on a reload of the plugins).
+        let worker = runtime.clone();
+        let running = std::thread::spawn(move || worker.call("p", Vec::new(), T));
+        std::thread::sleep(Duration::from_millis(200));
+        let waiting: Vec<_> = (0..3)
+            .map(|_| {
+                let worker = runtime.clone();
+                std::thread::spawn(move || worker.call("p", Vec::new(), Duration::from_millis(50)))
+            })
+            .collect();
+        for waiter in waiting {
+            assert_eq!(waiter.join().unwrap(), Err(CallError::Queued));
+        }
+        drop(runtime);
+        assert_eq!(running.join().unwrap(), Err(CallError::OutOfFuel));
+        // The worker ends after the call it ran; the given-up ones do not run.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while alive.upgrade().is_some() {
+            assert!(std::time::Instant::now() < until, "the worker still runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Resident memory in pages, from /proc/self/statm.

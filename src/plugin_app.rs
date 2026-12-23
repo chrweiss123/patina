@@ -722,7 +722,7 @@ impl App {
             return Task::none();
         };
         let title = plugin.title().to_owned();
-        // Only the plugin's own failures count (a full queue or a timeout says nothing in a row).
+        // Only the plugin's own failures count (a full queue or a call that never ran says nothing).
         let suspend = failure && plugin.failures.record(true);
         if suspend {
             plugin.state = State::Suspended;
@@ -1746,6 +1746,16 @@ mod tests {
             pane: None,
             result: Err(CallError::Busy),
         }));
+        assert_eq!(app.plugins.list[0].state, State::Running);
+        // Nor is a call that waited behind other plugins' calls and never ran.
+        for _ in 0..3 {
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "demo".to_owned(),
+                kind: Kind::Command,
+                pane: None,
+                result: Err(CallError::Queued),
+            }));
+        }
         assert_eq!(app.plugins.list[0].state, State::Running);
         reply(&mut app, Kind::Command, None, "not json");
         assert_eq!(app.plugins.list[0].state, State::Suspended);

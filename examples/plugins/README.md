@@ -153,7 +153,8 @@ The module may not import anything (no WASI, no host functions) and exports:
 
 Every call gets a fresh instance, so memory never has to be freed and nothing
 carries over from one call to the next. Limits per call: 32 MiB of memory, a
-fuel budget of 500 million (roughly a second of work), a time limit of a few
-seconds, an answer of at most 256 KiB. A plugin that fails three times in a row
+fuel budget of 500 million (roughly a second of work), a time limit of 2
+seconds (a call over it is stopped and counts as a failure), an answer of at
+most 256 KiB. A plugin that fails three times in a row
 is stopped until it is switched on again. The SDK's `patina_plugin!(handler)`
 writes both functions for a `fn(&Request) -> Response`.

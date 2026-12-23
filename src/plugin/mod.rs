@@ -173,6 +173,8 @@ pub enum CallError {
     Stopped,
     /// No answer in time (the call may still finish; its answer is dropped).
     Timeout,
+    /// The call waited behind other calls until its caller gave up; it never ran.
+    Queued,
     /// The plugin is not loaded.
     NotLoaded,
     /// The call used up its computing budget.
@@ -200,6 +202,9 @@ impl CallError {
     pub fn message(&self) -> String {
         match self {
             CallError::Busy => tr("The plugin is busy.").to_owned(),
+            CallError::Queued => {
+                tr("Other plugins kept the plugin runtime busy; the call did not run.").to_owned()
+            }
             CallError::Stopped => tr("The plugin runtime is not running.").to_owned(),
             CallError::Timeout => tr("The plugin did not answer in time.").to_owned(),
             CallError::NotLoaded => tr("The plugin is not loaded.").to_owned(),
@@ -291,6 +296,7 @@ mod tests {
         ];
         let not_blamed = [
             CallError::Busy,
+            CallError::Queued,
             CallError::Stopped,
             CallError::NotLoaded,
             CallError::Crashed,

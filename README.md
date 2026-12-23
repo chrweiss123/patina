@@ -1127,8 +1127,8 @@ everywhere. Text a plugin types into a live pane, or into several panes
 
 Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
 (no WASI, no imports: no files, no network, no programs), a fresh instance per
-call, a memory limit (32 MiB), a CPU budget per call and a time limit. A plugin
-that keeps failing is stopped. Patina uses Wasmtime directly rather than a
+call, a memory limit (32 MiB), a CPU budget per call and a time limit (a call
+is stopped after 2 seconds). A plugin that keeps failing is stopped. Patina uses Wasmtime directly rather than a
 plugin framework such as Extism: plugins exchange plain JSON through two
 exported functions, so no host functions are needed at all. Every plugin action is logged (time, plugin,
 right, pane; never the text) in `plugins.log` in the state folder.
