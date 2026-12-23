@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Plugins (stage 1): WebAssembly modules that run in a sandbox and can only do what the user
+//! allowed, one right at a time.
+//!
+//! This module and its children are plain Rust without the WebAssembly runtime (so the fuzz
+//! crate can compile them): the archive and manifest parsers, signatures and trust, the files
+//! on disk, the request/answer format and the limits. The runtime lives in `plugin_rt.rs`, the
+//! glue to the app in `plugin_app.rs`; the parts here reach the runtime only through
+//! [`Caller`].
+
+pub mod archive;
+pub mod install;
+pub mod manifest;
+pub mod trust;
+
+#[cfg(test)]
+pub mod fixtures;
+
+use std::path::{Path, PathBuf};
+
+use crate::i18n::tr;
+
+/// At most this many plugins are installed (and listed).
+pub const MAX_INSTALLED: usize = 32;
+/// Longest plugin and command name.
+pub const MAX_NAME: usize = 40;
+
+/// What a plugin may do. The manifest asks for rights; the user grants each one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Right {
+    /// Commands in the command palette.
+    Palette,
+    /// A short hint in the header.
+    Status,
+    /// A host source for quick connect and the host lists.
+    Hosts,
+    /// Snippets (read-only, with a scope).
+    Snippets,
+    /// The visible text and the selection of the active pane, for commands the user starts.
+    ScreenRead,
+    /// Text typed into a pane (held for confirmation for live panes and several panes).
+    PaneSend,
+    /// Known, never granted in this version.
+    Network,
+    /// Known, never granted in this version.
+    Files,
+    /// Known, never granted in this version.
+    Programs,
+}
+
+impl Right {
+    pub const ALL: [Right; 9] = [
+        Right::Palette,
+        Right::Status,
+        Right::Hosts,
+        Right::Snippets,
+        Right::ScreenRead,
+        Right::PaneSend,
+        Right::Network,
+        Right::Files,
+        Right::Programs,
+    ];
+
+    /// The id in the manifest, in grants.toml and in the action log.
+    pub fn id(self) -> &'static str {
+        match self {
+            Right::Palette => "palette",
+            Right::Status => "status",
+            Right::Hosts => "hosts",
+            Right::Snippets => "snippets",
+            Right::ScreenRead => "screen.read",
+            Right::PaneSend => "pane.send",
+            Right::Network => "network",
+            Right::Files => "files",
+            Right::Programs => "programs",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Right> {
+        Right::ALL.into_iter().find(|right| right.id() == id)
+    }
+
+    /// Whether this version can grant the right at all (network, files and programs: never).
+    pub fn available(self) -> bool {
+        !matches!(self, Right::Network | Right::Files | Right::Programs)
+    }
+
+    /// Rights that see or type into a terminal: off until the user turns them on.
+    pub fn sensitive(self) -> bool {
+        matches!(self, Right::ScreenRead | Right::PaneSend)
+    }
+
+    /// Whether the right is on in the install review before the user changes anything.
+    pub fn granted_by_default(self) -> bool {
+        self.available() && !self.sensitive()
+    }
+
+    /// What the right allows, for the settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            Right::Palette => tr("Commands in the command palette"),
+            Right::Status => tr("A hint in the header"),
+            Right::Hosts => tr("Hosts for quick connect"),
+            Right::Snippets => tr("Snippets"),
+            Right::ScreenRead => tr("Read the active pane's screen"),
+            Right::PaneSend => tr("Send text to a pane"),
+            Right::Network => tr("Network access"),
+            Right::Files => tr("Files"),
+            Right::Programs => tr("Run programs"),
+        }
+    }
+}
+
+/// A plugin that may read a terminal and type into one: marked as "powerful" everywhere.
+pub fn powerful<'a>(rights: impl IntoIterator<Item = &'a Right>) -> bool {
+    let (mut read, mut send) = (false, false);
+    for right in rights {
+        read |= *right == Right::ScreenRead;
+        send |= *right == Right::PaneSend;
+    }
+    read && send
+}
+
+/// A plugin or command name: `[a-z0-9][a-z0-9-]{0,39}`. Plugin names are folder names, so
+/// nothing else may get in (no dots, no slashes).
+pub fn valid_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= MAX_NAME
+        && bytes[0] != b'-'
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// `$XDG_DATA_HOME/patina` (or `~/.local/share/patina`). Tests never touch the real one.
+pub fn data_dir() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    crate::envpath::data_home_from(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
+        .map(|base| base.join("patina"))
+}
+
+/// The folder with one sub-folder per installed plugin.
+pub fn plugins_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("plugins")
+}
+
+/// The remembered signing keys (trust on first use).
+pub fn keys_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("plugin-keys.toml")
+}
+
+/// A one-line text from a plugin for the UI: hidden characters removed, at most `max` characters.
+pub fn shown(text: &str, max: usize) -> String {
+    let line = crate::cleantext::one_line(text);
+    if line.chars().count() <= max {
+        return line;
+    }
+    let mut out: String = line.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rights_read_back_from_their_ids() {
+        for right in Right::ALL {
+            assert_eq!(Right::from_id(right.id()), Some(right));
+        }
+        assert_eq!(Right::from_id("Palette"), None);
+        assert_eq!(Right::from_id(""), None);
+        assert!(!Right::Network.available() && !Right::Files.available());
+        assert!(!Right::Programs.granted_by_default());
+        assert!(!Right::ScreenRead.granted_by_default());
+        assert!(!Right::PaneSend.granted_by_default());
+        assert!(Right::Hosts.granted_by_default());
+    }
+
+    #[test]
+    fn powerful_means_read_and_send() {
+        assert!(powerful(&[Right::ScreenRead, Right::PaneSend]));
+        assert!(!powerful(&[Right::ScreenRead, Right::Palette]));
+        assert!(!powerful(&[Right::PaneSend]));
+    }
+
+    #[test]
+    fn names_are_safe_folder_names() {
+        for good in ["a", "send-selection", "x1", "0abc", &"a".repeat(40)] {
+            assert!(valid_name(good), "{good}");
+        }
+        for bad in [
+            "",
+            "-a",
+            "A",
+            "a.b",
+            "a/b",
+            "..",
+            ".",
+            "a b",
+            "ä",
+            &"a".repeat(41),
+        ] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn shown_text_is_one_line_and_cut() {
+        assert_eq!(shown("a\nb\u{202E}c", 10), "a bc");
+        assert_eq!(shown("abcdef", 4), "abc…");
+        assert_eq!(shown("abcd", 4), "abcd");
+    }
+}

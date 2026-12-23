@@ -1,0 +1,6 @@
+api = 1
+name = "demo"
+version = "1.0.0"
+author = "Test"
+description = "A test plugin."
+rights = ["hosts"]

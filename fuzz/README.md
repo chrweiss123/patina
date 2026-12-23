@@ -21,6 +21,8 @@ Targets:
 - `instance`: Requests of a later start on the single-instance socket: only the two commands with an absolute folder and a plain token; what is accepted reads back the same
 - `kitty_graphics`: kitty graphics commands (one APC body per line, split in two pieces): control keys, chunks, base64, zlib, PNG and raw pixels within small limits, carried out on a small terminal; replies have the fixed form
 - `sixel`: Sixel image data: colours, repeats, raster size, bands; the image stays inside the limits and the work is bounded
+- `plugin_archive`: `.patina-plugin` files (the ustar subset) and the manifest inside: only the allowed member names, sizes within the limits, signature files all or none
+- `plugin_manifest`: `manifest.toml` of a plugin: accepted manifests have a safe name, unique command ids, one-line texts without hidden characters and known rights
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no

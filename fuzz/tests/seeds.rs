@@ -185,3 +185,13 @@ fn meter() {
 fn text_tools() {
     run("text_tools", patina_fuzz::text_tools);
 }
+
+#[test]
+fn plugin_archive() {
+    run("plugin_archive", patina_fuzz::plugin_archive);
+}
+
+#[test]
+fn plugin_manifest() {
+    run("plugin_manifest", patina_fuzz::plugin_manifest);
+}

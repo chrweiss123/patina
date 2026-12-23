@@ -170,3 +170,17 @@ path = "fuzz_targets/text_tools.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "plugin_archive"
+path = "fuzz_targets/plugin_archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_manifest"
+path = "fuzz_targets/plugin_manifest.rs"
+test = false
+doc = false
+bench = false

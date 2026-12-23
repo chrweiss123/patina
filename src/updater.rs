@@ -489,6 +489,22 @@ fn verify(data: &[u8], signature: &str, tag: &str) -> Result<(), String> {
 }
 
 fn verify_with(public_key: &str, data: &[u8], signature: &str, tag: &str) -> Result<(), String> {
+    let signature = check_signature(public_key, data, signature)?;
+    // The signed comment binds the package to exactly this release (no swapping in an old one).
+    if signature.trusted_comment() != format!("Patina {tag}") {
+        return Err(tr("Signature belongs to a different release").to_owned());
+    }
+    Ok(())
+}
+
+/// Checks a minisign `signature` (the `.minisig` text) of `data` against `public_key` (the text of a
+/// `minisign.pub` file: comment line and key line). Returns the signature for its comments; the
+/// trusted comment is not checked here. Also used for plugins (`plugin::trust`).
+pub fn check_signature(
+    public_key: &str,
+    data: &[u8],
+    signature: &str,
+) -> Result<Signature, String> {
     let key = PublicKey::decode(public_key).map_err(|e| {
         fill(
             tr("Public key invalid: {error}"),
@@ -508,11 +524,7 @@ fn verify_with(public_key: &str, data: &[u8], signature: &str, tag: &str) -> Res
             &[("error", &e.to_string())],
         )
     })?;
-    // The signed comment binds the package to exactly this release (no swapping in an old one).
-    if signature.trusted_comment() != format!("Patina {tag}") {
-        return Err(tr("Signature belongs to a different release").to_owned());
-    }
-    Ok(())
+    Ok(signature)
 }
 
 /// Downloads package and signature and returns the verified package data.

@@ -53,6 +53,11 @@ mod panegap;
 mod panelayout;
 mod panename;
 mod picker;
+#[allow(
+    dead_code,
+    reason = "wired into the app step by step (plugin runtime, then the app glue)"
+)]
+mod plugin;
 mod portal;
 mod profile_menu;
 mod profiles;

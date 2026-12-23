@@ -37,6 +37,11 @@ pub fn cache_home_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<
     absolute(xdg).or_else(|| absolute(home).map(|home| home.join(".cache")))
 }
 
+/// `$XDG_DATA_HOME` (absolute), otherwise `~/.local/share`.
+pub fn data_home_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    absolute(xdg).or_else(|| absolute(home).map(|home| home.join(".local/share")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +80,15 @@ mod tests {
             "a relative HOME is no home"
         );
         assert_eq!(config_home_from(None, None), None);
+        assert_eq!(
+            data_home_from(os("/x/data"), os("/home/u")),
+            Some(PathBuf::from("/x/data"))
+        );
+        assert_eq!(
+            data_home_from(os("data"), os("/home/u")),
+            Some(PathBuf::from("/home/u/.local/share"))
+        );
+        assert_eq!(data_home_from(None, os("u")), None);
         assert_eq!(
             cache_home_from(os("../c"), os("/home/u")),
             Some(PathBuf::from("/home/u/.cache"))

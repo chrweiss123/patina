@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! German translations (plugins: rights, plugin files, signatures, the runtime). Key = English
+//! text exactly as passed to `tr()`.
+
+pub const ENTRIES: &[(&str, &str)] = &[
+    // Rights
+    (
+        "Commands in the command palette",
+        "Befehle in der Befehlspalette",
+    ),
+    ("A hint in the header", "Ein Hinweis in der Kopfleiste"),
+    ("Hosts for quick connect", "Hosts für die Schnellwahl"),
+    (
+        "Read the active pane's screen",
+        "Bildschirm des aktiven Panes lesen",
+    ),
+    ("Send text to a pane", "Text an ein Pane senden"),
+    ("Network access", "Netzwerkzugriff"),
+    ("Files", "Dateien"),
+    ("Run programs", "Programme starten"),
+    // Plugin files
+    (
+        "This is not a Patina plugin file.",
+        "Das ist keine Patina-Plugin-Datei.",
+    ),
+    (
+        "The plugin file is damaged.",
+        "Die Plugin-Datei ist beschädigt.",
+    ),
+    (
+        "The plugin file contains “{name}”, which is not allowed.",
+        "Die Plugin-Datei enthält „{name}“, das ist nicht erlaubt.",
+    ),
+    (
+        "The plugin file contains “{name}” twice.",
+        "Die Plugin-Datei enthält „{name}“ doppelt.",
+    ),
+    (
+        "The plugin file is too large.",
+        "Die Plugin-Datei ist zu groß.",
+    ),
+    (
+        "The plugin file has no “{name}”.",
+        "Der Plugin-Datei fehlt „{name}“.",
+    ),
+    (
+        "The plugin file is only partly signed.",
+        "Die Plugin-Datei ist nur teilweise signiert.",
+    ),
+    (
+        "plugin.wasm is not a WebAssembly module.",
+        "plugin.wasm ist kein WebAssembly-Modul.",
+    ),
+    (
+        "“{name}” in the plugin file is not text.",
+        "„{name}“ in der Plugin-Datei ist kein Text.",
+    ),
+    (
+        "manifest.toml, line {line}: not understood",
+        "manifest.toml, Zeile {line}: nicht verstanden",
+    ),
+    (
+        "manifest.toml, line {line}: unknown entry “{key}”",
+        "manifest.toml, Zeile {line}: unbekannter Eintrag „{key}“",
+    ),
+    (
+        "manifest.toml, line {line}: “{key}” appears twice",
+        "manifest.toml, Zeile {line}: „{key}“ kommt doppelt vor",
+    ),
+    (
+        "manifest.toml: “{key}” is missing",
+        "manifest.toml: „{key}“ fehlt",
+    ),
+    (
+        "manifest.toml: “{key}” is not valid",
+        "manifest.toml: „{key}“ ist ungültig",
+    ),
+    (
+        "This plugin needs a newer version of Patina.",
+        "Dieses Plugin braucht eine neuere Version von Patina.",
+    ),
+    // Installed plugins and signatures
+    (
+        "At most {count} plugins can be installed.",
+        "Es können höchstens {count} Plugins installiert sein.",
+    ),
+    (
+        "The folder name does not match the plugin's name.",
+        "Der Ordnername passt nicht zum Namen des Plugins.",
+    ),
+    (
+        "The plugins folder is not a folder (a link?); no plugins are loaded.",
+        "Der Plugin-Ordner ist kein Ordner (ein Link?); es werden keine Plugins geladen.",
+    ),
+    (
+        "The plugin's signing key is not the remembered one.",
+        "Der Signaturschlüssel des Plugins ist nicht der gemerkte.",
+    ),
+    (
+        "minisign.pub is not a minisign public key",
+        "minisign.pub ist kein öffentlicher minisign-Schlüssel",
+    ),
+    ("not a folder", "kein Ordner"),
+    ("{file} is missing", "{file} fehlt"),
+    ("{name}: not a plugin folder", "{name}: kein Plugin-Ordner"),
+];

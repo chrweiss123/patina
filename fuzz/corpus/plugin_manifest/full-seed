@@ -1,0 +1,14 @@
+api = 1
+name = "send-selection"
+version = "0.1.0"
+title = "Send selection"
+title_de = "Auswahl senden"
+author = "Jane Doe"
+description = "Sends the selected text to the next pane."
+rights = ["palette", "screen.read", "pane.send", "network"]
+status_interval = 60
+
+[[command]]
+id = "send-selection"
+title = "Send selection to the next pane"
+title_de = "Auswahl an das nächste Pane senden"
