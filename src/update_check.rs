@@ -2,8 +2,8 @@
 //! "Check for updates now" on the General page of the settings: one check at once through
 //! `updater::check` (the same single request as the automatic check), also when the automatic
 //! check is switched off. Nothing is downloaded or installed from here; a newer version opens
-//! the update banner. The application keeps the state (a check survives closing the dialog)
-//! and shows it in the dialog.
+//! the update banner (not while an update is being installed). The application keeps the
+//! state (a check survives closing the dialog) and shows it in the dialog.
 
 use crate::i18n::{fill, tr};
 use crate::updater::{self, Available};
@@ -16,8 +16,11 @@ pub enum ManualCheck {
     /// The request is under way (the button is disabled meanwhile).
     Checking,
     UpToDate,
-    /// A newer version.
+    /// A newer version, offered in the update banner.
     Found(Available),
+    /// A newer version the banner does not offer (an update is being installed, or "Later"
+    /// closed it): the line does not point to the banner.
+    FoundWithoutBanner(Available),
     /// The newest version is installed already (by this instance); a restart uses it.
     Installed(String),
     Failed(String),
@@ -47,6 +50,23 @@ impl ManualCheck {
         }
     }
 
+    /// The state after the update banner changed: the line points to "Update now" only while
+    /// the banner offers this version (`offered`); a version this instance installed since
+    /// (`installed`) shows as installed.
+    pub fn follow_banner(&self, offered: Option<&Available>, installed: Option<&str>) -> Self {
+        let (ManualCheck::Found(available) | ManualCheck::FoundWithoutBanner(available)) = self
+        else {
+            return self.clone();
+        };
+        match installed {
+            Some(version) if !updater::is_newer(&available.version, version) => {
+                ManualCheck::Installed(version.to_owned())
+            }
+            _ if offered == Some(available) => ManualCheck::Found(available.clone()),
+            _ => ManualCheck::FoundWithoutBanner(available.clone()),
+        }
+    }
+
     /// The line below the button; `None` before and during a check.
     pub fn status(&self) -> Option<String> {
         match self {
@@ -56,13 +76,19 @@ impl ManualCheck {
                 tr("Patina {version} is available: “Update now” is at the top of the window."),
                 &[("version", &available.version)],
             )),
-            ManualCheck::Found(available) => Some(fill(
-                tr("Patina {version} is available. {hint}"),
-                &[
-                    ("version", &available.version),
-                    ("hint", &available.manual_hint()),
-                ],
+            ManualCheck::FoundWithoutBanner(available) if available.installable() => Some(fill(
+                tr("Patina {version} is available."),
+                &[("version", &available.version)],
             )),
+            ManualCheck::Found(available) | ManualCheck::FoundWithoutBanner(available) => {
+                Some(fill(
+                    tr("Patina {version} is available. {hint}"),
+                    &[
+                        ("version", &available.version),
+                        ("hint", &available.manual_hint()),
+                    ],
+                ))
+            }
             ManualCheck::Installed(installed) => Some(fill(
                 tr("Patina {version} is installed. Restart Patina to use it."),
                 &[("version", installed)],
@@ -145,6 +171,13 @@ mod tests {
             status.contains("9.9.9") && status.contains("dnf") && !status.contains("Update now"),
             "{status}"
         );
+        // The banner does not offer it (an install is under way): no pointer to the banner.
+        let busy = ManualCheck::FoundWithoutBanner(offer("9.9.9", InstallKind::Deb, true));
+        let status = busy.status().unwrap();
+        assert!(
+            status.contains("9.9.9") && !status.contains("Update now"),
+            "{status}"
+        );
         let status = ManualCheck::Installed("9.9.9".into()).status().unwrap();
         assert!(
             status.contains("9.9.9") && status.contains("Restart"),
@@ -163,8 +196,41 @@ mod tests {
             ManualCheck::Failed("x".into()),
             ManualCheck::Installed("9.9.9".into()),
             ManualCheck::Found(offer("9.9.9", InstallKind::Deb, true)),
+            ManualCheck::FoundWithoutBanner(offer("9.9.9", InstallKind::Deb, true)),
         ] {
             assert_eq!(done.reopened(), ManualCheck::Idle, "{done:?}");
+        }
+    }
+
+    #[test]
+    fn the_found_version_points_to_the_banner_only_while_it_offers_it() {
+        let deb = offer("9.9.9", InstallKind::Deb, true);
+        let found = ManualCheck::Found(deb.clone());
+        let without = ManualCheck::FoundWithoutBanner(deb.clone());
+        // "Update now" or "Later" was pressed: the banner shows something else or nothing.
+        assert_eq!(found.follow_banner(None, None), without);
+        // The banner offers it again.
+        assert_eq!(without.follow_banner(Some(&deb), None), found);
+        assert_eq!(found.follow_banner(Some(&deb), None), found);
+        // It offers another version.
+        let other = offer("9.9.10", InstallKind::Deb, true);
+        assert_eq!(found.follow_banner(Some(&other), None), without);
+        // The install finished: the line says so.
+        assert_eq!(
+            without.follow_banner(None, Some("9.9.9")),
+            ManualCheck::Installed("9.9.9".into())
+        );
+        // An older install does not count.
+        assert_eq!(without.follow_banner(None, Some("9.9.8")), without);
+        // Other results stay as they are.
+        for unrelated in [
+            ManualCheck::Idle,
+            ManualCheck::Checking,
+            ManualCheck::UpToDate,
+            ManualCheck::Installed("9.9.9".into()),
+            ManualCheck::Failed("x".into()),
+        ] {
+            assert_eq!(unrelated.follow_banner(None, Some("9.9.9")), unrelated);
         }
     }
 

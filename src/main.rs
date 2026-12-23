@@ -2779,6 +2779,7 @@ impl App {
                     && !installed
                 {
                     self.update = UpdateState::Available(available);
+                    self.update_check_follow_banner();
                 }
                 return Task::none();
             }
@@ -2790,6 +2791,7 @@ impl App {
                     return Task::none();
                 }
                 self.update = UpdateState::Installing(available.clone());
+                self.update_check_follow_banner();
                 return Task::perform(
                     async move {
                         let version = available.version.clone();
@@ -2811,6 +2813,7 @@ impl App {
                     }
                     _ => self.update = UpdateState::Idle,
                 }
+                self.update_check_follow_banner();
                 return Task::none();
             }
             Message::UpdateFinished(result) => {
@@ -2821,6 +2824,7 @@ impl App {
                     }
                     Err(error) => UpdateState::Failed(error),
                 };
+                self.update_check_follow_banner();
                 return Task::none();
             }
             Message::UpdateCheckDone(result) => {
@@ -3677,17 +3681,38 @@ impl App {
     }
 
     /// The manual check is done: its result on the General page. A newer version also opens
-    /// the banner, even after "Later" for it (the check was asked for), unless an update is
-    /// being installed or its result is shown.
+    /// the banner (the check was asked for): even after "Later" for it, and in place of a
+    /// failed update or an installed older version, but not while an update is being installed.
     fn update_check_done(&mut self, result: Result<Option<updater::Available>, String>) {
         let check = update_check::finished(result, self.update_installed.as_deref());
         if let update_check::ManualCheck::Found(available) = &check {
-            if matches!(self.update, UpdateState::Idle | UpdateState::Available(_)) {
+            let replace = match &self.update {
+                UpdateState::Installing(_) => false,
+                UpdateState::Installed(version) => updater::is_newer(&available.version, version),
+                UpdateState::Idle | UpdateState::Available(_) | UpdateState::Failed(_) => true,
+            };
+            if replace {
                 self.update_dismissed = None;
                 self.update = UpdateState::Available(available.clone());
             }
         }
         self.set_update_check(check);
+        self.update_check_follow_banner();
+    }
+
+    /// The banner changed: the result line of the manual check points to "Update now" only
+    /// while the banner offers that version.
+    fn update_check_follow_banner(&mut self) {
+        let offered = match &self.update {
+            UpdateState::Available(available) => Some(available),
+            _ => None,
+        };
+        let check = self
+            .update_check
+            .follow_banner(offered, self.update_installed.as_deref());
+        if check != self.update_check {
+            self.set_update_check(check);
+        }
     }
 
     /// The state of the manual check, also in the open settings dialog.
@@ -9253,13 +9278,58 @@ mod tests {
         let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
         assert_eq!(app.update, UpdateState::Available(deb.clone()));
         assert_eq!(app.update_check, ManualCheck::Found(deb.clone()));
-        // While installing, the banner stays as it is.
+        // "Later" closes the banner: the line no longer points to it.
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(app.update, UpdateState::Idle);
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update_check, ManualCheck::Found(deb.clone()));
+        // "Update now" (its task is never run): the banner shows the progress, the line no
+        // pointer. A failed update is replaced by the next offer the user asks for.
+        let _ = app.update(Message::UpdateAccept);
+        assert_eq!(app.update, UpdateState::Installing(deb.clone()));
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let _ = app.update(Message::UpdateFinished(Err("broken".into())));
+        assert_eq!(app.update, UpdateState::Failed("broken".into()));
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update, UpdateState::Available(deb.clone()));
+        assert_eq!(app.update_check, ManualCheck::Found(deb.clone()));
+        // While installing, the banner stays as it is and the line does not point to it.
         app.update = UpdateState::Installing(deb.clone());
         let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
         assert!(matches!(app.update, UpdateState::Installing(_)));
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let status = app.update_check.status().unwrap_or_default();
+        assert!(!status.contains("Update now"), "{status}");
         let _ = app.update(Message::UpdateCheckDone(Err("offline".into())));
         assert_eq!(app.update_check, ManualCheck::Failed("offline".into()));
         assert!(matches!(app.update, UpdateState::Installing(_)));
+        // The install finishes; a check for an even newer version replaces "Restart".
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        let _ = app.update(Message::UpdateFinished(Ok("9.9.9".into())));
+        assert_eq!(app.update_check, ManualCheck::Installed("9.9.9".into()));
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update, UpdateState::Installed("9.9.9".into()));
+        assert_eq!(app.update_check, ManualCheck::Installed("9.9.9".into()));
+        let mut newer = deb;
+        newer.version = "9.10.0".into();
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(newer.clone()))));
+        assert_eq!(app.update, UpdateState::Available(newer.clone()));
+        assert_eq!(app.update_check, ManualCheck::Found(newer));
+        let _ = app.update(Message::UpdateDismiss);
 
         // The dialog shows the state; opening it forgets a finished check.
         let shown = |app: &App| {
@@ -9281,6 +9351,13 @@ mod tests {
         assert_eq!(shown(&app), Some(ManualCheck::Checking));
         let _ = app.update(Message::UpdateCheckDone(Ok(None)));
         assert_eq!(shown(&app), Some(ManualCheck::UpToDate));
+        // The line in the open dialog follows the banner too (9.9.9 is installed above).
+        let mut later = offer(updater::InstallKind::Deb, true);
+        later.version = "9.11.0".into();
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(later.clone()))));
+        assert_eq!(shown(&app), Some(ManualCheck::Found(later.clone())));
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(shown(&app), Some(ManualCheck::FoundWithoutBanner(later)));
     }
 
     #[test]
