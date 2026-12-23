@@ -171,4 +171,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("At most 32 entries.", "Höchstens 32 Einträge."),
     ("A name is empty or too long.", "Ein Name ist leer oder zu lang."),
     ("scope with invalid or too many entries", "Geltungsbereich mit ungültigen oder zu vielen Einträgen"),
+    (
+        "The snippet was not inserted: its pane no longer has the focus.",
+        "Das Snippet wurde nicht eingefügt: sein Pane hat nicht mehr den Fokus.",
+    ),
 ];

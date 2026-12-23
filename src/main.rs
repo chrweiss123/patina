@@ -6059,7 +6059,7 @@ impl App {
         self.w.palette = None;
         self.w.all_search = None;
         self.w.picker = None;
-        self.w.snippet_card = None;
+        // The snippet card stays under the question with what was typed (like the host dialog).
         let settings = if self.settings_here() {
             self.close_settings()
         } else {
@@ -6133,6 +6133,8 @@ impl App {
         // hosts" dialog its focus ring is on, or an open name field, search bar or input line.
         if let Some(dialog) = &self.w.host_dialog {
             tasks.push(dialog.refocus().map(Message::HostDialog));
+        } else if let Some(card) = &self.w.snippet_card {
+            tasks.push(card.refocus().map(Message::SnippetCard));
         } else if let Some(task) = self.refocus_open_field() {
             tasks.push(task);
         }
@@ -7901,7 +7903,8 @@ impl App {
         self.w.input_line_focused = false;
         focus::clear(focus::Scope::SnippetCard);
         let values = self.snippet_values.get(&snippet.name);
-        let card = snippet_card::State::new(snippet, values);
+        let mut card = snippet_card::State::new(snippet, values);
+        card.pane = Some(self.focused().id);
         let focus = card.focus_first().map(Message::SnippetCard);
         self.w.snippet_card = Some(card);
         focus
@@ -8019,6 +8022,10 @@ impl App {
     }
 
     fn snippet_card_message(&mut self, message: snippet_card::Msg) -> Task<Message> {
+        // Covered by the close question: the card takes nothing until it is answered.
+        if self.w.pending_close.is_some() {
+            return Task::none();
+        }
         let Some(card) = &mut self.w.snippet_card else {
             return Task::none();
         };
@@ -8030,8 +8037,18 @@ impl App {
             }
             snippet_card::Outcome::Insert { insertion, values } => {
                 let name = card.snippet.name.clone();
+                let pane = card.pane;
                 self.w.snippet_card = None;
                 self.snippet_values.insert(name, values);
+                // The pane the snippet was checked for closed meanwhile (its shell ended, a
+                // question closed it): the text never goes to whatever has the focus now.
+                if pane.is_some_and(|pane| pane != self.focused().id) {
+                    self.show_toast(
+                        tr("The snippet was not inserted: its pane no longer has the focus.")
+                            .to_owned(),
+                    );
+                    return Task::none();
+                }
                 self.snippet_send(insertion.text, insertion.enter)
             }
         }
@@ -18388,6 +18405,80 @@ mod tests {
         app.settings.snippets.list.clear();
         app.snippets_changed();
         assert!(app.snippet_values.is_empty());
+    }
+
+    #[test]
+    fn the_snippet_card_keeps_its_values_under_a_close_question() {
+        let mut app = app();
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::ToggleProtect);
+        let id = app.focused().id;
+        snip(&mut app, "Say", "echo {{what}}", true);
+        let _ = insert(&mut app, "Say");
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Input(
+            0,
+            "kept".into(),
+        )));
+        let typed = |app: &App| {
+            app.w
+                .snippet_card
+                .as_ref()
+                .map(|card| card.fields[0].value.clone())
+        };
+        assert_eq!(typed(&app), Some("kept".to_owned()));
+        // The window is to close: the question comes over the card, which keeps its values.
+        let _ = app.update(Message::CloseRequested);
+        assert!(app.w.pending_close.is_some());
+        assert_eq!(typed(&app), Some("kept".to_owned()));
+        let _ = app.view();
+        // The covered card takes nothing meanwhile; Escape answers the question only.
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Input(
+            0,
+            "lost".into(),
+        )));
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Insert));
+        escape(&mut app);
+        assert!(app.w.pending_close.is_none());
+        assert_eq!(typed(&app), Some("kept".to_owned()));
+        assert!(stays_silent(&app, &[id], "lost"));
+        // Inserting afterwards goes to the pane the card was opened for.
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Insert));
+        assert!(app.w.snippet_card.is_none());
+        assert!(wait_for(&app, "kept"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn the_snippet_card_never_inserts_into_another_pane_than_it_was_opened_for() {
+        let mut app = app();
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::ToggleProtect);
+        let old = app.focused().id;
+        snip(&mut app, "Say", "echo sn-{{what}}", true);
+        let _ = insert(&mut app, "Say");
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Input(
+            0,
+            "elsewhere".into(),
+        )));
+        // The shell of the protected tab ends: closing the tab keeps the card, but its pane
+        // is gone, so the snippet goes nowhere.
+        let _ = app.update(Message::Term(old, TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::Term(old, TermEvent::Exit(None)));
+        assert!(app.w.pending_close.is_some());
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Confirm));
+        assert_eq!(tab_ids(&app), vec![ids[0]]);
+        assert!(app.w.snippet_card.is_some());
+        let now = app.focused().id;
+        assert_ne!(now, old);
+        let _ = app.update(Message::SnippetCard(snippet_card::Msg::Insert));
+        assert!(app.w.snippet_card.is_none());
+        assert!(app
+            .w
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.text.contains("no longer has the focus")));
+        assert!(stays_silent(&app, &[now], "sn-elsewhere"));
     }
 
     #[test]
