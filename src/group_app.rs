@@ -97,7 +97,12 @@ impl App {
     fn run_group_action(&mut self, action: GroupAction, ids: &[PaneId]) -> Task<Message> {
         let mut tasks = Vec::new();
         self.for_each_window(|app| {
-            for id in ids.iter().copied().filter(|id| app.w.locate(*id).is_some()) {
+            let here: Vec<PaneId> = ids
+                .iter()
+                .copied()
+                .filter(|id| app.w.locate(*id).is_some())
+                .collect();
+            for id in here {
                 match action {
                     GroupAction::ReconnectEnded => tasks.push(app.connect_pane(id)),
                     GroupAction::DisconnectAll => tasks.push(app.disconnect_pane(id)),
