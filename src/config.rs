@@ -413,6 +413,12 @@ pub struct Broadcast {
     /// Command prefixes that need a confirmation on live hosts (see `guard::dangerous`).
     /// Empty: no confirmation.
     pub confirm_commands: Vec<String>,
+    /// The commands of the broadcast input line are also kept in a file (see
+    /// `broadcast_history`), so the history survives a restart. Off: memory only.
+    pub history_file: bool,
+    /// After a command of the broadcast input line to two panes or more, their outputs are
+    /// collected (in memory) and compared (see `compare.rs`).
+    pub compare_outputs: bool,
 }
 
 /// How the panes of an opened group are arranged.
@@ -609,6 +615,8 @@ impl Default for Broadcast {
             groups_default: true,
             live_pattern: DEFAULT_LIVE_PATTERN.to_owned(),
             confirm_commands: default_confirm_commands(),
+            history_file: false,
+            compare_outputs: true,
         }
     }
 }
@@ -1663,6 +1671,16 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.broadcast.groups_default);
                 true
             }
+            ("broadcast", "compare_outputs") => {
+                self.out.broadcast.compare_outputs =
+                    self.boolean(&name, &value, base.broadcast.compare_outputs);
+                true
+            }
+            ("broadcast", "history_file") => {
+                self.out.broadcast.history_file =
+                    self.boolean(&name, &value, base.broadcast.history_file);
+                true
+            }
             ("broadcast", "live_pattern") => {
                 self.out.broadcast.live_pattern = match &value {
                     Value::Str(pattern) if usable_text(pattern) => pattern.trim().to_owned(),
@@ -2432,6 +2450,11 @@ pub fn serialize(settings: &Settings) -> String {
     let commands =
         &broadcast.confirm_commands[..broadcast.confirm_commands.len().min(MAX_CONFIRM_COMMANDS)];
     out.push_str(&format!("confirm_commands = {}\n", array(commands)));
+    out.push_str(&format!("history_file = {}\n", broadcast.history_file));
+    out.push_str(&format!(
+        "compare_outputs = {}\n",
+        broadcast.compare_outputs
+    ));
 
     let extras = &settings.extras;
     out.push_str("\n[extras]\n");
@@ -2988,6 +3011,8 @@ mod tests {
                 "say \"hi\" # not a comment".to_owned(),
                 "a, b ] c".to_owned(),
             ],
+            history_file: true,
+            compare_outputs: false,
         };
         settings
     }
@@ -3128,6 +3153,21 @@ mod tests {
         settings.broadcast.confirm_commands.clear();
         assert_eq!(parse(&serialize(&settings)).settings, settings);
         assert!(serialize(&settings).contains("confirm_commands = []\n"));
+        // The broadcast history stays in memory unless asked otherwise.
+        assert!(!Settings::default().broadcast.history_file);
+        assert!(serialize(&Settings::default()).contains("history_file = false\n"));
+        let report = parse("[broadcast]\nhistory_file = true\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert!(report.settings.broadcast.history_file);
+        let report = parse("[broadcast]\nhistory_file = \"yes\"\n");
+        assert_eq!(report.notices.len(), 1);
+        assert!(!report.settings.broadcast.history_file);
+        // Comparing outputs is on unless switched off.
+        assert!(Settings::default().broadcast.compare_outputs);
+        assert!(serialize(&Settings::default()).contains("compare_outputs = true\n"));
+        let report = parse("[broadcast]\ncompare_outputs = false\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert!(!report.settings.broadcast.compare_outputs);
     }
 
     #[test]

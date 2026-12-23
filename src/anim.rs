@@ -120,6 +120,10 @@ pub enum Key {
     CloseConfirm,
     WhatsNew,
     SnippetCard,
+    /// The card that chooses the panes of a broadcast.
+    BroadcastPick,
+    /// A card of the broadcast ("Save selection…").
+    BroadcastCard,
     Menu,
     /// The search bar of a pane.
     Search(u64),

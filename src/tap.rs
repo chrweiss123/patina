@@ -1175,6 +1175,36 @@ mod tests {
     }
 
     #[test]
+    fn the_comparison_capture_gets_exactly_what_the_terminal_gets() {
+        let mut stream = b"\x1b[?2026hx".to_vec();
+        stream.extend_from_slice(b"\x1b_Ga=T,f=24,s=1,v=1,i=3;AQID\x1b\\");
+        stream.extend_from_slice(b"y\x1b[?2026l\r\n\x1b]133;D;0\x07$ ");
+        let world = Rc::new(RefCell::new(World::default()));
+        let slot = recorder::Slot::new(|| {});
+        slot.capture.arm(1, 1 << 16, std::time::Instant::now());
+        let shared = graphics::Shared::with_limits(
+            graphics::PolicySetting::default(),
+            graphics::Limits::DEFAULT,
+            graphics::tests::counter(),
+        );
+        let mut reader = TapReader::new(
+            Pipe(VecDeque::from([stream.clone()])),
+            TestSink(world.clone()),
+        )
+        .with_scanner(Scanner::with_images(shared))
+        .with_recorder(slot.clone());
+        for _ in 0..100 {
+            pass(&mut reader, &world, 0);
+        }
+        // The terminal got the added sequences too; the capture only what the PTY delivered.
+        assert_eq!(
+            world.borrow().parsed.len(),
+            stream.len() + SYNC_END.len() + SYNC_BEGIN.len()
+        );
+        assert_eq!(slot.capture.take(1).unwrap().bytes, stream);
+    }
+
+    #[test]
     fn without_a_recording_the_reader_is_unchanged() {
         let world = Rc::new(RefCell::new(World::default()));
         let slot = recorder::Slot::new(|| {});

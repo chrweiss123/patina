@@ -171,7 +171,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+L            | Open a host list (paste host names)            | `open_host_list` |
 | Ctrl+Shift+H            | Connect to host (quick picker)                 | `connect_to_host` |
 | Ctrl+Shift+P            | Command palette                                | `command_palette` |
-| Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
+| Ctrl+Shift+B            | Open the broadcast menu (Enter: start / stop)  | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 | Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
@@ -246,7 +246,9 @@ attention instead of taking the focus.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
   over the tab bar to scroll when there are many tabs. A dot in front of each
   tab title shows its state: green for an ordinary tab, copper for a host
-  group or broadcasting tab, red for a tab with live hosts (red wins).
+  group or broadcasting tab, red for a tab with live hosts (red wins). A tab
+  with panes in a broadcast also shows how many of them receive, in a small
+  copper chip after its title (not when pinned).
 - Drag a tab to move it (Esc cancels). Double click (or Ctrl+F2) renames it;
   an empty name brings the automatic title back. Right click opens the tab menu:
   rename, colour, pin, protect, duplicate, move to a new or another
@@ -672,9 +674,16 @@ local = true                               # panes without a remote host
 * To move a tab to another window, use the tab menu ("Move to new window",
   "Move to window 2", …) or drag the tab out of the tab bar: dropped on another
   Patina window it joins the tabs there, dropped anywhere else it opens in a new
-  window. A moved tab leaves its host group and its broadcast stops: broadcast
-  never spans windows. On Wayland the compositor decides whether Patina sees
-  where a tab was dropped; if not, the tab opens in a new window.
+  window. A moved tab leaves its host group, and its panes leave their
+  broadcast. On Wayland the compositor decides whether Patina sees where a tab
+  was dropped; if not, the tab opens in a new window.
+* A broadcast can span windows: choose its panes with "Choose panes…" or click
+  mode (see [Choosing panes for a broadcast](#choosing-panes-for-a-broadcast)).
+  Every tab with panes in a broadcast shows a copper count of the panes that
+  receive; the menu names the window of each pane ("Window 2 · web"). The
+  live confirmation, the paste question and the input line count and check
+  the panes of every window; the input line shows in red how many of its
+  targets are live ("2 live"), also in tabs and windows you do not see.
 * The close button of a window closes it with its tabs (protected tabs ask
   first). Patina ends with its last window.
 * The settings open in the window they were called from and apply to all
@@ -792,10 +801,27 @@ A host group opens one pane per host, each running its own program (such as
 are spread over several tabs (12 panes per tab by default), titled like
 "DNS live (1/2)". Each pane is named after its host.
 
-Broadcast sends what you type in one pane to every pane of the tab, or to
-every pane of all tabs of a group. Switch it with Ctrl+Shift+B or the
-broadcast button in the title bar (while on, it shows how many panes receive
-your input).
+Broadcast sends what you type in one pane to several panes at once.
+Ctrl+Shift+B or the broadcast button in the title bar (while on, it shows how
+many panes receive your input) opens the broadcast menu; Up / Down move,
+Enter chooses, Esc closes it:
+
+- Without a broadcast it offers "To all panes in this tab" and, in a group
+  tab, "To all panes of the group" (every pane of all its tabs), "Choose
+  panes…" and "Click panes in the window…" (see
+  [Choosing panes for a broadcast](#choosing-panes-for-a-broadcast)).
+  Enter right away starts the group's broadcast in a group tab and the tab's
+  otherwise. Below come your saved selections and the recent commands of the
+  input line (see
+  [Saved selections and the broadcast history](#saved-selections-and-the-broadcast-history)).
+- While a broadcast is on, it shows "Broadcast to 3 of 4 panes", one check
+  box per pane (Space or Enter leaves a pane out or takes it back in; the menu
+  stays open), "Add more panes…", "Click panes…", "Save selection…", "Show
+  last result" (see [Comparing the outputs](#comparing-the-outputs)), the
+  recent commands and "Stop broadcast", where Enter lands.
+- Several broadcasts can run side by side, for example one per tab; a pane
+  takes part in one at most. A pane split off a participating pane joins its
+  broadcast.
 
 - Participating panes have a copper border with a soft glow and a "Broadcast"
   pill. Click the pill (or use the context menu) to exclude a pane; it then
@@ -804,8 +830,9 @@ your input).
 - A paste goes to all participating panes. If it contains a line break, Patina
   asks first ("Paste 3 lines into 4 panes?"; Enter pastes, Esc cancels).
 - The input line (Ctrl+Shift+I) at the bottom of the tab sends its text plus
-  Enter to all participating panes. Opening it turns broadcast on; turning
-  broadcast off closes it.
+  Enter to all participating panes, also those in other tabs and windows; in
+  red it shows how many of them are live. Opening it starts a broadcast if the
+  tab has none (as Enter in the menu would); stopping the broadcast closes it.
 - Hosts whose names match the live pattern are marked, and dangerous commands
   ask before they reach them, see [Live hosts](#live-hosts).
 - When ssh/tsh ends in a pane opened for a host, the pane stays open with its
@@ -823,6 +850,105 @@ and every host pane keeps its name and broadcast exclusion. The panes come
 back disconnected ("Disconnected – host"): nothing connects by itself.
 "Connect" (Enter) connects one pane, "Connect all" every pane of the group
 across all its tabs. Broadcast starts off.
+
+### Choosing panes for a broadcast
+
+"Choose panes…" in the broadcast menu (or "Broadcast: choose panes…" in the
+command palette) opens a card with every pane of every window: a check box,
+its tab (with "Window 2 · …" while several windows are open), its name, the
+`user@host` its prompt shows and a LIVE mark. "Start broadcast" makes the
+checked panes one broadcast; with a broadcast on, "Add more panes…" opens the
+card with its members checked, and "Apply" makes the broadcast exactly the
+checked panes. A broadcast chosen this way stays as it is: a pane split off
+one of its panes does not join it.
+
+- The filter field takes patterns separated by commas or spaces, such as
+  `*-live-*, dns-*`. A pattern with `*` or `?` must match a whole host name or
+  the whole pane name; one without them matches anywhere in either, as for
+  the [live pattern](#live-hosts). Case does not matter.
+- "All panes", "Only live" and "Without live" narrow the list further; "All",
+  "None" and "Invert" change only the panes the filters show.
+- Up / Down move, Tab checks or unchecks a pane and moves on, Enter applies,
+  Esc cancels. What you type goes to the filter, never to a pane.
+
+Click mode ("Click panes in the window…" / "Click panes…" in the menu,
+"Broadcast: click panes…" in the palette, or "Click in window" in the card)
+chooses panes right where they are, in every window: a click on a pane
+chooses it (copper frame, "Selected") or leaves it out again; the other panes
+are veiled. A bar at the bottom of each window counts the chosen panes.
+Enter (or "Apply") makes them the broadcast, Esc (or "Cancel") leaves
+everything as it was. Meanwhile no key, paste or click reaches a pane; the
+tabs can still be switched (also with Ctrl+PageUp / Ctrl+PageDown) to choose
+panes in other tabs.
+
+### Saved selections and the broadcast history
+
+"Save selection…" in the broadcast menu saves the running broadcast under a
+name, as host names and patterns (never as panes): the hosts of the panes
+that receive input, and the patterns typed in "Choose panes…". Without a
+broadcast the menu lists the saved selections (up to eight; the palette has
+them all as "Broadcast selection: name") with the number of open panes each
+takes in and a LIVE mark. Choosing one starts a broadcast over the panes open
+right now whose host is in it or whose host or pane name matches one of its
+patterns. Nothing is connected: hosts without an open pane are only counted
+("2 hosts of “DNS live” are not open."). Settings → Hosts & Broadcast →
+"Saved broadcast selections" adds, edits and deletes them. They live in
+`~/.config/patina/broadcast-selections.json` (readable only by you, at most
+1 MiB: a change that would make it larger is refused); a file Patina cannot
+read is never overwritten.
+
+The broadcast history keeps the commands you send with the input line, with
+their time and the hosts they went to, never their output. Keystrokes typed
+into panes, pastes and snippets are not kept, and neither is a command that
+starts with a space (as with bash's `ignorespace`) or one that the live host
+question cancelled. "Recent commands" in the broadcast menu shows the five
+newest ("uptime · 19:49 · 6 hosts"), the palette all of them ("Broadcast
+history: uptime"). Choosing one puts it into the input line of the tab
+(opening it, and with it a broadcast over the tab, if needed); it is never
+sent until you press Enter there. The history stays in memory (the 100
+newest) unless "Keep the broadcast history after a restart" (Settings →
+Hosts & Broadcast → "Broadcast input line") is on: then the newest (up to 200,
+as many as fit into 1 MiB) are also kept in
+`~/.local/state/patina/broadcast-history.json`, readable only by you.
+Switching the setting off deletes that file; "Clear broadcast history"
+forgets everything.
+
+### Comparing the outputs
+
+After a command of the input line that goes to two panes or more, Patina
+collects what each pane prints, only in memory, until the pane has been quiet
+for 1.5 seconds after a new prompt (at most 30 seconds, or until the pane
+ends), and groups equal outputs. The input bar counts the panes meanwhile
+("Comparing… 4/6") and then shows "Same output" (only when every pane
+answered alike; panes without a proper answer count as groups of their own)
+or "3 groups"; the largest
+group is the reference, and every pane whose output differs gets a pill
+"Differs · B" beside its "Broadcast" pill ("No answer", "Still running" or
+"Full-screen" for panes that ended, timed out or ran a full-screen program).
+Nothing opens by itself: the button in the bar, a pill, "Show last result"
+in the broadcast menu or "Broadcast: show last result" in the palette open
+the result card.
+
+- What naturally differs between hosts does not count: each pane's own host
+  names and addresses, dates, times and process ids. "Ignore numbers" and
+  "Ignore IP addresses" in the card group again without numbers or any
+  addresses.
+- The output is what came after the echo of the command and before the next
+  prompt; with Patina's shell integration the shell marks it exactly.
+- The card lists each group with its panes and the first lines of its output
+  ("B · 1 pane · differs from line 3 on"). A pane's chip shows that pane, in
+  whatever window and tab it is; the card never types anything. "Stop and
+  compare" stops waiting for slow panes, "Clear marks" removes the pills.
+- "Copy as text" and "Copy as Markdown" in the card put the result on the
+  clipboard as a short report for a ticket or a chat: the command, the time
+  (UTC), the counts, and per group its hosts and the first lines of its
+  output ("… 8 more lines" when there are more). "Host names only" leaves
+  the outputs out. The headings follow the interface language.
+- The output is kept for one command at a time, at most 64 KiB per pane, and
+  is dropped with the next command or when the broadcast ends; it is never
+  written anywhere (only a report you copy reaches the clipboard).
+  Settings → Hosts & Broadcast → "Compare outputs after input line commands"
+  switches it off.
 
 ### Host quick picker
 
@@ -1374,6 +1500,8 @@ confirm_commands = [
     "reboot",
     # ...
 ]
+history_file = false       # keep the broadcast history across restarts
+compare_outputs = true     # compare the outputs of input line commands
 
 [extras]                   # all off by default; see Extras
 clean_paste = false        # typographic quotes, dashes and odd spaces become plain ones when pasting
@@ -1396,6 +1524,8 @@ confirm_close_running = false # closing asks while a program other than the shel
 | `broadcast.groups_default`   | `true`          | Broadcast is on for a freshly opened group           |
 | `broadcast.live_pattern`     | `"-live-"`      | Which hosts are live, see [Live hosts](#live-hosts); `""` = none |
 | `broadcast.confirm_commands` | built-in list   | Commands that ask before they run on a live host; `[]` = none |
+| `broadcast.history_file`     | `false`         | Also keep the broadcast history in a file, so it survives a restart |
+| `broadcast.compare_outputs`  | `true`          | Compare the outputs after an input line command to two panes or more |
 
 - `version` is the schema version (currently `1`).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord

@@ -29,10 +29,16 @@ mod patina {
     pub mod blocks;
     pub mod boxdraw;
     pub mod broadcast;
+    pub mod broadcast_filter;
+    pub mod broadcast_history;
+    pub mod broadcast_menu;
+    pub mod broadcast_saved;
+    pub mod capture;
     pub mod changelog;
     pub mod cleantext;
     pub mod clock;
     pub mod colors;
+    pub mod compare;
     pub mod config;
     pub mod connection;
     pub mod copyfmt;
@@ -91,6 +97,7 @@ mod patina {
     pub mod settings_pages;
     pub mod settings_plugins;
     pub mod settings_profiles;
+    pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_ui;
     pub mod shellint;
@@ -117,6 +124,7 @@ mod patina {
 
 pub(crate) use patina::*;
 
+mod broadcasting;
 mod files;
 mod images;
 mod input;
@@ -124,6 +132,7 @@ mod plugin_files;
 mod readings;
 mod stream;
 
+pub use broadcasting::{broadcast_filter, compare_output};
 pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};

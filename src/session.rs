@@ -449,6 +449,11 @@ impl Session {
         Ok(())
     }
 
+    /// The output capture of the broadcast comparison (see `capture.rs`).
+    pub fn capture(&self) -> &crate::capture::Tap {
+        &self.recorder_slot.capture
+    }
+
     /// The recording ended by itself (disk full, output too fast): why. The recording is still to be stopped.
     pub fn recording_failure(&self) -> Option<String> {
         self.recording
@@ -711,6 +716,32 @@ impl Session {
         let offset = i32::try_from(grid.display_offset()).ok()?;
         let row = usize::try_from(point.line.0.checked_add(offset)?).ok()?;
         (row < grid.screen_lines()).then_some((row, point.column.0))
+    }
+
+    /// The text of the row above the text cursor (also in the scrollback), without trailing
+    /// blanks; hidden cells as blanks. The first line of a two-line prompt while the shell waits.
+    pub fn row_above_cursor(&self) -> Option<String> {
+        use alacritty_terminal::term::cell::Flags;
+
+        let term = self.term.lock();
+        let grid = term.grid();
+        let line = grid.cursor.point.line - 1;
+        if line < grid.topmost_line() {
+            return None;
+        }
+        let row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell> = &grid[line];
+        let text: String = (0..grid.columns())
+            .map(|column| &row[Column(column)])
+            .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
+            .map(|cell| {
+                if cell.flags.contains(Flags::HIDDEN) || cell.c == '\0' {
+                    ' '
+                } else {
+                    cell.c
+                }
+            })
+            .collect();
+        Some(text.trim_end().to_owned())
     }
 
     /// Selected text, `None` if the selection is empty. Hidden cells (SGR 8) are copied as
