@@ -198,9 +198,9 @@ cancels.
   snippets, settings; while broadcasting also exclude / include the pane, and
   with a recording option, see [Recording output](#recording-output)).
 - Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
-  get clicks, drags, motion and the wheel (xterm modes 1000/1002/1003 with the
-  1005/1006 encodings); a click into another pane also focuses it. **Hold
-  Shift to bypass this**: selecting, middle-click paste, scrolling the history
+  get clicks, drags, motion and the wheel, also sideways (xterm modes
+  1000/1002/1003 with the 1005/1006 encodings); a click into another pane also
+  focuses it. **Hold Shift to bypass this**: selecting, middle-click paste, scrolling the history
   and the context menu (Shift+right click) then work as usual. The terminal
   also keeps the mouse while the view is scrolled back and in a pane whose
   process has ended. The application keypad (DECKPAM) and focus reports
@@ -485,8 +485,8 @@ itself, is not part of broadcast and is not restored with the session.
   lost even if Patina is killed. If the disk fills up or cannot keep up, the
   recording stops with a notice; the pane is not affected. Files are finished
   (and synced to the disk) when you stop, when the pane or tab closes, when the
-  process ends and when Patina quits; on quit Patina waits up to 5 seconds for
-  a slow disk.
+  process ends and when Patina quits or is ended with SIGTERM or SIGHUP; on
+  quit Patina waits up to 5 seconds for a slow disk.
 * Old recordings can be deleted automatically: **Delete recordings after** (or
   `[recording] keep_days = 30`), off by default. At start and then once a day,
   files in the recording folder that were last written longer ago are deleted.
@@ -1436,8 +1436,8 @@ protection.
 
 ## Session
 
-Patina remembers the windows (with several windows also their size and
-whether they were maximised), their tabs (order and active tab), the split
+Patina remembers the windows (with their size and whether they were
+maximised), their tabs (order and active tab), the split
 layout including
 the divider ratios, the working directory, name and profile name of each pane, and the
 title of group tabs (see [Groups and broadcast](#groups-and-broadcast)).
@@ -1453,7 +1453,8 @@ saved tabs do not fit together comes back as plain tabs.
 
 The state is written to `$XDG_STATE_HOME/patina/session.json`, by default
 `~/.local/state/patina/session.json` (directory mode 700, file mode 600),
-when you close the window and every few seconds while something changes. At
+when you close the window, when Patina is ended with SIGTERM or SIGHUP (for
+example at logout) and every few seconds while something changes. At
 the next start it is restored if "Restore session" is on. A directory that no
 longer exists falls back to your home directory; an unreadable or foreign
 file is ignored and a single fresh tab opens. Closing the last pane with
@@ -1586,6 +1587,71 @@ are off: terminal text is drawn with basic shaping), and DejaVu Sans Mono as a
 selectable alternative. Licenses (SIL OFL 1.1 / Bitstream Vera): `LICENSE-Inter.txt`,
 `LICENSE-JetBrainsMono.txt`, `LICENSE-DejaVu.txt`; see `THIRDPARTY.md`.
 
-## Not yet included
+## Known limits
 
-Saving of screen contents (by design).
+Deliberate choices and limits of the toolkit or the desktop. Most of them are
+also described where the feature is.
+
+* Screen contents are never saved (by design).
+* Live hosts: the warning while typing directly into a pane is best effort; the
+  broadcast input line is checked reliably, see [Live hosts](#live-hosts).
+* Without shell integration, old output and a bare `$ ` arriving at once can look
+  like a prompt, see [user@host in the prompt](#userhost-in-the-prompt).
+* Prompts without user@host (such as Starship's `❯`) get no colour; a prompt
+  that arrives in two parts may stay grey instead of red, never green.
+* With bash older than 5.1, `source ~/.bashrc` a second time loses the prompt
+  marks.
+* Any program in a pane can write prompt marks (OSC 133). They only drive
+  command blocks and local notifications; panes of live hosts stay red.
+* The shell integration is left out when `~/.local/state` is writable by the
+  group or others (no integration rather than a file others could change).
+* **Start layout + session**: changes to the start layout's tabs are not kept.
+* user@host stays undimmed in panes excluded from broadcast.
+* A program's cursor shape wins over the cursor setting while the program runs.
+* While a program uses the mouse, Ctrl+click on links and hosts goes to the
+  program; Ctrl+Shift+click opens them.
+* Search highlights can lag about 0.1 s behind fast output.
+* The command palette matches generously, forgets recently used commands at a
+  restart (on purpose) and shows no icons.
+* Snippets: at most 200, each at most 8 KB with 12 placeholders; the file is
+  a TOML subset (no `"""` strings, use `\n` and `\t`).
+* The link check also asks for harmless link texts that look like a host name
+  (`README.md`).
+* Hosts with non-ASCII letters are compared in lowercase punycode without full
+  IDNA normalisation; such links always ask.
+* The link underline uses the interface colour, not the profile's palette.
+* A custom colour scheme file can take on at most 512 different versions per
+  run; after that a changed scheme needs a restart (the notice says so).
+* Recordings are plain text: carriage returns and cursor movement outside
+  full-screen programs are not interpreted, full-screen programs only get a
+  marker line, and passwords typed without echo never appear.
+* The session file is written without syncing it to the disk (the settings,
+  snippets and layouts are synced): a power cut can lose its last change.
+* A crash inside the terminal emulation ends the pane with a notice.
+* **Follow system** can delay the start by up to 0.4 s when the desktop portal
+  does not answer.
+* A window smaller than the minimum size is not enlarged by Patina; the
+  desktop decides.
+* The pane name row follows the interface size, not the terminal zoom.
+* No accessibility tree (see [Accessibility](#accessibility)); drop-down lists
+  need the mouse, clicking a text field does not move the focus ring, and the
+  path in the crash bar is copied with its button, not selected.
+* The profile menu at "+" has no shortcut of its own; the palette has "New tab:
+  <profile>".
+* A maximised pane is not maximised again after a restart.
+* Closing the last pane with `exit` keeps the saved session from before:
+  changes of the last few seconds are lost.
+* The deny list for profile variables is a guard rail against mistakes, not a
+  security boundary: the config file is yours.
+* Output in a hidden tab still wakes the interface for a moment (cheap, but
+  not free).
+* Wayland: Patina only sees minimising through its own button, so the meter
+  then keeps its 5 s pace; the compositor may not say where a tab was dropped
+  (it then opens in a new window); the dropdown window is a normal window, see
+  [One Patina, dropdown window](#one-patina-dropdown-window).
+* NVIDIA GPU values (NVML) have not been tried on NVIDIA hardware yet.
+* Blur is only offered by KDE Plasma on Wayland, and switching from opaque to
+  see-through takes effect after a restart, see [Transparency](#transparency).
+* Plugins are installed from a path typed into the settings (on X11 also by
+  dropping the file); the answer of a plugin command is dropped when its pane
+  closed meanwhile.
