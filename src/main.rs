@@ -60,6 +60,7 @@ mod portal;
 mod profile_menu;
 mod profiles;
 mod progress;
+mod quit_signal;
 mod recorder;
 mod schemes;
 mod search;
@@ -330,6 +331,10 @@ fn main() -> iced::Result {
     if let Some(reason) = standalone {
         log::info!("single instance: this Patina runs on its own ({reason})");
     }
+    // SIGTERM and SIGHUP end Patina like closing its last window (session, recordings).
+    if let Err(err) = quit_signal::install() {
+        log::warn!("signals end Patina without saving: {err}");
+    }
     // Later starts hand their requests to this Patina (`Message::Instance`).
     let socket = socket.map(|server| {
         log::info!("single instance: later starts open their windows here");
@@ -381,6 +386,10 @@ fn on_window<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Messag
 /// The requests of later starts of Patina.
 fn instance_requests() -> impl iced::futures::Stream<Item = Message> {
     instance::requests().map(Message::Instance)
+}
+
+fn quit_signals() -> impl iced::futures::Stream<Item = Message> {
+    quit_signal::messages().map(|()| Message::QuitSignal)
 }
 
 /// How often old recordings are cleaned up at most (see `App::sweep_recordings_if_due`).
@@ -927,6 +936,8 @@ enum Message {
     Rename(PaneId, RenameMsg),
     /// The window manager asked to close the window.
     CloseRequested,
+    /// SIGTERM or SIGHUP: save the session, finish the recordings and end (`quit_signal.rs`).
+    QuitSignal,
     /// Regular chores: write the remembered layout if it changed, look for new ssh/tsh connections.
     Housekeeping,
     /// New settings (from the settings dialog): stored, saved and applied (boxed: the
@@ -3064,6 +3075,10 @@ impl App {
                 self.command_finished(pane, &info);
             }
             Message::CloseRequested => return self.request_close_window(),
+            Message::QuitSignal => {
+                log::info!("ending on a signal: the session is saved and recordings finish");
+                return self.quit();
+            }
             Message::Housekeeping => {
                 self.expire_progress(Instant::now());
                 self.sweep_recordings_if_due();
@@ -5325,6 +5340,8 @@ impl App {
             iced::window::close_requests().map(|id| in_window(id, Message::CloseRequested)),
             // Later starts of Patina (nothing without the socket, see `instance.rs`).
             Subscription::run(instance_requests),
+            // SIGTERM and SIGHUP (nothing without the handlers, see `quit_signal.rs`).
+            Subscription::run(quit_signals),
         ];
         // One timer for both chores (each message makes the window redraw); it only
         // exists while a chore has something to do: the layout is remembered, or
@@ -13926,6 +13943,32 @@ mod tests {
         let _ = app.update(Message::CloseRequested);
         assert_eq!(session_state::load(&file).unwrap().tabs.len(), 1);
         assert!(app.last_saved.is_some() && app.session_error.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_quit_signal_saves_the_session_and_finishes_recordings_without_asking() {
+        let dir = state_dir("signal");
+        let file = dir.join("state").join("patina").join("session.json");
+        let (mut app, _task) = App::with_state(sh(), Some(file.clone()), true);
+        set_recording_dir(&mut app, &dir);
+        app.new_tab();
+        // A protected tab would ask on a close; nobody answers a signal.
+        let ids = tab_ids(&app);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::ToggleProtect);
+        let id = app.focused().id;
+        let _ = app.start_recording(id);
+        let path = recording_path(&app, id);
+        type_text(&mut app, "echo signal-$((6*7))");
+        enter(&mut app);
+        assert!(wait_for(&app, "signal-42"), "{}", screen(&app));
+        let _ = app.update(Message::QuitSignal);
+        assert!(app.w.pending_close.is_none(), "no question");
+        assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
+        assert!(recorder::wait_for_writers(Duration::from_secs(10)));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.lines().any(|line| line == "signal-42"), "{text}");
+        assert!(text.contains("# Recording ended "), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
