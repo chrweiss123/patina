@@ -64,6 +64,9 @@ struct Canvas {
     /// The painted extent.
     used_width: usize,
     used_height: usize,
+    /// How often the pixels were reallocated (for tests).
+    #[cfg(test)]
+    reallocations: usize,
 }
 
 impl Canvas {
@@ -81,19 +84,32 @@ impl Canvas {
         if need_w * need_h > max {
             return false;
         }
-        // Amortised growth: double what is too small.
-        let mut width = if x < self.width {
-            self.width
-        } else {
+        // Amortised growth: double what is too small. Where doubling would go past the pixel
+        // limit, grow to the largest size the limit still allows (never just to what is
+        // needed now: one more column each time would copy the whole canvas each time).
+        let (grow_w, grow_h) = (x >= self.width, y >= self.height);
+        let mut width = if grow_w {
             need_w.max(self.width * 2).min(side)
-        };
-        let mut height = if y < self.height {
-            self.height
         } else {
-            need_h.max(self.height * 2).max(6).min(side)
+            self.width
         };
+        let mut height = if grow_h {
+            need_h.max(self.height * 2).max(6).min(side)
+        } else {
+            self.height
+        };
+        if grow_w && width * height > max {
+            width = (max / height).min(side).max(need_w);
+        }
+        if grow_h && width * height > max {
+            height = (max / width).min(side).max(need_h);
+        }
         if width * height > max {
             (width, height) = (need_w, need_h);
+        }
+        #[cfg(test)]
+        {
+            self.reallocations += 1;
         }
         let mut pixels = vec![0u8; width * height * 4];
         for row in 0..self.height {
@@ -140,6 +156,11 @@ fn numbers<const N: usize>(bytes: &[u8], at: &mut usize) -> [u32; N] {
 /// Decodes the data of a Sixel image (the bytes between `q` and the string terminator).
 /// `None`: nothing was painted.
 pub fn decode(body: &[u8], limits: &Limits) -> Option<Rgba> {
+    finish(paint_canvas(body, limits), limits)
+}
+
+/// Paints the image on a canvas; also returns the raster size (0 x 0 without one).
+fn paint_canvas(body: &[u8], limits: &Limits) -> (Canvas, (usize, usize)) {
     let mut palette = [[0u8; 3]; REGISTERS];
     for (slot, (r, g, b)) in palette.iter_mut().zip(VT340) {
         *slot = [
@@ -154,6 +175,8 @@ pub fn decode(body: &[u8], limits: &Limits) -> Option<Rgba> {
         pixels: Vec::new(),
         used_width: 0,
         used_height: 0,
+        #[cfg(test)]
+        reallocations: 0,
     };
     let (mut raster_w, mut raster_h) = (0usize, 0usize);
     let mut color = palette[0];
@@ -229,11 +252,27 @@ pub fn decode(body: &[u8], limits: &Limits) -> Option<Rgba> {
         // A colour defined after being selected applies too.
         color = palette[current];
     }
+    (canvas, (raster_w, raster_h))
+}
+
+/// The image of a painted canvas: its painted part, as large as the raster size says if that
+/// fits the limits. `None`: nothing was painted.
+fn finish(
+    (canvas, (raster_w, raster_h)): (Canvas, (usize, usize)),
+    limits: &Limits,
+) -> Option<Rgba> {
     if canvas.used_width == 0 {
         return None;
     }
-    let width = canvas.used_width.max(raster_w);
-    let height = canvas.used_height.max(raster_h);
+    let (mut width, mut height) = (
+        canvas.used_width.max(raster_w),
+        canvas.used_height.max(raster_h),
+    );
+    // The raster size and the painted extent each fit the pixel limit, but together they may
+    // not (a wide raster and a tall painting): then the painted extent alone counts.
+    if width * height > limits.max_pixels as usize {
+        (width, height) = (canvas.used_width, canvas.used_height);
+    }
     // Copy the used part (the raster size may be larger than what was painted).
     let mut pixels = vec![0u8; width * height * 4];
     let copy_w = width.min(canvas.width);
@@ -346,6 +385,50 @@ mod tests {
         // An absurd raster is ignored.
         let huge = decode(b"\"1;1;99999;99999~", &Limits::DEFAULT).unwrap();
         assert_eq!((huge.width, huge.height), (1, 6));
+    }
+
+    #[test]
+    fn growing_past_the_pixel_limit_does_not_reallocate_for_every_column_or_band() {
+        let limits = Limits::DEFAULT;
+        let max = limits.max_pixels as usize;
+        // Tall first, then wide: 1665 bands make the canvas 9996 pixels high.
+        let tall_then_wide = format!("{}{}", "-".repeat(1665), "~".repeat(1700));
+        // Wide first, then tall.
+        let wide_then_tall = format!("{}{}", "~".repeat(1700), "-~".repeat(1700));
+        for body in [tall_then_wide, wide_then_tall] {
+            let (canvas, raster) = paint_canvas(body.as_bytes(), &limits);
+            assert!(
+                canvas.reallocations <= 40,
+                "{} reallocations",
+                canvas.reallocations
+            );
+            assert!(canvas.width * canvas.height <= max);
+            let image = finish((canvas, raster), &limits).unwrap();
+            assert!(u64::from(image.width) * u64::from(image.height) <= limits.max_pixels);
+        }
+    }
+
+    #[test]
+    fn raster_size_and_painted_extent_together_stay_within_the_pixel_limit() {
+        let limits = Limits::DEFAULT;
+        let tall = "-".repeat(1665);
+        for raster in ["10000;1", "3000;1"] {
+            let body = format!("\"1;1;{raster}{tall}~");
+            let image = decode(body.as_bytes(), &limits).unwrap();
+            assert!(
+                u64::from(image.width) * u64::from(image.height) <= limits.max_pixels,
+                "{}x{}",
+                image.width,
+                image.height
+            );
+            assert_eq!(
+                image.pixels.len(),
+                (image.width * image.height * 4) as usize
+            );
+        }
+        // A raster that fits together with the painting still sizes the image.
+        let image = decode(b"\"1;1;40;30~", &limits).unwrap();
+        assert_eq!((image.width, image.height), (40, 30));
     }
 
     #[test]
