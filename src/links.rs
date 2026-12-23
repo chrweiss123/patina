@@ -134,12 +134,31 @@ fn trim_end(chars: &[char], start: usize, mut end: usize) -> usize {
     end
 }
 
+/// Is `c` a character of a script written without spaces between words (CJK ideographs, kana,
+/// Hangul, full-width forms)? A URL may follow such a character directly.
+fn is_spaceless_script(c: char) -> bool {
+    matches!(c,
+        '\u{1100}'..='\u{11ff}'
+        | '\u{2e80}'..='\u{9fff}'
+        | '\u{a960}'..='\u{a97f}'
+        | '\u{ac00}'..='\u{d7ff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{ff00}'..='\u{ffef}'
+        | '\u{20000}'..='\u{3ffff}')
+}
+
+/// Does `c` glue to a scheme after it, so that the scheme is part of a longer word
+/// (`xhttps://` is not a URL)? Letters and digits do, except those of scripts without spaces.
+fn glues_to_scheme(c: char) -> bool {
+    (c.is_alphanumeric() || c == '_') && !is_spaceless_script(c)
+}
+
 /// Character ranges of all URLs in `chars`.
 pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        let preceded_by_word = i > 0 && chars[i - 1].is_alphanumeric();
+        let preceded_by_word = i > 0 && glues_to_scheme(chars[i - 1]);
         let Some(scheme) = scheme_len(chars, i).filter(|_| !preceded_by_word) else {
             i += 1;
             continue;
@@ -400,7 +419,27 @@ mod tests {
         assert!(urls("http:// empty").is_empty());
         assert!(urls("https://.").is_empty());
         assert!(urls("xhttps://example.org").is_empty());
+        assert!(urls("_https://example.org").is_empty());
+        assert!(urls("9https://example.org").is_empty());
+        assert!(urls("\u{e4}https://example.org").is_empty());
         assert!(urls("http:/example.org").is_empty());
+    }
+
+    #[test]
+    fn a_url_right_after_text_without_spaces_is_found() {
+        // Chinese, Japanese (kana), Korean and a full-width colon directly before the scheme.
+        for before in [
+            "\u{8bbf}\u{95ee}",
+            "\u{30da}\u{30fc}\u{30b8}",
+            "\u{c0ac}\u{c774}\u{d2b8}",
+            "\u{ff1a}",
+        ] {
+            assert_eq!(
+                urls(&format!("{before}https://example.org/a")),
+                ["https://example.org/a"],
+                "{before}"
+            );
+        }
     }
 
     #[test]
