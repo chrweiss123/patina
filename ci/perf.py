@@ -17,7 +17,8 @@ Patina), each run with fresh temporary HOME and XDG folders. A run measures:
   rss_flood_mib   resident memory after the flood, hwm_mib the highest
 
 Meter runs (only for binaries named with --meter) measure start and idle with the performance
-meter at 2 s and 0.5 s. Binaries run interleaved, round by round; the medians are compared.
+meter at 2 s and 0.5 s. Binaries run interleaved, round by round; the best round of each binary
+is compared (see best()).
 The branch is checked against the --gate binary (warnings and failures) and the --warn-only
 ones (warnings only), with the thresholds in THRESHOLDS.
 
@@ -373,9 +374,13 @@ def stop(proc):
             pass
 
 
-def median(runs, metric):
+def best(runs, metric):
+    """The lowest value of `metric` (every metric is better when lower). A shared CI runner only
+    ever makes a run slower, never faster, and it does so in bursts: all binaries swung between
+    about 0.6 s and 1.2-1.9 s in one run, so the median of three rounds failed the gate at random.
+    The best round is what the binary can do."""
     values = [run[metric] for run in runs if run.get(metric) is not None]
-    return statistics.median(values) if values else None
+    return min(values) if values else None
 
 
 def spread(runs, metric):
@@ -456,28 +461,29 @@ def main():
 
     lines = ["### Performance of the release build", "",
              f"Headless sway, software rendering (tiny-skia), {args.rounds} round(s), "
-             "median (min–max). Numbers are comparable only among themselves.", "",
+             "median (min–max); the comparisons use the best round (min). Numbers are comparable "
+             "only among themselves.", "",
              "| binary | " + " | ".join(COLUMNS) + " |",
              "|---|" + "---|" * len(COLUMNS)]
-    medians = {}
+    bests = {}
     for label in binaries:
         all_runs = runs[label] + meter.get(label, [])
-        medians[label] = {metric: median(all_runs, metric) for metric in COLUMNS}
+        bests[label] = {metric: best(all_runs, metric) for metric in COLUMNS}
         lines.append(f"| {label} | " + " | ".join(spread(all_runs, m) for m in COLUMNS) + " |")
     problems = error_problems(
         [run for label in binaries for run in runs[label] + meter.get(label, [])],
         args.branch, args.gate)  # (level, text)
-    branch = medians.get(args.branch)
+    branch = bests.get(args.branch)
     baselines = ([args.gate] if args.gate else []) + args.warn_only
     for base in baselines:
-        if branch is None or base not in medians:
+        if branch is None or base not in bests:
             continue
         gate = base == args.gate
         lines += ["", f"#### {args.branch} against {base} "
                   f"({'gate: warnings and failures' if gate else 'warnings only'})", "",
                   "| metric | change | result |", "|---|---|---|"]
         for metric in THRESHOLDS:
-            level, text = compare(branch[metric], medians[base][metric], metric)
+            level, text = compare(branch[metric], bests[base][metric], metric)
             if level == "fail" and not gate:
                 level = "warn"
             lines.append(f"| {metric} | {text} | {level} |")

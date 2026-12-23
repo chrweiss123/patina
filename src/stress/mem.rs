@@ -128,6 +128,17 @@ pub fn sustained(before_last: Option<&Mem>, last: &Mem) -> Mem {
     seen
 }
 
+/// The baseline after the warm rounds: the process as the last warm round left it, but with the
+/// highest heap and stacks any warm round reached (`warm_peak_kib`). glibc keeps freed arenas and
+/// gives them out again later, so the level can drop for a round and come back without a leak
+/// (seen in CI: 432, 247, 354, 487 MiB with 55 panes). A leak still shows: it climbs above the
+/// warm peak in each of the last two rounds (see `sustained`).
+pub fn warm_base(last_warm: &Mem, warm_peak_kib: u64) -> Mem {
+    let mut base = *last_warm;
+    base.anon_kib = base.anon_kib.max(warm_peak_kib);
+    base
+}
+
 /// The rule (see the module docs of `stress`): `base` is the process after the warm rounds,
 /// `last` after the last one; `cap_mib` is the highest resident memory the scenario may reach.
 pub fn verdict(base: &Mem, last: &Mem, cap_mib: u64) -> Result<(), String> {
@@ -253,6 +264,22 @@ mod tests {
         assert!(verdict(&base, &sustained(Some(&mem(13)), &last), 2048)
             .unwrap_err()
             .contains("threads"));
+    }
+
+    #[test]
+    fn the_baseline_is_the_highest_warm_round() {
+        // CI, many_panes_tabs: 432 and 247 MiB in the warm rounds, then 354 and 487 MiB.
+        let base = warm_base(&mem(247), 432 * MIB);
+        assert_eq!(base.anon_kib, 432 * MIB);
+        assert_eq!(base.threads, mem(247).threads);
+        assert!(verdict(&base, &sustained(Some(&mem(354)), &mem(487)), 2048).is_ok());
+        // A leak climbs above the warm peak in both last rounds and still fails.
+        let seen = sustained(Some(&mem(480)), &mem(520));
+        assert!(verdict(&base, &seen, 2048)
+            .unwrap_err()
+            .contains("grew by 48 MiB (allowed 43 MiB)"));
+        // A warm round lower than the last warm one does not lower the baseline.
+        assert_eq!(warm_base(&mem(300), 200 * MIB).anon_kib, 300 * MIB);
     }
 
     #[test]

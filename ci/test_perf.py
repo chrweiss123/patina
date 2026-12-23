@@ -10,6 +10,18 @@ from unittest import mock
 import perf
 
 
+class Best(unittest.TestCase):
+    def test_the_best_round_counts_not_a_slow_burst(self):
+        # CI run 51371300913, flood_wall_s: the runner was slow in two of three rounds.
+        branch = [{"flood_wall_s": v} for v in (1.149, 0.657, 1.188)]
+        gate = [{"flood_wall_s": v} for v in (1.929, 0.584, 0.666)]
+        level, _ = perf.compare(perf.best(branch, "flood_wall_s"),
+                                perf.best(gate, "flood_wall_s"), "flood_wall_s")
+        self.assertNotEqual(level, "fail")
+        self.assertEqual(perf.best(branch, "flood_wall_s"), 0.657)
+        self.assertIsNone(perf.best([{"flood_wall_s": None}], "flood_wall_s"))
+
+
 class Compare(unittest.TestCase):
     def test_a_zero_baseline_still_fails_past_the_floor(self):
         self.assertEqual(perf.compare(0.40, 0.0, "idle_cpu_s20")[0], "fail")
