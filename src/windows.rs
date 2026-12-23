@@ -98,6 +98,14 @@ pub(crate) fn all_tabs_mut<'a>(
         .flat_map(|win| win.tabs.iter_mut())
 }
 
+/// A pane `App::reveal_pane` showed: its window acts until `App::finish_reveal`.
+pub(crate) struct Revealed {
+    from: WinKey,
+    owner: WinKey,
+    /// Window tasks (focus, attention, dropdown); add more before `finish_reveal`.
+    pub(crate) tasks: Vec<Task<Message>>,
+}
+
 /// Which windows exist and which one a message is for. The app acts on one window at a time:
 /// `App::w`. The others wait in `App::parked`; a message of one of them swaps it in first
 /// (`make_acting`), and after the message the current window is swapped back in.
@@ -146,6 +154,67 @@ impl App {
     /// A pane of any window.
     pub(crate) fn any_pane(&self, id: PaneId) -> Option<&Pane> {
         self.windows().find_map(|win| win.pane_by_id(id))
+    }
+
+    /// Shows the pane `id` wherever it is: its window comes forward (a hidden dropdown opens; on
+    /// Wayland the window asks for attention, with a notice), its tab is selected and the pane
+    /// gets the focus. The pane's window is the acting one until `finish_reveal`, so the caller
+    /// can work on `focused_mut()`. None, with nothing changed, when the pane is gone.
+    pub(crate) fn reveal_pane(&mut self, id: PaneId) -> Option<Revealed> {
+        let from = self.w.key;
+        let owner = self.owner_of(id)?;
+        let mut tasks = Vec::new();
+        if owner != from {
+            if self.win(owner).is_some_and(Win::hidden) {
+                tasks.push(self.show_dropdown(owner, None));
+            } else {
+                self.make_acting(owner);
+                if let Some(window) = self.w.window {
+                    if crate::startup::on_wayland() {
+                        // Wayland gives the focus to another window only with a token of the
+                        // desktop: the window asks for attention instead.
+                        tasks.push(iced::window::request_user_attention(
+                            window,
+                            Some(iced::window::UserAttention::Informational),
+                        ));
+                        self.add_notice(tr("The match is in another Patina window.").to_owned());
+                    } else {
+                        tasks.push(iced::window::gain_focus(window));
+                        self.focus_new_window(owner);
+                    }
+                }
+            }
+        }
+        let Some((tab, handle)) = self.locate(id) else {
+            self.make_acting(from);
+            return None;
+        };
+        if tab != self.w.active {
+            self.select_tab(tab);
+            self.tab_shown();
+        }
+        self.set_focus(handle);
+        self.finish_tab_rename(true);
+        self.w.input_line_focused = false;
+        if self.focused().rename.is_some() {
+            self.cancel_rename(id);
+        }
+        Some(Revealed { from, owner, tasks })
+    }
+
+    /// Ends a `reveal_pane`: the update ends in the window it began in, whose strip now shows
+    /// the pane's tab when it is the same window.
+    pub(crate) fn finish_reveal(&mut self, revealed: Revealed) -> Task<Message> {
+        let Revealed {
+            from,
+            owner,
+            mut tasks,
+        } = revealed;
+        if owner != from {
+            tasks.push(self.scroll_active_tab_into_view());
+            self.make_acting(from);
+        }
+        Task::batch(tasks)
     }
 
     /// Makes the window `key` the acting one (`self.w`); false if there is no such window.

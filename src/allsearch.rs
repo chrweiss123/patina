@@ -813,47 +813,10 @@ impl crate::App {
             hit.spot.clone(),
         );
         self.w.all_search = None;
-        let from = self.w.key;
-        let Some(owner) = self.owner_of(pane) else {
+        let Some(mut revealed) = self.reveal_pane(pane) else {
             self.add_notice(tr("The pane of this match is closed.").to_owned());
             return self.focus_search();
         };
-        let mut tasks = Vec::new();
-        if owner != from {
-            if self.win(owner).is_some_and(crate::Win::hidden) {
-                tasks.push(self.show_dropdown(owner, None));
-            } else {
-                self.make_acting(owner);
-                if let Some(id) = self.w.window {
-                    if crate::startup::on_wayland() {
-                        // Wayland gives the focus to another window only with a token of the
-                        // desktop: the window asks for attention instead.
-                        tasks.push(iced::window::request_user_attention(
-                            id,
-                            Some(iced::window::UserAttention::Informational),
-                        ));
-                        self.add_notice(tr("The match is in another Patina window.").to_owned());
-                    } else {
-                        tasks.push(iced::window::gain_focus(id));
-                        self.focus_new_window(owner);
-                    }
-                }
-            }
-        }
-        let Some((tab, handle)) = self.locate(pane) else {
-            self.make_acting(from);
-            return Task::batch(tasks);
-        };
-        if tab != self.w.active {
-            self.select_tab(tab);
-            self.tab_shown();
-        }
-        self.set_focus(handle);
-        self.finish_tab_rename(true);
-        self.w.input_line_focused = false;
-        if self.focused().rename.is_some() {
-            self.cancel_rename(pane);
-        }
         let pane = self.focused_mut();
         let mut term = pane.session.term.lock();
         let search = pane
@@ -863,13 +826,8 @@ impl crate::App {
         let field = search.id.clone();
         drop(term);
         pane.cache.clear();
-        tasks.push(iced::widget::operation::focus(field));
-        if owner != from {
-            // The update ends in the window it began in; this one's strip shows the tab now.
-            tasks.push(self.scroll_active_tab_into_view());
-            self.make_acting(from);
-        }
-        Task::batch(tasks)
+        revealed.tasks.push(iced::widget::operation::focus(field));
+        self.finish_reveal(revealed)
     }
 }
 
