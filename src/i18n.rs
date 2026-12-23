@@ -349,6 +349,7 @@ pub(crate) mod tests {
         // Texts passed to `tr()` as literals in these files.
         for source in [
             include_str!("updater.rs"),
+            include_str!("update_check.rs"),
             include_str!("search.rs"),
             include_str!("settings_ui.rs"),
             include_str!("settings_pages.rs"),

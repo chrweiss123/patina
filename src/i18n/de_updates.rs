@@ -16,4 +16,17 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Installed from the Patina repository: update with pacman, e.g. sudo pacman -Syu",
         "Aus der Patina-Paketquelle installiert: aktualisiere mit pacman, z. B. sudo pacman -Syu",
     ),
+    // Settings, General: "Check for updates now" ("Checking…" is in de_plugins)
+    ("Check for updates now", "Jetzt nach Updates suchen"),
+    ("Installed version: {version}", "Installierte Version: {version}"),
+    ("Patina is up to date.", "Patina ist auf dem neuesten Stand."),
+    (
+        "Patina {version} is available: “Update now” is at the top of the window.",
+        "Patina {version} ist verfügbar: „Jetzt aktualisieren“ findest du oben im Fenster.",
+    ),
+    ("Check failed: {error}", "Suche fehlgeschlagen: {error}"),
+    (
+        "Debug builds do not check for updates.",
+        "Debug-Builds suchen nicht nach Updates.",
+    ),
 ];

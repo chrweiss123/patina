@@ -108,6 +108,7 @@ mod patina {
     pub mod tip;
     pub mod titlebar;
     pub mod toast;
+    pub mod update_check;
     pub mod updater;
     pub mod urlhost;
     pub mod userhost;

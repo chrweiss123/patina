@@ -490,7 +490,34 @@ fn log_level_hint(overriding: Option<LogLevelSetting>) -> String {
     }
 }
 
-pub fn general(settings: &Settings) -> Element<'_, Message> {
+/// The row "Check for updates now": the installed version, the result of the last check (or
+/// why the button cannot be used) and the button. Usable also with the automatic check off.
+fn update_check_row<'a>(check: &crate::update_check::ManualCheck) -> Element<'a, Message> {
+    use crate::update_check::{blocked_hint, ManualCheck};
+    let env_off = update_check_overridden(std::env::var("PATINA_NO_UPDATE").ok().as_deref());
+    let checking = *check == ManualCheck::Checking;
+    let label = if checking {
+        tr("Checking…")
+    } else {
+        tr("Check for updates now")
+    };
+    let on_press = (crate::updater::enabled() && !checking).then_some(Message::CheckUpdatesNow);
+    setting(
+        fill(
+            tr("Installed version: {version}"),
+            &[("version", env!("CARGO_PKG_VERSION"))],
+        ),
+        check
+            .status()
+            .or_else(|| blocked_hint(cfg!(debug_assertions), env_off)),
+        button_of(label, ButtonKind::Secondary, on_press),
+    )
+}
+
+pub fn general<'a>(
+    settings: &'a Settings,
+    check: &crate::update_check::ManualCheck,
+) -> Element<'a, Message> {
     // Language names are shown in their own language.
     let languages = vec![
         (LanguageSetting::Auto, tr("Automatic").to_owned()),
@@ -515,6 +542,7 @@ pub fn general(settings: &Settings) -> Element<'_, Message> {
                 updates_hint,
                 switch(settings.general.check_updates, Change::CheckUpdates),
             ),
+            update_check_row(check),
             setting(
                 tr("Restore session at startup").to_owned(),
                 Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
