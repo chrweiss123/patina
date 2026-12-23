@@ -24,9 +24,12 @@ pub(crate) const SPEC: Spec = Spec {
     settings: compare_settings,
 };
 
+/// The comparison on; a short scrollback, since the scenario is about the broadcast and its
+/// captures (48 full scrollbacks per round only stir the allocator, see `WARM_ROUNDS`).
 fn compare_settings() -> config::Settings {
     let mut settings = settings();
     settings.broadcast.compare_outputs = true;
+    settings.terminal.scrollback_lines = 1_000;
     settings
 }
 
@@ -150,7 +153,14 @@ pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
     finished(h, ring)?;
     h.note("windows", windows.into());
     h.note("panes", panes.len().into());
-    // 5. Back to one window with one pane.
+    // 5. Back to one window with one pane; the terminals of the closed panes must go.
+    let terms: Vec<_> = panes
+        .iter()
+        .filter_map(|id| {
+            h.pane(*id)
+                .map(|pane| (*id, std::sync::Arc::downgrade(&pane.session.term)))
+        })
+        .collect();
     loop {
         let other = h.app.windows().map(|win| win.key).find(|key| *key != first);
         let Some(key) = other else {
@@ -179,6 +189,21 @@ pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
         if h.app.tab().panes.len() >= before {
             return Err("a pane did not close (a question?)".into());
         }
+    }
+    let kept = h.panes();
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let alive = terms
+            .iter()
+            .filter(|(id, term)| !kept.contains(id) && term.strong_count() > 0)
+            .count();
+        if alive == 0 {
+            break;
+        }
+        if Instant::now() >= until {
+            return Err(format!("{alive} closed pane(s) keep their terminal alive"));
+        }
+        h.idle(Duration::from_millis(50))?;
     }
     h.idle(Duration::from_millis(200))
 }
