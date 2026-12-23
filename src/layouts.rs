@@ -255,11 +255,12 @@ impl SavedLayout {
     /// like [`SavedLayout::from_tabs`].
     pub fn from_snapshot(name: String, snapshot: &Snapshot) -> Result<Self, SaveProblem> {
         let counts = snapshot.window_counts();
-        let mut layout = Self::from_tabs(name, snapshot.active, &snapshot.tabs)?;
-        if counts.len() > 1 {
-            pinned_first(&mut layout.tabs, &counts);
-            layout.windows = counts;
+        if counts.len() < 2 {
+            return Self::from_tabs(name, snapshot.active, &snapshot.tabs);
         }
+        // Pinned tabs come first in each window, not in all of them together.
+        let mut layout = Self::from_tabs_in(name, snapshot.active, &snapshot.tabs, &counts)?;
+        layout.windows = counts;
         Ok(layout)
     }
 
@@ -279,6 +280,16 @@ impl SavedLayout {
     /// tab without a name of its own keeps its title as its name). The tab options (name,
     /// colour, pinned, protected) are kept; pinned tabs come first.
     pub fn from_tabs(name: String, active: usize, tabs: &[TabSnap]) -> Result<Self, SaveProblem> {
+        Self::from_tabs_in(name, active, tabs, &[])
+    }
+
+    /// Like `from_tabs`, for the tabs of several windows (`counts`: how many each window has).
+    fn from_tabs_in(
+        name: String,
+        active: usize,
+        tabs: &[TabSnap],
+        counts: &[usize],
+    ) -> Result<Self, SaveProblem> {
         if tabs.is_empty() || tabs.len() > MAX_TABS {
             return Err(SaveProblem::TooLarge);
         }
@@ -309,7 +320,7 @@ impl SavedLayout {
                 tree,
             });
         }
-        pinned_first(&mut saved, &[]);
+        pinned_first(&mut saved, counts);
         let active = if active < saved.len() { active } else { 0 };
         Ok(Self::new(name, active, saved))
     }
@@ -2158,6 +2169,28 @@ mod tests {
         let one = parse(&windowed_text(&[Some("1"), None]));
         assert!(one.layouts.list[0].windows.is_empty());
         assert!(!serialize(&one.layouts).contains("window = "));
+    }
+
+    #[test]
+    fn pinned_tabs_of_later_windows_stay_pinned_when_saved_again() {
+        let text = "[[layout]]\nname = \"Two\"\n[[layout.tab]]\nwindow = 1\n\
+                    [[layout.tab]]\nwindow = 2\npinned = true\n[[layout.tab]]\nwindow = 2\n";
+        let parsed = parse(text);
+        assert!(parsed.faults.is_empty(), "{:?}", parsed.faults);
+        let layout = &parsed.layouts.list[0];
+        assert!(layout.tabs[1].options.pinned);
+        let back = SavedLayout::from_snapshot("Two".into(), &layout.to_snapshot()).unwrap();
+        assert_eq!(back.windows, [1, 2]);
+        assert!(
+            back.tabs[1].options.pinned,
+            "the first tab of window 2 stays pinned"
+        );
+        assert!(!back.tabs[2].options.pinned);
+        let again = parse(&serialize(&Layouts {
+            list: vec![back.clone()],
+            ..Layouts::default()
+        }));
+        assert_eq!(again.layouts.list, [back]);
     }
 
     #[test]
