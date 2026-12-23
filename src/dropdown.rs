@@ -380,10 +380,9 @@ impl App {
 mod tests {
     use super::*;
     use crate::windows::in_window;
-    use alacritty_terminal::tty::Shell;
 
     fn app() -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let mut app = App::with_shell(Some(shell)).0;
         app.w.window = Some(iced::window::Id::unique());
         app
@@ -571,7 +570,7 @@ mod tests {
     fn the_session_keeps_the_dropdown_window_and_opens_it_hidden() {
         let dir = crate::test_dir::TempDir::sub("dropdown-session");
         let file = dir.join("session.json");
-        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let shell = || Some(crate::test_env::shell());
         let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
         app.w.window = Some(iced::window::Id::unique());
         toggle(&mut app);
@@ -599,7 +598,7 @@ mod tests {
     fn a_session_of_the_dropdown_alone_gives_every_tab_its_own_id() {
         let dir = crate::test_dir::TempDir::sub("dropdown-alone");
         let file = dir.join("session.json");
-        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let shell = || Some(crate::test_env::shell());
         let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
         app.w.window = Some(iced::window::Id::unique());
         let first = app.w.key;
@@ -679,7 +678,7 @@ mod tests {
     /// A Patina without the instance socket (single instance off, `--new-instance`, no
     /// runtime folder), with its first window on the screen.
     fn unreachable(state_file: Option<std::path::PathBuf>) -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let mut app = App::unreachable_with_state(Some(shell), state_file).0;
         app.w.window = Some(iced::window::Id::unique());
         app
@@ -726,7 +725,7 @@ mod tests {
     fn without_the_socket_a_saved_dropdown_window_opens_as_a_normal_one() {
         let dir = crate::test_dir::TempDir::sub("dropdown-unreachable");
         let file = dir.join("session.json");
-        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let shell = || Some(crate::test_env::shell());
         let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
         app.w.window = Some(iced::window::Id::unique());
         toggle(&mut app);

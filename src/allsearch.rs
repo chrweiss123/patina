@@ -1035,11 +1035,10 @@ mod tests {
         use crate::keymap::Action;
         use crate::windows::WinKey;
         use crate::App;
-        use alacritty_terminal::tty::Shell;
         use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 
         fn app() -> App {
-            let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+            let shell = crate::test_env::shell();
             let mut app = App::with_shell(Some(shell)).0;
             app.w.window = Some(iced::window::Id::unique());
             app

@@ -91,6 +91,8 @@ mod tap;
 mod terminal_settings;
 #[cfg(test)]
 mod test_dir;
+#[cfg(test)]
+mod test_env;
 mod theme;
 mod themefile;
 mod ticker;
@@ -8995,7 +8997,7 @@ mod tests {
     use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
 
     fn app() -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         App::with_shell(Some(shell)).0
     }
 
@@ -10395,7 +10397,7 @@ mod tests {
 
     /// An app whose settings live in a fresh temporary config file.
     fn app_with_config(dir: &std::path::Path) -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let path = dir.join("patina").join("config.toml");
         let report = config::load_from(&path);
         App::build(Some(shell), Some(path), report, None, true).0
@@ -12578,7 +12580,7 @@ mod tests {
     }
 
     fn sh() -> Option<Shell> {
-        Some(Shell::new("/bin/sh".to_owned(), Vec::new()))
+        Some(crate::test_env::shell())
     }
 
     #[test]
@@ -12717,7 +12719,7 @@ mod tests {
         (1..=count)
             .map(|i| group::Member {
                 title: format!("host-{i}"),
-                program: "/bin/sh".to_owned(),
+                program: crate::test_env::sh(),
                 args: Vec::new(),
                 live: i == 2,
                 host: None,
@@ -13528,7 +13530,7 @@ mod tests {
         let mut app = app();
         let member = |title: &str, host: Option<&str>| group::Member {
             title: title.to_owned(),
-            program: "/bin/sh".to_owned(),
+            program: crate::test_env::sh(),
             args: Vec::new(),
             live: false,
             host: host.map(str::to_owned),
@@ -13780,7 +13782,9 @@ mod tests {
         // No command line, no program, no credentials in the file.
         let json = serde_json::to_string(&snapshot).unwrap();
         assert!(
-            !json.contains("read line") && !json.contains("/bin/sh") && !json.contains("\"--\""),
+            !json.contains("read line")
+                && !json.contains(&crate::test_env::sh())
+                && !json.contains("\"--\""),
             "{json}"
         );
         session_state::save(&file, &snapshot).unwrap();
@@ -14065,7 +14069,7 @@ mod tests {
     /// usual validation), so the tests never reach the network.
     fn launch_script(app: &mut App, script: &str) {
         app.launch_program = Some(Shell::new(
-            "/bin/sh".to_owned(),
+            crate::test_env::sh(),
             vec!["-c".to_owned(), script.to_owned()],
         ));
     }
@@ -17363,7 +17367,7 @@ mod tests {
         let dir = temp_dir("profile-e2e");
         let mut app = app();
         let mut work = profile("Work");
-        work.shell = "/bin/sh".into();
+        work.shell = crate::test_env::sh();
         work.cwd = dir.to_str().unwrap().to_owned();
         work.env = vec![
             ("PTEST_FOO".into(), "from_profile".into()),
@@ -17374,10 +17378,17 @@ mod tests {
         app.new_tab_with(Some("Work"));
         assert_eq!(app.w.tabs.len(), 2);
         assert_eq!(app.focused().profile.as_deref(), Some("Work"));
-        type_text(&mut app, "echo \"[$PTEST_FOO|$PTEST_B]\"; pwd");
+        // The directory is compared in the shell: a long temporary path would wrap on screen.
+        type_text(
+            &mut app,
+            &format!(
+                "echo \"[$PTEST_FOO|$PTEST_B]\"; [ \"$(pwd)\" = '{}' ] && echo in-dir-$((6*7))",
+                dir.to_str().unwrap()
+            ),
+        );
         enter(&mut app);
         assert!(shows(&app, "[from_profile|two words]"), "{}", screen(&app));
-        assert!(shows(&app, dir.to_str().unwrap()), "{}", screen(&app));
+        assert!(shows(&app, "in-dir-42"), "{}", screen(&app));
 
         // The first tab (the built-in profile) does not have the variable.
         let _ = app.update(Message::Title(titlebar::Event::SelectTab(app.w.tabs[0].id)));

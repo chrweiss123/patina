@@ -86,15 +86,30 @@ pub enum Lang {
     De,
 }
 
+// The language. Tests get one per thread (English until a test sets another), so parallel
+// tests cannot disturb each other.
+#[cfg(not(test))]
 static CURRENT: AtomicU8 = AtomicU8::new(0);
+#[cfg(test)]
+thread_local! {
+    static CURRENT: AtomicU8 = const { AtomicU8::new(0) };
+}
+
+/// Runs `f` with the language cell.
+fn with_current<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
+    #[cfg(not(test))]
+    return f(&CURRENT);
+    #[cfg(test)]
+    CURRENT.with(f)
+}
 
 /// Sets the language used by `tr()` (takes effect on the next redraw).
 pub fn set_language(lang: Lang) {
-    CURRENT.store(lang as u8, Ordering::Relaxed);
+    with_current(|current| current.store(lang as u8, Ordering::Relaxed));
 }
 
 pub fn language() -> Lang {
-    if CURRENT.load(Ordering::Relaxed) == Lang::De as u8 {
+    if with_current(|current| current.load(Ordering::Relaxed)) == Lang::De as u8 {
         Lang::De
     } else {
         Lang::En

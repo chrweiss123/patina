@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Tests only: the environment of the programs the tests start, fixed so that no result
+//! depends on the machine (its `/bin/sh`, locale, prompt, readline settings or login shell).
+//!
+//! * [`sh`] is the POSIX shell of the tests: `/bin/sh`, or the absolute path in
+//!   `$PATINA_TEST_SH` to run them with another one (e.g. bash, as on systems where `/bin/sh`
+//!   is bash; the CI job `test-arch-de` runs them on such a system).
+//! * [`child_env`] goes to every program a test starts in a PTY (see `Session::start`): a fixed
+//!   prompt, no start-up file, no history file, readline settings of its own (bracketed paste
+//!   off, as with a shell without line editing) and the C locale. A test's own variables win.
+//! * The UI language, the colour scheme and the interface scale are per test thread (see
+//!   `i18n`, `colors`, `theme::dim`), and the desktop is never asked for its colour scheme or
+//!   animation setting (see `colors`, `portal`), so tests neither follow the machine nor
+//!   disturb each other.
+
+use alacritty_terminal::tty::Shell;
+
+/// The variable that names another POSIX shell for the tests.
+const SH_VAR: &str = "PATINA_TEST_SH";
+
+/// Readline settings for bash (and every other readline program) started by a test.
+const INPUTRC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/test_env.inputrc");
+
+/// The POSIX shell of the tests: `$PATINA_TEST_SH` if it is an absolute path, else `/bin/sh`.
+pub fn sh() -> String {
+    std::env::var(SH_VAR)
+        .ok()
+        .filter(|path| path.starts_with('/'))
+        .unwrap_or_else(|| "/bin/sh".to_owned())
+}
+
+/// [`sh`] as the program of a pane, without arguments.
+pub fn shell() -> Shell {
+    Shell::new(sh(), Vec::new())
+}
+
+/// The fixed environment of a program started in a PTY by a test (before the test's own).
+pub fn child_env() -> [(String, String); 9] {
+    [
+        // dash's prompt (`$ `, `# ` for root); bash as `sh` would show `sh-5.2$ `.
+        ("PS1", "$ "),
+        ("PS2", "> "),
+        // No start-up file: an interactive POSIX shell (and bash as `sh`) reads `$ENV`.
+        ("ENV", ""),
+        ("HISTFILE", "/dev/null"),
+        // bash turns bracketed paste on by default (5.1 and newer), dash has no line editing:
+        // off, so that a paste behaves the same with both.
+        ("INPUTRC", INPUTRC),
+        ("LANG", "C.UTF-8"),
+        ("LC_ALL", "C.UTF-8"),
+        ("LANGUAGE", ""),
+        ("TZ", "UTC"),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_test_shell_is_absolute_and_its_environment_is_fixed() {
+        assert!(sh().starts_with('/'));
+        assert!(std::path::Path::new(INPUTRC).is_file());
+        let rc = std::fs::read_to_string(INPUTRC).unwrap();
+        assert!(rc.contains("set enable-bracketed-paste off"));
+        let env = child_env();
+        assert!(env
+            .iter()
+            .any(|(name, value)| name == "PS1" && value == "$ "));
+        assert!(env
+            .iter()
+            .any(|(name, value)| name == "LC_ALL" && value == "C.UTF-8"));
+    }
+}

@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn logged_in_lists_nodes() {
-        let temp = TempDir::new();
+        let temp = TempDir::for_programs();
         let json = temp.0.join("nodes.json");
         std::fs::write(&json, SAMPLE).unwrap();
         let tsh = fake_tsh(
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn not_logged_in_or_expired_means_no_hosts() {
-        let temp = TempDir::new();
+        let temp = TempDir::for_programs();
         let source = fake_source(fake_tsh(
             &temp,
             "echo 'ERROR: Not logged in.' >&2; exit 1",
@@ -306,7 +306,7 @@ mod tests {
         ));
         assert_eq!(source.status(), Status::NotLoggedIn);
         assert_eq!(source.load().unwrap(), []);
-        let temp = TempDir::new();
+        let temp = TempDir::for_programs();
         let source = fake_source(fake_tsh(&temp, "echo 'Not logged in'; exit 0", "echo '[]'"));
         assert_eq!(source.status(), Status::NotLoggedIn);
         let missing = TeleportSource {
@@ -321,11 +321,11 @@ mod tests {
 
     #[test]
     fn failures_are_reported() {
-        let temp = TempDir::new();
+        let temp = TempDir::for_programs();
         assert!(fake_source(fake_tsh(&temp, "exit 0", "echo garbage"))
             .load()
             .is_err());
-        let temp = TempDir::new();
+        let temp = TempDir::for_programs();
         assert!(fake_source(fake_tsh(&temp, "exit 0", "echo '[]'; exit 3"))
             .load()
             .is_err());
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn a_hanging_tsh_is_killed() {
-        let temp = TempDir::new();
+        let temp = TempDir::for_programs();
         let source = fake_source(fake_tsh(&temp, "exit 0", "exec sleep 30"));
         let start = Instant::now();
         let err = source.load().unwrap_err();
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn output_is_capped() {
-        let temp = TempDir::new();
+        let temp = TempDir::for_programs();
         let tsh = fake_tsh(&temp, "exit 0", "exec yes");
         let started = Instant::now();
         let result = run(&tsh, &["ls"], Duration::from_secs(5), 64 * 1024);

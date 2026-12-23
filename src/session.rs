@@ -274,6 +274,11 @@ impl Session {
             ("WINDOWID".to_owned(), String::new()),
             ("ALACRITTY_WINDOW_ID".to_owned(), String::new()),
         ]);
+        // Tests: a fixed shell and environment, never the machine's (see `test_env.rs`).
+        #[cfg(test)]
+        let shell = shell.or_else(|| Some(crate::test_env::shell()));
+        #[cfg(test)]
+        env.extend(crate::test_env::child_env());
         env.extend(extra_env.iter().cloned());
         let pty_options = Options {
             shell,
@@ -1106,6 +1111,83 @@ mod tests {
         );
     }
 
+    /// bash with bracketed paste (its default since 5.1) holds a multi-line paste back until
+    /// Enter, then runs every line: the paste is wrapped as the program asked, and nothing in it
+    /// acts as Enter. (The other tests turn bracketed paste off, see `test_env.rs`.)
+    #[test]
+    fn bash_with_bracketed_paste_runs_a_multi_line_paste_on_enter() {
+        let Some(bash) = ["/bin/bash", "/usr/bin/bash"]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).exists())
+        else {
+            return;
+        };
+        let dir = crate::test_dir::TempDir::new();
+        let inputrc = dir.join("inputrc");
+        std::fs::write(&inputrc, "set enable-bracketed-paste on\n").unwrap();
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 60,
+            lines: 12,
+        };
+        let shell = Shell::new(
+            bash.to_owned(),
+            vec!["--norc".into(), "--noprofile".into(), "-i".into()],
+        );
+        let env = [("INPUTRC".to_owned(), inputrc.to_str().unwrap().to_owned())];
+        let session = Session::start(
+            9,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+            &env,
+        )
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !session.mode().contains(TermMode::BRACKETED_PASTE) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            session.mode().contains(TermMode::BRACKETED_PASTE),
+            "{}",
+            session.visible_text()
+        );
+        let output = |session: &Session, line: &str| {
+            session
+                .visible_text()
+                .lines()
+                .any(|row| row.trim_end() == line)
+        };
+        session.write(crate::keys::prepare_paste(
+            "echo p-one\necho p-two\n",
+            session.mode(),
+        ));
+        assert!(
+            wait_for(&session, "echo p-two"),
+            "{}",
+            session.visible_text()
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            !output(&session, "p-one") && !output(&session, "p-two"),
+            "held back until Enter: {}",
+            session.visible_text()
+        );
+        session.write(b"\r".as_slice());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !(output(&session, "p-one") && output(&session, "p-two")) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            output(&session, "p-one") && output(&session, "p-two"),
+            "{}",
+            session.visible_text()
+        );
+    }
+
     #[test]
     fn shell_runs_commands_and_gets_resized() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
@@ -1113,7 +1195,7 @@ mod tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let mut session = Session::new(
             1,
             Some(shell),
@@ -1153,7 +1235,7 @@ mod tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             5,
             Some(shell),
@@ -1188,7 +1270,7 @@ mod tests {
             .chain(&APPIMAGE_ENV)
             .all(|name| std::env::var_os(name).is_none()));
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             6,
             Some(shell),
@@ -1217,7 +1299,7 @@ mod tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             4,
             Some(shell),
@@ -1243,7 +1325,7 @@ mod tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             2,
             Some(shell),
@@ -1273,7 +1355,7 @@ mod tests {
             columns: 40,
             lines: 5,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             3,
             Some(shell),
@@ -1404,7 +1486,7 @@ mod tests {
             columns: 40,
             lines: 5,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             5,
             Some(shell),
@@ -1508,7 +1590,7 @@ mod tests {
             columns: 40,
             lines: 5,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let options = TermOptions {
             scrollback_lines: 100,
             ..TermOptions::default()
@@ -1579,7 +1661,7 @@ mod tests {
             lines: 5,
         };
         let program = Shell::new(
-            "/bin/sh".to_owned(),
+            crate::test_env::sh(),
             vec!["-c".to_owned(), "echo bye-$((6*7)); exit 3".to_owned()],
         );
         let session = Session::new(
@@ -1616,7 +1698,7 @@ mod tests {
             columns: 40,
             lines: 5,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let options = TermOptions {
             default_cursor_shape: CursorShape::Beam,
             ..TermOptions::default()
@@ -1680,7 +1762,7 @@ mod foreground_tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             1,
             Some(shell),
@@ -1779,7 +1861,7 @@ mod foreground_tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             1,
             Some(shell),

@@ -36,7 +36,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::Event;
-use alacritty_terminal::tty::Shell;
 use iced::futures::channel::mpsc::{TryRecvError, UnboundedReceiver};
 use iced::Size;
 
@@ -132,7 +131,7 @@ impl Harness {
             std::fs::create_dir_all(&path).expect("temporary folder");
             std::env::set_var(name, path);
         }
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let (mut app, rx) = App::with_events(Some(shell), (spec.settings)());
         let _ = app.update(Message::WindowResized(WINDOW));
         let now = Instant::now();
@@ -657,8 +656,6 @@ use output::{binary as output_binary, long as output_long, structured as output_
 mod tests {
     use std::time::{Duration, Instant};
 
-    use alacritty_terminal::tty::Shell;
-
     use super::{draw, settings, WINDOW};
     use crate::App;
 
@@ -666,7 +663,7 @@ mod tests {
     /// laid out at infinity (invisible; an overflow panic with overflow checks).
     #[test]
     fn right_to_left_text_is_drawn() {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let (app, _events) = App::with_events(Some(shell), settings());
         let until = Instant::now() + Duration::from_secs(5);
         while !app.focused().session.visible_text().contains('$') && Instant::now() < until {

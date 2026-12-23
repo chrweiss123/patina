@@ -4,6 +4,8 @@
 //! The name is not predictable and the directory is created by the test itself (mode
 //! 0700, never an existing one), so another user of a shared machine cannot place a
 //! directory, a link or files there beforehand. It is removed on drop.
+//!
+//! See also `test_env.rs` for the environment of the programs the tests start.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -40,6 +42,31 @@ impl TempDir {
         Self(root.join(name), root)
     }
 
+    /// Like [`TempDir::new`], for programs the test writes and runs: where files may be
+    /// executed. The temporary folder is mounted `noexec` on some systems; then the folder of
+    /// the test binary is used (it runs from there, so programs may run there too).
+    pub fn for_programs() -> Self {
+        let base = std::env::temp_dir();
+        let root = if mounted_noexec(&base) {
+            let exe = std::env::current_exe().expect("the path of the test binary");
+            // target/<profile>/deps/<binary> → target/<profile>/test-programs
+            let dir = exe
+                .parent()
+                .and_then(Path::parent)
+                .expect("the test binary is in a folder")
+                .join("test-programs");
+            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(err) => panic!("no folder for test programs in {}: {err}", dir.display()),
+            }
+            fresh_in(&dir)
+        } else {
+            fresh_in(&base)
+        };
+        Self(root.clone(), root)
+    }
+
     pub fn path(&self) -> &Path {
         &self.0
     }
@@ -70,10 +97,28 @@ impl Drop for TempDir {
     }
 }
 
-/// Creates a new directory (0700) with a name nobody can guess; never an existing one.
+/// Is the file system of `path` mounted `noexec`? Unknown counts as no.
+fn mounted_noexec(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a valid C string and `stat` a plain-old-data struct for the result.
+    unsafe {
+        let mut stat: libc::statvfs = std::mem::zeroed();
+        libc::statvfs(path.as_ptr(), &mut stat) == 0 && stat.f_flag & libc::ST_NOEXEC != 0
+    }
+}
+
+/// Creates a new directory (0700) in the temporary folder with a name nobody can guess;
+/// never an existing one.
 fn fresh() -> PathBuf {
+    fresh_in(&std::env::temp_dir())
+}
+
+/// Like [`fresh`], in `base`.
+fn fresh_in(base: &Path) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let base = std::env::temp_dir();
     for _ in 0..100 {
         // `RandomState` is seeded from the system's random source.
         let mut hasher = RandomState::new().build_hasher();
@@ -121,5 +166,22 @@ mod tests {
         let root = missing.parent().unwrap().to_owned();
         drop(missing);
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn programs_can_run_from_their_directory() {
+        let dir = TempDir::for_programs();
+        assert!(!mounted_noexec(dir.path()));
+        let meta = std::fs::symlink_metadata(dir.path()).unwrap();
+        assert!(meta.is_dir());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+        let program = dir.join("hello");
+        std::fs::write(&program, "#!/bin/sh\necho hello\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let output = std::process::Command::new(&program).output().unwrap();
+        assert_eq!(output.stdout, b"hello\n");
+        let path = dir.path().to_owned();
+        drop(dir);
+        assert!(!path.exists());
     }
 }

@@ -1,0 +1,4 @@
+# Readline settings of the programs the tests start (see test_env.rs): nothing from the
+# machine's /etc/inputrc or ~/.inputrc, and pastes are not held back by bracketed paste.
+set enable-bracketed-paste off
+set bell-style none

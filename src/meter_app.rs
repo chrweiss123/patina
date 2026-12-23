@@ -105,7 +105,6 @@ impl App {
 mod tests {
     use std::time::Duration;
 
-    use alacritty_terminal::tty::Shell;
     use iced::keyboard::{self, key::Named, Key, Modifiers};
 
     use crate::test_dir::TempDir;
@@ -117,7 +116,7 @@ mod tests {
 
     /// An app whose settings live in a fresh temporary config file.
     fn app_with_config(dir: &std::path::Path) -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let path = dir.join("patina").join("config.toml");
         let report = config::load_from(&path);
         App::build(Some(shell), Some(path), report, None, true).0

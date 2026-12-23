@@ -1490,7 +1490,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use alacritty_terminal::tty::Shell;
     use iced::widget::pane_grid::Axis;
 
     use super::{check_report, env_safe_mode, first_line, Kind, Msg, Off, Plugins, State};
@@ -1517,7 +1516,7 @@ mod tests {
     }
 
     fn app_with(rights: &[&str]) -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let mut app = App::with_shell(Some(shell)).0;
         app.plugins = Plugins::with(
             vec![fixtures::installed("demo", rights, &["go"])],
@@ -1557,7 +1556,7 @@ mod tests {
 
     #[test]
     fn without_plugins_no_runtime_starts() {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let mut app = App::with_shell(Some(shell)).0;
         assert!(!app.plugins.running());
         // Tests have no data folder: nothing is read, nothing starts.

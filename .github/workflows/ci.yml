@@ -62,6 +62,51 @@ jobs:
           RUSTFLAGS: -D warnings
         run: cargo test --locked -- --test-threads=1
 
+  test-arch-de:
+    name: Tests (German, bash as /bin/sh)
+    # The tests once more where the machine differs most from the job above: Arch Linux, whose
+    # /bin/sh is bash (with readline and bracketed paste), German as the system language, an
+    # unprivileged user. The tests must not depend on any of it (src/test_env.rs). Pinned by
+    # digest like the arch-package container (archlinux:base-devel of 2026-12-22).
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .ci-cargo/registry
+            target
+          key: test-arch-de-${{ hashFiles('Cargo.lock') }}
+      - name: Check the system and add the German locale
+        run: |
+          test "$(readlink -f /bin/sh)" = /usr/bin/bash
+          # Patina reads only the variables; the locale itself is for the programs the tests
+          # start (the image may lack the locale sources, then the variables alone remain).
+          sed -i 's/^#\(de_DE.UTF-8 UTF-8\)/\1/' /etc/locale.gen
+          locale-gen || echo "::notice::de_DE.UTF-8 could not be generated; LANG is still set"
+          useradd -m tester
+          mkdir -p .ci-cargo target
+          chown -R tester: .
+      - name: Run tests as an unprivileged user
+        run: |
+          runuser -u tester -- env HOME=/home/tester CARGO_HOME="$PWD/.ci-cargo" \
+            RUSTUP_HOME=/home/tester/.rustup RUSTUP_VERSION="$RUSTUP_VERSION" \
+            RUSTUP_INIT_SHA256="$RUSTUP_INIT_SHA256" RUST_TOOLCHAIN="$RUST_TOOLCHAIN" \
+            LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 LANGUAGE=de RUSTFLAGS='-D warnings' \
+            bash -euo pipefail -c '
+              curl --proto "=https" --tlsv1.2 -fsSL -o /tmp/rustup-init \
+                "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"
+              echo "$RUSTUP_INIT_SHA256  /tmp/rustup-init" | sha256sum -c -
+              chmod +x /tmp/rustup-init
+              /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
+              rm /tmp/rustup-init
+              export PATH="$CARGO_HOME/bin:$PATH"
+              cargo test --locked -- --test-threads=2
+            '
+
   coverage:
     name: Coverage
     # The unit tests once more, instrumented (cargo-llvm-cov): line, function and region
@@ -98,9 +143,9 @@ jobs:
         run: cargo llvm-cov --locked --no-report -- --test-threads=1
       - name: Reports
         run: |
-          # Translations, the test folder helper and the stress scenarios (run in their own
+          # Translations, the test helpers and the stress scenarios (run in their own
           # job, ignored here) are left out.
-          ignore='(^|/)(i18n/de_[a-z_]+\.rs|test_dir\.rs|stress/)'
+          ignore='(^|/)(i18n/de_[a-z_]+\.rs|test_(dir|env)\.rs|stress/)'
           cargo llvm-cov report --ignore-filename-regex "$ignore" --lcov --output-path lcov.info
           cargo llvm-cov report --ignore-filename-regex "$ignore" --json --summary-only --output-path cov.json
           cargo llvm-cov report --ignore-filename-regex "$ignore" --html --output-dir cov-html
@@ -662,7 +707,7 @@ jobs:
   release:
     name: Sign and publish
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
-    needs: [test, stress, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples]
+    needs: [test, test-arch-de, stress, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write: the release, and one commit on main
     # with the AUR PKGBUILD (last step). contents: write covers both; nothing else is granted.

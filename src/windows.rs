@@ -948,10 +948,9 @@ impl Win {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alacritty_terminal::tty::Shell;
 
     fn app() -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         App::with_shell(Some(shell)).0
     }
 
@@ -1217,7 +1216,7 @@ mod tests {
     fn a_session_with_several_windows_opens_them_again() {
         let dir = crate::test_dir::TempDir::sub("windows-session");
         let file = dir.join("session.json");
-        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let shell = || Some(crate::test_env::shell());
         let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
         app.w.window = Some(iced::window::Id::unique());
         let first = app.w.key;

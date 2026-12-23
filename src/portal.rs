@@ -175,6 +175,10 @@ pub fn read_changes(mut reader: impl BufRead, mut on_change: impl FnMut(Change) 
 /// Runs `gdbus` with `args` and returns what it printed if it succeeded within `timeout`
 /// (with at most 4 KiB of output).
 fn gdbus_output(args: &[&str], timeout: Duration) -> Option<String> {
+    // Tests never ask the machine's desktop portal.
+    if cfg!(test) {
+        return None;
+    }
     crate::subprocess::stdout_of(&mut gdbus(args), timeout, 4096)
 }
 
@@ -329,6 +333,10 @@ pub fn watch(interval: Duration) -> Watch {
 /// Reads the value and follows its changes until the monitor ends, the portal cannot be used
 /// (any more), or the stream is gone.
 fn follow_portal(events: &mpsc::UnboundedSender<Event>, slot: &Mutex<Slot>) {
+    // Tests never listen to the machine's desktop portal (the watch polls instead).
+    if cfg!(test) {
+        return;
+    }
     // The monitor starts first, so a change between the first read and the subscription is not lost.
     let output = {
         let mut slot = lock(slot);

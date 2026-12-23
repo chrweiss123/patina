@@ -291,7 +291,6 @@ mod tests {
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line, Point, Side};
     use alacritty_terminal::selection::SelectionType;
-    use alacritty_terminal::tty::Shell;
     use iced::keyboard::{self, key::Named, Key, Modifiers};
     use iced::Size;
 
@@ -301,7 +300,7 @@ mod tests {
 
     /// An app with default settings, no config file and no remembered session.
     fn app() -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         App::build(
             Some(shell),
             None,
@@ -423,7 +422,7 @@ mod tests {
         settings.terminal.cursor_shape = CursorShapeSetting::Beam;
         config::save_to(&path, &settings).unwrap();
         let report = config::load_from(&path);
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let app = App::build(Some(shell), Some(path), report, None, false).0;
         let term = app.focused().session.term.lock();
         assert_eq!(term.cursor_style().shape, CursorShape::Beam);

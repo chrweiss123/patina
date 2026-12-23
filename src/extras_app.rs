@@ -493,7 +493,7 @@ mod tests {
     use alacritty_terminal::tty::Shell;
 
     fn test_app() -> App {
-        App::with_shell(Some(Shell::new("/bin/sh".to_owned(), Vec::new()))).0
+        App::with_shell(Some(crate::test_env::shell())).0
     }
 
     #[test]
