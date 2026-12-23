@@ -584,3 +584,37 @@ stress_test!(plugin_load, plugins);
 stress_test!(meter_half_second, meter);
 
 use output::{binary as output_binary, long as output_long, structured as output_structured};
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use alacritty_terminal::tty::Shell;
+
+    use super::{draw, settings, WINDOW};
+    use crate::App;
+
+    /// A line that starts with right-to-left text (Hebrew, Arabic) is drawn; it used to be
+    /// laid out at infinity (invisible; an overflow panic with overflow checks).
+    #[test]
+    fn right_to_left_text_is_drawn() {
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let (app, _events) = App::with_events(Some(shell), settings());
+        let until = Instant::now() + Duration::from_secs(5);
+        while !app.focused().session.visible_text().contains('$') && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let mut painter = draw::Painter::new(WINDOW);
+        app.focused().cache.clear();
+        let before = painter.raster(&app);
+        crate::blocks::tests::feed_session(
+            &app.focused().session,
+            "\x1b[12;4H\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{645}\u{631}\u{62d}\u{628}\u{627}",
+        );
+        app.focused().cache.clear();
+        let after = painter.raster(&app);
+        assert_eq!(before.len(), after.len());
+        assert_ne!(before, after, "the text left no pixels");
+    }
+}

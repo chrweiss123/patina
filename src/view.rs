@@ -48,6 +48,13 @@ const MULTI_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 /// Thickness of underlines and the beam cursor in pixels.
 const LINE_THICKNESS: f32 = 1.5;
 
+/// The width texts drawn on the canvas are laid out in: wide enough that nothing wraps, but
+/// finite. The text engine starts a line whose first strong character is right-to-left
+/// (Hebrew, Arabic) at the right end of that width and moves it back by the free space; with
+/// an infinite width that is infinity, and such text was never drawn (found by the stress
+/// tests: an overflow in the glyph cache in builds with overflow checks).
+const TEXT_MAX_WIDTH: f32 = 1.0e6;
+
 /// The default terminal font (bundled; see `fonts`).
 pub const DEFAULT_FONT: Font = crate::fonts::TERMINAL_FONT;
 
@@ -1045,7 +1052,7 @@ impl TerminalView<'_> {
             frame.fill_text(Text {
                 content,
                 position: Point::new(x, origin.y + height / 2.0),
-                max_width: f32::INFINITY,
+                max_width: TEXT_MAX_WIDTH,
                 color,
                 size: Pixels(size),
                 line_height: LineHeight::default(),
@@ -1137,7 +1144,7 @@ impl TerminalView<'_> {
             frame.fill_text(Text {
                 content,
                 position: Point::new(x, origin.y + height / 2.0),
-                max_width: f32::INFINITY,
+                max_width: TEXT_MAX_WIDTH,
                 color,
                 size: Pixels(size),
                 line_height: LineHeight::default(),
@@ -1355,7 +1362,7 @@ fn paint_durations(
         frame.fill_text(Text {
             content: text.clone(),
             position: Point::new(x, *row as f32 * metrics.height + metrics.height / 2.0),
-            max_width: f32::INFINITY,
+            max_width: TEXT_MAX_WIDTH,
             color: theme::tokens().text_weak,
             size: Pixels(size),
             line_height: LineHeight::default(),
@@ -1736,7 +1743,7 @@ impl RowPainter {
         frame.fill_text(Text {
             content,
             position: Point::new(col as f32 * self.metrics.width, self.y()),
-            max_width: f32::INFINITY,
+            max_width: TEXT_MAX_WIDTH,
             color: to_iced(style.fg),
             size: Pixels(self.metrics.font_size),
             line_height: LineHeight::Absolute(Pixels(self.metrics.height)),

@@ -60,6 +60,13 @@ impl Painter {
         }
     }
 
+    /// Draws `app` and returns the pixels (RGBA) of the frame.
+    #[cfg(test)]
+    pub fn raster(&mut self, app: &App) -> Vec<u8> {
+        self.draw(app);
+        self.pixels()
+    }
+
     /// Lays out and draws what `app` shows (the renderer keeps the primitives).
     fn draw(&mut self, app: &App) {
         let mut element = app.view();
