@@ -394,13 +394,27 @@ def compare(branch, base, metric):
     if branch is None or base is None:
         return "ok", "–"
     worse = branch - base
-    percent = worse / base * 100 if base else 0.0
-    text = f"{base:g} → {branch:g} ({percent:+.1f} %)"
+    if base:
+        percent = worse / base * 100
+        text = f"{base:g} → {branch:g} ({percent:+.1f} %)"
+    else:
+        # From nothing every increase is infinitely worse; the absolute floor `least` still
+        # keeps noise out (idle CPU is counted in 0.01 s ticks and can be 0 for a baseline).
+        percent = float("inf") if worse > 0 else 0.0
+        text = f"{base:g} → {branch:g} (from 0)"
     if worse >= least and percent > fail:
         return "fail", text
     if worse >= least and percent > warn:
         return "warn", text
     return "ok", text
+
+
+def error_problems(runs, branch, gate):
+    """(level, text) for every run that failed: a failure for the branch and the gate, only a
+    warning for a --warn-only baseline (an old release that misbehaves on a slow runner)."""
+    return [("fail" if run["label"] in (branch, gate) else "warn",
+             f"{run['label']} round {run['round']}: {run['error']}")
+            for run in runs if "error" in run]
 
 
 def main():
@@ -450,11 +464,9 @@ def main():
         all_runs = runs[label] + meter.get(label, [])
         medians[label] = {metric: median(all_runs, metric) for metric in COLUMNS}
         lines.append(f"| {label} | " + " | ".join(spread(all_runs, m) for m in COLUMNS) + " |")
-    failed = [run for label in binaries for run in runs[label] + meter.get(label, [])
-              if "error" in run]
-    problems = []  # (level, text)
-    for run in failed:
-        problems.append(("fail", f"{run['label']} round {run['round']}: {run['error']}"))
+    problems = error_problems(
+        [run for label in binaries for run in runs[label] + meter.get(label, [])],
+        args.branch, args.gate)  # (level, text)
     branch = medians.get(args.branch)
     baselines = ([args.gate] if args.gate else []) + args.warn_only
     for base in baselines:
