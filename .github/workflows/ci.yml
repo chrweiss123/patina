@@ -215,9 +215,9 @@ jobs:
       - name: Check dependencies
         run: cargo deny --locked check
       - name: Check the dependencies of the plugin SDK and examples (permissive licences only)
-        run: >-
-          cargo deny --manifest-path examples/plugins/Cargo.toml --locked
-          check --config examples/plugins/deny.toml
+        # cargo-deny reads the deny.toml next to the manifest: examples/plugins/deny.toml.
+        working-directory: examples/plugins
+        run: cargo deny --locked check
 
   audit:
     name: Advisories (cargo-audit)
