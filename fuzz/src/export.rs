@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The export file (`.patina-export`): the container and its description. Accepted input keeps
 //! the limits, names and areas the import relies on, and is written back to the same content.
+//! Its areas then go through the import as far as it is pure: reading each area, merging and
+//! replacing into a fixed state of this device, and the preview.
 
-use crate::transfer::bundle::{self, BundleError};
+use std::collections::BTreeMap;
+
+use crate::config::{self, Settings};
+use crate::hosts::lists::{HostList, HostNote, HostsFile};
+use crate::transfer::bundle::{self, Bundle, BundleError};
+use crate::transfer::imported::Imported;
+use crate::transfer::merge::{self, Current, LocalPlugin, LocalTheme};
+use crate::transfer::preview::{self, MAX_LISTED};
+use crate::transfer::{Area, Mode};
 
 /// An export file.
 pub fn export_file(data: &[u8]) {
@@ -37,5 +47,105 @@ pub fn export_file(data: &[u8]) {
         // Only when the input left out the closing blocks right at the limit.
         Err(BundleError::TooLarge) => {}
         Err(error) => panic!("an accepted file cannot be written: {error:?}"),
+    }
+    import(read);
+}
+
+/// This device: a profile with its environment, shortcuts, a snippet, a shared and a private
+/// host list with notes, a color scheme and a plugin.
+fn current() -> Current {
+    let mut settings = Settings::default();
+    settings.general.log_level = config::LogLevelSetting::Debug;
+    settings.appearance.font_size = 17.0;
+    settings.meter.disk_device = "sda".into();
+    settings.keys.insert("new_tab".into(), "ctrl+t".into());
+    settings.profiles.list.push(crate::profiles::Profile {
+        name: "Work".into(),
+        shell: "/bin/bash".into(),
+        env: vec![("TOKEN".into(), "local".into())],
+        ..crate::profiles::Profile::default()
+    });
+    settings.profiles.default = "Work".into();
+    settings.snippets.list.push(crate::snippets::Snippet {
+        name: "Disk".into(),
+        text: "df -h".into(),
+        ..crate::snippets::Snippet::default()
+    });
+    let list = |name: &str, host: &str, device_only: bool| HostList {
+        name: name.into(),
+        user: None,
+        hosts: vec![host.into()],
+        device_only,
+    };
+    let note = |host: &str| HostNote {
+        host: host.into(),
+        text: "note".into(),
+    };
+    Current {
+        settings,
+        hosts: HostsFile {
+            lists: vec![list("web", "web1", false), list("lab", "lab1", true)],
+            notes: vec![note("web1"), note("lab1")],
+        },
+        themes: vec![LocalTheme {
+            stem: "mine".into(),
+            file: "mine.toml".into(),
+            text: "name = \"Mine\"\n".into(),
+            name: "Mine".into(),
+        }],
+        plugins: vec![LocalPlugin {
+            name: "demo".into(),
+            version: "1.0.0".into(),
+            hash: 0,
+        }],
+    }
+}
+
+/// The import of an accepted file keeps what belongs to this device, and the limits.
+fn import(read: Bundle) {
+    let areas = read.meta.areas.clone();
+    let imported = Imported::from_bundle(read);
+    assert!(imported.areas().eq(areas.iter().copied()));
+    if let Some(hosts) = &imported.hosts {
+        assert!(hosts.lists.iter().all(|list| !list.device_only));
+    }
+    let current = current();
+    for mode in [Mode::Merge, Mode::Replace] {
+        let choices: BTreeMap<Area, Mode> = areas.iter().map(|area| (*area, mode)).collect();
+        let merged = merge::merge(&imported, &current, &choices);
+        if let Some(settings) = &merged.settings {
+            // The device values (and the profile environments by name) are this device's.
+            assert!(config::with_device_values(settings.clone(), &current.settings) == *settings);
+            assert!(settings.snippets.list.len() <= crate::snippets::MAX_SNIPPETS);
+            assert!(settings.layouts.list.len() <= crate::layouts::MAX_LAYOUTS);
+            assert!(settings.profiles.list.len() <= crate::profiles::MAX_PROFILES);
+            assert!(settings.keys.len() <= config::MAX_KEY_ENTRIES);
+        }
+        if let Some(hosts) = &merged.hosts {
+            // The private list stays as it is, and so does the note of its host.
+            assert!(hosts.lists.contains(&current.hosts.lists[1]));
+            assert_eq!(
+                hosts.lists.iter().filter(|list| list.device_only).count(),
+                1
+            );
+            assert!(hosts.notes.contains(&current.hosts.notes[1]));
+        }
+        if let Some(themes) = &merged.themes {
+            assert!(themes
+                .write
+                .iter()
+                .all(|(stem, _)| crate::themefile::stem_ok(stem)));
+        }
+        for area in preview::preview(&imported, &current, &choices) {
+            assert!(areas.contains(&area.area));
+            assert!(area.changes.len() <= MAX_LISTED);
+            assert_eq!(
+                area.added + area.changed + area.removed,
+                area.changes.len() + area.more
+            );
+            for change in &area.changes {
+                assert!(!change.label.chars().any(crate::cleantext::is_hidden));
+            }
+        }
     }
 }

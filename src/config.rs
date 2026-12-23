@@ -60,7 +60,7 @@ pub const MAX_CONFIRM_COMMANDS: usize = 100;
 /// Larger files are not read at all.
 pub(crate) const MAX_FILE_BYTES: u64 = 1 << 20;
 /// Limits that keep a hostile or broken file from blowing up memory or the notice bar.
-const MAX_KEY_ENTRIES: usize = 256;
+pub(crate) const MAX_KEY_ENTRIES: usize = 256;
 pub(crate) const MAX_TEXT_LEN: usize = 200;
 const MAX_NOTICES: usize = 20;
 /// How often the file is checked for outside changes.

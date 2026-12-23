@@ -214,7 +214,7 @@ pub fn load_file(path: &Path) -> Result<HostsFile, String> {
 }
 
 /// What Patina keeps of a file as it was read.
-fn kept(file: HostsFile) -> HostsFile {
+pub fn kept(file: HostsFile) -> HostsFile {
     HostsFile {
         lists: named_once(file.lists),
         notes: clean_notes(file.notes),

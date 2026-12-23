@@ -14,6 +14,9 @@
 //! in the modules that do so.
 
 pub mod bundle;
+pub mod imported;
+pub mod merge;
+pub mod preview;
 
 use crate::i18n::tr;
 
