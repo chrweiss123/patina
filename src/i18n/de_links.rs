@@ -14,6 +14,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This link has a user name in front of the host and leads to {host}. Open anyway?",
         "Dieser Link hat einen Benutzernamen vor dem Host und führt zu {host}. Trotzdem öffnen?",
     ),
+    (
+        "The text of this link is too long to be checked. It leads to {host}. Open anyway?",
+        "Der Text dieses Links ist zu lang, um ihn zu prüfen. Er führt zu {host}. Trotzdem öffnen?",
+    ),
     ("The link leads to:", "Der Link führt zu:"),
     (
         "The host name is shown in punycode so that look-alike letters can be told apart.",
@@ -25,4 +29,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Link text differs", "Linktext weicht ab"),
     ("Non-ASCII host", "Nicht-ASCII-Host"),
     ("Has a user name", "Mit Benutzername"),
+    ("Link text too long", "Linktext zu lang"),
 ];

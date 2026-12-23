@@ -149,7 +149,7 @@ pub(crate) fn under_image(cell: &Cell) -> bool {
 
 /// Does the row continue on the next one (soft wrap)? The terminal marks this
 /// on the last cell of the row.
-fn wraps(grid: &Grid<Cell>, line: i32) -> bool {
+pub(crate) fn wraps(grid: &Grid<Cell>, line: i32) -> bool {
     let columns = grid.columns();
     columns > 0
         && grid[Line(line)][Column(columns - 1)]

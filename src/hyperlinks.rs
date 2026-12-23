@@ -48,7 +48,7 @@ use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::term::Term;
 
 use crate::links::{self, Link};
-use crate::search::{joined_cells, piece_containing, LineCell, Pos};
+use crate::search::{joined_cells, piece_containing, wraps, LineCell, Pos};
 use crate::urlhost;
 
 /// Longest target that is considered (bytes); a longer one is ignored.
@@ -81,6 +81,9 @@ pub enum Why {
     IdnHost,
     /// The target has user information (`https://name@host/`): what stands before the `@` is not the host.
     UserInfo,
+    /// The visible text is longer than [`MAX_TEXT_CHARS`]: it cannot be checked to its end, so Patina
+    /// asks rather than trust the part it did not read.
+    LongText,
 }
 
 /// Characters that separate the pieces of the visible text: white space, quotes, brackets (round, curly,
@@ -242,7 +245,7 @@ fn comparable(host: &str) -> Option<String> {
 /// the word an e-mail address, which claims nothing).
 pub fn decide_in_word(text: &str, word: &str, uri: &str) -> Verdict {
     match decide(word, uri) {
-        Verdict::Ask(Why::TextDiffers) => Verdict::Ask(Why::TextDiffers),
+        Verdict::Ask(why @ (Why::TextDiffers | Why::LongText)) => Verdict::Ask(why),
         _ => decide(text, uri),
     }
 }
@@ -256,6 +259,9 @@ pub fn decide(text: &str, uri: &str) -> Verdict {
     let Some(target) = comparable(host) else {
         return Verdict::Ignore;
     };
+    if text.chars().nth(MAX_TEXT_CHARS).is_some() {
+        return Verdict::Ask(Why::LongText);
+    }
     if claimed_hosts(text).iter().any(|claimed| *claimed != target) {
         return Verdict::Ask(Why::TextDiffers);
     }
@@ -278,13 +284,36 @@ fn usable(cell: &Cell) -> Option<Hyperlink> {
 pub struct Span {
     /// First and last cell (in a soft-wrapped line over several rows) and the target.
     pub link: Link,
-    /// The visible text (trimmed, at most [`MAX_TEXT_CHARS`] characters).
+    /// The visible text (trimmed; at most [`MAX_TEXT_CHARS`] characters and one more that marks a
+    /// longer text, see [`Why::LongText`]).
     pub text: String,
     /// The visible word the link is part of: its text with what is glued to it on either
     /// side up to the next separator (white space, quotes, brackets, ...), at most
     /// [`MAX_WORD_EXTRA`] cells each way. `paypal` as a link followed by plain `.com` reads
     /// as `paypal.com`, and so it is judged.
     pub word: String,
+    /// The link goes on beyond the part of a very long line that was read (a logical line
+    /// is read in pieces of [`crate::search::MAX_JOINED_CELLS`] cells): its text was not
+    /// seen to the end, so a click asks ([`Why::LongText`]).
+    pub cut: bool,
+}
+
+impl Span {
+    /// What a Ctrl+click on this link does ([`decide_in_word`], and asking for a cut link).
+    pub fn verdict(&self) -> Verdict {
+        decide_link(&self.text, &self.word, &self.link.url, self.cut)
+    }
+}
+
+/// [`decide_in_word`] for a link that may be `cut` (see [`Span::cut`]): an unusable target is
+/// still ignored and a differing text still named; otherwise a cut link always asks.
+pub fn decide_link(text: &str, word: &str, uri: &str, cut: bool) -> Verdict {
+    match decide_in_word(text, word, uri) {
+        Verdict::Open | Verdict::Ask(Why::IdnHost | Why::UserInfo) if cut => {
+            Verdict::Ask(Why::LongText)
+        }
+        verdict => verdict,
+    }
 }
 
 /// Most cells on each side of a link that are taken into its [`Span::word`].
@@ -336,14 +365,19 @@ pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
     while to + 1 < cells.len() && to - end < MAX_WORD_EXTRA && glued(&cells[to + 1]) {
         to += 1;
     }
+    // One character more than the cap is kept, so a longer text is still known to be longer.
     let text_of = |range: &[LineCell]| -> String {
         let text: String = range
             .iter()
             .map(|cell| cell.c)
-            .take(MAX_TEXT_CHARS)
+            .skip_while(|c| c.is_whitespace())
+            .take(MAX_TEXT_CHARS + 1)
             .collect();
-        text.trim().to_owned()
+        text.trim_end().to_owned()
     };
+    // The piece is part of a longer logical line: a link touching its cut edge goes on.
+    let cut_before = start == 0 && first > grid.topmost_line().0 && wraps(grid, first - 1);
+    let cut_after = end + 1 == cells.len() && last < grid.bottommost_line().0 && wraps(grid, last);
     Some(Span {
         link: Link {
             start: cells[start].first(),
@@ -352,6 +386,7 @@ pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
         },
         text: text_of(&cells[start..=end]),
         word: text_of(&cells[from..=to]),
+        cut: cut_before || cut_after,
     })
 }
 
@@ -737,9 +772,30 @@ mod tests {
             Verdict::Ask(Why::TextDiffers)
         );
         assert_eq!(decide(&padded, "https://paypal.com/"), Verdict::Open);
-        // Far beyond the limit nothing is scanned (and nothing is slow).
+        // Text beyond the limit cannot be checked to its end: Patina asks (fails closed).
         let huge = format!("{} paypal.com", "x ".repeat(MAX_TEXT_CHARS));
-        assert_eq!(decide(&huge, "https://evil.example/"), Verdict::Open);
+        assert_eq!(
+            decide(&huge, "https://evil.example/"),
+            Verdict::Ask(Why::LongText)
+        );
+        assert_eq!(
+            decide(&huge, "https://paypal.com/"),
+            Verdict::Ask(Why::LongText)
+        );
+        let at_cap = "x".repeat(MAX_TEXT_CHARS);
+        assert_eq!(decide(&at_cap, "https://evil.example/"), Verdict::Open);
+        let over = "x".repeat(MAX_TEXT_CHARS + 1);
+        assert_eq!(
+            decide(&over, "https://evil.example/"),
+            Verdict::Ask(Why::LongText)
+        );
+        // A long word around a short link text asks too.
+        assert_eq!(
+            decide_in_word("x", &over, "https://evil.example/"),
+            Verdict::Ask(Why::LongText)
+        );
+        // An unusable target is still ignored, however long the text.
+        assert_eq!(decide(&over, "javascript:alert(1)"), Verdict::Ignore);
         // Many pieces are fine.
         let many = "a.b ".repeat(MAX_TEXT_CHARS / 4);
         assert_eq!(decide(&many, "https://evil.example/"), Verdict::Open);
@@ -897,6 +953,62 @@ mod tests {
             );
         }
         assert!(span_at(&term, 0, 10).is_none());
+    }
+
+    #[test]
+    fn a_link_text_longer_than_the_cap_is_kept_one_over_so_the_click_asks() {
+        // 80 columns x 60 rows: a link text of 4200 characters wraps over 53 rows, more than
+        // one piece of a logical line (51 rows of 80 cells). Read from either piece the link
+        // goes on beyond it: a click asks, and the claim in the first piece is not lost.
+        let text = format!("paypal.com {}", "y".repeat(4189));
+        let term = term_with(
+            60,
+            80,
+            &format!("{}\r\n", osc8("https://evil.example/", None, &text)),
+        );
+        let first = span_at(&term, 0, 0).expect("link");
+        assert!(first.cut);
+        assert_eq!(first.verdict(), Verdict::Ask(Why::TextDiffers));
+        let second = span_at(&term, 52, 0).expect("link in the second piece");
+        assert!(second.cut && !second.text.contains("paypal"));
+        assert_eq!(second.verdict(), Verdict::Ask(Why::LongText));
+        // The same link to the host it claims still asks from the second piece.
+        let term = term_with(
+            60,
+            80,
+            &format!("{}\r\n", osc8("https://paypal.com/", None, &text)),
+        );
+        assert_eq!(
+            span_at(&term, 52, 0).expect("link").verdict(),
+            Verdict::Ask(Why::LongText)
+        );
+        // A short link is not cut.
+        let term = term_with(
+            3,
+            40,
+            &format!("{}\r\n", osc8("https://evil.example/", None, "x")),
+        );
+        let span = span_at(&term, 0, 0).expect("link");
+        assert!(!span.cut);
+        assert_eq!(span.verdict(), Verdict::Open);
+        assert_eq!(
+            decide_link("x", "x", "javascript:alert(1)", true),
+            Verdict::Ignore
+        );
+        // Leading blanks are trimmed (one piece of 51 rows, not cut).
+        let padded = format!("{}paypal.com", " ".repeat(4000));
+        let term = term_with(
+            60,
+            80,
+            &format!("{}\r\n", osc8("https://evil.example/", None, &padded)),
+        );
+        let span = span_at(&term, 0, 0).expect("link");
+        assert!(!span.cut);
+        assert_eq!(span.text, "paypal.com");
+        assert_eq!(
+            decide(&span.text, &span.link.url),
+            Verdict::Ask(Why::TextDiffers)
+        );
     }
 
     #[test]

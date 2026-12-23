@@ -4638,8 +4638,13 @@ impl App {
             // The same way as Ctrl+Shift+V: blocked states, the live-host guard, confirmations.
             ViewEvent::PasteClipboard => return iced::clipboard::read().map(Message::Paste),
             // A plain URL is its own text: user information and internationalised hosts ask.
-            ViewEvent::OpenLink(url) => self.open_hyperlink(&url, &url, &url),
-            ViewEvent::OpenHyperlink { uri, text, word } => self.open_hyperlink(&text, &word, &uri),
+            ViewEvent::OpenLink(url) => self.open_hyperlink(&url, &url, &url, false),
+            ViewEvent::OpenHyperlink {
+                uri,
+                text,
+                word,
+                cut,
+            } => self.open_hyperlink(&text, &word, &uri, cut),
             ViewEvent::OpenHost(target) => return self.open_host_link(&target),
             ViewEvent::ContextMenu { position, block } => {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
@@ -6631,10 +6636,11 @@ impl App {
     }
 
     /// Ctrl+click on a link: opens it, asks first or does nothing, as
-    /// `hyperlinks::decide_in_word` says. `text` is what the link's cells show, `word` the
-    /// visible word it is part of (for a plain URL all three are the URL).
-    fn open_hyperlink(&mut self, text: &str, word: &str, uri: &str) {
-        match hyperlinks::decide_in_word(text, word, uri) {
+    /// `hyperlinks::decide_link` says. `text` is what the link's cells show, `word` the
+    /// visible word it is part of (for a plain URL all three are the URL), `cut` whether the
+    /// link goes on beyond what was read.
+    fn open_hyperlink(&mut self, text: &str, word: &str, uri: &str, cut: bool) {
+        match hyperlinks::decide_link(text, word, uri, cut) {
             hyperlinks::Verdict::Open => self.open_link(uri),
             hyperlinks::Verdict::Ask(why) => {
                 self.w.menu = None;
@@ -15676,6 +15682,7 @@ mod tests {
                 uri: uri.to_owned(),
                 text: text.to_owned(),
                 word: text.to_owned(),
+                cut: false,
             },
         ));
     }
@@ -15706,6 +15713,28 @@ mod tests {
         ] {
             click_hyperlink(&mut app, "text", uri);
             assert!(app.w.link_confirm.is_none(), "{uri:?}");
+        }
+        assert!(opened().is_empty());
+    }
+
+    #[test]
+    fn a_link_whose_text_was_not_read_to_the_end_asks_first() {
+        let mut app = app_with_fake_opener();
+        let id = app.focused().id;
+        // Cut at the edge of a very long line's piece, or longer than the text cap.
+        let long = "y".repeat(5000);
+        for (text, cut) in [("yyyy", true), (long.as_str(), false)] {
+            let _ = app.update(Message::View(
+                id,
+                ViewEvent::OpenHyperlink {
+                    uri: "https://example.com/".to_owned(),
+                    text: text.to_owned(),
+                    word: text.to_owned(),
+                    cut,
+                },
+            ));
+            let pending = app.w.link_confirm.take().expect("asks first");
+            assert_eq!(pending.why, hyperlinks::Why::LongText);
         }
         assert!(opened().is_empty());
     }
@@ -15751,6 +15780,7 @@ mod tests {
                 uri: "https://evil.example/".to_owned(),
                 text: "paypal".to_owned(),
                 word: "paypal.com".to_owned(),
+                cut: false,
             },
         ));
         let pending = app.w.link_confirm.take().expect("asks first");
@@ -15762,6 +15792,7 @@ mod tests {
                 uri: "https://evil.example/".to_owned(),
                 text: "paypal.com".to_owned(),
                 word: "x@paypal.com".to_owned(),
+                cut: false,
             },
         ));
         assert!(app.w.link_confirm.take().is_some());

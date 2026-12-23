@@ -184,11 +184,13 @@ pub enum ViewEvent {
     OpenLink(String),
     /// Ctrl+click on a link a program sent (OSC 8): its target, the text its cells show and
     /// the visible word it is part of. The application decides whether to open it, ask or
-    /// ignore it (`hyperlinks::decide_in_word`).
+    /// ignore it (`hyperlinks::decide_link`).
     OpenHyperlink {
         uri: String,
         text: String,
         word: String,
+        /// The link goes on beyond what was read (`hyperlinks::Span::cut`).
+        cut: bool,
     },
     /// Right click in PuTTY mode: paste the clipboard.
     PasteClipboard,
@@ -394,6 +396,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                                 uri: span.link.url,
                                 text: span.text,
                                 word: span.word,
+                                cut: span.cut,
                             })
                             .and_capture(),
                         );
@@ -644,6 +647,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     text: link.url.clone(),
                     word: link.url.clone(),
                     link,
+                    cut: false,
                 };
                 let pointer = cursor.position_in(bounds);
                 if host {
@@ -992,8 +996,7 @@ impl TerminalView<'_> {
         let size = theme::dim::font_small();
         let margin = theme::dim::scaled(6.0);
         let pad = Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0));
-        let (hint, tone) = match hyperlinks::decide_in_word(&span.text, &span.word, &span.link.url)
-        {
+        let (hint, tone) = match span.verdict() {
             hyperlinks::Verdict::Ask(hyperlinks::Why::TextDiffers) => {
                 (Some(tr("Link text differs")), t.live_text)
             }
@@ -1002,6 +1005,9 @@ impl TerminalView<'_> {
             }
             hyperlinks::Verdict::Ask(hyperlinks::Why::UserInfo) => {
                 (Some(tr("Has a user name")), t.live_text)
+            }
+            hyperlinks::Verdict::Ask(hyperlinks::Why::LongText) => {
+                (Some(tr("Link text too long")), t.live_text)
             }
             _ => ((!ctrl).then(|| tr("Ctrl+click to open")), t.text_secondary),
         };
