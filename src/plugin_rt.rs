@@ -44,8 +44,9 @@ pub const CALL_TICKS: u64 = 20;
 pub const MEMORY_LIMIT: usize = 32 << 20;
 /// The largest answer that is read.
 pub const MAX_OUTPUT: usize = 256 << 10;
-/// The largest request that is sent (the screen and selection caps fit).
-pub const MAX_INPUT: usize = 160 << 10;
+/// The largest request that is sent (`api::MAX_INPUT`: the screen and selection caps fit, and
+/// the responses of a fetch exchange).
+pub const MAX_INPUT: usize = crate::plugin::api::MAX_INPUT;
 /// Calls that may wait for the worker; more are refused as busy.
 const QUEUE: usize = 64;
 /// Wasm stack per call; the worker thread has far more.

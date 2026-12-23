@@ -206,8 +206,39 @@ pub struct PluginCommandInfo {
     pub plugin_title: String,
     pub id: String,
     pub title: String,
-    /// The plugin may read the screen and send text ("powerful").
-    pub powerful: bool,
+    /// What makes the plugin powerful, if anything.
+    pub powerful: Powerful,
+}
+
+/// Why a plugin is powerful (its commands say so in the palette).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Powerful {
+    No,
+    /// It may read the screen and type into panes.
+    Sends,
+    /// It may read the screen and reach its servers (it could send what it read there).
+    Network,
+    /// Both.
+    SendsAndNetwork,
+}
+
+impl Powerful {
+    /// From the rights the plugin was granted.
+    pub fn of(rights: &std::collections::BTreeSet<crate::plugin::Right>) -> Powerful {
+        use crate::plugin::Right;
+        if !rights.contains(&Right::ScreenRead) {
+            return Powerful::No;
+        }
+        match (
+            rights.contains(&Right::PaneSend),
+            rights.contains(&Right::Network),
+        ) {
+            (true, true) => Powerful::SendsAndNetwork,
+            (true, false) => Powerful::Sends,
+            (false, true) => Powerful::Network,
+            (false, false) => Powerful::No,
+        }
+    }
 }
 
 /// A saved layout as the palette sees it.
@@ -817,14 +848,19 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             continue;
         }
         let plugin = plain(&command.plugin_title);
-        let hint = if command.powerful {
-            fill(
-                tr("Plugin: {plugin} · reads the screen and sends text"),
-                &[("plugin", &plugin)],
-            )
-        } else {
-            fill(tr("Plugin: {plugin}"), &[("plugin", &plugin)])
-        };
+        let hint = fill(
+            match command.powerful {
+                Powerful::No => tr("Plugin: {plugin}"),
+                Powerful::Sends => tr("Plugin: {plugin} · reads the screen and sends text"),
+                Powerful::Network => {
+                    tr("Plugin: {plugin} · reads the screen and can send it to its servers")
+                }
+                Powerful::SendsAndNetwork => tr(
+                    "Plugin: {plugin} · reads the screen, sends text and can send it to its servers",
+                ),
+            },
+            &[("plugin", &plugin)],
+        );
         out.push(PaletteEntry {
             dimmed: false,
             id: format!("plugin:{}:{}", command.plugin, command.id),

@@ -89,8 +89,8 @@ after a restart.
 | .pkg.tar.zst (Arch, CachyOS) | `pkexec pacman -U`                            |
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
 
-Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. This is Patina's only network connection;
-there is no telemetry.
+Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. Besides requests of plugins to servers you
+approved (see [Plugins](#plugins)), this is Patina's only network connection; there is no telemetry.
 
 ### What's new
 
@@ -1312,13 +1312,56 @@ which you grant one by one and can take back at any time:
 | `snippets` | snippets (they never press Enter by themselves) |
 | `screen.read` | read the active pane's screen when you run one of its commands |
 | `pane.send` | type text into the active or the next pane |
+| `network` | HTTPS requests to the servers you approved (API 2) |
+| `channel.publish` | publish small data for other plugins in its own channels (API 2) |
+| `channel.read` | read the channels of other plugins you approved (API 2) |
 
-A plugin with `screen.read` and `pane.send` is marked as **powerful**
-everywhere. Text a plugin types into a live pane, or into several panes
-(broadcast), always needs your confirmation first; the question shows the
-whole text and whether Enter is pressed after it. A plugin can send at most
-4 KiB without control characters, five times in 10 seconds. `network`, `files`
-and `programs` are known but refused in this version.
+A plugin with `screen.read` and `pane.send`, or with `screen.read` and
+`network`, is marked as **powerful** everywhere. Text a plugin types into a
+live pane, or into several panes (broadcast), always needs your confirmation
+first; the question shows the whole text and whether Enter is pressed after it.
+A plugin can send at most 4 KiB without control characters, five times in 10
+seconds. `files` and `programs` are known but refused in this version.
+
+**Network.** A plugin of API 2 lists the servers it may contact in its
+manifest (DNS names, at most 8); you approve each one separately, and none is
+approved until you switch it on (an update signed with the same key keeps the
+servers you approved; an unsigned one or one with another key starts with all off).
+The plugin itself still has no network: it answers with the requests it wants,
+Patina checks each one (HTTPS to an approved server only, GET or POST, a few
+allowed headers, no cookies), makes it in the background and calls the plugin
+again with the responses. Certificates are checked against the system's CA
+bundle, redirects are never followed, responses are limited to 64 KiB of text,
+and a plugin makes at most 10 requests a minute. Every request is logged with
+server, status and size, never its content. A plugin with a `refresh_interval`
+is called on its own every 30 seconds to 24 hours (for example to fetch a
+status). Revoking a server, switching the plugin off or removing it ends its
+running requests at once.
+
+**Tokens.** A plugin that needs an API token says so in its manifest
+(`[secret]`: a label, the header and the servers it is meant for). You type the
+token in the plugin's details; Patina keeps it only in the system keyring
+(Secret Service, such as GNOME Keyring or KWallet), never in a file. The plugin
+never sees it: Patina adds it to requests to those servers only (and only to
+servers you approved), and replaces it with `•••` wherever a response repeats
+it. Without a keyring nothing can be stored and the plugin runs without the
+token. A locked keyring asks to be unlocked only when you act (saving or removing
+the token, removing the plugin, "Unlock"), never for a request in the background.
+Removing the plugin removes its token (Patina tells you if it could not), and a
+token saved for one signing key is not given to a version signed with another.
+
+**Channels.** A plugin of API 2 can share small data with other plugins: one
+that declares channels in its manifest (`[[channel]]`, at most 4) publishes
+JSON values there (at most 16 KiB each, one per channel in 10 seconds), always
+under its own name (`<plugin>.<channel>`). Another plugin lists the channels it
+reads (`reads`), and you approve each one in the review or in its details; they
+start switched on, since reading shares nothing with the outside, and an update
+keeps the ones you switched off. Channels live in memory only and go when their
+plugin stops. Only the answers of background calls (status and refresh) may
+publish, never a command, so what a pane shows cannot flow into a channel.
+Publishing is logged with the size, reading with the number of new values,
+never the data. Reading adds no way out: what a plugin can do with the data
+is still limited by its other rights.
 
 Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
 (no WASI, no imports: no files, no network, no programs), a fresh instance per
@@ -1331,7 +1374,9 @@ right, pane; never the text) in `plugins.log` in the state folder.
 * `patina --no-plugins` (or `PATINA_NO_PLUGINS=1`) starts a separate Patina
   without any plugin (safe mode).
 * `patina --check-plugin file.patina-plugin` checks a plugin file (format,
-  manifest, signature, module) and calls it once, without installing it.
+  manifest, signature, module) and calls it once, without installing it. The
+  requests it asks for are checked against its servers but never sent, and no
+  token is read.
 * `[plugins] enabled = false` switches all plugins off.
 
 Unsigned plugins get a strong warning; a signed plugin's key is remembered at
@@ -1346,21 +1391,27 @@ Settings → **Plugins**:
 * **Install from file**: enter the path of a `.patina-plugin` file and press
   "Load" (on X11 you can also drop the file on the window). Nothing is
   installed yet: a review shows the title, author, version, the signature and
-  each right with a switch. `screen.read` and `pane.send` start switched off.
+  each right with a switch. `screen.read` and `pane.send` start switched off,
+  and so does each server the plugin may contact; the channels of other
+  plugins it reads start switched on.
   A plugin that is not signed, or whose signing key changed, can only be
   installed after ticking "I trust this plugin" (or "I trust the new key").
 * **Installed plugins**: each with its version, state (running, off, failed,
   suspended) and an on/off switch; "Unsigned" and "Powerful plugin" are marked.
-  Select one to change its rights, see its key and folder, or remove it (its
-  key stays remembered).
+  Select one to change its rights, servers and channels, set, change or remove its token,
+  see its key and folder, or remove it (its key stays remembered).
 * **Activity**: the newest entries of the action log (time, plugin, right,
-  pane, result; never any content), with "Clear".
+  pane, result, and server, status and size of network requests and whether
+  the token went along; never any content), with "Clear".
 
 ### Writing plugins
 
-[examples/plugins](examples/plugins/README.md) has two example plugins (a host
-source, and a palette command that sends the selection to the next pane), a
-small Rust SDK and `pack.sh`. In short:
+[examples/plugins](examples/plugins/README.md) has four example plugins (a host
+source; a palette command that sends the selection to the next pane; and, for
+plugin API 2, `alarm-feed`, which fetches open alarms from a server with an API
+token and publishes them in a channel, and `alarm-hint`, which reads that
+channel and shows a hint in the header), a small Rust SDK and `pack.sh`. In
+short:
 
 ```sh
 cd examples/plugins
@@ -1371,8 +1422,9 @@ patina --check-plugin hosts-list.patina-plugin
 ```
 
 Pass a minisign key pair to `pack.sh` to sign the plugin. The README there
-describes the manifest, the JSON calls and the module interface (any language
-that compiles to WebAssembly without imports works).
+describes the manifest, the JSON calls (including requests, tokens and
+channels) and the module interface (any language that compiles to WebAssembly
+without imports works).
 
 ## Settings
 
@@ -1782,8 +1834,11 @@ overridden under Settings, General, Language.
 - The socket of the running Patina (see
   [One Patina, dropdown window](#one-patina-dropdown-window)) accepts only your
   own user and only two requests: open a window, show or hide the dropdown.
-- Network only for the update check (HTTPS, GitHub only), signed packages, no
-  telemetry. The terminal never sends screen contents anywhere.
+- Network only for the update check (HTTPS, GitHub only, signed packages) and
+  for requests of plugins to servers you approved one by one (HTTPS only, see
+  [Plugins](#plugins)); no telemetry. Patina never sends screen contents
+  anywhere by itself; a plugin with screen reading and network access could,
+  which is why it is marked as powerful.
 - The configuration, session, host list and history files have mode 600 in
   directories with mode 700 and are written atomically. They are read
   defensively (size limits, no code is ever executed from them).

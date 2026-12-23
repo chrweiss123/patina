@@ -1,0 +1,682 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The network right of plugins: the servers a manifest names, and the check of every request a
+//! plugin asks for against the servers the user approved.
+//!
+//! A plugin never opens a connection itself (the sandbox has no imports). It answers with the
+//! requests it wants (`api::parse_fetch`), each one is checked here, Patina makes it on the
+//! plugin's behalf (`plugin_net.rs`) and hands the responses to the plugin in a follow-up call
+//! (`exchange.rs`). Only HTTPS, only to an approved DNS name and port, no user information, no
+//! fragment, a short list of request headers; Patina builds the URL itself from the checked
+//! parts, so no other parser reads it differently. Redirects are never followed: a 3xx goes back
+//! to the plugin, and a follow-up is a new request that passes this check again.
+//!
+//! Plain Rust (compiled in the fuzz crate too).
+
+use std::time::Duration;
+
+/// The most servers one manifest may name.
+pub const MAX_HOSTS: usize = 8;
+/// Plugin calls of one exchange: the original call and its `fetched` calls. The answer to the
+/// last one may not ask for requests (so at most two rounds of requests).
+pub const MAX_ROUNDS: usize = 3;
+/// Requests per answer.
+pub const MAX_FETCHES: usize = 2;
+/// Requests per plugin: at most [`RATE_MAX`] in [`RATE_WINDOW`] (refused ones count too).
+pub const RATE_MAX: usize = 10;
+pub const RATE_WINDOW: Duration = Duration::from_secs(60);
+/// One whole exchange: the plugin's calls and every request.
+pub const EXCHANGE_BUDGET: Duration = Duration::from_secs(30);
+/// Name lookup and connection setup including TLS, each.
+pub const CONNECT: Duration = Duration::from_secs(5);
+/// Waiting for the response headers, and every single read.
+pub const READ: Duration = Duration::from_secs(10);
+/// One request with its response body.
+pub const REQUEST_TOTAL: Duration = Duration::from_secs(15);
+/// Path and query of a request, in bytes.
+pub const MAX_URL: usize = 2048;
+/// The whole URL as the plugin writes it.
+pub const MAX_RAW_URL: usize = 2100;
+/// The body of a POST request (UTF-8 text).
+pub const MAX_REQUEST_BODY: usize = 16 << 10;
+/// Request headers a plugin may set, and the longest value.
+pub const MAX_HEADERS: usize = 8;
+pub const MAX_HEADER_VALUE: usize = 256;
+/// The most of a response body that is read.
+pub const MAX_BODY: usize = 64 << 10;
+/// The body of one response as a JSON string in the `fetched` request.
+pub const MAX_BODY_ESCAPED: usize = 96 << 10;
+/// The status line and headers of a response.
+pub const MAX_RESPONSE_HEADER: usize = 16 << 10;
+/// What a plugin keeps between the rounds of one exchange (`state`).
+pub const MAX_STATE: usize = 8 << 10;
+/// The content type handed to the plugin, in bytes.
+pub const MAX_TYPE: usize = 100;
+
+const MAX_NAME: usize = 253;
+const MAX_LABEL: usize = 63;
+/// What stands in a response where the plugin's token was (no ASCII: a token is visible ASCII,
+/// so the replacement can never be part of one).
+pub const SCRUBBED: &str = "\u{2022}\u{2022}\u{2022}";
+
+/// A server of the manifest: a DNS name and a port.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HostEntry {
+    /// Lower case, without a trailing dot.
+    pub name: String,
+    pub port: u16,
+}
+
+impl HostEntry {
+    /// `name`, or `name:port` for a port other than 443: how the manifest, `grants.toml` and
+    /// the action log write it.
+    pub fn id(&self) -> String {
+        if self.port == 443 {
+            self.name.clone()
+        } else {
+            format!("{}:{}", self.name, self.port)
+        }
+    }
+}
+
+/// Reads `name` or `name:port` (a manifest entry, a grant, the authority of a URL). `name:443`
+/// is the same entry as `name`.
+pub fn parse_host_entry(text: &str) -> Option<HostEntry> {
+    let (name, port) = match text.rsplit_once(':') {
+        Some((name, port)) => (name, parse_port(port)?),
+        None => (text, 443),
+    };
+    valid_dns_name(name).then(|| HostEntry {
+        name: name.to_owned(),
+        port,
+    })
+}
+
+/// A port of 1 to 65535 without leading zeros.
+fn parse_port(text: &str) -> Option<u16> {
+    if text.is_empty()
+        || text.len() > 5
+        || text.starts_with('0')
+        || !text.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    text.parse::<u16>().ok().filter(|port| *port > 0)
+}
+
+/// A label that a resolver could read as part of an IPv4 address (`127`, `0x7f`).
+fn numeric_label(label: &str) -> bool {
+    label.bytes().all(|b| b.is_ascii_digit())
+        || label
+            .strip_prefix("0x")
+            .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A DNS name in lower case: labels of 1 to 63 letters, digits and `-` (not first, not last),
+/// at most 253 characters, no trailing dot. Internationalised names are written in punycode
+/// (`xn--…`). IP addresses are refused (a last label of digits only, or nothing but numbers),
+/// and so is anything else: no wildcards, user information, paths or white space.
+pub fn valid_dns_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > MAX_NAME {
+        return false;
+    }
+    let labels: Vec<&str> = name.split('.').collect();
+    let labels_ok = labels.iter().all(|label| {
+        let bytes = label.as_bytes();
+        !bytes.is_empty()
+            && bytes.len() <= MAX_LABEL
+            && bytes[0] != b'-'
+            && bytes[bytes.len() - 1] != b'-'
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+    });
+    labels_ok
+        && !labels
+            .last()
+            .is_some_and(|last| last.bytes().all(|b| b.is_ascii_digit()))
+        && !labels.iter().all(|label| numeric_label(label))
+}
+
+/// The request methods a plugin may use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+}
+
+/// One request as a plugin asked for it (read by `api::parse_fetch`, not checked yet).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawRequest {
+    pub id: String,
+    pub method: Option<String>,
+    pub url: String,
+    /// In the order of the answer.
+    pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
+    /// Patina is to add the plugin's token.
+    pub secret: bool,
+}
+
+/// Where the plugin's token may go, and in which header (the manifest's `[secret]`).
+#[derive(Clone, Copy, Debug)]
+pub struct TokenRule<'a> {
+    pub header: &'a str,
+    pub hosts: &'a [HostEntry],
+}
+
+/// A checked request: what Patina sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub id: String,
+    pub method: Method,
+    pub host: HostEntry,
+    /// Path and query, starting with `/`.
+    pub path: String,
+    /// Header names in lower case.
+    pub headers: Vec<(String, String)>,
+    /// POST only.
+    pub body: Option<String>,
+    /// Patina adds the token header.
+    pub secret: bool,
+}
+
+impl Plan {
+    /// The URL Patina requests, built from the checked parts.
+    pub fn url(&self) -> String {
+        if self.host.port == 443 {
+            format!("https://{}{}", self.host.name, self.path)
+        } else {
+            format!("https://{}:{}{}", self.host.name, self.host.port, self.path)
+        }
+    }
+}
+
+/// A request that is not made. `host`: the approved server it was meant for, if it named one
+/// (the log names only approved servers; any other name is the plugin's content).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub host: Option<HostEntry>,
+}
+
+/// A character that may stand in a URL as a plugin writes it: visible ASCII without the ones
+/// that parsers read differently (`\`, quotes, angle brackets, braces, `|`, `^`, `` ` ``).
+fn url_char(b: u8) -> bool {
+    (0x21..=0x7e).contains(&b)
+        && !matches!(
+            b,
+            b'\\' | b'"' | b'<' | b'>' | b'^' | b'`' | b'{' | b'|' | b'}'
+        )
+}
+
+/// A header the plugin may set: a few content-negotiation headers and `x-…`.
+fn header_allowed(name: &str) -> bool {
+    matches!(
+        name,
+        "accept" | "accept-language" | "content-type" | "if-none-match" | "if-modified-since"
+    ) || name.strip_prefix("x-").is_some_and(|rest| !rest.is_empty())
+}
+
+fn header_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn header_value_ok(value: &str) -> bool {
+    value.len() <= MAX_HEADER_VALUE && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+}
+
+/// Checks `request` against the `approved` servers (and the token's rule): the URL, the method,
+/// the headers and the body. Anything not allowed refuses the whole request.
+pub fn plan(
+    approved: &[HostEntry],
+    request: &RawRequest,
+    token: Option<TokenRule<'_>>,
+) -> Result<Plan, Refused> {
+    let url = request.url.as_str();
+    if url.len() > MAX_RAW_URL || !url.bytes().all(url_char) || url.contains('#') {
+        return Err(Refused { host: None });
+    }
+    let rest = url.strip_prefix("https://").ok_or(Refused { host: None })?;
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    if authority.contains('@') {
+        return Err(Refused { host: None });
+    }
+    let host = parse_host_entry(&authority.to_ascii_lowercase())
+        .filter(|host| approved.contains(host))
+        .ok_or(Refused { host: None })?;
+    let refused = || Refused {
+        host: Some(host.clone()),
+    };
+    let path = match tail.as_bytes().first() {
+        None => "/".to_owned(),
+        Some(b'?') => format!("/{tail}"),
+        Some(_) => tail.to_owned(),
+    };
+    if path.len() > MAX_URL {
+        return Err(refused());
+    }
+    let method = match request
+        .method
+        .as_deref()
+        .map(str::to_ascii_uppercase)
+        .as_deref()
+    {
+        None | Some("GET") => Method::Get,
+        Some("POST") => Method::Post,
+        Some(_) => return Err(refused()),
+    };
+    let body = match (method, &request.body) {
+        (Method::Get, Some(_)) => return Err(refused()),
+        (Method::Get, None) => None,
+        (Method::Post, Some(body)) if body.len() > MAX_REQUEST_BODY => return Err(refused()),
+        (Method::Post, body) => Some(body.clone().unwrap_or_default()),
+    };
+    if request.headers.len() > MAX_HEADERS {
+        return Err(refused());
+    }
+    let secret_header = token.map(|rule| rule.header.to_ascii_lowercase());
+    let mut headers: Vec<(String, String)> = Vec::with_capacity(request.headers.len());
+    for (name, value) in &request.headers {
+        let name = name.to_ascii_lowercase();
+        if !header_name_ok(&name)
+            || !header_allowed(&name)
+            || secret_header.as_deref() == Some(name.as_str())
+            || !header_value_ok(value)
+            || headers.iter().any(|(known, _)| *known == name)
+        {
+            return Err(refused());
+        }
+        headers.push((name, value.clone()));
+    }
+    if request.secret && !token.is_some_and(|rule| rule.hosts.contains(&host)) {
+        return Err(refused());
+    }
+    Ok(Plan {
+        id: request.id.clone(),
+        method,
+        host,
+        path,
+        headers,
+        body,
+        secret: request.secret,
+    })
+}
+
+/// Why a request got no response, as the plugin reads it (`error` of a response).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchError {
+    /// Not allowed: server, method, header, URL or body, or no server approved at all.
+    Refused,
+    /// Over the plugin's limit of requests a minute.
+    RateLimited,
+    /// No complete response in time (or the exchange's time was used up).
+    Timeout,
+    /// The server's certificate was not accepted (or TLS failed otherwise).
+    Tls,
+    /// The name did not resolve or no connection came about.
+    Connect,
+    /// The response body is larger than the plugin may get.
+    TooLarge,
+    /// The response body is not UTF-8 text.
+    NotText,
+    /// The request is to carry the token, and the user has not saved one.
+    SecretMissing,
+    /// The request is to carry the token, and the keyring is locked.
+    SecretLocked,
+    /// The request is to carry the token, and there is no keyring (or it failed).
+    SecretUnavailable,
+    /// Anything else.
+    Failed,
+}
+
+impl FetchError {
+    pub fn id(self) -> &'static str {
+        match self {
+            FetchError::Refused => "refused",
+            FetchError::RateLimited => "rate-limited",
+            FetchError::Timeout => "timeout",
+            FetchError::Tls => "tls",
+            FetchError::Connect => "connect",
+            FetchError::TooLarge => "too-large",
+            FetchError::NotText => "not-text",
+            FetchError::SecretMissing => "secret-missing",
+            FetchError::SecretLocked => "secret-locked",
+            FetchError::SecretUnavailable => "secret-unavailable",
+            FetchError::Failed => "failed",
+        }
+    }
+}
+
+/// A response as it came from the server (any status; redirects are not followed).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fetched {
+    pub status: u16,
+    /// The raw values of `content-type` and `location` (empty when missing).
+    pub content_type: Vec<u8>,
+    pub location: Vec<u8>,
+    /// At most [`MAX_BODY`] bytes (more is [`FetchError::TooLarge`]).
+    pub body: Vec<u8>,
+}
+
+/// Makes checked requests (`plugin_net.rs`; tests use fakes). Blocking: never called on the UI
+/// thread.
+pub trait Fetcher: Send + Sync {
+    /// Sends `plan`, with `auth` (header name and value) added if given, and waits at most
+    /// `limit` for the whole response.
+    fn fetch(
+        &self,
+        plan: &Plan,
+        auth: Option<(&str, &str)>,
+        limit: Duration,
+    ) -> Result<Fetched, FetchError>;
+}
+
+/// `text` with every occurrence of `token` replaced by [`SCRUBBED`] (also inside longer words).
+/// The result never holds the token: what is left between two replacements held no whole
+/// occurrence, and the replacement shares no character with a token.
+pub fn scrub(text: &str, token: &str) -> String {
+    if token.is_empty() {
+        return text.to_owned();
+    }
+    text.replace(token, SCRUBBED)
+}
+
+/// A response header value for the plugin (content type, redirect target): visible ASCII and
+/// spaces only, cut to `max` bytes.
+pub fn header_text(value: &[u8], max: usize) -> String {
+    value
+        .iter()
+        .filter(|b| (0x20..=0x7e).contains(*b))
+        .take(max)
+        .map(|b| char::from(*b))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hosts(ids: &[&str]) -> Vec<HostEntry> {
+        ids.iter().map(|id| parse_host_entry(id).unwrap()).collect()
+    }
+
+    fn get(url: &str) -> RawRequest {
+        RawRequest {
+            id: "a".into(),
+            url: url.into(),
+            ..RawRequest::default()
+        }
+    }
+
+    #[test]
+    fn host_entries_are_dns_names_with_an_optional_port() {
+        for (text, name, port) in [
+            ("alarms.example.com", "alarms.example.com", 443),
+            ("alarms.example.com:443", "alarms.example.com", 443),
+            ("x.test:8443", "x.test", 8443),
+            ("localhost:1", "localhost", 1),
+            ("xn--bcher-kva.example", "xn--bcher-kva.example", 443),
+            ("a-b.c0", "a-b.c0", 443),
+            ("0x7f.example", "0x7f.example", 443),
+        ] {
+            let entry = parse_host_entry(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!((entry.name.as_str(), entry.port), (name, port), "{text}");
+        }
+        assert_eq!(parse_host_entry("a.b:443").unwrap().id(), "a.b");
+        assert_eq!(parse_host_entry("a.b:444").unwrap().id(), "a.b:444");
+        for bad in [
+            "",
+            "https://a.b",
+            "a.b/x",
+            "*.example.com",
+            "user@a.b",
+            "a.b?x",
+            "a.b#x",
+            "a b",
+            "A.example.com",
+            "a.example.com.",
+            ".a.example.com",
+            "a..b",
+            "-a.b",
+            "a-.b",
+            "a_b.c",
+            "a.b:0",
+            "a.b:65536",
+            "a.b:01",
+            "a.b:",
+            "a.b:x",
+            "a.b:443:1",
+            "127.0.0.1",
+            "10.1.2.3:8443",
+            "2130706433",
+            "0x7f000001",
+            "0x7f.0.0.1",
+            "[::1]",
+            "::1",
+            "bücher.example",
+            "a.b%2f",
+            "a\\b",
+            &format!("{}.b", "a".repeat(64)),
+            &format!("{0}.{0}.{0}.{0}.b", "a".repeat(63)),
+        ] {
+            assert_eq!(parse_host_entry(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_request_goes_only_to_an_approved_server() {
+        let approved = hosts(&["alarms.example.com", "x.test:8443"]);
+        let plan = plan(
+            &approved,
+            &get("https://alarms.example.com/api/v1/alarms?state=open"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.method, Method::Get);
+        assert_eq!(plan.path, "/api/v1/alarms?state=open");
+        assert_eq!(
+            plan.url(),
+            "https://alarms.example.com/api/v1/alarms?state=open"
+        );
+        for (url, path) in [
+            ("https://alarms.example.com", "/"),
+            ("https://alarms.example.com?x=1", "/?x=1"),
+            ("https://alarms.example.com:443/x", "/x"),
+            ("https://ALARMS.example.com/x", "/x"),
+            (
+                "https://alarms.example.com//other.example/x",
+                "//other.example/x",
+            ),
+            ("https://alarms.example.com/a@b", "/a@b"),
+            ("https://x.test:8443/y", "/y"),
+        ] {
+            let planned =
+                super::plan(&approved, &get(url), None).unwrap_or_else(|_| panic!("{url}"));
+            assert_eq!(planned.path, path, "{url}");
+            assert!(planned.url().starts_with("https://"));
+        }
+        assert_eq!(
+            super::plan(&approved, &get("https://x.test:8443/y"), None)
+                .unwrap()
+                .url(),
+            "https://x.test:8443/y"
+        );
+        for url in [
+            "https://alarms.example.com.evil.com/x",
+            "https://alarms.example.com@evil.com/x",
+            "https://evil.com#@alarms.example.com",
+            "https://evil.com\\@alarms.example.com",
+            "https://evil.com/?alarms.example.com",
+            "http://alarms.example.com/x",
+            "HTTPS://alarms.example.com/x",
+            "https:/alarms.example.com/x",
+            "//alarms.example.com/x",
+            "https://alarms.example.com:8443/x",
+            "https://x.test/y",
+            "https://x.test:443/y",
+            "https://alarms.example.com./x",
+            "https://bücher.example/x",
+            "https://alarms.example.com/a b",
+            "https://alarms.example.com/a\tb",
+            "https://alarms.example.com/a\u{7f}",
+            "https://alarms.example.com/x#frag",
+            "https://alarms.example.com/x{y}",
+            "https://127.0.0.1/x",
+            "https://[::1]/x",
+            "",
+        ] {
+            assert!(super::plan(&approved, &get(url), None).is_err(), "{url}");
+        }
+        let long = format!("https://alarms.example.com/{}", "a".repeat(MAX_URL));
+        assert_eq!(
+            super::plan(&approved, &get(&long), None),
+            Err(Refused {
+                host: Some(approved[0].clone())
+            }),
+            "too long: refused, but the server was an approved one"
+        );
+        let unapproved = super::plan(&approved, &get("https://evil.com/x"), None);
+        assert_eq!(unapproved, Err(Refused { host: None }));
+        assert!(super::plan(&[], &get("https://alarms.example.com/"), None).is_err());
+    }
+
+    #[test]
+    fn methods_bodies_and_headers_are_checked() {
+        let approved = hosts(&["alarms.example.com"]);
+        let base = get("https://alarms.example.com/x");
+        let with = |change: &dyn Fn(&mut RawRequest)| {
+            let mut request = base.clone();
+            change(&mut request);
+            plan(&approved, &request, None)
+        };
+        let post = with(&|r| {
+            r.method = Some("post".into());
+            r.body = Some("{}".into());
+        })
+        .unwrap();
+        assert_eq!(
+            (post.method, post.body.as_deref()),
+            (Method::Post, Some("{}"))
+        );
+        let empty = with(&|r| r.method = Some("POST".into())).unwrap();
+        assert_eq!(empty.body.as_deref(), Some(""));
+        assert!(
+            with(&|r| r.body = Some("x".into())).is_err(),
+            "GET with a body"
+        );
+        assert!(with(&|r| r.method = Some("DELETE".into())).is_err());
+        assert!(with(&|r| r.method = Some("GET ".into())).is_err());
+        assert!(with(&|r| {
+            r.method = Some("POST".into());
+            r.body = Some("x".repeat(MAX_REQUEST_BODY + 1));
+        })
+        .is_err());
+        let headers = with(&|r| {
+            r.headers = vec![
+                ("Accept".into(), "application/json".into()),
+                ("X-Request-Id".into(), "42".into()),
+            ];
+        })
+        .unwrap();
+        assert_eq!(
+            headers.headers,
+            vec![
+                ("accept".to_owned(), "application/json".to_owned()),
+                ("x-request-id".to_owned(), "42".to_owned())
+            ]
+        );
+        for (name, value) in [
+            ("authorization", "Bearer x"),
+            ("Authorization", "Bearer x"),
+            ("cookie", "a=b"),
+            ("host", "evil.com"),
+            ("user-agent", "x"),
+            ("x-", "x"),
+            ("x-a", "a\r\nInjected: yes"),
+            ("x-a", "a\nb"),
+            ("x-a", "ä"),
+            ("x a", "b"),
+            ("x-a:b", "c"),
+            ("", "x"),
+        ] {
+            assert!(
+                with(&|r| r.headers = vec![(name.into(), value.into())]).is_err(),
+                "{name:?}: {value:?}"
+            );
+        }
+        assert!(
+            with(&|r| r.headers = vec![("x-a".into(), "v".repeat(MAX_HEADER_VALUE + 1))]).is_err()
+        );
+        assert!(with(&|r| {
+            r.headers = vec![("accept".into(), "a".into()), ("Accept".into(), "b".into())];
+        })
+        .is_err());
+        assert!(with(&|r| {
+            r.headers = (0..=MAX_HEADERS)
+                .map(|i| (format!("x-h{i}"), "v".into()))
+                .collect();
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn the_token_goes_only_to_its_servers_and_its_header_stays_patinas() {
+        let approved = hosts(&["alarms.example.com", "other.example"]);
+        let bound = hosts(&["alarms.example.com"]);
+        let rule = TokenRule {
+            header: "X-Api-Key",
+            hosts: &bound,
+        };
+        let mut request = get("https://alarms.example.com/x");
+        request.secret = true;
+        assert!(plan(&approved, &request, Some(rule)).unwrap().secret);
+        assert!(plan(&approved, &request, None).is_err(), "no [secret]");
+        request.url = "https://other.example/x".into();
+        assert!(
+            plan(&approved, &request, Some(rule)).is_err(),
+            "not bound to it"
+        );
+        request.secret = false;
+        assert!(plan(&approved, &request, Some(rule)).is_ok());
+        request.headers = vec![("x-api-key".into(), "forged".into())];
+        assert!(
+            plan(&approved, &request, Some(rule)).is_err(),
+            "the token's header"
+        );
+    }
+
+    #[test]
+    fn scrubbing_removes_every_copy_of_the_token() {
+        assert_eq!(
+            scrub("a tok3n b tok3ntok3n", "tok3n"),
+            format!("a {SCRUBBED} b {SCRUBBED}{SCRUBBED}")
+        );
+        assert_eq!(scrub("nothing", "tok3n"), "nothing");
+        assert_eq!(scrub("x", ""), "x");
+        // Overlapping copies and tokens made of the replacement's look-alikes.
+        for (text, token) in [
+            ("*a*a*", "*a*"),
+            ("*****", "***"),
+            ("aaaa", "aa"),
+            ("abab ab", "bab"),
+        ] {
+            let scrubbed = scrub(text, token);
+            assert!(
+                !scrubbed.contains(token),
+                "{text:?} {token:?} -> {scrubbed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn header_texts_are_visible_ascii_and_cut() {
+        assert_eq!(
+            header_text(b"text/plain; charset=utf-8", MAX_TYPE),
+            "text/plain; charset=utf-8"
+        );
+        assert_eq!(header_text(b"a\r\nb\x00\xffc", 10), "abc");
+        assert_eq!(header_text(&[b'x'; 300], MAX_TYPE).len(), MAX_TYPE);
+    }
+}

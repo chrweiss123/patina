@@ -5,15 +5,23 @@
 //! key or table, a duplicate or an invalid value refuses the whole manifest (an author sees the
 //! mistake at once, and nothing half-understood is installed). Every text is one line without
 //! control, bidi or invisible characters, so a manifest cannot dress itself up in the UI.
+//!
+//! API 2 adds the servers a plugin may contact (`[network]`, with the right `network`), an API
+//! token kept in the system keyring (`[secret]`: which header carries it to which of those
+//! servers), a periodic `refresh` call, data channels it publishes for other plugins
+//! (`[[channel]]`, with the right `channel.publish`) and the channels of other plugins it reads
+//! (`reads`, with the right `channel.read`). An API 1 manifest is read exactly as before and may
+//! not use them.
 
 use std::collections::BTreeSet;
 
+use super::net::{self, HostEntry};
 use super::{valid_name, Right};
 use crate::config::{parse_line, scan_array, Line, Value};
 use crate::i18n::{fill, tr, Lang};
 
-/// The plugin API this version speaks.
-pub const API: u32 = 1;
+/// The newest plugin API this version speaks (1 and 2 are read).
+pub const API: u32 = 2;
 pub const MAX_TITLE: usize = 60;
 pub const MAX_AUTHOR: usize = 80;
 pub const MAX_DESCRIPTION: usize = 200;
@@ -21,6 +29,33 @@ pub const MAX_VERSION: usize = 20;
 pub const MAX_COMMANDS: usize = 16;
 /// `status_interval`: 0 (no periodic call) or this range in seconds.
 pub const STATUS_INTERVAL: std::ops::RangeInclusive<u32> = 5..=3600;
+/// `refresh_interval` (API 2): 0 (no periodic call) or this range in seconds.
+pub const REFRESH_INTERVAL: std::ops::RangeInclusive<u32> = 30..=86400;
+pub const MAX_SECRET_LABEL: usize = 40;
+pub const MAX_SECRET_HEADER: usize = 40;
+pub const MAX_SECRET_PREFIX: usize = 32;
+/// `[[channel]]` tables a plugin may publish, and channels of other plugins it may read.
+pub const MAX_CHANNELS: usize = 4;
+pub const MAX_READS: usize = 4;
+pub const MAX_CHANNEL_DESCRIPTION: usize = 120;
+/// Headers a token may not go in: they frame the request or carry something else.
+const FORBIDDEN_SECRET_HEADERS: &[&str] = &[
+    "host",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "upgrade",
+    "cookie",
+    "proxy-authorization",
+    "proxy-connection",
+    "user-agent",
+    "accept",
+    "accept-encoding",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
@@ -37,6 +72,52 @@ pub struct Manifest {
     pub commands: Vec<CommandDef>,
     /// Seconds between two `status` calls; 0 = none.
     pub status_interval: u32,
+    /// Seconds between two `refresh` calls; 0 = none (API 2).
+    pub refresh_interval: u32,
+    /// The servers it may contact, in the order of the manifest (API 2, `[network]`).
+    pub network: Vec<HostEntry>,
+    /// Its API token (API 2, `[secret]`).
+    pub secret: Option<SecretSpec>,
+    /// The channels it publishes, in the order of the manifest (API 2, `[[channel]]`).
+    pub channels: Vec<ChannelDef>,
+    /// The channels of other plugins it reads: `<plugin>.<channel>`, in the order of the
+    /// manifest (API 2, `reads`).
+    pub reads: Vec<String>,
+}
+
+/// A channel a plugin publishes. Its full name is `<plugin>.<name>`: plugin names have no dots,
+/// so no plugin can publish in another one's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelDef {
+    pub name: String,
+    pub description: String,
+    pub description_de: Option<String>,
+}
+
+impl ChannelDef {
+    pub fn description_in(&self, lang: Lang) -> &str {
+        localized(&self.description, self.description_de.as_deref(), lang)
+    }
+}
+
+/// The token a plugin asks for: what the user is shown, the header Patina puts it in and the
+/// servers it goes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretSpec {
+    pub label: String,
+    pub label_de: Option<String>,
+    /// The header name as the manifest writes it (compared without case).
+    pub header: String,
+    /// Put before the token in the header (`Bearer `), visible ASCII and spaces.
+    pub prefix: String,
+    /// Of the `[network]` servers, the ones the token goes to (all of them unless listed).
+    pub hosts: Vec<HostEntry>,
+}
+
+impl SecretSpec {
+    pub fn label_in(&self, lang: Lang) -> &str {
+        localized(&self.label, self.label_de.as_deref(), lang)
+    }
 }
 
 /// A command for the palette (used with the right `palette`).
@@ -64,6 +145,33 @@ impl Manifest {
 
     pub fn requests(&self, right: Right) -> bool {
         self.rights.contains(&right)
+    }
+
+    /// Whether the user can grant `right`: the manifest asks for it, this version can grant it,
+    /// and what it needs is there (the network right: servers in `[network]`; the channel
+    /// rights: channels to publish or to read).
+    pub fn grantable(&self, right: Right) -> bool {
+        right.available()
+            && self.requests(right)
+            && match right {
+                Right::Network => !self.network.is_empty(),
+                Right::ChannelPublish => !self.channels.is_empty(),
+                Right::ChannelRead => !self.reads.is_empty(),
+                _ => true,
+            }
+    }
+
+    /// The full name of one of its channels: `<plugin>.<channel>`.
+    pub fn channel_id(&self, def: &ChannelDef) -> String {
+        format!("{}.{}", self.name, def.name)
+    }
+
+    /// The full names of the channels it publishes.
+    pub fn published(&self) -> Vec<String> {
+        self.channels
+            .iter()
+            .map(|def| self.channel_id(def))
+            .collect()
     }
 }
 
@@ -127,13 +235,71 @@ struct CommandDraft {
     seen: BTreeSet<String>,
 }
 
+/// The keys of a table such as `[network]` while it is read.
+#[derive(Default)]
+struct TableDraft {
+    values: Vec<(String, Value)>,
+}
+
+/// Where the keys being read belong.
+enum Section {
+    Top,
+    Command,
+    Network,
+    Secret,
+    Channel,
+}
+
+/// The keys of the top level.
+const TOP_KEYS: &[&str] = &[
+    "api",
+    "name",
+    "version",
+    "title",
+    "title_de",
+    "author",
+    "description",
+    "description_de",
+    "rights",
+    "status_interval",
+    "refresh_interval",
+    "reads",
+];
+/// The keys of `[network]`.
+const NETWORK_KEYS: &[&str] = &["hosts"];
+/// The keys of `[secret]`.
+const SECRET_KEYS: &[&str] = &["label", "label_de", "header", "prefix", "hosts"];
+/// The keys of a `[[channel]]`.
+const CHANNEL_KEYS: &[&str] = &["name", "description", "description_de"];
+
+/// Adds `key` to a table that knows `allowed`.
+fn table_key(
+    values: &mut Vec<(String, Value)>,
+    allowed: &[&str],
+    number: usize,
+    key: String,
+    value: Value,
+) -> Result<(), ManifestError> {
+    if values.iter().any(|(known, _)| *known == key) {
+        return Err(ManifestError::Duplicate(number, key));
+    }
+    if !allowed.contains(&key.as_str()) {
+        return Err(ManifestError::Unknown(number, key));
+    }
+    values.push((key, value));
+    Ok(())
+}
+
 /// Parses a manifest; any problem refuses it.
 pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let lines: Vec<&str> = text.lines().collect();
-    let mut top_seen = BTreeSet::new();
     let mut top: Vec<(String, Value)> = Vec::new();
     let mut commands: Vec<CommandDraft> = Vec::new();
+    let mut network: Option<TableDraft> = None;
+    let mut secret: Option<TableDraft> = None;
+    let mut channels: Vec<TableDraft> = Vec::new();
+    let mut section = Section::Top;
     let mut index = 0;
     while index < lines.len() {
         let number = index + 1;
@@ -146,6 +312,31 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                     return Err(ManifestError::Invalid("command"));
                 }
                 commands.push(CommandDraft::default());
+                section = Section::Command;
+                continue;
+            }
+            Line::TableArray(name) if name == "channel" => {
+                if channels.len() == MAX_CHANNELS {
+                    return Err(ManifestError::Invalid("channel"));
+                }
+                channels.push(TableDraft::default());
+                section = Section::Channel;
+                continue;
+            }
+            Line::Table(name) if name == "network" => {
+                if network.is_some() {
+                    return Err(ManifestError::Duplicate(number, name));
+                }
+                network = Some(TableDraft::default());
+                section = Section::Network;
+                continue;
+            }
+            Line::Table(name) if name == "secret" => {
+                if secret.is_some() {
+                    return Err(ManifestError::Duplicate(number, name));
+                }
+                secret = Some(TableDraft::default());
+                section = Section::Secret;
                 continue;
             }
             Line::Table(name) | Line::TableArray(name) => {
@@ -159,8 +350,11 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 (key, Value::Array(items))
             }
         };
-        match commands.last_mut() {
-            Some(command) => {
+        match section {
+            Section::Command => {
+                let Some(command) = commands.last_mut() else {
+                    return Err(ManifestError::Syntax(number));
+                };
                 if !command.seen.insert(key.clone()) {
                     return Err(ManifestError::Duplicate(number, key));
                 }
@@ -175,30 +369,28 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 };
                 *slot = Some(text);
             }
-            None => {
-                if !top_seen.insert(key.clone()) {
-                    return Err(ManifestError::Duplicate(number, key));
-                }
-                if !matches!(
-                    key.as_str(),
-                    "api"
-                        | "name"
-                        | "version"
-                        | "title"
-                        | "title_de"
-                        | "author"
-                        | "description"
-                        | "description_de"
-                        | "rights"
-                        | "status_interval"
-                ) {
-                    return Err(ManifestError::Unknown(number, key));
-                }
-                top.push((key, value));
+            Section::Network => {
+                let Some(table) = network.as_mut() else {
+                    return Err(ManifestError::Syntax(number));
+                };
+                table_key(&mut table.values, NETWORK_KEYS, number, key, value)?;
             }
+            Section::Secret => {
+                let Some(table) = secret.as_mut() else {
+                    return Err(ManifestError::Syntax(number));
+                };
+                table_key(&mut table.values, SECRET_KEYS, number, key, value)?;
+            }
+            Section::Channel => {
+                let Some(table) = channels.last_mut() else {
+                    return Err(ManifestError::Syntax(number));
+                };
+                table_key(&mut table.values, CHANNEL_KEYS, number, key, value)?;
+            }
+            Section::Top => table_key(&mut top, TOP_KEYS, number, key, value)?,
         }
     }
-    build(top, commands)
+    build(top, commands, network, secret, channels)
 }
 
 fn take(top: &mut Vec<(String, Value)>, key: &str) -> Option<Value> {
@@ -230,14 +422,155 @@ fn required(text: Option<String>, key: &'static str) -> Result<String, ManifestE
     text.ok_or(ManifestError::Missing(key))
 }
 
+/// The servers of `[network]`: 1 to `net::MAX_HOSTS` DNS names (with a port other than 443 if
+/// needed), each once (`x` and `x:443` are the same).
+fn network_hosts(mut table: TableDraft) -> Result<Vec<HostEntry>, ManifestError> {
+    let Some(Value::Array(ids)) = take(&mut table.values, "hosts") else {
+        return Err(ManifestError::Invalid("network.hosts"));
+    };
+    if ids.is_empty() || ids.len() > net::MAX_HOSTS {
+        return Err(ManifestError::Invalid("network.hosts"));
+    }
+    let mut hosts: Vec<HostEntry> = Vec::with_capacity(ids.len());
+    for id in ids {
+        match net::parse_host_entry(&id) {
+            Some(host) if !hosts.contains(&host) => hosts.push(host),
+            _ => return Err(ManifestError::Invalid("network.hosts")),
+        }
+    }
+    Ok(hosts)
+}
+
+/// A header name a token may go in: letters, digits and `-`, not one of the headers that frame
+/// the request.
+fn secret_header_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_SECRET_HEADER
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !FORBIDDEN_SECRET_HEADERS.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// `[secret]`, checked against the servers of `[network]`.
+fn secret_spec(mut table: TableDraft, network: &[HostEntry]) -> Result<SecretSpec, ManifestError> {
+    let label = required(
+        one_line_text(
+            take(&mut table.values, "label"),
+            "secret.label",
+            MAX_SECRET_LABEL,
+        )?,
+        "secret.label",
+    )?;
+    let label_de = one_line_text(
+        take(&mut table.values, "label_de"),
+        "secret.label_de",
+        MAX_SECRET_LABEL,
+    )?;
+    let header = match take(&mut table.values, "header") {
+        None => return Err(ManifestError::Missing("secret.header")),
+        Some(Value::Str(name)) if secret_header_ok(&name) => name,
+        Some(_) => return Err(ManifestError::Invalid("secret.header")),
+    };
+    // Not `one_line_text`: a prefix such as "Bearer " ends with a space.
+    let prefix = match take(&mut table.values, "prefix") {
+        None => String::new(),
+        Some(Value::Str(prefix))
+            if prefix.len() <= MAX_SECRET_PREFIX
+                && prefix.bytes().all(|b| (0x20..=0x7e).contains(&b)) =>
+        {
+            prefix
+        }
+        Some(_) => return Err(ManifestError::Invalid("secret.prefix")),
+    };
+    let hosts = match take(&mut table.values, "hosts") {
+        None => network.to_vec(),
+        Some(Value::Array(ids)) if !ids.is_empty() && ids.len() <= net::MAX_HOSTS => {
+            let mut hosts: Vec<HostEntry> = Vec::with_capacity(ids.len());
+            for id in ids {
+                match net::parse_host_entry(&id) {
+                    Some(host) if network.contains(&host) && !hosts.contains(&host) => {
+                        hosts.push(host);
+                    }
+                    _ => return Err(ManifestError::Invalid("secret.hosts")),
+                }
+            }
+            hosts
+        }
+        Some(_) => return Err(ManifestError::Invalid("secret.hosts")),
+    };
+    Ok(SecretSpec {
+        label,
+        label_de,
+        header,
+        prefix,
+        hosts,
+    })
+}
+
+/// The `[[channel]]` tables: each with a name (a plugin name's rules, each once) and a
+/// description.
+fn channel_defs(drafts: Vec<TableDraft>) -> Result<Vec<ChannelDef>, ManifestError> {
+    let mut channels: Vec<ChannelDef> = Vec::with_capacity(drafts.len());
+    for mut draft in drafts {
+        let name = match take(&mut draft.values, "name") {
+            None => return Err(ManifestError::Missing("channel.name")),
+            Some(Value::Str(name))
+                if valid_name(&name) && !channels.iter().any(|known| known.name == name) =>
+            {
+                name
+            }
+            Some(_) => return Err(ManifestError::Invalid("channel.name")),
+        };
+        let description = required(
+            one_line_text(
+                take(&mut draft.values, "description"),
+                "channel.description",
+                MAX_CHANNEL_DESCRIPTION,
+            )?,
+            "channel.description",
+        )?;
+        let description_de = one_line_text(
+            take(&mut draft.values, "description_de"),
+            "channel.description_de",
+            MAX_CHANNEL_DESCRIPTION,
+        )?;
+        channels.push(ChannelDef {
+            name,
+            description,
+            description_de,
+        });
+    }
+    Ok(channels)
+}
+
+/// `reads`: 1 to `MAX_READS` channels of other plugins, `<plugin>.<channel>`, each once.
+fn channel_reads(ids: Vec<String>, own: &str) -> Result<Vec<String>, ManifestError> {
+    if ids.is_empty() || ids.len() > MAX_READS {
+        return Err(ManifestError::Invalid("reads"));
+    }
+    let mut reads: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let fine = id.split_once('.').is_some_and(|(plugin, channel)| {
+            valid_name(plugin) && valid_name(channel) && plugin != own
+        });
+        if !fine || reads.contains(&id) {
+            return Err(ManifestError::Invalid("reads"));
+        }
+        reads.push(id);
+    }
+    Ok(reads)
+}
+
 fn build(
     mut top: Vec<(String, Value)>,
     drafts: Vec<CommandDraft>,
+    network: Option<TableDraft>,
+    secret: Option<TableDraft>,
+    channel_drafts: Vec<TableDraft>,
 ) -> Result<Manifest, ManifestError> {
     let api = match take(&mut top, "api") {
         None => return Err(ManifestError::Missing("api")),
-        Some(Value::Int(1)) => API,
-        Some(Value::Int(n)) if n > 1 => return Err(ManifestError::NewerApi(n)),
+        Some(Value::Int(n)) if n == 1 || n == 2 => n as u32,
+        Some(Value::Int(n)) if n > i64::from(API) => return Err(ManifestError::NewerApi(n)),
         Some(_) => return Err(ManifestError::Invalid("api")),
     };
     let name = required(
@@ -302,6 +635,52 @@ fn build(
         }
         Some(_) => return Err(ManifestError::Invalid("status_interval")),
     };
+    let refresh_interval = match take(&mut top, "refresh_interval") {
+        None | Some(Value::Int(0)) => 0,
+        Some(Value::Int(n)) if u32::try_from(n).is_ok_and(|n| REFRESH_INTERVAL.contains(&n)) => {
+            n as u32
+        }
+        Some(_) => return Err(ManifestError::Invalid("refresh_interval")),
+    };
+    let reads = match take(&mut top, "reads") {
+        None => None,
+        Some(Value::Array(ids)) => Some(channel_reads(ids, &name)?),
+        Some(_) => return Err(ManifestError::Invalid("reads")),
+    };
+    let stage_two = network.is_some()
+        || secret.is_some()
+        || refresh_interval > 0
+        || !channel_drafts.is_empty()
+        || reads.is_some()
+        || rights.contains(&Right::ChannelPublish)
+        || rights.contains(&Right::ChannelRead);
+    if api == 1 && stage_two {
+        return Err(ManifestError::Invalid("api"));
+    }
+    let reads = reads.unwrap_or_default();
+    let channels = channel_defs(channel_drafts)?;
+    // API 2: a right to publish comes with channels, a right to read with channels to read.
+    if api >= 2 && rights.contains(&Right::ChannelPublish) == channels.is_empty() {
+        return Err(ManifestError::Invalid("channel"));
+    }
+    if api >= 2 && rights.contains(&Right::ChannelRead) == reads.is_empty() {
+        return Err(ManifestError::Invalid("reads"));
+    }
+    let network = match network {
+        Some(table) => network_hosts(table)?,
+        None => Vec::new(),
+    };
+    // API 2: the right and the servers come together. (API 1 may ask for `network`; it is
+    // known and never granted there.)
+    if api >= 2 && rights.contains(&Right::Network) == network.is_empty() {
+        return Err(ManifestError::Invalid("network"));
+    }
+    // A token goes only to servers of `[network]`.
+    let secret = match secret {
+        Some(_) if network.is_empty() => return Err(ManifestError::Invalid("secret")),
+        Some(table) => Some(secret_spec(table, &network)?),
+        None => None,
+    };
     let mut commands: Vec<CommandDef> = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let id = draft.id.ok_or(ManifestError::Missing("command.id"))?;
@@ -335,6 +714,11 @@ fn build(
         rights,
         commands,
         status_interval,
+        refresh_interval,
+        network,
+        secret,
+        channels,
+        reads,
     })
 }
 
@@ -401,7 +785,7 @@ title_de = "Auswahl an das nächste Pane senden"
     #[test]
     fn anything_wrong_refuses_the_manifest() {
         let cases: &[(&str, &str)] = &[
-            ("api = 1", "api = 2"),
+            ("api = 1", "api = 3"),
             ("api = 1", "api = 0"),
             ("api = 1", "api = \"1\""),
             ("api = 1\n", ""),
@@ -461,6 +845,272 @@ title_de = "Auswahl an das nächste Pane senden"
         assert_eq!(err, ManifestError::UnknownRight("pane.read".into()));
         assert!(err.message().contains("newer"));
         assert!(ManifestError::Syntax(3).message().contains('3'));
+    }
+
+    const SOURCE: &str = r#"api = 2
+name = "alarm-feed"
+version = "0.1.0"
+author = "Patina examples"
+description = "Fetches the open alarms."
+rights = ["network", "status"]
+refresh_interval = 60
+
+[network]
+hosts = ["alarms.example.com", "x.test:8443"]
+"#;
+
+    #[test]
+    fn api_two_names_the_servers_it_may_contact() {
+        let manifest = parse(SOURCE).unwrap();
+        assert_eq!(manifest.api, 2);
+        assert_eq!(manifest.refresh_interval, 60);
+        let ids: Vec<String> = manifest.network.iter().map(HostEntry::id).collect();
+        assert_eq!(ids, ["alarms.example.com", "x.test:8443"]);
+        assert!(manifest.grantable(Right::Network));
+        assert!(manifest.grantable(Right::Status));
+        assert!(!manifest.grantable(Right::Palette), "not asked for");
+        // API 2 without anything new is fine; commands may follow the table.
+        assert!(parse(&GOOD.replace("api = 1", "api = 2")).is_ok());
+        let later = format!(
+            "{}\n[[command]]\nid = \"go\"\ntitle = \"Go\"\n",
+            SOURCE.replace("[\"network\", \"status\"]", "[\"network\", \"palette\"]")
+        );
+        assert_eq!(parse(&later).unwrap().commands.len(), 1);
+        // API 1 may ask for the right (known, never granted there).
+        let old = parse(&GOOD.replace("\"pane.send\"", "\"network\"")).unwrap();
+        assert!(old.requests(Right::Network) && !old.grantable(Right::Network));
+    }
+
+    #[test]
+    fn anything_wrong_in_the_network_parts_refuses_the_manifest() {
+        let hosts = "hosts = [\"alarms.example.com\", \"x.test:8443\"]";
+        let nine: Vec<String> = (0..9).map(|i| format!("\"h{i}.example\"")).collect();
+        let nine = format!("hosts = [{}]", nine.join(", "));
+        let cases: Vec<(&str, String)> = vec![
+            ("api = 2", "api = 1".into()),
+            (hosts, "hosts = [\"https://alarms.example.com\"]".into()),
+            (hosts, "hosts = [\"alarms.example.com/x\"]".into()),
+            (hosts, "hosts = [\"*.example.com\"]".into()),
+            (hosts, "hosts = [\"192.168.1.1\"]".into()),
+            (hosts, "hosts = [\"[::1]\"]".into()),
+            (hosts, "hosts = [\"Alarms.example.com\"]".into()),
+            (hosts, "hosts = [\"alarms.example.com.\"]".into()),
+            (hosts, "hosts = [\"a.example\", \"a.example:443\"]".into()),
+            (hosts, "hosts = [\"a.example:0\"]".into()),
+            (hosts, "hosts = [\"a.example:65536\"]".into()),
+            (hosts, "hosts = [\"a.example:01\"]".into()),
+            (hosts, "hosts = []".into()),
+            (hosts, "hosts = \"alarms.example.com\"".into()),
+            (hosts, nine),
+            (hosts, format!("{hosts}\nport = 443")),
+            (hosts, format!("{hosts}\nhosts = []")),
+            ("[network]", "[network]\n[network]".into()),
+            ("[network]\n", String::new()),
+            (hosts, String::new()),
+            ("\"network\", ", String::new()),
+            ("refresh_interval = 60", "refresh_interval = 29".into()),
+            ("refresh_interval = 60", "refresh_interval = 86401".into()),
+            ("refresh_interval = 60", "refresh_interval = \"60\"".into()),
+        ];
+        for (from, to) in &cases {
+            assert!(SOURCE.contains(from), "{from}");
+            let text = SOURCE.replacen(from, to, 1);
+            assert!(parse(&text).is_err(), "accepted after {from:?} -> {to:?}");
+        }
+        // API 1 knows none of it.
+        assert!(parse(&GOOD.replace("status_interval = 0", "refresh_interval = 60")).is_err());
+        let table = format!("{GOOD}\n[network]\nhosts = [\"a.example\"]\n");
+        assert_eq!(parse(&table), Err(ManifestError::Invalid("api")));
+    }
+
+    const TOKEN: &str = "\n[secret]\nlabel = \"API token\"\nlabel_de = \"API-Token\"\nheader = \"Authorization\"\nprefix = \"Bearer \"\nhosts = [\"alarms.example.com\"]\n";
+
+    #[test]
+    fn a_token_goes_in_its_header_to_its_servers() {
+        let manifest = parse(&format!("{SOURCE}{TOKEN}")).unwrap();
+        let secret = manifest.secret.expect("a [secret]");
+        assert_eq!(secret.label_in(Lang::De), "API-Token");
+        assert_eq!(
+            (secret.header.as_str(), secret.prefix.as_str()),
+            ("Authorization", "Bearer ")
+        );
+        let ids: Vec<String> = secret.hosts.iter().map(HostEntry::id).collect();
+        assert_eq!(ids, ["alarms.example.com"]);
+        // Without `hosts`: every server of [network]; without `prefix`: none.
+        let short = "\n[secret]\nlabel = \"Key\"\nheader = \"X-Api-Key\"\n";
+        let secret = parse(&format!("{SOURCE}{short}")).unwrap().secret.unwrap();
+        assert_eq!(secret.hosts, parse(SOURCE).unwrap().network);
+        assert_eq!(secret.prefix, "");
+        assert!(parse(SOURCE).unwrap().secret.is_none());
+    }
+
+    #[test]
+    fn anything_wrong_in_the_secret_refuses_the_manifest() {
+        let full = format!("{SOURCE}{TOKEN}");
+        let cases: Vec<(&str, String)> = vec![
+            ("header = \"Authorization\"", "header = \"Cookie\"".into()),
+            ("header = \"Authorization\"", "header = \"host\"".into()),
+            (
+                "header = \"Authorization\"",
+                "header = \"User-Agent\"".into(),
+            ),
+            ("header = \"Authorization\"", "header = \"X Token\"".into()),
+            ("header = \"Authorization\"", "header = \"X-Token:\"".into()),
+            ("header = \"Authorization\"", "header = \"\"".into()),
+            (
+                "header = \"Authorization\"",
+                format!("header = \"X-{}\"", "a".repeat(39)),
+            ),
+            ("header = \"Authorization\"\n", String::new()),
+            ("prefix = \"Bearer \"", "prefix = \"Bearer\\n\"".into()),
+            (
+                "prefix = \"Bearer \"",
+                format!("prefix = \"{}\"", "b".repeat(33)),
+            ),
+            ("prefix = \"Bearer \"", "prefix = \"Bearer\u{a0}\"".into()),
+            (
+                "hosts = [\"alarms.example.com\"]",
+                "hosts = [\"evil.example\"]".into(),
+            ),
+            ("hosts = [\"alarms.example.com\"]", "hosts = []".into()),
+            (
+                "hosts = [\"alarms.example.com\"]",
+                "hosts = [\"alarms.example.com\", \"alarms.example.com:443\"]".into(),
+            ),
+            ("label = \"API token\"\n", String::new()),
+            (
+                "label = \"API token\"",
+                format!("label = \"{}\"", "l".repeat(41)),
+            ),
+            (
+                "label = \"API token\"",
+                "label = \"API token\"\nvalue = \"x\"".into(),
+            ),
+            ("[secret]", "[secret]\n[secret]".into()),
+        ];
+        for (from, to) in &cases {
+            assert!(full.contains(from), "{from}");
+            let text = full.replacen(from, to, 1);
+            assert!(parse(&text).is_err(), "accepted after {from:?} -> {to:?}");
+        }
+        // Only with [network], only in API 2.
+        let alone = format!("{}{TOKEN}", GOOD.replace("api = 1", "api = 2"));
+        assert_eq!(parse(&alone), Err(ManifestError::Invalid("secret")));
+        let old = format!("{GOOD}{TOKEN}");
+        assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
+    }
+
+    const FEED: &str = r#"api = 2
+name = "alarm-feed"
+version = "0.1.0"
+author = "Patina examples"
+description = "Publishes the open alarms."
+rights = ["channel.publish", "status"]
+status_interval = 30
+
+[[channel]]
+name = "alarms"
+description = "Open alarms: count and affected hosts"
+description_de = "Offene Alarme: Anzahl und betroffene Hosts"
+"#;
+
+    const HINT: &str = r#"api = 2
+name = "alarm-hint"
+version = "0.1.0"
+author = "Patina examples"
+description = "Shows the open alarms."
+rights = ["channel.read", "status"]
+reads = ["alarm-feed.alarms"]
+"#;
+
+    #[test]
+    fn channels_are_published_under_the_plugins_name_and_read_by_their_full_name() {
+        let feed = parse(FEED).unwrap();
+        assert_eq!(feed.published(), ["alarm-feed.alarms"]);
+        assert_eq!(
+            feed.channels[0].description_in(Lang::De),
+            "Offene Alarme: Anzahl und betroffene Hosts"
+        );
+        assert!(feed.grantable(Right::ChannelPublish));
+        assert!(!feed.grantable(Right::ChannelRead), "not asked for");
+        assert!(feed.reads.is_empty());
+        let hint = parse(HINT).unwrap();
+        assert_eq!(hint.reads, ["alarm-feed.alarms"]);
+        assert!(hint.grantable(Right::ChannelRead));
+        assert!(hint.channels.is_empty() && hint.published().is_empty());
+        // A plugin may publish and read; up to four channels of each.
+        let both = FEED.replace(
+            "[\"channel.publish\", \"status\"]",
+            "[\"channel.publish\", \"channel.read\"]\nreads = [\"a.b\", \"a.c\", \"b.c\", \"c.d\"]",
+        );
+        assert_eq!(parse(&both).unwrap().reads.len(), MAX_READS);
+        let mut many = FEED.to_owned();
+        for i in 1..MAX_CHANNELS {
+            many.push_str(&format!(
+                "\n[[channel]]\nname = \"c{i}\"\ndescription = \"d\"\n"
+            ));
+        }
+        assert_eq!(parse(&many).unwrap().channels.len(), MAX_CHANNELS);
+        many.push_str("\n[[channel]]\nname = \"more\"\ndescription = \"d\"\n");
+        assert_eq!(parse(&many), Err(ManifestError::Invalid("channel")));
+    }
+
+    #[test]
+    fn anything_wrong_in_the_channels_refuses_the_manifest() {
+        let description = "description = \"Open alarms: count and affected hosts\"";
+        let feed: Vec<(&str, String)> = vec![
+            ("api = 2", "api = 1".into()),
+            ("name = \"alarms\"", "name = \"Alarms\"".into()),
+            ("name = \"alarms\"", "name = \"a.b\"".into()),
+            ("name = \"alarms\"", "name = 5".into()),
+            ("name = \"alarms\"\n", String::new()),
+            (description, String::new()),
+            (description, format!("description = \"{}\"", "d".repeat(121))),
+            (description, "description = \"a\\u202Eb\"".into()),
+            ("description_de = ", "colour = \"red\"\ndescription_de = ".into()),
+            (
+                "[[channel]]\nname = \"alarms\"",
+                "[[channel]]\nname = \"alarms\"\ndescription = \"x\"\n[[channel]]\nname = \"alarms\""
+                    .into(),
+            ),
+            ("\"channel.publish\", ", String::new()),
+        ];
+        for (from, to) in &feed {
+            assert!(FEED.contains(from), "{from}");
+            let text = FEED.replacen(from, to, 1);
+            assert!(parse(&text).is_err(), "accepted after {from:?} -> {to:?}");
+        }
+        // The right to publish without a channel.
+        let bare = FEED.split("\n[[channel]]").next().unwrap();
+        assert_eq!(parse(bare), Err(ManifestError::Invalid("channel")));
+        let reads = "reads = [\"alarm-feed.alarms\"]";
+        let hint: Vec<(&str, String)> = vec![
+            ("api = 2", "api = 1".into()),
+            (reads, "reads = [\"alarm-hint.mine\"]".into()),
+            (reads, "reads = [\"alarm-feed\"]".into()),
+            (reads, "reads = [\"alarm-feed.alarms.x\"]".into()),
+            (reads, "reads = [\"Alarm-feed.alarms\"]".into()),
+            (reads, "reads = [\".alarms\"]".into()),
+            (reads, "reads = []".into()),
+            (reads, "reads = [\"a.b\", \"a.b\"]".into()),
+            (
+                reads,
+                "reads = [\"a.b\", \"a.c\", \"a.d\", \"a.e\", \"a.f\"]".into(),
+            ),
+            (reads, "reads = \"alarm-feed.alarms\"".into()),
+            (reads, String::new()),
+            ("\"channel.read\", ", String::new()),
+        ];
+        for (from, to) in &hint {
+            assert!(HINT.contains(from), "{from}");
+            let text = HINT.replacen(from, to, 1);
+            assert!(parse(&text).is_err(), "accepted after {from:?} -> {to:?}");
+        }
+        // API 1 knows none of it.
+        let old = GOOD.replace("\"pane.send\"", "\"channel.publish\"");
+        assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
+        let old = GOOD.replace("status_interval = 0", "reads = [\"a.b\"]");
+        assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
     }
 
     #[test]

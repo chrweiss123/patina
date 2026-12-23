@@ -2,14 +2,18 @@
 
 Patina plugins are small WebAssembly modules. They run in a sandbox without
 any system interface (no files, no network, no programs, no clock) and can only
-do what the user allows, one right at a time. This folder is a Cargo workspace
-of its own (not part of Patina's build):
+do what the user allows, one right at a time. A plugin of API 2 can still use
+HTTPS: it asks Patina for the requests, and Patina makes them for it, to the
+servers the user approved. This folder is a Cargo workspace of its own (not
+part of Patina's build):
 
 | Folder            | What it is |
 |-------------------|------------|
-| `sdk/`            | `patina-plugin-sdk`: the request and answer types and the `patina_plugin!` macro |
+| `sdk/`            | `patina-plugin-sdk` 0.2: the request and answer types (API 1 and 2) and the `patina_plugin!` macro |
 | `hosts-list/`     | a host source: three hosts for quick connect (right `hosts`) |
 | `send-selection/` | a palette command that types the selection into the next pane (rights `palette`, `screen.read`, `pane.send`, `status`; a *powerful* plugin) |
+| `alarm-feed/`     | fetches the open alarms from a server every minute with an API token and publishes them in a channel (API 2; rights `network`, `channel.publish`) |
+| `alarm-hint/`     | reads that channel: a hint in the header and the hosts with alarms in quick connect (API 2; rights `channel.read`, `status`, `hosts`) |
 | `pack.sh`         | packs (and optionally signs) a plugin into a `.patina-plugin` file |
 
 ## Build
@@ -21,7 +25,7 @@ cargo test                      # the handlers, natively
 ```
 
 The modules are in `target/wasm32-unknown-unknown/release/` (`hosts_list.wasm`,
-`send_selection.wasm`). The release profile keeps them small (`opt-level = "s"`,
+`send_selection.wasm`, `alarm_feed.wasm`, `alarm_hint.wasm`). The release profile keeps them small (`opt-level = "s"`,
 LTO, `panic = "abort"`, stripped).
 
 ## Pack, sign, check
@@ -52,12 +56,18 @@ call it once per call it offers, without installing anything:
 patina --check-plugin hosts-list.patina-plugin
 ```
 
+The check never sends a request: it reports the requests a plugin asks for
+(and refuses the ones Patina would refuse), then calls it again as if every
+request had failed. It reads no token.
+
 ## Install
 
 Settings → Plugins → "Install from file": enter the path and press "Load" (on
 X11 you can also drop the file on the window). The review shows the title,
-author, version, signature and every right with a switch; nothing is installed
-before you press "Install". Plugins live in
+author, version, signature and every right with a switch, each server the
+plugin may contact (off at first) and each channel of another plugin it reads
+(on at first); nothing is installed before you press "Install". A plugin that
+needs a token gets it in its details afterwards. Plugins live in
 `~/.local/share/patina/plugins/<name>/`.
 
 ## The plugin file
@@ -104,6 +114,34 @@ title_de = "Auswahl an das nächste Pane senden"
 Unknown keys are an error. Texts are one line without control or invisible
 characters.
 
+API 2 adds these (an `api = 1` manifest with any of them is refused):
+
+```toml
+api = 2
+rights = ["network", "channel.publish", "channel.read", "status"]
+refresh_interval = 60                     # optional: 0, or a refresh call every 30 to 86400 s
+reads = ["alarm-feed.alarms"]             # channels of other plugins (at most 4); needs "channel.read"
+
+[network]                                 # needs the right "network" (and the other way round)
+hosts = ["alarms.example.com", "x.example:8443"]   # 1 to 8 DNS names, optional port; no IP addresses
+
+[secret]                                  # optional: an API token from the system keyring
+label = "API token"                       # what the user is asked for (at most 40 characters)
+label_de = "API-Token"                    # optional
+header = "Authorization"                  # the header it goes in
+prefix = "Bearer "                        # optional, put before the token
+hosts = ["alarms.example.com"]            # optional: the servers it goes to (default: all of [network])
+
+[[channel]]                               # at most 4; needs the right "channel.publish" (and the other way round)
+name = "alarms"                           # full name "<plugin>.alarms"
+description = "Open alarms: count and affected hosts"   # at most 120 characters
+description_de = "Offene Alarme: Anzahl und betroffene Hosts"   # optional
+```
+
+The token header may not be one that frames the request or carries something
+else (`host`, `content-length`, `content-type`, `cookie`, `user-agent`,
+`accept`, …).
+
 ## Rights
 
 | Right         | What the plugin gets |
@@ -114,15 +152,19 @@ characters.
 | `snippets`    | snippets in the palette (at most 50; they never press Enter) |
 | `screen.read` | in command calls only: the visible text and the selection of the active pane (64 KiB each), whether it is live and its host |
 | `pane.send`   | type text into the active or the next pane (at most 4 actions per call, 5 sends per 10 s) |
+| `network`     | API 2: HTTPS requests to the servers of `[network]` the user approved (each one on its own) |
+| `channel.publish` | API 2: publish JSON in its own channels for other plugins |
+| `channel.read` | API 2: the channels of other plugins it lists in `reads` that the user approved |
 
-`network`, `files` and `programs` may appear in a manifest but are always
-refused in this version. `screen.read` and `pane.send` start switched off at
-install; with both on the plugin is marked **powerful** everywhere. Text sent
-to a live pane, or to several panes (broadcast), always waits for the user's
-confirmation. Every action is written to the action log (time, plugin, right,
-pane and result; never any content).
+`files` and `programs` may appear in a manifest but are always refused in this
+version. `screen.read`, `pane.send` and every server start switched off at
+install; with `screen.read` and `pane.send`, or `screen.read` and `network`,
+the plugin is marked **powerful** everywhere. Text sent to a live pane, or to
+several panes (broadcast), always waits for the user's confirmation. Every
+action is written to the action log (time, plugin, right, pane and result; for
+requests the server, status and size; never any content).
 
-## The calls (JSON, API version 1)
+## The calls (JSON)
 
 Patina sends one request and reads one answer:
 
@@ -131,7 +173,8 @@ Patina sends one request and reads one answer:
  "pane":{"live":false,"host":null},"screen":"…","selection":"ls -l"}
 ```
 
-`call` is `command`, `hosts`, `snippets` (once after loading) or `status`;
+`call` is `command`, `hosts`, `snippets` (once after loading) or `status`,
+with API 2 also `refresh` and `fetched` (below); `api` is the manifest's;
 `lang` is `en` or `de`. `pane`, `screen` and `selection` are only there in
 command calls of a plugin with `screen.read`. Answers (unknown fields are
 ignored):
@@ -146,9 +189,85 @@ ignored):
 `to` is `active` (the pane active when the command started) or `next` (the
 next pane of that tab). Text to send must not be empty, at most 4096 bytes,
 without control characters except line break and tab (`patina_plugin_sdk::sendable` cleans
-it). An answer with an unknown action, or a `send` in the answer to a `status`
-call, is refused as a whole; hosts and snippets that break the rules are left
-out.
+it). An answer with an unknown action, a `send` in the answer to anything but a
+command, or a `publish` in the answer to a command is refused as a whole (and
+counts as a failure of the plugin); hosts and snippets that break the rules
+are left out.
+
+### Network (API 2)
+
+A plugin has no network of its own. To fetch something it answers a
+`command`, `status` or `refresh` call with the requests it wants (at most 2)
+and nothing else, plus a `state` it gets back (text, at most 8 KiB):
+
+```json
+{"fetch":[{"id":"alarms","method":"GET",
+           "url":"https://alarms.example.com/api/v1/alarms?state=open",
+           "headers":{"accept":"application/json"},"secret":true}],
+ "state":"anything"}
+```
+
+Patina checks each request: HTTPS to an approved server and port only, `GET`
+or `POST` (with a text `body` of at most 16 KiB), no user or fragment in the
+URL (path and query at most 2048 bytes), at most 8 headers out of `accept`,
+`accept-language`, `content-type`, `if-none-match`, `if-modified-since` and
+`x-*`. It makes the allowed ones in the background and calls the plugin again:
+
+```json
+{"api":2,"call":"fetched","for":"refresh","lang":"en","state":"anything",
+ "responses":[{"id":"alarms","status":200,"type":"application/json","body":"{…}"},
+              {"id":"other","error":"timeout"}]}
+```
+
+The answer to `fetched` counts as the answer to the first call (`for`): it may
+ask for requests once more, so there are at most two rounds. A response holds
+`status`, `type`, `body` (text, at most 64 KiB) and `location` for a redirect,
+which Patina never follows; or an `error`: `refused`, `rate-limited`,
+`timeout`, `tls` (certificate), `connect`, `too-large`, `not-text`,
+`secret-missing`, `secret-locked`, `secret-unavailable` or `failed`. Network
+errors are answers for the plugin, never failures. Certificates are checked
+against the system's CA bundle; cookies and compression are never used. A
+plugin makes at most 10 requests a minute, and one call with its requests
+takes at most 30 seconds.
+
+`refresh` comes every `refresh_interval` seconds, for example to fetch a
+status; like `status`, its answers never type anything.
+
+### Token (API 2)
+
+With `[secret]`, the user enters the token in the plugin's details and Patina
+keeps it in the system keyring (Secret Service), never in a file. The plugin
+never sees it: a request with `"secret": true` gets the header (`prefix` and
+token) from Patina, only for the servers in `secret.hosts` that the user
+approved, and Patina replaces the token with `•••` wherever a response repeats
+it. The plugin may not set that header itself. Without a token (none saved, the
+keyring locked or missing) the response says so in `error`. A token belongs to
+the plugin and its signing key and goes when the plugin is removed.
+
+### Channels (API 2)
+
+A plugin with `[[channel]]`s and the right `channel.publish` publishes JSON in
+them from the answers to `status` and `refresh` (and their `fetched` calls),
+never from a command, so what a pane shows cannot flow into a channel:
+
+```json
+{"actions":[{"publish":{"channel":"alarms","data":{"count":2,"hosts":["cam-7.example.org"]}}}]}
+```
+
+`channel` is the short name; the full name is `<plugin>.<channel>`. A value
+may be at most 16 KiB of JSON, and each channel takes one value in 10 seconds.
+Every request of an API 2 plugin except `fetched` carries the channels it may
+read that hold data: its own, and the ones of other plugins from `reads` that
+the user approved:
+
+```json
+{"api":2,"call":"status","lang":"en",
+ "channels":{"alarm-feed.alarms":{"data":{"count":2,"hosts":["cam-7.example.org"]},"updated":1766500000}}}
+```
+
+`updated` is the time of the publish (Unix seconds). Channels live in memory
+only: they are empty until their plugin publishes, and go when it stops. A
+request that would be larger than 256 KiB leaves out its largest channels.
 
 ## The module (ABI)
 
@@ -163,9 +282,10 @@ Every call gets a fresh instance, so memory never has to be freed and nothing
 carries over from one call to the next. Limits per call: 32 MiB of memory, a
 fuel budget of 500 million (roughly a second of work), a time limit of 2
 seconds (a call over it is stopped and counts as a failure), an answer of at
-most 256 KiB. A plugin that fails three times in a row
-is stopped until it is switched on again. The SDK's `patina_plugin!(handler)`
-writes both functions for a `fn(&Request) -> Response`.
+most 256 KiB (a request is at most 256 KiB, too). A plugin that fails three
+times in a row is stopped until it is switched on again. The SDK's
+`patina_plugin!(handler)` writes both functions for a `fn(&Request) -> Response`;
+`patina_plugin_sdk::limits` has the limits above.
 
 ## License
 

@@ -72,11 +72,12 @@ jobs:
           restore-keys: test-
       - name: Set up Rust
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
-      - name: Install zsh and fish (their shell-integration tests run when present)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish
+      - name: Install zsh and fish (their shell-integration tests run when present), D-Bus and GNOME Keyring (the keyring tests, on a private bus)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
       - name: Run tests
         env:
           RUSTFLAGS: -D warnings
+          PATINA_TEST_KEYRING: required
         run: cargo test --locked -- --test-threads=1
 
   test-arch-de:
@@ -154,11 +155,12 @@ jobs:
           tar -xzf cov.tar.gz -C "$RUNNER_TEMP/tools" cargo-llvm-cov
           rm cov.tar.gz
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - name: Install zsh and fish (their shell-integration tests run when present)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish
+      - name: Install zsh and fish (their shell-integration tests run when present), D-Bus and GNOME Keyring (the keyring tests, on a private bus)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
       - name: Run the tests with coverage
         env:
           RUSTFLAGS: -D warnings
+          PATINA_TEST_KEYRING: required
         run: cargo llvm-cov --locked --no-report -- --test-threads=1
       - name: Reports
         run: |
@@ -349,8 +351,9 @@ jobs:
   plugin-examples:
     name: Plugin examples
     # examples/plugins (a workspace of its own): format, clippy and tests of the SDK and the
-    # examples, then the plugins built for WebAssembly, packed (one signed with a throwaway key,
-    # one unsigned) and checked end to end with the binary of the build job.
+    # examples, then the plugins built for WebAssembly, packed (hosts-list and alarm-feed signed
+    # with a throwaway key, the others unsigned) and checked end to end with the binary of the
+    # build job (--check-plugin never sends a request).
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'plugins'))
     needs: build
     runs-on: ubuntu-latest
@@ -400,6 +403,9 @@ jobs:
           ./pack.sh hosts-list "$release/hosts_list.wasm" out/hosts-list.patina-plugin \
             "$keys/example.key" "$keys/example.pub"
           ./pack.sh send-selection "$release/send_selection.wasm" out/send-selection.patina-plugin
+          ./pack.sh alarm-feed "$release/alarm_feed.wasm" out/alarm-feed.patina-plugin \
+            "$keys/example.key" "$keys/example.pub"
+          ./pack.sh alarm-hint "$release/alarm_hint.wasm" out/alarm-hint.patina-plugin
           ls -la out
           for file in out/*.patina-plugin; do
             "$GITHUB_WORKSPACE/bin/patina" --check-plugin "$file"

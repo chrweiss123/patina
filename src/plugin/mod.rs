@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Plugins (stage 1): WebAssembly modules that run in a sandbox and can only do what the user
-//! allowed, one right at a time.
+//! Plugins: WebAssembly modules that run in a sandbox and can only do what the user allowed, one
+//! right at a time. Stage 2 (manifest API 2) adds HTTPS requests to servers the user approved one
+//! by one, made by Patina on the plugin's behalf (`net`), with an API token from the system
+//! keyring that the plugin never sees (`secret`), and named data channels that a plugin publishes
+//! and others read with the user's approval (`channels`).
 //!
 //! This module and its children are plain Rust without the WebAssembly runtime (so the fuzz
 //! crate can compile them): the archive and manifest parsers, signatures and trust, the files
@@ -11,9 +14,13 @@
 pub mod actlog;
 pub mod api;
 pub mod archive;
+pub mod channels;
+pub mod exchange;
 pub mod install;
 pub mod limits;
 pub mod manifest;
+pub mod net;
+pub mod secret;
 pub mod source;
 pub mod trust;
 
@@ -45,8 +52,12 @@ pub enum Right {
     ScreenRead,
     /// Text typed into a pane (held for confirmation for live panes and several panes).
     PaneSend,
-    /// Known, never granted in this version.
+    /// HTTPS requests to the servers of the manifest that the user approved (API 2).
     Network,
+    /// Data in channels of its own, for other plugins (API 2).
+    ChannelPublish,
+    /// The channels of other plugins that the user approved (API 2).
+    ChannelRead,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -54,7 +65,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 9] = [
+    pub const ALL: [Right; 11] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -62,6 +73,8 @@ impl Right {
         Right::ScreenRead,
         Right::PaneSend,
         Right::Network,
+        Right::ChannelPublish,
+        Right::ChannelRead,
         Right::Files,
         Right::Programs,
     ];
@@ -76,6 +89,8 @@ impl Right {
             Right::ScreenRead => "screen.read",
             Right::PaneSend => "pane.send",
             Right::Network => "network",
+            Right::ChannelPublish => "channel.publish",
+            Right::ChannelRead => "channel.read",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -85,14 +100,16 @@ impl Right {
         Right::ALL.into_iter().find(|right| right.id() == id)
     }
 
-    /// Whether this version can grant the right at all (network, files and programs: never).
+    /// Whether this version can grant the right at all (files and programs: never). The network
+    /// and channel rights also need servers or channels in the manifest (`Manifest::grantable`).
     pub fn available(self) -> bool {
-        !matches!(self, Right::Network | Right::Files | Right::Programs)
+        !matches!(self, Right::Files | Right::Programs)
     }
 
-    /// Rights that see or type into a terminal: off until the user turns them on.
+    /// Rights that see or type into a terminal, or reach other machines: off until the user turns
+    /// them on.
     pub fn sensitive(self) -> bool {
-        matches!(self, Right::ScreenRead | Right::PaneSend)
+        matches!(self, Right::ScreenRead | Right::PaneSend | Right::Network)
     }
 
     /// Whether the right is on in the install review before the user changes anything.
@@ -110,20 +127,24 @@ impl Right {
             Right::ScreenRead => tr("Read the active pane's screen"),
             Right::PaneSend => tr("Send text to a pane"),
             Right::Network => tr("Network access"),
+            Right::ChannelPublish => tr("Publish data for other plugins"),
+            Right::ChannelRead => tr("Read data of other plugins"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
     }
 }
 
-/// A plugin that may read a terminal and type into one: marked as "powerful" everywhere.
+/// A plugin that may read a terminal and type into one, or send what it read to its servers:
+/// marked as "powerful" everywhere.
 pub fn powerful<'a>(rights: impl IntoIterator<Item = &'a Right>) -> bool {
-    let (mut read, mut send) = (false, false);
+    let (mut read, mut send, mut network) = (false, false, false);
     for right in rights {
         read |= *right == Right::ScreenRead;
         send |= *right == Right::PaneSend;
+        network |= *right == Right::Network;
     }
-    read && send
+    read && (send || network)
 }
 
 /// A plugin or command name: `[a-z0-9][a-z0-9-]{0,39}`. Plugin names are folder names, so
@@ -185,6 +206,9 @@ pub enum CallError {
     BadOutput(String),
     /// The runtime itself failed during the call (an internal error, not the plugin's).
     Crashed,
+    /// Its fetch exchange was ended because the user took back a server or the token, or
+    /// removed or stopped the plugin.
+    Cancelled,
 }
 
 impl CallError {
@@ -218,6 +242,7 @@ impl CallError {
                 &[("error", &shown(detail, 120))],
             ),
             CallError::Crashed => tr("The plugin runtime hit an internal error.").to_owned(),
+            CallError::Cancelled => tr("The plugin's requests were stopped.").to_owned(),
         }
     }
 }
@@ -251,17 +276,27 @@ mod tests {
         }
         assert_eq!(Right::from_id("Palette"), None);
         assert_eq!(Right::from_id(""), None);
-        assert!(!Right::Network.available() && !Right::Files.available());
+        assert!(Right::Network.available() && !Right::Files.available());
+        assert!(
+            !Right::Network.granted_by_default(),
+            "sensitive: off at first"
+        );
         assert!(!Right::Programs.granted_by_default());
         assert!(!Right::ScreenRead.granted_by_default());
         assert!(!Right::PaneSend.granted_by_default());
         assert!(Right::Hosts.granted_by_default());
+        // Channels carry no screen and reach no server: on at first.
+        assert!(Right::ChannelPublish.granted_by_default());
+        assert!(Right::ChannelRead.granted_by_default());
+        assert_eq!(Right::from_id("channel.read"), Some(Right::ChannelRead));
     }
 
     #[test]
-    fn powerful_means_read_and_send() {
+    fn powerful_means_read_and_send_or_read_and_network() {
         assert!(powerful(&[Right::ScreenRead, Right::PaneSend]));
+        assert!(powerful(&[Right::Network, Right::ScreenRead]));
         assert!(!powerful(&[Right::ScreenRead, Right::Palette]));
+        assert!(!powerful(&[Right::PaneSend, Right::Network]));
         assert!(!powerful(&[Right::PaneSend]));
     }
 
@@ -300,6 +335,7 @@ mod tests {
             CallError::Stopped,
             CallError::NotLoaded,
             CallError::Crashed,
+            CallError::Cancelled,
         ];
         for error in &blamed {
             assert!(error.is_plugin_failure(), "{error:?}");

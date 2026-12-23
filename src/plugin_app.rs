@@ -8,10 +8,23 @@
 //! window that started it. Typing into a pane takes the way of a snippet: one pane that is not
 //! live gets the text at once, a live pane or several panes (broadcast) only after the live host
 //! confirmation. Every action is written to the action log (never its content).
+//!
+//! A plugin of API 2 may answer with requests to the servers the user approved (the network
+//! right): the call then runs as a fetch exchange (`plugin::exchange`) on its background thread,
+//! through the HTTPS client (`plugin_net.rs`), until the plugin gives its answer. Turning a
+//! plugin off, removing it or revoking a server ends its running exchanges at once. A request
+//! that is to carry the plugin's token gets it from the system keyring (`keyring.rs`) on that
+//! thread; the token is never kept anywhere else, and removing the plugin removes it.
+//!
+//! What plugins publish in their data channels (`plugin::channels`) stays in memory on a board
+//! the app keeps; every request of an API 2 plugin carries its own channels and the ones of other
+//! plugins the user approved for it. A plugin that stops, is removed or loses the right to
+//! publish takes its channels along.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use iced::Task;
@@ -19,21 +32,26 @@ use iced::Task;
 use crate::broadcast::Origin;
 use crate::i18n::{fill, tr};
 use crate::plugin::actlog::{self, Entry, Outcome};
-use crate::plugin::api::{self, Action, Call, Context, Output, OutputError, SendTo};
+use crate::plugin::api::{self, Action, Call, Context, FetchFor, Output, OutputError, SendTo};
+use crate::plugin::channels::{Board, PublishError, SharedBoard};
+use crate::plugin::exchange::{self, Job, Note};
 use crate::plugin::install::{self, Installed, Review};
 use crate::plugin::limits::{Failures, RateLimit};
+use crate::plugin::net::{Fetcher, HostEntry, TokenRule};
+use crate::plugin::secret::{self, SecretError, SecretStore, SecretText, TokenState};
 use crate::plugin::{self, CallError, Caller, Right, Sender};
 use crate::plugin_rt::Runtime;
 use crate::session::PaneId;
-use crate::settings_plugins::{self, Request, RowState, Snapshot};
+use crate::settings_plugins::{self, Request, RowState, Snapshot, TokenStatus};
 use crate::{guard, hosts, palette_entries, session_state, settings_ui, snippets, ticker, updater};
 use crate::{App, Message};
 
 /// How long loading one module may take (compiling a large module in a debug build is slow).
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a command, a snippets or a status call may take.
+/// How long a command, a snippets, a status or a refresh call may take (each call of a fetch
+/// exchange).
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
-/// How often hints expire and status calls are due.
+/// How often hints expire and status and refresh calls are due.
 const TICK: Duration = Duration::from_secs(1);
 
 /// A plugin's hint in the header of every window.
@@ -51,6 +69,8 @@ pub(crate) enum Kind {
     Command,
     Snippets,
     Status,
+    /// The periodic call of API 2 (no right of its own).
+    Refresh,
 }
 
 impl Kind {
@@ -58,7 +78,7 @@ impl Kind {
         match self {
             Kind::Command => Right::Palette,
             Kind::Snippets => Right::Snippets,
-            Kind::Status => Right::Status,
+            Kind::Status | Kind::Refresh => Right::Status,
         }
     }
 
@@ -71,7 +91,13 @@ impl Kind {
             },
             Kind::Snippets => Call::Snippets,
             Kind::Status => Call::Status,
+            Kind::Refresh => Call::Refresh,
         }
+    }
+
+    /// The calls whose answers may ask for requests (API 2).
+    fn origin(self) -> Option<FetchFor> {
+        self.call().fetch_origin()
     }
 }
 
@@ -97,6 +123,14 @@ pub(crate) enum Msg {
     Changed(Arc<Result<String, String>>),
     /// A file was dropped on the window: a plugin file opens the install review.
     Dropped(PathBuf),
+    /// Where the tokens of the plugins stand in the keyring (asked when the page shows them).
+    TokenStates(Arc<Vec<(String, TokenStatus)>>),
+    /// A token was saved (`saved`), removed or unlocked for plugin `plugin`, or why not.
+    TokenDone {
+        plugin: String,
+        saved: bool,
+        result: Arc<Result<(), String>>,
+    },
 }
 
 /// What loading found, made on a background thread.
@@ -133,6 +167,14 @@ pub(crate) struct Plugin {
     status_busy: bool,
     /// When the next status call is due (plugins with a status interval).
     next_status: Option<Instant>,
+    /// A refresh call is out.
+    refresh_busy: bool,
+    /// When the next refresh call is due (API 2 plugins with a refresh interval).
+    next_refresh: Option<Instant>,
+    /// Its network requests a minute, shared by all its calls.
+    net_limit: Arc<Mutex<RateLimit>>,
+    /// Set to end the running fetch exchanges (replaced by a fresh one each time).
+    cancel: Arc<AtomicBool>,
     /// The snippets the plugin offers (its answer to the snippets call).
     pub(crate) snippets: Vec<snippets::Snippet>,
 }
@@ -148,6 +190,10 @@ impl Plugin {
             busy: false,
             status_busy: false,
             next_status: None,
+            refresh_busy: false,
+            next_refresh: None,
+            net_limit: Arc::new(Mutex::new(RateLimit::network())),
+            cancel: Arc::new(AtomicBool::new(false)),
             snippets: Vec::new(),
         }
     }
@@ -171,6 +217,83 @@ impl Plugin {
             name: self.name().to_owned(),
             title: self.title().to_owned(),
         }
+    }
+
+    /// The servers its requests may go to now (none unless it runs with the network right).
+    fn approved_hosts(&self) -> Vec<HostEntry> {
+        if !self.may(Right::Network) {
+            return Vec::new();
+        }
+        self.installed
+            .manifest
+            .network
+            .iter()
+            .filter(|host| self.installed.grants.hosts.contains(&host.id()))
+            .cloned()
+            .collect()
+    }
+
+    /// The channels its requests carry: its own and, with the right `channel.read`, the approved
+    /// ones of other plugins (none for a plugin of API 1 or one that does not run).
+    fn readable(&self) -> BTreeSet<String> {
+        let manifest = &self.installed.manifest;
+        if manifest.api < 2 || self.state != State::Running {
+            return BTreeSet::new();
+        }
+        let mut readable: BTreeSet<String> = manifest.published().into_iter().collect();
+        if self.may(Right::ChannelRead) {
+            readable.extend(self.installed.grants.reads.iter().cloned());
+        }
+        readable
+    }
+
+    /// Ends its running fetch exchanges; later calls get a fresh flag.
+    fn cancel_exchanges(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::new(AtomicBool::new(false));
+    }
+
+    /// The right a failed call is logged with (a refresh call has none of its own).
+    fn log_right(&self, kind: Kind) -> Right {
+        match kind {
+            Kind::Refresh if self.installed.has(Right::Network) => Right::Network,
+            _ => kind.right(),
+        }
+    }
+}
+
+/// The HTTPS client, made on the first request (on the background thread of that call).
+#[cfg(not(test))]
+fn new_fetcher() -> Arc<dyn Fetcher> {
+    Arc::new(crate::plugin_net::Net::new())
+}
+
+/// Tests never reach the network: without a fake of their own every request fails.
+#[cfg(test)]
+fn new_fetcher() -> Arc<dyn Fetcher> {
+    Arc::new(tests::Offline)
+}
+
+/// The keyring of the session (nothing is connected before an operation needs it).
+#[cfg(not(test))]
+fn new_store() -> Arc<dyn SecretStore> {
+    Arc::new(crate::keyring::Keyring::session())
+}
+
+/// Tests never reach the user's keyring: without a store of their own there is none.
+#[cfg(test)]
+fn new_store() -> Arc<dyn SecretStore> {
+    Arc::new(secret::MemoryStore::missing())
+}
+
+/// What the page shows for the answer of the keyring.
+fn token_status(state: Result<TokenState, SecretError>) -> TokenStatus {
+    match state {
+        Ok(TokenState::Set) => TokenStatus::Set,
+        Ok(TokenState::NotSet) => TokenStatus::NotSet,
+        Ok(TokenState::Locked) | Err(SecretError::Locked) => TokenStatus::Locked,
+        Err(SecretError::Unavailable) => TokenStatus::NoKeyring,
+        Err(error @ SecretError::Failed(_)) => TokenStatus::Failed(error.message()),
     }
 }
 
@@ -200,6 +323,20 @@ pub(crate) struct Plugins {
     pub(crate) off: Option<Off>,
     /// The action log (opened with the first plugin that is loaded).
     pub(crate) log: Option<actlog::Shared>,
+    /// The HTTPS client for plugin requests, made when the first one is due.
+    net: Arc<OnceLock<Arc<dyn Fetcher>>>,
+    /// Where the tokens are (the keyring; tests put a fake in its place).
+    secrets: Arc<OnceLock<Arc<dyn SecretStore>>>,
+    /// What exchanges left for the user to hear of (plugin, note), until it is shown.
+    notes: Arc<Mutex<Vec<(String, Note)>>>,
+    /// The notes shown in this session: each once per plugin (again after its token changed).
+    notes_shown: BTreeSet<(String, Note)>,
+    /// Where the tokens stand, by plugin (for the page).
+    token_states: BTreeMap<String, TokenStatus>,
+    /// The keyring was asked since the page showed up.
+    tokens_checked: bool,
+    /// The title of the plugin being installed that asks for a token (for a notice).
+    token_notice: Option<String>,
     /// Where the plugins are installed (`None`: no home, or tests).
     pub(crate) data_dir: Option<PathBuf>,
     /// Counts the loads; the answer of an older one is dropped.
@@ -215,6 +352,8 @@ pub(crate) struct Plugins {
     /// Counts the reviews started: the result of one that a newer review replaced while it was
     /// read (a plugin file opened during the review of an imported plugin) is dropped.
     pub(crate) review_generation: u64,
+    /// The data channels of the running plugins (memory only).
+    board: SharedBoard,
 }
 
 impl Plugins {
@@ -241,6 +380,34 @@ impl Plugins {
         self.record_count(plugin, right, pane, outcome, None);
     }
 
+    /// The data channels (a lock left poisoned by a panic is taken over: the board holds plain
+    /// data that stays consistent).
+    fn board(&self) -> std::sync::MutexGuard<'_, Board> {
+        self.board
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The channels `plugin` may read now, for its request; channels of other plugins with
+    /// data it did not get before are logged (`channel.read`, their number).
+    fn channels_for(&self, plugin: &Plugin) -> plugin::channels::Channels {
+        let readable = plugin.readable();
+        if readable.is_empty() {
+            return plugin::channels::Channels::new();
+        }
+        let (channels, new) = self.board().for_consumer(plugin.name(), &readable);
+        if new > 0 {
+            self.record_count(
+                plugin.name(),
+                Right::ChannelRead,
+                None,
+                Outcome::Ok,
+                Some(new),
+            );
+        }
+        channels
+    }
+
     fn record_count(
         &self,
         plugin: &str,
@@ -261,6 +428,7 @@ impl Plugins {
                 pane,
                 outcome,
                 count: count.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+                net: None,
             },
         );
     }
@@ -276,6 +444,30 @@ impl Plugins {
                 .collect(),
             log: Some(actlog::ActionLog::open(None).shared()),
             ..Self::default()
+        }
+    }
+
+    /// The keyring.
+    fn store(&self) -> Arc<dyn SecretStore> {
+        self.secrets.get_or_init(new_store).clone()
+    }
+
+    /// Tests: `store` in place of the keyring.
+    #[cfg(test)]
+    pub(crate) fn set_store(&mut self, store: Arc<dyn SecretStore>) {
+        self.secrets = Arc::new(OnceLock::from(store));
+    }
+
+    /// Tests: as [`Plugins::with`], with `fetcher` in place of the HTTPS client.
+    #[cfg(test)]
+    pub(crate) fn with_fetcher(
+        list: Vec<Installed>,
+        caller: Arc<dyn Caller>,
+        fetcher: Arc<dyn Fetcher>,
+    ) -> Self {
+        Self {
+            net: Arc::new(OnceLock::from(fetcher)),
+            ..Self::with(list, caller)
         }
     }
 }
@@ -389,9 +581,11 @@ impl App {
         self.plugins.runtime = None;
         self.plugins.caller = None;
         for plugin in &mut self.plugins.list {
+            plugin.cancel.store(true, Ordering::Relaxed);
             let installed = plugin.installed.clone();
             *plugin = Plugin::new(installed, State::Disabled);
         }
+        *self.plugins.board() = Board::default();
         for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
             win.plugin_hint = None;
         }
@@ -399,8 +593,84 @@ impl App {
 
     pub(crate) fn plugin_message(&mut self, message: Msg) -> Task<Message> {
         let task = self.plugin_message_inner(message);
+        self.plugin_show_notes();
         self.plugin_page_refresh();
-        task
+        Task::batch([task, self.plugin_token_check()])
+    }
+
+    /// Tells the user what the exchanges noted (each note once per plugin and session).
+    fn plugin_show_notes(&mut self) {
+        let notes: Vec<(String, Note)> = std::mem::take(
+            &mut *self
+                .plugins
+                .notes
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+        for (name, note) in notes {
+            let Some(title) = self
+                .plugins
+                .find(&name)
+                .map(|plugin| plugin.title().to_owned())
+            else {
+                continue;
+            };
+            if !self.plugins.notes_shown.insert((name, note)) {
+                continue;
+            }
+            let text = match note {
+                Note::SecretMissing => tr("Plugin “{plugin}” needs its token: Settings → Plugins."),
+                Note::SecretLocked => tr("Plugin “{plugin}” cannot use its token: the keyring is locked. Unlock it in Settings → Plugins."),
+                Note::KeyringMissing => tr("Plugin “{plugin}” cannot use a token: no system keyring (Secret Service) found."),
+                Note::KeyringFailed => tr("Plugin “{plugin}” could not read its token from the system keyring."),
+            };
+            self.add_notice(fill(text, &[("plugin", &title)]));
+        }
+    }
+
+    /// Asks the keyring in the background where the tokens stand, once each time the Plugins
+    /// page shows up (and after every change of a token or the list).
+    pub(crate) fn plugin_token_check(&mut self) -> Task<Message> {
+        let shown = self
+            .settings_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.category == settings_ui::Category::Plugins);
+        if !shown {
+            self.plugins.tokens_checked = false;
+            return Task::none();
+        }
+        if self.plugins.tokens_checked {
+            return Task::none();
+        }
+        self.plugins.tokens_checked = true;
+        let asked: Vec<(String, String)> = self
+            .plugins
+            .list
+            .iter()
+            .filter(|plugin| plugin.installed.manifest.secret.is_some())
+            .map(|plugin| {
+                (
+                    plugin.name().to_owned(),
+                    secret::key_attr(plugin.installed.key.as_deref()),
+                )
+            })
+            .collect();
+        if asked.is_empty() {
+            return Task::none();
+        }
+        let store = self.plugins.store();
+        Task::perform(
+            updater::blocking(move || {
+                asked
+                    .into_iter()
+                    .map(|(name, key)| {
+                        let status = token_status(store.state(&name, &key));
+                        (name, status)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+            |states| Message::Plugin(Msg::TokenStates(Arc::new(states.unwrap_or_default()))),
+        )
     }
 
     fn plugin_message_inner(&mut self, message: Msg) -> Task<Message> {
@@ -442,17 +712,57 @@ impl App {
                 Task::none()
             }
             Msg::Changed(result) => {
+                let token = self.plugins.token_notice.take();
                 match &*result {
-                    Ok(name) => log::info!("plugins: {name} was installed or removed"),
+                    Ok(name) => {
+                        log::info!("plugins: {name} was installed or removed");
+                        if let Some(title) = token {
+                            self.add_notice(fill(
+                                tr("Plugin “{plugin}” needs a token: Settings → Plugins → {plugin}."),
+                                &[("plugin", &title)],
+                            ));
+                        }
+                    }
                     Err(error) => {
                         log::warn!("plugins: install or removal failed: {error}");
                         self.plugins.review_error = Some(error.clone());
                     }
                 }
+                // The keyring is asked again once the new list is loaded (`plugins_loaded`).
                 let next = self.transfer_review_ended((*result).as_ref().err().map(String::as_str));
                 Task::batch([self.reload_plugins(), next])
             }
             Msg::Dropped(path) => self.plugin_dropped(path),
+            Msg::TokenStates(states) => {
+                self.plugins.token_states = states.iter().cloned().collect();
+                Task::none()
+            }
+            Msg::TokenDone {
+                plugin,
+                saved,
+                result,
+            } => {
+                // Asked again; a problem with the new token is told again.
+                self.plugins.tokens_checked = false;
+                self.plugins.notes_shown.retain(|(name, _)| *name != plugin);
+                match &*result {
+                    Ok(()) if saved => {
+                        self.show_toast(tr("Token saved in the system keyring.").to_owned());
+                    }
+                    Ok(()) => {}
+                    Err(error) => {
+                        let title = self
+                            .plugins
+                            .find(&plugin)
+                            .map_or_else(|| plugin.clone(), |found| found.title().to_owned());
+                        self.add_notice(fill(
+                            tr("Plugin “{plugin}”: {error}"),
+                            &[("plugin", &title), ("error", error)],
+                        ));
+                    }
+                }
+                Task::none()
+            }
         }
     }
 
@@ -487,9 +797,15 @@ impl App {
                 if plugin.may(Right::Status) && installed.manifest.status_interval > 0 {
                     plugin.next_status = Some(now);
                 }
+                if plugin.state == State::Running && installed.manifest.refresh_interval > 0 {
+                    plugin.next_refresh = Some(now);
+                }
                 plugin
             })
             .collect();
+        // A new list (a plugin installed, removed or updated with another key): the page asks
+        // the keyring again about the plugins it has now.
+        self.plugins.tokens_checked = false;
         for plugin in &self.plugins.list {
             match &plugin.state {
                 State::Running => log::info!(
@@ -538,7 +854,8 @@ impl App {
         )
     }
 
-    /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`.
+    /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`. A command,
+    /// status or refresh call of an API 2 plugin runs as a fetch exchange.
     fn call_plugin(&self, name: &str, call: Call, pane: Option<PaneId>) -> Task<Message> {
         let Some(caller) = self.plugins.caller.clone() else {
             return Task::none();
@@ -546,14 +863,37 @@ impl App {
         let kind = match &call {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
-            // Hosts are asked for by the host source, never here.
-            Call::Status | Call::Hosts => Kind::Status,
+            Call::Refresh => Kind::Refresh,
+            // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
+            Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
-        let request = api::request_json(&call, crate::i18n::language());
+        let Some(job) = self.plugin_job(name, kind, &call) else {
+            return Task::none();
+        };
+        let net = self.plugins.net.clone();
+        let secrets = job.secret.is_some().then(|| self.plugins.store());
+        let notes = self.plugins.notes.clone();
+        let log = self.plugins.log.clone();
         let plugin = name.to_owned();
-        let target = name.to_owned();
+        let owner = name.to_owned();
         Task::perform(
-            updater::blocking(move || caller.call(&target, request, CALL_TIMEOUT)),
+            updater::blocking(move || {
+                let fetcher = (!job.hosts.is_empty()).then(|| net.get_or_init(new_fetcher).clone());
+                let ran = exchange::execute(
+                    job,
+                    caller.as_ref(),
+                    fetcher.as_deref(),
+                    secrets.as_deref(),
+                    log.as_ref(),
+                );
+                if !ran.notes.is_empty() {
+                    notes
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .extend(ran.notes.into_iter().map(|note| (owner.clone(), note)));
+                }
+                ran.result
+            }),
             move |result| {
                 Message::Plugin(Msg::Reply {
                     plugin: plugin.clone(),
@@ -563,6 +903,48 @@ impl App {
                 })
             },
         )
+    }
+
+    /// The call of `call` to plugin `name` as a job for the exchange (a snippets call, or one of an
+    /// API 1 plugin, is one call there).
+    fn plugin_job(&self, name: &str, kind: Kind, call: &Call) -> Option<Job> {
+        let plugin = self.plugins.find(name)?;
+        let api = plugin.installed.manifest.api;
+        let lang = crate::i18n::language();
+        // A call that cannot fetch is made once, as for an API 1 plugin.
+        let (origin, api, hosts) = match kind.origin() {
+            Some(origin) => (origin, api, plugin.approved_hosts()),
+            None => (FetchFor::Status, 1, Vec::new()),
+        };
+        let manifest = &plugin.installed.manifest;
+        let channels = self.plugins.channels_for(plugin);
+        let secret = manifest
+            .secret
+            .as_ref()
+            .filter(|_| !hosts.is_empty())
+            .map(|spec| exchange::Secret {
+                header: spec.header.clone(),
+                prefix: spec.prefix.clone(),
+                hosts: spec.hosts.clone(),
+                key: secret::key_attr(plugin.installed.key.as_deref()),
+            });
+        Some(Job {
+            plugin: name.to_owned(),
+            api,
+            lang,
+            origin,
+            command: match call {
+                Call::Command { id, .. } => Some(id.clone()),
+                _ => None,
+            },
+            request: api::request_fitted(call, manifest.api, lang, channels),
+            timeout: CALL_TIMEOUT,
+            hosts,
+            budget: plugin::net::EXCHANGE_BUDGET,
+            cancel: plugin.cancel.clone(),
+            limiter: plugin.net_limit.clone(),
+            secret,
+        })
     }
 
     /// The host sources of the running plugins with the right `hosts` (quick connect).
@@ -575,12 +957,16 @@ impl App {
             .iter()
             .filter(|plugin| plugin.may(Right::Hosts))
             .map(|plugin| {
-                Box::new(plugin::source::PluginSource::new(
-                    plugin.name(),
-                    plugin.title(),
-                    caller.clone(),
-                    self.plugins.log.clone(),
-                )) as Box<dyn hosts::HostSource>
+                Box::new(
+                    plugin::source::PluginSource::new(
+                        plugin.name(),
+                        plugin.installed.manifest.api,
+                        plugin.title(),
+                        caller.clone(),
+                        self.plugins.log.clone(),
+                    )
+                    .reading(self.plugins.board.clone(), plugin.readable()),
+                ) as Box<dyn hosts::HostSource>
             })
             .collect()
     }
@@ -614,7 +1000,7 @@ impl App {
                         plugin_title: plugin.title().to_owned(),
                         id: command.id.clone(),
                         title: command.title_in(lang).to_owned(),
-                        powerful: plugin.installed.powerful(),
+                        powerful: palette_entries::Powerful::of(&plugin.installed.grants.rights),
                     })
             })
             .collect()
@@ -698,6 +1084,7 @@ impl App {
         match kind {
             Kind::Command => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
+            Kind::Refresh => plugin.refresh_busy = false,
             Kind::Snippets => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
@@ -705,8 +1092,15 @@ impl App {
             return Task::none();
         }
         let title = plugin.title().to_owned();
+        let right = plugin.log_right(kind);
         let answer = match result {
             Ok(bytes) => api::parse_output(&kind.call(), &bytes, name, &title),
+            // The user took back a server or the token meanwhile: no failure, nothing to tell.
+            Err(CallError::Cancelled) => {
+                self.plugins.record(name, right, pane, Outcome::Refused);
+                log::info!("plugins: a call of {name} ended: its requests were stopped");
+                return Task::none();
+            }
             Err(error) => {
                 let failure = error.is_plugin_failure();
                 return self.plugin_failed(name, kind, pane, &error.message(), failure);
@@ -737,8 +1131,10 @@ impl App {
         error: &str,
         failure: bool,
     ) -> Task<Message> {
-        self.plugins
-            .record(name, kind.right(), pane, Outcome::Failed);
+        let Some(right) = self.plugins.find(name).map(|plugin| plugin.log_right(kind)) else {
+            return Task::none();
+        };
+        self.plugins.record(name, right, pane, Outcome::Failed);
         log::warn!("plugins: a call of {name} failed: {error}");
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
@@ -751,12 +1147,15 @@ impl App {
             plugin.busy = false;
             plugin.status_busy = false;
             plugin.next_status = None;
+            plugin.refresh_busy = false;
+            plugin.next_refresh = None;
+            plugin.cancel_exchanges();
             plugin.snippets.clear();
             if let Some(runtime) = &self.plugins.runtime {
                 runtime.unload(name);
             }
-            self.plugins
-                .record(name, kind.right(), None, Outcome::Suspended);
+            self.plugins.board().clear_plugin(name);
+            self.plugins.record(name, right, None, Outcome::Suspended);
             log::warn!("plugins: {name} was suspended after repeated errors");
             self.add_notice(fill(
                 tr("Plugin “{plugin}” was stopped after repeated errors: {error}"),
@@ -809,6 +1208,9 @@ impl App {
                         Action::Send { to, text, enter } => {
                             self.plugin_send(name, pane, to, &text, enter);
                         }
+                        Action::Publish { channel, data } => {
+                            self.plugin_publish(name, &channel, data);
+                        }
                     }
                 }
             }
@@ -841,6 +1243,34 @@ impl App {
             win.plugin_hint = Some(hint.clone());
         }
         self.plugins.record(name, Right::Status, None, Outcome::Ok);
+    }
+
+    /// Keeps what plugin `name` published in its channel `channel` (its short name), with the
+    /// right `channel.publish`, at most one value in ten seconds per channel. Logged with its size.
+    fn plugin_publish(&mut self, name: &str, channel: &str, data: serde_json::Value) {
+        let Some(plugin) = self
+            .plugins
+            .find(name)
+            .filter(|plugin| plugin.may(Right::ChannelPublish))
+        else {
+            self.plugins
+                .record(name, Right::ChannelPublish, None, Outcome::Refused);
+            return;
+        };
+        let result = self.plugins.board().publish(
+            &plugin.installed.manifest,
+            channel,
+            data,
+            Instant::now(),
+            crate::clock::now_secs(),
+        );
+        let (outcome, count) = match result {
+            Ok(bytes) => (Outcome::Ok, Some(bytes)),
+            Err(PublishError::RateLimited) => (Outcome::RateLimited, None),
+            Err(PublishError::Undeclared | PublishError::TooLarge) => (Outcome::Refused, None),
+        };
+        self.plugins
+            .record_count(name, Right::ChannelPublish, None, outcome, count);
     }
 
     /// Types `text` for plugin `name` into the pane `pane` (the one active when its command
@@ -1005,23 +1435,35 @@ impl App {
             plugin.next_status = Some(
                 now + Duration::from_secs(u64::from(plugin.installed.manifest.status_interval)),
             );
-            due.push(plugin.name().to_owned());
+            due.push((plugin.name().to_owned(), Call::Status));
+        }
+        for plugin in &mut self.plugins.list {
+            let Some(at) = plugin.next_refresh else {
+                continue;
+            };
+            if at > now || plugin.refresh_busy || plugin.state != State::Running {
+                continue;
+            }
+            plugin.refresh_busy = true;
+            plugin.next_refresh = Some(
+                now + Duration::from_secs(u64::from(plugin.installed.manifest.refresh_interval)),
+            );
+            due.push((plugin.name().to_owned(), Call::Refresh));
         }
         Task::batch(
             due.into_iter()
-                .map(|name| self.call_plugin(&name, Call::Status, None)),
+                .map(|(name, call)| self.call_plugin(&name, call, None)),
         )
     }
 
-    /// The tick, while a hint is shown or a status call can become due.
+    /// The tick, while a hint is shown or a status or refresh call can become due.
     pub(crate) fn plugin_subscription(&self) -> iced::Subscription<Message> {
         let hint = self.windows().any(|win| win.plugin_hint.is_some());
-        let status = self
-            .plugins
-            .list
-            .iter()
-            .any(|plugin| plugin.next_status.is_some() && plugin.may(Right::Status));
-        if hint || status {
+        let due = self.plugins.list.iter().any(|plugin| {
+            (plugin.next_status.is_some() && plugin.may(Right::Status))
+                || (plugin.next_refresh.is_some() && plugin.state == State::Running)
+        });
+        if hint || due {
             iced::Subscription::run(plugin_ticks)
         } else {
             iced::Subscription::none()
@@ -1038,14 +1480,27 @@ impl App {
             Request::Inspect(file) => self.plugin_inspect(file),
             Request::Install {
                 rights,
+                hosts,
+                reads,
                 acknowledged,
-            } => self.plugin_install(rights, acknowledged),
+            } => self.plugin_install(rights, hosts, reads, acknowledged),
             Request::CancelReview => {
                 self.plugin_cancel_review();
                 self.transfer_review_ended(None)
             }
             Request::SetEnabled(name, on) => self.plugin_set_enabled(&name, on),
             Request::SetRight(name, right, on) => self.plugin_set_right(&name, right, on),
+            Request::SetHost(name, host, on) => {
+                self.plugin_set_host(&name, &host, on);
+                Task::none()
+            }
+            Request::SetRead(name, channel, on) => {
+                self.plugin_set_read(&name, &channel, on);
+                Task::none()
+            }
+            Request::SetToken(name, text) => self.plugin_set_token(&name, &text),
+            Request::RemoveToken(name) => self.plugin_token_job(&name, false),
+            Request::UnlockToken(name) => self.plugin_token_job(&name, true),
             Request::Remove(name) => self.plugin_remove(&name),
             Request::ClearLog => {
                 self.plugin_log_clear();
@@ -1078,6 +1533,8 @@ impl App {
             .as_ref()
             .is_some_and(|dialog| dialog.category == settings_ui::Category::Plugins)
         {
+            // Asked again when the page shows up next time.
+            self.plugins.tokens_checked = false;
             return;
         }
         let data = self.plugin_snapshot();
@@ -1116,6 +1573,24 @@ impl App {
                     },
                     requested: manifest.rights.clone(),
                     granted: plugin.installed.grants.rights.clone(),
+                    hosts: manifest.network.iter().map(HostEntry::id).collect(),
+                    approved: plugin.installed.grants.hosts.clone(),
+                    secret: manifest
+                        .secret
+                        .as_ref()
+                        .map(|spec| settings_plugins::SecretRow {
+                            label: spec.label_in(lang).to_owned(),
+                            hosts: spec.hosts.iter().map(HostEntry::id).collect(),
+                            status: self
+                                .plugins
+                                .token_states
+                                .get(plugin.name())
+                                .cloned()
+                                .unwrap_or(TokenStatus::Checking),
+                        }),
+                    publishes: self.plugin_publish_rows(manifest),
+                    reads: self.plugin_read_rows(manifest),
+                    approved_reads: plugin.installed.grants.reads.clone(),
                 }
             })
             .collect();
@@ -1144,6 +1619,17 @@ impl App {
                 rights: manifest.rights.clone(),
                 defaults: self.plugin_review_defaults(),
                 imported,
+                hosts: manifest.network.iter().map(HostEntry::id).collect(),
+                default_hosts: self.plugin_review_default_hosts(),
+                secret: manifest.secret.as_ref().map(|spec| {
+                    (
+                        spec.label_in(lang).to_owned(),
+                        spec.hosts.iter().map(HostEntry::id).collect(),
+                    )
+                }),
+                publishes: self.plugin_publish_rows(manifest),
+                reads: self.plugin_read_rows(manifest),
+                default_reads: self.plugin_review_default_reads(),
             }
         });
         let mut log = self.plugin_log();
@@ -1168,6 +1654,48 @@ impl App {
                 .map(|error| plugin::shown(error, 300)),
             log,
         }
+    }
+
+    /// The channels `manifest` publishes: full name and description (as the page shows them).
+    fn plugin_publish_rows(&self, manifest: &plugin::manifest::Manifest) -> Vec<(String, String)> {
+        let lang = crate::i18n::language();
+        manifest
+            .channels
+            .iter()
+            .map(|def| {
+                (
+                    manifest.channel_id(def),
+                    plugin::shown(
+                        def.description_in(lang),
+                        plugin::manifest::MAX_CHANNEL_DESCRIPTION,
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    /// The channels of other plugins `manifest` reads, with the title of their plugin if it is
+    /// installed.
+    fn plugin_read_rows(
+        &self,
+        manifest: &plugin::manifest::Manifest,
+    ) -> Vec<settings_plugins::ReadRow> {
+        manifest
+            .reads
+            .iter()
+            .map(|channel| {
+                let publisher = channel.split('.').next().unwrap_or_default().to_owned();
+                let title = self
+                    .plugins
+                    .find(&publisher)
+                    .map(|plugin| plugin::shown(plugin.title(), plugin::manifest::MAX_TITLE));
+                settings_plugins::ReadRow {
+                    channel: channel.clone(),
+                    publisher,
+                    title,
+                }
+            })
+            .collect()
     }
 
     /// Reads and checks a plugin file for the install review (in the background; the module is
@@ -1233,12 +1761,61 @@ impl App {
         }
     }
 
-    /// Installs the reviewed plugin with the rights `granted`, then loads the plugins again. An
-    /// unsigned plugin or a changed key needs `acknowledged` (the user ticked "I trust this
-    /// plugin" in the review); without it nothing is installed.
+    /// The servers of the reviewed plugin that are approved before the user changes anything:
+    /// none, but an update signed with the installed version's key keeps the ones approved for
+    /// it. An unsigned file or another key starts with every server off, as a new plugin does.
+    pub(crate) fn plugin_review_default_hosts(&self) -> BTreeSet<String> {
+        let Some(review) = &self.plugins.review else {
+            return BTreeSet::new();
+        };
+        let Some(installed) = self.plugins.find(&review.manifest.name) else {
+            return BTreeSet::new();
+        };
+        if review.trust.is_danger() || review.trust.key() != installed.installed.key.as_deref() {
+            return BTreeSet::new();
+        }
+        review
+            .manifest
+            .network
+            .iter()
+            .map(HostEntry::id)
+            .filter(|id| installed.installed.grants.hosts.contains(id))
+            .collect()
+    }
+
+    /// The channels of other plugins the reviewed plugin may read before the user changes
+    /// anything: all of them (reading is low-risk), but an update keeps the ones revoked for the
+    /// installed version off.
+    pub(crate) fn plugin_review_default_reads(&self) -> BTreeSet<String> {
+        let Some(review) = &self.plugins.review else {
+            return BTreeSet::new();
+        };
+        let installed = self
+            .plugins
+            .find(&review.manifest.name)
+            .map(|plugin| &plugin.installed);
+        review
+            .manifest
+            .reads
+            .iter()
+            .filter(|id| {
+                installed.is_none_or(|installed| {
+                    !installed.manifest.reads.contains(*id) || installed.grants.reads.contains(*id)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Installs the reviewed plugin with the rights `granted`, the approved servers `hosts` and
+    /// the approved channels `reads`, then loads the plugins again. An unsigned plugin or a
+    /// changed key needs `acknowledged` (the user ticked "I trust this plugin" in the review);
+    /// without it nothing is installed.
     pub(crate) fn plugin_install(
         &mut self,
         granted: BTreeSet<Right>,
+        hosts: BTreeSet<String>,
+        reads: BTreeSet<String>,
         acknowledged: bool,
     ) -> Task<Message> {
         let Some(dir) = self.plugins.data_dir.clone() else {
@@ -1255,6 +1832,22 @@ impl App {
         let Some(review) = self.plugins.review.take() else {
             return Task::none();
         };
+        // Where to enter the token, unless the installed version's token stays (it asks for one
+        // too and is signed with the same key, which the token is bound to).
+        let key = secret::key_attr(review.trust.key());
+        let kept = self
+            .plugins
+            .find(&review.manifest.name)
+            .is_some_and(|plugin| {
+                plugin.installed.manifest.secret.is_some()
+                    && secret::key_attr(plugin.installed.key.as_deref()) == key
+            });
+        self.plugins.token_notice = review
+            .manifest
+            .secret
+            .as_ref()
+            .filter(|_| !kept)
+            .map(|_| review.manifest.title_in(crate::i18n::language()).to_owned());
         if review.trust.is_danger() {
             log::warn!(
                 "plugins: installing {} ({})",
@@ -1267,8 +1860,15 @@ impl App {
         }
         Task::perform(
             updater::blocking(move || {
-                install::commit(&review, &granted, &dir, crate::clock::now_secs())
-                    .map(|installed| installed.name().to_owned())
+                install::commit_with(
+                    &review,
+                    &granted,
+                    &hosts,
+                    &reads,
+                    &dir,
+                    crate::clock::now_secs(),
+                )
+                .map(|installed| installed.name().to_owned())
             }),
             |result| {
                 Message::Plugin(Msg::Changed(Arc::new(
@@ -1284,7 +1884,8 @@ impl App {
         self.plugins.review_error = None;
     }
 
-    /// Removes the installed plugin `name`, then loads the plugins again.
+    /// Removes the installed plugin `name` and its token, then loads the plugins again. A token
+    /// that stays in the keyring is told to the user.
     pub(crate) fn plugin_remove(&mut self, name: &str) -> Task<Message> {
         let Some(dir) = self.plugins.data_dir.clone() else {
             return Task::none();
@@ -1292,19 +1893,30 @@ impl App {
         if let Some(runtime) = &self.plugins.runtime {
             runtime.unload(name);
         }
-        let name = name.to_owned();
+        if let Some(plugin) = self.plugins.find_mut(name) {
+            plugin.cancel_exchanges();
+        }
+        self.plugins.board().clear_plugin(name);
+        // Its token goes with it whether or not this version asks for one: an older version may
+        // have saved one. The keyring asks to unlock only if it holds one of the plugin's.
+        let store = self.plugins.store();
+        let owner = name.to_owned();
+        let plugin = name.to_owned();
         Task::perform(
-            updater::blocking(move || {
-                install::remove(&dir, &name)
-                    .map(|()| name)
-                    .map_err(|error| error.to_string())
-            }),
-            |result| {
-                Message::Plugin(Msg::Changed(Arc::new(
-                    result.and_then(std::convert::identity),
-                )))
-            },
+            updater::blocking(move || remove_plugin(&dir, owner, &*store)),
+            |result| result.unwrap_or_else(|error| (Err(error), None)),
         )
+        .then(move |(removed, token)| {
+            let changed = Task::done(Message::Plugin(Msg::Changed(Arc::new(removed))));
+            match token {
+                Some(error) => changed.chain(Task::done(Message::Plugin(Msg::TokenDone {
+                    plugin: plugin.clone(),
+                    saved: false,
+                    result: Arc::new(Err(error)),
+                }))),
+                None => changed,
+            }
+        })
     }
 
     /// Switches plugin `name` on or off (saved in its folder); the plugins are loaded again.
@@ -1324,26 +1936,32 @@ impl App {
     }
 
     /// Grants or revokes `right` of plugin `name` (saved in its folder). A revoked right stops at
-    /// once; network, files and programs are never granted.
+    /// once; files and programs are never granted, and the network right and the right to read
+    /// channels follow the approved servers and channels (they have no switch of their own).
     pub(crate) fn plugin_set_right(&mut self, name: &str, right: Right, on: bool) -> Task<Message> {
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
         };
-        if on && !(right.available() && plugin.installed.manifest.requests(right)) {
+        if matches!(right, Right::Network | Right::ChannelRead)
+            || (on && !plugin.installed.manifest.grantable(right))
+        {
             return Task::none();
         }
-        let mut wanted = plugin.installed.grants.rights.clone();
+        let grants = &mut plugin.installed.grants;
         if on {
-            wanted.insert(right);
+            grants.rights.insert(right);
         } else {
-            wanted.remove(&right);
+            grants.rights.remove(&right);
         }
-        plugin.installed.grants.rights = install::effective(&wanted, &plugin.installed.manifest);
+        grants.limit_to(&plugin.installed.manifest);
         if let Err(error) = install::save_grants(&plugin.installed) {
             self.add_notice(fill(
                 tr("Plugin “{plugin}”: {error}"),
                 &[("plugin", name), ("error", &error.to_string())],
             ));
+        }
+        if right == Right::ChannelPublish && !on {
+            self.plugins.board().clear_plugin(name);
         }
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
@@ -1365,6 +1983,133 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+
+    /// Approves or revokes the server `host` (`HostEntry::id`) of plugin `name` (saved in its
+    /// folder); the network right follows. A revoked server ends the running exchanges at once.
+    pub(crate) fn plugin_set_host(&mut self, name: &str, host: &str, on: bool) {
+        let Some(plugin) = self.plugins.find_mut(name) else {
+            return;
+        };
+        let manifest = &plugin.installed.manifest;
+        let known = manifest.network.iter().any(|entry| entry.id() == host);
+        if on && !(known && manifest.grantable(Right::Network)) {
+            return;
+        }
+        let grants = &mut plugin.installed.grants;
+        if on {
+            grants.hosts.insert(host.to_owned());
+        } else {
+            grants.hosts.remove(host);
+        }
+        grants.limit_to(&plugin.installed.manifest);
+        if !on {
+            plugin.cancel_exchanges();
+        }
+        if let Err(error) = install::save_grants(&plugin.installed) {
+            self.add_notice(fill(
+                tr("Plugin “{plugin}”: {error}"),
+                &[("plugin", name), ("error", &error.to_string())],
+            ));
+        }
+    }
+
+    /// Approves or revokes the channel `channel` (`<plugin>.<channel>`) that plugin `name` reads
+    /// (saved in its folder); the right to read channels follows. Its next request carries only
+    /// what it may read then.
+    pub(crate) fn plugin_set_read(&mut self, name: &str, channel: &str, on: bool) {
+        let Some(plugin) = self.plugins.find_mut(name) else {
+            return;
+        };
+        let manifest = &plugin.installed.manifest;
+        let known = manifest.reads.iter().any(|id| id == channel);
+        if on && !(known && manifest.grantable(Right::ChannelRead)) {
+            return;
+        }
+        let grants = &mut plugin.installed.grants;
+        if on {
+            grants.reads.insert(channel.to_owned());
+        } else {
+            grants.reads.remove(channel);
+        }
+        grants.limit_to(&plugin.installed.manifest);
+        if let Err(error) = install::save_grants(&plugin.installed) {
+            self.add_notice(fill(
+                tr("Plugin “{plugin}”: {error}"),
+                &[("plugin", name), ("error", &error.to_string())],
+            ));
+        }
+    }
+
+    /// Saves the token the user typed for plugin `name` in the keyring (in the background; the
+    /// keyring may ask to be unlocked).
+    pub(crate) fn plugin_set_token(&mut self, name: &str, text: &SecretText) -> Task<Message> {
+        let Some(plugin) = self.plugins.find(name) else {
+            return Task::none();
+        };
+        let (Some(spec), Some(token)) = (&plugin.installed.manifest.secret, text.token()) else {
+            return Task::none();
+        };
+        let label = fill(
+            tr("Patina plugin “{plugin}”: {label}"),
+            &[
+                ("plugin", plugin.title()),
+                ("label", spec.label_in(crate::i18n::language())),
+            ],
+        );
+        let key = secret::key_attr(plugin.installed.key.as_deref());
+        let store = self.plugins.store();
+        let owner = name.to_owned();
+        let plugin = name.to_owned();
+        Task::perform(
+            updater::blocking(move || {
+                store
+                    .set(&owner, &key, &label, &token)
+                    .map_err(|error| error.message())
+            }),
+            move |result| {
+                Message::Plugin(Msg::TokenDone {
+                    plugin: plugin.clone(),
+                    saved: true,
+                    result: Arc::new(result.and_then(std::convert::identity)),
+                })
+            },
+        )
+    }
+
+    /// Removes the token of plugin `name` from the keyring, or (`unlock`) asks the keyring to
+    /// unlock for it. Removing it ends the plugin's running exchanges.
+    pub(crate) fn plugin_token_job(&mut self, name: &str, unlock: bool) -> Task<Message> {
+        let Some(plugin) = self.plugins.find_mut(name) else {
+            return Task::none();
+        };
+        if plugin.installed.manifest.secret.is_none() {
+            return Task::none();
+        }
+        if !unlock {
+            plugin.cancel_exchanges();
+        }
+        let key = secret::key_attr(plugin.installed.key.as_deref());
+        let store = self.plugins.store();
+        let owner = name.to_owned();
+        let plugin = name.to_owned();
+        Task::perform(
+            updater::blocking(move || {
+                let done = if unlock {
+                    store.unlock(&owner, &key)
+                } else {
+                    store.delete(&owner)
+                };
+                done.map_err(|error| error.message())
+            }),
+            move |result| {
+                Message::Plugin(Msg::TokenDone {
+                    plugin: plugin.clone(),
+                    saved: false,
+                    result: Arc::new(result.and_then(std::convert::identity)),
+                })
+            },
+        )
     }
 
     /// The action log, newest first.
@@ -1391,7 +2136,9 @@ impl App {
 
 /// `patina --check-plugin <file>`: checks a plugin file the way an install would (format,
 /// manifest, signature, module) and calls it once per call it offers, without installing it or
-/// touching the installed plugins. Prints a report; the exit code is 0 when all is well.
+/// touching the installed plugins. Requests a plugin asks for are checked against its servers
+/// but never sent: the plugin gets one `fetched` call in which every request failed. Prints a
+/// report; the exit code is 0 when all is well.
 pub(crate) fn check_plugin(file: &Path) -> i32 {
     let bytes = match crate::config::read_capped_to(file, plugin::archive::MAX_ARCHIVE) {
         Ok(bytes) => bytes,
@@ -1412,6 +2159,33 @@ pub(crate) fn check_plugin(file: &Path) -> i32 {
         println!("{line}");
     }
     i32::from(!ok)
+}
+
+/// Removes the files of plugin `name` and then its token (background thread): the plugin's name
+/// or why it stays, and why its token stays if it does. A keyring problem does not keep the
+/// plugin (no keyring: there is no token).
+fn remove_plugin(
+    dir: &Path,
+    name: String,
+    store: &dyn SecretStore,
+) -> (Result<String, String>, Option<String>) {
+    if let Err(error) = install::remove(dir, &name) {
+        return (Err(error.to_string()), None);
+    }
+    let token = match store.delete(&name) {
+        Ok(()) | Err(SecretError::Unavailable) => None,
+        Err(error) => {
+            log::warn!(
+                "plugins: the token of {name} could not be removed: {}",
+                error.message()
+            );
+            Some(fill(
+                tr("Removed, but its token could not be removed from the system keyring: {error}"),
+                &[("error", &error.message())],
+            ))
+        }
+    };
+    (Ok(name), token)
 }
 
 /// The report of `check_plugin`: whether the plugin passed, and the lines to print.
@@ -1453,9 +2227,32 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             rights.join(", ")
         }
     ));
+    if !manifest.network.is_empty() {
+        let hosts: Vec<String> = manifest
+            .network
+            .iter()
+            .map(plugin::net::HostEntry::id)
+            .collect();
+        lines.push(format!("network: {}", hosts.join(", ")));
+    }
+    if let Some(spec) = &manifest.secret {
+        let hosts: Vec<String> = spec.hosts.iter().map(HostEntry::id).collect();
+        lines.push(format!(
+            "token: “{}” in {} for {}",
+            spec.label,
+            spec.header,
+            hosts.join(", ")
+        ));
+    }
+    if !manifest.channels.is_empty() {
+        lines.push(format!("publishes: {}", manifest.published().join(", ")));
+    }
+    if !manifest.reads.is_empty() {
+        lines.push(format!("reads: {}", manifest.reads.join(", ")));
+    }
     let mut ok = true;
     for right in &manifest.rights {
-        if !right.available() {
+        if !manifest.grantable(*right) {
             lines.push(format!(
                 "warning: the right {} is refused by this version of Patina",
                 right.id()
@@ -1463,7 +2260,14 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
         }
     }
     if plugin::powerful(&manifest.rights) {
-        lines.push("note: reads the screen and sends text (a powerful plugin)".to_owned());
+        let what = if manifest.requests(Right::PaneSend) {
+            "sends text"
+        } else {
+            "may send what it read to its servers"
+        };
+        lines.push(format!(
+            "note: reads the screen and {what} (a powerful plugin)"
+        ));
     }
     match &archive.signature {
         Some(sig) => match plugin::trust::verify(sig, archive.manifest.as_bytes(), &archive.wasm) {
@@ -1490,6 +2294,9 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
     if manifest.requests(Right::Status) {
         calls.push(("status".to_owned(), Call::Status));
     }
+    if manifest.refresh_interval > 0 {
+        calls.push(("refresh".to_owned(), Call::Refresh));
+    }
     let reads = manifest.requests(Right::ScreenRead);
     for command in &manifest.commands {
         calls.push((
@@ -1506,7 +2313,7 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
         ));
     }
     for (label, call) in calls {
-        let request = api::request_json(&call, crate::i18n::language());
+        let request = api::request_json(&call, manifest.api, crate::i18n::language());
         let answer = match runtime.call(&manifest.name, request, CALL_TIMEOUT) {
             Ok(answer) => answer,
             Err(error) => {
@@ -1515,6 +2322,29 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
                 continue;
             }
         };
+        let answer = match check_fetch(&manifest, &label, &call, answer, runtime, &mut lines) {
+            Some(answer) => answer,
+            None => {
+                ok = false;
+                continue;
+            }
+        };
+        if manifest.api >= 2 && call.fetch_origin().is_some() {
+            match api::parse_fetch(&answer) {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    lines.push(format!(
+                        "{label}: asks for more requests after they failed (not sent)"
+                    ));
+                    continue;
+                }
+                Err(error) => {
+                    lines.push(format!("error: {label}: fetched: {}", error.message()));
+                    ok = false;
+                    continue;
+                }
+            }
+        }
         match api::parse_output(&call, &answer, &manifest.name, &manifest.title) {
             Ok(Output::Hosts { hosts, dropped }) => lines.push(format!(
                 "{label}: {} host(s), {dropped} left out",
@@ -1548,6 +2378,84 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
     (ok, lines)
 }
 
+/// A fetch answer to `call` in `--check-plugin`: reports the requests (refused ones are
+/// errors), sends none of them and calls the plugin once more with every request failed. The
+/// answer to go on with, or `None` after an error (already reported).
+fn check_fetch(
+    manifest: &plugin::manifest::Manifest,
+    label: &str,
+    call: &Call,
+    answer: Vec<u8>,
+    runtime: &Runtime,
+    lines: &mut Vec<String>,
+) -> Option<Vec<u8>> {
+    let Some(origin) = call.fetch_origin().filter(|_| manifest.api >= 2) else {
+        return Some(answer);
+    };
+    let fetch = match api::parse_fetch(&answer) {
+        Ok(Some(fetch)) => fetch,
+        Ok(None) => return Some(answer),
+        Err(error) => {
+            lines.push(format!("error: {label}: {}", error.message()));
+            return None;
+        }
+    };
+    let mut fine = true;
+    let mut servers: Vec<String> = Vec::new();
+    let rule = manifest.secret.as_ref().map(|spec| TokenRule {
+        header: &spec.header,
+        hosts: &spec.hosts,
+    });
+    for raw in &fetch.requests {
+        match plugin::net::plan(&manifest.network, raw, rule) {
+            Ok(plan) => servers.push(plan.host.id()),
+            Err(_) => {
+                lines.push(format!(
+                    "error: {label}: the request {} is refused (HTTPS to a server of [network] only, GET or POST, allowed headers, the token only to its servers)",
+                    raw.id
+                ));
+                fine = false;
+            }
+        }
+    }
+    lines.push(format!(
+        "{label}: fetch {} request(s) to {} (not sent by --check-plugin)",
+        fetch.requests.len(),
+        if servers.is_empty() {
+            "-".to_owned()
+        } else {
+            servers.join(", ")
+        }
+    ));
+    if !fine {
+        return None;
+    }
+    let fetched = Call::Fetched {
+        origin,
+        command: match call {
+            Call::Command { id, .. } => Some(id.clone()),
+            _ => None,
+        },
+        state: fetch.state,
+        responses: fetch
+            .requests
+            .iter()
+            .map(|raw| api::Response {
+                id: raw.id.clone(),
+                result: Err(plugin::net::FetchError::Failed),
+            })
+            .collect(),
+    };
+    let request = api::request_json(&fetched, manifest.api, crate::i18n::language());
+    match runtime.call(&manifest.name, request, CALL_TIMEOUT) {
+        Ok(answer) => Some(answer),
+        Err(error) => {
+            lines.push(format!("error: {label}: fetched: {}", error.message()));
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -1557,10 +2465,100 @@ mod tests {
 
     use super::{check_report, env_safe_mode, first_line, Kind, Msg, Off, Plugins, State};
     use crate::plugin::actlog::Outcome;
+    use crate::plugin::api::Call;
+    use crate::plugin::exchange;
+    use crate::plugin::net::{FetchError, Fetched, Fetcher, Plan};
     use crate::plugin::{fixtures, CallError, Caller, Right};
     use crate::plugin_rt::Runtime;
     use crate::session::PaneId;
     use crate::{guard, palette_entries, App, Message};
+
+    /// Every request fails: the HTTPS client of the tests unless one brings its own fake.
+    pub(super) struct Offline;
+
+    impl Fetcher for Offline {
+        fn fetch(
+            &self,
+            _: &Plan,
+            _: Option<(&str, &str)>,
+            _: Duration,
+        ) -> Result<Fetched, FetchError> {
+            Err(FetchError::Failed)
+        }
+    }
+
+    /// Answers every request with a small JSON body and keeps the URLs it was asked for.
+    #[derive(Default)]
+    struct Canned {
+        urls: Mutex<Vec<String>>,
+    }
+
+    impl Fetcher for Canned {
+        fn fetch(
+            &self,
+            plan: &Plan,
+            auth: Option<(&str, &str)>,
+            _: Duration,
+        ) -> Result<Fetched, FetchError> {
+            assert!(auth.is_none(), "no token without [secret]");
+            self.urls.lock().unwrap().push(plan.url());
+            Ok(Fetched {
+                status: 200,
+                content_type: b"application/json".to_vec(),
+                location: Vec::new(),
+                body: br#"{"alarms":2}"#.to_vec(),
+            })
+        }
+    }
+
+    /// Answers the calls with these texts in turn (the last one again when they run out) and
+    /// keeps the requests.
+    struct Script {
+        answers: Vec<&'static str>,
+        requests: Mutex<Vec<String>>,
+    }
+
+    impl Script {
+        fn new(answers: &[&'static str]) -> Self {
+            Self {
+                answers: answers.to_vec(),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Caller for Script {
+        fn call(&self, _: &str, input: Vec<u8>, _: Duration) -> Result<Vec<u8>, CallError> {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(String::from_utf8(input).unwrap());
+            let at = (requests.len() - 1).min(self.answers.len() - 1);
+            Ok(self.answers[at].as_bytes().to_vec())
+        }
+    }
+
+    /// A plugin of API 2 with two servers and a refresh call.
+    const NET: &str = "api = 2\nname = \"net\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"network\", \"status\", \"palette\"]\nrefresh_interval = 60\n\n[[command]]\nid = \"go\"\ntitle = \"Go\"\n\n[network]\nhosts = [\"alarms.example.com\", \"other.example\"]\n";
+    const FETCH: &str =
+        r#"{"fetch":[{"id":"a","url":"https://alarms.example.com/v1/alarms"}],"state":"s1"}"#;
+    const SHOW: &str = r#"{"actions":[{"status":{"text":"2 alarms","secs":30}}]}"#;
+
+    /// An app with the plugin `net`, every server approved, the network requests going to
+    /// `fetcher`.
+    fn net_app(fetcher: Arc<dyn Fetcher>) -> App {
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        app.plugins = Plugins::with_fetcher(
+            vec![fixtures::installed_from(NET)],
+            Arc::new(Fake::default()),
+            fetcher,
+        );
+        app
+    }
+
+    fn hosts_of(app: &App, kind: Kind, call: &Call) -> Vec<String> {
+        let job = app.plugin_job("net", kind, call).expect("a job");
+        job.hosts.iter().map(|host| host.id()).collect()
+    }
 
     /// Answers every call with a fixed text and counts the calls.
     #[derive(Default)]
@@ -1862,7 +2860,10 @@ mod tests {
         );
         let snapshot = app.palette_snapshot();
         assert_eq!(snapshot.plugin_commands.len(), 1);
-        assert!(snapshot.plugin_commands[0].powerful);
+        assert_eq!(
+            snapshot.plugin_commands[0].powerful,
+            palette_entries::Powerful::Sends
+        );
         let entries = palette_entries::build(&snapshot);
         drop(snapshot);
         let command = entries
@@ -1870,6 +2871,7 @@ mod tests {
             .find(|entry| entry.id == "plugin:demo:go")
             .expect("the command is offered");
         assert!(command.hint.as_deref().unwrap().contains("demo"));
+        assert!(command.hint.as_deref().unwrap().contains("sends text"));
         assert!(entries
             .iter()
             .any(|entry| entry.id == "plugin-snippet:demo:Uptime"));
@@ -1880,7 +2882,7 @@ mod tests {
         let entries = palette_entries::build(&app.palette_snapshot());
         assert!(!entries.iter().any(|entry| entry.id.starts_with("plugin")));
         assert!(app.plugin_snippet("demo", "Uptime").is_none());
-        // Network, files and programs are never granted.
+        // Files and programs are never granted; the network right has no switch of its own.
         let _ = app.plugin_set_right("demo", Right::Network, true);
         assert!(!app.plugins.list[0].installed.has(Right::Network));
     }
@@ -2044,9 +3046,19 @@ mod tests {
         let shown = snapshot.review.expect("the page shows the review");
         assert_eq!(shown.source, "/x/other.patina-plugin");
         assert!(!shown.defaults.contains(&Right::PaneSend), "sensitive: off");
-        let _ = app.plugin_install([Right::Palette].into(), false);
+        let _ = app.plugin_install(
+            [Right::Palette].into(),
+            Default::default(),
+            Default::default(),
+            false,
+        );
         assert!(app.plugins.review.is_some(), "not without the tick");
-        let _ = app.plugin_install([Right::Palette].into(), true);
+        let _ = app.plugin_install(
+            [Right::Palette].into(),
+            Default::default(),
+            Default::default(),
+            true,
+        );
         assert!(app.plugins.review.is_none(), "installing");
     }
 
@@ -2085,6 +3097,16 @@ mod tests {
                 r#"{"actions":[{"status":{"text":"Nothing selected","secs":5}}]}"#,
                 true,
             ),
+            (
+                include_str!("../examples/plugins/alarm-feed/manifest.toml"),
+                r#"{"actions":[{"publish":{"channel":"alarms","data":{"count":2,"hosts":["cam-7.example.org"]}}}]}"#,
+                false,
+            ),
+            (
+                include_str!("../examples/plugins/alarm-hint/manifest.toml"),
+                r#"{"hosts":[{"name":"cam-7.example.org"}],"actions":[{"status":{"text":"2 open alarms: cam-7","secs":35}}]}"#,
+                false,
+            ),
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
             assert_eq!(crate::plugin::powerful(&parsed.rights), powerful);
@@ -2113,5 +3135,827 @@ mod tests {
         assert!(!ok, "{lines:?}");
         let (ok, _) = check_report(b"not an archive", &runtime);
         assert!(!ok);
+    }
+    #[test]
+    fn only_approved_servers_reach_a_job_and_revoking_one_ends_the_exchanges() {
+        let mut app = net_app(Arc::new(Offline));
+        assert_eq!(
+            hosts_of(&app, Kind::Status, &Call::Status),
+            ["alarms.example.com", "other.example"]
+        );
+        // A snippets call never fetches: it is made as for API 1, without servers.
+        let job = app
+            .plugin_job("net", Kind::Snippets, &Call::Snippets)
+            .unwrap();
+        assert!(job.hosts.is_empty() && job.api == 1);
+        let old = app.plugins.list[0].cancel.clone();
+        app.plugin_set_host("net", "other.example", false);
+        assert!(
+            old.load(std::sync::atomic::Ordering::Relaxed),
+            "running exchanges end"
+        );
+        assert!(!app.plugins.list[0]
+            .cancel
+            .load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(
+            hosts_of(&app, Kind::Refresh, &Call::Refresh),
+            ["alarms.example.com"]
+        );
+        // Only servers of the manifest can be approved.
+        app.plugin_set_host("net", "evil.example", true);
+        assert!(!app.plugins.list[0]
+            .installed
+            .grants
+            .hosts
+            .contains("evil.example"));
+        // Without any server the network right is gone, and so are the servers of every job.
+        app.plugin_set_host("net", "alarms.example.com", false);
+        assert!(!app.plugins.list[0].installed.has(Right::Network));
+        assert!(hosts_of(&app, Kind::Status, &Call::Status).is_empty());
+        app.plugin_set_host("net", "alarms.example.com", true);
+        assert!(app.plugins.list[0].installed.has(Right::Network));
+        assert_eq!(
+            hosts_of(&app, Kind::Status, &Call::Status),
+            ["alarms.example.com"]
+        );
+        // Saving fails in the tests (no folder): the user hears of it.
+        assert!(!app.notices.is_empty());
+        // A plugin that is not running has no servers.
+        app.plugins.list[0].state = State::Suspended;
+        assert!(hosts_of(&app, Kind::Status, &Call::Status).is_empty());
+    }
+
+    #[test]
+    fn refresh_calls_come_when_due_one_at_a_time() {
+        let mut app = net_app(Arc::new(Offline));
+        let now = Instant::now();
+        app.plugins.list[0].next_refresh = Some(now);
+        let _ = app.plugin_tick(now);
+        assert!(app.plugins.list[0].refresh_busy);
+        assert_eq!(
+            app.plugins.list[0].next_refresh,
+            Some(now + Duration::from_secs(60))
+        );
+        // Not again while it is out, even when due.
+        let later = now + Duration::from_secs(61);
+        let _ = app.plugin_tick(later);
+        assert_eq!(
+            app.plugins.list[0].next_refresh,
+            Some(now + Duration::from_secs(60))
+        );
+        let _ = app.update(Message::Plugin(Msg::Reply {
+            plugin: "net".to_owned(),
+            kind: Kind::Refresh,
+            pane: None,
+            result: Ok(SHOW.as_bytes().to_vec()),
+        }));
+        assert!(!app.plugins.list[0].refresh_busy);
+        assert_eq!(app.w.plugin_hint.as_ref().unwrap().text, "2 alarms");
+        let _ = app.plugin_tick(later);
+        assert!(app.plugins.list[0].refresh_busy);
+        // A failed refresh call is logged with the network right.
+        let _ = app.update(Message::Plugin(Msg::Reply {
+            plugin: "net".to_owned(),
+            kind: Kind::Refresh,
+            pane: None,
+            result: Err(CallError::Timeout),
+        }));
+        assert_eq!(outcomes(&app, Right::Network), [Outcome::Failed]);
+    }
+
+    #[test]
+    fn an_exchange_fetches_from_the_approved_server_and_its_answer_shows() {
+        let canned = Arc::new(Canned::default());
+        let mut app = net_app(canned.clone());
+        let script = Script::new(&[FETCH, SHOW]);
+        let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+        let result = exchange::run(job, &script, Some(&*canned), app.plugins.log.as_ref());
+        assert_eq!(
+            *canned.urls.lock().unwrap(),
+            ["https://alarms.example.com/v1/alarms"]
+        );
+        let requests = script.requests.lock().unwrap().clone();
+        assert_eq!(requests.len(), 2);
+        let fetched: serde_json::Value = serde_json::from_str(&requests[1]).unwrap();
+        assert_eq!(fetched["call"], "fetched");
+        assert_eq!(fetched["for"], "status");
+        assert_eq!(fetched["state"], "s1");
+        assert_eq!(fetched["responses"][0]["status"], 200);
+        assert_eq!(fetched["responses"][0]["body"], r#"{"alarms":2}"#);
+        let _ = app.update(Message::Plugin(Msg::Reply {
+            plugin: "net".to_owned(),
+            kind: Kind::Status,
+            pane: None,
+            result,
+        }));
+        assert_eq!(app.w.plugin_hint.as_ref().unwrap().text, "2 alarms");
+        let entry = app
+            .plugin_log()
+            .into_iter()
+            .find(|entry| entry.right == Right::Network)
+            .expect("the request is logged");
+        assert_eq!(entry.outcome, Outcome::Ok);
+        let net = entry.net.expect("with server, status and size");
+        assert_eq!(net.host.as_deref(), Some("alarms.example.com"));
+        assert_eq!(net.status, Some(200));
+        assert!(!net.token);
+    }
+
+    #[test]
+    fn network_errors_never_suspend_a_plugin_but_bad_fetch_answers_do() {
+        let mut app = net_app(Arc::new(Offline));
+        for _ in 0..3 {
+            let script = Script::new(&[FETCH, SHOW]);
+            let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+            let result = exchange::run(job, &script, Some(&Offline), app.plugins.log.as_ref());
+            let fetched = script.requests.lock().unwrap()[1].clone();
+            assert!(fetched.contains(r#""error":"failed""#), "{fetched}");
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "net".to_owned(),
+                kind: Kind::Status,
+                pane: None,
+                result,
+            }));
+        }
+        assert_eq!(app.plugins.list[0].state, State::Running);
+        app.plugins.list[0].next_refresh = Some(Instant::now());
+        let old = app.plugins.list[0].cancel.clone();
+        // No request at all, a request beside actions, two with one id: the plugin's own failure.
+        for bad in [
+            r#"{"fetch":[]}"#,
+            r#"{"fetch":[{"id":"a","url":"https://alarms.example.com/"}],"actions":[]}"#,
+            r#"{"fetch":[{"id":"a","url":"https://alarms.example.com/"},{"id":"a","url":"https://alarms.example.com/"}]}"#,
+        ] {
+            let script = Script::new(&[bad]);
+            let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+            let result = exchange::run(job, &script, Some(&Offline), app.plugins.log.as_ref());
+            assert!(matches!(result, Err(CallError::BadOutput(_))), "{bad}");
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "net".to_owned(),
+                kind: Kind::Status,
+                pane: None,
+                result,
+            }));
+        }
+        assert_eq!(app.plugins.list[0].state, State::Suspended);
+        assert!(old.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(app.plugins.list[0].next_refresh.is_none());
+    }
+
+    #[test]
+    fn the_check_never_sends_and_reports_the_requests() {
+        let runtime = Runtime::start().unwrap();
+        let manifest = NET.replace("\"palette\"]", "\"palette\", \"screen.read\"]");
+        let file = fixtures::unsigned(&manifest, &fixtures::answer_wasm(FETCH));
+        let (ok, lines) = check_report(&file, &runtime);
+        assert!(ok, "{lines:?}");
+        assert!(lines
+            .iter()
+            .any(|line| line == "network: alarms.example.com, other.example"));
+        assert!(lines.iter().any(|line| {
+            line
+            == "note: reads the screen and may send what it read to its servers (a powerful plugin)"
+        }));
+        for label in ["status", "refresh", "command go"] {
+            assert!(
+                lines.iter().any(|line| *line
+                    == format!(
+                        "{label}: fetch 1 request(s) to alarms.example.com (not sent by --check-plugin)"
+                    )),
+                "{lines:?}"
+            );
+            assert!(lines.iter().any(|line| *line
+                == format!("{label}: asks for more requests after they failed (not sent)")));
+        }
+        // A server that is not in [network] is an error.
+        let wasm =
+            fixtures::answer_wasm(r#"{"fetch":[{"id":"x","url":"https://evil.example.net/"}]}"#);
+        let (ok, lines) = check_report(&fixtures::unsigned(NET, &wasm), &runtime);
+        assert!(!ok);
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("error: status: the request x is refused")));
+        // A plugin that answers after its failed requests passes.
+        let wasm = fixtures::answer_wasm(SHOW);
+        let (ok, lines) = check_report(&fixtures::unsigned(NET, &wasm), &runtime);
+        assert!(ok, "{lines:?}");
+        assert!(lines.iter().any(|line| line == "refresh: 1 action(s)"));
+    }
+
+    /// A plugin of API 2 that publishes the channel `alarms`, and one that reads it.
+    const FEED: &str = "api = 2\nname = \"feed\"\ntitle = \"Alarm feed\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"channel.publish\", \"status\", \"palette\"]\n\n[[command]]\nid = \"go\"\ntitle = \"Go\"\n\n[[channel]]\nname = \"alarms\"\ndescription = \"Open alarms\"\n";
+    const HINT: &str = "api = 2\nname = \"hint\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Hints.\"\nrights = [\"channel.read\", \"status\", \"hosts\"]\nreads = [\"feed.alarms\", \"other.data\"]\n";
+
+    fn publish(channel: &str, count: u32) -> String {
+        serde_json::json!({"actions": [{"publish": {"channel": channel, "data": {"count": count}}}]})
+            .to_string()
+    }
+
+    fn reply_of(app: &mut App, plugin: &str, kind: Kind, answer: &str) {
+        let _ = app.update(Message::Plugin(Msg::Reply {
+            plugin: plugin.to_owned(),
+            kind,
+            pane: None,
+            result: Ok(answer.as_bytes().to_vec()),
+        }));
+    }
+
+    /// The channels in the status request of `plugin` (`Null` when it carries none).
+    fn channels_of(app: &App, plugin: &str) -> serde_json::Value {
+        let job = app
+            .plugin_job(plugin, Kind::Status, &Call::Status)
+            .expect("a job");
+        let request: serde_json::Value = serde_json::from_slice(&job.request).unwrap();
+        request["channels"].clone()
+    }
+
+    /// The outcomes and counts of the log for `right`, oldest first.
+    fn counted(app: &App, right: Right) -> Vec<(Outcome, Option<u32>)> {
+        let mut list: Vec<_> = app
+            .plugin_log()
+            .into_iter()
+            .filter(|entry| entry.right == right)
+            .map(|entry| (entry.outcome, entry.count))
+            .collect();
+        list.reverse();
+        list
+    }
+
+    #[test]
+    fn channels_carry_what_a_plugin_publishes_to_the_plugins_allowed_to_read_it() {
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        let fake = Arc::new(Fake::default());
+        app.plugins = Plugins::with(
+            vec![
+                fixtures::installed_from(FEED),
+                fixtures::installed_from(HINT),
+            ],
+            fake.clone(),
+        );
+        assert!(app.plugins.list[1].installed.has(Right::ChannelRead));
+        assert_eq!(
+            channels_of(&app, "hint"),
+            serde_json::Value::Null,
+            "nothing yet"
+        );
+        // A status answer publishes; the size is logged, never the data.
+        reply_of(&mut app, "feed", Kind::Status, &publish("alarms", 2));
+        assert_eq!(
+            counted(&app, Right::ChannelPublish),
+            [(Outcome::Ok, Some(11))]
+        );
+        let channels = channels_of(&app, "hint");
+        assert_eq!(channels["feed.alarms"]["data"]["count"], 2);
+        assert!(channels["feed.alarms"]["updated"].as_u64().unwrap() > 0);
+        assert_eq!(counted(&app, Right::ChannelRead), [(Outcome::Ok, Some(1))]);
+        let _ = channels_of(&app, "hint");
+        assert_eq!(counted(&app, Right::ChannelRead).len(), 1, "nothing new");
+        // The publisher gets its own channel, not logged as reading.
+        assert_eq!(channels_of(&app, "feed")["feed.alarms"]["data"]["count"], 2);
+        assert_eq!(counted(&app, Right::ChannelRead).len(), 1);
+        // One value in ten seconds; only declared channels; never from a command.
+        reply_of(&mut app, "feed", Kind::Status, &publish("alarms", 3));
+        reply_of(&mut app, "feed", Kind::Status, &publish("spare", 3));
+        assert_eq!(
+            counted(&app, Right::ChannelPublish)[1..],
+            [(Outcome::RateLimited, None), (Outcome::Refused, None)]
+        );
+        reply_of(&mut app, "feed", Kind::Command, &publish("alarms", 4));
+        assert_eq!(outcomes(&app, Right::Palette), [Outcome::Failed]);
+        assert_eq!(channels_of(&app, "hint")["feed.alarms"]["data"]["count"], 2);
+        // The host source of the reader carries the channels as well.
+        let sources = app.plugin_host_sources();
+        assert_eq!(sources.len(), 1);
+        sources[0].load().unwrap();
+        let calls = fake.calls.lock().unwrap().clone();
+        assert!(
+            calls.iter().any(|call| call.starts_with("hint:")
+                && call.contains(r#""call":"hosts""#)
+                && call.contains(r#""feed.alarms""#)),
+            "{calls:?}"
+        );
+        // Reading follows the approved channels; the right has no switch of its own.
+        let _ = app.plugin_set_right("hint", Right::ChannelRead, false);
+        assert!(app.plugins.list[1].installed.has(Right::ChannelRead));
+        app.plugin_set_read("hint", "evil.data", true);
+        app.plugin_set_read("hint", "feed.alarms", false);
+        app.plugin_set_read("hint", "other.data", false);
+        assert!(!app.plugins.list[1].installed.has(Right::ChannelRead));
+        assert_eq!(channels_of(&app, "hint"), serde_json::Value::Null);
+        app.plugin_set_read("hint", "feed.alarms", true);
+        assert!(app.plugins.list[1].installed.has(Right::ChannelRead));
+        assert_eq!(
+            app.plugins.list[1].installed.grants.reads,
+            ["feed.alarms".to_owned()].into()
+        );
+        assert!(!channels_of(&app, "hint").is_null());
+        // The page shows both sides.
+        let snapshot = app.plugin_snapshot();
+        assert_eq!(
+            snapshot.rows[0].publishes,
+            [("feed.alarms".to_owned(), "Open alarms".to_owned())]
+        );
+        assert_eq!(snapshot.rows[1].reads.len(), 2);
+        assert_eq!(
+            snapshot.rows[1].reads[0].title.as_deref(),
+            Some("Alarm feed")
+        );
+        assert_eq!(snapshot.rows[1].reads[1].publisher, "other");
+        assert_eq!(snapshot.rows[1].reads[1].title, None, "not installed");
+        assert_eq!(
+            snapshot.rows[1].approved_reads,
+            ["feed.alarms".to_owned()].into()
+        );
+        // Revoking the right to publish takes the channels along.
+        let _ = app.plugin_set_right("feed", Right::ChannelPublish, false);
+        assert_eq!(channels_of(&app, "hint"), serde_json::Value::Null);
+        reply_of(&mut app, "feed", Kind::Status, &publish("alarms", 5));
+        assert_eq!(
+            counted(&app, Right::ChannelPublish).last(),
+            Some(&(Outcome::Refused, None))
+        );
+        let _ = app.plugin_set_right("feed", Right::ChannelPublish, true);
+        reply_of(&mut app, "feed", Kind::Status, &publish("alarms", 6));
+        assert_eq!(channels_of(&app, "hint")["feed.alarms"]["data"]["count"], 6);
+        // A suspended plugin takes them along too.
+        for _ in 0..3 {
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "feed".to_owned(),
+                kind: Kind::Status,
+                pane: None,
+                result: Err(CallError::OutOfFuel),
+            }));
+        }
+        assert_eq!(app.plugins.list[0].state, State::Suspended);
+        assert_eq!(channels_of(&app, "hint"), serde_json::Value::Null);
+        // And stopping the plugins empties the board.
+        let feed = app.plugins.list[0].installed.manifest.clone();
+        app.plugins
+            .board()
+            .publish(&feed, "alarms", serde_json::json!(1), Instant::now(), 1)
+            .unwrap();
+        app.stop_plugins();
+        let readable = ["feed.alarms".to_owned()].into();
+        assert!(app
+            .plugins
+            .board()
+            .for_consumer("x", &readable)
+            .0
+            .is_empty());
+    }
+
+    #[test]
+    fn an_update_keeps_revoked_channels_off_and_reads_new_ones() {
+        let dir = crate::test_dir::TempDir::new();
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        let mut hint = fixtures::installed_from(HINT);
+        hint.grants.reads.remove("feed.alarms");
+        hint.grants.limit_to(&hint.manifest);
+        app.plugins = Plugins::with(vec![hint], Arc::new(Fake::default()));
+        app.plugins.data_dir = Some(dir.path().to_owned());
+        let newer = HINT
+            .replace("1.0.0", "1.1.0")
+            .replace("\"other.data\"]", "\"other.data\", \"third.x\"]");
+        let file = fixtures::unsigned(&newer, &fixtures::echo_wasm());
+        let review = crate::plugin::install::inspect_bytes(
+            &file,
+            std::path::Path::new("/x/hint.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        let generation = app.plugins.review_generation;
+        let _ = app.update(Message::Plugin(Msg::Reviewed(
+            generation,
+            Arc::new(Ok(review)),
+        )));
+        assert_eq!(
+            app.plugin_review_default_reads(),
+            ["other.data".to_owned(), "third.x".to_owned()].into()
+        );
+        let shown = app.plugin_snapshot().review.expect("the review");
+        assert_eq!(shown.reads.len(), 3);
+        assert!(shown.reads.iter().all(|read| read.title.is_none()));
+        // A new plugin reads every channel at first.
+        app.plugins.list.clear();
+        assert_eq!(app.plugin_review_default_reads().len(), 3);
+    }
+
+    #[test]
+    fn the_check_names_the_channels() {
+        let runtime = Runtime::start().unwrap();
+        let answer = r#"{"actions":[{"publish":{"channel":"alarms","data":[1]}}]}"#;
+        let file = fixtures::unsigned(FEED, &fixtures::answer_wasm(answer));
+        let (ok, lines) = check_report(&file, &runtime);
+        assert!(
+            lines.iter().any(|line| line == "publishes: feed.alarms"),
+            "{lines:?}"
+        );
+        // The command may not publish: the same answer fails there.
+        assert!(!ok, "{lines:?}");
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("error: command go:")));
+        let file = fixtures::unsigned(HINT, &fixtures::answer_wasm(r#"{"hosts":[]}"#));
+        let (_, lines) = check_report(&file, &runtime);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "reads: feed.alarms, other.data"),
+            "{lines:?}"
+        );
+    }
+
+    /// The `[secret]` of the plugin `net`: a token for alarms.example.com only.
+    const TOKEN: &str = "\n[secret]\nlabel = \"API token\"\nheader = \"Authorization\"\nprefix = \"Bearer \"\nhosts = [\"alarms.example.com\"]\n";
+    /// A request that is to carry the token.
+    const ASK: &str =
+        r#"{"fetch":[{"id":"a","url":"https://alarms.example.com/v1/alarms","secret":true}]}"#;
+
+    /// Answers every request with the token header it got (a server that repeats it) and keeps
+    /// those headers.
+    #[derive(Default)]
+    struct Echo {
+        auth: Mutex<Vec<Option<String>>>,
+    }
+
+    impl Fetcher for Echo {
+        fn fetch(
+            &self,
+            _: &Plan,
+            auth: Option<(&str, &str)>,
+            _: Duration,
+        ) -> Result<Fetched, FetchError> {
+            let header = auth.map(|(name, value)| format!("{name}: {value}"));
+            self.auth.lock().unwrap().push(header.clone());
+            Ok(Fetched {
+                status: 200,
+                content_type: b"text/plain".to_vec(),
+                location: Vec::new(),
+                body: header.unwrap_or_default().into_bytes(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_plugins_token_comes_from_the_keyring_and_goes_with_the_plugin() {
+        use super::remove_plugin;
+        use crate::plugin::exchange::Note;
+        use crate::plugin::secret::{MemoryStore, SecretStore, Token};
+        use crate::settings_plugins::TokenStatus;
+        use crate::settings_ui::{Category, Message as UiMessage};
+        let store = Arc::new(MemoryStore::default());
+        let echo = Arc::new(Echo::default());
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        app.plugins = Plugins::with_fetcher(
+            vec![fixtures::installed_from(&format!("{NET}{TOKEN}"))],
+            Arc::new(Fake::default()),
+            echo.clone(),
+        );
+        app.plugins.set_store(store.clone());
+        // The job knows where the token may go; a call without servers has none.
+        let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+        let secret = job.secret.as_ref().expect("the job has the [secret]");
+        assert_eq!(
+            (
+                secret.header.as_str(),
+                secret.prefix.as_str(),
+                secret.key.as_str()
+            ),
+            ("Authorization", "Bearer ", "unsigned")
+        );
+        let ids: Vec<String> = secret.hosts.iter().map(|host| host.id()).collect();
+        assert_eq!(ids, ["alarms.example.com"]);
+        let snippets = app
+            .plugin_job("net", Kind::Snippets, &Call::Snippets)
+            .unwrap();
+        assert!(snippets.secret.is_none());
+        // No token saved: nothing is sent, the plugin gets an answer and the user a note.
+        let script = Script::new(&[ASK, SHOW]);
+        let ran = exchange::execute(job, &script, Some(&*echo), Some(&*store), None);
+        assert!(ran.result.is_ok());
+        assert_eq!(ran.notes, [Note::SecretMissing]);
+        assert!(echo.auth.lock().unwrap().is_empty());
+        // Each note once per plugin, again after its token changed.
+        let note = || ("net".to_owned(), Note::SecretMissing);
+        app.notices.clear();
+        app.plugins.notes.lock().unwrap().push(note());
+        let _ = app.update(Message::Plugin(Msg::TokenStates(Arc::new(Vec::new()))));
+        assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
+        assert!(app.notices[0].contains("needs its token"));
+        app.notices.clear();
+        app.plugins.notes.lock().unwrap().push(note());
+        let _ = app.update(Message::Plugin(Msg::TokenStates(Arc::new(Vec::new()))));
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        let _ = app.update(Message::Plugin(Msg::TokenDone {
+            plugin: "net".to_owned(),
+            saved: true,
+            result: Arc::new(Ok(())),
+        }));
+        app.plugins.notes.lock().unwrap().push(note());
+        let _ = app.update(Message::Plugin(Msg::TokenStates(Arc::new(Vec::new()))));
+        assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
+        // The page asks the keyring when it shows, and shows what it said.
+        app.open_settings();
+        let _ = app.update(Message::Settings(UiMessage::Select(Category::Plugins)));
+        assert!(app.plugins.tokens_checked);
+        let row = |app: &App| app.plugin_snapshot().rows[0].secret.clone().unwrap();
+        assert_eq!(row(&app).status, TokenStatus::Checking);
+        assert_eq!(
+            (row(&app).label, row(&app).hosts),
+            (
+                "API token".to_owned(),
+                vec!["alarms.example.com".to_owned()]
+            )
+        );
+        let _ = app.update(Message::Plugin(Msg::TokenStates(Arc::new(vec![(
+            "net".to_owned(),
+            TokenStatus::Set,
+        )]))));
+        assert_eq!(row(&app).status, TokenStatus::Set);
+        // With the token: in its header to its server, and never back to the plugin.
+        store
+            .set("net", "unsigned", "label", &Token::new("tok3n").unwrap())
+            .unwrap();
+        let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+        let script = Script::new(&[ASK, SHOW]);
+        let ran = exchange::execute(
+            job,
+            &script,
+            Some(&*echo),
+            Some(&*store),
+            app.plugins.log.as_ref(),
+        );
+        assert!(ran.result.is_ok() && ran.notes.is_empty());
+        assert_eq!(
+            *echo.auth.lock().unwrap(),
+            [Some("Authorization: Bearer tok3n".to_owned())]
+        );
+        let fetched = script.requests.lock().unwrap()[1].clone();
+        assert!(!fetched.contains("tok3n"), "{fetched}");
+        assert!(fetched.contains("Authorization: Bearer •••"), "{fetched}");
+        let entry = app
+            .plugin_log()
+            .into_iter()
+            .find(|entry| entry.right == Right::Network)
+            .unwrap();
+        assert!(entry.net.unwrap().token, "the log says a token went along");
+        // Removing the token ends the plugin's running requests.
+        let old = app.plugins.list[0].cancel.clone();
+        let _ = app.plugin_token_job("net", false);
+        assert!(old.load(std::sync::atomic::Ordering::Relaxed));
+        // Removing the plugin removes its token; without a keyring it goes all the same.
+        let dir = crate::test_dir::TempDir::new();
+        assert_eq!(
+            remove_plugin(dir.path(), "net".into(), &*store),
+            (Ok("net".to_owned()), None)
+        );
+        assert!(store.kept("net").is_empty());
+        let missing = MemoryStore::missing();
+        assert_eq!(
+            remove_plugin(dir.path(), "net".into(), &missing),
+            (Ok("net".to_owned()), None)
+        );
+        store
+            .set("net", "unsigned", "label", &Token::new("tok3n").unwrap())
+            .unwrap();
+        assert!(remove_plugin(dir.path(), "../net".into(), &*store)
+            .0
+            .is_err());
+        assert_eq!(store.kept("net").len(), 1, "kept while the plugin stays");
+        // A locked keyring asks to be unlocked; if the user says no, the plugin goes, the token
+        // stays and the user is told.
+        use std::sync::atomic::Ordering::Relaxed;
+        store.locked.store(true, Relaxed);
+        store.refuse.store(true, Relaxed);
+        let (removed, token) = remove_plugin(dir.path(), "net".into(), &*store);
+        assert_eq!(removed, Ok("net".to_owned()));
+        let token = token.expect("the user hears of the token that stays");
+        assert!(token.contains("could not be removed"), "{token}");
+        assert_eq!(store.kept("net").len(), 1);
+        app.notices.clear();
+        let _ = app.update(Message::Plugin(Msg::TokenDone {
+            plugin: "net".to_owned(),
+            saved: false,
+            result: Arc::new(Err(token)),
+        }));
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("could not be removed")),
+            "{:?}",
+            app.notices
+        );
+        // Said yes: the token goes.
+        store.refuse.store(false, Relaxed);
+        assert_eq!(
+            remove_plugin(dir.path(), "net".into(), &*store),
+            (Ok("net".to_owned()), None)
+        );
+        assert!(store.kept("net").is_empty());
+        // --check-plugin names the token and its servers, and reads none.
+        let runtime = Runtime::start().unwrap();
+        let file = fixtures::unsigned(&format!("{NET}{TOKEN}"), &fixtures::answer_wasm(ASK));
+        let (ok, lines) = check_report(&file, &runtime);
+        assert!(ok, "{lines:?}");
+        assert!(lines
+            .iter()
+            .any(|line| line == "token: “API token” in Authorization for alarms.example.com"));
+        let other = ASK.replace("alarms.example.com", "other.example");
+        let wasm = fixtures::answer_wasm(&other);
+        let (ok, _) = check_report(
+            &fixtures::unsigned(&format!("{NET}{TOKEN}"), &wasm),
+            &runtime,
+        );
+        assert!(!ok, "the token only to its servers");
+    }
+
+    #[test]
+    fn the_install_notice_asks_for_a_token_only_when_the_saved_one_cannot_stay() {
+        let dir = crate::test_dir::TempDir::new();
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        app.plugins = Plugins::with(
+            vec![fixtures::installed_from(&format!("{NET}{TOKEN}"))],
+            Arc::new(Fake::default()),
+        );
+        app.plugins.data_dir = Some(dir.path().to_owned());
+        let review = |name: &str| {
+            let manifest =
+                format!("{NET}{TOKEN}").replace("name = \"net\"", &format!("name = \"{name}\""));
+            let file = fixtures::unsigned(&manifest, &fixtures::echo_wasm());
+            crate::plugin::install::inspect_bytes(
+                &file,
+                std::path::Path::new("/x/plugin.patina-plugin"),
+                dir.path(),
+            )
+            .unwrap()
+        };
+        // An update signed as before (here: unsigned as before) keeps its token: no notice.
+        app.plugins.review = Some(review("net"));
+        let _ = app.plugin_install(
+            [Right::Status].into(),
+            Default::default(),
+            Default::default(),
+            true,
+        );
+        assert!(app.plugins.review.is_none(), "installing");
+        assert_eq!(app.plugins.token_notice, None);
+        // A new plugin is told where its token goes, once the install is done.
+        app.plugins.review = Some(review("feed"));
+        let _ = app.plugin_install(
+            [Right::Status].into(),
+            Default::default(),
+            Default::default(),
+            true,
+        );
+        assert_eq!(app.plugins.token_notice.as_deref(), Some("feed"));
+        app.notices.clear();
+        let _ = app.update(Message::Plugin(Msg::Changed(Arc::new(Ok(
+            "feed".to_owned()
+        )))));
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("needs a token")),
+            "{:?}",
+            app.notices
+        );
+        assert_eq!(app.plugins.token_notice, None);
+    }
+
+    #[test]
+    fn the_page_asks_the_keyring_about_a_new_plugin_once_it_is_loaded() {
+        use super::Startup;
+        use crate::settings_plugins::TokenStatus;
+        use crate::settings_ui::{Category, Message as UiMessage};
+        let dir = crate::test_dir::TempDir::new();
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        app.plugins = Plugins::with(Vec::new(), Arc::new(Fake::default()));
+        app.plugins.data_dir = Some(dir.path().to_owned());
+        // The page shows while no plugin asks for a token: nothing to ask the keyring.
+        app.open_settings();
+        let _ = app.update(Message::Settings(UiMessage::Select(Category::Plugins)));
+        assert!(app.plugins.tokens_checked);
+        // An install is done: the list is loaded again (the old one is not asked about) ...
+        let changed = app.plugin_message(Msg::Changed(Arc::new(Ok("net".to_owned()))));
+        assert_eq!(changed.units(), 1, "only the reload");
+        // ... and the keyring is asked about the plugins of the new list.
+        let startup = Startup {
+            plugins: vec![(fixtures::installed_from(&format!("{NET}{TOKEN}")), None)],
+            ..Startup::default()
+        };
+        let generation = app.plugins.generation;
+        let loaded = app.plugin_message(Msg::Loaded(generation, Arc::new(startup)));
+        assert_eq!(loaded.units(), 1, "the keyring is asked");
+        assert!(app.plugins.tokens_checked);
+        let row = app.plugin_snapshot().rows[0].secret.clone().unwrap();
+        assert_eq!(row.status, TokenStatus::Checking);
+    }
+
+    #[test]
+    fn a_stopped_exchange_is_no_failure_and_tells_nothing() {
+        let mut app = net_app(Arc::new(Offline));
+        app.w.toast = None;
+        app.notices.clear();
+        for _ in 0..4 {
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "net".to_owned(),
+                kind: Kind::Command,
+                pane: None,
+                result: Err(CallError::Cancelled),
+            }));
+        }
+        assert_eq!(app.plugins.list[0].state, State::Running);
+        assert!(app.w.toast.is_none(), "no toast");
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        assert_eq!(outcomes(&app, Right::Palette), [Outcome::Refused; 4]);
+    }
+
+    #[test]
+    fn an_update_keeps_the_approved_servers_only_when_signed_with_the_same_key() {
+        use crate::plugin::trust::Trust;
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = net_app(Arc::new(Offline));
+        app.plugins.list[0].installed.key = Some("K1".to_owned());
+        let file = fixtures::unsigned(&NET.replace("1.0.0", "1.1.0"), &fixtures::echo_wasm());
+        let mut review = crate::plugin::install::inspect_bytes(
+            &file,
+            std::path::Path::new("/x/net.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        let both: std::collections::BTreeSet<String> =
+            ["alarms.example.com".to_owned(), "other.example".to_owned()].into();
+        for (trust, kept) in [
+            (Trust::Known { key: "K1".into() }, true),
+            (
+                Trust::Changed {
+                    old: "K1".into(),
+                    new: "K2".into(),
+                },
+                false,
+            ),
+            (Trust::NewKey { key: "K2".into() }, false),
+            (Trust::Unsigned { was_signed: true }, false),
+        ] {
+            review.trust = trust.clone();
+            app.plugins.review = Some(review.clone());
+            let expected = if kept {
+                both.clone()
+            } else {
+                Default::default()
+            };
+            assert_eq!(app.plugin_review_default_hosts(), expected, "{trust:?}");
+            let shown = app.plugin_snapshot().review.expect("the review");
+            assert_eq!(shown.default_hosts, expected, "{trust:?}");
+        }
+        // An unsigned plugin replaced by an unsigned file: every server starts off as well.
+        app.plugins.list[0].installed.key = None;
+        review.trust = Trust::Unsigned { was_signed: false };
+        app.plugins.review = Some(review);
+        assert!(app.plugin_review_default_hosts().is_empty());
+    }
+
+    #[test]
+    fn the_palette_says_why_a_plugin_is_powerful() {
+        use palette_entries::Powerful;
+        let rights = |list: &[Right]| -> std::collections::BTreeSet<Right> {
+            list.iter().copied().collect()
+        };
+        for (list, powerful) in [
+            (&[Right::ScreenRead, Right::Palette][..], Powerful::No),
+            (&[Right::PaneSend, Right::Network][..], Powerful::No),
+            (&[Right::ScreenRead, Right::PaneSend][..], Powerful::Sends),
+            (&[Right::ScreenRead, Right::Network][..], Powerful::Network),
+            (
+                &[Right::ScreenRead, Right::PaneSend, Right::Network][..],
+                Powerful::SendsAndNetwork,
+            ),
+        ] {
+            assert_eq!(Powerful::of(&rights(list)), powerful, "{list:?}");
+        }
+        // Screen reading and an approved server: the command names that, not typing.
+        let manifest = NET.replace("\"status\"", "\"screen.read\"");
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        app.plugins = Plugins::with(
+            vec![fixtures::installed_from(&manifest)],
+            Arc::new(Fake::default()),
+        );
+        let snapshot = app.palette_snapshot();
+        assert_eq!(snapshot.plugin_commands[0].powerful, Powerful::Network);
+        let entries = palette_entries::build(&snapshot);
+        drop(snapshot);
+        let hint = entries
+            .iter()
+            .find(|entry| entry.id == "plugin:net:go")
+            .and_then(|entry| entry.hint.clone())
+            .expect("the command is offered");
+        assert!(hint.contains("can send it to its servers"), "{hint}");
+        assert!(!hint.contains("sends text"), "{hint}");
     }
 }

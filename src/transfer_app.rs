@@ -719,7 +719,12 @@ mod tests {
         // Nothing the other device granted: nothing is on, not even the harmless right.
         reviewed(&mut app, &plugins[1], &file);
         assert!(app.plugin_review_defaults().is_empty());
-        let _ = app.plugin_install(rights(&[Right::Palette]), true);
+        let _ = app.plugin_install(
+            rights(&[Right::Palette]),
+            BTreeSet::new(),
+            BTreeSet::new(),
+            true,
+        );
         let _ = app.update(Message::Plugin(plugin_app::Msg::Changed(Arc::new(Err(
             "disk full".into(),
         )))));

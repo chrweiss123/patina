@@ -1,0 +1,29 @@
+# A source plugin: fetches the open alarms from a server every minute, with an API token that
+# Patina keeps in the system keyring and adds to the request (the plugin never sees it), and
+# publishes a summary in its channel "alarms" for other plugins. It shows nothing itself; the
+# example "alarm-hint" does. alarms.example.com stands for your own monitoring server.
+api = 2
+name = "alarm-feed"
+version = "0.1.0"
+title = "Alarm feed"
+title_de = "Alarm-Feed"
+author = "Patina examples"
+description = "Fetches the open alarms from alarms.example.com every minute and publishes them for other plugins."
+description_de = "Holt jede Minute die offenen Alarme von alarms.example.com und veröffentlicht sie für andere Plugins."
+rights = ["network", "channel.publish"]
+refresh_interval = 60
+
+[network]
+hosts = ["alarms.example.com"]
+
+[secret]
+label = "API token"
+label_de = "API-Token"
+header = "Authorization"
+prefix = "Bearer "
+hosts = ["alarms.example.com"]
+
+[[channel]]
+name = "alarms"
+description = "Open alarms: count and affected hosts"
+description_de = "Offene Alarme: Anzahl und betroffene Hosts"

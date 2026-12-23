@@ -93,11 +93,11 @@ fn wat_bytes(bytes: &[u8]) -> String {
 }
 
 /// A plugin module that answers every call with `answer` (a test plugin for any right: the
-/// answer decides what it does). Memory: 4 pages; requests are written from offset 64 KiB.
+/// answer decides what it does). Memory: 8 pages; requests are written from offset 64 KiB.
 pub fn answer_wasm(answer: &str) -> Vec<u8> {
     wat::parse_str(format!(
         r#"(module
-            (memory (export "memory") 4)
+            (memory (export "memory") 8)
             (global $next (mut i32) (i32.const 65536))
             (data (i32.const 16) "{data}")
             (func (export "patina_alloc") (param $len i32) (result i32)
@@ -117,7 +117,7 @@ pub fn answer_wasm(answer: &str) -> Vec<u8> {
 pub fn echo_wasm() -> Vec<u8> {
     wat::parse_str(
         r#"(module
-            (memory (export "memory") 4)
+            (memory (export "memory") 8)
             (global $next (mut i32) (i32.const 1024))
             (func (export "patina_alloc") (param $len i32) (result i32)
                 (local $p i32)
@@ -135,16 +135,28 @@ pub fn echo_wasm() -> Vec<u8> {
 /// An installed, enabled plugin `name` (unsigned, in no real folder) asking for `rights` (ids),
 /// all of them granted, with these commands (ids): for tests of the app glue and stress tests.
 pub fn installed(name: &str, rights: &[&str], commands: &[&str]) -> super::install::Installed {
-    let manifest =
-        super::manifest::parse(&manifest(name, rights, commands)).expect("valid manifest");
-    let rights = manifest.rights.iter().copied().collect();
+    installed_from(&manifest(name, rights, commands))
+}
+
+/// An installed, enabled plugin with this manifest, everything it asks for granted (every
+/// server of its `[network]` and every channel of its `reads` too).
+pub fn installed_from(text: &str) -> super::install::Installed {
+    let manifest = super::manifest::parse(text).expect("valid manifest");
+    let mut grants = super::install::Grants {
+        enabled: true,
+        rights: manifest.rights.iter().copied().collect(),
+        hosts: manifest
+            .network
+            .iter()
+            .map(super::net::HostEntry::id)
+            .collect(),
+        reads: manifest.reads.iter().cloned().collect(),
+        installed: 0,
+    };
+    grants.limit_to(&manifest);
     super::install::Installed {
-        dir: std::path::PathBuf::from("/nonexistent/patina-test-plugins").join(name),
-        grants: super::install::Grants {
-            enabled: true,
-            rights: super::install::effective(&rights, &manifest),
-            installed: 0,
-        },
+        dir: std::path::PathBuf::from("/nonexistent/patina-test-plugins").join(&manifest.name),
+        grants,
         manifest,
         key: None,
     }

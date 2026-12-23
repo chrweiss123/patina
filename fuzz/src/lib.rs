@@ -141,6 +141,6 @@ pub use export::export_file;
 pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
-pub use plugin_files::{plugin_archive, plugin_manifest, plugin_output};
+pub use plugin_files::{plugin_archive, plugin_fetch, plugin_manifest, plugin_output};
 pub use readings::meter;
 pub use stream::terminal;

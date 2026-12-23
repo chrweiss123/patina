@@ -45,6 +45,7 @@ mod i18n;
 mod icons;
 mod instance;
 mod keymap;
+mod keyring;
 mod keys;
 mod layouts;
 mod linkcard;
@@ -69,6 +70,7 @@ mod panename;
 mod picker;
 mod plugin;
 mod plugin_app;
+mod plugin_net;
 mod plugin_rt;
 mod portal;
 mod profile_menu;
@@ -109,6 +111,8 @@ mod terminal_settings;
 mod test_dir;
 #[cfg(test)]
 mod test_env;
+#[cfg(test)]
+mod test_https;
 mod theme;
 mod themefile;
 mod ticker;
@@ -3871,7 +3875,9 @@ impl App {
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
         };
-        Task::batch([task, reveal])
+        // The Plugins page asks the keyring where the tokens stand when it shows up.
+        let tokens = self.plugin_token_check();
+        Task::batch([task, reveal, tokens])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.

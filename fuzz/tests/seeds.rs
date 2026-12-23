@@ -215,3 +215,8 @@ fn broadcast_filter() {
 fn export_file() {
     run("export_file", patina_fuzz::export_file);
 }
+
+#[test]
+fn plugin_fetch() {
+    run("plugin_fetch", patina_fuzz::plugin_fetch);
+}
