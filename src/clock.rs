@@ -114,6 +114,13 @@ pub fn fmt_hm(unix: u64, offset: i32) -> String {
     format!("{hour:02}:{minute:02}")
 }
 
+/// `14:05:09` for `unix` shifted by `offset` seconds.
+pub fn fmt_hms(unix: u64, offset: i32) -> String {
+    let shifted = (unix as i64).saturating_add(i64::from(offset)).max(0) as u64;
+    let (_, _, _, hour, minute, second) = civil(shifted);
+    format!("{hour:02}:{minute:02}:{second:02}")
+}
+
 /// The short name shown next to a time: `UTC`, or the offset of local time like `+01`
 /// (`+05:30` where it is not whole hours).
 pub fn zone_caption(zone: ClockZone, unix: u64) -> String {
@@ -161,6 +168,10 @@ mod tests {
         assert_eq!(fmt_hm(unix + 20 * 3600 + 45 * 60, 0), "00:00");
         // Before the epoch after the shift: clamped, no panic.
         assert_eq!(fmt_hm(10, -3600), "00:00");
+        // With seconds.
+        assert_eq!(fmt_hms(unix + 9, 0), "03:15:09");
+        assert_eq!(fmt_hms(unix + 59, 5 * 3600 + 1800), "08:45:59");
+        assert_eq!(fmt_hms(10, -3600), "00:00:00");
     }
 
     #[test]

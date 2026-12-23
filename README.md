@@ -1047,6 +1047,33 @@ Hosts and groups:
   host its active pane is connected to (opened as a host, or `ssh` typed in the
   shell), and the shell's title again when the connection ends.
 
+Display and control:
+
+- **Dim inactive panes**: in a tab with several panes, the text of the panes
+  without the focus fades toward the background (strength 10 to 70 %).
+- **Start time at command blocks**: the time each command started, at the right
+  end of its prompt line (with its duration when it ran long), in the zone of
+  the meter's clock (`[meter] clock`, UTC or local). Needs the shell integration.
+- **Progress in the tab**: programs that report progress with `OSC 9;4` (as
+  for Windows Terminal and ConEmu) show a thin bar at the top of their tab:
+  green with the share done, red after an error, copper while paused, faint
+  across the tab without a percentage. It goes when the program clears it, the
+  command finishes or nothing came for 15 minutes.
+- **Visual bell**: the bell lights the pane up briefly (at most once a second)
+  and puts a bell on its tab while the tab is in the background. Never a sound.
+- **Focus follows the mouse**: the pane under the pointer gets the keyboard
+  focus after 150 ms, not while you drag, a menu or dialog is open or you type
+  in a search bar or name field. It never switches tabs or windows.
+- **Zoom panes with Ctrl+mouse wheel**: only the pane under the pointer changes
+  its text size (also over programs that use the mouse); "Reset pane zoom" in
+  the palette goes back, Ctrl+0 and the other zoom keys stay for the window.
+  Pane zooms are not saved.
+- **Ask before closing running programs**: closing a pane, tab or window asks
+  first while a program other than the shell runs there (`vim`, `top`, an `ssh`
+  typed in the shell) and names it. A protected tab asks one question for
+  both. In a pane opened for a host the connection itself is the program, so
+  only something ssh put in front of it would ask.
+
 Copying never includes text a program hid (SGR 8): hidden cells are copied as
 blanks, with or without the extras.
 
@@ -1224,6 +1251,8 @@ clean_paste = false        # typographic quotes, dashes and odd spaces become pl
 putty_mode = false         # select = copy, right click = paste, Shift+right click = menu
 ctrl_click_hosts = false   # Ctrl+click a host name or IP: quick connect filled in, never connects
 word_boundaries = "default" # "default", "hosts" (host names with - and . whole), "custom"
+dim_inactive_panes = false # dim the panes without the focus (dim_strength = 10..70, default 30)
+confirm_close_running = false # closing asks while a program other than the shell runs
 ```
 
 | Key                          | Default         | Meaning                                              |

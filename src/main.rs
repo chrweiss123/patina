@@ -56,6 +56,7 @@ mod picker;
 mod portal;
 mod profile_menu;
 mod profiles;
+mod progress;
 mod recorder;
 mod schemes;
 mod search;
@@ -418,6 +419,15 @@ struct Pane {
     /// Window position of the drawing area's top-left corner, set when it is drawn (`None`:
     /// not drawn yet). The keyboard opens the context menu at the text cursor from it.
     origin: std::cell::Cell<Option<iced::Point>>,
+    /// When the visual bell last lit the pane up (it lights up for `BELL_FLASH`, at most
+    /// once per `BELL_COOLDOWN`).
+    bell_at: Option<Instant>,
+    /// The progress its program reported, and when (extra "Progress in the tab").
+    progress: Option<(progress::Progress, Instant)>,
+    /// Points its text is larger (or smaller) than the window's ("Zoom panes with Ctrl+mouse
+    /// wheel"; not saved), and the cell size for that (`None` without a zoom of its own).
+    zoom: i8,
+    own_metrics: Option<CellMetrics>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -453,6 +463,8 @@ struct Tab {
     /// The saved layouts this tab was opened from or saved into. With "On start: Both" the
     /// session leaves out the tabs of the start layout: it brings them back itself.
     layouts: Vec<layouts::LayoutId>,
+    /// The bell rang in one of its panes while it was in the background (cleared when shown).
+    bell: bool,
 }
 
 impl Tab {
@@ -477,6 +489,7 @@ impl Tab {
             color: None,
             protected: false,
             layouts: Vec::new(),
+            bell: false,
         }
     }
 
@@ -589,6 +602,11 @@ struct Win {
     minimised: bool,
     /// The short hint at the bottom of the window while it is shown (see `toast.rs`).
     toast: Option<toast::Toast>,
+    /// "Focus follows the mouse": the pane the pointer came into, and when; it gets the
+    /// focus once the pointer rested there for `FOCUS_FOLLOW_DELAY`.
+    hover_focus: Option<(PaneId, Instant)>,
+    /// A selection is being dragged with the mouse (from its start to the button's release).
+    selecting: bool,
 }
 
 impl Win {
@@ -638,6 +656,8 @@ impl Win {
             meter_card: false,
             minimised: false,
             toast: None,
+            hover_focus: None,
+            selecting: false,
         }
     }
 }
@@ -947,6 +967,10 @@ enum Message {
     ToastTick,
     /// A click on the short hint of the window.
     ToastDismiss,
+    /// Time to end the flashes of the visual bell that are over.
+    BellTick,
+    /// Time to look whether the pointer rested on a pane long enough to focus it.
+    FocusFollowTick,
     /// "Follow system" is active and there is no portal to listen to: time to ask the desktop again.
     SchemeTick,
     /// The desktop's answer to a question (`None`: no answer).
@@ -982,6 +1006,8 @@ enum TermEvent {
     /// The process ended, with its exit code if alacritty reported one (`None`
     /// after a signal, and for the second, plain `Exit` event).
     Exit(Option<i32>),
+    /// The bell rang (once until the pane handled it, see `Session::bell_handled`).
+    Bell,
 }
 
 /// Step when changing the font size.
@@ -1213,6 +1239,7 @@ impl App {
                 Event::ColorRequest(index, format) => TermEvent::ColorRequest(index, format),
                 Event::TextAreaSizeRequest(format) => TermEvent::TextAreaSizeRequest(format),
                 Event::ChildExit(status) => TermEvent::Exit(status.code()),
+                Event::Bell => TermEvent::Bell,
                 Event::Exit => TermEvent::Exit(None),
                 _ => return None,
             };
@@ -1861,8 +1888,40 @@ impl App {
 
     /// Closes a pane in any tab. Closing the last pane closes the tab,
     /// closing the last tab closes the window.
+    /// With "Ask before closing running programs" a program other than the shell asks first.
     fn close_pane_at(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
-        if let Some(id) = self.w.tabs[index]
+        let tab = &self.w.tabs[index];
+        if tab.panes.len() <= 1 {
+            let id = tab.id;
+            return self.close_tabs_checked(vec![id]);
+        }
+        if self.settings.extras.confirm_close_running {
+            if let Some((id, program)) = tab
+                .panes
+                .get(handle)
+                .and_then(|pane| Some((pane.id, pane.session.foreground_job()?)))
+            {
+                let mut pending = tabmenu::PendingClose::new(
+                    Vec::new(),
+                    tabmenu::CloseWhy::Running(tabmenu::RunScope::Pane(program)),
+                );
+                pending.pane = Some(id);
+                return self.ask_close(pending);
+            }
+        }
+        self.close_pane_now(index, handle)
+    }
+
+    /// Closes a pane without asking (its recording is finished first); the last pane of a tab
+    /// closes the tab.
+    fn close_pane_now(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        let tab = &self.w.tabs[index];
+        if tab.panes.len() <= 1 {
+            let id = tab.id;
+            return self.close_tabs_now(&[id]);
+        }
+        // Only now: a question before (protected tab, running program) may keep the pane.
+        if let Some(id) = tab
             .panes
             .get(handle)
             .filter(|pane| pane.session.is_recording())
@@ -1871,10 +1930,6 @@ impl App {
             let _ = self.stop_recording(id);
         }
         let tab = &mut self.w.tabs[index];
-        if tab.panes.len() <= 1 {
-            let id = tab.id;
-            return self.close_tabs_checked(vec![id]);
-        }
         if let Some((_closed, sibling)) = tab.panes.close(handle) {
             if handle == tab.focus {
                 tab.focus = sibling;
@@ -2000,6 +2055,7 @@ impl App {
         }
         self.w.active = index;
         self.w.tabs[index].finished = None;
+        self.w.tabs[index].bell = false;
         // The input line of the tab shown before loses the keyboard focus.
         self.w.input_line_focused = false;
         // The tab's drawing areas are rebuilt.
@@ -2413,6 +2469,7 @@ impl App {
                     }
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
+                    self.apply_extras(&old.extras, old.meter.clock);
                 }
                 return Task::none();
             }
@@ -2437,6 +2494,13 @@ impl App {
             }
             Message::ToastDismiss => {
                 self.w.toast = None;
+                return Task::none();
+            }
+            // Nothing to change: the redraw after it ends the flashes that are over (see
+            // `extras_app::flashing`), and the timer stops with the last one.
+            Message::BellTick => return Task::none(),
+            Message::FocusFollowTick => {
+                self.follow_focus_tick(Instant::now());
                 return Task::none();
             }
             Message::SchemeTick => {
@@ -2524,6 +2588,7 @@ impl App {
             }
             Message::PointerLeft => {
                 self.settle_hover(true);
+                self.w.hover_focus = None;
                 // A dragged tab left the window (also where the window system reports no
                 // positions outside it).
                 if let Some(drag) = &mut self.w.tab_drag {
@@ -2655,6 +2720,10 @@ impl App {
                 if let TermEvent::Exit(code) = event {
                     return self.pane_exited(index, handle, code);
                 }
+                if let TermEvent::Bell = event {
+                    self.ring_bell(index, handle);
+                    return Task::none();
+                }
                 // A recording that ended by itself (disk full): finish it and say so. The wake-up
                 // counts as handled first, so a failure that comes later asks again.
                 if matches!(event, TermEvent::Wakeup) {
@@ -2689,6 +2758,7 @@ impl App {
                 };
                 let pills = self.w.tabs[index].pills_for(handle);
                 let show_user_host = self.settings.terminal.highlight_user_host;
+                let tab_progress = self.settings.extras.tab_progress;
                 let metrics = self.metrics;
                 let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
                     return Task::none();
@@ -2696,6 +2766,13 @@ impl App {
                 match event {
                     TermEvent::Wakeup => {
                         pane.session.wakeup_handled();
+                        // The progress its program reported (read even while the extra is
+                        // off, so nothing stale is shown when it is switched on).
+                        if let Some(progress) = pane.session.take_progress() {
+                            pane.progress = progress
+                                .filter(|_| tab_progress)
+                                .map(|progress| (progress, Instant::now()));
+                        }
                         // The event loop wakes the window once more when it ends.
                         if pane.session.take_dead_loop() {
                             return self.end_dead_loop(index, handle);
@@ -2761,7 +2838,7 @@ impl App {
                         pane.session
                             .write(format(pane.session.window_size()).into_bytes());
                     }
-                    TermEvent::Exit(_) => {}
+                    TermEvent::Exit(_) | TermEvent::Bell => {}
                 }
             }
             Message::View(id, event) => return self.update_view(id, event),
@@ -2919,9 +2996,13 @@ impl App {
                 }
             }
             Message::SearchKey(_) => {}
-            Message::CommandFinished { pane, info } => self.command_finished(pane, &info),
+            Message::CommandFinished { pane, info } => {
+                self.progress_ended(pane);
+                self.command_finished(pane, &info);
+            }
             Message::CloseRequested => return self.request_close_window(),
             Message::Housekeeping => {
+                self.expire_progress(Instant::now());
                 self.sweep_recordings_if_due();
                 self.catch_up_prompts();
                 self.save_session();
@@ -3228,14 +3309,15 @@ impl App {
         };
         match pane.session.cursor_on_screen() {
             Some((row, column)) => {
-                let top = origin.y + row as f32 * self.metrics.height;
-                let below = top + self.metrics.height;
+                let metrics = pane.metrics(self.metrics);
+                let top = origin.y + row as f32 * metrics.height;
+                let below = top + metrics.height;
                 let y = if below + menu.height > self.w.window_height && top >= menu.height {
                     top - menu.height
                 } else {
                     below
                 };
-                iced::Point::new(origin.x + column as f32 * self.metrics.width, y)
+                iced::Point::new(origin.x + column as f32 * metrics.width, y)
             }
             None => iced::Point::new(
                 origin.x + pane.area.width / 2.0,
@@ -3768,10 +3850,17 @@ impl App {
         let old = self.metrics;
         self.metrics = self.fx.measure(size);
         let metrics = self.metrics;
+        let fx = &self.fx;
         // Hidden tabs and other windows too: their drawing areas do not report a new size.
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (_, pane) in tab.panes.iter_mut() {
-                pane.apply_metrics(old, metrics);
+                // A zoomed pane keeps its distance to the window's size.
+                let before = pane.metrics(old);
+                if pane.zoom != 0 {
+                    (pane.zoom, pane.own_metrics) =
+                        extras_app::pane_zoom_metrics(fx, metrics.font_size, i32::from(pane.zoom));
+                }
+                pane.apply_metrics(before, pane.metrics(metrics));
             }
         }
     }
@@ -4043,6 +4132,7 @@ impl App {
                 self.settings.layouts.list = layouts;
                 self.follow_profile_renames(&old.profiles.list);
                 self.apply_settings();
+                self.apply_extras(&old.extras, old.meter.clock);
                 if let Some(dialog) = &mut self.settings_dialog {
                     dialog.settings_reloaded(&self.settings);
                 }
@@ -4370,6 +4460,19 @@ impl App {
         let Some((index, handle)) = self.locate(id) else {
             return Task::none();
         };
+        match event {
+            ViewEvent::PointerEntered => {
+                self.pointer_entered(id);
+                return Task::none();
+            }
+            ViewEvent::Zoom(steps) => {
+                self.zoom_pane(id, steps);
+                return Task::none();
+            }
+            ViewEvent::Select(Selecting::Start { .. }) => self.w.selecting = true,
+            ViewEvent::Select(Selecting::End) => self.w.selecting = false,
+            _ => {}
+        }
         // A click, middle click or right click in a pane gives it the focus.
         if index == self.w.active
             && matches!(
@@ -4399,6 +4502,7 @@ impl App {
         match event {
             ViewEvent::Resized(size) => {
                 pane.area = size;
+                let metrics = pane.metrics(metrics);
                 let grid = grid_size(size, metrics);
                 let current = pane.session.window_size();
                 if (grid.columns, grid.lines)
@@ -4494,6 +4598,8 @@ impl App {
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
+            // Handled above.
+            ViewEvent::PointerEntered | ViewEvent::Zoom(_) => {}
         }
         Task::none()
     }
@@ -4536,7 +4642,7 @@ impl App {
                 pane: pane.id,
                 term: &pane.session.term,
                 cache: &pane.cache,
-                metrics: self.metrics,
+                metrics: pane.metrics(self.metrics),
                 focused,
                 // A window without the keyboard focus draws its cursor steady.
                 cursor_visible: self.fx.blink.is_on() || !win.focused,
@@ -4555,6 +4661,15 @@ impl App {
                 origin: &pane.origin,
                 putty: self.settings.extras.putty_mode,
                 host_links: self.settings.extras.ctrl_click_hosts,
+                dim: extras_app::pane_dim(&self.settings.extras, several, focused),
+                stamps: self
+                    .settings
+                    .extras
+                    .block_timestamps
+                    .then_some(self.settings.meter.clock),
+                flash: extras_app::flashing(pane, now),
+                follow_focus: self.settings.extras.focus_follows_mouse,
+                pane_zoom: self.settings.extras.pane_zoom,
             };
             let id = pane.id;
             let canvas = Element::from(
@@ -4792,6 +4907,8 @@ impl App {
                     .is_some_and(|drag| drag.is_active() && drag.tab == tab.id),
                 color: tab.color,
                 protected: tab.protected,
+                progress: self.tab_progress(tab),
+                bell: tab.bell,
             })
             .collect();
         let broadcast = tab.broadcast.then(|| {
@@ -5187,6 +5304,13 @@ impl App {
         if self.windows().any(|win| win.toast.is_some()) {
             subscriptions.push(Subscription::run(toast_ticks));
         }
+        // The visual bell and "Focus follows the mouse" tick only while they wait for time.
+        if self.bell_flashing(Instant::now()) {
+            subscriptions.push(Subscription::run(extras_app::bell_ticks));
+        }
+        if self.windows().any(|win| win.hover_focus.is_some()) {
+            subscriptions.push(Subscription::run(extras_app::focus_follow_ticks));
+        }
         // The frame tick exists only while a transition is in flight.
         if self.windows().any(|win| win.anims.is_active()) {
             subscriptions.push(Subscription::run(anim_ticks));
@@ -5247,6 +5371,7 @@ impl App {
         (self.state_file.is_some() && self.settings.general.restore_session)
             || self.settings.hosts.history
             || self.settings.extras.tab_name_from_host
+            || self.progress_shown()
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
@@ -5775,15 +5900,28 @@ impl App {
         Some(Task::none())
     }
 
-    /// Closes the tabs `ids`; if one of them is protected, asks first.
+    /// Closes the tabs `ids`; if one of them is protected, or (with "Ask before closing
+    /// running programs") a program other than the shell runs in one, asks first: one
+    /// question for both.
     fn close_tabs_checked(&mut self, ids: Vec<TabId>) -> Task<Message> {
-        let protected: Vec<usize> = ids
+        let indices: Vec<usize> = ids.iter().filter_map(|id| self.tab_index(*id)).collect();
+        let protected: Vec<usize> = indices
             .iter()
-            .filter_map(|id| self.tab_index(*id))
+            .copied()
             .filter(|index| self.w.tabs[*index].protected)
             .collect();
+        let running = self.running_programs(&indices);
+        let busy_tabs = running
+            .iter()
+            .filter(|(_, names)| !names.is_empty())
+            .count();
+        let names = extras_app::program_names(&running);
         let why = match protected.as_slice() {
-            [] => return self.close_tabs_now(&ids),
+            [] if names.is_empty() => return self.close_tabs_now(&ids),
+            [] if ids.len() == 1 => tabmenu::CloseWhy::Running(tabmenu::RunScope::Tab(
+                self.question_label(&self.w.tabs[indices[0]]),
+            )),
+            [] => tabmenu::CloseWhy::Running(tabmenu::RunScope::Tabs(busy_tabs)),
             [index] if ids.len() == 1 => {
                 tabmenu::CloseWhy::Tab(self.question_label(&self.w.tabs[*index]))
             }
@@ -5791,7 +5929,7 @@ impl App {
                 protected: protected.len(),
             },
         };
-        self.ask_close(tabmenu::PendingClose::new(ids, why))
+        self.ask_close(tabmenu::PendingClose::new(ids, why).running(names))
     }
 
     /// The tab's label as a question names it: one plain line, shortened in the middle (a
@@ -5882,9 +6020,11 @@ impl App {
             return Task::none();
         };
         let closing: &[TabId] = match (answer, &pending.why) {
-            (tabmenu::CloseMsg::Confirm, tabmenu::CloseWhy::Window { .. }) => {
-                return self.close_window()
-            }
+            (
+                tabmenu::CloseMsg::Confirm,
+                tabmenu::CloseWhy::Window { .. }
+                | tabmenu::CloseWhy::Running(tabmenu::RunScope::Window),
+            ) => return self.close_window(),
             (tabmenu::CloseMsg::Confirm, _) => &pending.tabs,
             (tabmenu::CloseMsg::Cancel, _) => &[],
         };
@@ -5896,6 +6036,12 @@ impl App {
             .map(|id| self.restart_shell(*id))
             .collect();
         tasks.push(self.close_tabs_now(closing));
+        // A pane of a tab with others (it may have ended meanwhile: then it is gone already).
+        if let (tabmenu::CloseMsg::Confirm, Some(id)) = (answer, pending.pane) {
+            if let Some((index, handle)) = self.locate(id) {
+                tasks.push(self.close_pane_now(index, handle));
+            }
+        }
         // What had the keys before the question gets them back: the control of the "Open
         // hosts" dialog its focus ring is on, or an open name field, search bar or input line.
         if let Some(dialog) = &self.w.host_dialog {
@@ -7188,6 +7334,7 @@ impl App {
             snippets,
             show_hidden_snippets: self.w.snippets_show_hidden,
             copy_markdown: self.settings.extras.copy_markdown,
+            pane_zoomed: self.focused().zoom != 0,
             several_windows: self.windows().filter(|win| !win.dropdown).count() > 1,
             layouts: self
                 .settings
@@ -7395,6 +7542,11 @@ impl App {
                 self.toggle_recording(id)
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
+            Command::ResetPaneZoom => {
+                let id = self.focused().id;
+                self.reset_pane_zoom(id);
+                Task::none()
+            }
             Command::SwitchTab(id) => {
                 if let Some(index) = self.tab_index(id) {
                     self.select_tab(index);
@@ -8411,7 +8563,17 @@ impl Pane {
             prompt: userhost::Tracker::default(),
             prompt_due: false,
             origin: std::cell::Cell::new(None),
+            bell_at: None,
+            progress: None,
+            zoom: 0,
+            own_metrics: None,
         }
+    }
+
+    /// The cell size the pane is drawn in: its own (zoomed with Ctrl+mouse wheel), else the
+    /// window's `global` one.
+    fn metrics(&self, global: CellMetrics) -> CellMetrics {
+        self.own_metrics.unwrap_or(global)
     }
 
     /// Whether the header row above the canvas is shown: with a name or while
@@ -8461,6 +8623,7 @@ impl Pane {
     /// says): the drawing area changes by its height. The canvas reports the exact size
     /// on the next draw; adapting right away keeps the shell's size correct without waiting for that.
     fn strip_changed(&mut self, had_strip: bool, broadcasting: bool, metrics: CellMetrics) {
+        let metrics = self.metrics(metrics);
         self.cache.clear();
         if had_strip == self.has_strip(broadcasting)
             || self.area.width < 1.0

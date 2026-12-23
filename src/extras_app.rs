@@ -2,14 +2,57 @@
 //! The extras in the application (see `extras.rs`): the short hint of each window, and the
 //! glue between the extras' pure helpers and the panes, menus and clipboard.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use iced::widget::pane_grid;
 use iced::Task;
 
+use crate::clock::ClockZone;
+use crate::extras::Extras;
 use crate::i18n::{fill, tr};
 use crate::session::PaneId;
 use crate::toast::Toast;
-use crate::{blocks, cleantext, copyfmt, group, hosts, menu, App, Message};
+use crate::{blocks, cleantext, copyfmt, group, hosts, menu, progress, ticker};
+use crate::{App, Message, Pane, Tab};
+
+/// How long the visual bell lights a pane up.
+pub(crate) const BELL_FLASH: Duration = Duration::from_millis(150);
+
+/// A pane lights up at most once in this time, however often the bell rings (it never
+/// flashes more than three times a second, the limit for people sensitive to flashing).
+pub(crate) const BELL_COOLDOWN: Duration = Duration::from_secs(1);
+
+/// How long the pointer rests on a pane before it gets the focus ("Focus follows the mouse").
+pub(crate) const FOCUS_FOLLOW_DELAY: Duration = Duration::from_millis(150);
+
+/// Progress not updated for this long is taken away (the program that reported it ended
+/// without saying so).
+pub(crate) const PROGRESS_STALE: Duration = Duration::from_secs(15 * 60);
+
+/// Whether the visual bell lights `pane` up at `now`.
+pub(crate) fn flashing(pane: &Pane, now: Instant) -> bool {
+    pane.bell_at
+        .is_some_and(|at| now.saturating_duration_since(at) < BELL_FLASH)
+}
+
+/// How much a pane's text is dimmed: only an inactive pane of a tab with `several`.
+pub(crate) fn pane_dim(extras: &Extras, several: bool, focused: bool) -> f32 {
+    if several && !focused {
+        extras.dim_amount()
+    } else {
+        0.0
+    }
+}
+
+/// Ticks while a pane lights up for the bell.
+pub(crate) fn bell_ticks() -> impl iced::futures::Stream<Item = Message> {
+    ticker::every(Duration::from_millis(50), || Message::BellTick)
+}
+
+/// Ticks while the pointer rests on a pane that may get the focus.
+pub(crate) fn focus_follow_ticks() -> impl iced::futures::Stream<Item = Message> {
+    ticker::every(Duration::from_millis(50), || Message::FocusFollowTick)
+}
 
 impl App {
     /// Shows a short hint at the bottom of the window the message is for (replacing one that
@@ -132,6 +175,242 @@ impl App {
         self.open_picker(Some(target.to_owned()))
     }
 
+    /// The settings changed: the extras that were switched off leave nothing behind, and the
+    /// panes are drawn again where the look changed.
+    pub(crate) fn apply_extras(&mut self, old: &Extras, old_clock: ClockZone) {
+        let new = &self.settings.extras;
+        let stamps = |extras: &Extras, clock: ClockZone| extras.block_timestamps.then_some(clock);
+        if old.dim_amount() != new.dim_amount()
+            || stamps(old, old_clock) != stamps(new, self.settings.meter.clock)
+        {
+            self.clear_pane_caches();
+        }
+        let (bell, follow, progress) = (new.visual_bell, new.focus_follows_mouse, new.tab_progress);
+        let (zoom, global) = (new.pane_zoom, self.metrics);
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            if !follow {
+                win.hover_focus = None;
+            }
+            for tab in &mut win.tabs {
+                if !bell {
+                    tab.bell = false;
+                }
+                for (_, pane) in tab.panes.iter_mut() {
+                    if !bell {
+                        pane.bell_at = None;
+                    }
+                    if !progress {
+                        pane.progress = None;
+                    }
+                    if !zoom && pane.zoom != 0 {
+                        let before = pane.metrics(global);
+                        (pane.zoom, pane.own_metrics) = (0, None);
+                        pane.apply_metrics(before, global);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The bell rang in a pane: with "Visual bell" it lights up (at most once a second) and
+    /// its tab is marked while it is in the background. Never a sound.
+    pub(crate) fn ring_bell(&mut self, index: usize, handle: pane_grid::Pane) {
+        let on = self.settings.extras.visual_bell;
+        let shown = index == self.w.active;
+        let Some(tab) = self.w.tabs.get_mut(index) else {
+            return;
+        };
+        let Some(pane) = tab.panes.get_mut(handle) else {
+            return;
+        };
+        pane.session.bell_handled();
+        if !on {
+            return;
+        }
+        if !shown {
+            tab.bell = true;
+        }
+        let now = Instant::now();
+        if pane
+            .bell_at
+            .is_some_and(|at| now.saturating_duration_since(at) < BELL_COOLDOWN)
+        {
+            return;
+        }
+        pane.bell_at = Some(now);
+    }
+
+    /// Whether a pane of any window lights up for the bell at `now`.
+    pub(crate) fn bell_flashing(&self, now: Instant) -> bool {
+        self.windows()
+            .flat_map(|win| &win.tabs)
+            .any(|tab| tab.panes.iter().any(|(_, pane)| flashing(pane, now)))
+    }
+
+    /// What the tab shows of its panes' progress (`None`: nothing, or the extra is off).
+    pub(crate) fn tab_progress(&self, tab: &Tab) -> Option<progress::Progress> {
+        if !self.settings.extras.tab_progress {
+            return None;
+        }
+        progress::of_tab(
+            tab.panes
+                .iter()
+                .filter(|(_, pane)| pane.status.is_running())
+                .filter_map(|(_, pane)| pane.progress.map(|(progress, _)| progress)),
+        )
+    }
+
+    /// Whether some pane shows progress (the housekeeping takes it away when it goes stale).
+    pub(crate) fn progress_shown(&self) -> bool {
+        self.windows()
+            .flat_map(|win| &win.tabs)
+            .any(|tab| tab.panes.iter().any(|(_, pane)| pane.progress.is_some()))
+    }
+
+    /// The command in a pane finished: its progress is over.
+    pub(crate) fn progress_ended(&mut self, id: PaneId) {
+        if let Some(pane) = self.pane_mut(id) {
+            pane.progress = None;
+            pane.session.clear_progress();
+        }
+    }
+
+    /// Takes away progress that was not updated for `PROGRESS_STALE`.
+    pub(crate) fn expire_progress(&mut self, now: Instant) {
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            for tab in &mut win.tabs {
+                for (_, pane) in tab.panes.iter_mut() {
+                    if pane
+                        .progress
+                        .is_some_and(|(_, at)| now.saturating_duration_since(at) >= PROGRESS_STALE)
+                    {
+                        pane.progress = None;
+                        pane.session.clear_progress();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The pointer came into a pane ("Focus follows the mouse"): it gets the focus once the
+    /// pointer rested there a moment, unless something else has the mouse or the keyboard
+    /// (a drag, a menu, a dialog, a field being typed in).
+    pub(crate) fn pointer_entered(&mut self, id: PaneId) {
+        if !self.settings.extras.focus_follows_mouse {
+            return;
+        }
+        let wanted = self.locate(id).is_some_and(|(index, handle)| {
+            index == self.w.active && handle != self.tab().focus && !self.focus_follow_blocked()
+        });
+        // Coming back into the focused pane (or a blocked one) cancels a pending switch.
+        self.w.hover_focus = wanted.then(|| (id, Instant::now()));
+    }
+
+    /// Whether moving the focus with the pointer would get in the way right now.
+    fn focus_follow_blocked(&self) -> bool {
+        let w = &self.w;
+        let focused = self.focused();
+        !w.focused
+            || w.selecting
+            || w.tab_drag.is_some()
+            || w.pane_drag.is_some()
+            || w.menu.is_some()
+            || w.profile_menu.is_some()
+            || w.tab_menu.is_some()
+            || w.tab_rename.is_some()
+            || w.picker.is_some()
+            || w.palette.is_some()
+            || w.all_search.is_some()
+            || w.meter_card
+            || w.input_line_focused
+            || focused.search.is_some()
+            || focused.rename.is_some()
+            || self.dialog_open()
+    }
+
+    /// The pointer rested on a pane long enough: it gets the focus (in the shown tab only;
+    /// the tab and the window stay as they are). The ticks are for the current window: the
+    /// pointer is in no other.
+    pub(crate) fn follow_focus_tick(&mut self, now: Instant) {
+        for win in &mut self.parked {
+            win.hover_focus = None;
+        }
+        let Some((id, at)) = self.w.hover_focus else {
+            return;
+        };
+        if now.saturating_duration_since(at) < FOCUS_FOLLOW_DELAY {
+            return;
+        }
+        self.w.hover_focus = None;
+        if self.focus_follow_blocked() {
+            return;
+        }
+        if let Some((index, handle)) = self.locate(id) {
+            if index == self.w.active {
+                self.set_focus(handle);
+            }
+        }
+    }
+
+    /// Ctrl+mouse wheel over a pane ("Zoom panes with Ctrl+mouse wheel"): its text grows or
+    /// shrinks by `steps` points, its neighbours stay as they are.
+    pub(crate) fn zoom_pane(&mut self, id: PaneId, steps: i32) {
+        if !self.settings.extras.pane_zoom || steps == 0 {
+            return;
+        }
+        let global = self.metrics;
+        let Some((index, handle)) = self.locate(id) else {
+            return;
+        };
+        let fx = &self.fx;
+        let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
+            return;
+        };
+        let (zoom, own) = pane_zoom_metrics(fx, global.font_size, i32::from(pane.zoom) + steps);
+        if zoom == pane.zoom {
+            return;
+        }
+        let before = pane.metrics(global);
+        (pane.zoom, pane.own_metrics) = (zoom, own);
+        pane.apply_metrics(before, pane.metrics(global));
+        let size = global.font_size + f32::from(zoom);
+        self.show_toast(fill(
+            tr("Pane zoom: {size} pt"),
+            &[("size", &format!("{}", (size * 10.0).round() / 10.0))],
+        ));
+    }
+
+    /// "Reset pane zoom": the pane goes back to the window's text size.
+    pub(crate) fn reset_pane_zoom(&mut self, id: PaneId) {
+        let global = self.metrics;
+        if let Some(pane) = self.pane_mut(id).filter(|pane| pane.zoom != 0) {
+            let before = pane.metrics(global);
+            (pane.zoom, pane.own_metrics) = (0, None);
+            pane.apply_metrics(before, global);
+        }
+    }
+
+    /// For each tab at `indices` of the acting window: the programs other than the shell that
+    /// run in its panes (nothing while "Ask before closing running programs" is off). Read
+    /// from `/proc` when something is about to close, never on a timer.
+    pub(crate) fn running_programs(&self, indices: &[usize]) -> Vec<(usize, Vec<String>)> {
+        if !self.settings.extras.confirm_close_running {
+            return Vec::new();
+        }
+        indices
+            .iter()
+            .filter_map(|&index| {
+                let tab = self.w.tabs.get(index)?;
+                let names = tab
+                    .panes
+                    .iter()
+                    .filter_map(|(_, pane)| pane.session.foreground_job())
+                    .collect();
+                Some((index, names))
+            })
+            .collect()
+    }
+
     /// Takes away the hints that are over.
     pub(crate) fn expire_toasts(&mut self, now: Instant) {
         for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
@@ -140,6 +419,30 @@ impl App {
             }
         }
     }
+}
+
+/// The zoom of a pane `wanted` points away from the window's font size `global`, as far as
+/// the font size limits allow, and the cell size for it (`None` at the window's size).
+pub(crate) fn pane_zoom_metrics(
+    fx: &crate::terminal_settings::Effects,
+    global: f32,
+    wanted: i32,
+) -> (i8, Option<crate::view::CellMetrics>) {
+    let wanted = wanted.clamp(-100, 100) as f32;
+    let target = crate::config::clamp_font_size(global + wanted);
+    let zoom = (target - global).round() as i8;
+    (zoom, (zoom != 0).then(|| fx.measure(target)))
+}
+
+/// The program names of `running_programs`, each once, in order.
+pub(crate) fn program_names(running: &[(usize, Vec<String>)]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in running.iter().flat_map(|(_, names)| names) {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
 }
 
 /// Whether a clicked host is `host` or `user@host` with names ssh may get.
@@ -406,5 +709,331 @@ mod tests {
         assert_eq!(app.w.picker.as_ref().unwrap().query, "10.0.0.1");
         assert!(super::host_target_ok("fe80::1%eth0"));
         assert!(!super::host_target_ok("a@b@c"));
+    }
+
+    /// An app with a real `/bin/sh` and its recordings below `dir`.
+    fn shell_app(dir: &std::path::Path) -> App {
+        let mut app = test_app();
+        app.recording_env = crate::recorder::Env {
+            home: Some(dir.join("home")),
+            xdg_config_home: Some(dir.join("config")),
+            xdg_documents_dir: Some(dir.join("docs")),
+        };
+        app
+    }
+
+    /// Types `sleep 30` into the pane and waits until it runs in the foreground.
+    fn run_sleep(app: &App, id: crate::session::PaneId) {
+        let session = &app.pane_by_id(id).expect("pane").session;
+        // Wait for the shell first, so the line is not typed into nothing.
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < end && session.foreground_command().is_none() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        session.write(b"sleep 30\n".as_slice());
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < end && session.foreground_job().is_none() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(session.foreground_job().as_deref(), Some("sleep"));
+    }
+
+    fn pane_count(app: &App) -> usize {
+        app.tab().panes.len()
+    }
+
+    #[test]
+    fn closing_a_running_program_asks_once_and_cancel_keeps_the_pane_and_its_recording() {
+        use crate::tabmenu::{CloseMsg, CloseWhy, RunScope};
+        let dir = crate::test_dir::TempDir::sub("close-running");
+        let mut app = shell_app(&dir);
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        assert_eq!(pane_count(&app), 2);
+        let id = app.focused().id;
+        // Off: an idle shell and a running program both close at once.
+        let handle = app.tab().focus;
+        let _ = app.close_pane(handle);
+        assert_eq!(pane_count(&app), 1);
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.settings.extras.confirm_close_running = true;
+        // On, idle shell: no question.
+        let handle = app.tab().focus;
+        let _ = app.close_pane(handle);
+        assert_eq!(pane_count(&app), 1);
+        assert!(app.w.pending_close.is_none());
+        // On, `sleep` runs in a pane that records: the question names it.
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        let id2 = app.focused().id;
+        assert_ne!(id, id2);
+        let _ = app.toggle_recording(id2);
+        assert!(app.focused().session.is_recording());
+        run_sleep(&app, id2);
+        let handle = app.tab().focus;
+        let _ = app.close_pane(handle);
+        let pending = app.w.pending_close.clone().expect("asked");
+        assert_eq!(
+            pending.why,
+            CloseWhy::Running(RunScope::Pane("sleep".into()))
+        );
+        assert_eq!(pending.pane, Some(id2));
+        // Cancel keeps the pane, and its recording goes on.
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Cancel));
+        assert_eq!(pane_count(&app), 2);
+        assert!(app.pane_by_id(id2).unwrap().session.is_recording());
+        // Close closes it.
+        let _ = app.close_pane(handle);
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Confirm));
+        assert_eq!(pane_count(&app), 1);
+        assert!(app.pane_by_id(id2).is_none());
+    }
+
+    #[test]
+    fn a_protected_tab_with_a_running_program_asks_one_question_and_cancel_keeps_the_recording() {
+        use crate::tabmenu::{CloseMsg, CloseWhy, RunScope};
+        let dir = crate::test_dir::TempDir::sub("close-protected");
+        let mut app = shell_app(&dir);
+        app.new_tab();
+        let id = app.focused().id;
+        let tab = app.tab().id;
+        app.tab_mut().protected = true;
+        let _ = app.toggle_recording(id);
+        // The last pane of a protected tab (the extra is off): the recording survives Cancel.
+        let handle = app.tab().focus;
+        let _ = app.close_pane(handle);
+        assert!(matches!(
+            app.w.pending_close.as_ref().map(|p| &p.why),
+            Some(CloseWhy::Tab(_))
+        ));
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Cancel));
+        assert!(app.tab_index(tab).is_some());
+        assert!(
+            app.pane_by_id(id).unwrap().session.is_recording(),
+            "Cancel keeps the recording"
+        );
+        // With the extra and a running program: still one question, naming the program.
+        app.settings.extras.confirm_close_running = true;
+        run_sleep(&app, id);
+        let _ = app.close_tabs_checked(vec![tab]);
+        let pending = app.w.pending_close.clone().expect("asked");
+        assert!(matches!(pending.why, CloseWhy::Tab(_)));
+        assert_eq!(pending.running, ["sleep"]);
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Cancel));
+        // Not protected: the running program alone asks.
+        app.tab_mut().protected = false;
+        let _ = app.close_tabs_checked(vec![tab]);
+        let pending = app.w.pending_close.clone().expect("asked");
+        assert!(matches!(pending.why, CloseWhy::Running(RunScope::Tab(_))));
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Cancel));
+        // Closing the others: the count of tabs with programs.
+        let first = app.w.tabs[0].id;
+        let _ = app.close_tabs_checked(vec![first, tab]);
+        let pending = app.w.pending_close.clone().expect("asked");
+        assert_eq!(pending.why, CloseWhy::Running(RunScope::Tabs(1)));
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Cancel));
+        // The window.
+        let _ = app.request_close_window();
+        let pending = app.w.pending_close.clone().expect("asked");
+        assert_eq!(pending.why, CloseWhy::Running(RunScope::Window));
+        assert_eq!(pending.running, ["sleep"]);
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Cancel));
+        // Confirm closes the tab.
+        let _ = app.close_tabs_checked(vec![tab]);
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Confirm));
+        assert!(app.tab_index(tab).is_none());
+    }
+
+    #[test]
+    fn the_bell_flashes_at_most_once_a_second_and_marks_a_tab_in_the_background() {
+        let mut app = quiet_app();
+        let first = (0, app.tab().focus);
+        app.new_tab();
+        let ring = |app: &mut App, (index, handle)| app.ring_bell(index, handle);
+        // Off: nothing.
+        ring(&mut app, first);
+        assert!(!app.w.tabs[0].bell);
+        assert!(!app.bell_flashing(std::time::Instant::now()));
+        app.settings.extras.visual_bell = true;
+        ring(&mut app, first);
+        assert!(app.w.tabs[0].bell, "a tab in the background is marked");
+        let pane = app.w.tabs[0].panes.get(first.1).unwrap();
+        let at = pane.bell_at.expect("lights up");
+        assert!(super::flashing(pane, at));
+        assert!(!super::flashing(pane, at + super::BELL_FLASH));
+        // A second bell within the second: no new flash.
+        ring(&mut app, first);
+        assert_eq!(app.w.tabs[0].panes.get(first.1).unwrap().bell_at, Some(at));
+        // The shown tab is not marked; showing a marked tab clears its mark.
+        let shown = (1, app.tab().focus);
+        ring(&mut app, shown);
+        assert!(!app.w.tabs[1].bell);
+        app.select_tab(0);
+        assert!(!app.w.tabs[0].bell);
+        // Switching the extra off takes away marks and flashes.
+        app.w.tabs[1].bell = true;
+        let old = app.settings.extras.clone();
+        app.settings.extras.visual_bell = false;
+        app.apply_extras(&old, app.settings.meter.clock);
+        assert!(!app.w.tabs[1].bell);
+        assert!(!app.bell_flashing(std::time::Instant::now()));
+    }
+
+    #[test]
+    fn progress_shows_in_the_tab_only_with_the_extra_and_ends_with_the_command() {
+        use crate::progress::{Progress, State};
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        let now = std::time::Instant::now();
+        let progress = Progress {
+            state: State::Normal,
+            percent: 40,
+        };
+        app.pane_mut(id).unwrap().progress = Some((progress, now));
+        assert_eq!(app.tab_progress(app.tab()), None, "off");
+        app.settings.extras.tab_progress = true;
+        assert_eq!(app.tab_progress(app.tab()), Some(progress));
+        assert!(app.progress_shown() && app.housekeeping_wanted());
+        // Stale after a quarter of an hour.
+        app.expire_progress(now + super::PROGRESS_STALE - Duration::from_secs(1));
+        assert!(app.progress_shown());
+        app.expire_progress(now + super::PROGRESS_STALE);
+        assert!(!app.progress_shown());
+        // The command finished (OSC 133 D).
+        app.pane_mut(id).unwrap().progress = Some((progress, now));
+        app.progress_ended(id);
+        assert_eq!(app.tab_progress(app.tab()), None);
+        // Switched off: gone.
+        app.pane_mut(id).unwrap().progress = Some((progress, now));
+        let old = app.settings.extras.clone();
+        app.settings.extras.tab_progress = false;
+        app.apply_extras(&old, app.settings.meter.clock);
+        assert!(!app.progress_shown());
+    }
+
+    #[test]
+    fn the_focus_follows_the_pointer_after_a_pause_unless_something_has_the_mouse() {
+        use crate::view::ViewEvent;
+        let mut app = quiet_app();
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(iced::widget::pane_grid::Axis::Horizontal);
+        let ids: Vec<_> = app.tab().panes.iter().map(|(_, pane)| pane.id).collect();
+        let focused = |app: &App| app.focused().id;
+        let other = |app: &App, n: usize| {
+            ids.iter()
+                .copied()
+                .filter(|id| *id != app.focused().id)
+                .nth(n)
+                .unwrap()
+        };
+        let enter = |app: &mut App, id| {
+            let _ = app.update(Message::View(id, ViewEvent::PointerEntered));
+        };
+        let later = |app: &mut App| {
+            app.follow_focus_tick(std::time::Instant::now() + super::FOCUS_FOLLOW_DELAY);
+        };
+        // Off: nothing.
+        let a = other(&app, 0);
+        enter(&mut app, a);
+        later(&mut app);
+        assert_ne!(focused(&app), a);
+        app.settings.extras.focus_follows_mouse = true;
+        // Not before the pause.
+        enter(&mut app, a);
+        app.follow_focus_tick(std::time::Instant::now());
+        assert_ne!(focused(&app), a);
+        later(&mut app);
+        assert_eq!(focused(&app), a);
+        // A then B within the pause: B.
+        let (b, c) = (other(&app, 0), other(&app, 1));
+        enter(&mut app, b);
+        enter(&mut app, c);
+        later(&mut app);
+        assert_eq!(focused(&app), c);
+        // While a selection is dragged, or the search bar of the focused pane is open: no.
+        let d = other(&app, 0);
+        app.w.selecting = true;
+        enter(&mut app, d);
+        later(&mut app);
+        assert_eq!(focused(&app), c);
+        app.w.selecting = false;
+        app.focused_mut().search = Some(crate::search::SearchState::new(0));
+        enter(&mut app, d);
+        later(&mut app);
+        assert_eq!(focused(&app), c);
+        app.focused_mut().search = None;
+        // The pointer left the window: nothing moves.
+        enter(&mut app, d);
+        let _ = app.update(Message::PointerLeft);
+        later(&mut app);
+        assert_eq!(focused(&app), c);
+    }
+
+    #[test]
+    fn a_pane_zooms_on_its_own_and_keeps_its_distance_to_the_window_size() {
+        use crate::view::ViewEvent;
+        let mut app = quiet_app();
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        let ids: Vec<_> = app.tab().panes.iter().map(|(_, pane)| pane.id).collect();
+        let area = iced::Size::new(400.0, 400.0);
+        for id in &ids {
+            let _ = app.update(Message::View(*id, ViewEvent::Resized(area)));
+        }
+        let lines = |app: &App, id| {
+            usize::from(app.pane_by_id(id).unwrap().session.window_size().num_lines)
+        };
+        let before = lines(&app, ids[0]);
+        assert_eq!(before, lines(&app, ids[1]));
+        // Off: Ctrl+wheel does nothing.
+        let _ = app.update(Message::View(ids[0], ViewEvent::Zoom(3)));
+        assert_eq!(lines(&app, ids[0]), before);
+        app.settings.extras.pane_zoom = true;
+        let _ = app.update(Message::View(ids[0], ViewEvent::Zoom(4)));
+        let zoomed = lines(&app, ids[0]);
+        assert!(zoomed < before, "{zoomed} < {before}");
+        assert_eq!(lines(&app, ids[1]), before, "the neighbour stays");
+        assert_eq!(app.pane_by_id(ids[0]).unwrap().zoom, 4);
+        assert!(app
+            .w
+            .toast
+            .as_ref()
+            .is_some_and(|t| t.text.starts_with("Pane zoom: ")));
+        // Zooming far in stops at the largest font size.
+        let _ = app.update(Message::View(ids[0], ViewEvent::Zoom(500)));
+        let max = crate::config::clamp_font_size(f32::MAX);
+        assert_eq!(
+            app.metrics.font_size + f32::from(app.pane_by_id(ids[0]).unwrap().zoom),
+            max
+        );
+        app.reset_pane_zoom(ids[0]);
+        let _ = app.update(Message::View(ids[0], ViewEvent::Zoom(2)));
+        // The window's zoom keeps the pane's distance.
+        let zoom = app.pane_by_id(ids[0]).unwrap().zoom;
+        let size = app.metrics.font_size;
+        app.apply_font_size(size - 2.0);
+        assert_eq!(app.pane_by_id(ids[0]).unwrap().zoom, zoom);
+        app.apply_font_size(size);
+        // Reset from the palette, and switching the extra off resets too.
+        app.reset_pane_zoom(ids[0]);
+        assert_eq!(lines(&app, ids[0]), before);
+        let _ = app.update(Message::View(ids[1], ViewEvent::Zoom(-2)));
+        assert!(lines(&app, ids[1]) > before);
+        let old = app.settings.extras.clone();
+        app.settings.extras.pane_zoom = false;
+        app.apply_extras(&old, app.settings.meter.clock);
+        assert_eq!(lines(&app, ids[1]), before);
+        assert_eq!(app.pane_by_id(ids[1]).unwrap().zoom, 0);
+    }
+
+    #[test]
+    fn only_inactive_panes_of_a_split_tab_are_dimmed() {
+        let mut extras = crate::extras::Extras::default();
+        assert_eq!(super::pane_dim(&extras, true, false), 0.0);
+        extras.dim_inactive_panes = true;
+        assert!(super::pane_dim(&extras, true, false) > 0.0);
+        assert_eq!(
+            super::pane_dim(&extras, true, true),
+            0.0,
+            "the focused pane"
+        );
+        assert_eq!(super::pane_dim(&extras, false, false), 0.0, "a single pane");
     }
 }

@@ -630,6 +630,10 @@ impl Settings {
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
         self.recording.keep_days = self.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS);
+        self.extras.dim_strength = self
+            .extras
+            .dim_strength
+            .clamp(crate::extras::DIM_MIN, crate::extras::DIM_MAX);
         self.dropdown = self.dropdown.clamped();
         self.meter = self.meter.clamped();
         self.broadcast
@@ -1678,6 +1682,22 @@ impl Reader<'_> {
             self.out.extras.word_boundaries =
                 self.choice(name, &value, WordBoundaries::from_id, fallback);
             true
+        } else if key == "dim_strength" {
+            use crate::extras::{DIM_MAX, DIM_MIN};
+            self.out.extras.dim_strength = match value {
+                Value::Int(percent) => {
+                    let clamped = percent.clamp(i64::from(DIM_MIN), i64::from(DIM_MAX));
+                    if clamped != percent {
+                        self.limited(name, &clamped.to_string());
+                    }
+                    clamped as u32
+                }
+                _ => {
+                    self.invalid(name);
+                    base.dim_strength
+                }
+            };
+            true
         } else if key == "word_separators" {
             self.out.extras.word_separators = match &value {
                 Value::Str(text) if valid_separators(text) => text.clone(),
@@ -2176,6 +2196,13 @@ fn extras_flag<'a>(extras: &'a mut crate::extras::Extras, key: &str) -> Option<&
         "copy_group_hosts" => &mut extras.copy_group_hosts,
         "ctrl_click_hosts" => &mut extras.ctrl_click_hosts,
         "tab_name_from_host" => &mut extras.tab_name_from_host,
+        "dim_inactive_panes" => &mut extras.dim_inactive_panes,
+        "block_timestamps" => &mut extras.block_timestamps,
+        "tab_progress" => &mut extras.tab_progress,
+        "visual_bell" => &mut extras.visual_bell,
+        "focus_follows_mouse" => &mut extras.focus_follows_mouse,
+        "pane_zoom" => &mut extras.pane_zoom,
+        "confirm_close_running" => &mut extras.confirm_close_running,
         _ => return None,
     })
 }
@@ -2387,6 +2414,26 @@ pub fn serialize(settings: &Settings) -> String {
         "tab_name_from_host = {}\n",
         extras.tab_name_from_host
     ));
+    out.push_str(&format!(
+        "dim_inactive_panes = {}\n",
+        extras.dim_inactive_panes
+    ));
+    out.push_str(&format!(
+        "dim_strength = {}\n",
+        extras
+            .dim_strength
+            .clamp(crate::extras::DIM_MIN, crate::extras::DIM_MAX)
+    ));
+    for (key, on) in [
+        ("block_timestamps", extras.block_timestamps),
+        ("tab_progress", extras.tab_progress),
+        ("visual_bell", extras.visual_bell),
+        ("focus_follows_mouse", extras.focus_follows_mouse),
+        ("pane_zoom", extras.pane_zoom),
+        ("confirm_close_running", extras.confirm_close_running),
+    ] {
+        out.push_str(&format!("{key} = {on}\n"));
+    }
 
     if !settings.keys.is_empty() {
         out.push_str("\n[keys]\n");
@@ -3334,7 +3381,9 @@ mod tests {
         let report = parse(
             "[extras]\ncopy_markdown = true\ncopy_without_prompt = true\nclean_paste = true\n\
              putty_mode = true\ncopy_group_hosts = true\nctrl_click_hosts = true\n\
-             word_boundaries = \"custom\"\nword_separators = \",;\\\"\\\\@\"\ntab_name_from_host = true\n",
+             word_boundaries = \"custom\"\nword_separators = \",;\\\"\\\\@\"\ntab_name_from_host = true\n\
+             dim_inactive_panes = true\ndim_strength = 50\nblock_timestamps = true\ntab_progress = true\n\
+             visual_bell = true\nfocus_follows_mouse = true\npane_zoom = true\nconfirm_close_running = true\n",
         );
         assert!(report.notices.is_empty(), "{:?}", report.notices);
         let extras = &report.settings.extras;
@@ -3350,6 +3399,14 @@ mod tests {
                 word_boundaries: WordBoundaries::Custom,
                 word_separators: ",;\"\\@".into(),
                 tab_name_from_host: true,
+                dim_inactive_panes: true,
+                dim_strength: 50,
+                block_timestamps: true,
+                tab_progress: true,
+                visual_bell: true,
+                focus_follows_mouse: true,
+                pane_zoom: true,
+                confirm_close_running: true,
             }
         );
         // Written and read back the same.
@@ -3372,6 +3429,24 @@ mod tests {
         let report = parse("[extras]\nclean_paste = true\nclean_paste = false\n");
         assert!(report.settings.extras.clean_paste);
         assert_eq!(report.notices.len(), 1, "duplicate reported");
+        // The dimming is limited to its range, with a notice; a wrong type keeps the default.
+        let report = parse("[extras]\ndim_strength = 5\n");
+        assert_eq!(report.settings.extras.dim_strength, crate::extras::DIM_MIN);
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[extras]\ndim_strength = 500\n");
+        assert_eq!(report.settings.extras.dim_strength, crate::extras::DIM_MAX);
+        let report = parse("[extras]\ndim_strength = \"strong\"\n");
+        assert_eq!(
+            report.settings.extras.dim_strength,
+            crate::extras::DIM_DEFAULT
+        );
+        assert_eq!(report.notices.len(), 1);
+        let mut settings = Settings::default();
+        settings.extras.dim_strength = 99;
+        assert_eq!(
+            settings.clamped().extras.dim_strength,
+            crate::extras::DIM_MAX
+        );
         // A value the file could not hold is never written.
         let mut settings = Settings::default();
         settings.extras.word_separators = "\u{7}".into();

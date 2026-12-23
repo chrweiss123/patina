@@ -72,4 +72,68 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "A tab without a name of its own shows the host its pane is connected to (checked every few seconds).",
         "Ein Tab ohne eigenen Namen zeigt den Host, mit dem sein Pane verbunden ist (alle paar Sekunden geprüft).",
     ),
+    // Stage 13: display and control.
+    ("Display and control", "Anzeige und Bedienung"),
+    ("Dim inactive panes", "Inaktive Panes abdunkeln"),
+    (
+        "In a tab with several panes, the text of the panes without the focus is dimmed.",
+        "In einem Tab mit mehreren Panes wird der Text der Panes ohne Fokus abgedunkelt.",
+    ),
+    ("Strength", "Stärke"),
+    ("Start time at command blocks", "Startzeit an Befehlsblöcken"),
+    (
+        "Shows when each command started at the right end of its prompt line, in the time zone below (the same as the performance meter's clock). Needs the shell integration.",
+        "Zeigt am rechten Ende der Promptzeile, wann jeder Befehl gestartet ist, in der Zeitzone darunter (wie die Uhr der Leistungsanzeige). Braucht die Shell-Integration.",
+    ),
+    ("Time zone", "Zeitzone"),
+    ("UTC", "UTC"),
+    ("Progress in the tab", "Fortschritt im Tab"),
+    (
+        "Programs that report their progress (OSC 9;4) show it as a thin bar in their tab.",
+        "Programme, die ihren Fortschritt melden (OSC 9;4), zeigen ihn als dünnen Balken in ihrem Tab.",
+    ),
+    ("Visual bell", "Visuelle Glocke"),
+    (
+        "The bell makes the pane light up briefly (at most once a second) and marks its tab while it is in the background. No sound.",
+        "Die Glocke lässt das Pane kurz aufleuchten (höchstens einmal pro Sekunde) und markiert seinen Tab, solange er im Hintergrund ist. Kein Ton.",
+    ),
+    ("Bell", "Glocke"),
+    ("Focus follows the mouse", "Fokus folgt der Maus"),
+    (
+        "The pane under the pointer gets the keyboard focus after a short pause.",
+        "Das Pane unter dem Mauszeiger bekommt nach einer kurzen Pause den Tastaturfokus.",
+    ),
+    ("Zoom panes with Ctrl+mouse wheel", "Panes mit Strg+Mausrad zoomen"),
+    (
+        "Changes the text size of the pane under the pointer only; “Reset pane zoom” in the palette goes back.",
+        "Ändert nur die Schriftgröße des Panes unter dem Mauszeiger; „Pane-Zoom zurücksetzen“ in der Palette stellt sie zurück.",
+    ),
+    ("Reset pane zoom", "Pane-Zoom zurücksetzen"),
+    ("Pane zoom: {size} pt", "Pane-Zoom: {size} pt"),
+    (
+        "Ask before closing running programs",
+        "Vor dem Schließen laufender Programme fragen",
+    ),
+    (
+        "Closing a pane, tab or window asks first when a program other than the shell still runs there.",
+        "Das Schließen von Pane, Tab oder Fenster fragt nach, wenn dort noch ein anderes Programm als die Shell läuft.",
+    ),
+    (
+        "“{program}” is still running in this pane. Close it anyway?",
+        "In diesem Pane läuft noch „{program}“. Trotzdem schließen?",
+    ),
+    (
+        "Programs are still running in the tab “{name}”. Close it anyway?",
+        "Im Tab „{name}“ laufen noch Programme. Trotzdem schließen?",
+    ),
+    (
+        "Programs are still running in {n} tabs. Close them anyway?",
+        "In {n} Tabs laufen noch Programme. Trotzdem schließen?",
+    ),
+    (
+        "Programs are still running in this window. Close it anyway?",
+        "In diesem Fenster laufen noch Programme. Trotzdem schließen?",
+    ),
+    ("Still running: {programs}", "Läuft noch: {programs}"),
+    ("a program", "ein Programm"),
 ];

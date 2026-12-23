@@ -75,6 +75,7 @@ mod patina {
     pub mod portal;
     pub mod profile_menu;
     pub mod profiles;
+    pub mod progress;
     pub mod recorder;
     pub mod schemes;
     pub mod search;

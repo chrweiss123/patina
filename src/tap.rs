@@ -95,6 +95,9 @@ pub trait Sink {
     fn finish_decode(&mut self, place: bool) -> bool;
     /// Forget the image being decoded (the child has ended).
     fn abandon_decode(&mut self);
+    /// A program reported its progress (`OSC 9;4`, see `progress.rs`). It needs no place in
+    /// the terminal, so it is no cut: it is handed on as soon as it is scanned.
+    fn progress(&mut self, _update: crate::progress::Update) {}
 }
 
 /// Where the reader is in handing out a mark.
@@ -195,6 +198,9 @@ impl<R: Read, S: Sink> TapReader<R, S> {
         let mut offset = 0;
         loop {
             let found = self.scanner.scan_found(&bytes[offset..]);
+            if let Some(update) = self.scanner.take_progress() {
+                self.sink.progress(update);
+            }
             if self.scanner.take_sync_begun() {
                 self.sync_deadline = Some(now + SYNC_TIMEOUT);
                 self.drained = false;
@@ -500,6 +506,10 @@ impl Sink for PtySink {
     fn abandon_decode(&mut self) {
         self.decoder.abandon();
         self.set_reading(true);
+    }
+
+    fn progress(&mut self, update: crate::progress::Update) {
+        self.listener.report_progress(update);
     }
 
     fn request_pass(&mut self) {

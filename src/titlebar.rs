@@ -198,6 +198,10 @@ pub struct TabLabel {
     pub color: Option<crate::session_state::TabColor>,
     /// Closing the tab asks first: a lock beside the name.
     pub protected: bool,
+    /// What its programs report about their progress (extra "Progress in the tab").
+    pub progress: Option<crate::progress::Progress>,
+    /// The bell rang here while the tab was in the background (extra "Visual bell").
+    pub bell: bool,
 }
 
 /// The inline field while a tab is renamed.
@@ -752,6 +756,15 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         )
     } else if let Some(mark) = tab.finished.filter(|_| !active) {
         finished_mark(mark, close_size)
+    } else if tab.bell && !active {
+        let mark = glyph_canvas(
+            Glyph::Bell,
+            t.copper,
+            Some(dim::scaled(13.0)),
+            close_size,
+            close_size,
+        );
+        tip::tip(mark, tr("Bell"), tip::Position::Bottom)
     } else {
         Space::new().width(close_size).height(close_size).into()
     };
@@ -802,6 +815,10 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         Some(color) => stack![body, color_mark(color, width)].into(),
         None => body.into(),
     };
+    let body: Element<'static, Event> = match tab.progress {
+        Some(progress) => stack![body, progress_bar(progress, width)].into(),
+        None => body,
+    };
     let area = mouse_area(body)
         .on_press(Event::SelectTab(tab.id))
         .on_release(Event::TabRelease)
@@ -817,6 +834,50 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         area.on_middle_press(Event::CloseTab(tab.id))
     };
     lifted(area.into(), tab, width)
+}
+
+/// The progress its programs report: a thin bar at the top edge of the tab, as long as the
+/// share done (verdigris, copper while paused). After an error it spans the tab in red, and
+/// without a percentage faintly (drawn still: no timer runs for it).
+fn progress_bar(progress: crate::progress::Progress, width: f32) -> Element<'static, Event> {
+    use crate::progress::State;
+    let t = theme::tokens();
+    let inset = dim::radius_button_large();
+    let thickness = dim::scaled_hairline(2.0);
+    let track = (width - 2.0 * inset).max(0.0);
+    let (color, share) = match progress.state {
+        State::Normal => (t.verdigris, f32::from(progress.percent) / 100.0),
+        State::Error => (t.live_text, 1.0),
+        State::Paused => (t.copper, f32::from(progress.percent) / 100.0),
+        State::Indeterminate => (
+            Color {
+                a: 0.4,
+                ..t.verdigris
+            },
+            1.0,
+        ),
+    };
+    let bar = container(Space::new())
+        .width(track * share.clamp(0.0, 1.0))
+        .height(thickness)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                radius: (thickness / 2.0).into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    container(bar)
+        .width(width)
+        .height(dim::tab_height())
+        .align_y(iced::alignment::Vertical::Top)
+        .padding(Padding {
+            top: dim::scaled(1.0),
+            left: inset,
+            ..Padding::ZERO
+        })
+        .into()
 }
 
 /// The colour the user marked a tab with: a short bar at its bottom edge.
@@ -1367,6 +1428,8 @@ mod tests {
             lifted: false,
             color: None,
             protected: false,
+            progress: None,
+            bell: false,
         }
     }
 

@@ -427,7 +427,8 @@ fn swatch<'a>(
     tip::tip(swatch, help, tip::Position::Bottom)
 }
 
-/// Closing that has to be confirmed because protected tabs would be closed.
+/// Closing that has to be confirmed: protected tabs would be closed, or programs that still
+/// run (extra "Ask before closing running programs"). Both are asked in one question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingClose {
     /// The tabs that close on "Close" (protected or not).
@@ -436,6 +437,10 @@ pub struct PendingClose {
     /// Protected tabs whose shell ended: they get a new shell unless "Close" closes them.
     /// A question that comes while one about them is open takes them along.
     pub ended: Vec<TabId>,
+    /// The pane that closes on "Close" (a pane of a tab with others; `tabs` is empty then).
+    pub pane: Option<crate::session::PaneId>,
+    /// The programs that still run in what closes (shown below the question).
+    pub running: Vec<String>,
 }
 
 impl PendingClose {
@@ -444,8 +449,47 @@ impl PendingClose {
             tabs,
             why,
             ended: Vec::new(),
+            pane: None,
+            running: Vec::new(),
         }
     }
+
+    /// The same, naming the programs that still run there.
+    pub fn running(mut self, running: Vec<String>) -> Self {
+        self.running = running;
+        self
+    }
+}
+
+/// Where programs still run that closing would end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunScope {
+    /// This program runs in the pane that closes.
+    Pane(String),
+    /// The tab of this name.
+    Tab(String),
+    /// This many of the tabs that close.
+    Tabs(usize),
+    /// The window.
+    Window,
+}
+
+/// Most program names listed below the question; the rest are counted.
+const MAX_PROGRAMS_SHOWN: usize = 5;
+
+/// "Still running: vim, top and 3 more".
+pub fn running_hint(programs: &[String]) -> String {
+    let mut names: Vec<String> = programs.iter().take(MAX_PROGRAMS_SHOWN).cloned().collect();
+    if programs.len() > MAX_PROGRAMS_SHOWN {
+        names.push(fill(
+            tr("and {count} more"),
+            &[("count", &(programs.len() - MAX_PROGRAMS_SHOWN).to_string())],
+        ));
+    }
+    fill(
+        tr("Still running: {programs}"),
+        &[("programs", &names.join(", "))],
+    )
 }
 
 /// What asked to close.
@@ -462,6 +506,8 @@ pub enum CloseWhy {
     Ended(String),
     /// The same for this many protected tabs at once.
     EndedMany(usize),
+    /// Nothing is protected, but programs other than the shell still run.
+    Running(RunScope),
 }
 
 /// The answer to the question.
@@ -501,6 +547,21 @@ pub fn question(why: &CloseWhy) -> String {
             tr("The shells in {n} protected tabs ended. Close the tabs?"),
             &[("n", &count.to_string())],
         ),
+        CloseWhy::Running(RunScope::Pane(program)) => fill(
+            tr("“{program}” is still running in this pane. Close it anyway?"),
+            &[("program", program)],
+        ),
+        CloseWhy::Running(RunScope::Tab(name)) => fill(
+            tr("Programs are still running in the tab “{name}”. Close it anyway?"),
+            &[("name", name)],
+        ),
+        CloseWhy::Running(RunScope::Tabs(count)) => fill(
+            tr("Programs are still running in {n} tabs. Close them anyway?"),
+            &[("n", &count.to_string())],
+        ),
+        CloseWhy::Running(RunScope::Window) => {
+            tr("Programs are still running in this window. Close it anyway?").to_owned()
+        }
     }
 }
 
@@ -509,9 +570,14 @@ pub fn buttons(why: &CloseWhy) -> (&'static str, &'static str) {
     match why {
         CloseWhy::Ended(_) => (tr("Keep tab"), tr("Close tab")),
         CloseWhy::EndedMany(_) => (tr("Keep tabs"), tr("Close tabs")),
-        CloseWhy::Window { .. } => (tr("Cancel"), tr("Close window")),
-        CloseWhy::Tab(_) => (tr("Cancel"), tr("Close tab")),
-        CloseWhy::Tabs { .. } => (tr("Cancel"), tr("Close tabs")),
+        CloseWhy::Window { .. } | CloseWhy::Running(RunScope::Window) => {
+            (tr("Cancel"), tr("Close window"))
+        }
+        CloseWhy::Tab(_) | CloseWhy::Running(RunScope::Tab(_)) => (tr("Cancel"), tr("Close tab")),
+        CloseWhy::Tabs { .. } | CloseWhy::Running(RunScope::Tabs(_)) => {
+            (tr("Cancel"), tr("Close tabs"))
+        }
+        CloseWhy::Running(RunScope::Pane(_)) => (tr("Cancel"), tr("Close pane")),
     }
 }
 
@@ -521,8 +587,13 @@ pub fn confirm_dialog(
     anim: f32,
     shown: Option<usize>,
 ) -> Element<'_, CloseMsg> {
+    let glyph = if matches!(pending.why, CloseWhy::Running(_)) {
+        Glyph::Prompt
+    } else {
+        Glyph::Lock
+    };
     let header = row![
-        overlay::icon_tile(Glyph::Lock, PillKind::Copper),
+        overlay::icon_tile(glyph, PillKind::Copper),
         text(question(&pending.why))
             .size(dim::font_heading())
             .font(fonts::UI_SEMIBOLD)
@@ -543,6 +614,9 @@ pub fn confirm_dialog(
             )));
         }
         _ => {}
+    }
+    if !pending.running.is_empty() {
+        content = content.push(overlay::hint(running_hint(&pending.running)));
     }
     let (keep, close) = buttons(&pending.why);
     let radius = dim::radius_button_large();
@@ -692,5 +766,37 @@ mod tests {
             }
         }
         colors::set_scheme(Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn running_programs_get_their_own_question_and_buttons() {
+        let pane = CloseWhy::Running(RunScope::Pane("vim".into()));
+        assert_eq!(
+            question(&pane),
+            "“vim” is still running in this pane. Close it anyway?"
+        );
+        assert_eq!(buttons(&pane), ("Cancel", "Close pane"));
+        let tab = CloseWhy::Running(RunScope::Tab("build".into()));
+        assert_eq!(buttons(&tab), ("Cancel", "Close tab"));
+        assert!(question(&tab).contains("“build”"));
+        assert_eq!(
+            buttons(&CloseWhy::Running(RunScope::Tabs(2))),
+            ("Cancel", "Close tabs")
+        );
+        assert_eq!(
+            buttons(&CloseWhy::Running(RunScope::Window)),
+            ("Cancel", "Close window")
+        );
+        let names: Vec<String> = ["a", "b", "c", "d", "e", "f", "g"]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        assert_eq!(running_hint(&names[..2]), "Still running: a, b");
+        assert_eq!(
+            running_hint(&names),
+            "Still running: a, b, c, d, e, and 2 more"
+        );
+        let pending = PendingClose::new(vec![1], tab).running(names);
+        let _ = confirm_dialog(&pending, 1.0, None);
     }
 }

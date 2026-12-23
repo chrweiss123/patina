@@ -4,7 +4,8 @@
 //!
 //! This module only holds the settings and the pure helpers around them; the features live
 //! where they act (copying in `selection_text.rs` and `copyfmt.rs`, pasting in `cleantext.rs`,
-//! host names in `hostlinks.rs`).
+//! host names in `hostlinks.rs`, progress in `progress.rs`, the rest in `extras_app.rs` and
+//! the pane's canvas in `view.rs`).
 
 /// How a double click finds the ends of a word.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,8 +56,13 @@ pub const DEFAULT_SEPARATORS: &str = alacritty_terminal::term::SEMANTIC_ESCAPE_C
 /// inside words, so `root@web-01.example.com:/var` gives `web-01.example.com`.
 pub const HOST_SEPARATORS: &str = ",│`|:\"' ()[]{}<>\t@/\\=;!?*&#$%^~+";
 
+/// Weakest and strongest dimming of inactive panes, in percent, and the default.
+pub const DIM_MIN: u32 = 10;
+pub const DIM_MAX: u32 = 70;
+pub const DIM_DEFAULT: u32 = 30;
+
 /// The extras and their settings (all off: Patina behaves as without them).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Extras {
     /// "Copy as Markdown" in the pane menu, the block menu and the palette.
     pub copy_markdown: bool,
@@ -77,9 +83,59 @@ pub struct Extras {
     pub word_separators: String,
     /// A tab without a name of its own shows the ssh host of its focused pane.
     pub tab_name_from_host: bool,
+    /// The panes of a split tab that do not have the focus show their text dimmed.
+    pub dim_inactive_panes: bool,
+    /// How much (percent, [`DIM_MIN`]..=[`DIM_MAX`]) the text of inactive panes is dimmed.
+    pub dim_strength: u32,
+    /// The start time of each command at the right end of its prompt line.
+    pub block_timestamps: bool,
+    /// Progress reported by programs (OSC 9;4) as a thin bar in their tab.
+    pub tab_progress: bool,
+    /// The bell makes the pane light up and marks its tab while it is in the background.
+    pub visual_bell: bool,
+    /// The pane under the pointer gets the keyboard focus after a short pause.
+    pub focus_follows_mouse: bool,
+    /// Ctrl+mouse wheel changes the text size of the pane under the pointer only.
+    pub pane_zoom: bool,
+    /// Closing a pane, tab or window asks first while a program other than the shell runs.
+    pub confirm_close_running: bool,
+}
+
+impl Default for Extras {
+    fn default() -> Self {
+        Self {
+            copy_markdown: false,
+            copy_without_prompt: false,
+            clean_paste: false,
+            putty_mode: false,
+            copy_group_hosts: false,
+            ctrl_click_hosts: false,
+            word_boundaries: WordBoundaries::Default,
+            word_separators: String::new(),
+            tab_name_from_host: false,
+            dim_inactive_panes: false,
+            dim_strength: DIM_DEFAULT,
+            block_timestamps: false,
+            tab_progress: false,
+            visual_bell: false,
+            focus_follows_mouse: false,
+            pane_zoom: false,
+            confirm_close_running: false,
+        }
+    }
 }
 
 impl Extras {
+    /// How much the text of an inactive pane is dimmed (0: not at all, 1: fully into the
+    /// background).
+    pub fn dim_amount(&self) -> f32 {
+        if self.dim_inactive_panes {
+            self.dim_strength.clamp(DIM_MIN, DIM_MAX) as f32 / 100.0
+        } else {
+            0.0
+        }
+    }
+
     /// The characters that end a word for a double click.
     pub fn separators(&self) -> String {
         match self.word_boundaries {
@@ -123,9 +179,31 @@ mod tests {
                 && !extras.copy_group_hosts
                 && !extras.ctrl_click_hosts
                 && !extras.tab_name_from_host
+                && !extras.dim_inactive_panes
+                && !extras.block_timestamps
+                && !extras.tab_progress
+                && !extras.visual_bell
+                && !extras.focus_follows_mouse
+                && !extras.pane_zoom
+                && !extras.confirm_close_running
         );
+        assert_eq!(extras.dim_strength, DIM_DEFAULT);
+        assert_eq!(extras.dim_amount(), 0.0);
         assert_eq!(extras.word_boundaries, WordBoundaries::Default);
         assert_eq!(extras.separators(), DEFAULT_SEPARATORS);
+    }
+
+    #[test]
+    fn dimming_is_kept_within_its_range() {
+        let mut extras = Extras {
+            dim_inactive_panes: true,
+            ..Extras::default()
+        };
+        assert!((extras.dim_amount() - 0.3).abs() < 1e-6);
+        extras.dim_strength = 500;
+        assert!((extras.dim_amount() - 0.7).abs() < 1e-6);
+        extras.dim_strength = 0;
+        assert!((extras.dim_amount() - 0.1).abs() < 1e-6);
     }
 
     #[test]

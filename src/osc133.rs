@@ -21,6 +21,10 @@
 //! `ESC _ G … ESC \`, Sixel in `ESC P … q … ESC \`) and hands their bodies to the pane's
 //! `graphics::Receiver`; a finished command is a cut like a mark ([`Found::Graphics`]). The
 //! boundaries follow the terminal core's parser (vte), so both agree where a sequence ends.
+//!
+//! On the side it notes the progress programs report (`OSC 9 ; 4 ; …`, see `progress.rs`):
+//! that is no cut, since it needs no position in the terminal; [`Scanner::take_progress`]
+//! hands out the last one.
 
 /// Longest sequence body (after `ESC ] 133 ;`) that is looked at; longer ones are ignored.
 pub const MAX_BODY: usize = 96;
@@ -57,6 +61,8 @@ enum State {
     Esc,
     /// After `ESC ]`: this many bytes of `133;` matched.
     Prefix(u8),
+    /// After `ESC ]`: this many bytes of `9;4;` matched.
+    ProgressPrefix(u8),
     /// Inside the body of an OSC 133 sequence.
     Body,
     /// After an ESC inside the body (a string terminator `ESC \` may follow).
@@ -79,6 +85,9 @@ enum State {
 
 /// The bytes after `ESC ]` that make an OSC 133 sequence.
 const PREFIX: &[u8; 4] = b"133;";
+
+/// The bytes after `ESC ]` that make a progress report.
+const PROGRESS_PREFIX: &[u8; 4] = b"9;4;";
 
 /// The bytes after `ESC [` that make a synchronized update's begin (`h`) or end (`l`).
 const SYNC_PREFIX: &[u8; 5] = b"?2026";
@@ -184,6 +193,10 @@ pub struct Scanner {
     sync: bool,
     /// A `CSI ? 2026 h` was scanned since `take_sync_begun` was last called.
     sync_begun: bool,
+    /// The body being read is a progress report, not a mark.
+    body_progress: bool,
+    /// The last progress report since `take_progress` was called.
+    progress: Option<crate::progress::Update>,
 }
 
 impl Default for Scanner {
@@ -194,6 +207,8 @@ impl Default for Scanner {
             images: crate::graphics::Receiver::new(None),
             sync: false,
             sync_begun: false,
+            body_progress: false,
+            progress: None,
         }
     }
 }
@@ -231,6 +246,32 @@ impl Scanner {
     /// The terminal ended the open synchronized update on its own (after its timeout).
     pub fn end_sync(&mut self) {
         self.sync = false;
+    }
+
+    /// The longest body of the sequence being read.
+    fn body_limit(&self) -> usize {
+        if self.body_progress {
+            crate::progress::MAX_BODY
+        } else {
+            MAX_BODY
+        }
+    }
+
+    /// The last progress report scanned since the last call (see `progress.rs`).
+    pub fn take_progress(&mut self) -> Option<crate::progress::Update> {
+        self.progress.take()
+    }
+
+    /// The body of a sequence has ended: the mark it is, if any. A progress report is noted
+    /// on the side.
+    fn end_body(&mut self) -> Option<Mark> {
+        if self.body_progress {
+            if let Some(update) = crate::progress::parse(&self.body) {
+                self.progress = Some(update);
+            }
+            return None;
+        }
+        parse(&self.body)
     }
 
     /// Scans `bytes` (the next piece of the stream) up to the end of the first
@@ -395,9 +436,27 @@ impl Scanner {
                     self.state = if byte == PREFIX[usize::from(matched)] {
                         if usize::from(matched) + 1 == PREFIX.len() {
                             self.body.clear();
+                            self.body_progress = false;
                             State::Body
                         } else {
                             State::Prefix(matched + 1)
+                        }
+                    } else if matched == 0 && byte == PROGRESS_PREFIX[0] {
+                        State::ProgressPrefix(1)
+                    } else if byte == 0x1b {
+                        State::Esc
+                    } else {
+                        State::Ground
+                    }
+                }
+                State::ProgressPrefix(matched) => {
+                    self.state = if byte == PROGRESS_PREFIX[usize::from(matched)] {
+                        if usize::from(matched) + 1 == PROGRESS_PREFIX.len() {
+                            self.body.clear();
+                            self.body_progress = true;
+                            State::Body
+                        } else {
+                            State::ProgressPrefix(matched + 1)
                         }
                     } else if byte == 0x1b {
                         State::Esc
@@ -408,19 +467,19 @@ impl Scanner {
                 State::Body => match byte {
                     0x07 => {
                         self.state = State::Ground;
-                        if let Some(mark) = parse(&self.body) {
+                        if let Some(mark) = self.end_body() {
                             return Some((i, Found::Mark(mark)));
                         }
                     }
                     0x1b => self.state = State::BodyEsc,
                     // Printable ASCII only; anything else (or too much) is no mark.
-                    0x20..=0x7e if self.body.len() < MAX_BODY => self.body.push(byte),
+                    0x20..=0x7e if self.body.len() < self.body_limit() => self.body.push(byte),
                     _ => self.state = State::Ground,
                 },
                 State::BodyEsc => {
                     if byte == b'\\' {
                         self.state = State::Ground;
-                        if let Some(mark) = parse(&self.body) {
+                        if let Some(mark) = self.end_body() {
                             return Some((i, Found::Mark(mark)));
                         }
                     } else {
@@ -518,6 +577,66 @@ mod tests {
                 Mark::Finished(Some(2))
             ]
         );
+    }
+
+    /// Marks and the last progress report of `stream`, fed in two pieces split at `split`.
+    fn marks_and_progress(
+        stream: &[u8],
+        split: usize,
+    ) -> (Vec<Mark>, Option<crate::progress::Update>) {
+        let mut scanner = Scanner::new();
+        let (mut found, mut progress) = (Vec::new(), None);
+        for piece in [&stream[..split], &stream[split..]] {
+            let mut rest = piece;
+            while let Some((end, mark)) = scanner.scan(rest) {
+                found.push(mark);
+                rest = &rest[end..];
+                progress = scanner.take_progress().or(progress);
+            }
+            progress = scanner.take_progress().or(progress);
+        }
+        (found, progress)
+    }
+
+    #[test]
+    fn progress_reports_are_noted_on_the_side_in_any_two_pieces() {
+        use crate::progress::{State, Update};
+        let stream: &[u8] = b"\x1b]133;C\x07x\x1b]9;4;1;42\x07y\x1b]133;D;0\x1b\\";
+        for split in 0..=stream.len() {
+            let (found, progress) = marks_and_progress(stream, split);
+            assert_eq!(
+                found,
+                [Mark::OutputStart, Mark::Finished(Some(0))],
+                "split {split}"
+            );
+            assert_eq!(
+                progress,
+                Some(Update::Set(State::Normal, Some(42))),
+                "split {split}"
+            );
+        }
+        // With ST, and the last one counts.
+        let stream: &[u8] = b"\x1b]9;4;3\x1b\\\x1b]9;4;0\x07";
+        for split in 0..=stream.len() {
+            assert_eq!(marks_and_progress(stream, split).1, Some(Update::Clear));
+        }
+        // A notification (`OSC 9 ; text`), other OSC 9 kinds and oversized bodies are no
+        // progress; marks after them are still found.
+        for other in [
+            &b"\x1b]9;hello\x07"[..],
+            b"\x1b]9;4\x07",
+            b"\x1b]9;5;1\x07",
+            b"\x1b]9;4;1;50;1;1;1;1;1;1;1;1\x07",
+            b"\x1b]9;4;1;\xe2\x80\x8b\x07",
+        ] {
+            let mut stream = other.to_vec();
+            stream.extend_from_slice(b"\x1b]133;A\x07");
+            let (found, progress) = marks_and_progress(&stream, 0);
+            assert_eq!(found, [Mark::PromptStart], "{other:?}");
+            assert_eq!(progress, None, "{other:?}");
+        }
+        // `9` does not start a mark (`ESC ] 1 9 …` is no progress either).
+        assert_eq!(marks(b"\x1b]19;4;1;5\x07\x1b]133;B\x07"), [Mark::PromptEnd]);
     }
 
     #[test]

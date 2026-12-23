@@ -376,7 +376,7 @@ fn general_section(meter: &MeterSettings) -> Element<'_, Message> {
 }
 
 /// The segmented control for the clock zone (it sends a page message, not a `Change`).
-fn segmented_msg<'a>(
+pub(crate) fn segmented_msg<'a>(
     options: Vec<(ClockZone, String)>,
     selected: ClockZone,
 ) -> Element<'a, Message> {

@@ -46,6 +46,8 @@ pub enum Glyph {
     Lock,
     /// A pushpin: pinning a tab.
     Pin,
+    /// A bell: the bell rang in a tab in the background.
+    Bell,
     /// Performance meter: a chip (CPU), a memory module, a half dial (load, pressure, the
     /// settings page), arrows (received, sent), a shield (VPN), a disk, a thermometer, a fan,
     /// a graphics card, a battery, a bolt (charging), an hourglass (uptime), swap arrows.
@@ -90,7 +92,7 @@ impl Glyph {
             | Glyph::Server
             | Glyph::Snippet
             | Glyph::Sparkle => (16.0, 2.0),
-            Glyph::Lock | Glyph::Pin => (15.0, 2.0),
+            Glyph::Lock | Glyph::Pin | Glyph::Bell => (15.0, 2.0),
             Glyph::Cpu
             | Glyph::Memory
             | Glyph::Gauge
@@ -398,6 +400,25 @@ impl<M> Program<M> for GlyphProgram {
                     b.line_to(p(16.0, 11.0));
                 });
                 frame.stroke(&shackle, stroke);
+            }
+            Glyph::Bell => {
+                let bell = Path::new(|b| {
+                    b.move_to(p(6.5, 16.0));
+                    b.line_to(p(6.5, 11.0));
+                    b.arc(canvas::path::Arc {
+                        center: p(12.0, 11.0),
+                        radius: 5.5 * k,
+                        start_angle: Radians(std::f32::consts::PI),
+                        end_angle: Radians(2.0 * std::f32::consts::PI),
+                    });
+                    b.line_to(p(17.5, 16.0));
+                    b.line_to(p(19.5, 18.0));
+                    b.line_to(p(4.5, 18.0));
+                    b.close();
+                });
+                frame.stroke(&bell, stroke);
+                line(&mut frame, (12.0, 3.5), (12.0, 5.5));
+                line(&mut frame, (10.5, 21.0), (13.5, 21.0));
             }
             Glyph::Pin => {
                 let head = Path::new(|b| {

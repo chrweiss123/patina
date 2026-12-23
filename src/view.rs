@@ -40,6 +40,9 @@ use crate::userhost;
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
 /// Lines per mouse wheel notch.
 const WHEEL_LINES: f32 = 3.0;
+
+/// How strongly the visual bell washes the pane in the accent colour.
+const BELL_WASH_ALPHA: f32 = 0.14;
 /// Longest interval between clicks for double and triple clicks.
 const MULTI_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 /// Thickness of underlines and the beam cursor in pixels.
@@ -193,6 +196,11 @@ pub enum ViewEvent {
     },
     /// A click on the exit marker of a command block: open its menu at this window position.
     BlockMenu { block: BlockId, position: Point },
+    /// The pointer came into the pane (only with "Focus follows the mouse").
+    PointerEntered,
+    /// Ctrl+mouse wheel over the pane (only with "Zoom panes with Ctrl+mouse wheel"): whole
+    /// steps, positive = larger.
+    Zoom(i32),
 }
 
 /// Steps of a mouse selection.
@@ -246,6 +254,16 @@ pub struct TerminalView<'a> {
     pub putty: bool,
     /// Host names and addresses are Ctrl+clickable (extra "ctrl_click_hosts"); URLs win.
     pub host_links: bool,
+    /// How much the text is dimmed toward the background (0: not; extra "dim_inactive_panes").
+    pub dim: f32,
+    /// The start times of commands are shown in this zone (extra "block_timestamps").
+    pub stamps: Option<crate::clock::ClockZone>,
+    /// The pane lights up for the visual bell right now.
+    pub flash: bool,
+    /// Report the pointer coming into the pane (extra "focus_follows_mouse").
+    pub follow_focus: bool,
+    /// Ctrl+mouse wheel zooms this pane (extra "pane_zoom").
+    pub pane_zoom: bool,
 }
 
 #[derive(Default)]
@@ -275,6 +293,8 @@ pub struct ViewState {
     hover: Option<(usize, usize)>,
     /// What the terminal looked like the last time it was read for a mouse event (see `TerminalView::report_mouse`).
     modes: Option<Modes>,
+    /// The pointer is inside the pane (followed only with "Focus follows the mouse").
+    inside: bool,
 }
 
 /// The terminal facts a mouse report needs.
@@ -340,6 +360,11 @@ impl Program<ViewEvent> for TerminalView<'_> {
         let Event::Mouse(mouse_event) = event else {
             return None;
         };
+        if self.follow_focus {
+            if let Some(entered) = Self::follow_pointer(state, mouse_event, bounds, cursor) {
+                return Some(entered);
+            }
+        }
         if let Some(handled) = self.report_mouse(state, mouse_event, bounds, cursor) {
             return handled;
         }
@@ -459,6 +484,21 @@ impl Program<ViewEvent> for TerminalView<'_> {
             ScrollDelta::Lines { y, .. } => y * WHEEL_LINES,
             ScrollDelta::Pixels { y, .. } => y / self.metrics.height,
         };
+        // Ctrl+wheel zooms the pane, also over a program that uses the mouse: one step per
+        // notch of the wheel.
+        if self.pane_zoom && state.ctrl {
+            let notches = match *delta {
+                ScrollDelta::Lines { y, .. } => y,
+                ScrollDelta::Pixels { y, .. } => y / self.metrics.height / WHEEL_LINES,
+            };
+            state.wheel_remainder += notches;
+            let steps = state.wheel_remainder.trunc();
+            state.wheel_remainder -= steps;
+            if steps == 0.0 {
+                return Some(Action::capture());
+            }
+            return Some(Action::publish(ViewEvent::Zoom(steps as i32)).and_capture());
+        }
         state.wheel_remainder += lines;
         let steps = state.wheel_remainder.trunc();
         state.wheel_remainder -= steps;
@@ -513,7 +553,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         self.origin.set(Some(bounds.position()));
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.lock_term();
-            let plan = blocks::lock(self.blocks).plan_for(&term);
+            let plan = blocks::lock(self.blocks).plan_for(&term, self.stamps);
             let tints = self.prompt.map_or_else(Vec::new, |prompt| {
                 prompt.tints(&term, self.live_pattern, self.live)
             });
@@ -529,9 +569,23 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 &tints,
                 self.palette,
                 self.images,
+                self.dim,
             );
         });
         let mut geometries = vec![geometry];
+        // The visual bell: a short wash over the whole pane, outside the cache.
+        if self.flash {
+            let mut frame = Frame::new(renderer, bounds.size());
+            frame.fill_rectangle(
+                Point::ORIGIN,
+                bounds.size(),
+                iced::Color {
+                    a: BELL_WASH_ALPHA,
+                    ..theme::tokens().verdigris
+                },
+            );
+            geometries.push(frame.into_geometry());
+        }
         // The underline lives in its own layer and does not need the cache.
         // Only a pointer inside the pane can hover a link; no need to look at the terminal otherwise.
         let owns = cursor.position_in(bounds).is_some() && self.owns_mouse(state);
@@ -647,6 +701,30 @@ thread_local! {
 }
 
 impl TerminalView<'_> {
+    /// Follows the pointer into and out of the pane ("Focus follows the mouse"); the move that
+    /// brings it in publishes `PointerEntered`.
+    fn follow_pointer(
+        state: &mut ViewState,
+        event: &mouse::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<Action<ViewEvent>> {
+        match event {
+            mouse::Event::CursorMoved { .. } => {
+                let inside = cursor.position_in(bounds).is_some();
+                let entered = inside && !state.inside;
+                state.inside = inside;
+                // Not while a selection is dragged into it from another pane.
+                entered.then(|| Action::publish(ViewEvent::PointerEntered))
+            }
+            mouse::Event::CursorLeft => {
+                state.inside = false;
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// Locks the terminal (waiting for the PTY thread if it is busy).
     fn lock_term(&self) -> impl std::ops::DerefMut<Target = Term<Listener>> + '_ {
         #[cfg(test)]
@@ -810,7 +888,7 @@ impl TerminalView<'_> {
         if row >= term.screen_lines() {
             return None;
         }
-        let plan = blocks::lock(self.blocks).plan_for(&term);
+        let plan = blocks::lock(self.blocks).plan_for(&term, None);
         plan.marker_at(row).map(|marker| marker.block)
     }
 
@@ -1266,7 +1344,7 @@ fn paint_durations(
 ) {
     let size = theme::dim::font_caption();
     let right = term.columns() as f32 * metrics.width;
-    for (row, text) in &plan.durations {
+    for (row, text) in &plan.labels {
         let width = ui_text_width(text, size);
         let x = right - width - theme::dim::scaled(6.0);
         let first_col = (x / metrics.width).floor().max(0.0) as usize;
@@ -1306,6 +1384,7 @@ fn paint(
     tints: &[userhost::Tint],
     palette: &colors::Palette,
     images: &graphics::Shared,
+    dim: f32,
 ) {
     let content = term.renderable_content();
     let overrides = content.colors;
@@ -1394,6 +1473,10 @@ fn paint(
         if block_cursor && cursor_covers((cursor_row, cursor_col), cursor_wide, row, col) {
             fg = default_bg;
             bg = rgb_for_index(258, overrides);
+        } else if dim > 0.0 && !excluded {
+            // An inactive pane: the text fades toward the background (a pane left out of a
+            // broadcast is dimmed already).
+            fg = colors::mix(fg, default_bg, dim);
         }
         if flags.contains(Flags::HIDDEN) {
             fg = bg;
@@ -1451,7 +1534,7 @@ fn paint(
             );
         }
     }
-    if !plan.durations.is_empty() {
+    if !plan.labels.is_empty() {
         paint_durations(frame, term, plan, metrics, offset);
     }
 
@@ -1928,6 +2011,11 @@ mod tests {
             origin: &origin,
             putty,
             host_links,
+            dim: 0.0,
+            stamps: None,
+            flash: false,
+            follow_focus: false,
+            pane_zoom: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2155,6 +2243,11 @@ mod tests {
             origin: &origin,
             putty: false,
             host_links: false,
+            dim: 0.0,
+            stamps: None,
+            flash: false,
+            follow_focus: false,
+            pane_zoom: false,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2239,6 +2332,11 @@ mod tests {
             origin: &origin,
             putty: false,
             host_links: false,
+            dim: 0.0,
+            stamps: None,
+            flash: false,
+            follow_focus: false,
+            pane_zoom: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();
@@ -2807,7 +2905,7 @@ mod tests {
             Some((Some(ViewEvent::ContextMenu { block: None, .. }), true))
         ));
         assert!(blocks::lock(pane.blocks())
-            .plan_for(&pane.term.lock())
+            .plan_for(&pane.term.lock(), None)
             .is_empty());
     }
 

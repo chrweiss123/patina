@@ -118,6 +118,8 @@ pub enum Command {
     TabChoice(Choice),
     /// The focused pane's selection as a Markdown code block ("Copy as Markdown").
     CopyAsMarkdown,
+    /// The focused pane goes back to the window's text size ("Zoom panes with Ctrl+mouse wheel").
+    ResetPaneZoom,
 }
 
 /// One line of the palette.
@@ -217,6 +219,8 @@ pub struct Snapshot<'a> {
     pub show_hidden_snippets: bool,
     /// "Copy as Markdown" is switched on (offered with a selection).
     pub copy_markdown: bool,
+    /// The focused pane has a text size of its own (Ctrl+mouse wheel).
+    pub pane_zoomed: bool,
     /// More than one window is open.
     pub several_windows: bool,
     /// The saved layouts, in the user's order.
@@ -296,6 +300,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
     actions(snapshot, &mut entries);
     copy_markdown(snapshot, &mut entries);
+    reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
@@ -343,6 +348,24 @@ fn copy_markdown(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         hint: None,
         shortcut: None,
         command: Command::CopyAsMarkdown,
+    });
+}
+
+/// "Reset pane zoom" while the focused pane has a text size of its own.
+fn reset_pane_zoom(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if !snapshot.pane_zoomed {
+        return;
+    }
+    let english = "Reset pane zoom";
+    out.push(PaletteEntry {
+        dimmed: false,
+        id: "pane:reset-zoom".to_owned(),
+        kind: Kind::Action,
+        title: tr(english).to_owned(),
+        alt_title: Some(tr_in(i18n::other_language(), english).to_owned()),
+        hint: None,
+        shortcut: None,
+        command: Command::ResetPaneZoom,
     });
 }
 
@@ -821,6 +844,7 @@ mod tests {
             ],
             show_hidden_snippets: false,
             copy_markdown: false,
+            pane_zoomed: false,
             several_windows: false,
             layouts: vec![LayoutInfo {
                 name: "Ops".into(),
@@ -1251,6 +1275,7 @@ mod tests {
         let german = snippet_rows(&Snapshot {
             show_hidden_snippets: false,
             copy_markdown: false,
+            pane_zoomed: false,
             ..state.clone()
         });
         crate::i18n::set_language(crate::i18n::Lang::En);

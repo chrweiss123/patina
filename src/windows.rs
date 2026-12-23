@@ -446,13 +446,15 @@ impl App {
             return self.hide_dropdown();
         }
         let protected = self.w.tabs.iter().filter(|tab| tab.protected).count();
-        if protected == 0 {
-            return self.close_window();
-        }
-        self.ask_close(tabmenu::PendingClose::new(
-            Vec::new(),
-            tabmenu::CloseWhy::Window { protected },
-        ))
+        // With "Ask before closing running programs": the programs other than the shells.
+        let all: Vec<usize> = (0..self.w.tabs.len()).collect();
+        let names = crate::extras_app::program_names(&self.running_programs(&all));
+        let why = match protected {
+            0 if names.is_empty() => return self.close_window(),
+            0 => tabmenu::CloseWhy::Running(tabmenu::RunScope::Window),
+            _ => tabmenu::CloseWhy::Window { protected },
+        };
+        self.ask_close(tabmenu::PendingClose::new(Vec::new(), why).running(names))
     }
 
     /// Closes the acting window with its tabs (their recordings are finished first) and writes
@@ -581,6 +583,7 @@ impl App {
         tab.broadcast = false;
         tab.input_line = None;
         tab.finished = None;
+        tab.bell = false;
         for (_, pane) in tab.panes.iter() {
             pane.cache.clear();
         }

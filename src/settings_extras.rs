@@ -6,15 +6,18 @@
 
 use std::time::Instant;
 
+use iced::widget::{container, text};
 use iced::{Element, Length, Subscription};
 
+use crate::clock::ClockZone;
 use crate::config::Settings;
-use crate::extras::{valid_separators, Extras, WordBoundaries, MAX_SEPARATORS};
+use crate::extras::{valid_separators, Extras, WordBoundaries, DIM_MAX, DIM_MIN, MAX_SEPARATORS};
 use crate::i18n::{fill, tr};
 use crate::settings_pages::{
-    error_hint, field, page, section, segmented, setting, switch, SaveTimer,
+    error_hint, field, page, section, segmented, setting, step_targets, stepper, switch, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
+use crate::theme::dim;
 
 /// The id of the field for the user's own word separators.
 pub const SEPARATORS_FIELD: &str = "extras-separators";
@@ -146,6 +149,56 @@ const TAB_NAME_SWITCH: Switch = Switch {
     set: |e, on| e.tab_name_from_host = on,
 };
 
+const DIM_SWITCH: Switch = Switch {
+    label: "Dim inactive panes",
+    hint: "In a tab with several panes, the text of the panes without the focus is dimmed.",
+    get: |e| e.dim_inactive_panes,
+    set: |e, on| e.dim_inactive_panes = on,
+};
+
+const TIMESTAMP_SWITCH: Switch = Switch {
+    label: "Start time at command blocks",
+    hint: "Shows when each command started at the right end of its prompt line, in the time zone below (the same as the performance meter's clock). Needs the shell integration.",
+    get: |e| e.block_timestamps,
+    set: |e, on| e.block_timestamps = on,
+};
+
+const DISPLAY_SWITCHES: [Switch; 5] = [
+    Switch {
+        label: "Progress in the tab",
+        hint: "Programs that report their progress (OSC 9;4) show it as a thin bar in their tab.",
+        get: |e| e.tab_progress,
+        set: |e, on| e.tab_progress = on,
+    },
+    Switch {
+        label: "Visual bell",
+        hint: "The bell makes the pane light up briefly (at most once a second) and marks its tab while it is in the background. No sound.",
+        get: |e| e.visual_bell,
+        set: |e, on| e.visual_bell = on,
+    },
+    Switch {
+        label: "Focus follows the mouse",
+        hint: "The pane under the pointer gets the keyboard focus after a short pause.",
+        get: |e| e.focus_follows_mouse,
+        set: |e, on| e.focus_follows_mouse = on,
+    },
+    Switch {
+        label: "Zoom panes with Ctrl+mouse wheel",
+        hint: "Changes the text size of the pane under the pointer only; “Reset pane zoom” in the palette goes back.",
+        get: |e| e.pane_zoom,
+        set: |e, on| e.pane_zoom = on,
+    },
+    Switch {
+        label: "Ask before closing running programs",
+        hint: "Closing a pane, tab or window asks first when a program other than the shell still runs there.",
+        get: |e| e.confirm_close_running,
+        set: |e, on| e.confirm_close_running = on,
+    },
+];
+
+/// Steps of the dimming strength, in percent.
+const DIM_STEP: f32 = 10.0;
+
 impl Switch {
     /// The row: label, hint and the switch.
     fn row<'a>(&self, extras: &'a Extras) -> Element<'a, Message> {
@@ -218,7 +271,50 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     page(vec![
         section(Some(tr("Copy and paste")), copy),
         section(Some(tr("Hosts and groups")), hosts),
+        section(Some(tr("Display and control")), display(settings)),
     ])
+}
+
+/// The rows of "Display and control".
+fn display(settings: &Settings) -> Vec<Element<'_, Message>> {
+    let extras = &settings.extras;
+    let mut rows = vec![DIM_SWITCH.row(extras)];
+    if extras.dim_inactive_panes {
+        let strength = extras.dim_strength.clamp(DIM_MIN, DIM_MAX);
+        let (down, up) = step_targets(strength as f32, DIM_STEP, DIM_MIN as f32, DIM_MAX as f32);
+        let set = move |value: f32| {
+            let mut next = extras.clone();
+            next.dim_strength = value as u32;
+            Message::Set(Change::Extras(next))
+        };
+        rows.push(setting(
+            tr("Strength").to_owned(),
+            None,
+            stepper(
+                container(text(strength.to_string()).size(dim::font_ui()))
+                    .center_x(Length::Fixed(dim::scaled(34.0)))
+                    .into(),
+                Some("%"),
+                down.map(set),
+                up.map(set),
+                false,
+            ),
+        ));
+    }
+    rows.push(TIMESTAMP_SWITCH.row(extras));
+    if extras.block_timestamps {
+        let zones = vec![
+            (ClockZone::Utc, tr("UTC").to_owned()),
+            (ClockZone::Local, tr("Local time").to_owned()),
+        ];
+        rows.push(setting(
+            tr("Time zone").to_owned(),
+            None,
+            crate::settings_meter::segmented_msg(zones, settings.meter.clock),
+        ));
+    }
+    rows.extend(DISPLAY_SWITCHES.iter().map(|s| s.row(extras)));
+    rows
 }
 
 #[cfg(test)]
@@ -251,7 +347,8 @@ mod tests {
         let switches = COPY_SWITCHES
             .iter()
             .chain(&HOST_SWITCHES)
-            .chain([&TAB_NAME_SWITCH]);
+            .chain([&TAB_NAME_SWITCH, &DIM_SWITCH, &TIMESTAMP_SWITCH])
+            .chain(&DISPLAY_SWITCHES);
         for switch in switches {
             for key in [switch.label, switch.hint] {
                 assert_ne!(tr_in(Lang::De, key), key, "missing German text: {key}");
@@ -264,7 +361,8 @@ mod tests {
         let switches = COPY_SWITCHES
             .iter()
             .chain(&HOST_SWITCHES)
-            .chain([&TAB_NAME_SWITCH]);
+            .chain([&TAB_NAME_SWITCH, &DIM_SWITCH, &TIMESTAMP_SWITCH])
+            .chain(&DISPLAY_SWITCHES);
         for switch in switches {
             let mut extras = Extras::default();
             (switch.set)(&mut extras, true);
@@ -290,6 +388,14 @@ mod tests {
             word_boundaries: WordBoundaries::Custom,
             word_separators: "\u{7}".into(),
             tab_name_from_host: true,
+            dim_inactive_panes: true,
+            dim_strength: 70,
+            block_timestamps: true,
+            tab_progress: true,
+            visual_bell: true,
+            focus_follows_mouse: true,
+            pane_zoom: true,
+            confirm_close_running: true,
         };
         let _ = view(&state, &settings);
     }
