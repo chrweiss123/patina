@@ -1589,10 +1589,21 @@ impl App {
         let Some(review) = self.plugins.review.take() else {
             return Task::none();
         };
+        // Where to enter the token, unless the installed version's token stays (it asks for one
+        // too and is signed with the same key, which the token is bound to).
+        let key = secret::key_attr(review.trust.key());
+        let kept = self
+            .plugins
+            .find(&review.manifest.name)
+            .is_some_and(|plugin| {
+                plugin.installed.manifest.secret.is_some()
+                    && secret::key_attr(plugin.installed.key.as_deref()) == key
+            });
         self.plugins.token_notice = review
             .manifest
             .secret
             .as_ref()
+            .filter(|_| !kept)
             .map(|_| review.manifest.title_in(crate::i18n::language()).to_owned());
         if review.trust.is_danger() {
             log::warn!(
@@ -3173,5 +3184,49 @@ mod tests {
             &runtime,
         );
         assert!(!ok, "the token only to its servers");
+    }
+
+    #[test]
+    fn the_install_notice_asks_for_a_token_only_when_the_saved_one_cannot_stay() {
+        let dir = crate::test_dir::TempDir::new();
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        app.plugins = Plugins::with(
+            vec![fixtures::installed_from(&format!("{NET}{TOKEN}"))],
+            Arc::new(Fake::default()),
+        );
+        app.plugins.data_dir = Some(dir.path().to_owned());
+        let review = |name: &str| {
+            let manifest =
+                format!("{NET}{TOKEN}").replace("name = \"net\"", &format!("name = \"{name}\""));
+            let file = fixtures::unsigned(&manifest, &fixtures::echo_wasm());
+            crate::plugin::install::inspect_bytes(
+                &file,
+                std::path::Path::new("/x/plugin.patina-plugin"),
+                dir.path(),
+            )
+            .unwrap()
+        };
+        // An update signed as before (here: unsigned as before) keeps its token: no notice.
+        app.plugins.review = Some(review("net"));
+        let _ = app.plugin_install([Right::Status].into(), Default::default(), true);
+        assert!(app.plugins.review.is_none(), "installing");
+        assert_eq!(app.plugins.token_notice, None);
+        // A new plugin is told where its token goes, once the install is done.
+        app.plugins.review = Some(review("feed"));
+        let _ = app.plugin_install([Right::Status].into(), Default::default(), true);
+        assert_eq!(app.plugins.token_notice.as_deref(), Some("feed"));
+        app.notices.clear();
+        let _ = app.update(Message::Plugin(Msg::Changed(Arc::new(Ok(
+            "feed".to_owned()
+        )))));
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("needs a token")),
+            "{:?}",
+            app.notices
+        );
+        assert_eq!(app.plugins.token_notice, None);
     }
 }
