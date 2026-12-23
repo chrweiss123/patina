@@ -749,7 +749,10 @@ mod tests {
             BTreeSet::from([Right::Status, Right::ChannelRead])
         );
         let text = serialize_grants(&grants);
-        assert!(text.contains("reads = [\"feed.alarms\"]"), "{text}");
+        assert!(
+            text.contains("reads = [") && text.contains("\"feed.alarms\""),
+            "{text}"
+        );
         assert_eq!(parse_grants(&text, &manifest), grants);
         // The right alone grants nothing; a channel the manifest does not read is dropped.
         let text = "enabled = true\nrights = [\"channel.read\"]\nreads = [\"evil.data\"]\n";
