@@ -291,10 +291,14 @@ pub fn chord(data: &[u8]) {
     }
 
     let (keymap, _notices) = Keymap::from_overrides(&overrides);
+    // No two actions share a chord; actions without one (unbound, `action=`) never clash.
     for (i, first) in Action::ALL.iter().enumerate() {
+        let Some(chord) = keymap.chord(*first) else {
+            continue;
+        };
         for second in &Action::ALL[i + 1..] {
             assert_ne!(
-                keymap.chord(*first),
+                Some(chord),
                 keymap.chord(*second),
                 "{first:?} and {second:?} share a chord"
             );
