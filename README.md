@@ -92,11 +92,15 @@ since nothing is new.
 
 ## Building
 
-Requires Rust (≥ 1.90) and a C compiler (for `ring`). Graphics and window
-libraries are only loaded at runtime.
+Requires Rust 1.90 or newer (`rust-version` in `Cargo.toml`; CI builds with
+1.93) and a C compiler (for `ring`). Graphics and window libraries are only
+loaded at runtime. Distributions often ship an older Rust (Debian 13: 1.85,
+Ubuntu 24.04: 1.75), so install it with [rustup](https://rustup.rs) (or your
+distribution's `rustup` package):
 
 ```bash
-sudo apt install rustc cargo gcc
+sudo apt install gcc curl
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 cargo build --release
 cargo run --release
 ```

@@ -2,6 +2,9 @@
 name = "patina"
 version = "0.7.1"
 edition = "2021"
+# The oldest Rust that builds Patina with this Cargo.lock (ordered-float needs 1.90); CI uses
+# the pinned RUST_TOOLCHAIN in .github/workflows/ci.yml.
+rust-version = "1.90"
 description = "Patina – a lean terminal with split panes"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/chrweiss123/patina"
