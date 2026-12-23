@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A small SDK for Patina plugins (plugin API version 1).
+//! A small SDK for Patina plugins (plugin API version 2; plugins of API 1 work as before).
 //!
 //! A plugin is a WebAssembly module without any imports. Patina calls it with one JSON request
 //! and reads one JSON answer; this crate has the types for both and, with
@@ -19,27 +19,26 @@
 //! # fn main() {}
 //! ```
 //!
+//! API 2 adds HTTPS requests that Patina makes for the plugin ([`Fetch`], answered in a
+//! `fetched` call), a periodic `refresh` call and data channels between plugins
+//! ([`Response::publish`], [`Request::channel`]).
+//!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
-//! again on Patina's side, so the limits below are there to help, not to trust.
+//! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
 
+use std::collections::BTreeMap;
+
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 mod hidden;
+pub mod limits;
 use hidden::hidden;
+pub use limits::*;
 
-/// The plugin API version this crate speaks (`api` in the manifest and in every request).
-pub const API: u32 = 1;
-/// The most actions one answer may hold.
-pub const MAX_ACTIONS: usize = 4;
-/// The longest text one send action may type, in bytes.
-pub const MAX_SEND: usize = 4096;
-/// The most hosts and snippets Patina takes from one plugin.
-pub const MAX_HOSTS: usize = 1000;
-pub const MAX_SNIPPETS: usize = 50;
-/// The longest status hint Patina shows, in characters.
-pub const MAX_STATUS_CHARS: usize = 80;
-/// The largest answer Patina reads, in bytes.
-pub const MAX_OUTPUT: usize = 256 << 10;
+/// The highest plugin API version this crate speaks (`api` in the manifest and in every request).
+/// Requests of API 1 are handled too.
+pub const API: u32 = 2;
 
 /// What Patina asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -62,6 +61,66 @@ pub struct Request {
     /// The selection in the active pane (at most 64 KiB), only with `screen.read`.
     #[serde(default)]
     pub selection: Option<String>,
+    /// The call a `fetched` call follows: `command`, `status` or `refresh` (API 2).
+    #[serde(default, rename = "for")]
+    pub for_call: Option<String>,
+    /// What the answer that asked for the requests kept (`fetched`, API 2).
+    #[serde(default)]
+    pub state: Option<String>,
+    /// The responses to the requests, in the order of the answer (`fetched`, API 2).
+    #[serde(default)]
+    pub responses: Vec<FetchResponse>,
+    /// The data channels the plugin may read, by full name (`<plugin>.<channel>`): its own and
+    /// the ones of other plugins the user approved, if they hold data (API 2; never in a
+    /// `fetched` call).
+    #[serde(default)]
+    pub channels: BTreeMap<String, ChannelValue>,
+}
+
+/// What a channel holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct ChannelValue {
+    /// The data of the last publish.
+    pub data: serde_json::Value,
+    /// When it was published (Unix seconds).
+    pub updated: u64,
+}
+
+/// The response to one request (in a `fetched` call): the server's answer, or why there is none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct FetchResponse {
+    /// The id the request had.
+    pub id: String,
+    /// The HTTP status, when the server answered.
+    #[serde(default)]
+    pub status: Option<u16>,
+    /// The content type the server named.
+    #[serde(default, rename = "type")]
+    pub content_type: Option<String>,
+    /// Where a redirect points (3xx; Patina follows none).
+    #[serde(default)]
+    pub location: Option<String>,
+    /// The body as text (at most [`MAX_BODY`] bytes; the plugin's token replaced with `•••`).
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Why there is no answer: `refused`, `rate-limited`, `timeout`, `tls`, `connect`,
+    /// `too-large`, `not-text`, `secret-missing`, `secret-locked`, `secret-unavailable` or
+    /// `failed`.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl FetchResponse {
+    /// The server answered with a status of 200 to 299.
+    pub fn ok(&self) -> bool {
+        self.status
+            .is_some_and(|status| (200..300).contains(&status))
+    }
+
+    /// The body read as JSON of type `T` (`None` without a body, or when it is not that).
+    pub fn json<T: DeserializeOwned>(&self) -> Option<T> {
+        serde_json::from_str(self.body.as_deref()?).ok()
+    }
 }
 
 /// The active pane when the user started a command.
@@ -84,6 +143,12 @@ pub enum Call<'a> {
     Snippets,
     /// Every `status_interval` seconds (right `status`). Never types anything.
     Status,
+    /// Every `refresh_interval` seconds (API 2), for example to fetch something. Never types
+    /// anything.
+    Refresh,
+    /// The responses to the requests of the answer to this call (`command`, `status` or
+    /// `refresh`; API 2): see [`Request::response`].
+    Fetched(&'a str),
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -95,8 +160,21 @@ impl Request {
             "hosts" => Call::Hosts,
             "snippets" => Call::Snippets,
             "status" => Call::Status,
+            "refresh" => Call::Refresh,
+            "fetched" => Call::Fetched(self.for_call.as_deref().unwrap_or_default()),
             _ => Call::Other,
         }
+    }
+
+    /// The data of the channel `name` (`<plugin>.<channel>`), if the plugin may read it and it
+    /// holds any.
+    pub fn channel(&self, name: &str) -> Option<&serde_json::Value> {
+        self.channels.get(name).map(|value| &value.data)
+    }
+
+    /// The response to the request with the id `id` (in a `fetched` call).
+    pub fn response(&self, id: &str) -> Option<&FetchResponse> {
+        self.responses.iter().find(|response| response.id == id)
     }
 
     /// Whether the user reads German (for texts the plugin shows).
@@ -167,12 +245,13 @@ pub enum Target {
     Next,
 }
 
-/// Something Patina should do (only in answers to `command` and `status` calls).
+/// Something Patina should do (only in answers to `command`, `status` and `refresh` calls and
+/// the `fetched` calls that follow them).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
-    /// Type text into a pane (right `pane.send`; never from a `status` call). A live pane or
-    /// several panes ask the user first.
+    /// Type text into a pane (right `pane.send`; only from a command). A live pane or several
+    /// panes ask the user first.
     Send {
         to: Target,
         text: String,
@@ -181,6 +260,70 @@ pub enum Action {
     },
     /// A short hint in the header (right `status`), for `secs` seconds (1 to 300).
     Status { text: String, secs: u32 },
+    /// Data for the plugin's channel `channel` (its short name from the manifest; right
+    /// `channel.publish`, API 2): at most [`MAX_CHANNEL_DATA`] bytes of JSON, one value per
+    /// channel in [`PUBLISH_SECONDS`] seconds, only from `status` and `refresh` calls (never from
+    /// a command).
+    Publish {
+        channel: String,
+        data: serde_json::Value,
+    },
+}
+
+/// A request for Patina to make (API 2, right `network`): HTTPS to a server of the manifest's
+/// `[network]` that the user approved. The plugin gets the response in a `fetched` call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Fetch {
+    /// A name for the response (`[a-z0-9-]`, unique in the answer).
+    pub id: String,
+    /// `GET` or `POST`.
+    pub method: String,
+    pub url: String,
+    /// `accept`, `accept-language`, `content-type`, `if-none-match`, `if-modified-since` and
+    /// `x-*` only (at most [`MAX_HEADERS`]).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    /// The body of a POST request (text, at most [`MAX_REQUEST_BODY`] bytes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Patina adds the plugin's token (`[secret]` in the manifest), only for the servers it is
+    /// meant for; the plugin never sees it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+}
+
+impl Fetch {
+    /// A GET request.
+    pub fn get(id: &str, url: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            method: "GET".to_owned(),
+            url: url.to_owned(),
+            headers: BTreeMap::new(),
+            body: None,
+            secret: false,
+        }
+    }
+
+    /// A POST request with `body`.
+    pub fn post(id: &str, url: &str, body: &str) -> Self {
+        Self {
+            method: "POST".to_owned(),
+            body: Some(body.to_owned()),
+            ..Self::get(id, url)
+        }
+    }
+
+    /// With the plugin's token.
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.insert(name.to_owned(), value.to_owned());
+        self
+    }
 }
 
 /// The answer to a call.
@@ -195,6 +338,13 @@ pub struct Response {
     /// Shown to the user as the plugin's error (one line).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Requests for Patina to make (API 2, at most [`MAX_FETCHES`]); an answer with requests
+    /// holds nothing else.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fetch: Vec<Fetch>,
+    /// What the `fetched` call gets back (at most [`MAX_STATE`] bytes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 impl Response {
@@ -238,6 +388,23 @@ impl Response {
             ..Self::default()
         }
     }
+
+    /// Asks Patina for `requests` (API 2); the `fetched` call brings the responses and `state`.
+    pub fn fetch(requests: Vec<Fetch>, state: Option<&str>) -> Self {
+        Self {
+            fetch: requests,
+            state: state.map(str::to_owned),
+            ..Self::default()
+        }
+    }
+
+    /// Publishes `data` in the plugin's channel `channel` (API 2).
+    pub fn publish(channel: &str, data: serde_json::Value) -> Self {
+        Self::actions(vec![Action::Publish {
+            channel: channel.to_owned(),
+            data,
+        }])
+    }
 }
 
 /// `text` made fit to be typed: line breaks as `\n`, tabs kept, every other control character
@@ -264,7 +431,7 @@ pub fn sendable(text: &str) -> Option<String> {
 /// be read gets an error answer; an answer that would be too large becomes one, too.
 pub fn handle(input: &[u8], handler: fn(&Request) -> Response) -> Vec<u8> {
     let response = match serde_json::from_slice::<Request>(input) {
-        Ok(request) if request.api == API => handler(&request),
+        Ok(request) if (1..=API).contains(&request.api) => handler(&request),
         Ok(_) => Response::error("this plugin needs another version of Patina"),
         Err(_) => Response::error("the request could not be read"),
     };
@@ -345,6 +512,16 @@ mod tests {
                 text: "uptime".into(),
                 ..Snippet::default()
             }]),
+            Call::Refresh => Response::fetch(
+                vec![Fetch::get("a", "https://alarms.example.com/v1")
+                    .secret()
+                    .header("accept", "application/json")],
+                Some("s1"),
+            ),
+            Call::Fetched(origin) => {
+                let ok = request.response("a").is_some_and(FetchResponse::ok);
+                Response::publish("seen", serde_json::json!({"for": origin, "ok": ok}))
+            }
             Call::Status | Call::Other => Response::empty(),
         }
     }
@@ -383,9 +560,54 @@ mod tests {
     }
 
     #[test]
+    fn api_two_brings_requests_responses_and_channels() {
+        assert_eq!(
+            run(r#"{"api":2,"call":"refresh","lang":"en"}"#),
+            serde_json::json!({"fetch":[{"id":"a","method":"GET","url":"https://alarms.example.com/v1",
+                "headers":{"accept":"application/json"},"secret":true}],"state":"s1"})
+        );
+        assert_eq!(
+            run(
+                r#"{"api":2,"call":"fetched","for":"refresh","lang":"en","state":"s1",
+                "responses":[{"id":"a","status":200,"type":"application/json","body":"{}"}]}"#
+            ),
+            serde_json::json!({"actions":[{"publish":{"channel":"seen","data":{"for":"refresh","ok":true}}}]})
+        );
+        let request: Request = serde_json::from_str(
+            r#"{"api":2,"call":"fetched","for":"command","command":"go","lang":"en",
+                "responses":[{"id":"a","status":401,"body":"{\"n\":1}"},{"id":"b","error":"timeout"}],
+                "channels":{"feed.alarms":{"data":{"count":2},"updated":1766500000}}}"#,
+        )
+        .unwrap();
+        assert_eq!(request.call(), Call::Fetched("command"));
+        let a = request.response("a").unwrap();
+        assert!(!a.ok());
+        assert_eq!(a.json::<serde_json::Value>().unwrap()["n"], 1);
+        assert_eq!(
+            request.response("b").unwrap().error.as_deref(),
+            Some("timeout")
+        );
+        assert_eq!(
+            request.response("b").unwrap().json::<serde_json::Value>(),
+            None
+        );
+        assert!(request.response("c").is_none());
+        assert_eq!(request.channel("feed.alarms").unwrap()["count"], 2);
+        assert_eq!(request.channels["feed.alarms"].updated, 1_766_500_000);
+        assert_eq!(request.channel("other.data"), None);
+        let post = Fetch::post("p", "https://x.test:8443/q", "{}");
+        assert_eq!(
+            serde_json::to_value(Response::fetch(vec![post], None)).unwrap(),
+            serde_json::json!({"fetch":[{"id":"p","method":"POST","url":"https://x.test:8443/q","body":"{}"}]})
+        );
+    }
+
+    #[test]
     fn unreadable_requests_get_an_error_answer() {
         assert!(run("not json")["error"].is_string());
-        assert!(run(r#"{"api":2,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":3,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":0,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":2,"call":"hosts"}"#)["hosts"].is_array());
     }
 
     #[test]

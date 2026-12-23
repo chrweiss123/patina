@@ -768,6 +768,11 @@ fn snippets_of(raw: Vec<serde_json::Value>) -> Output {
 #[path = "../../examples/plugins/sdk/src/hidden.rs"]
 mod sdk_hidden;
 
+/// The SDK's copy of the limits (examples/plugins/sdk), checked below.
+#[cfg(test)]
+#[path = "../../examples/plugins/sdk/src/limits.rs"]
+mod sdk_limits;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -784,6 +789,30 @@ mod tests {
                 c as u32
             );
         }
+    }
+
+    /// A plugin built with the SDK keeps to the SDK's limits: they must be this version's.
+    #[test]
+    fn the_sdk_knows_the_limits_of_this_version() {
+        use super::sdk_limits as sdk;
+        assert_eq!(sdk::MAX_ACTIONS, MAX_ACTIONS);
+        assert_eq!(sdk::MAX_SEND, MAX_SEND);
+        assert_eq!(sdk::MAX_HOSTS, MAX_HOSTS);
+        assert_eq!(sdk::MAX_SNIPPETS, MAX_SNIPPETS);
+        assert_eq!(sdk::MAX_STATUS_CHARS, MAX_STATUS_CHARS);
+        assert_eq!(sdk::MAX_OUTPUT, MAX_OUTPUT);
+        assert_eq!(sdk::MAX_INPUT, MAX_INPUT);
+        assert_eq!(sdk::MAX_FETCHES, net::MAX_FETCHES);
+        assert_eq!(sdk::MAX_ROUNDS, net::MAX_ROUNDS);
+        assert_eq!(sdk::MAX_REQUESTS_PER_MINUTE, net::RATE_MAX);
+        assert_eq!(net::RATE_WINDOW, std::time::Duration::from_secs(60));
+        assert_eq!(sdk::MAX_URL, net::MAX_URL);
+        assert_eq!(sdk::MAX_REQUEST_BODY, net::MAX_REQUEST_BODY);
+        assert_eq!(sdk::MAX_HEADERS, net::MAX_HEADERS);
+        assert_eq!(sdk::MAX_BODY, net::MAX_BODY);
+        assert_eq!(sdk::MAX_STATE, net::MAX_STATE);
+        assert_eq!(sdk::MAX_CHANNEL_DATA, channels::MAX_DATA);
+        assert_eq!(sdk::PUBLISH_SECONDS, channels::PUBLISH_WINDOW.as_secs());
     }
 
     fn parse(call: &Call, json: &str) -> Result<Output, OutputError> {

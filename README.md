@@ -1228,9 +1228,12 @@ Settings → **Plugins**:
 
 ### Writing plugins
 
-[examples/plugins](examples/plugins/README.md) has two example plugins (a host
-source, and a palette command that sends the selection to the next pane), a
-small Rust SDK and `pack.sh`. In short:
+[examples/plugins](examples/plugins/README.md) has four example plugins (a host
+source; a palette command that sends the selection to the next pane; and, for
+plugin API 2, `alarm-feed`, which fetches open alarms from a server with an API
+token and publishes them in a channel, and `alarm-hint`, which reads that
+channel and shows a hint in the header), a small Rust SDK and `pack.sh`. In
+short:
 
 ```sh
 cd examples/plugins
@@ -1241,8 +1244,9 @@ patina --check-plugin hosts-list.patina-plugin
 ```
 
 Pass a minisign key pair to `pack.sh` to sign the plugin. The README there
-describes the manifest, the JSON calls and the module interface (any language
-that compiles to WebAssembly without imports works).
+describes the manifest, the JSON calls (including requests, tokens and
+channels) and the module interface (any language that compiles to WebAssembly
+without imports works).
 
 ## Settings
 

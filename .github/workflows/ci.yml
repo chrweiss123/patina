@@ -351,8 +351,9 @@ jobs:
   plugin-examples:
     name: Plugin examples
     # examples/plugins (a workspace of its own): format, clippy and tests of the SDK and the
-    # examples, then the plugins built for WebAssembly, packed (one signed with a throwaway key,
-    # one unsigned) and checked end to end with the binary of the build job.
+    # examples, then the plugins built for WebAssembly, packed (hosts-list and alarm-feed signed
+    # with a throwaway key, the others unsigned) and checked end to end with the binary of the
+    # build job (--check-plugin never sends a request).
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'plugins'))
     needs: build
     runs-on: ubuntu-latest
@@ -402,6 +403,9 @@ jobs:
           ./pack.sh hosts-list "$release/hosts_list.wasm" out/hosts-list.patina-plugin \
             "$keys/example.key" "$keys/example.pub"
           ./pack.sh send-selection "$release/send_selection.wasm" out/send-selection.patina-plugin
+          ./pack.sh alarm-feed "$release/alarm_feed.wasm" out/alarm-feed.patina-plugin \
+            "$keys/example.key" "$keys/example.pub"
+          ./pack.sh alarm-hint "$release/alarm_hint.wasm" out/alarm-hint.patina-plugin
           ls -la out
           for file in out/*.patina-plugin; do
             "$GITHUB_WORKSPACE/bin/patina" --check-plugin "$file"

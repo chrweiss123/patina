@@ -2995,6 +2995,16 @@ mod tests {
                 r#"{"actions":[{"status":{"text":"Nothing selected","secs":5}}]}"#,
                 true,
             ),
+            (
+                include_str!("../examples/plugins/alarm-feed/manifest.toml"),
+                r#"{"actions":[{"publish":{"channel":"alarms","data":{"count":2,"hosts":["cam-7.example.org"]}}}]}"#,
+                false,
+            ),
+            (
+                include_str!("../examples/plugins/alarm-hint/manifest.toml"),
+                r#"{"hosts":[{"name":"cam-7.example.org"}],"actions":[{"status":{"text":"2 open alarms: cam-7","secs":35}}]}"#,
+                false,
+            ),
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
             assert_eq!(crate::plugin::powerful(&parsed.rights), powerful);
