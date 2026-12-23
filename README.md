@@ -19,6 +19,10 @@ Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
   [snippets](#snippets) and [saved layouts](#saved-layouts)
 - Mouse support for programs, safe [links](#mouse), maximise and move panes,
   [notifications](#notifications) for long commands, [recording](#recording-output)
+- Several [windows](#windows), a [dropdown window](#one-patina-dropdown-window),
+  search in all panes, [images](#images) (kitty graphics, Sixel),
+  [transparency](#transparency), a [performance meter](#performance-meter),
+  [extras](#extras) and sandboxed [plugins](#plugins)
 - Usable [with the keyboard](#keyboard-operation), in English and German,
   no telemetry (see [Security](#security))
 
@@ -38,6 +42,15 @@ AlmaLinux 9+, Arch and CachyOS.
 
 After installation, start Patina from the application menu or with `patina`.
 A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
+
+| Command line | Effect |
+|---|---|
+| `patina` | Open a window (in the running Patina, if there is one) |
+| `patina --toggle` | Show or hide the [dropdown window](#one-patina-dropdown-window) |
+| `patina --new-instance` | Start a Patina of its own |
+| `patina --no-plugins` | Start a Patina of its own without [plugins](#plugins) (safe mode) |
+| `patina --check-plugin <file>` | Check a plugin file and print a report; installs nothing |
+| `patina --version`, `--help` | Print the version or the help |
 
 ### Arch Linux and CachyOS
 
@@ -173,7 +186,9 @@ settings (Keyboard shortcuts: Backspace while the new keys are awaited), or set
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the
-shell (cursor forward), like every Ctrl+letter.
+shell (cursor forward), like every Ctrl+letter. Zoom changes the font size and
+is saved. In the rename field, Enter applies the name (empty clears it) and Esc
+cancels.
 
 Search in all panes (Ctrl+Shift+G or the command palette) searches the
 scrollback of every pane in every window, the hidden dropdown window included,
@@ -181,9 +196,7 @@ from 2 characters on. The matches are listed by pane with their line; Enter
 goes there (window, tab, pane) and opens that pane's search bar on the match.
 Alt+C toggles case sensitivity. At most 500 matches per pane and 2000 in all
 are listed. On Wayland, a match in another window makes that window ask for
-attention instead of taking the focus. Zoom changes the font size and is
-saved. In the rename field, Enter applies the name (empty clears it) and Esc
-cancels.
+attention instead of taking the focus.
 
 ### Mouse
 
@@ -272,9 +285,9 @@ terminal.
   paste), Tab moves to the other button, Space presses the focused one,
   Ctrl+Enter still runs a live command at once.
 - **Context menu**: Up / Down / Home / End choose an entry, Enter or Space
-  applies it, any other key closes the menu. The menu itself opens with the
-  mouse only; every one of its actions is also in the command palette
-  (Ctrl+Shift+P).
+  applies it, any other key closes the menu. It opens with a right click,
+  Shift+F10 or the Menu key; every one of its actions is also in the command
+  palette (Ctrl+Shift+P).
 - **Notice, crash and update bars**: Ctrl+Shift+N puts the focus on their
   buttons (Tab moves, Enter or Space presses, Esc leaves).
 - **Panes**: Alt+Arrows focus a neighbouring pane, Ctrl+Shift+Alt+Arrows move
@@ -681,7 +694,7 @@ local = true                               # panes without a remote host
   running. Its close button and minimise button hide it, its tabs keep
   running; closing its last tab ends it. Patina keeps running while only the
   hidden dropdown window is left; `patina` opens a normal window again. A
-  Patina that later starts cannot reach (`--new-instance`, or without
+  Patina that later starts cannot reach (`--new-instance`, or no
   `$XDG_RUNTIME_DIR`) never hides its dropdown window: it closes and
   minimises like a normal window, and a saved one opens as a normal window.
 * **Settings, General, Dropdown window**: height and width (percent of the
@@ -1125,8 +1138,10 @@ which you grant one by one and can take back at any time:
 
 A plugin with `screen.read` and `pane.send` is marked as **powerful**
 everywhere. Text a plugin types into a live pane, or into several panes
-(broadcast), always needs your confirmation first. `network`, `files` and
-`programs` are known but refused in this version.
+(broadcast), always needs your confirmation first; the question shows the
+whole text and whether Enter is pressed after it. A plugin can send at most
+4 KiB without control characters, five times in 10 seconds. `network`, `files`
+and `programs` are known but refused in this version.
 
 Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
 (no WASI, no imports: no files, no network, no programs), a fresh instance per
@@ -1195,6 +1210,8 @@ the rows near the visible part, so thousands of entries stay smooth.
 | General            | Language               | Automatic, English, Deutsch                         |
 | General            | Check for updates      | on / off                                            |
 | General            | Restore session        | on / off                                            |
+| General            | One Patina for all windows | on / off (see [One Patina, dropdown window](#one-patina-dropdown-window)) |
+| General            | Dropdown window        | height, width, screen, always on top, hide when another app gets the focus |
 | General            | Animations             | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
 | Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](#colour-schemes)) |
 | General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
@@ -1225,6 +1242,8 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
 | Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
 | Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts), delete (asks first)  |
+| Performance meter  | values, order, thresholds, interval | off; see [Performance meter](#performance-meter) |
+| Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](#extras)) |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
 | Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, activity (see [Plugins](#plugins)) |
 
@@ -1499,9 +1518,16 @@ overridden under Settings, General, Language.
 
 - OSC 52 (clipboard access by programs) is disabled.
 - Window titles from escape sequences are taken as plain text and truncated.
-- Pasted text is stripped of escape characters in bracketed paste mode.
+- Pasted text loses escape and other control characters (all but tab, line
+  feed and carriage return), with or without bracketed paste.
 - Links open only if they are `http` or `https`, and without a shell. Links sent by programs show their
-  real target on hover and need a confirmation if the text pretends another address.
+  real target on hover and need a confirmation if the text pretends another address, or if the
+  text is too long (or cut) to be checked.
+- Clickable host names (an [extra](#extras), off by default) only fill in the
+  quick connect; nothing connects without Enter.
+- The socket of the running Patina (see
+  [One Patina, dropdown window](#one-patina-dropdown-window)) accepts only your
+  own user and only two requests: open a window, show or hide the dropdown.
 - Network only for the update check (HTTPS, GitHub only), signed packages, no
   telemetry. The terminal never sends screen contents anywhere.
 - The configuration, session, host list and history files have mode 600 in
@@ -1522,8 +1548,9 @@ overridden under Settings, General, Language.
   secrets out) and never logged (see [Snippets](#snippets)).
 - Images (kitty graphics, Sixel; see [Images](#images)) are decoded within
   fixed limits on size and memory, only from data sent in the output (never
-  from a file or shared memory), and are off for ssh panes unless you turn
-  them on. Answers to programs are fixed texts with numbers.
+  from a file or shared memory), and are off for ssh panes (tmux and screen
+  count as ssh) unless you turn them on. Answers to programs are fixed texts
+  with numbers.
 - The performance meter (off by default, see
   [Performance meter](#performance-meter)) reads only `/proc` and `/sys` of
   this computer, starts no program and uses no network; only NVIDIA GPU
@@ -1534,6 +1561,7 @@ overridden under Settings, General, Language.
 - Plugins (see [Plugins](#plugins)) run as WebAssembly without any access to
   the system (no files, network or programs), only with the rights you grant;
   text they type into live panes or several panes needs your confirmation.
+  `patina --no-plugins` starts without them.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No
