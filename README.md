@@ -1329,6 +1329,64 @@ Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as
 Ctrl+C). Ctrl+Shift with a symbol that produces a control code (Ctrl+Shift+-
 is Ctrl+_, undo in readline) always goes to the terminal.
 
+## Export and import
+
+Settings → **Export & Import** takes your setup to another computer, or keeps
+a copy of it.
+
+**Export**: switch on the areas you want (Settings & shortcuts, Snippets,
+Layouts, Host lists & notes, Own color schemes, Plugins and their rights),
+check the file name (suggested: `~/patina-export-<date>.patina-export`) and
+press "Export". The result is one `.patina-export` file: a tar archive with
+plain text inside (`meta.toml`, `config.toml`, `snippets.toml`,
+`layouts.toml`, `hosts.toml`, `themes/<name>.toml`,
+`plugins/<name>.patina-plugin` and `plugins/<name>.grants.toml`). It is written with mode 600, never over an existing file and
+never through a link; the folder must exist and is left as it is. An export is
+at most 64 MB.
+
+Never exported: the session, histories, secrets, host lists marked "Only on
+this device" (and the notes of hosts only those lists hold), the signing keys
+you trusted, the plugins' action log and the settings that belong to this
+computer: font size, interface size, blur, log level, recording folder,
+dropdown screen, meter hardware and the environment variables of profiles.
+
+**Import**: enter the path of an export file and press "Load" (on X11 you can
+also drop the file on the window). Nothing changes yet. For each area the page
+shows what an import would do (new, changed, removed, unchanged); "Show
+changes" lists the entries, and settings worth a second look (the live host
+pattern, the commands that ask before broadcast, the plugins switch, the
+update check, a profile's shell or arguments) are marked "Check". Each area
+can be switched off, and imported with:
+
+* **Merge** (the default): entries of the file are added or replace the ones
+  with the same name; everything else stays.
+* **Replace**: the area becomes what the file holds; for the own color
+  schemes this removes the files the export does not have.
+
+In both modes the settings of this computer keep their values, and host lists
+marked "Only on this device" stay, with their notes. An area the file holds
+but this computer cannot take (an unreadable `hosts.toml`, no folder for it)
+is shown as "Unusable" with the reason.
+
+Before anything is changed, Patina saves the areas the import touches as an
+export file in `~/.local/state/patina/backups/`
+(`before-import-<time>.patina-export`; the newest five are kept, mode 600 in
+a folder with mode 700). Import that file with "Replace" to go back. If the
+backup cannot be written, nothing is imported. Settings, snippets and layouts
+are then saved like any other change in the settings.
+
+Plugins are never installed by an import. Each plugin of the file that is new
+or differs from the installed one opens the usual install review on the
+Plugins page, one after another: the signature is checked, an unsigned plugin
+needs "I trust this plugin", and every right is confirmed again. Only rights
+that are on by default and were granted on the other computer start switched
+on; `screen.read` and `pane.send` always start off. "Cancel" leaves a plugin
+out, and the next one follows.
+
+An export file is read strictly: size limits for the file and each part, only
+known names, no links or folders, every part checked by the reader of the file
+it stands for. The reader is fuzzed in CI.
+
 ## Configuration file
 
 `$XDG_CONFIG_HOME/patina/config.toml`, by default
