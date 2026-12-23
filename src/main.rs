@@ -19,6 +19,7 @@ mod dropdown;
 mod envpath;
 mod extras;
 mod extras_app;
+mod failures;
 mod focus;
 mod fonts;
 mod graphics;
@@ -829,6 +830,8 @@ struct App {
     /// after the command was built and validated as usual.
     #[cfg(test)]
     launch_program: Option<Shell>,
+    /// The host connections that failed (memory only, see `failures.rs`).
+    failures: failures::Failures,
 }
 
 /// The state the animations were last started from.
@@ -1423,6 +1426,7 @@ impl App {
             notify_rate: notify::RateState::default(),
             #[cfg(test)]
             launch_program: None,
+            failures: failures::Failures::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -7035,29 +7039,48 @@ impl App {
         let last_protected = self.w.tabs[index].protected && self.w.tabs[index].panes.len() == 1;
         let tab_id = self.w.tabs[index].id;
         let tab_name = self.question_label(&self.w.tabs[index]);
+        let group = self.w.tabs[index]
+            .group
+            .as_ref()
+            .map(|tag| (tag.id, tag.name.clone()));
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
-        if pane.launch.is_some() {
+        if let Some(launch) = &pane.launch {
             // Late news from a session a reconnect has replaced: the current one still runs.
             let Some(recorded) = pane.session.exit() else {
                 return Task::none();
             };
             if !pane.status.is_running() {
                 // The plain `Exit` after `ChildExit` comes when the last output has been read:
-                // now it is all in the recording, which ends with it.
+                // now it is all in the recording, which ends with it, and in the failure.
                 let id = pane.id;
+                if matches!(pane.status, connection::Status::Ended { code } if code != Some(0)) {
+                    let tail = pane.session.tail_lines(failures::TAIL_LINES);
+                    self.failures.refresh_tail(id, failures::clean_tail(tail));
+                }
                 return if pane.session.is_recording() {
                     self.stop_recording(id)
                 } else {
                     Task::none()
                 };
             }
+            let code = code.or(recorded);
+            // Kept or not, a connection that failed is listed (with what it showed last).
+            if let Some(end) = failures::End::from_code(code) {
+                let tail = pane.session.tail_lines(failures::TAIL_LINES);
+                self.failures.record(failures::Failure {
+                    at: clock::now_secs(),
+                    pane: pane.id,
+                    target: hosts::printable(&launch.title()),
+                    end,
+                    tail: failures::clean_tail(tail),
+                    group,
+                });
+            }
             // A protected tab keeps its last host pane like this too (it can connect again).
             if keep || last_protected {
-                pane.status = connection::Status::Ended {
-                    code: code.or(recorded),
-                };
+                pane.status = connection::Status::Ended { code };
                 pane.line.reset();
                 pane.cache.clear();
                 // The recording goes on until the `Exit` that follows: the event loop reads
@@ -7153,13 +7176,23 @@ impl App {
         let session = match started {
             Ok(session) => session,
             Err(error) => {
+                let target = hosts::printable(&launch.title());
                 self.add_notice(i18n::fill(
                     tr("Could not connect to {host}: {error}"),
-                    &[
-                        ("host", &hosts::printable(&launch.title())),
-                        ("error", &error),
-                    ],
+                    &[("host", &target), ("error", &error)],
                 ));
+                let group = self.locate(id).and_then(|(index, _)| {
+                    let tag = self.w.tabs[index].group.as_ref()?;
+                    Some((tag.id, tag.name.clone()))
+                });
+                self.failures.record(failures::Failure {
+                    at: clock::now_secs(),
+                    pane: id,
+                    target,
+                    end: failures::End::not_started(&error),
+                    tail: Vec::new(),
+                    group,
+                });
                 return Task::none();
             }
         };
@@ -14477,6 +14510,126 @@ mod tests {
             "{:?}",
             app.notices
         );
+    }
+
+    /// The failures recorded so far, newest first.
+    fn failures_of(app: &App) -> Vec<failures::Failure> {
+        app.failures.newest_first(None).cloned().collect()
+    }
+
+    #[test]
+    fn a_failed_connection_is_listed_with_its_code_and_last_lines() {
+        let mut app = app();
+        launch_script(&mut app, "echo boom-$((6*7)); exit 255");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        assert_eq!(
+            status_of(&app, id),
+            connection::Status::Ended { code: Some(255) }
+        );
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].pane, id);
+        assert_eq!(listed[0].end, failures::End::Code(255));
+        assert_eq!(listed[0].target, "admin@web01");
+        assert_eq!(
+            listed[0].group, None,
+            "one host opens in the tab, without a group"
+        );
+        assert!(listed[0].at > 0);
+        // The plain `Exit` comes once the last output has been read: the lines are complete.
+        assert!(wait_for_text(&app, id, "boom-42"), "{}", screen(&app));
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1, "the second event adds nothing");
+        assert!(
+            listed[0].tail.iter().any(|line| line.ends_with("boom-42")),
+            "{:?}",
+            listed[0].tail
+        );
+    }
+
+    #[test]
+    fn a_normal_logout_is_no_failure_but_a_signal_is() {
+        let mut app = app();
+        launch_script(&mut app, "exit 0");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        assert_eq!(
+            status_of(&app, id),
+            connection::Status::Ended { code: Some(0) }
+        );
+        assert!(app.failures.is_empty());
+        launch_script(&mut app, "kill -9 $$");
+        let killed = open_host(&mut app, "web02");
+        finish(&mut app, killed);
+        assert_eq!(
+            status_of(&app, killed),
+            connection::Status::Ended { code: None }
+        );
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].pane, &listed[0].end),
+            (killed, &failures::End::Signal)
+        );
+    }
+
+    #[test]
+    fn a_failure_stays_listed_when_its_pane_closes() {
+        let mut app = app();
+        let mut settings = app.settings.clone();
+        settings.hosts.keep_ended_connections = false;
+        let _ = app.update(Message::settings_changed(settings));
+        launch_script(&mut app, "exit 3");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        assert!(app.pane_by_id(id).is_none(), "the pane closed");
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].pane, &listed[0].end),
+            (id, &failures::End::Code(3))
+        );
+    }
+
+    #[test]
+    fn a_connection_that_cannot_start_is_listed_with_its_group() {
+        let mut app = app();
+        let size = GridSize {
+            columns: 40,
+            lines: 10,
+        };
+        let launch = connection::Launch {
+            host: "-oProxyCommand=x".to_owned(),
+            user: None,
+            connect: hosts::Connect::Ssh,
+        };
+        let pane = app.spawn_disconnected(size, launch, None).unwrap();
+        let id = pane.id;
+        let state =
+            pane_grid::State::with_configuration(group::grid_configuration(vec![pane]).unwrap());
+        let focus = session_state::leaf_handles(state.layout())[0];
+        let mut tab = Tab::new(app.next_tab_id, state, focus);
+        app.next_tab_id += 1;
+        tab.group = Some(group::GroupTag {
+            id: 42,
+            name: "dns".to_owned(),
+        });
+        app.w.tabs.push(tab);
+        let _ = app.connect_pane(id);
+        assert_eq!(status_of(&app, id), connection::Status::Disconnected);
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].group, Some((42, "dns".to_owned())));
+        assert!(listed[0].tail.is_empty());
+        let failures::End::NotStarted(error) = &listed[0].end else {
+            panic!("{:?}", listed[0].end);
+        };
+        assert!(error.contains("Invalid host name"), "{error}");
+        assert_eq!(app.failures.newest_first(Some(42)).count(), 1);
+        assert_eq!(app.failures.newest_first(Some(7)).count(), 0);
     }
 
     // ---- Maximised pane and moving panes by their name ----
