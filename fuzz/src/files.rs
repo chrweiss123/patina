@@ -61,7 +61,11 @@ pub fn session_json(data: &[u8]) {
 
     if !clean.windows.is_empty() {
         let counts = clean.window_counts();
-        assert!(counts.len() > 1, "one window is written without windows");
+        // Several windows, or a lone dropdown window (`session_state::worth_listing`).
+        assert!(
+            counts.len() > 1 || clean.windows.iter().any(|window| window.dropdown),
+            "one window is written without windows"
+        );
         assert!(counts.iter().all(|&tabs| tabs > 0), "a window without tabs");
         assert_eq!(counts.iter().sum::<usize>(), clean.tabs.len());
         assert!(clean
