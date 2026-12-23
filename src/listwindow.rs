@@ -139,6 +139,30 @@ pub fn list<'a, M: Clone + 'a>(
     .into()
 }
 
+/// The offset that brings row `row` of a [`page_list`] of `count` rows with `pitch` (row
+/// height and spacing) into view of its box, if it is out of view; `None` when it is visible
+/// or the list has no box. For a selection that moved (added, copied, moved rows): the focus
+/// ring scrolls itself into view, a selection made by a button does not.
+pub fn reveal(view: View, count: usize, row: usize, pitch: f32) -> Option<f32> {
+    if count <= MAX_PLAIN_ROWS || row >= count || pitch <= 0.0 {
+        return None;
+    }
+    let height = if view.height > 0.0 {
+        view.height
+    } else {
+        MAX_PLAIN_ROWS as f32 * pitch
+    };
+    let offset = view.offset.max(0.0);
+    let top = row as f32 * pitch;
+    if top < offset {
+        Some(top)
+    } else if top + pitch > offset + height {
+        Some((top + pitch - height).max(0.0))
+    } else {
+        None
+    }
+}
+
 /// A list on a settings page: up to [`MAX_PLAIN_ROWS`] rows as a plain column with `spacing`
 /// (as it always was), a longer one in a box of that many rows that builds only what is near
 /// the visible part. Every row is `row_height` high.
@@ -177,6 +201,30 @@ mod tests {
     use super::*;
     use crate::focus::{Scope, Spec};
     use std::cell::Cell;
+
+    #[test]
+    fn a_selected_row_out_of_the_box_is_scrolled_into_view() {
+        let view = View {
+            offset: 400.0,
+            height: 320.0,
+        };
+        // Rows of 40: 10..18 are visible.
+        assert_eq!(reveal(view, 30, 12, 40.0), None);
+        assert_eq!(reveal(view, 30, 10, 40.0), None);
+        assert_eq!(reveal(view, 30, 17, 40.0), None);
+        assert_eq!(reveal(view, 30, 9, 40.0), Some(360.0));
+        assert_eq!(reveal(view, 30, 18, 40.0), Some(440.0));
+        assert_eq!(reveal(view, 30, 29, 40.0), Some(880.0));
+        // No box (a short list), a row past the end, no height reported yet.
+        assert_eq!(reveal(view, MAX_PLAIN_ROWS, 2, 40.0), None);
+        assert_eq!(reveal(view, 30, 30, 40.0), None);
+        let unknown = View::default();
+        assert_eq!(reveal(unknown, 30, 3, 40.0), None);
+        assert_eq!(
+            reveal(unknown, 30, 8, 40.0),
+            Some(40.0 * 9.0 - MAX_PLAIN_ROWS as f32 * 40.0)
+        );
+    }
 
     #[test]
     fn the_rows_within_a_screenful_of_the_visible_part_are_in_reach() {

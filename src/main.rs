@@ -3638,9 +3638,16 @@ impl App {
             return Task::none();
         };
         let outcome = dialog.update(message, &self.settings, &self.keymap);
+        // A selection that moved out of its list box (added, copied, moved) is scrolled to.
+        let reveal = dialog.take_reveal().map_or_else(Task::none, |(id, y)| {
+            iced::widget::operation::scroll_to(
+                id,
+                iced::widget::operation::AbsoluteOffset { x: 0.0, y },
+            )
+        });
         // The Plugins page shows the application's plugins (after it was chosen, too).
         self.plugin_page_refresh();
-        match outcome {
+        let task = match outcome {
             settings_ui::Outcome::Nothing => Task::none(),
             settings_ui::Outcome::Close => self.close_settings(),
             settings_ui::Outcome::Apply(settings) => {
@@ -3649,7 +3656,8 @@ impl App {
                 task
             }
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
-        }
+        };
+        Task::batch([task, reveal])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.

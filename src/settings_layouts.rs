@@ -76,6 +76,13 @@ impl State {
         }
     }
 
+    /// The list box's id and the offset that shows the selected layout, if it is out of
+    /// view in a list of `count`.
+    pub fn reveal(&self, count: usize) -> Option<(&'static str, f32)> {
+        let pitch = dim::menu_row_height() + dim::space_xs();
+        listwindow::reveal(self.list_view, count, self.selected?, pitch).map(|y| (LIST_ID, y))
+    }
+
     /// The page is shown: select the first layout and fill the field.
     pub fn open(&mut self, settings: &Settings) {
         self.selected = (!settings.layouts.list.is_empty()).then_some(0);

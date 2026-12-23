@@ -230,6 +230,13 @@ impl State {
         self.flush(current).unwrap_or_else(|| current.clone())
     }
 
+    /// The list box's id and the offset that shows the selected snippet, if it is out of
+    /// view in a list of `count`.
+    pub fn reveal(&self, count: usize) -> Option<(&'static str, f32)> {
+        let pitch = dim::menu_row_height() + dim::space_xs();
+        listwindow::reveal(self.list_view, count, self.selected?, pitch).map(|y| (LIST_ID, y))
+    }
+
     /// Handles a page message; returns new settings to apply, if any.
     pub fn update(&mut self, msg: Msg, current: &Settings) -> Option<Settings> {
         match msg {

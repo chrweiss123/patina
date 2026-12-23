@@ -355,6 +355,8 @@ pub struct State {
     pub extras: settings_extras::State,
     /// State of the "Plugins" page (the path typed, the review, what the application shows).
     pub plugins: settings_plugins::State,
+    /// A list box to scroll (its id and offset) because its selection moved out of view.
+    reveal: Option<(&'static str, f32)>,
 }
 
 impl State {
@@ -378,6 +380,7 @@ impl State {
             meter: settings_meter::State::new(),
             extras: settings_extras::State::default(),
             plugins: settings_plugins::State::default(),
+            reveal: None,
         }
     }
 
@@ -512,14 +515,25 @@ impl State {
                 .profiles
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
-            Message::Snippets(msg) => self
-                .snippets
-                .update(msg, current)
-                .map_or(Outcome::Nothing, Outcome::Apply),
-            Message::Layouts(msg) => self
-                .layouts
-                .update(msg, current)
-                .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Snippets(msg) => {
+                let before = (self.snippets.selected, current.snippets.list.len());
+                let applied = self.snippets.update(msg, current);
+                let count = applied.as_ref().unwrap_or(current).snippets.list.len();
+                // Only a selection that moved scrolls the box, not a scroll by the user.
+                if (self.snippets.selected, count) != before {
+                    self.reveal = self.snippets.reveal(count);
+                }
+                applied.map_or(Outcome::Nothing, Outcome::Apply)
+            }
+            Message::Layouts(msg) => {
+                let before = (self.layouts.selected, current.layouts.list.len());
+                let applied = self.layouts.update(msg, current);
+                let count = applied.as_ref().unwrap_or(current).layouts.list.len();
+                if (self.layouts.selected, count) != before {
+                    self.reveal = self.layouts.reveal(count);
+                }
+                applied.map_or(Outcome::Nothing, Outcome::Apply)
+            }
             Message::Meter(msg) => self
                 .meter
                 .update(msg, current)
@@ -551,6 +565,11 @@ impl State {
                 })
             }
         }
+    }
+
+    /// The list box to scroll after the last message (its id and offset), once.
+    pub fn take_reveal(&mut self) -> Option<(&'static str, f32)> {
+        self.reveal.take()
     }
 
     /// Forgets typed text, e.g. after the value changed from outside (config file).
@@ -1512,6 +1531,57 @@ mod tests {
 
     fn state() -> State {
         State::with_hosts(settings_hosts::State::with_paths(None, None))
+    }
+
+    #[test]
+    fn a_snippet_added_below_the_box_is_scrolled_into_view() {
+        let mut settings = Settings::default();
+        for _ in 0..20 {
+            settings.snippets.add_new();
+        }
+        let mut state = state();
+        state.category = Category::Snippets;
+        state.snippets.open(&settings);
+        let view = crate::listwindow::View {
+            offset: 0.0,
+            height: 200.0,
+        };
+        // The user scrolls: nothing to do.
+        let _ = state.update(
+            Message::Snippets(settings_snippets::Msg::ListScrolled(view)),
+            &settings,
+            &Keymap::default(),
+        );
+        assert_eq!(state.take_reveal(), None);
+        let Outcome::Apply(added) = state.update(
+            Message::Snippets(settings_snippets::Msg::Add),
+            &settings,
+            &Keymap::default(),
+        ) else {
+            panic!("a snippet was added");
+        };
+        assert_eq!(state.snippets.selected, Some(20));
+        let (id, offset) = state.take_reveal().expect("the new row is below the box");
+        assert!(offset > 200.0, "{offset}");
+        assert_eq!(state.take_reveal(), None, "once");
+        // Selecting a visible row again scrolls nothing.
+        let _ = state.update(
+            Message::Snippets(settings_snippets::Msg::ListScrolled(
+                crate::listwindow::View {
+                    offset,
+                    height: 200.0,
+                },
+            )),
+            &added,
+            &Keymap::default(),
+        );
+        let _ = state.update(
+            Message::Snippets(settings_snippets::Msg::Select(19)),
+            &added,
+            &Keymap::default(),
+        );
+        assert_eq!(state.take_reveal(), None);
+        assert_eq!(id, "settings-snippet-list");
     }
 
     #[test]
