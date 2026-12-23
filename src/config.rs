@@ -2179,14 +2179,13 @@ impl Reader<'_> {
         }
     }
 
-    /// An entry of `[keys]`: action ID → chord. The chord itself is checked by the keymap.
+    /// An entry of `[keys]`: action ID → chord. The chord itself is checked by the keymap; an
+    /// empty chord means "no shortcut".
     fn shortcut(&mut self, action: &str, name: &str, value: Value) {
         self.recognized += 1;
-        let usable = |text: &str| {
-            !text.is_empty() && text.chars().count() <= 64 && !text.chars().any(char::is_control)
-        };
+        let usable = |text: &str| text.chars().count() <= 64 && !text.chars().any(char::is_control);
         match value {
-            Value::Str(chord) if usable(&chord) && usable(action) => {
+            Value::Str(chord) if usable(&chord) && !action.is_empty() && usable(action) => {
                 if self.out.keys.len() < MAX_KEY_ENTRIES {
                     self.out.keys.insert(action.to_owned(), chord);
                 } else {
@@ -3742,6 +3741,23 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_shortcut_means_none_and_survives_a_save() {
+        let report = parse("[keys]\ncontext_menu = \"\"\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(
+            report.settings.keys.get("context_menu").map(String::as_str),
+            Some("")
+        );
+        let written = serialize(&report.settings);
+        assert!(written.contains("context_menu = \"\""), "{written}");
+        assert_eq!(parse(&written).settings.keys, report.settings.keys);
+        // An empty action name is still refused.
+        let report = parse("[keys]\n\"\" = \"ctrl+t\"\n");
+        assert!(report.settings.keys.is_empty());
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+    }
+
+    #[test]
     fn invalid_values_fall_back_to_defaults_with_one_notice_each() {
         let text = "[general]\nlanguage = \"klingon\"\ncheck_updates = \"yes\"\nrestore_session = 1\n\
                     [appearance]\nscheme = 3\nfont_family = true\nfont_size = \"big\"\n\
@@ -3941,7 +3957,8 @@ mod tests {
         for index in 0..(MAX_KEY_ENTRIES + 10) {
             text.push_str(&format!("a{index} = \"ctrl+x\"\n"));
         }
-        text.push_str("empty = \"\"\n");
+        // An invalid value (an empty one means "no shortcut" and is valid).
+        text.push_str("bad = 5\n");
         let report = parse(&text);
         assert_eq!(report.settings.keys.len(), MAX_KEY_ENTRIES);
         assert!(report.notices.len() >= 2);

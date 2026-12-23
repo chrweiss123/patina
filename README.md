@@ -161,7 +161,9 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
 their normal terminal encoding. Shift+F10 never reaches programs; if one needs
-it (mc), move the context menu to another key in the settings (Keyboard shortcuts).
+it (mc), move the context menu to another key or remove its shortcut in the
+settings (Keyboard shortcuts: Backspace while the new keys are awaited), or set
+`context_menu = ""` in `[keys]`. The same works for every shortcut.
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the
@@ -257,7 +259,7 @@ terminal.
 - **Esc** closes the dialog. With a text field being edited or a shortcut being
   captured, the first Esc only ends that. In the shortcut list, Enter or Space on
   a row starts capturing; while capturing, Tab and the arrow keys are captured
-  as the new shortcut and Esc cancels. The host dialog is the exception: Esc
+  as the new shortcut, Backspace or Delete removes the shortcut and Esc cancels. The host dialog is the exception: Esc
   cancels it directly.
 - **Confirmations** (paste with several lines, running on live hosts): Enter
   presses the safe default (Cancel when running on live hosts, Paste for a
@@ -1205,7 +1207,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
 | Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
 | Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts), delete (asks first)  |
-| Keyboard shortcuts | all actions above      | change by pressing the new keys; conflicts are reported; reset one or all |
+| Keyboard shortcuts | all actions above      | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
 | Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, activity (see [Plugins](#plugins)) |
 
 The live host pattern and the command list are applied after a short pause
@@ -1359,8 +1361,9 @@ confirm_close_running = false # closing asks while a program other than the shel
 
 - `version` is the schema version (currently `1`).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord
-  such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`.
-  Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
+  such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`;
+  an empty value (`""`) means no shortcut (versions before 0.8 read it as an
+  invalid chord and use the default). Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
   `comma`, `period`, `plus`, `minus`, `slash`, `backslash`, `semicolon`,
   `quote`, `bracketleft`, `bracketright`, `backtick`, `left`, `right`, `up`,
   `down`, `pageup`, `pagedown`, `home`, `end`, `insert`, `delete`,

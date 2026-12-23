@@ -8,7 +8,7 @@
 //! Capture flow: a click on a chord field sends [`Msg::StartCapture`]. While
 //! [`capturing`] is true the application forwards every key press to
 //! [`handle_key`] (and must not run its normal shortcuts). Escape cancels,
-//! pure modifier presses are ignored, reserved or already used chords set an
+//! Backspace or Delete removes the shortcut, pure modifier presses are ignored, reserved or already used chords set an
 //! error text and keep waiting for another key.
 
 use std::collections::BTreeMap;
@@ -102,6 +102,19 @@ pub fn handle_key(
         state.capturing = None;
         state.error = None;
         return None;
+    }
+    // Backspace or Delete alone: no shortcut for this action.
+    if matches!(key, Key::Named(Named::Backspace | Named::Delete))
+        && !modifiers.control()
+        && !modifiers.alt()
+        && !modifiers.shift()
+        && !modifiers.logo()
+    {
+        state.capturing = None;
+        state.error = None;
+        let mut next = keymap.clone();
+        next.remove(action);
+        return (next != *keymap).then(|| next.overrides());
     }
     // Pure modifier keys (and keys that cannot be part of a chord): keep waiting.
     let chord = Chord::from_event(key, modifiers)?;
@@ -241,7 +254,7 @@ fn action_row<'a>(
     let modified = !keymap.is_default(action);
 
     let caps: Element<'a, Msg> = if waiting {
-        text(tr("Press the new shortcut…"))
+        text(tr("Press the new shortcut (Backspace: none)…"))
             .size(dim::font_ui())
             .color(t.verdigris_text)
             .into()
@@ -350,6 +363,44 @@ mod tests {
             None
         );
         state
+    }
+
+    #[test]
+    fn backspace_or_delete_alone_removes_the_shortcut() {
+        for named in [Named::Backspace, Named::Delete] {
+            let keymap = Keymap::default();
+            let mut state = capturing_state(Action::ContextMenu);
+            let map = handle_key(&mut state, &keymap, &Key::Named(named), Modifiers::empty())
+                .expect("override map");
+            assert_eq!(map.get("context_menu").map(String::as_str), Some(""));
+            assert!(!capturing(&state));
+            // Removing it again changes nothing.
+            let (removed, _) = Keymap::from_overrides(&map);
+            let mut state = capturing_state(Action::ContextMenu);
+            assert_eq!(
+                handle_key(&mut state, &removed, &Key::Named(named), Modifiers::empty()),
+                None
+            );
+            // The row offers "Reset shortcut" for a removed one.
+            assert_eq!(
+                row_stops(&State::default(), &removed, Action::ContextMenu).1,
+                Some(Msg::Reset(Action::ContextMenu))
+            );
+        }
+        // With a modifier it is an ordinary chord (or an error), never a removal.
+        let mut state = capturing_state(Action::Copy);
+        let map = handle_key(
+            &mut state,
+            &Keymap::default(),
+            &Key::Named(Named::Backspace),
+            ctrl_alt(),
+        );
+        assert_ne!(
+            map.as_ref()
+                .and_then(|map| map.get("copy"))
+                .map(String::as_str),
+            Some("")
+        );
     }
 
     #[test]
