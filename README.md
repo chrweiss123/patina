@@ -680,7 +680,10 @@ local = true                               # panes without a remote host
   at the top of the screen with tabs of its own. It starts Patina if it is not
   running. Its close button and minimise button hide it, its tabs keep
   running; closing its last tab ends it. Patina keeps running while only the
-  hidden dropdown window is left; `patina` opens a normal window again.
+  hidden dropdown window is left; `patina` opens a normal window again. A
+  Patina that later starts cannot reach (`--new-instance`, or without
+  `$XDG_RUNTIME_DIR`) never hides its dropdown window: it closes and
+  minimises like a normal window, and a saved one opens as a normal window.
 * **Settings, General, Dropdown window**: height and width (percent of the
   screen), the screen, always on top, hide when another app gets the focus
   (`[dropdown]` in `config.toml`). Changes apply the next time it shows.

@@ -409,8 +409,9 @@ impl App {
                 continue;
             }
             let part = &parts[window];
-            // The dropdown window stays hidden until it is shown (`patina --toggle`).
-            if part.dropdown && !self.windows().any(|win| win.dropdown) {
+            // The dropdown window stays hidden until it is shown (`patina --toggle`); without
+            // the socket nothing could show it, so its tabs open like those of a normal window.
+            if part.dropdown && self.serving && !self.windows().any(|win| win.dropdown) {
                 let shown = shown_of(window, &tabs);
                 let tabs = tabs.into_iter().map(|(_, tab)| tab).collect();
                 self.add_hidden_dropdown(tabs, shown);
@@ -445,8 +446,9 @@ impl App {
     /// The acting window is to close (its close button, the window system): with protected tabs
     /// in it, ask first. The last window ends Patina (`quit`).
     pub(crate) fn request_close_window(&mut self) -> Task<Message> {
-        // The dropdown window only hides: its tabs stay for the next `patina --toggle`.
-        if self.w.dropdown {
+        // The dropdown window only hides: its tabs stay for the next `patina --toggle`. Without
+        // the socket no `patina --toggle` reaches it: it closes like any window.
+        if self.w.dropdown && self.serving {
             return self.hide_dropdown();
         }
         let protected = self.w.tabs.iter().filter(|tab| tab.protected).count();
@@ -464,7 +466,9 @@ impl App {
     /// Closes the acting window with its tabs (their recordings are finished first) and writes
     /// the session without them. The last window ends Patina instead (`quit`).
     pub(crate) fn close_window(&mut self) -> Task<Message> {
-        if self.parked.is_empty() {
+        // Hidden windows alone keep Patina only if a later start can show them again.
+        let nothing_shown = self.parked.iter().all(|win| win.hidden());
+        if self.parked.is_empty() || (nothing_shown && !self.serving) {
             return self.quit();
         }
         // All writers are told first, so the waiting for them overlaps.

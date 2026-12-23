@@ -342,7 +342,10 @@ impl App {
 
     /// Time to hide the dropdown window after it lost the focus (see `dropdown_blurred`).
     pub(crate) fn dropdown_blur(&mut self) -> Task<Message> {
-        if !self.settings.dropdown.hide_on_unfocus || self.windows().any(|win| win.focused) {
+        if !self.settings.dropdown.hide_on_unfocus
+            || !self.serving
+            || self.windows().any(|win| win.focused)
+        {
             return Task::none();
         }
         let Some(key) = self.dropdown_key() else {
@@ -577,6 +580,125 @@ mod tests {
         assert_eq!(win.tabs.len(), 2);
         assert_eq!(app.current, app.w.key);
         assert!(!app.w.dropdown);
+        assert_eq!(app.snapshot().window_counts(), [1, 2]);
+    }
+
+    #[test]
+    fn a_session_of_the_dropdown_alone_gives_every_tab_its_own_id() {
+        let dir = crate::test_dir::TempDir::sub("dropdown-alone");
+        let file = dir.join("session.json");
+        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
+        app.w.window = Some(iced::window::Id::unique());
+        let first = app.w.key;
+        toggle(&mut app);
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        toggle(&mut app);
+        // Patina runs on for the hidden dropdown alone and saves that.
+        let id = app.win(first).unwrap().window.unwrap();
+        let _ = app.update(in_window(id, Message::CloseRequested));
+        assert_eq!(app.window_count(), 1);
+        app.save_session();
+        drop(app);
+        let (mut app, _) = App::with_state(shell(), Some(file), true);
+        app.w.window = Some(iced::window::Id::unique());
+        let distinct = |app: &App| {
+            let ids: Vec<_> = app
+                .windows()
+                .flat_map(|win| win.tabs.iter().map(|tab| tab.id))
+                .collect();
+            let mut unique = ids.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            assert_eq!(unique.len(), ids.len(), "tab ids {ids:?}");
+        };
+        assert_eq!(dropdown(&app).tabs.len(), 2);
+        distinct(&app);
+        let boot = app.w.key;
+        let boot_tab = app.w.tab().id;
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        distinct(&app);
+        // A dropdown tab moved into the boot window and closed there: only it goes.
+        toggle(&mut app);
+        let moved = dropdown(&app).tabs[0].id;
+        let _ = app.move_tab_to(moved, Some(boot), None);
+        assert_eq!(app.w.key, boot);
+        let id = app.w.window.unwrap();
+        let _ = app.update(in_window(
+            id,
+            Message::Title(crate::titlebar::Event::CloseTab(moved)),
+        ));
+        let tabs: Vec<_> = app
+            .win(boot)
+            .unwrap()
+            .tabs
+            .iter()
+            .map(|tab| tab.id)
+            .collect();
+        assert!(tabs.contains(&boot_tab), "the boot tab survives: {tabs:?}");
+        assert!(!tabs.contains(&moved), "{tabs:?}");
+    }
+
+    /// A Patina without the instance socket (single instance off, `--new-instance`, no
+    /// runtime folder), with its first window on the screen.
+    fn unreachable(state_file: Option<std::path::PathBuf>) -> App {
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let mut app = App::unreachable_with_state(Some(shell), state_file).0;
+        app.w.window = Some(iced::window::Id::unique());
+        app
+    }
+
+    #[test]
+    fn without_the_socket_the_dropdown_window_never_hides() {
+        let mut app = unreachable(None);
+        app.settings.dropdown.hide_on_unfocus = true;
+        // `patina --toggle --new-instance`: the dropdown window shows at the start.
+        toggle(&mut app);
+        let key = dropdown(&app).key;
+        let _ = app.update(Message::Title(crate::titlebar::Event::Minimize));
+        assert!(!dropdown(&app).hidden(), "minimised, not hidden");
+        for win in std::iter::once(&mut app.w).chain(app.parked.iter_mut()) {
+            win.focused = false;
+        }
+        let _ = app.update(Message::DropdownBlur);
+        assert!(!dropdown(&app).hidden(), "another app got the focus");
+        // Its close button closes it like a normal window.
+        let id = dropdown(&app).window.unwrap();
+        let _ = app.update(in_window(id, Message::CloseRequested));
+        assert!(app.win(key).is_none(), "closed, not hidden");
+        assert_eq!(app.window_count(), 1);
+    }
+
+    #[test]
+    fn without_the_socket_hidden_windows_alone_do_not_keep_patina_running() {
+        let mut app = unreachable(None);
+        let first = app.w.key;
+        toggle(&mut app);
+        // Hidden somehow (a request that came in before the socket went away).
+        toggle(&mut app);
+        assert!(dropdown(&app).hidden());
+        let id = app.win(first).unwrap().window.unwrap();
+        let _ = app.update(in_window(id, Message::CloseRequested));
+        // Patina quits instead of dropping its last window on the screen: nothing could show
+        // the dropdown window again, and its shells would run on unseen.
+        assert!(app.win(first).is_some(), "quit, the window was not dropped");
+        assert_eq!(app.window_count(), 2);
+    }
+
+    #[test]
+    fn without_the_socket_a_saved_dropdown_window_opens_as_a_normal_one() {
+        let dir = crate::test_dir::TempDir::sub("dropdown-unreachable");
+        let file = dir.join("session.json");
+        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
+        app.w.window = Some(iced::window::Id::unique());
+        toggle(&mut app);
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        app.save_session();
+        drop(app);
+        let app = unreachable(Some(file));
+        assert_eq!(app.window_count(), 2);
+        assert!(app.windows().all(|win| !win.dropdown && !win.hidden()));
         assert_eq!(app.snapshot().window_counts(), [1, 2]);
     }
 

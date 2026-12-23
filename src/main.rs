@@ -335,6 +335,7 @@ fn main() -> iced::Result {
         log::warn!("signals end Patina without saving: {err}");
     }
     // Later starts hand their requests to this Patina (`Message::Instance`).
+    let serving = socket.is_some();
     let socket = socket.map(|server| {
         log::info!("single instance: later starts open their windows here");
         instance::serve_app(server)
@@ -342,7 +343,7 @@ fn main() -> iced::Result {
     // A daemon: the app opens and closes its windows itself (`App::open_window`) and ends when
     // the last tab is closed.
     let mut app = iced::daemon(
-        move || App::new(toggle, no_plugins),
+        move || App::new(toggle, no_plugins, serving),
         App::update,
         App::view_of,
     );
@@ -799,6 +800,9 @@ struct App {
     scheme_request: bool,
     /// The window is up: slow questions to the desktop are no longer asked on the UI thread.
     booted: bool,
+    /// Later starts reach this Patina through the instance socket. Without it nothing could
+    /// show a hidden dropdown window again, so the dropdown window never hides then.
+    serving: bool,
     /// The pane last told that it has the focus (mode 1004, see `sync_focus_reports`); `None`
     /// while the window is not focused.
     focus_reported: Option<PaneId>,
@@ -1055,7 +1059,8 @@ enum Zoom {
 impl App {
     /// The app as it starts; `toggle`: `patina --toggle` started it (the dropdown window shows);
     /// `no_plugins`: the safe mode (`--no-plugins`), no plugin is loaded.
-    fn new(toggle: bool, no_plugins: bool) -> (Self, Task<Message>) {
+    /// `serving`: later starts reach this Patina (the instance socket is up).
+    fn new(toggle: bool, no_plugins: bool, serving: bool) -> (Self, Task<Message>) {
         let config_path = config::config_path();
         // The custom color schemes first: the settings refer to them by id.
         let theme_notices =
@@ -1085,7 +1090,8 @@ impl App {
             );
         }
         let (state_file, session_lock) = claim_session(session_state::default_file());
-        let (mut app, task) = Self::build(None, config_path, report, state_file, restore);
+        let (mut app, task) =
+            Self::build_as(None, config_path, report, state_file, restore, serving);
         app._session_lock = session_lock;
         app.config_notices = config_notices;
         #[cfg(debug_assertions)]
@@ -1212,6 +1218,16 @@ impl App {
         )
     }
 
+    /// Like `with_state`, for a Patina that later starts cannot reach (no instance socket).
+    #[cfg(test)]
+    fn unreachable_with_state(
+        shell: Option<Shell>,
+        state_file: Option<PathBuf>,
+    ) -> (Self, Task<Message>) {
+        let report = config::LoadReport::default();
+        Self::build_as(shell, None, report, state_file, true, false)
+    }
+
     /// Like `with_state`, with the given settings (no config file); `restore` comes from them.
     #[cfg(test)]
     fn with_settings(
@@ -1227,6 +1243,8 @@ impl App {
         Self::build(shell, None, report, state_file, restore)
     }
 
+    /// `build_as` for a Patina that later starts reach (tests).
+    #[cfg(test)]
     fn build(
         shell: Option<Shell>,
         config_path: Option<PathBuf>,
@@ -1234,7 +1252,19 @@ impl App {
         state_file: Option<PathBuf>,
         restore: bool,
     ) -> (Self, Task<Message>) {
-        let (app, rx, windows) = Self::build_parts(shell, config_path, report, state_file, restore);
+        Self::build_as(shell, config_path, report, state_file, restore, true)
+    }
+
+    fn build_as(
+        shell: Option<Shell>,
+        config_path: Option<PathBuf>,
+        report: config::LoadReport,
+        state_file: Option<PathBuf>,
+        restore: bool,
+        serving: bool,
+    ) -> (Self, Task<Message>) {
+        let (app, rx, windows) =
+            Self::build_parts(shell, config_path, report, state_file, restore, serving);
         let events = rx.filter_map(|(id, event): (PaneId, Event)| async move {
             term_event(event).map(|event| Message::Term(id, event))
         });
@@ -1253,7 +1283,7 @@ impl App {
             settings,
             notices: Vec::new(),
         };
-        let (app, rx, _) = Self::build_parts(shell, None, report, None, restore);
+        let (app, rx, _) = Self::build_parts(shell, None, report, None, restore, true);
         (app, rx)
     }
 
@@ -1265,6 +1295,7 @@ impl App {
         report: config::LoadReport,
         state_file: Option<PathBuf>,
         restore: bool,
+        serving: bool,
     ) -> (
         Self,
         mpsc::UnboundedReceiver<(PaneId, Event)>,
@@ -1373,6 +1404,7 @@ impl App {
             scheme_in_flight: false,
             scheme_request: false,
             booted: false,
+            serving,
             focus_reported: None,
             applied_keys: None,
             next_group_id: 1,
@@ -1441,8 +1473,10 @@ impl App {
                 std::process::exit(1);
             };
             let (panes, focus) = pane_grid::State::new(pane);
-            app.w.tabs.push(Tab::new(1, panes, focus));
-            app.next_tab_id = 2;
+            // The restored tabs of other windows (a lone dropdown) already hold ids.
+            let id = app.next_tab_id;
+            app.next_tab_id += 1;
+            app.w.tabs.push(Tab::new(id, panes, focus));
         }
         // Nothing animates at startup; later changes are compared with this state.
         app.w.anim_seen.active = app.tab().id;
@@ -2373,7 +2407,7 @@ impl App {
                 });
             }
             // The dropdown window hides instead (a minimised one could not be toggled back).
-            Bar::Minimize if self.w.dropdown => return self.hide_dropdown(),
+            Bar::Minimize if self.w.dropdown && self.serving => return self.hide_dropdown(),
             Bar::Minimize => {
                 self.w.minimised = true;
                 return self.window_task(|id| iced::window::minimize(id, true));
