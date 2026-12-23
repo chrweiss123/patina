@@ -89,8 +89,8 @@ after a restart.
 | .pkg.tar.zst (Arch, CachyOS) | `pkexec pacman -U`                            |
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
 
-Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. This is Patina's only network connection;
-there is no telemetry.
+Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. Besides requests of plugins to servers you
+approved (see [Plugins](#plugins)), this is Patina's only network connection; there is no telemetry.
 
 ### What's new
 
@@ -1149,7 +1149,8 @@ seconds. `files` and `programs` are known but refused in this version.
 
 **Network.** A plugin of API 2 lists the servers it may contact in its
 manifest (DNS names, at most 8); you approve each one separately, and none is
-approved until you switch it on (an update keeps the servers you approved).
+approved until you switch it on (an update signed with the same key keeps the
+servers you approved; an unsigned one or one with another key starts with all off).
 The plugin itself still has no network: it answers with the requests it wants,
 Patina checks each one (HTTPS to an approved server only, GET or POST, a few
 allowed headers, no cookies), makes it in the background and calls the plugin
@@ -1168,9 +1169,10 @@ token in the plugin's details; Patina keeps it only in the system keyring
 never sees it: Patina adds it to requests to those servers only (and only to
 servers you approved), and replaces it with `•••` wherever a response repeats
 it. Without a keyring nothing can be stored and the plugin runs without the
-token; a locked keyring is only unlocked when you ask for it. Removing the
-plugin removes its token, and a token saved for one signing key is not given to
-a version signed with another.
+token. A locked keyring asks to be unlocked only when you act (saving or removing
+the token, removing the plugin, "Unlock"), never for a request in the background.
+Removing the plugin removes its token (Patina tells you if it could not), and a
+token saved for one signing key is not given to a version signed with another.
 
 **Channels.** A plugin of API 2 can share small data with other plugins: one
 that declares channels in its manifest (`[[channel]]`, at most 4) publishes
@@ -1579,8 +1581,11 @@ overridden under Settings, General, Language.
 - The socket of the running Patina (see
   [One Patina, dropdown window](#one-patina-dropdown-window)) accepts only your
   own user and only two requests: open a window, show or hide the dropdown.
-- Network only for the update check (HTTPS, GitHub only), signed packages, no
-  telemetry. The terminal never sends screen contents anywhere.
+- Network only for the update check (HTTPS, GitHub only, signed packages) and
+  for requests of plugins to servers you approved one by one (HTTPS only, see
+  [Plugins](#plugins)); no telemetry. Patina never sends screen contents
+  anywhere by itself; a plugin with screen reading and network access could,
+  which is why it is marked as powerful.
 - The configuration, session, host list and history files have mode 600 in
   directories with mode 700 and are written atomically. They are read
   defensively (size limits, no code is ever executed from them).
