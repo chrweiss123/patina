@@ -927,10 +927,11 @@ jobs:
   release:
     name: Sign and publish
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
-    needs: [test, test-arch-de, stress, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples]
+    needs: [test, test-arch-de, stress, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples, repo-build, repo-smoke]
     runs-on: ubuntu-latest
-    # Only this job sees the signing secrets and may write: the release, and one commit on main
-    # with the AUR PKGBUILD (last step). contents: write covers both; nothing else is granted.
+    # Only this job sees the signing secrets and may write: the release, the branch gh-pages
+    # with the package repositories, and one commit on main with the AUR PKGBUILD. contents:
+    # write covers all three; nothing else is granted.
     # The environment requires manual approval and only applies to v* tags.
     environment: release
     permissions:
@@ -948,8 +949,16 @@ jobs:
         with:
           name: arch-package
           path: out
-      - name: Install minisign
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+      # Not into out/: the database is signed with the repository key, not published as a file.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arch-repo
+          path: arch-repo
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            minisign apt-utils createrepo-c rpm gnupg
       - name: Sign and cross-check with the built-in key
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
@@ -979,8 +988,35 @@ jobs:
           Verify with: \`minisign -Vm <file> -P $pubkey\`
           NOTES
           sed -i 's/^          //' notes.md
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "Patina $version" --notes-file notes.md out/*
+          # Re-runnable: when a later step failed, "Re-run jobs" continues without a new tag.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::notice::The release $GITHUB_REF_NAME exists already: not created again."
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
+              --title "Patina $version" --notes-file notes.md out/*
+          fi
+      - name: Update the package repositories (gh-pages)
+        # packaging/repo/publish.sh with the repository key: this release and the two previous
+        # ones (each checked with minisign), signed, checked with the public key in the
+        # repository and pushed as the only commit of gh-pages. Only plain versions whose tag
+        # commit is on main and that are the newest release; before the AUR step, which leaves
+        # the tag's checkout.
+        id: repos
+        env:
+          REPO_GPG_SECRET_KEY: ${{ secrets.REPO_GPG_SECRET_KEY }}
+          REPO_GPG_PASSWORD: ${{ secrets.REPO_GPG_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          GNUPGHOME=$(mktemp -d)
+          REPO_PASSFILE=$(mktemp)
+          export GNUPGHOME REPO_PASSFILE
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME" "$REPO_PASSFILE"' EXIT
+          printf '%s\n' "$REPO_GPG_PASSWORD" > "$REPO_PASSFILE"
+          printf '%s\n' "$REPO_GPG_SECRET_KEY" | gpg --batch --quiet --pinentry-mode loopback \
+            --passphrase-file "$REPO_PASSFILE" --import
+          umask 022
+          REPO_PUSH=1 sh packaging/repo/publish.sh "$GITHUB_REF_NAME" out arch-repo "$RUNNER_TEMP/site"
       - name: Update the AUR PKGBUILD on main
         # A commit of its own on main with the bot identity that changes only pkgver, pkgrel and
         # sha256sums (update.sh refuses anything else), from the tarball signed and published
@@ -1021,3 +1057,19 @@ jobs:
           done
           echo "::error::Could not push the PKGBUILD to main."
           exit 1
+      - name: Check that the Pages site serves the new version
+        # Pages builds the site from gh-pages within minutes. Only a warning: if no build
+        # started, start it under Settings, Pages (or POST repos/<repo>/pages/builds).
+        if: steps.repos.outputs.pushed != ''
+        continue-on-error: true
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          url="https://chrweiss123.github.io/patina/apt/dists/stable/main/binary-amd64/Packages"
+          for attempt in $(seq 1 20); do
+            if curl -fsSL "$url" 2>/dev/null | grep -qx "Version: $version"; then
+              echo "The Pages site serves $version (attempt $attempt)."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::$url does not list $version after 10 minutes: check the Pages build."

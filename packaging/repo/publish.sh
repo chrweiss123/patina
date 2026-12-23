@@ -131,3 +131,6 @@ commit=$(git --git-dir="$gitdir" -c user.name='github-actions[bot]' \
     commit-tree "$tree" -m "Package repositories: Patina $version")
 git --git-dir="$gitdir" push --force -q origin "$commit:refs/heads/gh-pages"
 echo "gh-pages is now $commit (Patina $version)."
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    echo "pushed=$commit" >> "$GITHUB_OUTPUT"
+fi
