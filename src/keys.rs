@@ -311,21 +311,25 @@ fn encode_character(character: &str, modifiers: Modifiers, text: Option<&str>) -
     Some(with_alt(modifiers, produced.as_bytes().to_vec()))
 }
 
-/// Prepares pasted text. In bracketed-paste mode the text is wrapped in the paste
-/// markers and stripped of escape characters (prevents smuggled sequences from
-/// ending the paste early); otherwise line breaks become carriage returns.
+/// Is `c` a control character a paste never sends? All C0 controls except tab, line feed and
+/// carriage return, DEL and the C1 controls: an escape character could start a sequence that ends
+/// a bracketed paste early or, without bracketed paste, act as a key (ESC, Ctrl+C, Ctrl+D).
+fn dropped_from_paste(c: char) -> bool {
+    c.is_control() && !matches!(c, '\t' | '\n' | '\r')
+}
+
+/// Prepares pasted text. Control characters are dropped in both modes (see
+/// [`dropped_from_paste`]). In bracketed-paste mode the text is wrapped in the paste markers;
+/// otherwise line breaks become carriage returns.
 pub fn prepare_paste(text: &str, mode: TermMode) -> Vec<u8> {
+    let clean: String = text.chars().filter(|&c| !dropped_from_paste(c)).collect();
     if mode.contains(TermMode::BRACKETED_PASTE) {
-        let clean: String = text
-            .chars()
-            .filter(|&c| c != '\x1b' && c != '\x03')
-            .collect();
         let mut bytes = b"\x1b[200~".to_vec();
         bytes.extend_from_slice(clean.as_bytes());
         bytes.extend_from_slice(b"\x1b[201~");
         bytes
     } else {
-        text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+        clean.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
     }
 }
 
@@ -787,5 +791,19 @@ mod tests {
         assert_eq!(prepare_paste("a\nb\r\nc", TermMode::empty()), b"a\rb\rc");
         let bracketed = prepare_paste("x\x1b[201~y\nz", TermMode::BRACKETED_PASTE);
         assert_eq!(bracketed, b"\x1b[200~x[201~y\nz\x1b[201~");
+    }
+
+    #[test]
+    fn a_paste_never_sends_control_characters_in_either_mode() {
+        let text = "a\x1b[2J\x03b\x04\x7f\u{9b}31m\x08\tc\r\nd";
+        // Without bracketed paste ESC, Ctrl+C, Ctrl+D, DEL, CSI and backspace would act as keys.
+        assert_eq!(prepare_paste(text, TermMode::empty()), b"a[2Jb31m\tc\rd");
+        assert_eq!(
+            prepare_paste(text, TermMode::BRACKETED_PASTE),
+            b"\x1b[200~a[2Jb31m\tc\r\nd\x1b[201~"
+        );
+        // Text without controls (umlauts, CJK, emoji) is untouched.
+        let plain = "grüße 日本 🦀";
+        assert_eq!(prepare_paste(plain, TermMode::empty()), plain.as_bytes());
     }
 }
