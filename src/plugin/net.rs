@@ -12,11 +12,6 @@
 //!
 //! Plain Rust (compiled in the fuzz crate too).
 
-#![allow(
-    dead_code,
-    reason = "the limits and the request check are wired into the app with the HTTPS client"
-)]
-
 use std::time::Duration;
 
 /// The most servers one manifest may name.
@@ -149,15 +144,6 @@ pub enum Method {
     Post,
 }
 
-impl Method {
-    pub fn id(self) -> &'static str {
-        match self {
-            Method::Get => "GET",
-            Method::Post => "POST",
-        }
-    }
-}
-
 /// One request as a plugin asked for it (read by `api::parse_fetch`, not checked yet).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawRequest {
@@ -172,6 +158,13 @@ pub struct RawRequest {
 }
 
 /// Where the plugin's token may go, and in which header (the manifest's `[secret]`).
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "made from the manifest's [secret] with the API tokens"
+    )
+)]
 #[derive(Clone, Copy, Debug)]
 pub struct TokenRule<'a> {
     pub header: &'a str,

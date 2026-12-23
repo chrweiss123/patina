@@ -28,6 +28,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "too many rounds of requests",
         "zu viele Runden von Anfragen",
     ),
+    // Servers (review and details)
+    ("Servers it may contact", "Server, die es kontaktieren darf"),
+    (
+        "HTTPS only, certificate checked, no redirects to other servers, at most 10 requests a minute. Every request is logged (server, status, size).",
+        "Nur HTTPS, Zertifikat geprüft, keine Umleitung auf andere Server, höchstens 10 Anfragen pro Minute. Jede Anfrage wird protokolliert (Server, Status, Größe).",
+    ),
+    (
+        "With screen reading and network access on, this plugin can send what a pane shows to its servers.",
+        "Mit Bildschirm-Lesen und Netzwerkzugriff kann dieses Plugin an seine Server schicken, was ein Pane zeigt.",
+    ),
     // Activity
     ("with token", "mit Token"),
 ];

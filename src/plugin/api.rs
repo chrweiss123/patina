@@ -49,10 +49,6 @@ pub struct Context {
 }
 
 /// The calls whose answers may ask for requests (API 2); a `fetched` call continues one of them.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "made by the app glue of the network right")
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FetchFor {
     Command,
@@ -100,10 +96,6 @@ pub enum Call {
     Snippets,
     Status,
     /// The periodic call of API 2 (`refresh_interval`): like `status`, it may not type anything.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "made by the refresh tick of the app glue")
-    )]
     Refresh,
     /// The responses to the requests an answer asked for (API 2). `command`: the command's id
     /// when `origin` is a command; `state`: what the plugin asked to get back.
@@ -124,6 +116,16 @@ impl Call {
             Call::Status => "status",
             Call::Refresh => "refresh",
             Call::Fetched { .. } => "fetched",
+        }
+    }
+
+    /// The calls whose answers may ask for requests (API 2): commands, status and refresh.
+    pub fn fetch_origin(&self) -> Option<FetchFor> {
+        match self {
+            Call::Command { .. } => Some(FetchFor::Command),
+            Call::Status => Some(FetchFor::Status),
+            Call::Refresh => Some(FetchFor::Refresh),
+            Call::Hosts | Call::Snippets | Call::Fetched { .. } => None,
         }
     }
 

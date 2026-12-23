@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Limits per plugin: how often it may type into panes or change its hint, and when it is
-//! suspended after failing again and again.
+//! Limits per plugin: how often it may type into panes, change its hint or make network
+//! requests, and when it is suspended after failing again and again.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -36,6 +36,11 @@ impl RateLimit {
 
     pub fn status() -> Self {
         Self::new(1, STATUS_WINDOW)
+    }
+
+    /// Network requests (`net::RATE_MAX` a minute).
+    pub fn network() -> Self {
+        Self::new(super::net::RATE_MAX, super::net::RATE_WINDOW)
     }
 
     /// Records an event at `now` if the limit allows it.

@@ -65,6 +65,9 @@ wasmtime = { version = "36.0.25", default-features = false, features = ["craneli
 [dev-dependencies]
 # Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.
 wat = "~1.236.1"
+# Certificates for the local HTTPS server of the plugin network tests (test_https.rs), made in
+# the test; ring as for rustls, no PEM.
+rcgen = { version = "=0.14.12", default-features = false, features = ["ring"] }
 
 # Lint level, the same for local runs and CI (where warnings are errors): clippy's default
 # groups plus a few cheap extra checks. Exceptions only on the smallest item, with a reason.

@@ -55,6 +55,7 @@ mod panename;
 mod picker;
 mod plugin;
 mod plugin_app;
+mod plugin_net;
 mod plugin_rt;
 mod portal;
 mod profile_menu;
@@ -93,6 +94,8 @@ mod terminal_settings;
 mod test_dir;
 #[cfg(test)]
 mod test_env;
+#[cfg(test)]
+mod test_https;
 mod theme;
 mod themefile;
 mod ticker;

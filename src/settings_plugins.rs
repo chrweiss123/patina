@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The "Plugins" page of the settings dialog: the master switch, installing a plugin file after a
-//! review of what it asks for, the installed plugins with their rights, and the action log.
+//! review of what it asks for, the installed plugins with their rights and the servers they may
+//! contact (each approved on its own, off at first), and the action log.
 //!
 //! The page never touches files or the runtime. It shows a [`Snapshot`] the application keeps up
 //! to date (`plugin_app.rs`), and what the user decides leaves as a [`Request`] through
@@ -40,16 +41,20 @@ pub const LOG_SHOWN: usize = 200;
 pub enum Request {
     /// Read and check this plugin file for the install review.
     Inspect(PathBuf),
-    /// Install the reviewed plugin with these rights. `acknowledged`: the user ticked "I trust
-    /// this plugin" (needed when it is not signed or its key changed).
+    /// Install the reviewed plugin with these rights and approved servers (`HostEntry::id`).
+    /// `acknowledged`: the user ticked "I trust this plugin" (needed when it is not signed or its
+    /// key changed).
     Install {
         rights: BTreeSet<Right>,
+        hosts: BTreeSet<String>,
         acknowledged: bool,
     },
     /// Drop the review.
     CancelReview,
     SetEnabled(String, bool),
     SetRight(String, Right, bool),
+    /// Approve or revoke a server of a plugin (plugin, server).
+    SetHost(String, String, bool),
     Remove(String),
     ClearLog,
 }
@@ -62,6 +67,8 @@ pub enum Msg {
     Load,
     /// A right switched in the review.
     ReviewRight(Right, bool),
+    /// A server switched in the review.
+    ReviewHost(String, bool),
     /// "I trust this plugin" ticked or not.
     ReviewTrust(bool),
     ReviewInstall,
@@ -72,6 +79,8 @@ pub enum Msg {
     Enabled(String, bool),
     /// A right of the selected plugin switched.
     Right(String, Right, bool),
+    /// A server of the selected plugin switched (plugin, server).
+    Host(String, String, bool),
     /// "Remove", then the answer to "Remove this plugin?".
     Remove,
     RemoveConfirm,
@@ -108,6 +117,10 @@ pub struct Row {
     /// The rights the manifest asks for, in its order.
     pub requested: Vec<Right>,
     pub granted: BTreeSet<Right>,
+    /// The servers of the manifest (`HostEntry::id`), in its order.
+    pub hosts: Vec<String>,
+    /// The approved ones.
+    pub approved: BTreeSet<String>,
 }
 
 impl Row {
@@ -133,6 +146,11 @@ pub struct ReviewInfo {
     pub rights: Vec<Right>,
     /// The rights that are on before the user changes anything.
     pub defaults: BTreeSet<Right>,
+    /// The servers of the manifest (`HostEntry::id`), in its order.
+    pub hosts: Vec<String>,
+    /// The servers approved before the user changes anything (an update keeps the approvals of
+    /// the installed version; otherwise none).
+    pub default_hosts: BTreeSet<String>,
 }
 
 /// Why no plugin runs at all.
@@ -168,6 +186,8 @@ pub struct State {
     pub path: String,
     /// The rights the user chose in the review (`None`: the defaults of the review).
     granted: Option<BTreeSet<Right>>,
+    /// The servers the user approved in the review (`None`: the defaults of the review).
+    granted_hosts: Option<BTreeSet<String>>,
     /// "I trust this plugin" is ticked.
     acknowledged: bool,
     /// The plugin whose details are shown (by name: survives reloading the list).
@@ -182,6 +202,7 @@ impl State {
     /// A new review arrived: its defaults apply, nothing is acknowledged.
     pub fn review_opened(&mut self) {
         self.granted = None;
+        self.granted_hosts = None;
         self.acknowledged = false;
     }
 
@@ -214,6 +235,26 @@ impl State {
             (None, Some(review)) => review.defaults.clone(),
             (None, None) => BTreeSet::new(),
         }
+    }
+
+    /// The servers approved in the review.
+    pub fn review_hosts(&self) -> BTreeSet<String> {
+        match (&self.granted_hosts, &self.data.review) {
+            (Some(hosts), _) => hosts.clone(),
+            (None, Some(review)) => review.default_hosts.clone(),
+            (None, None) => BTreeSet::new(),
+        }
+    }
+
+    /// What the plugin of the review could do with the choices so far (the network right with
+    /// any approved server).
+    fn review_effective(&self) -> BTreeSet<Right> {
+        let mut rights = self.review_rights();
+        rights.remove(&Right::Network);
+        if !self.review_hosts().is_empty() {
+            rights.insert(Right::Network);
+        }
+        rights
     }
 
     /// Whether "Install" may be pressed: a danger (unsigned, changed key) needs the box ticked.
@@ -265,6 +306,20 @@ impl State {
                 self.granted = Some(granted);
                 None
             }
+            Msg::ReviewHost(host, on) => {
+                let review = self.data.review.as_ref()?;
+                if on && !review.hosts.contains(&host) {
+                    return None;
+                }
+                let mut hosts = self.review_hosts();
+                if on {
+                    hosts.insert(host);
+                } else {
+                    hosts.remove(&host);
+                }
+                self.granted_hosts = Some(hosts);
+                None
+            }
             Msg::ReviewTrust(on) => {
                 self.acknowledged = on;
                 None
@@ -276,6 +331,7 @@ impl State {
                 let name = self.data.review.as_ref().map(|review| review.name.clone());
                 let request = Request::Install {
                     rights: self.review_rights(),
+                    hosts: self.review_hosts(),
                     acknowledged: self.acknowledged,
                 };
                 self.review_opened();
@@ -300,6 +356,13 @@ impl State {
                     return None;
                 }
                 Some(Request::SetRight(name, right, on))
+            }
+            Msg::Host(name, host, on) => {
+                let row = self.data.rows.iter().find(|row| row.name == name)?;
+                if on && !row.hosts.contains(&host) {
+                    return None;
+                }
+                Some(Request::SetHost(name, host, on))
             }
             Msg::Remove => {
                 self.confirm_remove = self.selected_row().is_some();
@@ -390,7 +453,7 @@ fn pill<'a>(label: &str, kind: PillKind) -> Element<'a, Message> {
     .into()
 }
 
-/// The "Powerful plugin" mark: reads the screen and types into panes.
+/// The "Powerful plugin" mark: reads the screen and types into panes or uses the network.
 fn powerful_pill<'a>() -> Element<'a, Message> {
     pill(tr("Powerful plugin"), PillKind::Live)
 }
@@ -464,10 +527,12 @@ fn right_hint(right: Right) -> Option<String> {
     }
 }
 
-/// One row per right: a switch for the ones this version can grant, a note for the others.
+/// One row per right: a switch for the ones this version can grant, a note for the others. With
+/// `servers`, the network right is left out (the servers have the switches).
 fn right_rows<'a>(
     rights: &[Right],
     granted: &BTreeSet<Right>,
+    servers: bool,
     message: impl Fn(Right, bool) -> Message + Clone + 'a,
 ) -> Vec<Element<'a, Message>> {
     if rights.is_empty() {
@@ -475,6 +540,7 @@ fn right_rows<'a>(
     }
     rights
         .iter()
+        .filter(|right| !(servers && **right == Right::Network))
         .map(|right| {
             let right = *right;
             let control: Element<'a, Message> = if switchable(right) {
@@ -486,6 +552,53 @@ fn right_rows<'a>(
             setting(right.label().to_owned(), right_hint(right), control)
         })
         .collect()
+}
+
+/// The servers a plugin may contact, one switch each, and what holds for every request.
+fn host_rows<'a>(
+    hosts: &[String],
+    approved: &BTreeSet<String>,
+    message: impl Fn(String, bool) -> Message + Clone + 'a,
+) -> Vec<Element<'a, Message>> {
+    if hosts.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![overlay::section_label(tr("Servers it may contact"))];
+    for host in hosts {
+        let message = message.clone();
+        let id = host.clone();
+        rows.push(setting(
+            host.clone(),
+            None,
+            switch_with(approved.contains(host), move |on| message(id.clone(), on)),
+        ));
+    }
+    rows.push(muted(
+        tr("HTTPS only, certificate checked, no redirects to other servers, at most 10 requests a minute. Every request is logged (server, status, size).")
+            .to_owned(),
+    ));
+    rows
+}
+
+/// Why the rights together make a plugin powerful.
+fn powerful_hints<'a>(rights: &BTreeSet<Right>) -> Vec<Element<'a, Message>> {
+    let mut rows = Vec::new();
+    if !rights.contains(&Right::ScreenRead) {
+        return rows;
+    }
+    if rights.contains(&Right::PaneSend) {
+        rows.push(error_hint(
+            tr("With both rights on, this plugin can read what a pane shows and type into panes.")
+                .to_owned(),
+        ));
+    }
+    if rights.contains(&Right::Network) {
+        rows.push(error_hint(
+            tr("With screen reading and network access on, this plugin can send what a pane shows to its servers.")
+                .to_owned(),
+        ));
+    }
+    rows
 }
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
@@ -615,7 +728,7 @@ fn trust_rows<'a>(state: &'a State, trust: &'a Trust) -> Vec<Element<'a, Message
 }
 
 fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, Message> {
-    let granted = state.review_rights();
+    let granted = state.review_effective();
     let mut head = row![text(format!("{} {}", review.title, review.version))
         .size(dim::font_ui())
         .font(fonts::UI_SEMIBOLD)]
@@ -639,15 +752,19 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
     rows.push(muted(fill(tr("File: {path}"), &[("path", &review.source)])));
     rows.extend(trust_rows(state, &review.trust));
     rows.push(overlay::section_label(tr("What it may do")));
-    rows.extend(right_rows(&review.rights, &granted, |right, on| {
-        msg(Msg::ReviewRight(right, on))
-    }));
-    if plugin::powerful(&granted) {
-        rows.push(error_hint(
-            tr("With both rights on, this plugin can read what a pane shows and type into panes.")
-                .to_owned(),
-        ));
-    }
+    let servers = !review.hosts.is_empty();
+    rows.extend(right_rows(
+        &review.rights,
+        &granted,
+        servers,
+        |right, on| msg(Msg::ReviewRight(right, on)),
+    ));
+    rows.extend(host_rows(
+        &review.hosts,
+        &state.review_hosts(),
+        |host, on| msg(Msg::ReviewHost(host, on)),
+    ));
+    rows.extend(powerful_hints(&granted));
     let (label, kind) = match (&review.trust, review.trust.is_danger()) {
         (Trust::Changed { .. }, _) => (tr("Install with new key"), ButtonKind::Danger),
         (_, true) => (tr("Install anyway"), ButtonKind::Danger),
@@ -775,14 +892,14 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
     rows.extend(right_rows(
         &row.requested,
         &row.granted,
+        !row.hosts.is_empty(),
         move |right, on| msg(Msg::Right(name.clone(), right, on)),
     ));
-    if row.powerful() {
-        rows.push(error_hint(
-            tr("With both rights on, this plugin can read what a pane shows and type into panes.")
-                .to_owned(),
-        ));
-    }
+    let name = row.name.clone();
+    rows.extend(host_rows(&row.hosts, &row.approved, move |host, on| {
+        msg(Msg::Host(name.clone(), host, on))
+    }));
+    rows.extend(powerful_hints(&row.granted));
     let remove: Element<'a, Message> = if state.confirm_remove {
         row![
             text(tr("Remove this plugin?").to_owned()).size(dim::font_ui()),
@@ -910,6 +1027,8 @@ mod tests {
                 Right::Network,
             ],
             defaults: [Right::Palette].into(),
+            hosts: Vec::new(),
+            default_hosts: BTreeSet::new(),
         }
     }
 
@@ -926,6 +1045,8 @@ mod tests {
             state: RowState::Running,
             requested: vec![Right::Palette, Right::ScreenRead, Right::PaneSend],
             granted: [Right::Palette].into(),
+            hosts: Vec::new(),
+            approved: BTreeSet::new(),
         }
     }
 
@@ -953,10 +1074,91 @@ mod tests {
             state.update(Msg::ReviewInstall),
             Some(Request::Install {
                 rights: [Right::ScreenRead].into(),
+                hosts: BTreeSet::new(),
                 acknowledged: false
             })
         );
         assert_eq!(state.selected.as_deref(), Some("demo"));
+    }
+
+    fn network_review(default_hosts: &[&str]) -> State {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            available: true,
+            review: Some(ReviewInfo {
+                rights: vec![Right::Status, Right::ScreenRead, Right::Network],
+                defaults: [Right::Status].into(),
+                hosts: vec!["alarms.example.com".into(), "x.test:8443".into()],
+                default_hosts: default_hosts.iter().map(|h| (*h).to_owned()).collect(),
+                ..review(Trust::Known { key: "K".into() })
+            }),
+            ..Snapshot::default()
+        });
+        state.review_opened();
+        state
+    }
+
+    #[test]
+    fn servers_are_approved_one_by_one_and_off_at_first() {
+        let mut state = network_review(&[]);
+        assert!(state.review_hosts().is_empty());
+        assert!(!state.review_effective().contains(&Right::Network));
+        // Only servers of the manifest.
+        assert_eq!(
+            state.update(Msg::ReviewHost("evil.example".into(), true)),
+            None
+        );
+        assert!(state.review_hosts().is_empty());
+        let _ = state.update(Msg::ReviewHost("x.test:8443".into(), true));
+        let _ = state.update(Msg::ReviewRight(Right::ScreenRead, true));
+        let effective = state.review_effective();
+        assert!(effective.contains(&Right::Network));
+        assert!(plugin::powerful(&effective), "screen and network");
+        assert_eq!(
+            state.update(Msg::ReviewInstall),
+            Some(Request::Install {
+                rights: [Right::Status, Right::ScreenRead].into(),
+                hosts: ["x.test:8443".to_owned()].into(),
+                acknowledged: false
+            })
+        );
+        // An update keeps what was approved for the installed version; it can be revoked.
+        let mut state = network_review(&["alarms.example.com"]);
+        assert_eq!(
+            state.review_hosts(),
+            ["alarms.example.com".to_owned()].into()
+        );
+        let _ = state.update(Msg::ReviewHost("alarms.example.com".into(), false));
+        assert!(state.review_hosts().is_empty());
+        // The details switch servers of the installed plugin.
+        let mut state = State::default();
+        let mut feed = row("feed");
+        feed.hosts = vec!["alarms.example.com".into()];
+        state.set_data(Snapshot {
+            rows: vec![feed],
+            ..Snapshot::default()
+        });
+        assert_eq!(
+            state.update(Msg::Host("feed".into(), "alarms.example.com".into(), true)),
+            Some(Request::SetHost(
+                "feed".into(),
+                "alarms.example.com".into(),
+                true
+            ))
+        );
+        assert_eq!(
+            state.update(Msg::Host("feed".into(), "evil.example".into(), true)),
+            None
+        );
+        assert_eq!(
+            state.update(Msg::Host("feed".into(), "evil.example".into(), false)),
+            Some(Request::SetHost(
+                "feed".into(),
+                "evil.example".into(),
+                false
+            )),
+            "revoking is always allowed"
+        );
     }
 
     #[test]
@@ -978,6 +1180,7 @@ mod tests {
                 state.update(Msg::ReviewInstall),
                 Some(Request::Install {
                     rights: [Right::Palette].into(),
+                    hosts: BTreeSet::new(),
                     acknowledged: true
                 })
             );
@@ -1143,7 +1346,10 @@ mod tests {
         failed.key = Some("RWQ".into());
         let mut suspended = row("c");
         suspended.state = RowState::Suspended;
-        suspended.granted = [Right::ScreenRead, Right::PaneSend].into();
+        suspended.granted = [Right::ScreenRead, Right::PaneSend, Right::Network].into();
+        suspended.requested = vec![Right::ScreenRead, Right::PaneSend, Right::Network];
+        suspended.hosts = vec!["alarms.example.com".into(), "x.test:8443".into()];
+        suspended.approved = ["x.test:8443".to_owned()].into();
         for trust in [
             Trust::Unsigned { was_signed: true },
             Trust::NewKey { key: "K".into() },
@@ -1177,6 +1383,11 @@ mod tests {
                 let _ = view(&state, &settings);
             }
         }
+        state.set_data(Snapshot {
+            review: network_review(&["x.test:8443"]).data.review,
+            ..Snapshot::default()
+        });
+        let _ = view(&state, &settings);
         state.set_data(Snapshot::default());
         let _ = view(&state, &settings);
     }

@@ -8,10 +8,16 @@
 //! window that started it. Typing into a pane takes the way of a snippet: one pane that is not
 //! live gets the text at once, a live pane or several panes (broadcast) only after the live host
 //! confirmation. Every action is written to the action log (never its content).
+//!
+//! A plugin of API 2 may answer with requests to the servers the user approved (the network
+//! right): the call then runs as a fetch exchange (`plugin::exchange`) on its background thread,
+//! through the HTTPS client (`plugin_net.rs`), until the plugin gives its answer. Turning a
+//! plugin off, removing it or revoking a server ends its running exchanges at once.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use iced::Task;
@@ -19,9 +25,11 @@ use iced::Task;
 use crate::broadcast::Origin;
 use crate::i18n::{fill, tr};
 use crate::plugin::actlog::{self, Entry, Outcome};
-use crate::plugin::api::{self, Action, Call, Context, Output, OutputError, SendTo};
+use crate::plugin::api::{self, Action, Call, Context, FetchFor, Output, OutputError, SendTo};
+use crate::plugin::exchange::{self, Job};
 use crate::plugin::install::{self, Installed, Review};
 use crate::plugin::limits::{Failures, RateLimit};
+use crate::plugin::net::{Fetcher, HostEntry};
 use crate::plugin::{self, CallError, Caller, Right, Sender};
 use crate::plugin_rt::Runtime;
 use crate::session::PaneId;
@@ -31,9 +39,10 @@ use crate::{App, Message};
 
 /// How long loading one module may take (compiling a large module in a debug build is slow).
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a command, a snippets or a status call may take.
+/// How long a command, a snippets, a status or a refresh call may take (each call of a fetch
+/// exchange).
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
-/// How often hints expire and status calls are due.
+/// How often hints expire and status and refresh calls are due.
 const TICK: Duration = Duration::from_secs(1);
 
 /// A plugin's hint in the header of every window.
@@ -51,6 +60,8 @@ pub(crate) enum Kind {
     Command,
     Snippets,
     Status,
+    /// The periodic call of API 2 (no right of its own).
+    Refresh,
 }
 
 impl Kind {
@@ -58,7 +69,7 @@ impl Kind {
         match self {
             Kind::Command => Right::Palette,
             Kind::Snippets => Right::Snippets,
-            Kind::Status => Right::Status,
+            Kind::Status | Kind::Refresh => Right::Status,
         }
     }
 
@@ -71,7 +82,13 @@ impl Kind {
             },
             Kind::Snippets => Call::Snippets,
             Kind::Status => Call::Status,
+            Kind::Refresh => Call::Refresh,
         }
+    }
+
+    /// The calls whose answers may ask for requests (API 2).
+    fn origin(self) -> Option<FetchFor> {
+        self.call().fetch_origin()
     }
 }
 
@@ -132,6 +149,14 @@ pub(crate) struct Plugin {
     status_busy: bool,
     /// When the next status call is due (plugins with a status interval).
     next_status: Option<Instant>,
+    /// A refresh call is out.
+    refresh_busy: bool,
+    /// When the next refresh call is due (API 2 plugins with a refresh interval).
+    next_refresh: Option<Instant>,
+    /// Its network requests a minute, shared by all its calls.
+    net_limit: Arc<Mutex<RateLimit>>,
+    /// Set to end the running fetch exchanges (replaced by a fresh one each time).
+    cancel: Arc<AtomicBool>,
     /// The snippets the plugin offers (its answer to the snippets call).
     pub(crate) snippets: Vec<snippets::Snippet>,
 }
@@ -147,6 +172,10 @@ impl Plugin {
             busy: false,
             status_busy: false,
             next_status: None,
+            refresh_busy: false,
+            next_refresh: None,
+            net_limit: Arc::new(Mutex::new(RateLimit::network())),
+            cancel: Arc::new(AtomicBool::new(false)),
             snippets: Vec::new(),
         }
     }
@@ -171,6 +200,46 @@ impl Plugin {
             title: self.title().to_owned(),
         }
     }
+
+    /// The servers its requests may go to now (none unless it runs with the network right).
+    fn approved_hosts(&self) -> Vec<HostEntry> {
+        if !self.may(Right::Network) {
+            return Vec::new();
+        }
+        self.installed
+            .manifest
+            .network
+            .iter()
+            .filter(|host| self.installed.grants.hosts.contains(&host.id()))
+            .cloned()
+            .collect()
+    }
+
+    /// Ends its running fetch exchanges; later calls get a fresh flag.
+    fn cancel_exchanges(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::new(AtomicBool::new(false));
+    }
+
+    /// The right a failed call is logged with (a refresh call has none of its own).
+    fn log_right(&self, kind: Kind) -> Right {
+        match kind {
+            Kind::Refresh if self.installed.has(Right::Network) => Right::Network,
+            _ => kind.right(),
+        }
+    }
+}
+
+/// The HTTPS client, made on the first request (on the background thread of that call).
+#[cfg(not(test))]
+fn new_fetcher() -> Arc<dyn Fetcher> {
+    Arc::new(crate::plugin_net::Net::new())
+}
+
+/// Tests never reach the network: without a fake of their own every request fails.
+#[cfg(test)]
+fn new_fetcher() -> Arc<dyn Fetcher> {
+    Arc::new(tests::Offline)
 }
 
 /// Why no plugin runs at all (the safe mode, or the switch "Plugins" is off).
@@ -189,6 +258,8 @@ pub(crate) struct Plugins {
     pub(crate) off: Option<Off>,
     /// The action log (opened with the first plugin that is loaded).
     pub(crate) log: Option<actlog::Shared>,
+    /// The HTTPS client for plugin requests, made when the first one is due.
+    net: Arc<OnceLock<Arc<dyn Fetcher>>>,
     /// Where the plugins are installed (`None`: no home, or tests).
     data_dir: Option<PathBuf>,
     /// Counts the loads; the answer of an older one is dropped.
@@ -261,6 +332,19 @@ impl Plugins {
                 .collect(),
             log: Some(actlog::ActionLog::open(None).shared()),
             ..Self::default()
+        }
+    }
+
+    /// Tests: as [`Plugins::with`], with `fetcher` in place of the HTTPS client.
+    #[cfg(test)]
+    pub(crate) fn with_fetcher(
+        list: Vec<Installed>,
+        caller: Arc<dyn Caller>,
+        fetcher: Arc<dyn Fetcher>,
+    ) -> Self {
+        Self {
+            net: Arc::new(OnceLock::from(fetcher)),
+            ..Self::with(list, caller)
         }
     }
 }
@@ -374,6 +458,7 @@ impl App {
         self.plugins.runtime = None;
         self.plugins.caller = None;
         for plugin in &mut self.plugins.list {
+            plugin.cancel.store(true, Ordering::Relaxed);
             let installed = plugin.installed.clone();
             *plugin = Plugin::new(installed, State::Disabled);
         }
@@ -466,6 +551,9 @@ impl App {
                 if plugin.may(Right::Status) && installed.manifest.status_interval > 0 {
                     plugin.next_status = Some(now);
                 }
+                if plugin.state == State::Running && installed.manifest.refresh_interval > 0 {
+                    plugin.next_refresh = Some(now);
+                }
                 plugin
             })
             .collect();
@@ -517,7 +605,8 @@ impl App {
         )
     }
 
-    /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`.
+    /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`. A command,
+    /// status or refresh call of an API 2 plugin runs as a fetch exchange.
     fn call_plugin(&self, name: &str, call: Call, pane: Option<PaneId>) -> Task<Message> {
         let Some(caller) = self.plugins.caller.clone() else {
             return Task::none();
@@ -525,18 +614,24 @@ impl App {
         let kind = match &call {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
-            // Hosts are asked for by the host source, never here.
-            Call::Status | Call::Hosts | Call::Refresh | Call::Fetched { .. } => Kind::Status,
+            Call::Refresh => Kind::Refresh,
+            // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
+            Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
-        let api = self
-            .plugins
-            .find(name)
-            .map_or(1, |plugin| plugin.installed.manifest.api);
-        let request = api::request_json(&call, api, crate::i18n::language());
+        let Some(job) = self.plugin_job(name, kind, &call) else {
+            return Task::none();
+        };
+        let net = self.plugins.net.clone();
+        let log = self.plugins.log.clone();
         let plugin = name.to_owned();
-        let target = name.to_owned();
         Task::perform(
-            updater::blocking(move || caller.call(&target, request, CALL_TIMEOUT)),
+            updater::blocking(move || {
+                if job.hosts.is_empty() {
+                    return exchange::run(job, caller.as_ref(), None, log.as_ref());
+                }
+                let fetcher = net.get_or_init(new_fetcher).clone();
+                exchange::run(job, caller.as_ref(), Some(fetcher.as_ref()), log.as_ref())
+            }),
             move |result| {
                 Message::Plugin(Msg::Reply {
                     plugin: plugin.clone(),
@@ -546,6 +641,35 @@ impl App {
                 })
             },
         )
+    }
+
+    /// The call of `call` to plugin `name` as a job for the exchange (a snippets call, or one of an
+    /// API 1 plugin, is one call there).
+    fn plugin_job(&self, name: &str, kind: Kind, call: &Call) -> Option<Job> {
+        let plugin = self.plugins.find(name)?;
+        let api = plugin.installed.manifest.api;
+        let lang = crate::i18n::language();
+        // A call that cannot fetch is made once, as for an API 1 plugin.
+        let (origin, api, hosts) = match kind.origin() {
+            Some(origin) => (origin, api, plugin.approved_hosts()),
+            None => (FetchFor::Status, 1, Vec::new()),
+        };
+        Some(Job {
+            plugin: name.to_owned(),
+            api,
+            lang,
+            origin,
+            command: match call {
+                Call::Command { id, .. } => Some(id.clone()),
+                _ => None,
+            },
+            request: api::request_json(call, plugin.installed.manifest.api, lang),
+            timeout: CALL_TIMEOUT,
+            hosts,
+            budget: plugin::net::EXCHANGE_BUDGET,
+            cancel: plugin.cancel.clone(),
+            limiter: plugin.net_limit.clone(),
+        })
     }
 
     /// The host sources of the running plugins with the right `hosts` (quick connect).
@@ -682,6 +806,7 @@ impl App {
         match kind {
             Kind::Command => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
+            Kind::Refresh => plugin.refresh_busy = false,
             Kind::Snippets => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
@@ -721,8 +846,10 @@ impl App {
         error: &str,
         failure: bool,
     ) -> Task<Message> {
-        self.plugins
-            .record(name, kind.right(), pane, Outcome::Failed);
+        let Some(right) = self.plugins.find(name).map(|plugin| plugin.log_right(kind)) else {
+            return Task::none();
+        };
+        self.plugins.record(name, right, pane, Outcome::Failed);
         log::warn!("plugins: a call of {name} failed: {error}");
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
@@ -735,12 +862,14 @@ impl App {
             plugin.busy = false;
             plugin.status_busy = false;
             plugin.next_status = None;
+            plugin.refresh_busy = false;
+            plugin.next_refresh = None;
+            plugin.cancel_exchanges();
             plugin.snippets.clear();
             if let Some(runtime) = &self.plugins.runtime {
                 runtime.unload(name);
             }
-            self.plugins
-                .record(name, kind.right(), None, Outcome::Suspended);
+            self.plugins.record(name, right, None, Outcome::Suspended);
             log::warn!("plugins: {name} was suspended after repeated errors");
             self.add_notice(fill(
                 tr("Plugin “{plugin}” was stopped after repeated errors: {error}"),
@@ -987,23 +1116,35 @@ impl App {
             plugin.next_status = Some(
                 now + Duration::from_secs(u64::from(plugin.installed.manifest.status_interval)),
             );
-            due.push(plugin.name().to_owned());
+            due.push((plugin.name().to_owned(), Call::Status));
+        }
+        for plugin in &mut self.plugins.list {
+            let Some(at) = plugin.next_refresh else {
+                continue;
+            };
+            if at > now || plugin.refresh_busy || plugin.state != State::Running {
+                continue;
+            }
+            plugin.refresh_busy = true;
+            plugin.next_refresh = Some(
+                now + Duration::from_secs(u64::from(plugin.installed.manifest.refresh_interval)),
+            );
+            due.push((plugin.name().to_owned(), Call::Refresh));
         }
         Task::batch(
             due.into_iter()
-                .map(|name| self.call_plugin(&name, Call::Status, None)),
+                .map(|(name, call)| self.call_plugin(&name, call, None)),
         )
     }
 
-    /// The tick, while a hint is shown or a status call can become due.
+    /// The tick, while a hint is shown or a status or refresh call can become due.
     pub(crate) fn plugin_subscription(&self) -> iced::Subscription<Message> {
         let hint = self.windows().any(|win| win.plugin_hint.is_some());
-        let status = self
-            .plugins
-            .list
-            .iter()
-            .any(|plugin| plugin.next_status.is_some() && plugin.may(Right::Status));
-        if hint || status {
+        let due = self.plugins.list.iter().any(|plugin| {
+            (plugin.next_status.is_some() && plugin.may(Right::Status))
+                || (plugin.next_refresh.is_some() && plugin.state == State::Running)
+        });
+        if hint || due {
             iced::Subscription::run(plugin_ticks)
         } else {
             iced::Subscription::none()
@@ -1020,14 +1161,19 @@ impl App {
             Request::Inspect(file) => self.plugin_inspect(file),
             Request::Install {
                 rights,
+                hosts,
                 acknowledged,
-            } => self.plugin_install(rights, acknowledged),
+            } => self.plugin_install(rights, hosts, acknowledged),
             Request::CancelReview => {
                 self.plugin_cancel_review();
                 Task::none()
             }
             Request::SetEnabled(name, on) => self.plugin_set_enabled(&name, on),
             Request::SetRight(name, right, on) => self.plugin_set_right(&name, right, on),
+            Request::SetHost(name, host, on) => {
+                self.plugin_set_host(&name, &host, on);
+                Task::none()
+            }
             Request::Remove(name) => self.plugin_remove(&name),
             Request::ClearLog => {
                 self.plugin_log_clear();
@@ -1098,6 +1244,8 @@ impl App {
                     },
                     requested: manifest.rights.clone(),
                     granted: plugin.installed.grants.rights.clone(),
+                    hosts: manifest.network.iter().map(HostEntry::id).collect(),
+                    approved: plugin.installed.grants.hosts.clone(),
                 }
             })
             .collect();
@@ -1117,6 +1265,8 @@ impl App {
                 installed_version: review.installed_version.clone(),
                 rights: manifest.rights.clone(),
                 defaults: self.plugin_review_defaults(),
+                hosts: manifest.network.iter().map(HostEntry::id).collect(),
+                default_hosts: self.plugin_review_default_hosts(),
             }
         });
         let mut log = self.plugin_log();
@@ -1176,12 +1326,31 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// Installs the reviewed plugin with the rights `granted`, then loads the plugins again. An
-    /// unsigned plugin or a changed key needs `acknowledged` (the user ticked "I trust this
-    /// plugin" in the review); without it nothing is installed.
+    /// The servers of the reviewed plugin that are approved before the user changes anything:
+    /// none, but an update keeps the ones approved for the installed version.
+    pub(crate) fn plugin_review_default_hosts(&self) -> BTreeSet<String> {
+        let Some(review) = &self.plugins.review else {
+            return BTreeSet::new();
+        };
+        let Some(installed) = self.plugins.find(&review.manifest.name) else {
+            return BTreeSet::new();
+        };
+        review
+            .manifest
+            .network
+            .iter()
+            .map(HostEntry::id)
+            .filter(|id| installed.installed.grants.hosts.contains(id))
+            .collect()
+    }
+
+    /// Installs the reviewed plugin with the rights `granted` and the approved servers `hosts`,
+    /// then loads the plugins again. An unsigned plugin or a changed key needs `acknowledged`
+    /// (the user ticked "I trust this plugin" in the review); without it nothing is installed.
     pub(crate) fn plugin_install(
         &mut self,
         granted: BTreeSet<Right>,
+        hosts: BTreeSet<String>,
         acknowledged: bool,
     ) -> Task<Message> {
         let Some(dir) = self.plugins.data_dir.clone() else {
@@ -1210,14 +1379,8 @@ impl App {
         }
         Task::perform(
             updater::blocking(move || {
-                install::commit_with(
-                    &review,
-                    &granted,
-                    &BTreeSet::new(),
-                    &dir,
-                    crate::clock::now_secs(),
-                )
-                .map(|installed| installed.name().to_owned())
+                install::commit_with(&review, &granted, &hosts, &dir, crate::clock::now_secs())
+                    .map(|installed| installed.name().to_owned())
             }),
             |result| {
                 Message::Plugin(Msg::Changed(Arc::new(
@@ -1240,6 +1403,9 @@ impl App {
         };
         if let Some(runtime) = &self.plugins.runtime {
             runtime.unload(name);
+        }
+        if let Some(plugin) = self.plugins.find_mut(name) {
+            plugin.cancel_exchanges();
         }
         let name = name.to_owned();
         Task::perform(
@@ -1319,6 +1485,38 @@ impl App {
         Task::none()
     }
 
+    /// Approves or revokes the server `host` (`HostEntry::id`) of plugin `name` (saved in its
+    /// folder); the network right follows. A revoked server ends the running exchanges at once.
+    pub(crate) fn plugin_set_host(&mut self, name: &str, host: &str, on: bool) {
+        let Some(plugin) = self.plugins.find_mut(name) else {
+            return;
+        };
+        let manifest = &plugin.installed.manifest;
+        let known = manifest.network.iter().any(|entry| entry.id() == host);
+        if on && !(known && manifest.grantable(Right::Network)) {
+            return;
+        }
+        let mut hosts = plugin.installed.grants.hosts.clone();
+        if on {
+            hosts.insert(host.to_owned());
+        } else {
+            hosts.remove(host);
+        }
+        let grants = &mut plugin.installed.grants;
+        let wanted = grants.rights.clone();
+        (grants.rights, grants.hosts) =
+            install::effective(&wanted, &hosts, &plugin.installed.manifest);
+        if !on {
+            plugin.cancel_exchanges();
+        }
+        if let Err(error) = install::save_grants(&plugin.installed) {
+            self.add_notice(fill(
+                tr("Plugin “{plugin}”: {error}"),
+                &[("plugin", name), ("error", &error.to_string())],
+            ));
+        }
+    }
+
     /// The action log, newest first.
     pub(crate) fn plugin_log(&self) -> Vec<Entry> {
         self.plugins.log.as_ref().map_or_else(Vec::new, |log| {
@@ -1343,7 +1541,9 @@ impl App {
 
 /// `patina --check-plugin <file>`: checks a plugin file the way an install would (format,
 /// manifest, signature, module) and calls it once per call it offers, without installing it or
-/// touching the installed plugins. Prints a report; the exit code is 0 when all is well.
+/// touching the installed plugins. Requests a plugin asks for are checked against its servers
+/// but never sent: the plugin gets one `fetched` call in which every request failed. Prints a
+/// report; the exit code is 0 when all is well.
 pub(crate) fn check_plugin(file: &Path) -> i32 {
     let bytes = match crate::config::read_capped_to(file, plugin::archive::MAX_ARCHIVE) {
         Ok(bytes) => bytes,
@@ -1423,7 +1623,14 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
         }
     }
     if plugin::powerful(&manifest.rights) {
-        lines.push("note: reads the screen and sends text (a powerful plugin)".to_owned());
+        let what = if manifest.requests(Right::PaneSend) {
+            "sends text"
+        } else {
+            "may send what it read to its servers"
+        };
+        lines.push(format!(
+            "note: reads the screen and {what} (a powerful plugin)"
+        ));
     }
     match &archive.signature {
         Some(sig) => match plugin::trust::verify(sig, archive.manifest.as_bytes(), &archive.wasm) {
@@ -1450,6 +1657,9 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
     if manifest.requests(Right::Status) {
         calls.push(("status".to_owned(), Call::Status));
     }
+    if manifest.refresh_interval > 0 {
+        calls.push(("refresh".to_owned(), Call::Refresh));
+    }
     let reads = manifest.requests(Right::ScreenRead);
     for command in &manifest.commands {
         calls.push((
@@ -1475,6 +1685,29 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
                 continue;
             }
         };
+        let answer = match check_fetch(&manifest, &label, &call, answer, runtime, &mut lines) {
+            Some(answer) => answer,
+            None => {
+                ok = false;
+                continue;
+            }
+        };
+        if manifest.api >= 2 && call.fetch_origin().is_some() {
+            match api::parse_fetch(&answer) {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    lines.push(format!(
+                        "{label}: asks for more requests after they failed (not sent)"
+                    ));
+                    continue;
+                }
+                Err(error) => {
+                    lines.push(format!("error: {label}: fetched: {}", error.message()));
+                    ok = false;
+                    continue;
+                }
+            }
+        }
         match api::parse_output(&call, &answer, &manifest.name, &manifest.title) {
             Ok(Output::Hosts { hosts, dropped }) => lines.push(format!(
                 "{label}: {} host(s), {dropped} left out",
@@ -1508,6 +1741,80 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
     (ok, lines)
 }
 
+/// A fetch answer to `call` in `--check-plugin`: reports the requests (refused ones are
+/// errors), sends none of them and calls the plugin once more with every request failed. The
+/// answer to go on with, or `None` after an error (already reported).
+fn check_fetch(
+    manifest: &plugin::manifest::Manifest,
+    label: &str,
+    call: &Call,
+    answer: Vec<u8>,
+    runtime: &Runtime,
+    lines: &mut Vec<String>,
+) -> Option<Vec<u8>> {
+    let Some(origin) = call.fetch_origin().filter(|_| manifest.api >= 2) else {
+        return Some(answer);
+    };
+    let fetch = match api::parse_fetch(&answer) {
+        Ok(Some(fetch)) => fetch,
+        Ok(None) => return Some(answer),
+        Err(error) => {
+            lines.push(format!("error: {label}: {}", error.message()));
+            return None;
+        }
+    };
+    let mut fine = true;
+    let mut servers: Vec<String> = Vec::new();
+    for raw in &fetch.requests {
+        match plugin::net::plan(&manifest.network, raw, None) {
+            Ok(plan) => servers.push(plan.host.id()),
+            Err(_) => {
+                lines.push(format!(
+                    "error: {label}: the request {} is refused (HTTPS to a server of [network] only, GET or POST, allowed headers)",
+                    raw.id
+                ));
+                fine = false;
+            }
+        }
+    }
+    lines.push(format!(
+        "{label}: fetch {} request(s) to {} (not sent by --check-plugin)",
+        fetch.requests.len(),
+        if servers.is_empty() {
+            "-".to_owned()
+        } else {
+            servers.join(", ")
+        }
+    ));
+    if !fine {
+        return None;
+    }
+    let fetched = Call::Fetched {
+        origin,
+        command: match call {
+            Call::Command { id, .. } => Some(id.clone()),
+            _ => None,
+        },
+        state: fetch.state,
+        responses: fetch
+            .requests
+            .iter()
+            .map(|raw| api::Response {
+                id: raw.id.clone(),
+                result: Err(plugin::net::FetchError::Failed),
+            })
+            .collect(),
+    };
+    let request = api::request_json(&fetched, manifest.api, crate::i18n::language());
+    match runtime.call(&manifest.name, request, CALL_TIMEOUT) {
+        Ok(answer) => Some(answer),
+        Err(error) => {
+            lines.push(format!("error: {label}: fetched: {}", error.message()));
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -1517,10 +1824,100 @@ mod tests {
 
     use super::{check_report, env_safe_mode, first_line, Kind, Msg, Off, Plugins, State};
     use crate::plugin::actlog::Outcome;
+    use crate::plugin::api::Call;
+    use crate::plugin::exchange;
+    use crate::plugin::net::{FetchError, Fetched, Fetcher, Plan};
     use crate::plugin::{fixtures, CallError, Caller, Right};
     use crate::plugin_rt::Runtime;
     use crate::session::PaneId;
     use crate::{guard, palette_entries, App, Message};
+
+    /// Every request fails: the HTTPS client of the tests unless one brings its own fake.
+    pub(super) struct Offline;
+
+    impl Fetcher for Offline {
+        fn fetch(
+            &self,
+            _: &Plan,
+            _: Option<(&str, &str)>,
+            _: Duration,
+        ) -> Result<Fetched, FetchError> {
+            Err(FetchError::Failed)
+        }
+    }
+
+    /// Answers every request with a small JSON body and keeps the URLs it was asked for.
+    #[derive(Default)]
+    struct Canned {
+        urls: Mutex<Vec<String>>,
+    }
+
+    impl Fetcher for Canned {
+        fn fetch(
+            &self,
+            plan: &Plan,
+            auth: Option<(&str, &str)>,
+            _: Duration,
+        ) -> Result<Fetched, FetchError> {
+            assert!(auth.is_none(), "no token without [secret]");
+            self.urls.lock().unwrap().push(plan.url());
+            Ok(Fetched {
+                status: 200,
+                content_type: b"application/json".to_vec(),
+                location: Vec::new(),
+                body: br#"{"alarms":2}"#.to_vec(),
+            })
+        }
+    }
+
+    /// Answers the calls with these texts in turn (the last one again when they run out) and
+    /// keeps the requests.
+    struct Script {
+        answers: Vec<&'static str>,
+        requests: Mutex<Vec<String>>,
+    }
+
+    impl Script {
+        fn new(answers: &[&'static str]) -> Self {
+            Self {
+                answers: answers.to_vec(),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Caller for Script {
+        fn call(&self, _: &str, input: Vec<u8>, _: Duration) -> Result<Vec<u8>, CallError> {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(String::from_utf8(input).unwrap());
+            let at = (requests.len() - 1).min(self.answers.len() - 1);
+            Ok(self.answers[at].as_bytes().to_vec())
+        }
+    }
+
+    /// A plugin of API 2 with two servers and a refresh call.
+    const NET: &str = "api = 2\nname = \"net\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"network\", \"status\", \"palette\"]\nrefresh_interval = 60\n\n[[command]]\nid = \"go\"\ntitle = \"Go\"\n\n[network]\nhosts = [\"alarms.example.com\", \"other.example\"]\n";
+    const FETCH: &str =
+        r#"{"fetch":[{"id":"a","url":"https://alarms.example.com/v1/alarms"}],"state":"s1"}"#;
+    const SHOW: &str = r#"{"actions":[{"status":{"text":"2 alarms","secs":30}}]}"#;
+
+    /// An app with the plugin `net`, every server approved, the network requests going to
+    /// `fetcher`.
+    fn net_app(fetcher: Arc<dyn Fetcher>) -> App {
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        app.plugins = Plugins::with_fetcher(
+            vec![fixtures::installed_from(NET)],
+            Arc::new(Fake::default()),
+            fetcher,
+        );
+        app
+    }
+
+    fn hosts_of(app: &App, kind: Kind, call: &Call) -> Vec<String> {
+        let job = app.plugin_job("net", kind, call).expect("a job");
+        job.hosts.iter().map(|host| host.id()).collect()
+    }
 
     /// Answers every call with a fixed text and counts the calls.
     #[derive(Default)]
@@ -1999,9 +2396,9 @@ mod tests {
         let shown = snapshot.review.expect("the page shows the review");
         assert_eq!(shown.source, "/x/other.patina-plugin");
         assert!(!shown.defaults.contains(&Right::PaneSend), "sensitive: off");
-        let _ = app.plugin_install([Right::Palette].into(), false);
+        let _ = app.plugin_install([Right::Palette].into(), Default::default(), false);
         assert!(app.plugins.review.is_some(), "not without the tick");
-        let _ = app.plugin_install([Right::Palette].into(), true);
+        let _ = app.plugin_install([Right::Palette].into(), Default::default(), true);
         assert!(app.plugins.review.is_none(), "installing");
     }
 
@@ -2068,5 +2465,210 @@ mod tests {
         assert!(!ok, "{lines:?}");
         let (ok, _) = check_report(b"not an archive", &runtime);
         assert!(!ok);
+    }
+    #[test]
+    fn only_approved_servers_reach_a_job_and_revoking_one_ends_the_exchanges() {
+        let mut app = net_app(Arc::new(Offline));
+        assert_eq!(
+            hosts_of(&app, Kind::Status, &Call::Status),
+            ["alarms.example.com", "other.example"]
+        );
+        // A snippets call never fetches: it is made as for API 1, without servers.
+        let job = app
+            .plugin_job("net", Kind::Snippets, &Call::Snippets)
+            .unwrap();
+        assert!(job.hosts.is_empty() && job.api == 1);
+        let old = app.plugins.list[0].cancel.clone();
+        app.plugin_set_host("net", "other.example", false);
+        assert!(
+            old.load(std::sync::atomic::Ordering::Relaxed),
+            "running exchanges end"
+        );
+        assert!(!app.plugins.list[0]
+            .cancel
+            .load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(
+            hosts_of(&app, Kind::Refresh, &Call::Refresh),
+            ["alarms.example.com"]
+        );
+        // Only servers of the manifest can be approved.
+        app.plugin_set_host("net", "evil.example", true);
+        assert!(!app.plugins.list[0]
+            .installed
+            .grants
+            .hosts
+            .contains("evil.example"));
+        // Without any server the network right is gone, and so are the servers of every job.
+        app.plugin_set_host("net", "alarms.example.com", false);
+        assert!(!app.plugins.list[0].installed.has(Right::Network));
+        assert!(hosts_of(&app, Kind::Status, &Call::Status).is_empty());
+        app.plugin_set_host("net", "alarms.example.com", true);
+        assert!(app.plugins.list[0].installed.has(Right::Network));
+        assert_eq!(
+            hosts_of(&app, Kind::Status, &Call::Status),
+            ["alarms.example.com"]
+        );
+        // Saving fails in the tests (no folder): the user hears of it.
+        assert!(!app.notices.is_empty());
+        // A plugin that is not running has no servers.
+        app.plugins.list[0].state = State::Suspended;
+        assert!(hosts_of(&app, Kind::Status, &Call::Status).is_empty());
+    }
+
+    #[test]
+    fn refresh_calls_come_when_due_one_at_a_time() {
+        let mut app = net_app(Arc::new(Offline));
+        let now = Instant::now();
+        app.plugins.list[0].next_refresh = Some(now);
+        let _ = app.plugin_tick(now);
+        assert!(app.plugins.list[0].refresh_busy);
+        assert_eq!(
+            app.plugins.list[0].next_refresh,
+            Some(now + Duration::from_secs(60))
+        );
+        // Not again while it is out, even when due.
+        let later = now + Duration::from_secs(61);
+        let _ = app.plugin_tick(later);
+        assert_eq!(
+            app.plugins.list[0].next_refresh,
+            Some(now + Duration::from_secs(60))
+        );
+        let _ = app.update(Message::Plugin(Msg::Reply {
+            plugin: "net".to_owned(),
+            kind: Kind::Refresh,
+            pane: None,
+            result: Ok(SHOW.as_bytes().to_vec()),
+        }));
+        assert!(!app.plugins.list[0].refresh_busy);
+        assert_eq!(app.w.plugin_hint.as_ref().unwrap().text, "2 alarms");
+        let _ = app.plugin_tick(later);
+        assert!(app.plugins.list[0].refresh_busy);
+        // A failed refresh call is logged with the network right.
+        let _ = app.update(Message::Plugin(Msg::Reply {
+            plugin: "net".to_owned(),
+            kind: Kind::Refresh,
+            pane: None,
+            result: Err(CallError::Timeout),
+        }));
+        assert_eq!(outcomes(&app, Right::Network), [Outcome::Failed]);
+    }
+
+    #[test]
+    fn an_exchange_fetches_from_the_approved_server_and_its_answer_shows() {
+        let canned = Arc::new(Canned::default());
+        let mut app = net_app(canned.clone());
+        let script = Script::new(&[FETCH, SHOW]);
+        let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+        let result = exchange::run(job, &script, Some(&*canned), app.plugins.log.as_ref());
+        assert_eq!(
+            *canned.urls.lock().unwrap(),
+            ["https://alarms.example.com/v1/alarms"]
+        );
+        let requests = script.requests.lock().unwrap().clone();
+        assert_eq!(requests.len(), 2);
+        let fetched: serde_json::Value = serde_json::from_str(&requests[1]).unwrap();
+        assert_eq!(fetched["call"], "fetched");
+        assert_eq!(fetched["for"], "status");
+        assert_eq!(fetched["state"], "s1");
+        assert_eq!(fetched["responses"][0]["status"], 200);
+        assert_eq!(fetched["responses"][0]["body"], r#"{"alarms":2}"#);
+        let _ = app.update(Message::Plugin(Msg::Reply {
+            plugin: "net".to_owned(),
+            kind: Kind::Status,
+            pane: None,
+            result,
+        }));
+        assert_eq!(app.w.plugin_hint.as_ref().unwrap().text, "2 alarms");
+        let entry = app
+            .plugin_log()
+            .into_iter()
+            .find(|entry| entry.right == Right::Network)
+            .expect("the request is logged");
+        assert_eq!(entry.outcome, Outcome::Ok);
+        let net = entry.net.expect("with server, status and size");
+        assert_eq!(net.host.as_deref(), Some("alarms.example.com"));
+        assert_eq!(net.status, Some(200));
+        assert!(!net.token);
+    }
+
+    #[test]
+    fn network_errors_never_suspend_a_plugin_but_bad_fetch_answers_do() {
+        let mut app = net_app(Arc::new(Offline));
+        for _ in 0..3 {
+            let script = Script::new(&[FETCH, SHOW]);
+            let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+            let result = exchange::run(job, &script, Some(&Offline), app.plugins.log.as_ref());
+            let fetched = script.requests.lock().unwrap()[1].clone();
+            assert!(fetched.contains(r#""error":"failed""#), "{fetched}");
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "net".to_owned(),
+                kind: Kind::Status,
+                pane: None,
+                result,
+            }));
+        }
+        assert_eq!(app.plugins.list[0].state, State::Running);
+        app.plugins.list[0].next_refresh = Some(Instant::now());
+        let old = app.plugins.list[0].cancel.clone();
+        // No request at all, a request beside actions, two with one id: the plugin's own failure.
+        for bad in [
+            r#"{"fetch":[]}"#,
+            r#"{"fetch":[{"id":"a","url":"https://alarms.example.com/"}],"actions":[]}"#,
+            r#"{"fetch":[{"id":"a","url":"https://alarms.example.com/"},{"id":"a","url":"https://alarms.example.com/"}]}"#,
+        ] {
+            let script = Script::new(&[bad]);
+            let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+            let result = exchange::run(job, &script, Some(&Offline), app.plugins.log.as_ref());
+            assert!(matches!(result, Err(CallError::BadOutput(_))), "{bad}");
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "net".to_owned(),
+                kind: Kind::Status,
+                pane: None,
+                result,
+            }));
+        }
+        assert_eq!(app.plugins.list[0].state, State::Suspended);
+        assert!(old.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(app.plugins.list[0].next_refresh.is_none());
+    }
+
+    #[test]
+    fn the_check_never_sends_and_reports_the_requests() {
+        let runtime = Runtime::start().unwrap();
+        let manifest = NET.replace("\"palette\"]", "\"palette\", \"screen.read\"]");
+        let file = fixtures::unsigned(&manifest, &fixtures::answer_wasm(FETCH));
+        let (ok, lines) = check_report(&file, &runtime);
+        assert!(ok, "{lines:?}");
+        assert!(lines
+            .iter()
+            .any(|line| line == "network: alarms.example.com, other.example"));
+        assert!(lines.iter().any(|line| {
+            line
+            == "note: reads the screen and may send what it read to its servers (a powerful plugin)"
+        }));
+        for label in ["status", "refresh", "command go"] {
+            assert!(
+                lines.iter().any(|line| *line
+                    == format!(
+                        "{label}: fetch 1 request(s) to alarms.example.com (not sent by --check-plugin)"
+                    )),
+                "{lines:?}"
+            );
+            assert!(lines.iter().any(|line| *line
+                == format!("{label}: asks for more requests after they failed (not sent)")));
+        }
+        // A server that is not in [network] is an error.
+        let wasm =
+            fixtures::answer_wasm(r#"{"fetch":[{"id":"x","url":"https://evil.example.net/"}]}"#);
+        let (ok, lines) = check_report(&fixtures::unsigned(NET, &wasm), &runtime);
+        assert!(!ok);
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("error: status: the request x is refused")));
+        // A plugin that answers after its failed requests passes.
+        let wasm = fixtures::answer_wasm(SHOW);
+        let (ok, lines) = check_report(&fixtures::unsigned(NET, &wasm), &runtime);
+        assert!(ok, "{lines:?}");
+        assert!(lines.iter().any(|line| line == "refresh: 1 action(s)"));
     }
 }

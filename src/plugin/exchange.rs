@@ -11,14 +11,6 @@
 //!
 //! Plain Rust (compiled in the fuzz crate too).
 
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the exchange is wired into the app with the HTTPS client"
-    )
-)]
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -373,7 +365,7 @@ mod tests {
                 .collect(),
             budget: net::EXCHANGE_BUDGET,
             cancel: Arc::new(AtomicBool::new(false)),
-            limiter: Arc::new(Mutex::new(RateLimit::new(net::RATE_MAX, net::RATE_WINDOW))),
+            limiter: Arc::new(Mutex::new(RateLimit::network())),
         }
     }
 

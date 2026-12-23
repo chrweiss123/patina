@@ -1136,13 +1136,28 @@ which you grant one by one and can take back at any time:
 | `snippets` | snippets (they never press Enter by themselves) |
 | `screen.read` | read the active pane's screen when you run one of its commands |
 | `pane.send` | type text into the active or the next pane |
+| `network` | HTTPS requests to the servers you approved (API 2) |
 
-A plugin with `screen.read` and `pane.send` is marked as **powerful**
-everywhere. Text a plugin types into a live pane, or into several panes
-(broadcast), always needs your confirmation first; the question shows the
-whole text and whether Enter is pressed after it. A plugin can send at most
-4 KiB without control characters, five times in 10 seconds. `network`, `files`
-and `programs` are known but refused in this version.
+A plugin with `screen.read` and `pane.send`, or with `screen.read` and
+`network`, is marked as **powerful** everywhere. Text a plugin types into a
+live pane, or into several panes (broadcast), always needs your confirmation
+first; the question shows the whole text and whether Enter is pressed after it.
+A plugin can send at most 4 KiB without control characters, five times in 10
+seconds. `files` and `programs` are known but refused in this version.
+
+**Network.** A plugin of API 2 lists the servers it may contact in its
+manifest (DNS names, at most 8); you approve each one separately, and none is
+approved until you switch it on (an update keeps the servers you approved).
+The plugin itself still has no network: it answers with the requests it wants,
+Patina checks each one (HTTPS to an approved server only, GET or POST, a few
+allowed headers, no cookies), makes it in the background and calls the plugin
+again with the responses. Certificates are checked against the system's CA
+bundle, redirects are never followed, responses are limited to 64 KiB of text,
+and a plugin makes at most 10 requests a minute. Every request is logged with
+server, status and size, never its content. A plugin with a `refresh_interval`
+is called on its own every 30 seconds to 24 hours (for example to fetch a
+status). Revoking a server, switching the plugin off or removing it ends its
+running requests at once.
 
 Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
 (no WASI, no imports: no files, no network, no programs), a fresh instance per
@@ -1155,7 +1170,8 @@ right, pane; never the text) in `plugins.log` in the state folder.
 * `patina --no-plugins` (or `PATINA_NO_PLUGINS=1`) starts a separate Patina
   without any plugin (safe mode).
 * `patina --check-plugin file.patina-plugin` checks a plugin file (format,
-  manifest, signature, module) and calls it once, without installing it.
+  manifest, signature, module) and calls it once, without installing it. The
+  requests it asks for are checked against its servers but never sent.
 * `[plugins] enabled = false` switches all plugins off.
 
 Unsigned plugins get a strong warning; a signed plugin's key is remembered at
@@ -1170,15 +1186,17 @@ Settings → **Plugins**:
 * **Install from file**: enter the path of a `.patina-plugin` file and press
   "Load" (on X11 you can also drop the file on the window). Nothing is
   installed yet: a review shows the title, author, version, the signature and
-  each right with a switch. `screen.read` and `pane.send` start switched off.
+  each right with a switch. `screen.read` and `pane.send` start switched off,
+  and so does each server the plugin may contact.
   A plugin that is not signed, or whose signing key changed, can only be
   installed after ticking "I trust this plugin" (or "I trust the new key").
 * **Installed plugins**: each with its version, state (running, off, failed,
   suspended) and an on/off switch; "Unsigned" and "Powerful plugin" are marked.
-  Select one to change its rights, see its key and folder, or remove it (its
-  key stays remembered).
+  Select one to change its rights and servers, see its key and folder, or
+  remove it (its key stays remembered).
 * **Activity**: the newest entries of the action log (time, plugin, right,
-  pane, result; never any content), with "Clear".
+  pane, result, and server, status and size of network requests; never any
+  content), with "Clear".
 
 ### Writing plugins
 
