@@ -63,4 +63,83 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Across tabs and windows
     ("{count} live", "{count} Live"),
+    // Saved selections
+    ("Save selection…", "Auswahl speichern …"),
+    ("Saved selections", "Gespeicherte Auswahlen"),
+    ("{count} more in the palette", "{count} weitere in der Palette"),
+    ("Manage selections…", "Auswahlen verwalten …"),
+    ("No open pane", "Kein offenes Pane"),
+    ("1 open pane", "1 offenes Pane"),
+    ("{count} open panes", "{count} offene Panes"),
+    (
+        "No open pane matches “{name}”.",
+        "Kein offenes Pane passt zu „{name}“.",
+    ),
+    (
+        "{count} hosts of “{name}” are not open.",
+        "{count} Hosts aus „{name}“ sind nicht offen.",
+    ),
+    ("Saved “{name}”.", "„{name}“ gespeichert."),
+    ("Broadcast selection: {name}", "Broadcast-Auswahl: {name}"),
+    (
+        "{hosts} hosts · {patterns} patterns",
+        "{hosts} Hosts · {patterns} Muster",
+    ),
+    ("A selection needs a name.", "Eine Auswahl braucht einen Namen."),
+    (
+        "A selection can hold at most {count} hosts.",
+        "Eine Auswahl kann höchstens {count} Hosts enthalten.",
+    ),
+    (
+        "Check the patterns: at most 32, without control characters.",
+        "Prüfe die Muster: höchstens 32, ohne Steuerzeichen.",
+    ),
+    ("Add a host or a pattern.", "Gib einen Host oder ein Muster an."),
+    (
+        "{count} saved broadcast selections could not be read.",
+        "{count} gespeicherte Broadcast-Auswahlen konnten nicht gelesen werden.",
+    ),
+    (
+        "Could not read the broadcast selections: {reason}",
+        "Die Broadcast-Auswahlen konnten nicht gelesen werden: {reason}",
+    ),
+    (
+        "Could not save the broadcast selections: {reason}",
+        "Die Broadcast-Auswahlen konnten nicht gespeichert werden: {reason}",
+    ),
+    (
+        "the file cannot be read ({reason}); correct or remove it first",
+        "die Datei ist nicht lesbar ({reason}); korrigiere oder entferne sie zuerst",
+    ),
+    ("at most {count} selections", "höchstens {count} Auswahlen"),
+    ("Save broadcast selection", "Broadcast-Auswahl speichern"),
+    (
+        "Saved as host names and patterns, not as panes: it applies to the panes open at that time.",
+        "Gespeichert als Hostnamen und Muster, nicht als Panes: Es zählt, welche Panes beim Anwenden offen sind.",
+    ),
+    (
+        "Separated by commas or spaces",
+        "Durch Kommas oder Leerzeichen getrennt",
+    ),
+    ("Patterns", "Muster"),
+    (
+        "{count} panes without a host name are left out.",
+        "{count} Panes ohne Hostnamen werden nicht gespeichert.",
+    ),
+    ("Replace", "Ersetzen"),
+    (
+        "A selection named “{name}” already exists.",
+        "Eine Auswahl namens „{name}“ gibt es schon.",
+    ),
+    (
+        "No saved selections yet. Save one from the broadcast menu.",
+        "Noch keine gespeicherten Auswahlen. Speichere eine über das Broadcast-Menü.",
+    ),
+    ("Add selection", "Auswahl hinzufügen"),
+    ("Saved broadcast selections", "Gespeicherte Broadcast-Auswahlen"),
+    ("Delete this selection?", "Diese Auswahl löschen?"),
+    (
+        "Globs on host and pane names, e.g. *-live-*, dns-*",
+        "Globs auf Host- und Pane-Namen, z. B. *-live-*, dns-*",
+    ),
 ];

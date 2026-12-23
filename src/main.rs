@@ -10,6 +10,8 @@ mod broadcast_app;
 mod broadcast_filter;
 mod broadcast_menu;
 mod broadcast_pick;
+mod broadcast_save;
+mod broadcast_saved;
 mod changelog;
 mod cleantext;
 mod clock;
@@ -79,6 +81,7 @@ mod settings_meter;
 mod settings_pages;
 mod settings_plugins;
 mod settings_profiles;
+mod settings_selections;
 mod settings_snippets;
 mod settings_ui;
 mod shellint;
@@ -590,6 +593,8 @@ struct Win {
     broadcast_menu: Option<broadcast_menu::State>,
     /// The card that chooses the panes of a broadcast, while it is open.
     broadcast_pick: Option<broadcast_pick::State>,
+    /// A card of the broadcast ("Save selection…"), while it is open.
+    broadcast_card: Option<broadcast_app::Card>,
     /// Tab under the mouse pointer.
     hovered_tab: Option<TabId>,
     /// A tab pressed or dragged with the mouse.
@@ -683,6 +688,7 @@ impl Win {
             profile_menu: None,
             broadcast_menu: None,
             broadcast_pick: None,
+            broadcast_card: None,
             hovered_tab: None,
             tab_drag: None,
             tab_menu: None,
@@ -846,6 +852,10 @@ struct App {
     next_ring: u64,
     /// Click mode of the broadcast selection, in all windows (see `broadcast_pick.rs`).
     pick_click: Option<broadcast_pick::Clicks>,
+    /// The saved broadcast selections and their file (see `broadcast_saved.rs`).
+    selections: broadcast_saved::Store,
+    /// The patterns typed for a broadcast in its selection, to prefill "Save selection…".
+    ring_patterns: HashMap<broadcast::RingId, Vec<String>>,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -927,6 +937,8 @@ enum Message {
     BroadcastMenu(broadcast_menu::Message),
     /// A message of the card that chooses the panes of a broadcast.
     BroadcastPick(broadcast_pick::Msg),
+    /// A message of a broadcast card ("Save selection…").
+    BroadcastCard(broadcast_app::CardMsg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -1382,6 +1394,11 @@ impl App {
             }
             notices.truncate(MAX_NOTICES);
         }
+        // The saved broadcast selections (their own file next to the config file).
+        let (selections, selection_notices) =
+            broadcast_saved::Store::open(broadcast_saved::default_path());
+        notices.extend(selection_notices);
+        notices.truncate(MAX_NOTICES);
         apply_language(settings.general.language);
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
         let metrics = measure_cell(settings.appearance.font_size);
@@ -1451,6 +1468,8 @@ impl App {
             next_group_id: 1,
             next_ring: 1,
             pick_click: None,
+            selections,
+            ring_patterns: HashMap::new(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
@@ -2794,6 +2813,7 @@ impl App {
                 self.reload_settings();
                 self.reload_snippets();
                 self.reload_layouts();
+                self.reload_selections();
                 return self.sync_plugins_setting();
             }
             Message::NoticesDismiss => {
@@ -3102,6 +3122,10 @@ impl App {
                     }
                     return Task::none();
                 }
+                // So are a broadcast card's (Enter saved already).
+                if self.w.broadcast_card.is_some() {
+                    return self.broadcast_card_key(&key, modifiers);
+                }
                 // Keys the picker's fields took (typing, Escape) never reach a shell.
                 if self.w.picker.is_some() {
                     return self.picker_key(&key, modifiers, text.as_deref(), true);
@@ -3186,6 +3210,7 @@ impl App {
                 // shell, also not from the context menu or a middle click.
                 if self.w.picker.is_some()
                     || self.w.broadcast_pick.is_some()
+                    || self.w.broadcast_card.is_some()
                     || self.pick_click.is_some()
                     || self.w.palette.is_some()
                     || self.w.all_search.is_some()
@@ -3279,6 +3304,7 @@ impl App {
             Message::ProfileMenu(message) => return self.profile_menu_message(message),
             Message::BroadcastMenu(message) => return self.broadcast_menu_message(message),
             Message::BroadcastPick(message) => return self.broadcast_pick_message(message),
+            Message::BroadcastCard(message) => return self.broadcast_card_message(message),
         }
         Task::none()
     }
@@ -3678,6 +3704,7 @@ impl App {
             || self.w.pending_close.is_some()
             || self.w.host_dialog.is_some()
             || self.w.snippet_card.is_some()
+            || self.w.broadcast_card.is_some()
             || self.w.whats_new.is_some()
             || self.w.link_confirm.is_some()
             || self.w.snippet_scope_confirm.is_some()
@@ -3703,7 +3730,9 @@ impl App {
         }
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
-            self.settings_dialog = Some(settings_ui::State::new());
+            let mut dialog = settings_ui::State::new();
+            dialog.selections.open(&self.selections.list);
+            self.settings_dialog = Some(dialog);
         }
         let context = self.snippet_context();
         if let Some(dialog) = &mut self.settings_dialog {
@@ -3753,6 +3782,7 @@ impl App {
                 task
             }
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
+            settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
         };
         Task::batch([task, reveal])
     }
@@ -3910,6 +3940,10 @@ impl App {
         // The snippet card is modal too: Enter or Ctrl+Enter inserts, Escape cancels.
         if self.w.snippet_card.is_some() {
             return self.snippet_card_key(key, modifiers);
+        }
+        // And a broadcast card: Escape cancels, Tab moves between its fields.
+        if self.w.broadcast_card.is_some() {
+            return self.broadcast_card_key(key, modifiers);
         }
         // Click mode of the broadcast selection: Enter applies, Escape cancels, the tabs can
         // be switched; no key reaches a shell.
@@ -5293,6 +5327,12 @@ impl App {
                     .map(Message::BroadcastPick),
             );
         }
+        if let Some(card) = &win.broadcast_card {
+            layers.push(broadcast_app::card_view(
+                card,
+                appear(anim::Key::BroadcastCard),
+            ));
+        }
         if let Some(palette) = &win.palette {
             layers.push(
                 palette
@@ -5613,6 +5653,7 @@ impl App {
             .iter()
             .chain(self.snippets_path.iter())
             .chain(self.layouts_path.iter())
+            .chain(self.selections.path.iter())
             .chain(self.themes_dir.iter())
             .cloned()
             .collect();
@@ -7616,6 +7657,15 @@ impl App {
                 on: self.tab().ring().is_some(),
                 grouped: self.tab().group.is_some(),
             },
+            saved_selections: self
+                .selections
+                .list
+                .iter()
+                .map(|selection| palette_entries::SelectionInfo {
+                    name: selection.name.clone(),
+                    summary: selection.summary(),
+                })
+                .collect(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -7816,6 +7866,10 @@ impl App {
                 self.toggle_recording(id)
             }
             Command::Broadcast(choice) => self.broadcast_choice(choice),
+            Command::BroadcastSelection(name) => {
+                self.apply_selection(&name);
+                Task::none()
+            }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;
@@ -8648,6 +8702,7 @@ impl App {
             (self.w.snippet_card.is_some(), Key::SnippetCard),
             (self.w.picker.is_some(), Key::Picker),
             (self.w.broadcast_pick.is_some(), Key::BroadcastPick),
+            (self.w.broadcast_card.is_some(), Key::BroadcastCard),
             (self.w.palette.is_some(), Key::Palette),
             (self.w.all_search.is_some(), Key::AllSearch),
             (self.w.whats_new.is_some(), Key::WhatsNew),

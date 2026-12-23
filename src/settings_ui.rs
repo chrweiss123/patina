@@ -38,6 +38,7 @@ use crate::settings_meter;
 use crate::settings_pages;
 use crate::settings_plugins;
 use crate::settings_profiles;
+use crate::settings_selections;
 use crate::settings_snippets;
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
@@ -304,6 +305,8 @@ pub enum Message {
     Extras(settings_extras::Msg),
     /// A message of the "Plugins" page.
     Plugins(settings_plugins::Msg),
+    /// A message of the broadcast sections of the "Hosts & Broadcast" page (saved selections).
+    Selections(settings_selections::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -320,6 +323,9 @@ pub enum Outcome {
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
     /// application's.
     Plugins(settings_plugins::Request),
+    /// Something for the broadcast (the saved selections changed): its file is the
+    /// application's.
+    Broadcast(settings_selections::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -357,6 +363,9 @@ pub struct State {
     pub extras: settings_extras::State,
     /// State of the "Plugins" page (the path typed, the review, what the application shows).
     pub plugins: settings_plugins::State,
+    /// State of the broadcast sections of the "Hosts & Broadcast" page (saved selections; the
+    /// application fills in its list).
+    pub selections: settings_selections::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
 }
@@ -382,6 +391,7 @@ impl State {
             meter: settings_meter::State::new(),
             extras: settings_extras::State::default(),
             plugins: settings_plugins::State::default(),
+            selections: settings_selections::State::default(),
             reveal: None,
         }
     }
@@ -477,6 +487,7 @@ impl State {
                     self.keys = settings_keys::State::default();
                     if category == Category::Hosts {
                         self.hosts.open(flushed.as_ref().unwrap_or(current));
+                        self.selections.reopen();
                     }
                     if category == Category::Profiles {
                         self.profiles.open(flushed.as_ref().unwrap_or(current));
@@ -555,6 +566,10 @@ impl State {
                 .extras
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Selections(msg) => self
+                .selections
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Broadcast),
             Message::Plugins(msg) => self
                 .plugins
                 .update(msg)
@@ -744,7 +759,13 @@ impl State {
                 Category::Profiles => settings_profiles::view(&self.profiles, settings),
                 Category::Snippets => settings_snippets::view(&self.snippets, settings),
                 Category::Layouts => settings_layouts::view(&self.layouts, settings),
-                Category::Hosts => settings_hosts::view(&self.hosts, settings),
+                Category::Hosts => column![
+                    settings_hosts::view(&self.hosts, settings),
+                    settings_selections::view(&self.selections),
+                ]
+                .spacing(dim::space_xxl())
+                .width(Length::Fill)
+                .into(),
                 Category::Extras => settings_extras::view(&self.extras, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
                 Category::Plugins => settings_plugins::view(&self.plugins, settings),

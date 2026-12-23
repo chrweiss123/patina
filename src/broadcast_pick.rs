@@ -160,6 +160,11 @@ impl State {
         state
     }
 
+    /// The patterns typed into the filter (kept for "Save selection…").
+    pub fn patterns(&self) -> &[String] {
+        &self.patterns
+    }
+
     /// The rows the filters keep, as indices into `rows`.
     #[cfg(test)]
     pub fn shown(&self) -> &[usize] {

@@ -31,6 +31,7 @@ mod patina {
     pub mod broadcast;
     pub mod broadcast_filter;
     pub mod broadcast_menu;
+    pub mod broadcast_saved;
     pub mod changelog;
     pub mod cleantext;
     pub mod clock;
@@ -93,6 +94,7 @@ mod patina {
     pub mod settings_pages;
     pub mod settings_plugins;
     pub mod settings_profiles;
+    pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_ui;
     pub mod shellint;

@@ -39,6 +39,26 @@ pub enum Choice {
     Toggle(PaneId),
     /// End the broadcast, in every tab and window.
     Stop,
+    /// Start a broadcast over the panes saved selection `n` (in the order of the saved
+    /// selections) takes in.
+    Apply(usize),
+    /// Save the running broadcast as a selection (hosts and patterns).
+    Save,
+    /// The saved selections in the settings.
+    Manage,
+}
+
+/// Most saved selections the menu lists (the palette has them all).
+pub const MAX_SAVED_ROWS: usize = 8;
+
+/// A saved selection, as its row shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Saved {
+    pub label: String,
+    /// How many open panes it takes in.
+    pub detail: String,
+    /// One of them is live.
+    pub live: bool,
 }
 
 /// A member of the running broadcast, as its row shows it.
@@ -62,6 +82,8 @@ pub struct Context {
     pub group_panes: Option<usize>,
     /// The members of the broadcast the tab shows (`None`: it has none).
     pub members: Option<Vec<Member>>,
+    /// The saved selections (offered while the tab has no broadcast).
+    pub saved: Vec<Saved>,
 }
 
 /// A row of the menu: a heading (no choice) or something to choose.
@@ -134,6 +156,7 @@ pub fn rows(context: &Context) -> Vec<Row> {
             String::new(),
             Choice::Click,
         ));
+        saved_rows(&context.saved, &mut rows);
         return rows;
     };
     let receiving = members.iter().filter(|member| !member.excluded).count();
@@ -162,11 +185,49 @@ pub fn rows(context: &Context) -> Vec<Row> {
         Choice::Click,
     ));
     rows.push(Row::choice(
+        tr("Save selection…"),
+        String::new(),
+        Choice::Save,
+    ));
+    rows.push(Row::choice(
         tr("Stop broadcast"),
         String::new(),
         Choice::Stop,
     ));
     rows
+}
+
+/// The block of saved selections: a heading, the first [`MAX_SAVED_ROWS`], a note for the rest
+/// and "Manage selections…" (nothing without a saved selection).
+fn saved_rows(saved: &[Saved], rows: &mut Vec<Row>) {
+    if saved.is_empty() {
+        return;
+    }
+    rows.push(Row::heading(tr("Saved selections").to_owned()));
+    rows.extend(
+        saved
+            .iter()
+            .take(MAX_SAVED_ROWS)
+            .enumerate()
+            .map(|(index, saved)| Row {
+                label: saved.label.clone(),
+                detail: saved.detail.clone(),
+                live: saved.live,
+                checked: None,
+                choice: Some(Choice::Apply(index)),
+            }),
+    );
+    if saved.len() > MAX_SAVED_ROWS {
+        rows.push(Row::heading(fill(
+            tr("{count} more in the palette"),
+            &[("count", &(saved.len() - MAX_SAVED_ROWS).to_string())],
+        )));
+    }
+    rows.push(Row::choice(
+        tr("Manage selections…"),
+        String::new(),
+        Choice::Manage,
+    ));
 }
 
 /// The row the menu opens on: what the button did before it opened a menu. Without a
@@ -508,6 +569,7 @@ mod tests {
             tab_panes: 1,
             group_panes: Some(13),
             members: None,
+            saved: Vec::new(),
         };
         let built = rows(&grouped);
         assert_eq!(
@@ -536,6 +598,7 @@ mod tests {
             tab_panes: 2,
             group_panes: None,
             members: Some(vec![member(1, false), member(2, true), member(3, false)]),
+            saved: Vec::new(),
         };
         let built = rows(&context);
         assert_eq!(
@@ -547,10 +610,12 @@ mod tests {
                 Some(Choice::Toggle(3)),
                 Some(Choice::Pick),
                 Some(Choice::Click),
+                Some(Choice::Save),
                 Some(Choice::Stop)
             ]
         );
         assert_eq!(built[4].label, "Add more panes…");
+        assert_eq!(built[6].label, "Save selection…");
         assert_eq!(built[0].label, "Broadcast to 2 of 3 panes");
         assert_eq!(
             built[1..4]
@@ -561,13 +626,13 @@ mod tests {
         );
         assert!(built[2].live && !built[1].live);
         let mut state = State::new(Point::ORIGIN, &context, Some(RingId(4)));
-        assert_eq!(state.highlight, Some(6));
+        assert_eq!(state.highlight, Some(7));
         assert_eq!(press(&mut state, Named::Enter), Step::Choose(Choice::Stop));
         // The keys skip the heading, wrapping in both directions.
         assert_eq!(press(&mut state, Named::Home), Step::Moved);
         assert_eq!(state.highlight, Some(1));
         assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
-        assert_eq!(state.highlight, Some(6), "wraps over the heading");
+        assert_eq!(state.highlight, Some(7), "wraps over the heading");
         assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
         assert_eq!(state.highlight, Some(1));
         assert_eq!(
@@ -575,7 +640,7 @@ mod tests {
             Step::Choose(Choice::Toggle(1))
         );
         assert_eq!(press(&mut state, Named::End), Step::Moved);
-        assert_eq!(state.highlight, Some(6));
+        assert_eq!(state.highlight, Some(7));
         // After a toggle the highlight stays on the member's row.
         state.highlight = Some(2);
         let mut changed = context.clone();
@@ -605,16 +670,17 @@ mod tests {
             tab_panes: 12,
             group_panes: Some(40),
             members: Some(members),
+            saved: Vec::new(),
         };
         let mut state = State::new(Point::new(500.0, 40.0), &context, Some(RingId(1)));
-        assert_eq!(state.rows.len(), 44);
+        assert_eq!(state.rows.len(), 45);
         // It opens on "Stop broadcast", at the end: the window shows it.
-        assert!(profile_menu::visible(44, state.first).contains(&43));
+        assert!(profile_menu::visible(45, state.first).contains(&44));
         // Home goes to the first member, and the window shows the heading above it too.
         assert_eq!(press(&mut state, Named::Home), Step::Moved);
         assert_eq!((state.highlight, state.first), (Some(1), 0));
         scroll(&mut state, 100);
-        assert_eq!(state.first, 44 - MAX_ROWS);
+        assert_eq!(state.first, 45 - MAX_ROWS);
         scroll(&mut state, -100);
         assert_eq!(state.first, 0);
         let _ = crate::view::measure_cell(14.0);
@@ -626,12 +692,60 @@ mod tests {
     }
 
     #[test]
+    fn saved_selections_are_offered_without_a_broadcast() {
+        let saved = |count: usize| Context {
+            tab_panes: 2,
+            saved: (0..count)
+                .map(|i| Saved {
+                    label: format!("sel{i}"),
+                    detail: "2 open panes".into(),
+                    live: i == 1,
+                })
+                .collect(),
+            ..Context::default()
+        };
+        let built = rows(&saved(2));
+        assert_eq!(
+            choices(&built),
+            [
+                Some(Choice::AllInTab),
+                Some(Choice::Pick),
+                Some(Choice::Click),
+                None,
+                Some(Choice::Apply(0)),
+                Some(Choice::Apply(1)),
+                Some(Choice::Manage)
+            ]
+        );
+        assert_eq!(built[3].label, "Saved selections");
+        assert!(built[5].live && !built[4].live);
+        assert_eq!(built[4].detail, "2 open panes");
+        // Beyond eight the palette has them.
+        let built = rows(&saved(11));
+        assert_eq!(built.len(), 3 + 1 + MAX_SAVED_ROWS + 1 + 1);
+        assert_eq!(built[12].label, "3 more in the palette");
+        assert_eq!(built[12].choice, None);
+        assert_eq!(default_row(&built), Some(0), "still the tab");
+        // With a broadcast: no saved selections, but "Save selection…".
+        let mut on = saved(2);
+        on.members = Some(vec![member(1, false)]);
+        let built = rows(&on);
+        assert!(!built
+            .iter()
+            .any(|row| matches!(row.choice, Some(Choice::Apply(_)))));
+        assert!(built.iter().any(|row| row.choice == Some(Choice::Save)));
+    }
+
+    #[test]
     fn its_texts_have_german_translations() {
         for source in [
             include_str!("broadcast_menu.rs"),
             include_str!("broadcast_app.rs"),
             include_str!("broadcast_pick.rs"),
             include_str!("broadcast_filter.rs"),
+            include_str!("broadcast_saved.rs"),
+            include_str!("broadcast_save.rs"),
+            include_str!("settings_selections.rs"),
         ] {
             let source = crate::i18n::tests::join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {

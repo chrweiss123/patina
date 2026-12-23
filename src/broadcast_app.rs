@@ -10,23 +10,47 @@
 use std::collections::HashSet;
 
 use iced::keyboard::{Key, Modifiers};
-use iced::Task;
+use iced::{Element, Task};
 
 use crate::broadcast::{self, Origin, Ring, RingId};
-use crate::broadcast_filter::Facts;
+use crate::broadcast_filter::{self, Facts};
 use crate::broadcast_menu::{self, Choice};
 use crate::broadcast_pick::{self, Clicks, Outcome, PickRow};
+use crate::broadcast_save::{self, SaveCard};
+use crate::broadcast_saved;
 use crate::i18n::{fill, tr};
 use crate::keymap::Action;
 use crate::session::PaneId;
 use crate::view::CellMetrics;
-use crate::{cleantext, guard, session_state, titlebar, urlhost, windows::WinKey};
+use crate::{cleantext, guard, session_state, settings_selections, settings_ui, titlebar};
+use crate::{urlhost, windows::WinKey};
 use crate::{App, Message, Pane, Tab};
 
 /// Longest pane label in the broadcast menu and the selection, in characters.
 const LABEL_CHARS: usize = 40;
 /// Longest tab title beside it, in characters.
 const TAB_CHARS: usize = 28;
+
+/// A card of the broadcast over the window (one at a time).
+pub(crate) enum Card {
+    /// "Save selection…".
+    Save(SaveCard),
+}
+
+/// A message of a broadcast card.
+#[derive(Clone, Debug)]
+pub(crate) enum CardMsg {
+    Save(broadcast_save::Msg),
+}
+
+/// The open broadcast card as a layer over the window.
+pub(crate) fn card_view(card: &Card, anim: f32) -> Element<'_, Message> {
+    match card {
+        Card::Save(card) => card
+            .view(anim)
+            .map(|msg| Message::BroadcastCard(CardMsg::Save(msg))),
+    }
+}
 
 /// The panes of `tab` in layout order.
 pub(crate) fn tab_pane_ids(tab: &Tab) -> Vec<PaneId> {
@@ -179,6 +203,16 @@ impl App {
     /// Closes the input lines of tabs without a broadcast; a window whose visible tab has no
     /// input line any more gives the keys back to its terminal.
     pub(crate) fn prune_input_lines(&mut self) {
+        // The patterns of broadcasts that ended are forgotten.
+        if !self.ring_patterns.is_empty() {
+            let alive: HashSet<RingId> = self
+                .windows()
+                .flat_map(|win| win.tabs.iter())
+                .flat_map(|tab| tab.panes.iter())
+                .filter_map(|(_, pane)| pane.ring.map(|ring| ring.id))
+                .collect();
+            self.ring_patterns.retain(|ring, _| alive.contains(ring));
+        }
         for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
             for tab in &mut win.tabs {
                 if tab.input_line.is_some() && !tab.broadcasting() {
@@ -405,8 +439,10 @@ impl App {
                 Task::none()
             }
             Outcome::Apply { panes, editing } => {
+                let patterns = state.patterns().to_vec();
                 self.w.broadcast_pick = None;
                 self.pick_apply(&panes, editing);
+                self.remember_patterns(&panes, patterns);
                 Task::none()
             }
             Outcome::Click(clicks) => {
@@ -536,6 +572,239 @@ impl App {
         }
     }
 
+    /// The patterns typed for the broadcast `panes` now make up (for "Save selection…"); no
+    /// pattern keeps those it had.
+    fn remember_patterns(&mut self, panes: &[PaneId], patterns: Vec<String>) {
+        if patterns.is_empty() {
+            return;
+        }
+        let ring = panes
+            .iter()
+            .find_map(|id| self.any_pane(*id).and_then(|pane| pane.ring));
+        if let Some(ring) = ring {
+            self.ring_patterns.insert(ring.id, patterns);
+        }
+    }
+
+    /// Every pane of every window with what the filters know about it, in display order.
+    pub(crate) fn all_facts(&self) -> Vec<(PaneId, Facts)> {
+        let mut out = Vec::new();
+        for key in self.window_keys() {
+            let Some(win) = self.win(key) else {
+                continue;
+            };
+            for tab in &win.tabs {
+                for handle in session_state::leaf_handles(tab.panes.layout()) {
+                    if let Some(pane) = tab.panes.get(handle) {
+                        out.push((pane.id, self.pane_facts(tab, pane)));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The saved selections as the broadcast menu lists them: how many open panes each
+    /// takes in, and whether one of them is live (only for the rows it shows).
+    fn menu_saved(&self) -> Vec<broadcast_menu::Saved> {
+        if self.selections.list.is_empty() {
+            return Vec::new();
+        }
+        let facts = self.all_facts();
+        self.selections
+            .list
+            .iter()
+            .enumerate()
+            .map(|(index, selection)| {
+                let label =
+                    urlhost::truncate_middle(&cleantext::one_line(&selection.name), LABEL_CHARS);
+                if index >= broadcast_menu::MAX_SAVED_ROWS {
+                    return broadcast_menu::Saved {
+                        label,
+                        ..broadcast_menu::Saved::default()
+                    };
+                }
+                let found = broadcast_saved::resolve(selection, &facts);
+                let live = facts
+                    .iter()
+                    .any(|(pane, facts)| facts.live && found.panes.contains(pane));
+                let detail = match found.panes.len() {
+                    0 => tr("No open pane").to_owned(),
+                    1 => tr("1 open pane").to_owned(),
+                    count => fill(tr("{count} open panes"), &[("count", &count.to_string())]),
+                };
+                broadcast_menu::Saved {
+                    label,
+                    detail,
+                    live,
+                }
+            })
+            .collect()
+    }
+
+    /// Starts a broadcast over the open panes the saved selection `name` takes in. Nothing
+    /// is connected: hosts without an open pane are only counted, in a short hint.
+    pub(crate) fn apply_selection(&mut self, name: &str) {
+        let Some(selection) = self.selections.find(name).cloned() else {
+            return;
+        };
+        let found = broadcast_saved::resolve(&selection, &self.all_facts());
+        let shown = crate::hosts::printable(&selection.name);
+        if found.panes.is_empty() {
+            self.show_toast(fill(
+                tr("No open pane matches “{name}”."),
+                &[("name", &shown)],
+            ));
+            return;
+        }
+        self.pick_apply(&found.panes, None);
+        self.remember_patterns(&found.panes, selection.patterns.clone());
+        if found.missing > 0 {
+            self.show_toast(fill(
+                tr("{count} hosts of “{name}” are not open."),
+                &[("count", &found.missing.to_string()), ("name", &shown)],
+            ));
+        }
+    }
+
+    /// Opens "Save selection…" for the broadcast `ring`: the first host of each receiving
+    /// member and the patterns typed for it.
+    fn open_save_card(&mut self, ring: RingId) -> Task<Message> {
+        let patterns = self.ring_patterns.get(&ring).cloned().unwrap_or_default();
+        let members: HashSet<PaneId> = self
+            .ring_scope(ring)
+            .into_iter()
+            .filter(|(_, excluded)| !excluded)
+            .map(|(pane, _)| pane)
+            .collect();
+        let mut hosts: Vec<String> = Vec::new();
+        let mut left_out = 0;
+        for (_, facts) in self
+            .all_facts()
+            .into_iter()
+            .filter(|(pane, _)| members.contains(pane))
+        {
+            match facts
+                .hosts
+                .first()
+                .and_then(|host| broadcast_saved::clean_host(host))
+            {
+                Some(host) => {
+                    if !hosts.contains(&host) {
+                        hosts.push(host);
+                    }
+                }
+                None if !patterns
+                    .iter()
+                    .any(|pattern| broadcast_filter::matches(pattern, &facts)) =>
+                {
+                    left_out += 1;
+                }
+                None => {}
+            }
+        }
+        hosts.truncate(broadcast_saved::MAX_HOSTS);
+        let known = self
+            .selections
+            .list
+            .iter()
+            .map(|selection| selection.name.clone())
+            .collect();
+        self.w.broadcast_menu = None;
+        self.w.broadcast_card = Some(Card::Save(SaveCard::new(
+            &hosts, &patterns, left_out, known,
+        )));
+        SaveCard::focus_first().map(|msg| Message::BroadcastCard(CardMsg::Save(msg)))
+    }
+
+    /// A message of a broadcast card.
+    pub(crate) fn broadcast_card_message(&mut self, message: CardMsg) -> Task<Message> {
+        match message {
+            CardMsg::Save(msg) => {
+                let Some(Card::Save(card)) = self.w.broadcast_card.as_mut() else {
+                    return Task::none();
+                };
+                let outcome = card.update(msg);
+                self.save_card_outcome(outcome);
+            }
+        }
+        Task::none()
+    }
+
+    /// Keys while a broadcast card is open (`captured`: a field took the key already);
+    /// none of them reaches a shell.
+    pub(crate) fn broadcast_card_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        match self.w.broadcast_card.as_mut() {
+            Some(Card::Save(card)) => {
+                let (outcome, task) = card.key(key, modifiers);
+                self.save_card_outcome(outcome);
+                task.map(|msg| Message::BroadcastCard(CardMsg::Save(msg)))
+            }
+            None => Task::none(),
+        }
+    }
+
+    fn save_card_outcome(&mut self, outcome: broadcast_save::Outcome) {
+        match outcome {
+            broadcast_save::Outcome::Nothing => {}
+            broadcast_save::Outcome::Cancel => self.w.broadcast_card = None,
+            broadcast_save::Outcome::Save(selection) => {
+                let name = crate::hosts::printable(&selection.name);
+                match self.selections.upsert(selection) {
+                    Ok(()) => {
+                        self.w.broadcast_card = None;
+                        self.show_toast(fill(tr("Saved “{name}”."), &[("name", &name)]));
+                        self.selections_changed();
+                    }
+                    Err(err) => {
+                        if let Some(Card::Save(card)) = &mut self.w.broadcast_card {
+                            card.error = Some(err);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The saved selections changed (saved, edited in the settings, the file changed): the
+    /// open broadcast menus (whose rows count them) close, the settings page shows the list.
+    fn selections_changed(&mut self) {
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            win.broadcast_menu = None;
+        }
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.selections.show(&self.selections.list);
+        }
+    }
+
+    /// Reads the saved selections again when their file changed on disk.
+    pub(crate) fn reload_selections(&mut self) {
+        let Some(notices) = self.selections.reload() else {
+            return;
+        };
+        for notice in notices {
+            self.add_notice(notice);
+        }
+        self.selections_changed();
+    }
+
+    /// What the broadcast sections of the settings ask for.
+    pub(crate) fn broadcast_settings_request(
+        &mut self,
+        request: settings_selections::Request,
+    ) -> Task<Message> {
+        match request {
+            settings_selections::Request::Selections(list) => {
+                let result = self.selections.put(list);
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.selections.saved(result, &self.selections.list);
+                }
+                self.selections_changed();
+            }
+        }
+        Task::none()
+    }
+
     /// Where a pane is, for a row of the broadcast menu or the selection: its tab's title, with
     /// "Window N" before it while there are several windows.
     pub(crate) fn place_label(&self, window: WinKey, tab: &Tab) -> String {
@@ -603,6 +872,11 @@ impl App {
             tab_panes: tab.panes.len(),
             group_panes,
             members: ring.map(|ring| self.menu_members(ring)),
+            saved: if ring.is_none() {
+                self.menu_saved()
+            } else {
+                Vec::new()
+            },
         };
         (context, ring)
     }
@@ -666,6 +940,21 @@ impl App {
                 if let Some(ring) = ring.or_else(|| self.tab().ring()) {
                     self.stop_ring(ring);
                 }
+            }
+            Choice::Apply(index) => {
+                if let Some(name) = self.selections.list.get(index).map(|s| s.name.clone()) {
+                    self.apply_selection(&name);
+                }
+            }
+            Choice::Save => {
+                if let Some(ring) = ring.or_else(|| self.tab().ring()) {
+                    return self.open_save_card(ring);
+                }
+            }
+            Choice::Manage => {
+                self.open_settings();
+                return self
+                    .settings_message(settings_ui::Message::Select(settings_ui::Category::Hosts));
             }
             Choice::Toggle(_) => {}
         }
@@ -1268,6 +1557,182 @@ mod tests {
         let pending = app.w.snippet_scope_confirm.clone().expect("asks first");
         assert_eq!(pending.misses, ["db01"]);
         assert_eq!(pending.total, 2);
+    }
+
+    // ---- Saved selections ----
+
+    fn card_message(app: &mut App, message: broadcast_save::Msg) {
+        let _ = app.update(Message::BroadcastCard(CardMsg::Save(message)));
+    }
+
+    fn save_card(app: &App) -> &SaveCard {
+        match app.w.broadcast_card.as_ref() {
+            Some(Card::Save(card)) => card,
+            None => panic!("the save card is open"),
+        }
+    }
+
+    #[test]
+    fn a_broadcast_is_saved_as_hosts_and_patterns_and_applied_again() {
+        let dir = crate::test_dir::TempDir::new();
+        let path = dir.path().join(broadcast_saved::FILE_NAME);
+        let mut app = app();
+        app.selections = broadcast_saved::Store::open(Some(path.clone())).0;
+        app.split_focused(Axis::Vertical);
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        app.any_pane_mut(ids[0]).unwrap().host = Some("dns-live-01".into());
+        app.any_pane_mut(ids[1]).unwrap().host = Some("Root@DNS-LIVE-02.".into());
+        app.any_pane_mut(ids[2]).unwrap().name = Some("bash-local".into());
+        // A picked broadcast over all three with a pattern typed in the selection.
+        let _ = app.open_broadcast_pick(None);
+        pick(&mut app, broadcast_pick::Msg::Query("dns-*".into()));
+        pick(&mut app, broadcast_pick::Msg::Query(String::new()));
+        pick(&mut app, broadcast_pick::Msg::Query("dns-* bash".into()));
+        pick(&mut app, broadcast_pick::Msg::All);
+        pick(&mut app, broadcast_pick::Msg::Apply);
+        let ring = app.tab().ring().expect("a broadcast");
+        assert_eq!(app.ring_patterns.get(&ring).unwrap(), &["dns-*", "bash"]);
+        // "Save selection…": the hosts of the members and the patterns, the third pane has
+        // no host but "bash" (its name) takes it in.
+        shortcut(&mut app);
+        choose(&mut app, Choice::Save);
+        assert!(app.w.broadcast_menu.is_none());
+        let card = save_card(&app);
+        assert_eq!(card.hosts, "dns-live-01, dns-live-02");
+        assert_eq!(card.patterns, "dns-*, bash");
+        // Typing goes to the card, never to a pane.
+        type_into(&mut app, "x");
+        assert_eq!(app.any_pane(ids[0]).unwrap().line.line(), "");
+        card_message(&mut app, broadcast_save::Msg::Name("DNS live".into()));
+        card_message(&mut app, broadcast_save::Msg::Patterns("dns-*".into()));
+        card_message(&mut app, broadcast_save::Msg::Save);
+        assert!(app.w.broadcast_card.is_none());
+        assert_eq!(app.w.toast.as_ref().unwrap().text, "Saved “DNS live”.");
+        let saved = broadcast_saved::Selection {
+            name: "DNS live".into(),
+            hosts: vec!["dns-live-01".into(), "dns-live-02".into()],
+            patterns: vec!["dns-*".into()],
+        };
+        assert_eq!(app.selections.list, [saved]);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("dns-live-02") && !text.contains("bash"));
+        // Stopping forgets the typed patterns.
+        app.stop_ring(ring);
+        assert!(app.ring_patterns.is_empty());
+        // The menu offers it without a broadcast, with the panes it takes in now.
+        app.any_pane_mut(ids[1]).unwrap().host = Some("web01".into());
+        shortcut(&mut app);
+        let row = app
+            .w
+            .broadcast_menu
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .find(|row| row.choice == Some(Choice::Apply(0)))
+            .cloned()
+            .expect("the saved selection's row");
+        assert_eq!(
+            (row.label.as_str(), row.detail.as_str()),
+            ("DNS live", "1 open pane")
+        );
+        assert!(row.live, "dns-live-01 matches the live pattern");
+        choose(&mut app, Choice::Apply(0));
+        let applied = app.any_pane(ids[0]).unwrap().ring.expect("a member");
+        assert!(!applied.whole);
+        assert_eq!(app.ring_scope(applied.id), [(ids[0], false)]);
+        assert_eq!(app.ring_patterns.get(&applied.id).unwrap(), &["dns-*"]);
+        assert_eq!(
+            app.w.toast.as_ref().unwrap().text,
+            "1 hosts of “DNS live” are not open."
+        );
+        // Nothing matches: nothing starts, a hint says so.
+        app.stop_ring(applied.id);
+        app.any_pane_mut(ids[0]).unwrap().host = Some("web02".into());
+        let _ = app.run_command(crate::palette_entries::Command::BroadcastSelection(
+            "dns live".into(),
+        ));
+        assert!(app
+            .windows()
+            .flat_map(|win| win.tabs.iter())
+            .all(|tab| !tab.broadcasting()));
+        assert_eq!(
+            app.w.toast.as_ref().unwrap().text,
+            "No open pane matches “DNS live”."
+        );
+        // The palette lists it.
+        let entries = crate::palette_entries::build(&app.palette_snapshot());
+        assert!(entries
+            .iter()
+            .any(|entry| entry.id == "broadcast:sel:DNS live"));
+    }
+
+    #[test]
+    fn the_save_card_keeps_errors_and_replaces_a_selection_of_the_same_name() {
+        let mut app = app();
+        app.set_broadcast(0, true);
+        let ring = app.tab().ring().unwrap();
+        app.selections
+            .put(vec![broadcast_saved::Selection {
+                name: "Web".into(),
+                hosts: vec!["web01".into()],
+                patterns: Vec::new(),
+            }])
+            .unwrap();
+        let _ = app.open_save_card(ring);
+        // A local pane has no host and no pattern takes it in: it is left out.
+        assert_eq!(save_card(&app).left_out, 1);
+        card_message(&mut app, broadcast_save::Msg::Save);
+        assert_eq!(
+            save_card(&app).error.as_deref(),
+            Some("A selection needs a name.")
+        );
+        card_message(&mut app, broadcast_save::Msg::Name("web".into()));
+        assert!(save_card(&app).replaces());
+        card_message(&mut app, broadcast_save::Msg::Hosts("web02".into()));
+        card_message(&mut app, broadcast_save::Msg::Save);
+        assert_eq!(app.selections.list.len(), 1);
+        assert_eq!(app.selections.list[0].hosts, ["web02"]);
+        // Escape cancels.
+        let _ = app.open_save_card(ring);
+        named(&mut app, iced::keyboard::key::Named::Escape);
+        assert!(app.w.broadcast_card.is_none());
+    }
+
+    #[test]
+    fn the_settings_and_the_file_change_the_saved_selections() {
+        let dir = crate::test_dir::TempDir::new();
+        let path = dir.path().join(broadcast_saved::FILE_NAME);
+        let mut app = app();
+        app.selections = broadcast_saved::Store::open(Some(path.clone())).0;
+        app.open_settings();
+        let list = vec![broadcast_saved::Selection {
+            name: "DB".into(),
+            hosts: vec!["db01".into()],
+            patterns: Vec::new(),
+        }];
+        let _ =
+            app.broadcast_settings_request(settings_selections::Request::Selections(list.clone()));
+        assert_eq!(app.selections.list, list);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("db01"));
+        let dialog = app.settings_dialog.as_ref().unwrap();
+        assert_eq!(dialog.selections.list, list);
+        // Changed on disk: read again on the next look at the files; an open menu closes.
+        std::fs::write(
+            &path,
+            r#"{"version":1,"selections":[{"name":"Web","patterns":["web*"]},{"name":""}]}"#,
+        )
+        .unwrap();
+        let _ = app.close_settings();
+        shortcut(&mut app);
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.selections.list[0].name, "Web");
+        assert!(app.w.broadcast_menu.is_none());
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice == "1 saved broadcast selections could not be read."));
     }
 
     #[test]

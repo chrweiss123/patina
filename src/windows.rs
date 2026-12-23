@@ -71,6 +71,7 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::ProfileMenu(_)
             | Message::BroadcastMenu(_)
             | Message::BroadcastPick(_)
+            | Message::BroadcastCard(_)
             | Message::CloseConfirm(_)
     );
     if own {

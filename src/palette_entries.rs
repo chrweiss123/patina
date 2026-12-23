@@ -135,6 +135,8 @@ pub enum Command {
     ResetPaneZoom,
     /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).
     Broadcast(crate::broadcast_menu::Choice),
+    /// Start a broadcast over the open panes of the saved selection of this name.
+    BroadcastSelection(String),
 }
 
 /// One line of the palette.
@@ -261,6 +263,16 @@ pub struct Snapshot<'a> {
     pub tab: TabState,
     /// The visible tab's broadcast, for the broadcast entries.
     pub broadcast: BroadcastState,
+    /// The saved broadcast selections, in the user's order.
+    pub saved_selections: Vec<SelectionInfo>,
+}
+
+/// A saved broadcast selection as its palette entry shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectionInfo {
+    pub name: String,
+    /// "3 hosts · 1 patterns".
+    pub summary: String,
 }
 
 /// The visible tab's broadcast as its palette entries need it.
@@ -566,6 +578,25 @@ fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             hint: None,
             shortcut: None,
             command: Command::Broadcast(choice),
+        });
+    }
+    for selection in &snapshot.saved_selections {
+        let name = plain(&selection.name);
+        let title = |language| {
+            i18n::fill(
+                tr_in(language, "Broadcast selection: {name}"),
+                &[("name", &name)],
+            )
+        };
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: format!("broadcast:sel:{}", selection.name),
+            kind: Kind::Broadcast,
+            title: title(i18n::language()),
+            alt_title: Some(title(other)),
+            hint: Some(selection.summary.clone()),
+            shortcut: None,
+            command: Command::BroadcastSelection(selection.name.clone()),
         });
     }
 }
@@ -992,6 +1023,7 @@ mod tests {
             scheme: SchemeSetting::PatinaDark,
             tab: TabState::default(),
             broadcast: BroadcastState::default(),
+            saved_selections: Vec::new(),
         }
     }
 
@@ -1336,6 +1368,24 @@ mod tests {
             ]
         );
         assert_eq!(Kind::Broadcast.tag(), Some("Broadcast"));
+        // One entry per saved selection, with its summary.
+        let entries = build(&Snapshot {
+            saved_selections: vec![SelectionInfo {
+                name: "DNS live".into(),
+                summary: "2 hosts · 1 patterns".into(),
+            }],
+            ..snapshot(&keymap)
+        });
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == "broadcast:sel:DNS live")
+            .expect("the selection's entry");
+        assert_eq!(entry.title, "Broadcast selection: DNS live");
+        assert_eq!(entry.hint.as_deref(), Some("2 hosts · 1 patterns"));
+        assert_eq!(
+            entry.command,
+            Command::BroadcastSelection("DNS live".into())
+        );
     }
 
     #[test]
