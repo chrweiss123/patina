@@ -7,3 +7,6 @@
 /fuzz/coverage
 /fuzz/corpus/*/*
 !/fuzz/corpus/*/*-seed
+
+# Python byte code of the CI scripts (ci/perf.py and its tests)
+__pycache__/
