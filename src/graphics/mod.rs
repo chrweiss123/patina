@@ -13,7 +13,9 @@
 //! (`patina-image-<random>:<placement>:<row>:<column>`, the random part chosen per process so
 //! a program cannot forge a stamp with an OSC 8 link), so the image moves with its cells
 //! through scrolling and the history, and disappears where text overwrites them or an erase
-//! clears them. The cells of one row share one stamp. The view collects those cells while it
+//! clears them. The cells of one row share one stamp; its column is where the row was placed,
+//! and a row whose cells were moved sideways since (deleting or inserting characters) is drawn
+//! where they are now (see `paint.rs`). The view collects those cells while it
 //! paints and draws the images over them; the text under an image counts as blank for
 //! addresses and the search.
 //!
@@ -351,6 +353,13 @@ pub struct Placement {
     pub size: (f32, f32),
     /// On the alternate screen.
     pub alt: bool,
+}
+
+impl Placement {
+    /// The whole cells a row of it covers (cut off at the right edge of the grid when placed).
+    pub fn columns(&self) -> usize {
+        self.size.0.ceil() as usize
+    }
 }
 
 /// The images and placements of one pane.
@@ -1568,6 +1577,117 @@ pub(crate) mod tests {
         assert_eq!(stamp(&term, 0, 5), None);
         assert_eq!(term.grid().cursor.point.column.0, 2);
         assert_eq!(shared.bytes(), 20 * 12 * 4);
+    }
+
+    /// The rectangles the view draws for the screen of `term` (collected as `view.rs` does).
+    fn drawn(shared: &Shared, term: &Term<Quiet>) -> Vec<paint::Rect> {
+        let mut runs = paint::Runs::default();
+        for line in 0..term.screen_lines() as i32 {
+            let row = &term.grid()[Line(line)];
+            for column in 0..term.columns() {
+                runs.cell(line, column, &row[Column(column)]);
+            }
+        }
+        runs.rects_for(&shared.store())
+    }
+
+    #[test]
+    fn rows_moved_sideways_take_their_image_along() {
+        let shared = shared();
+        // A 2 x 2 cell image at column 4 of the first two rows, then `input`: what is drawn
+        // (top, rows, column of the image, first and end of the cells shown).
+        let drawn_after = |input: &str| {
+            let mut term = term_with_history(10, 20, 100, "abcd");
+            run(&shared, &mut term, image_command(""));
+            crate::search::tests::feed(&mut term, input);
+            drawn(&shared, &term)
+                .iter()
+                .map(|rect| (rect.top, rect.rows, rect.column, rect.first, rect.end))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drawn_after(""), [(0, 2, 4, 4, 6)]);
+        // Two characters deleted before it on both rows: the whole image moves left.
+        assert_eq!(
+            drawn_after("\x1b[1;1H\x1b[2P\x1b[2;1H\x1b[2P"),
+            [(0, 2, 2, 2, 4)]
+        );
+        // Only on its first row: that row moves, the other one stays.
+        assert_eq!(
+            drawn_after("\x1b[1;1H\x1b[2P"),
+            [(0, 1, 2, 2, 4), (1, 1, 4, 4, 6)]
+        );
+        // Characters inserted before it, or typed in insert mode: it moves right.
+        assert_eq!(
+            drawn_after("\x1b[2;1H\x1b[3@"),
+            [(0, 1, 4, 4, 6), (1, 1, 7, 7, 9)]
+        );
+        assert_eq!(
+            drawn_after("\x1b[1;1H\x1b[4hXY\x1b[4l"),
+            [(0, 1, 6, 6, 8), (1, 1, 4, 4, 6)]
+        );
+        // A character deleted inside it, or text written over its first cell: the rest of
+        // the row stays where it is.
+        assert_eq!(
+            drawn_after("\x1b[1;6H\x1b[P"),
+            [(0, 1, 4, 4, 5), (1, 1, 4, 4, 6)]
+        );
+        assert_eq!(
+            drawn_after("\x1b[1;5HX"),
+            [(0, 1, 4, 5, 6), (1, 1, 4, 4, 6)]
+        );
+    }
+
+    /// Feeds `stream` to `term` the way the PTY tap hands it on: each image command is carried
+    /// out right after its sequence.
+    fn feed_with_images(shared: &Shared, term: &mut Term<Quiet>, stream: &[u8]) {
+        use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+        let mut scanner = crate::osc133::Scanner::with_images(shared.clone());
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        let mut rest = stream;
+        while let Some((end, found)) = scanner.scan_found(rest) {
+            parser.advance(term, &rest[..end]);
+            rest = &rest[end..];
+            if let crate::osc133::Found::Graphics(cut) = found {
+                run(shared, term, cut);
+            }
+        }
+        parser.advance(term, rest);
+    }
+
+    /// Inputs of the fuzz target `terminal` (see `fuzz/README.md`) that showed a problem with
+    /// images, without the target's three set-up bytes (a grid of 22 columns and 26 lines).
+    const FUZZ_INPUTS: &[&[u8]] = &[
+        // A Sixel image on the first row, then twice `CSI 2;5 r` (which puts the cursor home)
+        // and a character deleted there (`CSI P`): the image's cell ends up left of the column
+        // its link names.
+        b"13\x1b[?2026l\x1b[?\xd3\xcf26hh3;C\x07 e\xcc\x08\x00\x00\x00\x00\x00\x00\
+        \x00\x01 \x1bPq\x00:\x00\x00\x00\x14\x08\x05te\xdc\xdc\xdc\xdc\xdc\xdc\
+        \xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\xdc\
+        \xdc\xdc\xdc\x1b[2B\x1b[=h\x1b[2;5r\x1b[P\x18\x10\x1b]133;A\x07$y \x1b]1\
+        33;B\x07ls -l\x0d\x0a\x1b]133;C\x07to\x00\x01# \x1bPq\xf0\x9ftxt \x00\
+        \x00\x00\x00\x00\x00\x10#tal 0\x0d\x0aps://xn-[=h\x1b[2;5r\x1b[P\x18\x10\
+        \x1b]133;A\x07$y \x1b]13",
+    ];
+
+    #[test]
+    fn fuzz_inputs_draw_every_image_over_its_cells() {
+        for input in FUZZ_INPUTS {
+            let shared = shared();
+            let mut term = term_with_history(26, 22, 200, "");
+            feed_with_images(&shared, &mut term, input);
+            // Cells moved left of the column their link names, as the input does.
+            let moved = (0..term.screen_lines() as i32).any(|line| {
+                (0..term.columns()).any(|column| {
+                    stamp(&term, line, column).is_some_and(|(_, _, placed)| placed > column)
+                })
+            });
+            assert!(moved, "{input:?}");
+            let rects = drawn(&shared, &term);
+            assert!(!rects.is_empty());
+            for rect in rects {
+                assert!(rect.column <= rect.first, "drawn right of a cell: {rect:?}");
+            }
+        }
     }
 
     #[test]
