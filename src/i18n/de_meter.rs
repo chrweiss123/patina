@@ -43,6 +43,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Local time", "Ortszeit"),
     ("Show the performance meter", "Leistungsanzeige zeigen"),
     (
+        "At least one value stays shown; “Show the performance meter” switches the meter off.",
+        "Mindestens ein Wert bleibt sichtbar; „Leistungsanzeige zeigen“ schaltet die Anzeige aus.",
+    ),
+    (
         "Values of this computer in the header bar, between search and broadcast. A click shows the last minutes and the busiest processes.",
         "Werte dieses Rechners in der Kopfleiste, zwischen Suche und Broadcast. Ein Klick zeigt die letzten Minuten und die fleißigsten Prozesse.",
     ),

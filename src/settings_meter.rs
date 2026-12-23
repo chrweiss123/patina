@@ -256,7 +256,9 @@ fn show(settings: &mut MeterSettings, id: &str, on: bool) {
         if !ids.iter().any(|shown| shown == id) && ids.len() < MAX_ITEMS {
             ids.push(id.to_owned());
         }
-    } else {
+    } else if ids.len() > 1 {
+        // The last value stays: an empty list means the defaults (the meter itself is switched
+        // off with "Show the performance meter").
         ids.retain(|shown| shown != id);
     }
     settings.items = ids;
@@ -445,10 +447,13 @@ fn items_section<'a>(state: &'a State, meter: &'a MeterSettings) -> Element<'a, 
                 "Move down",
                 (index + 1 < shown.len()).then(|| msg(Msg::Move(id.clone(), false))),
             ),
-            switch_with(true, {
-                let id = id.clone();
-                move |on| msg(Msg::Show(id.clone(), on))
-            }),
+            last_stays(
+                shown.len() == 1,
+                switch_with(true, {
+                    let id = id.clone();
+                    move |on| msg(Msg::Show(id.clone(), on))
+                }),
+            ),
         ]
         .spacing(dim::space_xs())
         .align_y(Alignment::Center);
@@ -483,6 +488,18 @@ fn items_section<'a>(state: &'a State, meter: &'a MeterSettings) -> Element<'a, 
     section(Some(tr("Shown values")), rows)
 }
 
+/// The switch of the only value shown, with a tooltip why it stays on (see `show`).
+fn last_stays(last: bool, switch: Element<'_, Message>) -> Element<'_, Message> {
+    if !last {
+        return switch;
+    }
+    crate::tip::tip(
+        switch,
+        tr("At least one value stays shown; “Show the performance meter” switches the meter off."),
+        crate::tip::Position::Left,
+    )
+}
+
 fn item_row<'a>(item: Item, control: Element<'a, Message>) -> Element<'a, Message> {
     let t = theme::tokens();
     let name = row![
@@ -512,9 +529,11 @@ fn thresholds_section(meter: &MeterSettings) -> Element<'_, Message> {
         let one = |value: f32, set: Box<dyn Fn(f32) -> Msg>| {
             let (down, up) = step_targets(value, step, 0.0, max);
             stepper(
-                container(text(format!("{value:.decimals$}")).size(dim::font_ui()))
-                    .center_x(Length::Fixed(dim::scaled(48.0)))
-                    .into(),
+                container(
+                    text(format!("{value:.decimals$}")).size(dim::font_ui()),
+                )
+                .center_x(Length::Fixed(dim::scaled(48.0)))
+                .into(),
                 threshold_unit(item),
                 down.map(|v| msg(set(v))),
                 up.map(|v| msg(set(v))),
@@ -700,6 +719,20 @@ mod tests {
             state.update(Msg::Threshold("net".into(), 1.0, 2.0), &settings),
             None
         );
+    }
+
+    #[test]
+    fn the_last_shown_value_cannot_be_switched_off() {
+        let mut meter = MeterSettings {
+            items: vec!["clock".into()],
+            ..MeterSettings::default()
+        };
+        show(&mut meter, "clock", false);
+        assert_eq!(meter::items(&meter), [Item::Clock]);
+        // With two, one can go.
+        show(&mut meter, "ram", true);
+        show(&mut meter, "clock", false);
+        assert_eq!(meter::items(&meter), [Item::Ram]);
     }
 
     #[test]
