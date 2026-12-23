@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+mod de_allsearch;
 mod de_blocks;
 mod de_broadcast;
 mod de_config;
@@ -39,7 +40,8 @@ mod de_tips;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 28] = [
+const TABLES: [&[(&str, &str)]; 29] = [
+    de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,

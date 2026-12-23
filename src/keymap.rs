@@ -72,6 +72,8 @@ pub enum Action {
     Paste,
     SelectAll,
     Search,
+    /// Search the text of every pane of every window.
+    SearchAllPanes,
     DeleteWordLeft,
     DeleteWordRight,
     WordLeft,
@@ -114,7 +116,7 @@ pub enum Action {
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 44] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -132,6 +134,7 @@ impl Action {
         Action::Paste,
         Action::SelectAll,
         Action::Search,
+        Action::SearchAllPanes,
         Action::DeleteWordLeft,
         Action::DeleteWordRight,
         Action::WordLeft,
@@ -180,6 +183,7 @@ impl Action {
             Action::Paste => "paste",
             Action::SelectAll => "select_all",
             Action::Search => "search",
+            Action::SearchAllPanes => "search_all_panes",
             Action::DeleteWordLeft => "delete_word_left",
             Action::DeleteWordRight => "delete_word_right",
             Action::WordLeft => "word_left",
@@ -233,6 +237,7 @@ impl Action {
             Action::Paste => "Paste",
             Action::SelectAll => "Select all",
             Action::Search => "Search",
+            Action::SearchAllPanes => "Search in all panes",
             Action::DeleteWordLeft => "Delete word left",
             Action::DeleteWordRight => "Delete word right",
             Action::WordLeft => "Word left",
@@ -293,6 +298,7 @@ impl Action {
             Action::Paste => ctrl_shift('v'),
             Action::SelectAll => ctrl_shift('a'),
             Action::Search => ctrl_shift('f'),
+            Action::SearchAllPanes => ctrl_shift('g'),
             Action::DeleteWordLeft => ctrl(ChordKey::Named(NamedKey::Backspace)),
             Action::DeleteWordRight => ctrl(ChordKey::Named(NamedKey::Delete)),
             Action::WordLeft => ctrl(ChordKey::Named(NamedKey::Left)),
@@ -779,11 +785,13 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 2] = [
+const ADDED_DEFAULTS: [Action; 3] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
     Action::NewWindow,
+    // 0.8.0: Ctrl+Shift+G searches all panes.
+    Action::SearchAllPanes,
 ];
 
 /// The current assignment of chords to actions.

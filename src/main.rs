@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
+mod allsearch;
 mod anim;
 mod blocks;
 mod boxdraw;
@@ -530,6 +531,8 @@ struct Win {
     picker: Option<picker::Picker>,
     /// The open command palette, otherwise `None`.
     palette: Option<palette::State>,
+    /// The open "Search in all panes" card, otherwise `None`.
+    all_search: Option<allsearch::State>,
     /// The open "What's new" card, otherwise `None`.
     whats_new: Option<whatsnew::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
@@ -576,6 +579,7 @@ impl Win {
             confirm_focus: focus::Ring::default(),
             picker: None,
             palette: None,
+            all_search: None,
             whats_new: None,
             anims: anim::Anims::new(false),
             anim_seen: AnimSeen::default(),
@@ -849,6 +853,14 @@ enum Message {
     Picker(picker::Msg),
     /// Message from the command palette.
     Palette(palette::Msg),
+    /// Message from the "Search in all panes" card.
+    AllSearch(allsearch::Msg),
+    /// `message` for the window `key` (the answer of work it started); dropped if it is gone.
+    For(windows::WinKey, Box<Message>),
+    /// The pause after typing in "Search in all panes" is over (the search's number).
+    AllSearchRun(u64),
+    /// The results of a search in all panes (`None`: no longer wanted).
+    AllSearchDone(Option<std::sync::Arc<allsearch::Results>>),
     /// Message from the snippet card (the placeholder values).
     SnippetCard(snippet_card::Msg),
     LinkCard(linkcard::Msg),
@@ -2262,6 +2274,9 @@ impl App {
         if let Some(palette) = &self.w.palette {
             return Some(palette.input_id.clone());
         }
+        if let Some(card) = &self.w.all_search {
+            return Some(card.input_id.clone());
+        }
         self.focused()
             .search
             .as_ref()
@@ -2271,7 +2286,7 @@ impl App {
     fn update_message(&mut self, message: Message) -> Task<Message> {
         match message {
             // Unwrapped by `update`.
-            Message::In(..) => {}
+            Message::In(..) | Message::For(..) => {}
             Message::SettingsChanged(settings) => {
                 let settings = settings.clamped();
                 if settings != self.settings {
@@ -2403,6 +2418,9 @@ impl App {
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
             Message::Palette(message) => return self.palette_message(message),
+            Message::AllSearch(message) => return self.all_search_message(message),
+            Message::AllSearchRun(generation) => return self.all_search_run(generation),
+            Message::AllSearchDone(results) => self.all_search_done(results),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Guard(message) => return self.guard_message(message),
@@ -2711,6 +2729,9 @@ impl App {
                 if self.w.palette.is_some() {
                     return self.palette_key(&key, modifiers, text.as_deref(), true);
                 }
+                if self.w.all_search.is_some() {
+                    return self.all_search_key(&key, modifiers, text.as_deref(), true);
+                }
                 if self.w.pending_paste.is_some() {
                     return self.paste_confirmation_key(&key, modifiers);
                 }
@@ -2770,6 +2791,7 @@ impl App {
                 // shell, also not from the context menu or a middle click.
                 if self.w.picker.is_some()
                     || self.w.palette.is_some()
+                    || self.w.all_search.is_some()
                     || self.w.whats_new.is_some()
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
@@ -2834,6 +2856,9 @@ impl App {
                 self.w.window_height = size.height;
                 if let Some(palette) = &mut self.w.palette {
                     palette.set_visible(palette::visible_rows(size));
+                }
+                if let Some(card) = &mut self.w.all_search {
+                    card.set_visible(palette::visible_rows(size));
                 }
                 return self.window_task(|id| {
                     iced::window::is_maximized(id)
@@ -2935,6 +2960,7 @@ impl App {
     fn run_action(&mut self, action: Action) -> Task<Message> {
         match action {
             Action::Search => return self.open_search(),
+            Action::SearchAllPanes => return self.toggle_all_search(),
             Action::RenamePane => return self.open_rename(),
             Action::RenameTab => return self.open_tab_rename(self.tab().id),
             Action::CloseTab => return self.close_tabs_checked(vec![self.tab().id]),
@@ -3453,6 +3479,10 @@ impl App {
         // So is the command palette.
         if self.w.palette.is_some() {
             return self.palette_key(key, modifiers, text, false);
+        }
+        // And the search in all panes.
+        if self.w.all_search.is_some() {
+            return self.all_search_key(key, modifiers, text, false);
         }
         // The paste confirmation is modal: Enter pastes, Escape cancels, nothing else counts.
         if self.w.pending_paste.is_some() {
@@ -4671,6 +4701,12 @@ impl App {
                     .map(Message::Palette),
             );
         }
+        if let Some(card) = &win.all_search {
+            layers.push(
+                card.view(appear(anim::Key::AllSearch))
+                    .map(Message::AllSearch),
+            );
+        }
         if let Some(card) = &win.whats_new {
             layers.push(
                 card.view(appear(anim::Key::WhatsNew), card.focus.shown())
@@ -5552,6 +5588,7 @@ impl App {
         self.w.tab_drag = None;
         self.finish_tab_rename(true);
         self.w.palette = None;
+        self.w.all_search = None;
         self.w.picker = None;
         self.w.snippet_card = None;
         let settings = if self.settings_here() {
@@ -6924,6 +6961,7 @@ impl App {
     fn open_palette(&mut self, only: Option<palette_entries::Kind>) -> Task<Message> {
         self.w.menu = None;
         self.w.profile_menu = None;
+        self.w.all_search = None;
         self.w.input_line_focused = false;
         // The snippets for other panes stay hidden until asked for, at every opening.
         self.w.snippets_show_hidden = false;
@@ -7871,6 +7909,7 @@ impl App {
             (self.w.snippet_card.is_some(), Key::SnippetCard),
             (self.w.picker.is_some(), Key::Picker),
             (self.w.palette.is_some(), Key::Palette),
+            (self.w.all_search.is_some(), Key::AllSearch),
             (self.w.whats_new.is_some(), Key::WhatsNew),
             (self.settings_here(), Key::Settings),
         ];
@@ -10090,6 +10129,55 @@ mod tests {
             text: None,
             repeat: false,
         }
+    }
+
+    #[test]
+    fn search_in_all_panes_opens_with_its_shortcut_and_keeps_keys_from_the_shell() {
+        let mut app = app();
+        chord(&mut app, "g");
+        let state = app
+            .w
+            .all_search
+            .as_ref()
+            .expect("the card opens with Ctrl+Shift+G");
+        assert_eq!(app.search_focus_target(), Some(state.input_id.clone()));
+        type_text(&mut app, "echo hidden-$((6*7))");
+        let _ = app.update(Message::Paste(Some("echo pasted-$((5*5))\n".into())));
+        enter(&mut app);
+        assert!(
+            app.w.all_search.is_some(),
+            "Enter without a match keeps it open"
+        );
+        ctrl(&mut app, "t", true);
+        assert_eq!(app.w.tabs.len(), 1);
+        // Alt+C toggles the case; the "c" the field enters meanwhile is no input.
+        let _ = app.update(press(Key::Character("c".into()), Modifiers::ALT, None));
+        assert!(app.w.all_search.as_ref().unwrap().case_sensitive);
+        app.modifiers = Modifiers::ALT;
+        let _ = app.update(Message::AllSearch(allsearch::Msg::Query("c".into())));
+        app.modifiers = Modifiers::empty();
+        assert_eq!(app.w.all_search.as_ref().unwrap().query, "");
+        // The shortcut closes it again, so do Escape and a click beside it.
+        chord(&mut app, "g");
+        assert!(app.w.all_search.is_none());
+        chord(&mut app, "g");
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        assert!(app.w.all_search.is_none());
+        chord(&mut app, "g");
+        let _ = app.update(Message::AllSearch(allsearch::Msg::Close));
+        assert!(app.w.all_search.is_none());
+        // The palette and the card do not stack.
+        chord(&mut app, "g");
+        let _ = app.open_palette(None);
+        assert!(app.w.all_search.is_none() && app.w.palette.is_some());
+        app.w.palette = None;
+        // Late answers for a closed card do nothing.
+        let _ = app.update(Message::AllSearchRun(1));
+        let _ = app.update(Message::AllSearchDone(None));
+        enter(&mut app);
+        assert!(wait_for(&app, "$"), "{}", screen(&app));
+        assert!(!has_output(&app, "hidden-42"), "{}", screen(&app));
+        assert!(!has_output(&app, "pasted-25"), "{}", screen(&app));
     }
 
     #[test]

@@ -157,6 +157,14 @@ impl App {
                 };
                 return Some((key, *message));
             }
+            Message::For(key, _) => {
+                let key = *key;
+                self.win(key)?;
+                let Message::For(_, message) = message else {
+                    return None;
+                };
+                return Some((key, *message));
+            }
             Message::Term(pane, _)
             | Message::CommandFinished { pane, .. }
             | Message::View(pane, _)

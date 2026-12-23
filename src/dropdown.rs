@@ -192,7 +192,7 @@ impl App {
     }
 
     /// Shows the hidden dropdown window `key`: a new window on the screen for its tabs.
-    fn show_dropdown(&mut self, key: WinKey, token: Option<String>) -> Task<Message> {
+    pub(crate) fn show_dropdown(&mut self, key: WinKey, token: Option<String>) -> Task<Message> {
         let (size, position) = self.dropdown_placement();
         let settings = self.dropdown_window_settings(size, position);
         let (id, open) = iced::window::open(settings);
@@ -237,6 +237,7 @@ impl App {
         win.host_dialog = None;
         win.picker = None;
         win.palette = None;
+        win.all_search = None;
         win.whats_new = None;
         win.bar_focus = None;
         self.finish_tab_rename(true);

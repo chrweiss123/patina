@@ -109,6 +109,8 @@ pub enum Key {
     HostDialog,
     Picker,
     Palette,
+    /// The "Search in all panes" card.
+    AllSearch,
     PasteConfirm,
     RunConfirm,
     LinkConfirm,

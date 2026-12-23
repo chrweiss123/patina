@@ -128,6 +128,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+V            | Paste                                          | `paste`         |
 | Ctrl+Shift+A            | Select all (including scrollback)              | `select_all`    |
 | Ctrl+Shift+F            | Search bar (also: context menu, magnifier button) | `search`     |
+| Ctrl+Shift+G            | Search in all panes of all windows             | `search_all_panes` |
 | Ctrl+Shift+Up / Down    | Jump to the previous / next prompt (needs [command blocks](#command-blocks)) | `prev_prompt`, `next_prompt` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
@@ -153,7 +154,15 @@ it (mc), move the context menu to another key in the settings (Keyboard shortcut
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the
-shell (cursor forward), like every Ctrl+letter. Zoom changes the font size and is
+shell (cursor forward), like every Ctrl+letter.
+
+Search in all panes (Ctrl+Shift+G or the command palette) searches the
+scrollback of every pane in every window, the hidden dropdown window included,
+from 2 characters on. The matches are listed by pane with their line; Enter
+goes there (window, tab, pane) and opens that pane's search bar on the match.
+Alt+C toggles case sensitivity. At most 500 matches per pane and 2000 in all
+are listed. On Wayland, a match in another window makes that window ask for
+attention instead of taking the focus. Zoom changes the font size and is
 saved. In the rename field, Enter applies the name (empty clears it) and Esc
 cancels.
 
