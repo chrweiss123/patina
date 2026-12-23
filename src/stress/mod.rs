@@ -6,7 +6,7 @@
 //!
 //! Each scenario runs several rounds of the same work. The process is measured after the
 //! second round (warm: caches, scrollback and allocator are filled; see [`WARM_ROUNDS`]) and
-//! after the last one;
+//! after the last two (growth must show in both, see `mem::sustained`);
 //! growth beyond the rule in `mem::verdict`, a leaked file, thread or child process, a
 //! panic in any thread, a dead terminal or a scenario over its time budget fails the test.
 //!
@@ -481,6 +481,8 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
     let mut harness = Harness::new(&spec);
     let mut base = None;
     let mut last = Mem::default();
+    // The round before the last one, once it came after the baseline (see `mem::sustained`).
+    let mut before_last = None;
     let mut result = Ok(());
     for index in 0..spec.rounds {
         if let Err(error) = round(&mut harness, index) {
@@ -488,7 +490,12 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
             break;
         }
         match settle(&mut harness) {
-            Ok(mem) => last = mem,
+            Ok(mem) => {
+                if base.is_some() {
+                    before_last = Some(last);
+                }
+                last = mem;
+            }
             Err(error) => {
                 result = Err(format!("round {}: {error}", index + 1));
                 break;
@@ -508,8 +515,9 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
         );
     }
     let base = base.unwrap_or(last);
+    let seen = mem::sustained(before_last.as_ref(), &last);
     let result = result
-        .and_then(|()| mem::verdict(&base, &last, spec.hwm_cap_mib))
+        .and_then(|()| mem::verdict(&base, &seen, spec.hwm_cap_mib))
         .and_then(|()| {
             let panics = PANICS.load(Ordering::SeqCst) - panics_before;
             if panics > 0 {
@@ -524,6 +532,7 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
             Ok(())
         });
     let secs = harness.started.elapsed().as_secs_f64();
+    harness.note("anon_counted_mib", seen.anon_mib().into());
     report(&spec, &harness, &base, &last, secs, &result);
     drop(harness);
     drop(watch);

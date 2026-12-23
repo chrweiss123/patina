@@ -86,6 +86,8 @@ pub(crate) mod structured {
 pub(crate) mod long {
     use iced::Size;
 
+    use crate::session::PaneId;
+
     use super::*;
 
     pub(crate) const SPEC: Spec = Spec {
@@ -127,6 +129,16 @@ pub(crate) mod long {
             h.resize(pane, last);
         }
         h.idle(Duration::from_millis(50))?;
+        check_grid(h, pane, last)?;
+        // Every round ends at the same size: the scrollback's memory depends on the width it
+        // was last reflowed to, and the rounds are compared with each other.
+        h.resize(pane, sizes[1]);
+        h.idle(Duration::from_millis(50))?;
+        check_grid(h, pane, sizes[1])
+    }
+
+    /// The pane's grid has the size the window size `last` gives.
+    fn check_grid(h: &mut Harness, pane: PaneId, last: Size) -> Result<(), String> {
         let metrics = h.app.metrics;
         let pane = h.pane(pane).ok_or("the pane is gone")?;
         let want = crate::grid_size(last, pane.metrics(metrics));

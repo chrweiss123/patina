@@ -116,6 +116,18 @@ pub fn trim() {
     }
 }
 
+/// The process as the growth rule sees it after the last round: its heap and stacks are the
+/// lower of the last two rounds (`before_last`, if that round came after the baseline). A leak
+/// grows in every round, so the lower value still shows it; a level the allocator keeps for one
+/// round only (freed arenas it has not given back yet) does not fail the scenario.
+pub fn sustained(before_last: Option<&Mem>, last: &Mem) -> Mem {
+    let mut seen = *last;
+    if let Some(before) = before_last {
+        seen.anon_kib = seen.anon_kib.min(before.anon_kib);
+    }
+    seen
+}
+
 /// The rule (see the module docs of `stress`): `base` is the process after the warm rounds,
 /// `last` after the last one; `cap_mib` is the highest resident memory the scenario may reach.
 pub fn verdict(base: &Mem, last: &Mem, cap_mib: u64) -> Result<(), String> {
@@ -218,6 +230,29 @@ mod tests {
         assert!(verdict(&mem(1000), &mem(1101), 4096).is_err());
         // Shrinking is fine.
         assert!(verdict(&mem(500), &mem(100), 2048).is_ok());
+    }
+
+    #[test]
+    fn growth_must_last_for_two_rounds() {
+        // CI, long_lines: 19 MiB after the warm rounds, then 13 and 49 MiB: one round's level,
+        // not a leak.
+        let base = mem(19);
+        let seen = sustained(Some(&mem(13)), &mem(49));
+        assert_eq!(seen.anon_kib, 13 * MIB);
+        assert!(verdict(&base, &seen, 2048).is_ok());
+        // A leak grows in both rounds and still fails.
+        let seen = sustained(Some(&mem(45)), &mem(70));
+        assert!(verdict(&base, &seen, 2048)
+            .unwrap_err()
+            .contains("grew by 26 MiB"));
+        // Without a round between the baseline and the last one, the last one counts; the rest
+        // (threads, files, the highest memory) always comes from the last round.
+        let mut last = mem(49);
+        last.threads += 3;
+        assert_eq!(sustained(None, &last), last);
+        assert!(verdict(&base, &sustained(Some(&mem(13)), &last), 2048)
+            .unwrap_err()
+            .contains("threads"));
     }
 
     #[test]
