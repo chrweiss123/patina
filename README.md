@@ -1116,6 +1116,23 @@ right, pane; never the text) in `plugins.log` in the state folder.
 Unsigned plugins get a strong warning; a signed plugin's key is remembered at
 the first install, and a later version signed with another key is called out.
 
+### Installing and managing plugins
+
+Settings → **Plugins**:
+
+* **Install from file**: enter the path of a `.patina-plugin` file and press
+  "Load" (on X11 you can also drop the file on the window). Nothing is
+  installed yet: a review shows the title, author, version, the signature and
+  each right with a switch. `screen.read` and `pane.send` start switched off.
+  A plugin that is not signed, or whose signing key changed, can only be
+  installed after ticking "I trust this plugin" (or "I trust the new key").
+* **Installed plugins**: each with its version, state (running, off, failed,
+  suspended) and an on/off switch; "Unsigned" and "Powerful plugin" are marked.
+  Select one to change its rights, see its key and folder, or remove it (its
+  key stays remembered).
+* **Activity**: the newest entries of the action log (time, plugin, right,
+  pane, result; never any content), with "Clear".
+
 ## Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or
@@ -1160,6 +1177,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
 | Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts), delete (asks first)  |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys; conflicts are reported; reset one or all |
+| Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, activity (see [Plugins](#plugins)) |
 
 The live host pattern and the command list are applied after a short pause
 in typing, when you switch pages or when you close the dialog. Host lists

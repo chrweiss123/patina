@@ -1,0 +1,1100 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The "Plugins" page of the settings dialog: the master switch, installing a plugin file after a
+//! review of what it asks for, the installed plugins with their rights, and the action log.
+//!
+//! The page never touches files or the runtime. It shows a [`Snapshot`] the application keeps up
+//! to date (`plugin_app.rs`), and what the user decides leaves as a [`Request`] through
+//! `settings_ui::Outcome::Plugins`. A plugin that is not signed or whose signing key changed can
+//! only be installed after the user ticks a box that says they trust it (the application checks
+//! that again).
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use iced::widget::{button, column, container, row, space, text, text_input};
+use iced::{Alignment, Background, Border, Element, Length};
+
+use crate::config::Settings;
+use crate::focus::{self, Spec};
+use crate::fonts;
+use crate::i18n::{fill, tr};
+use crate::overlay;
+use crate::plugin::actlog::Entry;
+use crate::plugin::trust::Trust;
+use crate::plugin::{self, Right};
+use crate::settings_pages::{
+    button_of, error_hint, muted, page, section, setting, switch, switch_with,
+};
+use crate::settings_ui::{Change, Message};
+use crate::theme::{self, dim, ButtonKind, PillKind};
+
+/// The id of the path field.
+pub const PATH_FIELD: &str = "plugins-path";
+/// The file name ending of plugin files (a dropped file must have it).
+pub const EXTENSION: &str = "patina-plugin";
+/// Entries of the action log the page shows (newest first).
+pub const LOG_SHOWN: usize = 200;
+
+/// What the user wants done; the application does it (`App::plugin_request`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// Read and check this plugin file for the install review.
+    Inspect(PathBuf),
+    /// Install the reviewed plugin with these rights. `acknowledged`: the user ticked "I trust
+    /// this plugin" (needed when it is not signed or its key changed).
+    Install {
+        rights: BTreeSet<Right>,
+        acknowledged: bool,
+    },
+    /// Drop the review.
+    CancelReview,
+    SetEnabled(String, bool),
+    SetRight(String, Right, bool),
+    Remove(String),
+    ClearLog,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Msg {
+    /// Text typed into the path field.
+    Path(String),
+    /// "Load" (or Enter in the path field).
+    Load,
+    /// A right switched in the review.
+    ReviewRight(Right, bool),
+    /// "I trust this plugin" ticked or not.
+    ReviewTrust(bool),
+    ReviewInstall,
+    ReviewCancel,
+    /// A plugin of the list was chosen (by name).
+    Select(String),
+    /// The switch of a plugin in the list.
+    Enabled(String, bool),
+    /// A right of the selected plugin switched.
+    Right(String, Right, bool),
+    /// "Remove", then the answer to "Remove this plugin?".
+    Remove,
+    RemoveConfirm,
+    RemoveCancel,
+    ClearLog,
+}
+
+/// Where an installed plugin stands, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowState {
+    /// Switched off (its own switch, or all plugins are off).
+    Off,
+    Running,
+    /// Could not be loaded; the reason.
+    Failed(String),
+    /// Stopped after repeated errors.
+    Suspended,
+}
+
+/// An installed plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub name: String,
+    pub title: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    /// The signing key, if signed.
+    pub key: Option<String>,
+    /// The plugin's folder (shown with `~`).
+    pub folder: String,
+    pub enabled: bool,
+    pub state: RowState,
+    /// The rights the manifest asks for, in its order.
+    pub requested: Vec<Right>,
+    pub granted: BTreeSet<Right>,
+}
+
+impl Row {
+    fn powerful(&self) -> bool {
+        plugin::powerful(&self.granted)
+    }
+}
+
+/// The plugin file under review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewInfo {
+    pub name: String,
+    pub title: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    /// The file it was read from (shown with `~`).
+    pub source: String,
+    pub trust: Trust,
+    /// The version installed now, if any.
+    pub installed_version: Option<String>,
+    /// The rights the manifest asks for, in its order.
+    pub rights: Vec<Right>,
+    /// The rights that are on before the user changes anything.
+    pub defaults: BTreeSet<Right>,
+}
+
+/// Why no plugin runs at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Off {
+    /// `--no-plugins` or `PATINA_NO_PLUGINS=1`.
+    SafeMode,
+    /// The switch "Plugins" is off.
+    Setting,
+}
+
+/// What the page shows, filled in by the application.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    /// There is a folder for plugins (no `HOME`: nothing can be installed).
+    pub available: bool,
+    pub off: Option<Off>,
+    pub rows: Vec<Row>,
+    /// Problems reading the plugins folder.
+    pub problems: Vec<String>,
+    /// A plugin file is being read and checked.
+    pub inspecting: bool,
+    pub review: Option<ReviewInfo>,
+    /// Why the last plugin file could not be read or installed.
+    pub review_error: Option<String>,
+    /// The action log, newest first (at most [`LOG_SHOWN`]).
+    pub log: Vec<Entry>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    /// The text of the path field.
+    pub path: String,
+    /// The rights the user chose in the review (`None`: the defaults of the review).
+    granted: Option<BTreeSet<Right>>,
+    /// "I trust this plugin" is ticked.
+    acknowledged: bool,
+    /// The plugin whose details are shown (by name: survives reloading the list).
+    pub selected: Option<String>,
+    pub confirm_remove: bool,
+    /// Why "Load" did nothing (an empty or relative path).
+    pub path_error: Option<String>,
+    pub data: Snapshot,
+}
+
+impl State {
+    /// A new review arrived: its defaults apply, nothing is acknowledged.
+    pub fn review_opened(&mut self) {
+        self.granted = None;
+        self.acknowledged = false;
+    }
+
+    /// A file dropped on the window goes into the path field.
+    pub fn set_path(&mut self, path: &Path) {
+        self.path = path.display().to_string();
+        self.path_error = None;
+    }
+
+    /// The application's view of the plugins changed.
+    pub fn set_data(&mut self, data: Snapshot) {
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|name| !data.rows.iter().any(|row| row.name == *name))
+        {
+            self.selected = None;
+            self.confirm_remove = false;
+        }
+        if data.review.is_none() {
+            self.review_opened();
+        }
+        self.data = data;
+    }
+
+    /// The rights switched on in the review.
+    pub fn review_rights(&self) -> BTreeSet<Right> {
+        match (&self.granted, &self.data.review) {
+            (Some(granted), _) => granted.clone(),
+            (None, Some(review)) => review.defaults.clone(),
+            (None, None) => BTreeSet::new(),
+        }
+    }
+
+    /// Whether "Install" may be pressed: a danger (unsigned, changed key) needs the box ticked.
+    pub fn may_install(&self) -> bool {
+        self.data
+            .review
+            .as_ref()
+            .is_some_and(|review| !review.trust.is_danger() || self.acknowledged)
+    }
+
+    fn selected_row(&self) -> Option<&Row> {
+        let name = self.selected.as_ref()?;
+        self.data.rows.iter().find(|row| row.name == *name)
+    }
+
+    /// Handles a page message; returns what the application has to do, if anything.
+    pub fn update(&mut self, msg: Msg) -> Option<Request> {
+        match msg {
+            Msg::Path(text) => {
+                self.path = text;
+                self.path_error = None;
+                None
+            }
+            Msg::Load => {
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                match file_path(&self.path, home.as_deref()) {
+                    Some(path) => {
+                        self.path_error = None;
+                        Some(Request::Inspect(path))
+                    }
+                    None => {
+                        self.path_error =
+                            Some(tr("Enter the full path of a .patina-plugin file.").to_owned());
+                        None
+                    }
+                }
+            }
+            Msg::ReviewRight(right, on) => {
+                let review = self.data.review.as_ref()?;
+                if on && !(right.available() && review.rights.contains(&right)) {
+                    return None;
+                }
+                let mut granted = self.review_rights();
+                if on {
+                    granted.insert(right);
+                } else {
+                    granted.remove(&right);
+                }
+                self.granted = Some(granted);
+                None
+            }
+            Msg::ReviewTrust(on) => {
+                self.acknowledged = on;
+                None
+            }
+            Msg::ReviewInstall => {
+                if !self.may_install() {
+                    return None;
+                }
+                let name = self.data.review.as_ref().map(|review| review.name.clone());
+                let request = Request::Install {
+                    rights: self.review_rights(),
+                    acknowledged: self.acknowledged,
+                };
+                self.review_opened();
+                self.selected = name;
+                self.confirm_remove = false;
+                Some(request)
+            }
+            Msg::ReviewCancel => {
+                self.review_opened();
+                Some(Request::CancelReview)
+            }
+            Msg::Select(name) => {
+                if self.selected.as_ref() != Some(&name) {
+                    self.confirm_remove = false;
+                }
+                self.selected = Some(name);
+                None
+            }
+            Msg::Enabled(name, on) => Some(Request::SetEnabled(name, on)),
+            Msg::Right(name, right, on) => {
+                if on && !right.available() {
+                    return None;
+                }
+                Some(Request::SetRight(name, right, on))
+            }
+            Msg::Remove => {
+                self.confirm_remove = self.selected_row().is_some();
+                None
+            }
+            Msg::RemoveCancel => {
+                self.confirm_remove = false;
+                None
+            }
+            Msg::RemoveConfirm => {
+                if !self.confirm_remove {
+                    return None;
+                }
+                self.confirm_remove = false;
+                let name = self.selected_row()?.name.clone();
+                self.selected = None;
+                Some(Request::Remove(name))
+            }
+            Msg::ClearLog => Some(Request::ClearLog),
+        }
+    }
+}
+
+/// The plugin file the path field names: `~/` is the home folder, other relative paths are
+/// refused (the working folder of a terminal emulator means nothing to the user).
+pub fn file_path(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return None;
+    }
+    crate::profiles::expand_home(typed, home)
+}
+
+/// Whether a dropped file is a plugin file (by its name).
+pub fn is_plugin_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == EXTENSION)
+}
+
+/// `path` with the home folder as `~`, made safe to show.
+pub fn shown_path(path: &Path, home: Option<&Path>) -> String {
+    let text = match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
+    };
+    plugin::shown(&text, 200)
+}
+
+// ---------------------------------------------------------------------------
+// View
+// ---------------------------------------------------------------------------
+
+fn msg(msg: Msg) -> Message {
+    Message::Plugins(msg)
+}
+
+fn action_button<'a>(label: &str, on_press: Option<Msg>, kind: ButtonKind) -> Element<'a, Message> {
+    button_of(label, kind, on_press.map(msg))
+}
+
+/// A small round label.
+fn pill<'a>(label: &str, kind: PillKind) -> Element<'a, Message> {
+    container(
+        text(label.to_owned())
+            .size(dim::font_caption())
+            .font(fonts::UI_SEMIBOLD),
+    )
+    .padding(theme::pill_padding())
+    .style(theme::pill_style(kind))
+    .into()
+}
+
+/// The "Powerful plugin" mark: reads the screen and types into panes.
+fn powerful_pill<'a>() -> Element<'a, Message> {
+    pill(tr("Powerful plugin"), PillKind::Live)
+}
+
+/// A key line in the terminal font (it is compared character by character).
+fn key_text<'a>(key: &str) -> Element<'a, Message> {
+    text(key.to_owned())
+        .size(dim::font_small())
+        .font(fonts::TERMINAL_FONT)
+        .into()
+}
+
+/// A box in the warning colour around `content`.
+fn danger_box<'a>(content: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    container(column(content).spacing(dim::space_s()))
+        .padding([dim::space_m(), dim::space_l()])
+        .width(Length::Fill)
+        .style(|_| {
+            let t = theme::tokens();
+            container::Style {
+                background: Some(Background::Color(t.live_soft)),
+                text_color: Some(t.live_text),
+                border: Border {
+                    color: t.live_text,
+                    width: dim::border_width(),
+                    radius: dim::radius_button_large().into(),
+                },
+                ..container::Style::default()
+            }
+        })
+        .into()
+}
+
+/// A tick box with its label; pressing it (or Space/Enter on it) flips it.
+fn tick<'a>(label: &str, on: bool, message: impl Fn(bool) -> Message) -> Element<'a, Message> {
+    let flipped = message(!on);
+    let content = row![
+        overlay::checkbox_mark(on),
+        text(label.to_owned()).size(dim::font_ui())
+    ]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    let radius = dim::radius_button();
+    let item = button(content)
+        .on_press(flipped.clone())
+        .padding([dim::space_xs(), dim::space_xs()])
+        .style(overlay::row_style(false, radius));
+    focus::control(item, Spec::press(Some(flipped)), radius)
+}
+
+/// What a right allows, with a word on the sensitive ones.
+fn right_hint(right: Right) -> Option<String> {
+    if !right.available() {
+        return Some(tr("Not available in this version").to_owned());
+    }
+    match right {
+        Right::ScreenRead => Some(
+            tr("For commands you start: the visible text and the selection of the active pane.")
+                .to_owned(),
+        ),
+        Right::PaneSend => {
+            Some(tr("Typed like a snippet. A live pane or several panes ask you first.").to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// One row per right: a switch for the ones this version can grant, a note for the others.
+fn right_rows<'a>(
+    rights: &[Right],
+    granted: &BTreeSet<Right>,
+    message: impl Fn(Right, bool) -> Message + Clone + 'a,
+) -> Vec<Element<'a, Message>> {
+    if rights.is_empty() {
+        return vec![muted(tr("This plugin asks for no rights.").to_owned())];
+    }
+    rights
+        .iter()
+        .map(|right| {
+            let right = *right;
+            let control: Element<'a, Message> = if right.available() {
+                let message = message.clone();
+                switch_with(granted.contains(&right), move |on| message(right, on))
+            } else {
+                pill(tr("Refused"), PillKind::Neutral)
+            };
+            setting(right.label().to_owned(), right_hint(right), control)
+        })
+        .collect()
+}
+
+pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let mut sections = vec![master_section(state, settings), install_section(state)];
+    if let Some(review) = &state.data.review {
+        sections.push(review_section(state, review));
+    }
+    sections.push(list_section(state));
+    if let Some(row) = state.selected_row() {
+        sections.push(details_section(state, row));
+    }
+    sections.push(log_section(state));
+    page(sections)
+}
+
+fn master_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let mut rows = vec![setting(
+        tr("Plugins").to_owned(),
+        Some(tr("Plugins run in a sandbox and can only do what you allow.").to_owned()),
+        switch(settings.plugins.enabled, Change::PluginsEnabled),
+    )];
+    if state.data.off == Some(Off::SafeMode) {
+        rows.push(error_hint(
+            tr("Safe mode: Patina was started with --no-plugins, no plugin runs.").to_owned(),
+        ));
+    }
+    section(None, rows)
+}
+
+fn install_section(state: &State) -> Element<'_, Message> {
+    let mut rows: Vec<Element<'_, Message>> = Vec::new();
+    if !state.data.available {
+        rows.push(muted(
+            tr("Plugins cannot be installed: there is no home folder.").to_owned(),
+        ));
+        return section(Some(tr("Install from file")), rows);
+    }
+    let input = text_input(tr("/path/to/plugin.patina-plugin"), &state.path)
+        .id(PATH_FIELD)
+        .on_input(|text| msg(Msg::Path(text)))
+        .on_submit(msg(Msg::Load))
+        .size(dim::font_ui())
+        .padding([dim::scaled(10.0), dim::space_l()])
+        .width(Length::Fill)
+        .style(overlay::input_style(dim::radius_button_large()));
+    let input = focus::control(
+        input,
+        Spec::text(PATH_FIELD.into()),
+        dim::radius_button_large(),
+    );
+    let load = if state.data.inspecting {
+        action_button(tr("Checking…"), None, ButtonKind::Secondary)
+    } else {
+        action_button(tr("Load"), Some(Msg::Load), ButtonKind::Secondary)
+    };
+    rows.push(
+        row![input, load]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center)
+            .into(),
+    );
+    rows.push(muted(
+        tr("Or drop the file on the window (X11 only). Nothing is installed before you confirm.")
+            .to_owned(),
+    ));
+    if let Some(error) = state
+        .path_error
+        .as_ref()
+        .or(state.data.review_error.as_ref())
+    {
+        rows.push(error_hint(error.clone()));
+    }
+    section(
+        Some(tr("Install from file")),
+        vec![column(rows).spacing(dim::space_m()).into()],
+    )
+}
+
+/// The signature line(s) of the review: muted when signed as expected, a danger box otherwise.
+fn trust_rows<'a>(state: &'a State, trust: &'a Trust) -> Vec<Element<'a, Message>> {
+    let ack = |on| msg(Msg::ReviewTrust(on));
+    match trust {
+        Trust::Known { key } => vec![
+            muted(tr("Signed with the key you trusted before:").to_owned()),
+            key_text(key),
+        ],
+        Trust::NewKey { key } => vec![
+            muted(tr("Signed. Patina will remember this key and expect it for every update of this plugin:").to_owned()),
+            key_text(key),
+        ],
+        Trust::Unsigned { was_signed } => {
+            let mut lines = vec![
+                text(tr("This plugin is not signed.").to_owned())
+                    .size(dim::font_ui())
+                    .font(fonts::UI_SEMIBOLD)
+                    .into(),
+                text(tr("Nobody vouches that it comes from its author or was not changed on the way. Install it only if you got it from a source you trust.").to_owned())
+                    .size(dim::font_small())
+                    .into(),
+            ];
+            if *was_signed {
+                lines.push(
+                    text(tr("The installed version of this plugin was signed.").to_owned())
+                        .size(dim::font_small())
+                        .font(fonts::UI_SEMIBOLD)
+                        .into(),
+                );
+            }
+            lines.push(tick(tr("I trust this plugin"), state.acknowledged, ack));
+            vec![danger_box(lines)]
+        }
+        Trust::Changed { old, new } => vec![danger_box(vec![
+            text(tr("The signing key changed.").to_owned())
+                .size(dim::font_ui())
+                .font(fonts::UI_SEMIBOLD)
+                .into(),
+            text(tr("This version is signed with another key than the one you trusted. If the author did not announce a new key, someone else may have made it.").to_owned())
+                .size(dim::font_small())
+                .into(),
+            text(tr("Trusted key:").to_owned()).size(dim::font_small()).into(),
+            key_text(old),
+            text(tr("New key:").to_owned()).size(dim::font_small()).into(),
+            key_text(new),
+            tick(tr("I trust the new key"), state.acknowledged, ack),
+        ])],
+    }
+}
+
+fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, Message> {
+    let granted = state.review_rights();
+    let mut head = row![text(format!("{} {}", review.title, review.version))
+        .size(dim::font_ui())
+        .font(fonts::UI_SEMIBOLD)]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    if plugin::powerful(&granted) {
+        head = head.push(powerful_pill());
+    }
+    let mut rows: Vec<Element<'a, Message>> = vec![head.into()];
+    rows.push(muted(fill(
+        tr("By {author}"),
+        &[("author", &review.author)],
+    )));
+    rows.push(text(review.description.clone()).size(dim::font_ui()).into());
+    if let Some(installed) = &review.installed_version {
+        rows.push(muted(fill(
+            tr("Replaces the installed version {version}."),
+            &[("version", installed)],
+        )));
+    }
+    rows.push(muted(fill(tr("File: {path}"), &[("path", &review.source)])));
+    rows.extend(trust_rows(state, &review.trust));
+    rows.push(overlay::section_label(tr("What it may do")));
+    rows.extend(right_rows(&review.rights, &granted, |right, on| {
+        msg(Msg::ReviewRight(right, on))
+    }));
+    if plugin::powerful(&granted) {
+        rows.push(error_hint(
+            tr("With both rights on, this plugin can read what a pane shows and type into panes.")
+                .to_owned(),
+        ));
+    }
+    let (label, kind) = match (&review.trust, review.trust.is_danger()) {
+        (Trust::Changed { .. }, _) => (tr("Install with new key"), ButtonKind::Danger),
+        (_, true) => (tr("Install anyway"), ButtonKind::Danger),
+        _ => (tr("Install"), ButtonKind::Primary),
+    };
+    let install = action_button(
+        label,
+        state.may_install().then_some(Msg::ReviewInstall),
+        kind,
+    );
+    rows.push(
+        row![
+            space::horizontal(),
+            action_button(tr("Cancel"), Some(Msg::ReviewCancel), ButtonKind::Secondary),
+            install
+        ]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center)
+        .into(),
+    );
+    let title = fill(tr("Install “{name}”?"), &[("name", &review.title)]);
+    section(
+        Some(&title),
+        vec![column(rows).spacing(dim::space_m()).into()],
+    )
+}
+
+/// The state of a plugin as a pill.
+fn state_pill<'a>(row: &Row) -> Element<'a, Message> {
+    match &row.state {
+        RowState::Running => pill(tr("Running"), PillKind::Verdigris),
+        RowState::Off => pill(tr("Off"), PillKind::Neutral),
+        RowState::Failed(_) => pill(tr("Failed"), PillKind::Live),
+        RowState::Suspended => pill(tr("Suspended"), PillKind::Copper),
+    }
+}
+
+fn list_section(state: &State) -> Element<'_, Message> {
+    let mut rows: Vec<Element<'_, Message>> = Vec::new();
+    if state.data.rows.is_empty() {
+        rows.push(muted(
+            tr("No plugins installed. Examples and how to build your own: examples/plugins in Patina's source.")
+                .to_owned(),
+        ));
+    }
+    let group = focus::new_group();
+    for row in &state.data.rows {
+        let selected = state.selected.as_ref() == Some(&row.name);
+        let mut line = row![
+            text(row.title.clone())
+                .size(dim::font_ui())
+                .wrapping(text::Wrapping::None),
+            text(row.version.clone())
+                .size(dim::font_caption())
+                .color(theme::tokens().text_weak)
+                .wrapping(text::Wrapping::None),
+            space::horizontal(),
+        ]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center);
+        if row.powerful() {
+            line = line.push(powerful_pill());
+        }
+        if row.key.is_none() {
+            line = line.push(pill(tr("Unsigned"), PillKind::Copper));
+        }
+        line = line.push(state_pill(row));
+        let select = msg(Msg::Select(row.name.clone()));
+        let radius = dim::radius_button();
+        let item = button(container(line).center_y(Length::Fill))
+            .on_press(select.clone())
+            .width(Length::Fill)
+            .height(Length::Fixed(dim::menu_row_height()))
+            .padding([0.0, dim::scaled(10.0)])
+            .style(overlay::row_style(selected, radius));
+        let item = focus::control(item, Spec::list_row(group, Some(select)), radius);
+        let name = row.name.clone();
+        let enabled = switch_with(row.enabled, move |on| msg(Msg::Enabled(name.clone(), on)));
+        rows.push(
+            row![item, enabled]
+                .spacing(dim::space_m())
+                .align_y(Alignment::Center)
+                .into(),
+        );
+    }
+    for problem in &state.data.problems {
+        rows.push(error_hint(problem.clone()));
+    }
+    section(
+        Some(tr("Installed plugins")),
+        vec![column(rows).spacing(dim::space_xs()).into()],
+    )
+}
+
+fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
+    let mut rows: Vec<Element<'a, Message>> = vec![
+        muted(fill(
+            tr("Version {version} by {author}"),
+            &[("version", &row.version), ("author", &row.author)],
+        )),
+        text(row.description.clone()).size(dim::font_ui()).into(),
+    ];
+    if let RowState::Failed(reason) = &row.state {
+        rows.push(error_hint(fill(
+            tr("Could not be loaded: {error}"),
+            &[("error", reason)],
+        )));
+    }
+    if row.state == RowState::Suspended {
+        rows.push(error_hint(
+            tr("Stopped after repeated errors. Switch it off and on again to restart it.")
+                .to_owned(),
+        ));
+    }
+    match &row.key {
+        Some(key) => {
+            rows.push(muted(tr("Signed with the key:").to_owned()));
+            rows.push(key_text(key));
+        }
+        None => rows.push(error_hint(tr("Not signed.").to_owned())),
+    }
+    rows.push(muted(fill(tr("Folder: {path}"), &[("path", &row.folder)])));
+    rows.push(overlay::section_label(tr("What it may do")));
+    let name = row.name.clone();
+    rows.extend(right_rows(
+        &row.requested,
+        &row.granted,
+        move |right, on| msg(Msg::Right(name.clone(), right, on)),
+    ));
+    if row.powerful() {
+        rows.push(error_hint(
+            tr("With both rights on, this plugin can read what a pane shows and type into panes.")
+                .to_owned(),
+        ));
+    }
+    let remove: Element<'a, Message> = if state.confirm_remove {
+        row![
+            text(tr("Remove this plugin?").to_owned()).size(dim::font_ui()),
+            action_button(tr("Cancel"), Some(Msg::RemoveCancel), ButtonKind::Secondary),
+            action_button(tr("Remove"), Some(Msg::RemoveConfirm), ButtonKind::Danger),
+        ]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        action_button(tr("Remove"), Some(Msg::Remove), ButtonKind::Danger)
+    };
+    rows.push(
+        row![
+            muted(tr("Removing keeps its signing key remembered.").to_owned()),
+            space::horizontal(),
+            remove
+        ]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center)
+        .into(),
+    );
+    let title = fill(tr("Plugin “{name}”"), &[("name", &row.title)]);
+    section(
+        Some(&title),
+        vec![column(rows).spacing(dim::space_m()).into()],
+    )
+}
+
+/// One line of the action log: time, plugin, right, pane, outcome and count.
+pub fn log_line(entry: &Entry) -> String {
+    let time = crate::logging::iso_time(entry.time)
+        .replace('T', " ")
+        .trim_end_matches('Z')
+        .to_owned();
+    let mut parts = vec![time, entry.plugin.clone(), entry.right.id().to_owned()];
+    if let Some(pane) = entry.pane {
+        parts.push(fill(tr("pane {id}"), &[("id", &pane.to_string())]));
+    }
+    parts.push(entry.outcome.label().to_owned());
+    if let Some(count) = entry.count {
+        parts.push(fill(tr("{count}×"), &[("count", &count.to_string())]));
+    }
+    parts.join(" · ")
+}
+
+fn log_section(state: &State) -> Element<'_, Message> {
+    let mut rows: Vec<Element<'_, Message>> = vec![muted(
+        tr("What plugins did and what was refused, without any content: no text, no screen, no host names. Times in UTC.")
+            .to_owned(),
+    )];
+    if state.data.log.is_empty() {
+        rows.push(muted(tr("Nothing yet.").to_owned()));
+    }
+    for entry in state.data.log.iter().take(LOG_SHOWN) {
+        rows.push(
+            text(log_line(entry))
+                .size(dim::font_small())
+                .font(fonts::TERMINAL_FONT)
+                .wrapping(text::Wrapping::None)
+                .into(),
+        );
+    }
+    rows.push(
+        row![
+            space::horizontal(),
+            action_button(
+                tr("Clear"),
+                (!state.data.log.is_empty()).then_some(Msg::ClearLog),
+                ButtonKind::Secondary
+            )
+        ]
+        .into(),
+    );
+    section(
+        Some(tr("Activity")),
+        vec![column(rows).spacing(dim::space_xs()).into()],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::actlog::Outcome;
+
+    fn review(trust: Trust) -> ReviewInfo {
+        ReviewInfo {
+            name: "demo".into(),
+            title: "Demo".into(),
+            version: "1.0.0".into(),
+            author: "Jane".into(),
+            description: "Does things.".into(),
+            source: "~/demo.patina-plugin".into(),
+            trust,
+            installed_version: None,
+            rights: vec![
+                Right::Palette,
+                Right::ScreenRead,
+                Right::PaneSend,
+                Right::Network,
+            ],
+            defaults: [Right::Palette].into(),
+        }
+    }
+
+    fn row(name: &str) -> Row {
+        Row {
+            name: name.into(),
+            title: name.to_uppercase(),
+            version: "0.1.0".into(),
+            author: "Jane".into(),
+            description: "x".into(),
+            key: None,
+            folder: format!("~/.local/share/patina/plugins/{name}"),
+            enabled: true,
+            state: RowState::Running,
+            requested: vec![Right::Palette, Right::ScreenRead, Right::PaneSend],
+            granted: [Right::Palette].into(),
+        }
+    }
+
+    fn with_review(trust: Trust) -> State {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            available: true,
+            review: Some(review(trust)),
+            ..Snapshot::default()
+        });
+        state.review_opened();
+        state
+    }
+
+    #[test]
+    fn the_review_starts_with_the_low_risk_rights_and_never_grants_refused_ones() {
+        let mut state = with_review(Trust::NewKey { key: "K".into() });
+        assert_eq!(state.review_rights(), [Right::Palette].into());
+        assert_eq!(state.update(Msg::ReviewRight(Right::Network, true)), None);
+        assert_eq!(state.update(Msg::ReviewRight(Right::Hosts, true)), None);
+        assert_eq!(state.review_rights(), [Right::Palette].into());
+        let _ = state.update(Msg::ReviewRight(Right::ScreenRead, true));
+        let _ = state.update(Msg::ReviewRight(Right::Palette, false));
+        assert_eq!(
+            state.update(Msg::ReviewInstall),
+            Some(Request::Install {
+                rights: [Right::ScreenRead].into(),
+                acknowledged: false
+            })
+        );
+        assert_eq!(state.selected.as_deref(), Some("demo"));
+    }
+
+    #[test]
+    fn an_unsigned_plugin_or_a_changed_key_needs_the_box_ticked() {
+        for trust in [
+            Trust::Unsigned { was_signed: false },
+            Trust::Unsigned { was_signed: true },
+            Trust::Changed {
+                old: "A".into(),
+                new: "B".into(),
+            },
+        ] {
+            let mut state = with_review(trust.clone());
+            assert!(!state.may_install(), "{trust:?}");
+            assert_eq!(state.update(Msg::ReviewInstall), None);
+            let _ = state.update(Msg::ReviewTrust(true));
+            assert!(state.may_install());
+            assert_eq!(
+                state.update(Msg::ReviewInstall),
+                Some(Request::Install {
+                    rights: [Right::Palette].into(),
+                    acknowledged: true
+                })
+            );
+            // The next review asks again.
+            let mut state = with_review(trust);
+            let _ = state.update(Msg::ReviewTrust(true));
+            state.review_opened();
+            assert!(!state.may_install());
+        }
+        let state = with_review(Trust::Known { key: "K".into() });
+        assert!(state.may_install());
+    }
+
+    #[test]
+    fn cancelling_and_loading_send_their_requests() {
+        let mut state = with_review(Trust::Unsigned { was_signed: false });
+        let _ = state.update(Msg::ReviewTrust(true));
+        assert_eq!(state.update(Msg::ReviewCancel), Some(Request::CancelReview));
+        assert!(!state.acknowledged);
+        let _ = state.update(Msg::Path("  ".into()));
+        assert_eq!(state.update(Msg::Load), None);
+        assert!(state.path_error.is_some());
+        let _ = state.update(Msg::Path("relative/x.patina-plugin".into()));
+        assert_eq!(state.update(Msg::Load), None);
+        let _ = state.update(Msg::Path("/tmp/x.patina-plugin".into()));
+        assert!(state.path_error.is_none());
+        assert_eq!(
+            state.update(Msg::Load),
+            Some(Request::Inspect("/tmp/x.patina-plugin".into()))
+        );
+        assert_eq!(
+            file_path("~/p/x.patina-plugin", Some(Path::new("/home/a"))),
+            Some(PathBuf::from("/home/a/p/x.patina-plugin"))
+        );
+        assert_eq!(file_path("~/x", None), None);
+    }
+
+    #[test]
+    fn removing_asks_first_and_the_selection_follows_the_list() {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            available: true,
+            rows: vec![row("a"), row("b")],
+            ..Snapshot::default()
+        });
+        assert_eq!(state.update(Msg::Remove), None);
+        assert!(!state.confirm_remove, "nothing selected");
+        let _ = state.update(Msg::Select("b".into()));
+        assert_eq!(state.update(Msg::RemoveConfirm), None, "not asked yet");
+        let _ = state.update(Msg::Remove);
+        assert!(state.confirm_remove);
+        let _ = state.update(Msg::RemoveCancel);
+        assert!(!state.confirm_remove);
+        let _ = state.update(Msg::Remove);
+        assert_eq!(
+            state.update(Msg::RemoveConfirm),
+            Some(Request::Remove("b".into()))
+        );
+        assert_eq!(state.selected, None);
+        // A selected plugin that is gone after a reload is no longer selected.
+        let _ = state.update(Msg::Select("a".into()));
+        state.set_data(Snapshot::default());
+        assert_eq!(state.selected, None);
+        // Switches and rights go to the application; refused rights are never asked for.
+        assert_eq!(
+            state.update(Msg::Enabled("a".into(), false)),
+            Some(Request::SetEnabled("a".into(), false))
+        );
+        assert_eq!(
+            state.update(Msg::Right("a".into(), Right::PaneSend, true)),
+            Some(Request::SetRight("a".into(), Right::PaneSend, true))
+        );
+        assert_eq!(
+            state.update(Msg::Right("a".into(), Right::Files, true)),
+            None
+        );
+        assert_eq!(state.update(Msg::ClearLog), Some(Request::ClearLog));
+    }
+
+    #[test]
+    fn log_lines_hold_no_content() {
+        let entry = Entry {
+            time: 0,
+            plugin: "demo".into(),
+            right: Right::PaneSend,
+            pane: Some(3),
+            outcome: Outcome::Sent,
+            count: Some(2),
+        };
+        assert_eq!(
+            log_line(&entry),
+            "1970-01-01 00:00:00 · demo · pane.send · pane 3 · sent · 2×"
+        );
+        let entry = Entry {
+            pane: None,
+            count: None,
+            ..entry
+        };
+        assert_eq!(
+            log_line(&entry),
+            "1970-01-01 00:00:00 · demo · pane.send · sent"
+        );
+    }
+
+    #[test]
+    fn paths_and_dropped_files() {
+        assert!(is_plugin_file(Path::new("/x/a.patina-plugin")));
+        assert!(!is_plugin_file(Path::new("/x/a.tar")));
+        assert!(!is_plugin_file(Path::new("/x/patina-plugin")));
+        let home = Path::new("/home/a");
+        assert_eq!(shown_path(Path::new("/home/a/p/x"), Some(home)), "~/p/x");
+        assert_eq!(shown_path(Path::new("/opt/x"), Some(home)), "/opt/x");
+        assert_eq!(shown_path(Path::new("/opt/x\u{202E}y"), None), "/opt/xy");
+        let mut state = State {
+            path_error: Some("x".into()),
+            ..State::default()
+        };
+        state.set_path(Path::new("/d/a.patina-plugin"));
+        assert_eq!(state.path, "/d/a.patina-plugin");
+        assert!(state.path_error.is_none());
+    }
+
+    #[test]
+    fn the_page_builds_in_every_state() {
+        let _ = crate::view::measure_cell(14.0);
+        let settings = Settings::default();
+        let mut state = State::default();
+        let _ = view(&state, &settings);
+        let mut failed = row("b");
+        failed.state = RowState::Failed("broken".into());
+        failed.key = Some("RWQ".into());
+        let mut suspended = row("c");
+        suspended.state = RowState::Suspended;
+        suspended.granted = [Right::ScreenRead, Right::PaneSend].into();
+        for trust in [
+            Trust::Unsigned { was_signed: true },
+            Trust::NewKey { key: "K".into() },
+            Trust::Known { key: "K".into() },
+            Trust::Changed {
+                old: "A".into(),
+                new: "B".into(),
+            },
+        ] {
+            state.set_data(Snapshot {
+                available: true,
+                off: Some(Off::SafeMode),
+                rows: vec![row("a"), failed.clone(), suspended.clone()],
+                problems: vec!["x: not a plugin folder".into()],
+                inspecting: true,
+                review: Some(review(trust)),
+                review_error: Some("bad".into()),
+                log: vec![Entry {
+                    time: 0,
+                    plugin: "a".into(),
+                    right: Right::Palette,
+                    pane: None,
+                    outcome: Outcome::Ok,
+                    count: None,
+                }],
+            });
+            for name in ["a", "b", "c"] {
+                state.selected = Some(name.into());
+                state.confirm_remove = name == "c";
+                let _ = view(&state, &settings);
+            }
+        }
+        state.set_data(Snapshot::default());
+        let _ = view(&state, &settings);
+    }
+}

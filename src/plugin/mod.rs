@@ -101,10 +101,6 @@ impl Right {
     }
 
     /// What the right allows, for the settings.
-    #[allow(
-        dead_code,
-        reason = "shown by the Plugins settings page, which is not built yet"
-    )]
     pub fn label(self) -> &'static str {
         match self {
             Right::Palette => tr("Commands in the command palette"),

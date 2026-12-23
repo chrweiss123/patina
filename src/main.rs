@@ -72,6 +72,7 @@ mod settings_keys;
 mod settings_layouts;
 mod settings_meter;
 mod settings_pages;
+mod settings_plugins;
 mod settings_profiles;
 mod settings_snippets;
 mod settings_ui;
@@ -1113,7 +1114,19 @@ impl App {
             Task::none()
         };
         let plugins = app.start_plugins(no_plugins);
+        #[cfg(debug_assertions)]
+        let plugins = Task::batch([plugins, app.debug_plugin_file()]);
         (app, Task::batch([task, open, system, toggle, plugins]))
+    }
+
+    /// Debug builds only: `PATINA_DEBUG_PLUGIN_FILE=<file>` opens the install review of that
+    /// plugin file at start, as if it was dropped on the window (screenshots in a headless session).
+    #[cfg(debug_assertions)]
+    fn debug_plugin_file(&mut self) -> Task<Message> {
+        match std::env::var_os("PATINA_DEBUG_PLUGIN_FILE") {
+            Some(file) => self.plugin_dropped(PathBuf::from(file)),
+            None => Task::none(),
+        }
     }
 
     /// Debug builds only: `PATINA_DEBUG_WINDOWS=n` opens n windows at start (screenshots in a
@@ -3564,6 +3577,7 @@ impl App {
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.snippets.context = Some(context);
         }
+        self.plugin_page_refresh();
     }
 
     /// The focused pane for the preview "Matches the current pane" on the snippets page.
@@ -3588,12 +3602,18 @@ impl App {
         let Some(dialog) = &mut self.settings_dialog else {
             return Task::none();
         };
-        match dialog.update(message, &self.settings, &self.keymap) {
+        let outcome = dialog.update(message, &self.settings, &self.keymap);
+        // The Plugins page shows the application's plugins (after it was chosen, too).
+        self.plugin_page_refresh();
+        match outcome {
             settings_ui::Outcome::Nothing => Task::none(),
             settings_ui::Outcome::Close => self.close_settings(),
             settings_ui::Outcome::Apply(settings) => {
-                self.update_message(Message::settings_changed(settings))
+                let task = self.update_message(Message::settings_changed(settings));
+                self.plugin_page_refresh();
+                task
             }
+            settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
         }
     }
 
@@ -5258,6 +5278,13 @@ impl App {
                     }
                     iced::Event::Mouse(iced::mouse::Event::CursorLeft) => {
                         Some(Message::PointerLeft)
+                    }
+                    // A plugin file dropped on the window opens its install review (X11 only:
+                    // winit has no file drops on Wayland).
+                    iced::Event::Window(iced::window::Event::FileDropped(path))
+                        if settings_plugins::is_plugin_file(&path) =>
+                    {
+                        Some(Message::Plugin(plugin_app::Msg::Dropped(path)))
                     }
                     _ => None,
                 };

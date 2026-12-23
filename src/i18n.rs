@@ -329,6 +329,8 @@ pub(crate) mod tests {
             include_str!("settings_snippets.rs"),
             include_str!("snippet_scope.rs"),
             include_str!("settings_extras.rs"),
+            include_str!("settings_plugins.rs"),
+            include_str!("plugin_app.rs"),
         ] {
             let source = join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {

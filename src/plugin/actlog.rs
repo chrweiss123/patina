@@ -69,10 +69,6 @@ impl Outcome {
     }
 
     /// For the settings page.
-    #[allow(
-        dead_code,
-        reason = "shown by the Plugins settings page, which is not built yet"
-    )]
     pub fn label(self) -> &'static str {
         match self {
             Outcome::Ok => tr("done"),

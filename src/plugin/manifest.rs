@@ -58,10 +58,6 @@ impl Manifest {
         localized(&self.title, self.title_de.as_deref(), lang)
     }
 
-    #[allow(
-        dead_code,
-        reason = "shown by the Plugins settings page, which is not built yet"
-    )]
     pub fn description_in(&self, lang: Lang) -> &str {
         localized(&self.description, self.description_de.as_deref(), lang)
     }

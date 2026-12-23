@@ -89,6 +89,7 @@ mod patina {
     pub mod settings_layouts;
     pub mod settings_meter;
     pub mod settings_pages;
+    pub mod settings_plugins;
     pub mod settings_profiles;
     pub mod settings_snippets;
     pub mod settings_ui;

@@ -25,7 +25,8 @@ use crate::plugin::limits::{Failures, RateLimit};
 use crate::plugin::{self, CallError, Caller, Right, Sender};
 use crate::plugin_rt::Runtime;
 use crate::session::PaneId;
-use crate::{guard, hosts, palette_entries, session_state, snippets, ticker, updater};
+use crate::settings_plugins::{self, Request, RowState, Snapshot};
+use crate::{guard, hosts, palette_entries, session_state, settings_ui, snippets, ticker, updater};
 use crate::{App, Message};
 
 /// How long loading one module may take (compiling a large module in a debug build is slow).
@@ -93,6 +94,8 @@ pub(crate) enum Msg {
     Reviewed(Arc<Result<Review, String>>),
     /// A plugin was installed or removed (its name, or why it failed).
     Changed(Arc<Result<String, String>>),
+    /// A file was dropped on the window: a plugin file opens the install review.
+    Dropped(PathBuf),
 }
 
 /// What loading found, made on a background thread.
@@ -170,14 +173,8 @@ impl Plugin {
     }
 }
 
-/// Why no plugin runs at all.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Off {
-    /// `--no-plugins` or `PATINA_NO_PLUGINS=1` (safe mode).
-    SafeMode,
-    /// The switch "Plugins" in the settings is off.
-    Setting,
-}
+/// Why no plugin runs at all (the safe mode, or the switch "Plugins" is off).
+pub(crate) use crate::settings_plugins::Off;
 
 /// The plugins of the app.
 #[derive(Default)]
@@ -200,6 +197,8 @@ pub(crate) struct Plugins {
     pub(crate) review: Option<Review>,
     /// Why the last plugin file could not be installed (shown with the review).
     pub(crate) review_error: Option<String>,
+    /// A plugin file is being read and checked for the review.
+    pub(crate) inspecting: bool,
 }
 
 impl Plugins {
@@ -383,6 +382,12 @@ impl App {
     }
 
     pub(crate) fn plugin_message(&mut self, message: Msg) -> Task<Message> {
+        let task = self.plugin_message_inner(message);
+        self.plugin_page_refresh();
+        task
+    }
+
+    fn plugin_message_inner(&mut self, message: Msg) -> Task<Message> {
         match message {
             Msg::Loaded(generation, startup) => {
                 // An older load (the plugins were reloaded meanwhile) is dropped.
@@ -399,10 +404,14 @@ impl App {
             } => self.plugin_reply(&plugin, kind, pane, result),
             Msg::Tick => self.plugin_tick(Instant::now()),
             Msg::Reviewed(result) => {
+                self.plugins.inspecting = false;
                 match &*result {
                     Ok(review) => {
                         self.plugins.review = Some(review.clone());
                         self.plugins.review_error = None;
+                        if let Some(dialog) = &mut self.settings_dialog {
+                            dialog.plugins.review_opened();
+                        }
                     }
                     Err(error) => {
                         self.plugins.review = None;
@@ -421,6 +430,7 @@ impl App {
                 }
                 self.reload_plugins()
             }
+            Msg::Dropped(path) => self.plugin_dropped(path),
         }
     }
 
@@ -945,6 +955,7 @@ impl App {
         };
         self.plugins
             .record(&sender.name, Right::PaneSend, pane, outcome);
+        self.plugin_page_refresh();
     }
 
     /// Hints expire; status calls that are due go out.
@@ -996,11 +1007,126 @@ impl App {
 
 /// What the "Plugins" settings page does: the install review, installing, removing, switching
 /// plugins and their rights, and the action log.
-#[allow(
-    dead_code,
-    reason = "called by the Plugins settings page, which is not built yet"
-)]
 impl App {
+    /// Does what the "Plugins" settings page asks for.
+    pub(crate) fn plugin_request(&mut self, request: Request) -> Task<Message> {
+        let task = match request {
+            Request::Inspect(file) => self.plugin_inspect(file),
+            Request::Install {
+                rights,
+                acknowledged,
+            } => self.plugin_install(rights, acknowledged),
+            Request::CancelReview => {
+                self.plugin_cancel_review();
+                Task::none()
+            }
+            Request::SetEnabled(name, on) => self.plugin_set_enabled(&name, on),
+            Request::SetRight(name, right, on) => self.plugin_set_right(&name, right, on),
+            Request::Remove(name) => self.plugin_remove(&name),
+            Request::ClearLog => {
+                self.plugin_log_clear();
+                Task::none()
+            }
+        };
+        self.plugin_page_refresh();
+        task
+    }
+
+    /// A plugin file dropped on the window: the settings open on the Plugins page with its review.
+    /// Other files are ignored.
+    pub(crate) fn plugin_dropped(&mut self, file: PathBuf) -> Task<Message> {
+        if !settings_plugins::is_plugin_file(&file) {
+            return Task::none();
+        }
+        self.open_settings();
+        let shown =
+            self.settings_message(settings_ui::Message::Select(settings_ui::Category::Plugins));
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.plugins.set_path(&file);
+        }
+        Task::batch([shown, self.plugin_inspect(file)])
+    }
+
+    /// What the Plugins page shows, if the settings dialog is open on it.
+    pub(crate) fn plugin_page_refresh(&mut self) {
+        if !self
+            .settings_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.category == settings_ui::Category::Plugins)
+        {
+            return;
+        }
+        let data = self.plugin_snapshot();
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.plugins.set_data(data);
+        }
+    }
+
+    /// The plugins as the settings page shows them.
+    pub(crate) fn plugin_snapshot(&self) -> Snapshot {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let lang = crate::i18n::language();
+        let rows = self
+            .plugins
+            .list
+            .iter()
+            .map(|plugin| {
+                let manifest = &plugin.installed.manifest;
+                settings_plugins::Row {
+                    name: plugin.name().to_owned(),
+                    title: plugin::shown(plugin.title(), plugin::manifest::MAX_TITLE),
+                    version: manifest.version.clone(),
+                    author: plugin::shown(&manifest.author, plugin::manifest::MAX_AUTHOR),
+                    description: plugin::shown(
+                        manifest.description_in(lang),
+                        plugin::manifest::MAX_DESCRIPTION,
+                    ),
+                    key: plugin.installed.key.clone(),
+                    folder: settings_plugins::shown_path(&plugin.installed.dir, home.as_deref()),
+                    enabled: plugin.installed.grants.enabled,
+                    state: match &plugin.state {
+                        State::Disabled => RowState::Off,
+                        State::Running => RowState::Running,
+                        State::Failed(error) => RowState::Failed(plugin::shown(error, 200)),
+                        State::Suspended => RowState::Suspended,
+                    },
+                    requested: manifest.rights.clone(),
+                    granted: plugin.installed.grants.rights.clone(),
+                }
+            })
+            .collect();
+        let review = self.plugins.review.as_ref().map(|review| {
+            let manifest = &review.manifest;
+            settings_plugins::ReviewInfo {
+                name: manifest.name.clone(),
+                title: plugin::shown(manifest.title_in(lang), plugin::manifest::MAX_TITLE),
+                version: manifest.version.clone(),
+                author: plugin::shown(&manifest.author, plugin::manifest::MAX_AUTHOR),
+                description: plugin::shown(
+                    manifest.description_in(lang),
+                    plugin::manifest::MAX_DESCRIPTION,
+                ),
+                source: settings_plugins::shown_path(&review.source, home.as_deref()),
+                trust: review.trust.clone(),
+                installed_version: review.installed_version.clone(),
+                rights: manifest.rights.clone(),
+                defaults: self.plugin_review_defaults(),
+            }
+        });
+        let mut log = self.plugin_log();
+        log.truncate(settings_plugins::LOG_SHOWN);
+        Snapshot {
+            available: self.plugins.data_dir.is_some(),
+            off: self.plugins.off,
+            rows,
+            problems: self.plugins.problems.clone(),
+            inspecting: self.plugins.inspecting,
+            review,
+            review_error: self.plugins.review_error.clone(),
+            log,
+        }
+    }
+
     /// Reads and checks a plugin file for the install review (in the background; the module is
     /// compiled once in a runtime of its own, nothing is installed).
     pub(crate) fn plugin_inspect(&mut self, file: PathBuf) -> Task<Message> {
@@ -1009,6 +1135,7 @@ impl App {
         };
         self.plugins.review = None;
         self.plugins.review_error = None;
+        self.plugins.inspecting = true;
         Task::perform(
             updater::blocking(move || {
                 let review = install::inspect(&file, &dir)?;
@@ -1033,11 +1160,26 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// Installs the reviewed plugin with the rights `granted` (the user has seen the review: an
-    /// unsigned plugin or a changed key is called out there), then loads the plugins again.
-    pub(crate) fn plugin_install(&mut self, granted: BTreeSet<Right>) -> Task<Message> {
-        let (Some(review), Some(dir)) = (self.plugins.review.take(), self.plugins.data_dir.clone())
-        else {
+    /// Installs the reviewed plugin with the rights `granted`, then loads the plugins again. An
+    /// unsigned plugin or a changed key needs `acknowledged` (the user ticked "I trust this
+    /// plugin" in the review); without it nothing is installed.
+    pub(crate) fn plugin_install(
+        &mut self,
+        granted: BTreeSet<Right>,
+        acknowledged: bool,
+    ) -> Task<Message> {
+        let Some(dir) = self.plugins.data_dir.clone() else {
+            return Task::none();
+        };
+        if self
+            .plugins
+            .review
+            .as_ref()
+            .is_none_or(|review| review.trust.is_danger() && !acknowledged)
+        {
+            return Task::none();
+        }
+        let Some(review) = self.plugins.review.take() else {
             return Task::none();
         };
         if review.trust.is_danger() {
@@ -1670,6 +1812,99 @@ mod tests {
         assert!(app.w.plugin_hint.is_none());
         assert_eq!(app.plugins.list[0].state, State::Disabled);
         assert!(app.plugin_palette_commands().is_empty());
+    }
+
+    #[test]
+    fn the_settings_page_shows_the_plugins_and_changes_rights() {
+        use crate::settings_plugins::{Msg as PageMsg, RowState};
+        use crate::settings_ui::{Category, Message as UiMessage};
+        let mut app = app_with(&["palette", "screen.read", "pane.send"]);
+        app.plugins.list[0]
+            .installed
+            .grants
+            .rights
+            .insert(Right::ScreenRead);
+        app.plugins.list[0]
+            .installed
+            .grants
+            .rights
+            .insert(Right::PaneSend);
+        app.open_settings();
+        let _ = app.update(Message::Settings(UiMessage::Select(Category::Plugins)));
+        let data = &app.settings_dialog.as_ref().unwrap().plugins.data;
+        assert_eq!(data.rows.len(), 1);
+        assert_eq!(data.rows[0].state, RowState::Running);
+        assert!(data.rows[0].granted.contains(&Right::PaneSend));
+        assert!(!data.available, "tests have no data folder");
+        // Revoking a right on the page stops it at once (saving fails here: no folder).
+        let _ = app.update(Message::Settings(UiMessage::Plugins(PageMsg::Right(
+            "demo".into(),
+            Right::PaneSend,
+            false,
+        ))));
+        assert!(!app.plugins.list[0].installed.has(Right::PaneSend));
+        let data = &app.settings_dialog.as_ref().unwrap().plugins.data;
+        assert!(!data.rows[0].granted.contains(&Right::PaneSend));
+        // The log shows up on the page, newest first.
+        let id = app.focused().id;
+        app.plugins.list[0]
+            .installed
+            .grants
+            .rights
+            .insert(Right::PaneSend);
+        send(&mut app, id, "active", "ls");
+        let data = &app.settings_dialog.as_ref().unwrap().plugins.data;
+        assert_eq!(data.log[0].outcome, Outcome::Sent);
+        let _ = app.update(Message::Settings(UiMessage::Plugins(PageMsg::ClearLog)));
+        assert!(app.plugin_log().is_empty());
+        assert!(app
+            .settings_dialog
+            .as_ref()
+            .unwrap()
+            .plugins
+            .data
+            .log
+            .is_empty());
+    }
+
+    #[test]
+    fn an_unsigned_plugin_is_installed_only_when_acknowledged() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_with(&["palette"]);
+        app.plugins.data_dir = Some(dir.path().to_owned());
+        let manifest = fixtures::manifest("other", &["palette", "pane.send"], &["go"]);
+        let file = fixtures::unsigned(&manifest, &fixtures::echo_wasm());
+        let review = crate::plugin::install::inspect_bytes(
+            &file,
+            std::path::Path::new("/x/other.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        assert!(review.trust.is_danger());
+        let _ = app.update(Message::Plugin(Msg::Reviewed(Arc::new(Ok(review)))));
+        assert!(app.plugins.review.is_some());
+        assert_eq!(app.plugin_review_defaults(), [Right::Palette].into());
+        let snapshot = app.plugin_snapshot();
+        let shown = snapshot.review.expect("the page shows the review");
+        assert_eq!(shown.source, "/x/other.patina-plugin");
+        assert!(!shown.defaults.contains(&Right::PaneSend), "sensitive: off");
+        let _ = app.plugin_install([Right::Palette].into(), false);
+        assert!(app.plugins.review.is_some(), "not without the tick");
+        let _ = app.plugin_install([Right::Palette].into(), true);
+        assert!(app.plugins.review.is_none(), "installing");
+    }
+
+    #[test]
+    fn a_dropped_plugin_file_opens_its_review() {
+        let mut app = app_with(&["palette"]);
+        let _ = app.update(Message::Plugin(Msg::Dropped("/x/notes.txt".into())));
+        assert!(app.settings_dialog.is_none(), "other files are ignored");
+        let _ = app.update(Message::Plugin(Msg::Dropped(
+            "/x/demo.patina-plugin".into(),
+        )));
+        let dialog = app.settings_dialog.as_ref().expect("the settings open");
+        assert_eq!(dialog.category, crate::settings_ui::Category::Plugins);
+        assert_eq!(dialog.plugins.path, "/x/demo.patina-plugin");
     }
 
     #[test]

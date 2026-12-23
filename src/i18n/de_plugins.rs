@@ -234,4 +234,128 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The plugin runtime could not start: {error}",
         "Die Plugin-Laufzeit konnte nicht starten: {error}",
     ),
+    // The Plugins settings page
+    ("Plugins", "Plugins"),
+    (
+        "Plugins run in a sandbox and can only do what you allow.",
+        "Plugins laufen in einer Sandbox und dürfen nur, was du erlaubst.",
+    ),
+    (
+        "Safe mode: Patina was started with --no-plugins, no plugin runs.",
+        "Abgesicherter Modus: Patina wurde mit --no-plugins gestartet, kein Plugin läuft.",
+    ),
+    (
+        "Plugins cannot be installed: there is no home folder.",
+        "Plugins lassen sich nicht installieren: Es gibt keinen Home-Ordner.",
+    ),
+    ("Install from file", "Aus Datei installieren"),
+    (
+        "/path/to/plugin.patina-plugin",
+        "/pfad/zu/plugin.patina-plugin",
+    ),
+    ("Checking…", "Wird geprüft …"),
+    ("Load", "Laden"),
+    (
+        "Or drop the file on the window (X11 only). Nothing is installed before you confirm.",
+        "Oder zieh die Datei auf das Fenster (nur X11). Installiert wird erst, wenn du bestätigst.",
+    ),
+    (
+        "Enter the full path of a .patina-plugin file.",
+        "Gib den vollständigen Pfad einer .patina-plugin-Datei ein.",
+    ),
+    ("Powerful plugin", "Mächtiges Plugin"),
+    (
+        "Not available in this version",
+        "In dieser Version nicht verfügbar",
+    ),
+    (
+        "For commands you start: the visible text and the selection of the active pane.",
+        "Für Befehle, die du startest: der sichtbare Text und die Auswahl des aktiven Panes.",
+    ),
+    (
+        "Typed like a snippet. A live pane or several panes ask you first.",
+        "Wird wie ein Snippet eingetippt. Bei einem Live-Pane oder mehreren Panes wirst du vorher gefragt.",
+    ),
+    (
+        "This plugin asks for no rights.",
+        "Dieses Plugin verlangt keine Rechte.",
+    ),
+    ("Refused", "Abgelehnt"),
+    (
+        "Signed with the key you trusted before:",
+        "Signiert mit dem Schlüssel, dem du schon vertraut hast:",
+    ),
+    (
+        "Signed. Patina will remember this key and expect it for every update of this plugin:",
+        "Signiert. Patina merkt sich diesen Schlüssel und erwartet ihn bei jedem Update dieses Plugins:",
+    ),
+    ("This plugin is not signed.", "Dieses Plugin ist nicht signiert."),
+    (
+        "Nobody vouches that it comes from its author or was not changed on the way. Install it only if you got it from a source you trust.",
+        "Niemand bürgt dafür, dass es von seinem Autor stammt und unterwegs nicht verändert wurde. Installiere es nur, wenn du es aus einer Quelle hast, der du vertraust.",
+    ),
+    (
+        "The installed version of this plugin was signed.",
+        "Die installierte Version dieses Plugins war signiert.",
+    ),
+    ("I trust this plugin", "Ich vertraue diesem Plugin"),
+    ("The signing key changed.", "Der Signaturschlüssel hat sich geändert."),
+    (
+        "This version is signed with another key than the one you trusted. If the author did not announce a new key, someone else may have made it.",
+        "Diese Version ist mit einem anderen Schlüssel signiert als dem, dem du vertraut hast. Wenn der Autor keinen neuen Schlüssel angekündigt hat, stammt sie vielleicht von jemand anderem.",
+    ),
+    ("Trusted key:", "Vertrauter Schlüssel:"),
+    ("New key:", "Neuer Schlüssel:"),
+    ("I trust the new key", "Ich vertraue dem neuen Schlüssel"),
+    ("By {author}", "Von {author}"),
+    (
+        "Replaces the installed version {version}.",
+        "Ersetzt die installierte Version {version}.",
+    ),
+    ("File: {path}", "Datei: {path}"),
+    ("What it may do", "Was es darf"),
+    (
+        "With both rights on, this plugin can read what a pane shows and type into panes.",
+        "Mit beiden Rechten kann dieses Plugin lesen, was ein Pane zeigt, und in Panes tippen.",
+    ),
+    ("Install with new key", "Mit neuem Schlüssel installieren"),
+    ("Install anyway", "Trotzdem installieren"),
+    ("Install", "Installieren"),
+    ("Install “{name}”?", "„{name}“ installieren?"),
+    ("Running", "Läuft"),
+    ("Failed", "Fehlgeschlagen"),
+    ("Suspended", "Angehalten"),
+    (
+        "No plugins installed. Examples and how to build your own: examples/plugins in Patina's source.",
+        "Keine Plugins installiert. Beispiele und wie du eigene baust: examples/plugins im Quellcode von Patina.",
+    ),
+    ("Unsigned", "Unsigniert"),
+    ("Installed plugins", "Installierte Plugins"),
+    ("Version {version} by {author}", "Version {version} von {author}"),
+    (
+        "Could not be loaded: {error}",
+        "Konnte nicht geladen werden: {error}",
+    ),
+    (
+        "Stopped after repeated errors. Switch it off and on again to restart it.",
+        "Nach wiederholten Fehlern angehalten. Schalte es aus und wieder ein, um es neu zu starten.",
+    ),
+    ("Signed with the key:", "Signiert mit dem Schlüssel:"),
+    ("Not signed.", "Nicht signiert."),
+    ("Folder: {path}", "Ordner: {path}"),
+    ("Remove this plugin?", "Dieses Plugin entfernen?"),
+    ("Remove", "Entfernen"),
+    (
+        "Removing keeps its signing key remembered.",
+        "Beim Entfernen bleibt sein Signaturschlüssel gemerkt.",
+    ),
+    ("Plugin “{name}”", "Plugin „{name}“"),
+    ("pane {id}", "Pane {id}"),
+    ("{count}×", "{count}×"),
+    (
+        "What plugins did and what was refused, without any content: no text, no screen, no host names. Times in UTC.",
+        "Was Plugins getan haben und was abgelehnt wurde, ohne Inhalte: kein Text, kein Bildschirm, keine Hostnamen. Zeiten in UTC.",
+    ),
+    ("Nothing yet.", "Noch nichts."),
+    ("Activity", "Aktivität"),
 ];

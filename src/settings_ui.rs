@@ -36,6 +36,7 @@ use crate::settings_keys;
 use crate::settings_layouts;
 use crate::settings_meter;
 use crate::settings_pages;
+use crate::settings_plugins;
 use crate::settings_profiles;
 use crate::settings_snippets;
 use crate::theme::{self, dim, ButtonKind};
@@ -68,10 +69,11 @@ pub enum Category {
     Hosts,
     Extras,
     Keys,
+    Plugins,
 }
 
 impl Category {
-    pub const ALL: [Category; 10] = [
+    pub const ALL: [Category; 11] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -82,6 +84,7 @@ impl Category {
         Category::Hosts,
         Category::Extras,
         Category::Keys,
+        Category::Plugins,
     ];
 
     /// English name of the page (the translation key).
@@ -97,6 +100,7 @@ impl Category {
             Category::Hosts => "Hosts & Broadcast",
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
+            Category::Plugins => "Plugins",
         }
     }
 
@@ -118,6 +122,7 @@ impl Category {
             Category::Hosts => Glyph::Server,
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
+            Category::Plugins => Glyph::Bolt,
         }
     }
 }
@@ -186,6 +191,8 @@ pub enum Change {
     OnStart(crate::config::OnStart),
     /// All extras at once (each switch sends the whole set with its one change).
     Extras(crate::extras::Extras),
+    /// The master switch of the plugins.
+    PluginsEnabled(bool),
 }
 
 impl Change {
@@ -250,6 +257,7 @@ impl Change {
             }
             Change::OnStart(value) => settings.general.on_start = value,
             Change::Extras(value) => settings.extras = value,
+            Change::PluginsEnabled(value) => settings.plugins.enabled = value,
         }
         settings.clamped()
     }
@@ -292,6 +300,8 @@ pub enum Message {
     Meter(settings_meter::Msg),
     /// A message of the "Extras" page.
     Extras(settings_extras::Msg),
+    /// A message of the "Plugins" page.
+    Plugins(settings_plugins::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -305,6 +315,9 @@ pub enum Outcome {
     Close,
     /// Feed these settings into `Message::SettingsChanged`.
     Apply(Settings),
+    /// Something for the plugins (installing, removing, rights): files and the runtime are the
+    /// application's.
+    Plugins(settings_plugins::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -340,6 +353,8 @@ pub struct State {
     pub meter: settings_meter::State,
     /// State of the "Extras" page (the word separators being typed).
     pub extras: settings_extras::State,
+    /// State of the "Plugins" page (the path typed, the review, what the application shows).
+    pub plugins: settings_plugins::State,
 }
 
 impl State {
@@ -362,6 +377,7 @@ impl State {
             layouts: settings_layouts::State::new(),
             meter: settings_meter::State::new(),
             extras: settings_extras::State::default(),
+            plugins: settings_plugins::State::default(),
         }
     }
 
@@ -512,6 +528,10 @@ impl State {
                 .extras
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Plugins(msg) => self
+                .plugins
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Plugins),
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -694,6 +714,7 @@ impl State {
                 Category::Hosts => settings_hosts::view(&self.hosts, settings),
                 Category::Extras => settings_extras::view(&self.extras, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
+                Category::Plugins => settings_plugins::view(&self.plugins, settings),
             };
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys {
@@ -1944,7 +1965,8 @@ mod tests {
                 "Layouts",
                 "Hosts & Broadcast",
                 "Extras",
-                "Keyboard shortcuts"
+                "Keyboard shortcuts",
+                "Plugins"
             ]
         );
     }
