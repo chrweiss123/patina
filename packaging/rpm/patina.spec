@@ -22,6 +22,8 @@ Recommends:     libXcursor
 Recommends:     libXi
 Recommends:     libXrandr
 Recommends:     libxkbcommon-x11
+# gdbus and gsettings: follow the desktop colour scheme and animation setting.
+Recommends:     glib2
 
 %description
 Patina is a modern, lean terminal for Linux with Terminator-style split

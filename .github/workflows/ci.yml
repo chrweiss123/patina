@@ -29,6 +29,9 @@ env:
   CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
   CARGO_AUDIT_VERSION: '0.23.0'
   CARGO_AUDIT_SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+  # Release build only (job build): rustup-init of a pinned rustup version, verified checksum.
+  RUSTUP_VERSION: '1.29.4'
+  RUSTUP_INIT_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
   # Fuzzing only (jobs fuzz-build and fuzz): a dated nightly and a pinned cargo-fuzz.
   FUZZ_TOOLCHAIN: 'nightly-2026-12-15'
   CARGO_FUZZ_VERSION: '0.13.2'
@@ -48,6 +51,8 @@ jobs:
           key: test-${{ hashFiles('Cargo.lock') }}
       - name: Set up Rust
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - name: Install zsh and fish (their shell-integration tests run when present)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish
       - name: Run tests
         env:
           RUSTFLAGS: -D warnings
@@ -170,17 +175,26 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     # AlmaLinux 9 ships the oldest supported glibc; the binary therefore also
-    # runs on Ubuntu 22.04+, Debian 12+, Fedora and Arch.
-    container: almalinux:9
+    # runs on Ubuntu 22.04+, Debian 12+, Fedora and Arch. The image is pinned by digest
+    # (almalinux:9 of 2026-11-16), so a changed tag cannot change what builds the release;
+    # update the digest on purpose. The smoke tests use tags on purpose: they check the
+    # current distributions.
+    container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
     steps:
       - run: dnf install -y gcc git binutils tar gzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Rust
+      - name: Set up Rust (pinned rustup-init, verified checksum)
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
+          curl --proto '=https' --tlsv1.2 -fsSL -o rustup-init \
+            "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"
+          echo "$RUSTUP_INIT_SHA256  rustup-init" | sha256sum -c -
+          chmod +x rustup-init
+          ./rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
+          rm rustup-init
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # No cache for tag builds: a release is built from a clean tree only.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref_type != 'tag'
         with:
           path: |
             ~/.cargo/registry
@@ -373,8 +387,9 @@ jobs:
     if: github.event_name != 'schedule'
     needs: [build, package]
     runs-on: ubuntu-latest
-    # Official image with makepkg and fakeroot (base-devel); by tag like the other containers.
-    container: archlinux:base-devel
+    # Official image with makepkg and fakeroot (base-devel), pinned by digest like the build
+    # container (archlinux:base-devel of 2026-12-22; update the digest on purpose).
+    container: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

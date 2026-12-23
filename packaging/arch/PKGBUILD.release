@@ -17,6 +17,7 @@ optdepends=(
     'libxi: X11 fallback'
     'libxrandr: X11 fallback'
     'libxkbcommon-x11: X11 fallback'
+    'glib2: follow the desktop colour scheme and animation setting (gdbus, gsettings)'
 )
 conflicts=('patina-bin')
 options=('!strip' '!debug')
