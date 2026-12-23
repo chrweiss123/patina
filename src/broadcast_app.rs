@@ -218,13 +218,24 @@ impl App {
         self.pane_facts(tab, pane).live
     }
 
-    /// How many of `targets` (in any window) are shown as live, for the input line.
+    /// How many of `targets` (in any window) look live, for the input line. It is drawn with
+    /// every frame, so it does not look at the panes' processes: opened for a live host, or
+    /// its host or the host its prompt shows matches the live pattern.
     pub(crate) fn live_targets(&self, targets: &[PaneId]) -> usize {
+        let pattern = &self.settings.broadcast.live_pattern;
         targets
             .iter()
-            .filter(|id| {
-                self.tab_and_pane(**id)
-                    .is_some_and(|(tab, pane)| self.shows_live(tab, pane))
+            .filter_map(|id| self.any_pane(*id))
+            .filter(|pane| {
+                pane.live
+                    || pane
+                        .host
+                        .as_deref()
+                        .is_some_and(|host| guard::is_live(host, pattern))
+                    || pane
+                        .prompt
+                        .current()
+                        .is_some_and(|identity| guard::is_live(&identity.host, pattern))
             })
             .count()
     }
