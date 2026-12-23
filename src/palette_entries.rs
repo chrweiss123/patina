@@ -36,6 +36,8 @@ const MAX_LAYOUTS: usize = crate::layouts::MAX_LAYOUTS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Action,
+    /// Start or stop a broadcast (the broadcast menu's choices).
+    Broadcast,
     /// Start or stop recording the output of the focused pane.
     Recording,
     /// Open a new tab with a profile.
@@ -60,6 +62,7 @@ impl Kind {
     pub fn tag(self) -> Option<&'static str> {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
+            Kind::Broadcast => Some(tr("Broadcast")),
             Kind::Snippet => Some(tr("Snippet")),
             Kind::Plugin => Some(tr("Plugin")),
             Kind::Layout => Some(tr("Saved layout")),
@@ -74,6 +77,7 @@ impl Kind {
     fn english_tag(self) -> Option<&'static str> {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
+            Kind::Broadcast => Some("Broadcast"),
             Kind::Snippet => Some("Snippet"),
             Kind::Plugin => Some("Plugin"),
             Kind::Layout => Some("Saved layout"),
@@ -129,6 +133,8 @@ pub enum Command {
     CopyAsMarkdown,
     /// The focused pane goes back to the window's text size ("Zoom panes with Ctrl+mouse wheel").
     ResetPaneZoom,
+    /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).
+    Broadcast(crate::broadcast_menu::Choice),
 }
 
 /// One line of the palette.
@@ -253,6 +259,17 @@ pub struct Snapshot<'a> {
     pub scheme: SchemeSetting,
     /// The visible tab's options, for its entries (pin or unpin, ...).
     pub tab: TabState,
+    /// The visible tab's broadcast, for the broadcast entries.
+    pub broadcast: BroadcastState,
+}
+
+/// The visible tab's broadcast as its palette entries need it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BroadcastState {
+    /// The tab shows a broadcast (it can be stopped).
+    pub on: bool,
+    /// The tab belongs to a host group.
+    pub grouped: bool,
 }
 
 /// The visible tab as its palette entries need it.
@@ -326,6 +343,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     copy_markdown(snapshot, &mut entries);
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
+    broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
@@ -510,6 +528,43 @@ fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         shortcut: None,
         command: Command::ToggleRecording,
     });
+}
+
+/// The broadcast menu's choices: start a broadcast for the tab (or its group) while it has none,
+/// stop it while it has one.
+fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    use crate::broadcast_menu::Choice;
+    let state = snapshot.broadcast;
+    let mut offered: Vec<(&str, &'static str, Choice)> = Vec::new();
+    if state.on {
+        offered.push(("broadcast:stop", "Stop broadcast", Choice::Stop));
+    } else {
+        offered.push((
+            "broadcast:tab",
+            "Broadcast to all panes in this tab",
+            Choice::AllInTab,
+        ));
+        if state.grouped {
+            offered.push((
+                "broadcast:group",
+                "Broadcast to all panes of the group",
+                Choice::AllInGroup,
+            ));
+        }
+    }
+    let other = i18n::other_language();
+    for (id, english, choice) in offered {
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: id.to_owned(),
+            kind: Kind::Broadcast,
+            title: tr(english).to_owned(),
+            alt_title: Some(tr_in(other, english).to_owned()),
+            hint: None,
+            shortcut: None,
+            command: Command::Broadcast(choice),
+        });
+    }
 }
 
 /// "New tab: <profile>" for every profile, the built-in one included; the default one says so.
@@ -933,6 +988,7 @@ mod tests {
             }],
             scheme: SchemeSetting::PatinaDark,
             tab: TabState::default(),
+            broadcast: BroadcastState::default(),
         }
     }
 
@@ -1223,6 +1279,42 @@ mod tests {
             .unwrap();
         assert_eq!(tab.title, "xy");
         assert_eq!(tab.hint.as_deref(), Some("host"));
+    }
+
+    #[test]
+    fn broadcast_is_offered_as_start_or_stop_depending_on_the_tab() {
+        use crate::broadcast_menu::Choice;
+        let keymap = Keymap::default();
+        let offered = |on: bool, grouped: bool| {
+            build(&Snapshot {
+                broadcast: BroadcastState { on, grouped },
+                ..snapshot(&keymap)
+            })
+            .into_iter()
+            .filter(|entry| entry.kind == Kind::Broadcast)
+            .map(|entry| (entry.id, entry.title, entry.command))
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            offered(false, false),
+            [(
+                "broadcast:tab".to_owned(),
+                "Broadcast to all panes in this tab".to_owned(),
+                Command::Broadcast(Choice::AllInTab)
+            )]
+        );
+        let grouped = offered(false, true);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[1].2, Command::Broadcast(Choice::AllInGroup));
+        assert_eq!(
+            offered(true, true),
+            [(
+                "broadcast:stop".to_owned(),
+                "Stop broadcast".to_owned(),
+                Command::Broadcast(Choice::Stop)
+            )]
+        );
+        assert_eq!(Kind::Broadcast.tag(), Some("Broadcast"));
     }
 
     #[test]

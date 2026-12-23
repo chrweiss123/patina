@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 mod de_allsearch;
 mod de_blocks;
 mod de_broadcast;
+mod de_broadcast_menu;
 mod de_config;
 mod de_connection;
 mod de_core;
@@ -44,7 +45,7 @@ mod de_tips;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 33] = [
+const TABLES: [&[(&str, &str)]; 34] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -56,6 +57,7 @@ const TABLES: [&[(&str, &str)]; 33] = [
     de_keysui::ENTRIES,
     de_terminal::ENTRIES,
     de_broadcast::ENTRIES,
+    de_broadcast_menu::ENTRIES,
     de_hosts::ENTRIES,
     de_hostdialog::ENTRIES,
     de_picker::ENTRIES,

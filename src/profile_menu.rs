@@ -277,7 +277,7 @@ pub fn overlay<'a>(state: &'a State, anim: f32) -> Element<'a, Message> {
 
 /// A thin bar at the right edge that shows which part of the list is in view (the hint that
 /// there are more rows).
-fn scroll_bar<'a>(first: usize, shown: usize, count: usize) -> Element<'a, Message> {
+pub(crate) fn scroll_bar<'a, M: 'a>(first: usize, shown: usize, count: usize) -> Element<'a, M> {
     let t = theme::tokens();
     let track = shown as f32 * dim::menu_row_height();
     let count = count.max(1) as f32;

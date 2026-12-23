@@ -29,6 +29,7 @@ mod patina {
     pub mod blocks;
     pub mod boxdraw;
     pub mod broadcast;
+    pub mod broadcast_menu;
     pub mod changelog;
     pub mod cleantext;
     pub mod clock;

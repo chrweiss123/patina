@@ -127,6 +127,27 @@ pub fn profile_menu_origin(strip: &StripLayout) -> iced::Point {
     iced::Point::new(x, dim::header_height() - dim::space_xs())
 }
 
+/// Where the broadcast menu opens (window coordinates): below the left edge of the broadcast
+/// button in a window `window_width` wide (`wide`: the button shows the broadcast's pill), as
+/// `view` lays out the controls at the right.
+pub fn broadcast_anchor(window_width: f32, wide: bool) -> iced::Point {
+    let right = window_width
+        - dim::bar_pad_right()
+        - WINDOW_BUTTONS * dim::window_button()
+        - (dim::border_width() + 2.0 * dim::bar_divider_margin())
+        - dim::header_button()
+        - 5.0 * dim::bar_gap();
+    let width = if wide {
+        dim::broadcast_wide()
+    } else {
+        dim::header_button()
+    };
+    iced::Point::new(
+        (right - width).max(0.0),
+        dim::header_height() - dim::space_xs(),
+    )
+}
+
 /// Identifier of the scrollable tab strip of the window `window` (each window has its own: a
 /// scroll operation reaches every window).
 fn strip_id(window: u64) -> iced::widget::Id {
@@ -569,8 +590,8 @@ fn icon_button(
     tip::tip(button, help, tip::Position::Bottom)
 }
 
-/// The broadcast switch. Off: a plain icon button. On: a wide copper pill
-/// "Broadcast · 3 of 4" (receiving panes of those in scope).
+/// The broadcast button (it opens the broadcast menu). Off: a plain icon button. On: a wide
+/// copper pill "Broadcast · 3 of 4" (receiving panes of the members of the broadcast).
 fn broadcast_button(info: Option<BroadcastInfo>, keymap: &Keymap) -> Element<'static, Event> {
     let t = theme::tokens();
     let radius = dim::radius_button_large();
@@ -582,7 +603,7 @@ fn broadcast_button(info: Option<BroadcastInfo>, keymap: &Keymap) -> Element<'st
             radius,
             t.text_tertiary,
             Event::ToggleBroadcast,
-            tip::for_action("Toggle broadcast", keymap, Action::ToggleBroadcast),
+            tip::for_action("Broadcast menu", keymap, Action::ToggleBroadcast),
         );
     };
     let label = fill(

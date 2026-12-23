@@ -171,7 +171,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+L            | Open a host list (paste host names)            | `open_host_list` |
 | Ctrl+Shift+H            | Connect to host (quick picker)                 | `connect_to_host` |
 | Ctrl+Shift+P            | Command palette                                | `command_palette` |
-| Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
+| Ctrl+Shift+B            | Open the broadcast menu (Enter: start / stop)  | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 | Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
@@ -792,10 +792,20 @@ A host group opens one pane per host, each running its own program (such as
 are spread over several tabs (12 panes per tab by default), titled like
 "DNS live (1/2)". Each pane is named after its host.
 
-Broadcast sends what you type in one pane to every pane of the tab, or to
-every pane of all tabs of a group. Switch it with Ctrl+Shift+B or the
-broadcast button in the title bar (while on, it shows how many panes receive
-your input).
+Broadcast sends what you type in one pane to several panes at once.
+Ctrl+Shift+B or the broadcast button in the title bar (while on, it shows how
+many panes receive your input) opens the broadcast menu; Up / Down move,
+Enter chooses, Esc closes it:
+
+- Without a broadcast it offers "To all panes in this tab" and, in a group
+  tab, "To all panes of the group" (every pane of all its tabs). Enter right
+  away starts the group's broadcast in a group tab and the tab's otherwise.
+- While a broadcast is on, it shows "Broadcast to 3 of 4 panes", one check
+  box per pane (Space or Enter leaves a pane out or takes it back in; the menu
+  stays open) and "Stop broadcast", where Enter lands.
+- Several broadcasts can run side by side, for example one per tab; a pane
+  takes part in one at most. A pane split off a participating pane joins its
+  broadcast.
 
 - Participating panes have a copper border with a soft glow and a "Broadcast"
   pill. Click the pill (or use the context menu) to exclude a pane; it then
@@ -804,8 +814,8 @@ your input).
 - A paste goes to all participating panes. If it contains a line break, Patina
   asks first ("Paste 3 lines into 4 panes?"; Enter pastes, Esc cancels).
 - The input line (Ctrl+Shift+I) at the bottom of the tab sends its text plus
-  Enter to all participating panes. Opening it turns broadcast on; turning
-  broadcast off closes it.
+  Enter to all participating panes. Opening it starts a broadcast if the tab
+  has none (as Enter in the menu would); stopping the broadcast closes it.
 - Hosts whose names match the live pattern are marked, and dangerous commands
   ask before they reach them, see [Live hosts](#live-hosts).
 - When ssh/tsh ends in a pane opened for a host, the pane stays open with its

@@ -7,6 +7,7 @@ mod blocks;
 mod boxdraw;
 mod broadcast;
 mod broadcast_app;
+mod broadcast_menu;
 mod changelog;
 mod cleantext;
 mod clock;
@@ -583,6 +584,8 @@ struct Win {
     menu: Option<menu::State>,
     /// The menu of profiles at the "+" button while it is open.
     profile_menu: Option<profile_menu::State>,
+    /// The broadcast menu at the broadcast button while it is open.
+    broadcast_menu: Option<broadcast_menu::State>,
     /// Tab under the mouse pointer.
     hovered_tab: Option<TabId>,
     /// A tab pressed or dragged with the mouse.
@@ -674,6 +677,7 @@ impl Win {
             active: 0,
             menu: None,
             profile_menu: None,
+            broadcast_menu: None,
             hovered_tab: None,
             tab_drag: None,
             tab_menu: None,
@@ -912,6 +916,8 @@ enum Message {
     Title(titlebar::Event),
     /// A choice in (or a click outside) the menu of profiles at the "+" button.
     ProfileMenu(profile_menu::Message),
+    /// A choice in (or a click outside) the broadcast menu at the broadcast button.
+    BroadcastMenu(broadcast_menu::Message),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -2427,7 +2433,7 @@ impl App {
             Bar::NewTab => self.new_tab(),
             Bar::NewTabMenu => self.open_profile_menu(),
             Bar::OpenSettings => self.open_settings(),
-            Bar::ToggleBroadcast => self.toggle_broadcast(self.w.active),
+            Bar::ToggleBroadcast => self.open_broadcast_menu(),
             Bar::OpenSearch => return self.open_search(),
             Bar::BarPress => {
                 let now = Instant::now();
@@ -3099,6 +3105,7 @@ impl App {
                 // An open context menu closes first (Escape only closes the menu).
                 if self.w.menu.take().is_some()
                     || self.w.profile_menu.take().is_some()
+                    || self.w.broadcast_menu.take().is_some()
                     || self.w.tab_menu.take().is_some()
                 {
                     return Task::none();
@@ -3249,6 +3256,7 @@ impl App {
             }
             Message::Menu(message) => return self.menu_message(message),
             Message::ProfileMenu(message) => return self.profile_menu_message(message),
+            Message::BroadcastMenu(message) => return self.broadcast_menu_message(message),
         }
         Task::none()
     }
@@ -3381,7 +3389,7 @@ impl App {
             Action::OpenSettings => self.open_settings(),
             Action::OpenHostList => return self.open_host_dialog(),
             Action::OpenSnippets => return self.open_snippets(),
-            Action::ToggleBroadcast => self.toggle_broadcast(self.w.active),
+            Action::ToggleBroadcast => self.open_broadcast_menu(),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
@@ -3416,6 +3424,7 @@ impl App {
         self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
         self.w.menu = Some(state);
         self.w.profile_menu = None;
+        self.w.broadcast_menu = None;
         self.w.tab_menu = None;
         Task::none()
     }
@@ -3595,6 +3604,7 @@ impl App {
     /// Opens the menu of profiles below the "+" button.
     fn open_profile_menu(&mut self) {
         self.w.menu = None;
+        self.w.broadcast_menu = None;
         self.w.input_line_focused = false;
         let origin = titlebar::profile_menu_origin(&self.strip());
         self.w.profile_menu = Some(
@@ -3910,6 +3920,9 @@ impl App {
         if let Some(task) = self.profile_menu_key(key, modifiers) {
             return task;
         }
+        if let Some(task) = self.broadcast_menu_key(key, modifiers) {
+            return task;
+        }
         if let Some(task) = self.tab_menu_key(key, modifiers) {
             return task;
         }
@@ -3931,7 +3944,9 @@ impl App {
             return Task::none();
         }
         if !is_modifier
-            && (self.w.profile_menu.take().is_some() || self.w.tab_menu.take().is_some())
+            && (self.w.profile_menu.take().is_some()
+                || self.w.broadcast_menu.take().is_some()
+                || self.w.tab_menu.take().is_some())
         {
             return Task::none();
         }
@@ -5139,6 +5154,11 @@ impl App {
                 profile_menu::overlay(state, appear(anim::Key::Menu)).map(Message::ProfileMenu),
             );
         }
+        if let Some(state) = &win.broadcast_menu {
+            layers.push(
+                broadcast_menu::overlay(state, appear(anim::Key::Menu)).map(Message::BroadcastMenu),
+            );
+        }
         if let Some(card) = self.meter_card(win) {
             layers.push(card);
         }
@@ -5868,6 +5888,7 @@ impl App {
         };
         self.w.menu = None;
         self.w.profile_menu = None;
+        self.w.broadcast_menu = None;
         self.w.input_line_focused = false;
         self.finish_tab_rename(true);
         self.w.tab_drag = None;
@@ -6930,14 +6951,6 @@ impl App {
         }
     }
 
-    /// Switches broadcast for tab `index` (and all tabs of its group).
-    fn toggle_broadcast(&mut self, index: usize) {
-        if let Some(tab) = self.w.tabs.get(index) {
-            let on = !tab.broadcasting();
-            self.set_broadcast(index, on);
-        }
-    }
-
     /// Opens or closes the input line of the visible tab. Opening it turns
     /// broadcast on, since the line only sends to participating panes.
     fn toggle_input_line(&mut self) -> Task<Message> {
@@ -7535,6 +7548,10 @@ impl App {
                 })
                 .collect(),
             scheme: self.settings.appearance.scheme,
+            broadcast: palette_entries::BroadcastState {
+                on: self.tab().ring().is_some(),
+                grouped: self.tab().group.is_some(),
+            },
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -7734,6 +7751,7 @@ impl App {
                 let id = self.focused().id;
                 self.toggle_recording(id)
             }
+            Command::Broadcast(choice) => self.broadcast_choice(choice),
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;
@@ -8548,7 +8566,10 @@ impl App {
         let mut keys = Vec::new();
         let flags = [
             (
-                self.w.menu.is_some() || self.w.profile_menu.is_some() || self.w.tab_menu.is_some(),
+                self.w.menu.is_some()
+                    || self.w.profile_menu.is_some()
+                    || self.w.broadcast_menu.is_some()
+                    || self.w.tab_menu.is_some(),
                 Key::Menu,
             ),
             (self.w.pending_close.is_some(), Key::CloseConfirm),
@@ -9034,6 +9055,18 @@ mod tests {
             Modifiers::CTRL | Modifiers::SHIFT,
             None,
         ));
+    }
+
+    /// Ctrl+Shift+B and Enter on the broadcast menu's default row: starts or stops the
+    /// broadcast of the tab (or its group), like the shortcut did before it had a menu.
+    fn toggle_broadcast(app: &mut App) {
+        chord(app, "B");
+        assert!(
+            app.w.broadcast_menu.is_some(),
+            "the shortcut opens the menu"
+        );
+        enter(app);
+        assert!(app.w.broadcast_menu.is_none());
     }
 
     fn alt_arrow(app: &mut App, named: Named) {
@@ -12966,7 +12999,7 @@ mod tests {
         assert!(wait_for_all(&app, &ids, "all-4"));
 
         // Broadcast off: back to a single pane.
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         assert!(!app.w.tabs[1].broadcasting());
         type_text(&mut app, "echo one-$((3+3))");
         enter(&mut app);
@@ -13019,7 +13052,7 @@ mod tests {
         let mut app = app_with_group(13, false);
         assert_eq!(app.input_targets(Origin::Typed(app.focused().id)).len(), 1);
         // Ctrl+Shift+B in a group tab switches all tabs of the group, not the others.
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         assert!(app.w.tabs[1].broadcasting() && app.w.tabs[2].broadcasting());
         assert!(!app.w.tabs[0].broadcasting());
         let source = app.focused().id;
@@ -13045,9 +13078,12 @@ mod tests {
             },
         ));
         assert_eq!(app.w.menu.and_then(|m| m.broadcast), Some((other, true)));
-        // The header bar button switches the group off again, from its second tab too.
+        // The header bar button opens the menu, whose Stop ends the group's broadcast, from
+        // its second tab too.
         app.select_tab(2);
         let _ = app.update(Message::Title(titlebar::Event::ToggleBroadcast));
+        assert!(app.w.broadcast_menu.is_some() && app.w.tabs[1].broadcasting());
+        enter(&mut app);
         assert!(!app.w.tabs[1].broadcasting() && !app.w.tabs[2].broadcasting());
         let _ = app.update(Message::View(
             other,
@@ -13060,7 +13096,7 @@ mod tests {
         // A plain tab broadcasts on its own.
         app.select_tab(0);
         app.split_focused(Axis::Vertical);
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         assert!(app.w.tabs[0].broadcasting() && !app.w.tabs[1].broadcasting());
         assert_eq!(app.input_targets(Origin::Typed(app.focused().id)).len(), 2);
     }
@@ -13104,7 +13140,7 @@ mod tests {
         assert!(app.w.pending_paste.is_none());
 
         // Without broadcast a multi-line paste is a normal paste.
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         let _ = app.update(Message::Paste(Some("echo np-$((4+5))\n".to_owned())));
         assert!(app.w.pending_paste.is_none());
         assert!(wait_for_all(&app, &[ids[0]], "np-9"));
@@ -13197,7 +13233,7 @@ mod tests {
         let _ = app.update(Message::View(ids[1], ViewEvent::Select(start)));
         assert!(!app.w.input_line_focused);
         // Broadcast off closes the line.
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         assert!(app.w.tabs[1].input_line.is_none());
         assert!(app
             .input_targets(Origin::InputLine(app.tab().id))
@@ -14771,7 +14807,7 @@ mod tests {
             .iter()
             .map(|(_, p)| (p.session.window_size().num_cols, p.area))
             .collect();
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         chord(&mut app, "X");
         let _ = app.view();
         let after: Vec<_> = app
@@ -14947,7 +14983,7 @@ mod tests {
             chord(&mut app, "X");
             let _ = app.view();
             // With a broadcast pill, a live mark and a name next to the maximised pill.
-            chord(&mut app, "B");
+            toggle_broadcast(&mut app);
             app.focused_mut().live = true;
             app.focused_mut().name = Some("web".into());
             let _ = app.view();
@@ -18270,7 +18306,7 @@ mod tests {
         assert!(wait_for_all(&app, &ids[..1], "nb2"));
         assert!(stays_silent(&app, &ids[1..], "nb2"));
         // An excluded pane in a broadcasting tab talks to itself only.
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[0])));
         snip(&mut app, "Solo", "echo ex-$((1+1))", true);
         let _ = insert(&mut app, "Solo");
