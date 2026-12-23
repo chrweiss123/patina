@@ -48,6 +48,44 @@ pub(crate) fn in_window(id: iced::window::Id, message: Message) -> Message {
     Message::In(id, Box::new(message))
 }
 
+/// The answer `message` of work the window `key` started, tagged with that window if it is
+/// one of its own (a paste, a dialog's or card's answer, a focus query): `route` would otherwise
+/// give it to the current window, which on Wayland need not be the one the user works in (a
+/// tab was moved, the focus did not follow). Messages of a pane, of the settings dialog and of
+/// the whole app stay as they are.
+pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
+    let own = matches!(
+        message,
+        Message::Paste(_)
+            | Message::TabRenameFocus(_)
+            | Message::HostDialog(_)
+            | Message::Picker(_)
+            | Message::Palette(_)
+            | Message::AllSearch(_)
+            | Message::SnippetCard(_)
+            | Message::LinkCard(_)
+            | Message::SnippetScope(_)
+            | Message::WhatsNew(_)
+            | Message::Menu(_)
+            | Message::TabMenu(_)
+            | Message::ProfileMenu(_)
+            | Message::CloseConfirm(_)
+    );
+    if own {
+        Message::For(key, Box::new(message))
+    } else {
+        message
+    }
+}
+
+/// The size and maximised state the session saved for the first window: that of the first
+/// window that is not the dropdown window (its tabs open in the first window).
+pub(crate) fn boot_window(snapshot: &session_state::Snapshot) -> Option<(Size, bool)> {
+    let part = snapshot.windows.iter().find(|part| !part.dropdown)?;
+    let size = Size::new(part.width?, part.height?);
+    (size.width > 0.0 && size.height > 0.0).then_some((size, part.maximized))
+}
+
 /// The tabs of every window, mutable (`w` and `parked` of the app, so its other fields stay
 /// usable meanwhile).
 pub(crate) fn all_tabs_mut<'a>(
@@ -243,7 +281,9 @@ impl App {
         if self.w.dropdown {
             scaled_size(crate::INITIAL_SIZE)
         } else {
-            Size::new(self.w.window_width, self.w.window_height)
+            self.w
+                .normal_size
+                .unwrap_or(Size::new(self.w.window_width, self.w.window_height))
         }
     }
 
@@ -264,6 +304,7 @@ impl App {
         self.next_win += 1;
         let mut win = Win::new(key);
         (win.window_width, win.window_height) = (size.width, size.height);
+        win.normal_size = Some(size);
         win.active = if active < tabs.len() { active } else { 0 };
         win.anim_seen.active = tabs
             .get(win.active)
@@ -627,8 +668,29 @@ impl App {
         if let Some(dialog) = &self.w.host_dialog {
             return dialog.refocus().map(Message::HostDialog);
         }
-        self.refocus_open_field()
-            .unwrap_or_else(|| self.focus_search())
+        if let Some(card) = &self.w.snippet_card {
+            return card.focus_first().map(Message::SnippetCard);
+        }
+        match self.refocus_target() {
+            Some(id) => iced::widget::operation::focus(id),
+            None => Task::none(),
+        }
+    }
+
+    /// The field `refocus_window` gives the focus to. Under a question, a dialog or a card the
+    /// fields behind it stay without the focus (what is typed must not land there): only the
+    /// field of the card itself, if it has one.
+    pub(crate) fn refocus_target(&self) -> Option<iced::widget::Id> {
+        let modal = self.dialog_open()
+            || self.w.picker.is_some()
+            || self.w.palette.is_some()
+            || self.w.all_search.is_some();
+        if modal {
+            return self.search_focus_target();
+        }
+        self.open_field()
+            .cloned()
+            .or_else(|| self.search_focus_target())
     }
 
     /// Tests (and stress tests): opens a window as the new-window shortcut does and returns its
@@ -691,11 +753,14 @@ impl Win {
     /// What the session keeps of the window besides its tabs.
     pub(crate) fn snap(&self) -> session_state::WindowSnap {
         let side = |value: f32| (value > 0.0).then_some(value);
+        let size = self
+            .normal_size
+            .unwrap_or(Size::new(self.window_width, self.window_height));
         session_state::WindowSnap {
             tabs: self.tabs.len(),
             active: self.active,
-            width: side(self.window_width),
-            height: side(self.window_height),
+            width: side(size.width),
+            height: side(size.height),
             maximized: self.maximized,
             dropdown: self.dropdown,
         }
@@ -1353,5 +1418,138 @@ mod tests {
         assert_eq!(app.title_of(id), "build");
         let _ = app.view_of(id);
         let _ = app.view_of(iced::window::Id::unique());
+    }
+
+    // Stage-5 review findings.
+
+    #[test]
+    fn a_paste_goes_to_the_window_that_asked_for_it() {
+        let (mut app, first, second) = two_windows();
+        app.make_current(first);
+        app.make_acting(first);
+        let _ = app.run_action(crate::keymap::Action::SplitBeside);
+        app.w.tabs[0].broadcast = true;
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let moved = app.w.tabs[1].id;
+        let _ = app.move_tab_to(moved, Some(second), None);
+        app.make_acting(app.current);
+        assert_eq!(app.current, second, "the window the tab went to is current");
+        for win in std::iter::once(&mut app.w).chain(app.parked.iter_mut()) {
+            win.focused = win.key == first;
+        }
+        // The clipboard answer of the shortcut pressed in window 1 carries window 1.
+        let answer = for_window(first, Message::Paste(Some("a\nb\n".into())));
+        assert!(matches!(answer, Message::For(key, _) if key == first));
+        let _ = app.update(answer);
+        assert!(app.win(first).unwrap().pending_paste.is_some());
+        assert!(app.win(second).unwrap().pending_paste.is_none());
+        // Answers for a window that is gone are dropped; those of the whole app stay as they are.
+        assert!(app
+            .route(Message::For(WinKey(999), Box::new(Message::Paste(None))))
+            .is_none());
+        assert!(matches!(
+            app.route(Message::For(first, Box::new(Message::Paste(None)))),
+            Some((key, Message::Paste(None))) if key == first
+        ));
+        assert!(matches!(
+            for_window(first, Message::Housekeeping),
+            Message::Housekeeping
+        ));
+    }
+
+    #[test]
+    fn focusing_a_window_leaves_the_fields_under_a_dialog_alone() {
+        let (mut app, first, _second) = two_windows();
+        app.make_current(first);
+        app.make_acting(first);
+        let _ = app.run_action(crate::keymap::Action::Search);
+        let search = app.focused().search.as_ref().unwrap().id.clone();
+        assert_eq!(app.refocus_target(), Some(search.clone()));
+        app.open_settings();
+        assert_eq!(
+            app.refocus_target(),
+            None,
+            "not the search field behind the settings"
+        );
+        let _ = app.close_settings();
+        assert_eq!(app.refocus_target(), Some(search.clone()));
+        let _ = app.run_action(crate::keymap::Action::SearchAllPanes);
+        let card = app.w.all_search.as_ref().unwrap().input_id.clone();
+        assert_eq!(app.refocus_target(), Some(card), "the card's own field");
+        app.w.all_search = None;
+        assert_eq!(app.refocus_target(), Some(search));
+    }
+
+    #[test]
+    fn output_in_a_background_window_leaves_the_blink_phase_alone() {
+        use crate::terminal_settings::{Blink, BLINK_INTERVAL};
+        let (mut app, first, second) = two_windows();
+        app.make_current(first);
+        app.make_acting(first);
+        for win in std::iter::once(&mut app.w).chain(app.parked.iter_mut()) {
+            win.focused = win.key == first;
+        }
+        let now = std::time::Instant::now();
+        app.fx.blink = Blink::new(now.checked_sub(BLINK_INTERVAL).unwrap_or(now));
+        app.fx.blink.tick(now);
+        assert!(!app.fx.blink.is_on());
+        let background = first_pane(&app, second);
+        let _ = app.update(Message::Term(background, crate::TermEvent::Wakeup));
+        assert!(!app.fx.blink.is_on(), "another window's output");
+        let own = first_pane(&app, first);
+        let _ = app.update(Message::Term(own, crate::TermEvent::Wakeup));
+        assert!(
+            app.fx.blink.is_on(),
+            "output in the focused window restarts it"
+        );
+    }
+
+    #[test]
+    fn only_the_current_window_moves_the_text_focus() {
+        let (mut app, first, second) = two_windows();
+        app.make_acting(first);
+        assert!(!app.takes_text_focus());
+        app.make_acting(second);
+        assert!(app.takes_text_focus());
+    }
+
+    #[test]
+    fn the_first_window_opens_as_saved_and_keeps_its_size_while_maximised() {
+        use crate::session_state::{Snapshot, WindowSnap};
+        let part = |width: f32, maximized, dropdown| WindowSnap {
+            tabs: 1,
+            active: 0,
+            width: Some(width),
+            height: Some(500.0),
+            maximized,
+            dropdown,
+        };
+        let mut snapshot = Snapshot::new(0, Vec::new());
+        snapshot.windows = vec![part(700.0, false, true), part(900.0, true, false)];
+        assert_eq!(
+            boot_window(&snapshot),
+            Some((Size::new(900.0, 500.0), true)),
+            "the dropdown window is not the first window"
+        );
+        snapshot.windows.clear();
+        assert_eq!(boot_window(&snapshot), None);
+
+        let mut app = app();
+        let resized = |app: &mut App, width: f32, maximized| {
+            let _ = app.update(Message::WindowResized(Size::new(width, 600.0)));
+            let _ = app.update(Message::Maximized(maximized));
+        };
+        resized(&mut app, 1000.0, false);
+        resized(&mut app, 3000.0, true);
+        assert_eq!(app.w.window_width, 3000.0);
+        assert_eq!(
+            app.w.snap().width,
+            Some(1000.0),
+            "the size before maximising"
+        );
+        assert_eq!(app.new_window_size(), Size::new(1000.0, 600.0));
+        resized(&mut app, 1000.0, false);
+        resized(&mut app, 1100.0, false);
+        assert_eq!(app.w.snap().width, Some(1100.0));
     }
 }

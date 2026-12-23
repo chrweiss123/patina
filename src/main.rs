@@ -499,6 +499,10 @@ struct Win {
     window_width: f32,
     window_height: f32,
     maximized: bool,
+    /// The size while not maximised (what the session keeps); the one before the last resize
+    /// (a resize that maximises is undone in `normal_size` once it is known to be one).
+    normal_size: Option<Size>,
+    size_before: Option<Size>,
     /// Time of the last press on the empty title bar (double click).
     last_bar_press: Option<Instant>,
     /// Horizontal scroll offset of the tab strip.
@@ -562,6 +566,8 @@ impl Win {
             pending_close: None,
             pane_drag: None,
             window_width: scaled_size(INITIAL_SIZE).width,
+            normal_size: None,
+            size_before: None,
             window_height: scaled_size(INITIAL_SIZE).height,
             maximized: false,
             last_bar_press: None,
@@ -608,6 +614,8 @@ struct App {
     last_monitor: Option<Size>,
     /// The window system's scale factor as last asked (X11: places the dropdown window).
     last_scale: f32,
+    /// The size and maximised state of the first window as the session saved them.
+    boot_window: Option<(Size, bool)>,
     /// Pane IDs are unique across all tabs.
     next_id: PaneId,
     next_tab_id: TabId,
@@ -959,9 +967,24 @@ impl App {
         // The system's animation setting is asked once now, in the background.
         let system = app.check_system_animations(Instant::now());
         // The first window; the launcher's startup notification ends once it exists.
-        let (id, open) = iced::window::open(Self::window_settings(scaled_size(INITIAL_SIZE)));
+        let (size, maximized) = app
+            .boot_window
+            .unwrap_or((scaled_size(INITIAL_SIZE), false));
+        let (id, open) = iced::window::open(Self::window_settings(size));
         app.w.window = Some(id);
-        let open = open.then(|id| Task::batch([startup::finish_for(id), Self::ask_monitor(id)]));
+        (app.w.window_width, app.w.window_height) = (size.width, size.height);
+        app.w.normal_size = Some(size);
+        let open = open.then(move |id| {
+            Task::batch([
+                startup::finish_for(id),
+                Self::ask_monitor(id),
+                if maximized {
+                    iced::window::maximize(id, true)
+                } else {
+                    Task::none()
+                },
+            ])
+        });
         #[cfg(debug_assertions)]
         let open = Task::batch([open, app.debug_windows()]);
         let toggle = if toggle {
@@ -1137,6 +1160,7 @@ impl App {
             pending_tear: None,
             last_monitor: None,
             last_scale: 1.0,
+            boot_window: None,
             next_id: 1,
             next_tab_id: 1,
             tx,
@@ -1233,6 +1257,7 @@ impl App {
             let restored = app.restore_tabs(snapshot, size);
             // The tabs of the other windows go to windows of their own.
             windows = app.restore_windows(first, &restored, snapshot);
+            app.boot_window = windows::boot_window(snapshot);
             app.last_saved = Some(snapshot.clone());
             log::info!(
                 "session restored: {} of {} tab(s) opened",
@@ -2177,7 +2202,11 @@ impl App {
         };
         self.make_acting(target);
         focus::set_window(self.w.key.0);
-        let task = self.update_acting(message);
+        let acting = self.w.key;
+        // What the work started now answers belongs to this window, whichever is current then.
+        let task = self
+            .update_acting(message)
+            .map(move |message| windows::for_window(acting, message));
         // Between messages the current window is the acting one.
         let current = self.current;
         self.make_acting(current);
@@ -2211,11 +2240,19 @@ impl App {
         if before == after {
             return task;
         }
-        Task::batch([
-            task,
-            self.scroll_active_tab_into_view(),
-            self.focus_search(),
-        ])
+        // The focus moves in every window (iced): a window in the background leaves it alone.
+        let focus = if self.takes_text_focus() {
+            self.focus_search()
+        } else {
+            Task::none()
+        };
+        Task::batch([task, self.scroll_active_tab_into_view(), focus])
+    }
+
+    /// Whether the acting window may move the keyboard focus between text fields: only the
+    /// current one (a focus operation reaches the fields of every window).
+    fn takes_text_focus(&self) -> bool {
+        self.w.key == self.current
     }
 
     /// The smallest window size follows the interface scale (the header bar needs
@@ -2531,10 +2568,13 @@ impl App {
                         let _ = self.stop_recording(id);
                     }
                 }
-                // Output in the focused pane restarts the cursor blink.
+                // Output in the focused pane restarts the cursor blink; the phase is shared, so
+                // only that of the window with the keyboard focus counts.
                 if matches!(event, TermEvent::Wakeup)
                     && index == self.w.active
                     && handle == self.w.tabs[index].focus
+                    && self.w.key == self.current
+                    && self.w.focused
                 {
                     self.restart_blink();
                 }
@@ -2854,6 +2894,10 @@ impl App {
             Message::WindowResized(size) => {
                 self.w.window_width = size.width;
                 self.w.window_height = size.height;
+                if !self.w.maximized {
+                    self.w.size_before = self.w.normal_size;
+                    self.w.normal_size = Some(size);
+                }
                 if let Some(palette) = &mut self.w.palette {
                     palette.set_visible(palette::visible_rows(size));
                 }
@@ -2865,7 +2909,15 @@ impl App {
                         .map(move |maximized| in_window(id, Message::Maximized(maximized)))
                 });
             }
-            Message::Maximized(maximized) => self.w.maximized = maximized,
+            Message::Maximized(maximized) => {
+                // The resize just before was the maximising one: the size before it is kept.
+                if maximized && !self.w.maximized {
+                    if let Some(before) = self.w.size_before {
+                        self.w.normal_size = Some(before);
+                    }
+                }
+                self.w.maximized = maximized;
+            }
             Message::Menu(message) => return self.menu_message(message),
             Message::ProfileMenu(message) => return self.profile_menu_message(message),
         }
@@ -3094,21 +3146,25 @@ impl App {
     /// search bar, the broadcast input line that has the keys), the task that gives it the
     /// keyboard focus back; `None` without one.
     fn refocus_open_field(&self) -> Option<Task<Message>> {
+        self.open_field()
+            .map(|id| iced::widget::operation::focus(id.clone()))
+    }
+
+    /// The open input field `refocus_open_field` gives the focus back to.
+    fn open_field(&self) -> Option<&iced::widget::Id> {
         let pane = self.focused();
         let line = self
             .w
             .input_line_focused
             .then(|| self.tab().input_line.as_ref().map(|line| &line.id))
             .flatten();
-        let id = self
-            .w
+        self.w
             .tab_rename
             .as_ref()
             .map(|(_, rename)| &rename.id)
             .or(pane.rename.as_ref().map(|rename| &rename.id))
             .or(pane.search.as_ref().map(|search| &search.id))
-            .or(line)?;
-        Some(iced::widget::operation::focus(id.clone()))
+            .or(line)
     }
 
     /// Types the readline sequence of a word editing action into the focused
@@ -4345,7 +4401,8 @@ impl App {
                 cache: &pane.cache,
                 metrics: self.metrics,
                 focused,
-                cursor_visible: self.fx.blink.is_on(),
+                // A window without the keyboard focus draws its cursor steady.
+                cursor_visible: self.fx.blink.is_on() || !win.focused,
                 highlight: pane
                     .search
                     .as_ref()
@@ -5624,7 +5681,13 @@ impl App {
         // Cancel (the first button) has the focus; Enter keeps everything.
         self.w.confirm_focus = focus::Ring::starting_at(0);
         focus::clear(focus::Scope::CloseConfirm);
-        Task::batch([focus::release_text(), settings])
+        // Fields of a window in the background have no focus to give away.
+        let release = if self.takes_text_focus() {
+            focus::release_text()
+        } else {
+            Task::none()
+        };
+        Task::batch([release, settings])
     }
 
     fn close_confirm_message(&mut self, answer: tabmenu::CloseMsg) -> Task<Message> {

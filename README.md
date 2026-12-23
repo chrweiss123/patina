@@ -1163,8 +1163,9 @@ protection.
 
 ## Session
 
-Patina remembers the windows (size and maximised), their tabs (order and
-active tab), the split layout including
+Patina remembers the windows (with several windows also their size and
+whether they were maximised), their tabs (order and active tab), the split
+layout including
 the divider ratios, the working directory, name and profile name of each pane, and the
 title of group tabs (see [Groups and broadcast](#groups-and-broadcast)).
 Screen contents are never saved.
