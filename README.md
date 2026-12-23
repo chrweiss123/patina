@@ -1207,8 +1207,8 @@ Settings → **Plugins**:
   Select one to change its rights and servers, set, change or remove its token,
   see its key and folder, or remove it (its key stays remembered).
 * **Activity**: the newest entries of the action log (time, plugin, right,
-  pane, result, and server, status and size of network requests; never any
-  content), with "Clear".
+  pane, result, and server, status and size of network requests and whether
+  the token went along; never any content), with "Clear".
 
 ### Writing plugins
 
