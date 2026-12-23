@@ -106,6 +106,10 @@ pub(crate) struct Harness {
     commands: u64,
     /// Markers (see `start`) that arrived and nobody waited for yet.
     markers: HashSet<String>,
+    /// Titles the output set (markers aside), each checked as the pane took it: how many,
+    /// and the first one that kept a hidden character.
+    titles_checked: usize,
+    bad_title: Option<String>,
     pub scale: f64,
     /// Extra numbers for the report line (name, value).
     pub notes: Vec<(&'static str, serde_json::Value)>,
@@ -150,6 +154,8 @@ impl Harness {
             },
             commands: 0,
             markers: HashSet::new(),
+            titles_checked: 0,
+            bad_title: None,
             scale: scale(),
             notes: Vec::new(),
         }
@@ -187,13 +193,20 @@ impl Harness {
                         let Some(event) = crate::term_event(event) else {
                             continue;
                         };
+                        let mut output_title = false;
                         if let TermEvent::Title(title) = &event {
                             if title.starts_with(MARKER) {
                                 self.markers.insert(title.clone());
+                            } else {
+                                output_title = true;
                             }
                         }
                         finished |= done(&self.app, Some((id, &event)));
                         let _ = self.app.update(Message::Term(id, event));
+                        // Checked now: the next marker replaces the title.
+                        if output_title {
+                            self.check_title_taken(id);
+                        }
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Closed) => return Err("the event channel closed".into()),
@@ -303,12 +316,26 @@ impl Harness {
     }
 
     /// The title of `pane` holds no control characters (it is sanitised).
-    pub fn check_title(&self, pane: PaneId) -> Result<(), String> {
-        let pane = self.pane(pane).ok_or("the pane is gone")?;
-        if pane.title.chars().any(char::is_control) {
+    /// After the output set a title: the pane's title must hold no hidden character.
+    fn check_title_taken(&mut self, id: PaneId) {
+        let Some(title) = self.pane(id).map(|pane| pane.title.clone()) else {
+            return;
+        };
+        self.titles_checked += 1;
+        if self.bad_title.is_none() && title.chars().any(crate::cleantext::is_hidden) {
+            self.bad_title = Some(title);
+        }
+    }
+
+    /// The titles the output set so far were clean; `at_least`: how many must have come.
+    pub fn check_titles(&self, at_least: usize) -> Result<(), String> {
+        if let Some(title) = &self.bad_title {
+            return Err(format!("the title {title:?} holds hidden characters"));
+        }
+        if self.titles_checked < at_least {
             return Err(format!(
-                "the title {:?} holds control characters",
-                pane.title
+                "{} title(s) from the output reached the pane, {at_least} expected",
+                self.titles_checked
             ));
         }
         Ok(())

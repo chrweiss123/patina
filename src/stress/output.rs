@@ -52,13 +52,13 @@ pub(crate) mod binary {
         let pane = h.focused();
         let bytes = payload::garbage(index as u64 + 1, h.n(16 * MIB));
         h.cat(pane, "garbage", &bytes)?;
-        h.check_title(pane)
+        h.check_titles(0)
     }
 }
 
 /// 16 MiB per round made of the parts of escape sequences: every parser state, huge
-/// parameters, strings that never end. OSC 52 never reaches the clipboard (the event is
-/// dropped, see `term_event`), and titles stay sanitised.
+/// parameters, strings that never end, and titles with control characters: every title the
+/// output sets is checked as the pane takes it (see `Harness::check_titles`).
 pub(crate) mod structured {
     use super::*;
 
@@ -77,7 +77,8 @@ pub(crate) mod structured {
         bytes.extend_from_slice(b"\x1b]52;c;c2VjcmV0\x07\x1b]2;bad\x01\x7ftitle\x07");
         bytes.extend(payload::structured(index as u64 + 200, h.n(MIB)));
         h.cat(pane, "structured", &bytes)?;
-        h.check_title(pane)
+        // At least the hostile title of each round came through (cleaned).
+        h.check_titles(index + 1)
     }
 }
 
