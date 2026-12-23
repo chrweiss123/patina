@@ -706,6 +706,36 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_file_opened_meanwhile_takes_the_place_of_the_imported_plugin() {
+        let dir = TempDir::new();
+        let file = dir.0.join("other.patina-export");
+        let mut app = app();
+        app.plugins.data_dir = Some(dir.0.join("plugins"));
+        let plugins = vec![
+            plugin_import("alpha", &["palette"], &[]),
+            plugin_import("beta", &["palette"], &[]),
+        ];
+        imported_plugins(&mut app, &file, plugins.clone());
+        reviewed(&mut app, &plugins[0], &file);
+        assert!(app.plugins.imported.is_some());
+        // A plugin file opened now replaces the review of the imported plugin.
+        let _ = app.plugin_request(settings_plugins::Request::Inspect(
+            dir.0.join("mine.patina-plugin"),
+        ));
+        assert!(app.plugins.inspecting && app.plugins.imported.is_none());
+        // Its error is not reported as the imported plugin's; the next imported plugin follows.
+        let _ = app.update(Message::Plugin(plugin_app::Msg::Reviewed(Arc::new(Err(
+            "not a plugin file".into(),
+        )))));
+        assert!(!app
+            .notices
+            .iter()
+            .any(|notice| notice.contains("not a plugin file")));
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("beta"));
+        assert!(app.plugins.inspecting && app.plugins.imported.is_some());
+    }
+
+    #[test]
     fn without_a_plugins_folder_no_plugin_is_reviewed() {
         let dir = TempDir::new();
         let mut app = app();
