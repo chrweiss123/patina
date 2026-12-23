@@ -5,8 +5,8 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     ("One Patina for all windows", "Ein Patina für alle Fenster"),
     (
-        "Starting Patina again opens a window in the running one. Applies from the next start.",
-        "Ein erneuter Start von Patina öffnet ein Fenster im laufenden. Gilt ab dem nächsten Start.",
+        "Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window). Applies from the next start.",
+        "Ein erneuter Start von Patina öffnet ein Fenster im laufenden (patina --toggle erreicht immer das Patina mit dem Dropdown-Fenster). Gilt ab dem nächsten Start.",
     ),
     ("Dropdown window", "Dropdown-Fenster"),
     ("Follow", "Folgen"),

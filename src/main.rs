@@ -289,11 +289,10 @@ fn main() -> iced::Result {
     // crash reports) and ends.
     let mut socket = None;
     let mut standalone = None;
-    if !new_instance
-        && early
-            .as_ref()
-            .is_none_or(|settings| settings.general.single_instance)
-    {
+    let single_instance = early
+        .as_ref()
+        .is_none_or(|settings| settings.general.single_instance);
+    if instance::uses_socket(toggle, new_instance, single_instance) {
         let command = if toggle {
             instance::Command::ToggleDropdown
         } else {

@@ -267,6 +267,15 @@ pub fn request_from_env(command: Command) -> Request {
 // The socket
 // ---------------------------------------------------------------------------
 
+/// Whether this start goes through the instance socket (`start`): it hands its request to a
+/// running Patina, or becomes the one that serves the socket. `--new-instance` never does. With
+/// "One Patina for all windows" (`single_instance`) every start does; without it only
+/// `--toggle`: the dropdown window belongs to one Patina, and the next `--toggle` has to reach
+/// that one to hide it (plain starts still get a Patina of their own).
+pub fn uses_socket(toggle: bool, new_instance: bool, single_instance: bool) -> bool {
+    !new_instance && (toggle || single_instance)
+}
+
 /// What this start is.
 pub enum Role {
     /// The first Patina: it listens for the requests of later starts.
@@ -615,6 +624,24 @@ pub fn requests() -> impl Stream<Item = Request> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dropdown_toggle_uses_the_socket_also_without_single_instance() {
+        // (toggle, new_instance, single_instance)
+        assert!(uses_socket(false, false, true));
+        assert!(uses_socket(true, false, true));
+        assert!(
+            uses_socket(true, false, false),
+            "--toggle reaches the dropdown's Patina"
+        );
+        assert!(
+            !uses_socket(false, false, false),
+            "a plain start runs on its own"
+        );
+        assert!(!uses_socket(true, true, true));
+        assert!(!uses_socket(true, true, false));
+        assert!(!uses_socket(false, true, true));
+    }
     use crate::test_dir::TempDir;
 
     fn request(text: &str) -> Result<Request, ParseError> {

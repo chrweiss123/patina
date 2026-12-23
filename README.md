@@ -674,6 +674,8 @@ local = true                               # panes without a remote host
   Patina (in the folder it was started in) instead of a second program.
   `patina --new-instance` starts a separate Patina; **Settings, General, One
   Patina for all windows** (`general.single_instance`) turns this off.
+  `patina --toggle` reaches the running Patina either way (only that one has
+  the dropdown window).
 * `patina --toggle` shows and hides the **dropdown window**: a Patina window
   at the top of the screen with tabs of its own. It starts Patina if it is not
   running. Its close button and minimise button hide it, its tabs keep

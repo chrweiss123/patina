@@ -522,7 +522,7 @@ pub fn general(settings: &Settings) -> Element<'_, Message> {
             ),
             setting(
                 tr("One Patina for all windows").to_owned(),
-                Some(tr("Starting Patina again opens a window in the running one. Applies from the next start.").to_owned()),
+                Some(tr("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window). Applies from the next start.").to_owned()),
                 switch(settings.general.single_instance, Change::SingleInstance),
             ),
             setting(
