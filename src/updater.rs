@@ -512,20 +512,30 @@ fn apt_repo(root: &Path) -> bool {
         )
 }
 
-/// Is a readable apt source switched off: `Enabled: no` (deb822), or no `deb` line (one-line
-/// format, everything commented out)?
+/// Is a readable apt source switched off: `Enabled: no` or another value apt reads as false
+/// (deb822), or no `deb` line (one-line format, everything commented out)?
 fn apt_source_off(text: &str, deb822: bool) -> bool {
     if deb822 {
         text.lines().any(|line| {
             line.split_once(':').is_some_and(|(key, value)| {
-                key.trim().eq_ignore_ascii_case("enabled")
-                    && value.trim().eq_ignore_ascii_case("no")
+                key.trim().eq_ignore_ascii_case("enabled") && apt_false(value.trim())
             })
         })
     } else {
         !text
             .lines()
             .any(|line| line.split_whitespace().next() == Some("deb"))
+    }
+}
+
+/// Does apt read this boolean value as false? Like apt's `StringToBool`: a number is its own
+/// value, words are compared ignoring case.
+fn apt_false(value: &str) -> bool {
+    match value.parse::<i64>() {
+        Ok(number) => number == 0,
+        Err(_) => ["no", "false", "without", "off", "disable"]
+            .iter()
+            .any(|off| value.eq_ignore_ascii_case(off)),
     }
 }
 
@@ -1406,10 +1416,25 @@ mod tests {
         );
         let off = format!("{APT_SOURCES}Enabled: no\n");
         assert_eq!(repo_tool_with(deb, &[(sources, off.as_bytes())]), None);
-        let off = format!("{APT_SOURCES} enabled :  No \n");
-        assert_eq!(repo_tool_with(deb, &[(sources, off.as_bytes())]), None);
-        let on = format!("{APT_SOURCES}Enabled: yes\n");
-        assert_eq!(repo_tool_with(deb, &[(sources, on.as_bytes())]), apt);
+        // Every value apt reads as false switches the source off.
+        for value in [
+            " No ", "false", "FALSE", "off", "0", "00", "disable", "without",
+        ] {
+            let off = format!("{APT_SOURCES} enabled : {value}\n");
+            assert_eq!(
+                repo_tool_with(deb, &[(sources, off.as_bytes())]),
+                None,
+                "{value}"
+            );
+        }
+        for value in ["yes", "true", "on", "1", "enable"] {
+            let on = format!("{APT_SOURCES}Enabled: {value}\n");
+            assert_eq!(
+                repo_tool_with(deb, &[(sources, on.as_bytes())]),
+                apt,
+                "{value}"
+            );
+        }
         // A file that cannot be read (here: not text) counts by its name.
         assert_eq!(repo_tool_with(deb, &[(sources, &b"\xff\xfe"[..])]), apt);
         let line = "deb [signed-by=/etc/apt/keyrings/patina.asc] https://chrweiss123.github.io/patina/apt stable main\n";
