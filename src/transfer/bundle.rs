@@ -35,7 +35,7 @@ pub const META: &str = "patina-export.toml";
 const MAX_META: usize = 4096;
 /// A plugin's rights file (the limit of an installed plugin's `grants.toml`).
 const MAX_GRANTS: usize = 16 << 10;
-/// Longest version text shown from the file.
+/// Longest version text shown from the file (a longer one is cut and ends in "…").
 const MAX_VERSION_CHARS: usize = 20;
 const THEMES: &str = "themes/";
 const PLUGINS: &str = "plugins/";
@@ -573,7 +573,9 @@ pub(crate) mod tests {
         )])
         .unwrap();
         let patina = read(&odd).unwrap().meta.patina;
-        assert!(patina.chars().count() <= MAX_VERSION_CHARS && !patina.contains('\u{1b}'));
+        // At most `MAX_VERSION_CHARS` of it, and the mark that it was cut.
+        assert_eq!(patina.chars().count(), MAX_VERSION_CHARS + 1);
+        assert!(patina.ends_with('…') && !patina.chars().any(crate::cleantext::is_hidden));
     }
 
     #[test]
@@ -740,7 +742,10 @@ pub(crate) mod tests {
             "../../fuzz/corpus/export_file/settings-only-seed"
         ))
         .unwrap();
-        assert_eq!(settings.meta.areas, [Area::Settings].into_iter().collect());
+        assert_eq!(
+            settings.meta.areas,
+            [Area::Settings].into_iter().collect::<BTreeSet<_>>()
+        );
         assert_eq!(
             read(include_bytes!(
                 "../../fuzz/corpus/export_file/newer-format-seed"

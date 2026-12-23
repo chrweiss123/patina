@@ -10,7 +10,8 @@ pub fn export_file(data: &[u8]) {
         return;
     };
     assert_eq!(read.meta.format, bundle::FORMAT);
-    assert!(read.meta.patina.chars().count() <= 20);
+    // At most 20 characters of the file's text, and "…" when it was cut.
+    assert!(read.meta.patina.chars().count() <= 21);
     assert!(!read.meta.patina.chars().any(crate::cleantext::is_hidden));
     assert!(read.themes.len() <= crate::themefile::MAX_THEMES);
     assert!(read.plugins.len() <= crate::plugin::MAX_INSTALLED);
