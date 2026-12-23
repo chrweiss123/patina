@@ -373,6 +373,13 @@ mod tests {
         keyring.unlock("alarm-feed", "K").unwrap();
         keyring.delete("alarm-feed").unwrap();
         assert_eq!(keyring.state("alarm-feed", "K"), Ok(TokenState::NotSet));
+        // A locked keyring: reading says so and never asks to unlock (that would be a prompt).
+        let token = Token::new("tok3n-3").unwrap();
+        keyring.set("alarm-feed", "K", "label", &token).unwrap();
+        service.get_default_collection().unwrap().lock().unwrap();
+        assert_eq!(keyring.get("alarm-feed", "K"), Err(SecretError::Locked));
+        assert_eq!(keyring.state("alarm-feed", "K"), Ok(TokenState::Locked));
+        assert!(!unlocked(&keyring), "still locked after reading");
     }
 
     #[test]
