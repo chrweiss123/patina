@@ -584,9 +584,8 @@ mod tests {
         for n in 0..120 {
             text.push_str(&format!("custom_{n:03} = \"ctrl+alt+{n}\"\n"));
         }
-        text.push_str(
-            "\n[[profile]]\nname = \"Work\"\nshell = \"/bin/sh\"\nargs = [\"-c\", \"exec bash\"]\n",
-        );
+        text +=
+            "\n[[profile]]\nname = \"Work\"\nshell = \"/bin/sh\"\nargs = [\"-c\", \"exec bash\"]\n";
         let mut imported = imported();
         imported.settings = Some(text);
         let previews = preview(&imported, &current(), &modes(Mode::Merge));
