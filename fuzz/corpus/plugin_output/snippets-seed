@@ -1,0 +1,1 @@
+{"snippets":[{"name":"Uptime","description":"Load","text":"uptime\n","enter":true,"hosts":["web*"],"host_lists":["prod"],"profiles":["Default"],"local":false}]}

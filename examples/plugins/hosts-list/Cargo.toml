@@ -1,0 +1,13 @@
+[package]
+name = "hosts-list"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+
+# cdylib: the WebAssembly module; rlib: so the handler can be tested natively (cargo test).
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+patina-plugin-sdk.workspace = true

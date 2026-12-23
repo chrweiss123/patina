@@ -55,6 +55,8 @@ use crate::i18n::{fill, tr};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Action {
     NewTab,
+    /// Open a new window with one tab.
+    NewWindow,
     NextTab,
     PrevTab,
     MoveTabLeft,
@@ -70,6 +72,8 @@ pub enum Action {
     Paste,
     SelectAll,
     Search,
+    /// Search the text of every pane of every window.
+    SearchAllPanes,
     DeleteWordLeft,
     DeleteWordRight,
     WordLeft,
@@ -112,8 +116,9 @@ pub enum Action {
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 42] = [
+    pub const ALL: [Action; 44] = [
         Action::NewTab,
+        Action::NewWindow,
         Action::NextTab,
         Action::PrevTab,
         Action::MoveTabLeft,
@@ -129,6 +134,7 @@ impl Action {
         Action::Paste,
         Action::SelectAll,
         Action::Search,
+        Action::SearchAllPanes,
         Action::DeleteWordLeft,
         Action::DeleteWordRight,
         Action::WordLeft,
@@ -161,6 +167,7 @@ impl Action {
     pub fn id(self) -> &'static str {
         match self {
             Action::NewTab => "new_tab",
+            Action::NewWindow => "new_window",
             Action::NextTab => "next_tab",
             Action::PrevTab => "prev_tab",
             Action::MoveTabLeft => "move_tab_left",
@@ -176,6 +183,7 @@ impl Action {
             Action::Paste => "paste",
             Action::SelectAll => "select_all",
             Action::Search => "search",
+            Action::SearchAllPanes => "search_all_panes",
             Action::DeleteWordLeft => "delete_word_left",
             Action::DeleteWordRight => "delete_word_right",
             Action::WordLeft => "word_left",
@@ -213,6 +221,7 @@ impl Action {
     pub fn english_label(self) -> &'static str {
         match self {
             Action::NewTab => "New tab",
+            Action::NewWindow => "New window",
             Action::NextTab => "Next tab",
             Action::PrevTab => "Previous tab",
             Action::MoveTabLeft => "Move tab left",
@@ -228,6 +237,7 @@ impl Action {
             Action::Paste => "Paste",
             Action::SelectAll => "Select all",
             Action::Search => "Search",
+            Action::SearchAllPanes => "Search in all panes",
             Action::DeleteWordLeft => "Delete word left",
             Action::DeleteWordRight => "Delete word right",
             Action::WordLeft => "Word left",
@@ -270,6 +280,7 @@ impl Action {
         let ctrl_shift_alt = |key: NamedKey| Chord::new(true, true, true, ChordKey::Named(key));
         match self {
             Action::NewTab => ctrl_shift('t'),
+            Action::NewWindow => ctrl_shift('m'),
             Action::NextTab => ctrl(ChordKey::Named(NamedKey::PageDown)),
             Action::PrevTab => ctrl(ChordKey::Named(NamedKey::PageUp)),
             Action::MoveTabLeft => Chord::new(true, true, false, ChordKey::Named(NamedKey::PageUp)),
@@ -287,6 +298,7 @@ impl Action {
             Action::Paste => ctrl_shift('v'),
             Action::SelectAll => ctrl_shift('a'),
             Action::Search => ctrl_shift('f'),
+            Action::SearchAllPanes => ctrl_shift('g'),
             Action::DeleteWordLeft => ctrl(ChordKey::Named(NamedKey::Backspace)),
             Action::DeleteWordRight => ctrl(ChordKey::Named(NamedKey::Delete)),
             Action::WordLeft => ctrl(ChordKey::Named(NamedKey::Left)),
@@ -773,9 +785,13 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 1] = [
+const ADDED_DEFAULTS: [Action; 3] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
+    // 0.8.0: Ctrl+Shift+M opens a new window.
+    Action::NewWindow,
+    // 0.8.0: Ctrl+Shift+G searches all panes.
+    Action::SearchAllPanes,
 ];
 
 /// The current assignment of chords to actions.
@@ -783,12 +799,17 @@ const ADDED_DEFAULTS: [Action; 1] = [
 pub struct Keymap {
     /// Indexed like `Action::ALL`; `None`: the action has no chord.
     chords: [Option<Chord>; Action::ALL.len()],
+    /// Indexed like `Action::ALL`; `true`: the user removed the action's shortcut (stored as an
+    /// empty value in `[keys]`). An action can also be without a chord when a newer default is
+    /// taken by the user's own shortcuts; that one is not stored.
+    removed: [bool; Action::ALL.len()],
 }
 
 impl Default for Keymap {
     fn default() -> Self {
         Keymap {
             chords: Action::ALL.map(|action| Some(action.default_chord())),
+            removed: [false; Action::ALL.len()],
         }
     }
 }
@@ -816,6 +837,10 @@ impl Keymap {
             let Some(text) = overrides.get(action.id()) else {
                 continue;
             };
+            if text.trim().is_empty() {
+                keymap.remove(action);
+                continue;
+            }
             match Chord::parse(text) {
                 Err(err) => notices.push(fill(
                     tr("Invalid shortcut for \"{id}\" ({error}); using the default."),
@@ -927,7 +952,14 @@ impl Keymap {
             return Err(Conflict::Taken(other));
         }
         self.chords[index(action)] = Some(chord);
+        self.removed[index(action)] = false;
         Ok(())
+    }
+
+    /// Removes the action's shortcut (kept as an empty value in the config).
+    pub fn remove(&mut self, action: Action) {
+        self.chords[index(action)] = None;
+        self.removed[index(action)] = true;
     }
 
     /// Back to the default chord of one action. If another action currently holds
@@ -938,19 +970,23 @@ impl Keymap {
             self.reset(holder);
         }
         self.chords[index(action)] = Some(default);
+        self.removed[index(action)] = false;
     }
 
     pub fn reset_all(&mut self) {
         *self = Keymap::default();
     }
 
-    /// Only the non-default entries, as stored in the config (an action without a chord has
-    /// none).
+    /// Only the non-default entries, as stored in the config: a removed shortcut is an empty
+    /// value; an action without a chord for another reason has no entry.
     pub fn overrides(&self) -> BTreeMap<String, String> {
         Action::ALL
             .into_iter()
             .filter(|action| !self.is_default(*action))
             .filter_map(|action| {
+                if self.removed[index(action)] {
+                    return Some((action.id().to_owned(), String::new()));
+                }
                 let chord = self.chord(action)?;
                 Some((action.id().to_owned(), chord.to_config_string()))
             })
@@ -1574,6 +1610,70 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_shortcut_is_an_empty_value_and_frees_its_keys() {
+        let mut keymap = Keymap::default();
+        let menu_key = Action::ContextMenu.default_chord();
+        keymap.remove(Action::ContextMenu);
+        assert_eq!(keymap.chord(Action::ContextMenu), None);
+        assert!(!keymap.is_default(Action::ContextMenu));
+        assert_eq!(keymap.shortcut_label(Action::ContextMenu), "");
+        assert_eq!(
+            keymap.overrides(),
+            BTreeMap::from([("context_menu".to_owned(), String::new())])
+        );
+        // The keys reach no action any more (Shift+F10 goes to the program, e.g. mc).
+        assert_eq!(menu_key, chord("shift+f10"));
+        assert_eq!(
+            pressed(&Keymap::default(), Key::Named(Named::F10), Modifiers::SHIFT),
+            Some(Action::ContextMenu)
+        );
+        assert_eq!(
+            pressed(&keymap, Key::Named(Named::F10), Modifiers::SHIFT),
+            None
+        );
+        // Read back from the config: still removed, no notice; a blank value counts as empty.
+        for stored in ["", "  "] {
+            let (restored, notices) = Keymap::from_overrides(&BTreeMap::from([(
+                "context_menu".to_owned(),
+                stored.to_owned(),
+            )]));
+            assert!(notices.is_empty(), "{notices:?}");
+            assert_eq!(restored, keymap);
+        }
+        // The freed chord can go to another action; setting or resetting brings a chord back.
+        keymap.set(Action::Copy, menu_key).unwrap();
+        assert_eq!(keymap.chord(Action::Copy), Some(menu_key));
+        keymap
+            .set(Action::ContextMenu, chord("ctrl+alt+m"))
+            .unwrap();
+        assert_eq!(
+            keymap.overrides().get("context_menu").map(String::as_str),
+            Some("ctrl+alt+m")
+        );
+        keymap.remove(Action::ContextMenu);
+        keymap.reset(Action::ContextMenu);
+        assert!(keymap.is_default(Action::ContextMenu) && keymap.is_default(Action::Copy));
+        assert!(keymap.overrides().is_empty());
+    }
+
+    #[test]
+    fn a_new_default_taken_by_own_shortcuts_is_not_stored_as_removed() {
+        // An added action whose default the user's shortcuts already use has no chord, but
+        // it is not written to the config (it gets its default once the chord is free).
+        let added = ADDED_DEFAULTS[0];
+        let taken = added.default_chord().to_config_string();
+        let other = Action::ALL
+            .into_iter()
+            .find(|a| *a != added && !ADDED_DEFAULTS.contains(a))
+            .expect("an older action");
+        let own = BTreeMap::from([(other.id().to_owned(), taken)]);
+        let (keymap, notices) = Keymap::from_overrides(&own);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(keymap.chord(added), None);
+        assert_eq!(keymap.overrides(), own);
+    }
+
+    #[test]
     fn maximise_moved_to_ctrl_shift_x_without_touching_own_shortcuts() {
         // A config written by an earlier release has no entry for the old default: the new one applies.
         let (keymap, notices) = Keymap::from_overrides(&BTreeMap::new());
@@ -1654,10 +1754,11 @@ mod tests {
             ("new_tab".to_owned(), "ctrl+alt+n".to_owned()),
         ]);
         let (keymap, notices) = Keymap::from_overrides(&overrides);
-        assert_eq!(notices.len(), 4, "{notices:?}");
+        assert_eq!(notices.len(), 3, "{notices:?}");
         assert!(keymap.is_default(Action::Copy));
         assert!(keymap.is_default(Action::Paste));
-        assert!(keymap.is_default(Action::Search));
+        // An empty value is no shortcut, not an error.
+        assert_eq!(keymap.chord(Action::Search), None);
         assert_eq!(keymap.chord(Action::NewTab), Some(chord("ctrl+alt+n")));
     }
 

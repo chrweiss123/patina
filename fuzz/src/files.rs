@@ -12,6 +12,7 @@ use crate::keymap::Keymap;
 use crate::layouts;
 use crate::schemes::CUSTOM_PREFIX;
 use crate::session_state::{self, Layout, Snapshot};
+use crate::snippet_scope;
 use crate::snippets;
 use crate::themefile;
 
@@ -57,6 +58,25 @@ pub fn session_json(data: &[u8]) {
         clean.active < clean.tabs.len(),
         "the active tab is out of range"
     );
+
+    if !clean.windows.is_empty() {
+        let counts = clean.window_counts();
+        // Several windows, a lone dropdown window or one window with its size or maximised
+        // state (`session_state::worth_listing`).
+        assert!(
+            counts.len() > 1
+                || clean.windows.iter().any(|window| window.dropdown
+                    || window.maximized
+                    || (window.width.is_some() && window.height.is_some())),
+            "one window is written without windows"
+        );
+        assert!(counts.iter().all(|&tabs| tabs > 0), "a window without tabs");
+        assert_eq!(counts.iter().sum::<usize>(), clean.tabs.len());
+        assert!(clean
+            .windows
+            .iter()
+            .all(|window| window.active < window.tabs));
+    }
 
     // Saving and loading again changes nothing.
     let saved = serde_json::to_string(&clean).expect("a snapshot can be written");
@@ -106,7 +126,7 @@ pub fn hosts_toml(data: &[u8]) {
     );
 }
 
-/// `snippets.toml`: parse, write, parse again.
+/// `snippets.toml`: parse, write, parse again; match the scopes against a few panes.
 pub fn snippets_toml(data: &[u8]) {
     let Some(text) = utf8(data) else {
         return;
@@ -114,10 +134,35 @@ pub fn snippets_toml(data: &[u8]) {
     let parsed = snippets::parse(text);
     let _ = parsed.notices();
     let _ = parsed.log_line();
+    // A local pane, a host pane with the built-in profile, a tab of a group.
+    let mut web = snippet_scope::Target {
+        profile: Some("Default".to_owned()),
+        ..Default::default()
+    };
+    web.add_host("web-01.example.com");
+    let targets = [
+        snippet_scope::Target::default(),
+        web,
+        snippet_scope::Target {
+            group: Some("Production".to_owned()),
+            ..Default::default()
+        },
+    ];
     for snippet in &parsed.snippets.list {
         let _ = snippets::segments(&snippet.text);
         let _ = snippets::placeholders(&snippet.text);
         let _ = snippets::hint_of(snippet);
+        // A scope that was read is one the settings would accept.
+        assert_eq!(snippet.scope.check(), Ok(()), "{:?}", snippet.scope);
+        let _ = snippet.scope.describe();
+        for target in &targets {
+            let _ = snippet_scope::matches(&snippet.scope, target, &[]);
+        }
+    }
+    // The data as a pattern and a host name (split at the first line break).
+    if let Some((pattern, host)) = text.split_once('\n') {
+        let _ = snippet_scope::host_matches(pattern, host);
+        let _ = snippet_scope::is_local_name(host, pattern);
     }
     let (written, omitted) = snippets::serialize_capped(&parsed.snippets);
     if omitted == 0 {

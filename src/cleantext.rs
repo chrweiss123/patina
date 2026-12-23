@@ -55,6 +55,66 @@ pub fn name(raw: &str, max: usize) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// What a typographic character becomes when pasted with "Clean up pasted text": `Some("")`
+/// removes it, `None` keeps it. The en dash depends on its neighbours (see [`clean_paste`]).
+fn plain_form(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' => "'",
+        '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{2033}' => "\"",
+        // Word processors turn `--` into an em dash.
+        '\u{2014}' | '\u{2015}' => "--",
+        '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}' => "-",
+        '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => " ",
+        '\u{2026}' => "...",
+        '\u{2028}' | '\u{2029}' => "\n",
+        '\u{00AD}' => "",
+        c if is_invisible_format(c) => "",
+        _ => return None,
+    })
+}
+
+/// Pasted text with typographic characters made plain, for the command line: curly quotes,
+/// dashes, special spaces, the ellipsis and line separators become their ASCII forms;
+/// soft hyphens and invisible characters ([`is_invisible_format`]) are removed. An en dash
+/// becomes `--` where it starts a long option (at the start of a line or after a space,
+/// tab, `=`, `(` or quote, and before two ASCII letters or digits), elsewhere `-`.
+/// Guillemets, the ideographic space, tabs and line ends stay as they are.
+///
+/// Returns the text and how many characters of the input were replaced or removed. (Removing
+/// zero-width joiners breaks emoji sequences: acceptable for a command-line cleaner that is
+/// off by default.)
+pub fn clean_paste(text: &str) -> (String, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut replaced = 0;
+    for (i, &c) in chars.iter().enumerate() {
+        let plain = if c == '\u{2013}' {
+            let starts_option = out
+                .chars()
+                .next_back()
+                .is_none_or(|before| matches!(before, ' ' | '\t' | '\n' | '=' | '(' | '"' | '\''));
+            let before_word = chars
+                .get(i + 1..i + 3)
+                .is_some_and(|next| next.iter().all(char::is_ascii_alphanumeric));
+            Some(if starts_option && before_word {
+                "--"
+            } else {
+                "-"
+            })
+        } else {
+            plain_form(c)
+        };
+        match plain {
+            Some(plain) => {
+                out.push_str(plain);
+                replaced += 1;
+            }
+            None => out.push(c),
+        }
+    }
+    (out, replaced)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +178,73 @@ mod tests {
         // URLs with such a character are refused; shown, they are escaped.
         assert!(crate::links::validate_link("https://a\u{061C}b.example/").is_err());
         assert_eq!(crate::urlhost::printable("a\u{061C}b"), "a\\u{61c}b");
+    }
+
+    #[test]
+    fn pasted_text_follows_the_table_one_character_each() {
+        let table: &[(&str, &str)] = &[
+            ("\u{2018}\u{2019}\u{201A}\u{201B}\u{2032}", "'"),
+            ("\u{201C}\u{201D}\u{201E}\u{201F}\u{2033}", "\""),
+            ("\u{2014}\u{2015}", "--"),
+            ("\u{2010}\u{2011}\u{2012}\u{2212}\u{FE63}\u{FF0D}", "-"),
+            ("\u{00A0}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\u{202F}\u{205F}", " "),
+            ("\u{2026}", "..."),
+            ("\u{2028}\u{2029}", "\n"),
+            ("\u{00AD}\u{200B}\u{200C}\u{200D}\u{2060}\u{2061}\u{2064}\u{180E}\u{FEFF}\u{202E}\u{2066}\u{206A}\u{206F}", ""),
+        ];
+        for (inputs, expected) in table {
+            for c in inputs.chars() {
+                let input = format!("a{c}b");
+                assert_eq!(
+                    clean_paste(&input),
+                    (format!("a{expected}b"), 1),
+                    "U+{:04X}",
+                    u32::from(c)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dashes_and_quotes_in_commands() {
+        assert_eq!(
+            clean_paste("\u{201C}rm \u{2014}force\u{201D}"),
+            ("\"rm --force\"".to_owned(), 3)
+        );
+        assert_eq!(clean_paste("\u{2013}force"), ("--force".to_owned(), 1));
+        assert_eq!(clean_paste("ls \u{2013}la"), ("ls --la".to_owned(), 1));
+        assert_eq!(clean_paste("\u{2013}f x"), ("-f x".to_owned(), 1));
+        assert_eq!(clean_paste("1\u{2013}5"), ("1-5".to_owned(), 1));
+        assert_eq!(clean_paste("a=\u{2013}name"), ("a=--name".to_owned(), 1));
+        assert_eq!(clean_paste("x\n\u{2013}all"), ("x\n--all".to_owned(), 1));
+        assert_eq!(clean_paste("(\u{2013}v)"), ("(-v)".to_owned(), 1));
+    }
+
+    #[test]
+    fn plain_and_other_text_stays_as_it_is() {
+        for text in [
+            "",
+            "ls -la | grep \"x\" > 'y' && echo $((1+2))\n\tdone\r\n",
+            "\u{AB}Zitat\u{BB} \u{2039}x\u{203A}",
+            "\u{3000}",
+            "äöü ß € 日本",
+        ] {
+            assert_eq!(clean_paste(text), (text.to_owned(), 0), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn cleaned_text_is_clean_and_cleaning_twice_changes_nothing() {
+        let all: String = (0..=0x3000u32)
+            .chain(0xFE00..=0xFFFF)
+            .filter_map(char::from_u32)
+            .collect();
+        let (once, _) = clean_paste(&all);
+        assert!(
+            once.chars()
+                .all(|c| plain_form(c).is_none() && c != '\u{2013}'),
+            "a table character survived"
+        );
+        assert_eq!(clean_paste(&once), (once.clone(), 0));
     }
 }

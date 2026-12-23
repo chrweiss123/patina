@@ -67,6 +67,14 @@ pub fn is_live(host: &str, pattern: &str) -> bool {
         })
 }
 
+/// Whether the glob `pattern` (`*` any run of characters, `?` one character) matches the whole
+/// `text`, ignoring case. Unlike [`is_live`], an entry without wildcards must equal the text.
+pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let text: Vec<char> = text.to_lowercase().chars().collect();
+    glob(&pattern, &text)
+}
+
 /// Glob match of the whole `text` with `*` and `?` (iterative, no recursion).
 fn glob(pattern: &[char], text: &[char]) -> bool {
     let (mut p, mut t) = (0, 0);
@@ -764,6 +772,8 @@ pub struct LiveWarning {
     /// Patina's copy of a typed line may differ from the shell's
     /// (see `LineBuffer::uncertain`).
     pub uncertain: bool,
+    /// The plugin that sends the text (`rule` is then empty and `hosts` names every target).
+    pub plugin: Option<crate::plugin::Sender>,
 }
 
 /// Input held back until the user answers the confirmation.
@@ -807,6 +817,29 @@ fn shown_command(line: &str) -> String {
 pub fn question(pending: &PendingRun) -> String {
     let command = shown_command(&pending.warning.line);
     let count = pending.warning.hosts.len();
+    if let Some(plugin) = &pending.warning.plugin {
+        // The text itself follows in full (`plugin_lines`), not cut into the question.
+        let template = if count == 1 {
+            tr("Plugin “{plugin}” wants to type this text into {host}:")
+        } else {
+            tr("Plugin “{plugin}” wants to type this text into {count} panes:")
+        };
+        let host = pending
+            .warning
+            .hosts
+            .first()
+            .map(|host| shown_command(host))
+            .unwrap_or_default();
+        // Fixed values first: the command and the plugin's title are not ours.
+        return fill(
+            template,
+            &[
+                ("count", &count.to_string()),
+                ("host", &host),
+                ("plugin", &shown_command(&plugin.title)),
+            ],
+        );
+    }
     let template = if count == 1 {
         tr("Run “{command}” on 1 live host?")
     } else {
@@ -819,13 +852,68 @@ pub fn question(pending: &PendingRun) -> String {
     )
 }
 
+/// A held text of a plugin as the confirmation shows it, line by line, every line in full
+/// (the text is at most `api::MAX_SEND` bytes): tabs and any other control character as a
+/// visible sign (U+2409 "␉" and the like), hidden format characters as "�". `None` for input
+/// that is not a plugin's.
+pub fn plugin_lines(pending: &PendingRun) -> Option<Vec<String>> {
+    pending.warning.plugin.as_ref()?;
+    let text = String::from_utf8_lossy(&pending.bytes);
+    let text = text.strip_suffix('\n').unwrap_or(&text);
+    Some(
+        text.split('\n')
+            .map(|line| line.chars().map(visible_char).collect())
+            .collect(),
+    )
+}
+
+/// A character of a held text, made visible if it would not be seen.
+fn visible_char(c: char) -> char {
+    match c {
+        // The Control Pictures block: U+2400 + code for C0, U+2421 for DEL.
+        '\0'..='\u{1f}' => char::from_u32(0x2400 + c as u32).unwrap_or('�'),
+        '\u{7f}' => '\u{2421}',
+        c if c.is_control() || crate::cleantext::is_invisible_format(c) => '�',
+        c => c,
+    }
+}
+
+/// What a plugin's held text does once sent: whether Enter follows, and whether its line breaks
+/// run the lines before them. Empty for input that is not a plugin's.
+pub fn plugin_notes(pending: &PendingRun) -> Vec<&'static str> {
+    let Origin::Plugin(_, enter) = pending.origin else {
+        return Vec::new();
+    };
+    let mut notes = vec![if enter {
+        tr("Then Enter is pressed: the text runs at once.")
+    } else {
+        tr("Enter is not pressed: the text waits on the command line.")
+    }];
+    let text = String::from_utf8_lossy(&pending.bytes);
+    if text.trim_end_matches('\n').contains('\n') || (!enter && text.ends_with('\n')) {
+        notes.push(tr("Its line breaks can run each line as it arrives."));
+    }
+    notes
+}
+
+/// The label of the button that sends the held input.
+pub fn send_label(pending: &PendingRun) -> &'static str {
+    match pending.origin {
+        Origin::Plugin(_, true) => tr("Send and run"),
+        Origin::Plugin(_, false) => tr("Send"),
+        // A paste (or a snippet without Enter) only inserts text; the rest runs something.
+        Origin::Paste(_) | Origin::Snippet(_, false) => tr("Paste"),
+        _ => tr("Run"),
+    }
+}
+
 /// For a paste into several panes: the line the multi-line paste confirmation
 /// would have shown, so one dialog covers both questions.
 pub fn paste_note(pending: &PendingRun) -> Option<String> {
     let (source, snippet) = match pending.origin {
         Origin::Paste(source) => (source, None),
         Origin::Snippet(source, enter) => (source, Some(enter)),
-        _ => return None,
+        Origin::Typed(_) | Origin::InputLine(_) | Origin::Plugin(..) => return None,
     };
     let text = String::from_utf8_lossy(&pending.bytes).into_owned();
     let paste = crate::broadcast::PendingPaste {
@@ -872,12 +960,6 @@ pub fn live_tag<'a, M: 'a>() -> Element<'a, M> {
 /// `shown`: the control the keyboard focus ring is drawn on (Cancel, Run).
 pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
     let t = theme::tokens();
-    // A paste (or a snippet without Enter) only inserts text; the rest runs something.
-    let run = if matches!(pending.origin, Origin::Paste(_) | Origin::Snippet(_, false)) {
-        "Paste"
-    } else {
-        "Run"
-    };
     let header = row![
         overlay::icon_tile(Glyph::Warning, PillKind::Live),
         text(question(pending))
@@ -895,6 +977,35 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
                 .color(t.text_secondary),
         );
     }
+    if let Some(lines) = plugin_lines(pending) {
+        let shown = column(lines.into_iter().map(|line| {
+            text(line)
+                .size(theme::dim::font_small())
+                .font(crate::fonts::TERMINAL_FONT)
+                .wrapping(iced::widget::text::Wrapping::Glyph)
+                .into()
+        }))
+        .spacing(theme::dim::scaled(2.0))
+        .width(Length::Fill);
+        // All of it, scrolled when long (at most `api::MAX_SEND` bytes).
+        content = content.push(
+            overlay::inset(
+                iced::widget::scrollable(shown)
+                    .direction(theme::scroll_vertical())
+                    .style(theme::scrollbar_style),
+            )
+            .padding([theme::dim::space_m(), theme::dim::space_l()])
+            .width(Length::Fill)
+            .max_height(theme::dim::scaled(220.0)),
+        );
+        for note in plugin_notes(pending) {
+            content = content.push(
+                text(note)
+                    .size(theme::dim::font_ui())
+                    .color(t.text_secondary),
+            );
+        }
+    }
     let hosts = column(host_lines(&pending.warning.hosts).into_iter().map(|host| {
         text(host)
             .size(theme::dim::font_small())
@@ -908,11 +1019,17 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
             .padding([theme::dim::space_m(), theme::dim::space_l()])
             .width(Length::Fill),
     );
-    let rule = fill(
-        tr("Matches the rule “{rule}”."),
-        &[("rule", &shown_command(&pending.warning.rule))],
-    );
-    content = content.push(overlay::hint(rule));
+    if pending.warning.plugin.is_some() {
+        content = content.push(overlay::hint(tr(
+            "A plugin wants to type this. Send it only if you expect it.",
+        )));
+    } else {
+        let rule = fill(
+            tr("Matches the rule “{rule}”."),
+            &[("rule", &shown_command(&pending.warning.rule))],
+        );
+        content = content.push(overlay::hint(rule));
+    }
     if pending.warning.uncertain {
         content = content.push(overlay::hint(tr(
             "The line was edited in ways Patina cannot follow; the shell may see more.",
@@ -930,7 +1047,7 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
                 radius
             ),
             focus::control(
-                overlay::action(tr(run), ButtonKind::Danger, Some(Msg::Run)),
+                overlay::action(send_label(pending), ButtonKind::Danger, Some(Msg::Run)),
                 Spec::press(Some(Msg::Run)),
                 radius
             ),
@@ -1459,8 +1576,58 @@ mod tests {
                 rule: "rm -rf".to_owned(),
                 hosts: (1..=hosts).map(|i| format!("dns-live-{i:02}")).collect(),
                 uncertain: false,
+                plugin: None,
             },
         }
+    }
+
+    fn plugin_pending(text: &str, enter: bool) -> PendingRun {
+        let mut pending = pending(text, 1, Origin::Plugin(1, enter), 1);
+        pending.warning.plugin = Some(crate::plugin::Sender {
+            name: "demo".into(),
+            title: "Demo".into(),
+        });
+        pending
+    }
+
+    #[test]
+    fn a_plugins_text_is_shown_in_full_with_what_follows() {
+        let held = plugin_pending("uptime\nrm -rf /var/lib/x\n\tls", true);
+        assert_eq!(
+            plugin_lines(&held).unwrap(),
+            ["uptime", "rm -rf /var/lib/x", "\u{2409}ls"]
+        );
+        assert_eq!(
+            question(&held),
+            "Plugin “Demo” wants to type this text into dns-live-01:"
+        );
+        assert_eq!(send_label(&held), "Send and run");
+        let notes = plugin_notes(&held);
+        assert!(notes.contains(&"Then Enter is pressed: the text runs at once."));
+        assert!(notes.contains(&"Its line breaks can run each line as it arrives."));
+        // A first line padded far past the old 80 characters still shows its end.
+        let padded = format!("uptime{}; rm -rf /", " ".repeat(200));
+        let held = plugin_pending(&padded, false);
+        let lines = plugin_lines(&held).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].ends_with("; rm -rf /"));
+        assert_eq!(send_label(&held), "Send");
+        assert_eq!(
+            plugin_notes(&held),
+            ["Enter is not pressed: the text waits on the command line."]
+        );
+        // Not a plugin's: none of it.
+        let typed = pending("rm -rf x", 1, Origin::Typed(1), 1);
+        assert_eq!(plugin_lines(&typed), None);
+        assert!(plugin_notes(&typed).is_empty());
+        assert_eq!(send_label(&typed), "Run");
+        assert_eq!(send_label(&pending("x", 1, Origin::Paste(1), 2)), "Paste");
+        // Other control characters become visible signs.
+        assert_eq!(visible_char('\u{1b}'), '\u{241b}');
+        assert_eq!(visible_char('\u{7f}'), '\u{2421}');
+        assert_eq!(visible_char('\u{202e}'), '�');
+        assert_eq!(visible_char('a'), 'a');
+        let _ = confirm_dialog(&plugin_pending("a\nb", true), 1.0, None);
     }
 
     #[test]

@@ -134,12 +134,31 @@ fn trim_end(chars: &[char], start: usize, mut end: usize) -> usize {
     end
 }
 
+/// Is `c` a character of a script written without spaces between words (CJK ideographs, kana,
+/// Hangul, full-width forms)? A URL may follow such a character directly.
+fn is_spaceless_script(c: char) -> bool {
+    matches!(c,
+        '\u{1100}'..='\u{11ff}'
+        | '\u{2e80}'..='\u{9fff}'
+        | '\u{a960}'..='\u{a97f}'
+        | '\u{ac00}'..='\u{d7ff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{ff00}'..='\u{ffef}'
+        | '\u{20000}'..='\u{3ffff}')
+}
+
+/// Does `c` glue to a scheme after it, so that the scheme is part of a longer word
+/// (`xhttps://` is not a URL)? Letters and digits do, except those of scripts without spaces.
+fn glues_to_scheme(c: char) -> bool {
+    (c.is_alphanumeric() || c == '_') && !is_spaceless_script(c)
+}
+
 /// Character ranges of all URLs in `chars`.
 pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        let preceded_by_word = i > 0 && chars[i - 1].is_alphanumeric();
+        let preceded_by_word = i > 0 && glues_to_scheme(chars[i - 1]);
         let Some(scheme) = scheme_len(chars, i).filter(|_| !preceded_by_word) else {
             i += 1;
             continue;
@@ -222,10 +241,24 @@ impl<'a> SafeUrl<'a> {
 /// [`for_opener`] would have to escape, without control characters, whitespace or
 /// direction characters, of limited length.
 pub fn validate_link(url: &str) -> Result<SafeUrl<'_>, Reject> {
+    check_link(url, MAX_URL_CHARS)
+}
+
+/// The same check for a link as [`for_opener`] hands it on: its escapes make it up to three
+/// times as long, so only the limit differs (the length counts for the link as received).
+pub fn validate_escaped(url: &str) -> Result<SafeUrl<'_>, Reject> {
+    check_link(url, MAX_URL_CHARS * ESCAPE_GROWTH)
+}
+
+/// How much longer [`for_opener`] can make a valid link: each escaped character becomes
+/// `%XX` (a valid link has no white space, the only characters escaped as more bytes).
+const ESCAPE_GROWTH: usize = 3;
+
+fn check_link(url: &str, max_chars: usize) -> Result<SafeUrl<'_>, Reject> {
     if url.is_empty() {
         return Err(Reject::Empty);
     }
-    if url.chars().count() > MAX_URL_CHARS {
+    if url.chars().count() > max_chars {
         return Err(Reject::TooLong);
     }
     if url
@@ -314,7 +347,9 @@ pub fn open(url: &str) -> Result<(), String> {
     let url = validate_link(url)
         .map_err(|_| "URL rejected (only http and https)".to_owned())?
         .as_str();
-    let mut child = command(&for_opener(url))
+    let escaped = for_opener(url);
+    validate_escaped(&escaped).map_err(|_| "URL rejected after escaping".to_owned())?;
+    let mut child = command(&escaped)
         .spawn()
         .map_err(|err| format!("could not start xdg-open: {err}"))?;
     // The thread reaps the finished process (no zombie).
@@ -384,7 +419,27 @@ mod tests {
         assert!(urls("http:// empty").is_empty());
         assert!(urls("https://.").is_empty());
         assert!(urls("xhttps://example.org").is_empty());
+        assert!(urls("_https://example.org").is_empty());
+        assert!(urls("9https://example.org").is_empty());
+        assert!(urls("\u{e4}https://example.org").is_empty());
         assert!(urls("http:/example.org").is_empty());
+    }
+
+    #[test]
+    fn a_url_right_after_text_without_spaces_is_found() {
+        // Chinese, Japanese (kana), Korean and a full-width colon directly before the scheme.
+        for before in [
+            "\u{8bbf}\u{95ee}",
+            "\u{30da}\u{30fc}\u{30b8}",
+            "\u{c0ac}\u{c774}\u{d2b8}",
+            "\u{ff1a}",
+        ] {
+            assert_eq!(
+                urls(&format!("{before}https://example.org/a")),
+                ["https://example.org/a"],
+                "{before}"
+            );
+        }
     }
 
     #[test]
@@ -513,9 +568,36 @@ mod tests {
                 "{url}"
             );
             if validate_link(url).is_ok() {
-                assert!(validate_link(&escaped).is_ok(), "{url} -> {escaped}");
+                assert!(validate_escaped(&escaped).is_ok(), "{url} -> {escaped}");
             }
         }
+    }
+
+    /// Found by the fuzzer: escaping made a valid link near the length limit longer than
+    /// the limit. The limit counts for the link as received; its escaped form is still
+    /// accepted for the opener, and only links too long already as received are refused.
+    #[test]
+    fn a_link_near_the_limit_stays_openable_after_escaping() {
+        let prefix = "https://example.org/";
+        let url = format!("{prefix}{}", "'".repeat(MAX_URL_CHARS - prefix.len()));
+        assert!(validate_link(&url).is_ok());
+        let escaped = for_opener(&url);
+        assert!(escaped.chars().count() > MAX_URL_CHARS);
+        assert!(
+            validate_link(&escaped).is_err(),
+            "too long as a link of its own"
+        );
+        assert!(validate_escaped(&escaped).is_ok());
+        assert_eq!(
+            crate::urlhost::split(&escaped).host,
+            crate::urlhost::split(&url).host
+        );
+        let too_long = format!("{url}'");
+        assert_eq!(validate_link(&too_long), Err(Reject::TooLong));
+        assert_eq!(
+            validate_escaped(&"a".repeat(MAX_URL_CHARS * ESCAPE_GROWTH + 1)),
+            Err(Reject::TooLong)
+        );
     }
 
     #[test]

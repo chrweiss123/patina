@@ -160,8 +160,16 @@ impl State {
         let list = &mut settings.profiles;
         if edited.name {
             // A name that cannot be used is not applied (the page shows why).
-            let _ = list.rename(index, &self.name);
+            let old = list.list[index].name.clone();
+            if list.rename(index, &self.name).is_ok() {
+                // Snippets meant for the profile and the panes of saved layouts follow its
+                // new name.
+                let new = list.list[index].name.clone();
+                settings.snippets.rename_profile(&old, &new);
+                crate::layouts::rename_profile(&mut settings.layouts.list, &old, &new);
+            }
         }
+        let list = &mut settings.profiles;
         let profile = &mut list.list[index];
         if edited.shell && path_ok(self.shell.trim()) {
             profile.shell = self.shell.trim().to_owned();
@@ -518,6 +526,10 @@ fn editor_section<'a>(
     if let Some(problem) = name_problem(state, profiles, index) {
         rows.push(error_hint(problem.message().to_owned()));
     }
+    rows.push(muted(
+        tr("Name and color scheme apply to open panes at once; shell, arguments, start directory and variables to new panes.")
+            .to_owned(),
+    ));
 
     // Shell and arguments.
     rows.push(setting(
@@ -743,6 +755,61 @@ mod tests {
         let _ = state.update(Msg::Select(None), &settings);
         let settings = state.update(Msg::SetDefault, &settings).unwrap();
         assert_eq!(settings.profiles.default, "");
+    }
+
+    #[test]
+    fn a_profile_rename_updates_the_panes_of_saved_layouts() {
+        use crate::session_state::Layout as Tree;
+        let pane = |profile: Option<&str>| Tree::Pane {
+            cwd: None,
+            name: None,
+            launch: None,
+            excluded: false,
+            profile: profile.map(str::to_owned),
+        };
+        let mut settings = settings_with(&["Work", "Play"]);
+        let tree = Tree::Split {
+            axis: crate::session_state::SplitAxis::Vertical,
+            ratio: 0.5,
+            a: Box::new(pane(Some("work"))),
+            b: Box::new(Tree::Split {
+                axis: crate::session_state::SplitAxis::Horizontal,
+                ratio: 0.5,
+                a: Box::new(pane(Some("Play"))),
+                b: Box::new(pane(None)),
+            }),
+        };
+        settings.layouts.list.push(crate::layouts::SavedLayout {
+            id: crate::layouts::LayoutId::fresh(),
+            name: "Day".into(),
+            active: 0,
+            tabs: vec![crate::layouts::SavedTab {
+                options: Default::default(),
+                focus: 0,
+                tree,
+            }],
+            windows: Vec::new(),
+            shown: Vec::new(),
+        });
+        let mut state = State::new();
+        state.open(&settings);
+        let _ = state.update(Msg::Name("Office".into()), &settings);
+        let settings = state.flush(&settings).unwrap();
+        let mut profiles = Vec::new();
+        let mut stack = vec![&settings.layouts.list[0].tabs[0].tree];
+        while let Some(node) = stack.pop() {
+            match node {
+                Tree::Split { a, b, .. } => {
+                    stack.push(b);
+                    stack.push(a);
+                }
+                Tree::Pane { profile, .. } => profiles.push(profile.clone()),
+            }
+        }
+        assert_eq!(
+            profiles,
+            [Some("Office".to_owned()), Some("Play".to_owned()), None]
+        );
     }
 
     #[test]

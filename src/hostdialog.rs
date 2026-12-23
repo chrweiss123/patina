@@ -265,11 +265,11 @@ pub struct State {
     pub editor_id: iced::widget::Id,
     /// The keyboard focus (which control the ring is on); the list editor first.
     pub focus: focus::Ring,
+    /// Widget ids of the two text fields (each dialog its own: a focus change reaches every
+    /// window).
+    user_id: iced::widget::Id,
+    name_id: iced::widget::Id,
 }
-
-/// Widget ids of the two text fields.
-const USER_ID: &str = "hostdialog-user";
-const NAME_ID: &str = "hostdialog-name";
 
 impl State {
     /// `existing`: names of the saved host lists (for the "replaces" hint).
@@ -279,6 +279,8 @@ impl State {
             content: text_editor::Content::new(),
             editor_id: iced::widget::Id::unique(),
             focus: focus::Ring::starting_at(0),
+            user_id: iced::widget::Id::unique(),
+            name_id: iced::widget::Id::unique(),
         }
     }
 
@@ -521,24 +523,24 @@ impl State {
         .height(Length::Fill);
 
         let user = text_input(tr("ssh default"), &form.user)
-            .id(USER_ID)
+            .id(self.user_id.clone())
             .on_input(Msg::User)
             .on_submit(Msg::Open)
             .size(dim::font_ui())
             .padding(dim::scaled(10.0))
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
-        let user = focus::control(user, Spec::text(USER_ID.into()), dim::radius_button());
+        let user = focus::control(user, Spec::text(self.user_id.clone()), dim::radius_button());
         // The name only applies with "Save as host list": inert (greyed) without it.
         let name = text_input(tr("List name"), &form.name)
-            .id(NAME_ID)
+            .id(self.name_id.clone())
             .on_input_maybe(form.save.then_some(Msg::Name))
             .on_submit(Msg::Open)
             .size(dim::font_ui())
             .padding(dim::scaled(10.0))
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
-        let mut name_slot = Spec::text(NAME_ID.into());
+        let mut name_slot = Spec::text(self.name_id.clone());
         name_slot.slot.enabled = form.save;
         let name = focus::control(name, name_slot, dim::radius_button());
         let fields = row![
@@ -645,7 +647,7 @@ mod tests {
                 .expect("a slot for the field")
         };
         assert_eq!(state.refocus_field(), Some(state.editor_id.clone()));
-        let user: iced::widget::Id = USER_ID.into();
+        let user = state.user_id.clone();
         state.focus = focus::Ring::starting_at(at(&user));
         assert_eq!(state.refocus_field(), Some(user));
         // On a button no text field gets the keys.

@@ -52,6 +52,11 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 // enforces no limits itself). The JSON parser's recursion limit (128 levels)
 // caps the readable nesting anyway; `MAX_DEPTH` stays well below it.
 const MAX_TABS: usize = 256;
+/// Most windows of a session.
+pub const MAX_WINDOWS: usize = 16;
+/// Bounds of a saved window side (logical pixels).
+const MIN_WINDOW_SIDE: f32 = 100.0;
+const MAX_WINDOW_SIDE: f32 = 16384.0;
 const MAX_PANES_PER_TAB: usize = 256;
 const MAX_DEPTH: usize = 100;
 const MAX_PATH_BYTES: usize = 4096;
@@ -67,9 +72,38 @@ const MAX_GROUP_NAME_CHARS: usize = crate::panename::MAX_NAME_CHARS - 12;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: u32,
-    /// Index of the visible tab in `tabs`.
+    /// Index of the visible tab in `tabs` (with several windows: that of the first window).
     pub active: usize,
+    /// The tabs of all windows, window by window.
     pub tabs: Vec<TabSnap>,
+    /// The windows, in order: how many tabs of `tabs` each one has. Added in 0.8 as an
+    /// optional field: empty (and left out of the file) for one window; versions before 0.8
+    /// ignore it and open every tab in one window.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient"
+    )]
+    pub windows: Vec<WindowSnap>,
+}
+
+/// One window of a session: its share of the tab list (the next `tabs` tabs), the shown one
+/// among them and its size.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WindowSnap {
+    pub tabs: usize,
+    /// The shown tab, counted in this window's tabs.
+    #[serde(default)]
+    pub active: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub maximized: bool,
+    /// The dropdown window (at most one).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dropdown: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -332,7 +366,76 @@ impl Snapshot {
             version: VERSION,
             active,
             tabs,
+            windows: Vec::new(),
         }
+    }
+
+    /// The snapshot with its tabs shared out over `windows` (their `tabs` must add up to
+    /// the number of tabs). One normal window (or none) leaves the field empty: the file
+    /// stays the same as before 0.8.
+    pub fn with_windows(mut self, windows: Vec<WindowSnap>) -> Self {
+        self.windows = if worth_listing(&windows) {
+            windows
+        } else {
+            Vec::new()
+        };
+        self
+    }
+
+    /// How many tabs each window has (one window: all of them).
+    pub fn window_counts(&self) -> Vec<usize> {
+        if self.windows.is_empty() {
+            vec![self.tabs.len()]
+        } else {
+            self.windows.iter().map(|window| window.tabs).collect()
+        }
+    }
+
+    /// The snapshot with only the tabs for which `keep` says so (missing entries: kept). In
+    /// every window the shown tab follows (the first one if it is left out); windows left
+    /// without tabs go. With "Both" the tabs of the start layout are not written to the
+    /// session: the start layout brings them back.
+    pub fn keep_tabs(self, keep: &[bool]) -> Snapshot {
+        let kept = |index: usize| keep.get(index).copied().unwrap_or(true);
+        let parts = if self.windows.is_empty() {
+            vec![WindowSnap {
+                tabs: self.tabs.len(),
+                active: self.active,
+                ..WindowSnap::default()
+            }]
+        } else {
+            self.windows
+        };
+        let mut windows = Vec::new();
+        let mut start = 0;
+        for part in parts {
+            let range = start..start + part.tabs;
+            start = range.end;
+            let count = range.clone().filter(|&index| kept(index)).count();
+            if count == 0 {
+                continue;
+            }
+            let shown = range.start + part.active;
+            let active = if kept(shown) {
+                (range.start..shown).filter(|&index| kept(index)).count()
+            } else {
+                0
+            };
+            windows.push(WindowSnap {
+                tabs: count,
+                active,
+                ..part
+            });
+        }
+        let tabs = self
+            .tabs
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| kept(*index))
+            .map(|(_, tab)| tab)
+            .collect();
+        let active = windows.first().map_or(0, |window| window.active);
+        Snapshot::new(active, tabs).with_windows(windows)
     }
 }
 
@@ -510,6 +613,9 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     let mut dropped_launches = 0;
     let mut tabs = Vec::new();
     let total = snapshot.tabs.len();
+    let partition = window_partition(&snapshot.windows, total);
+    // The index in the saved list of every tab kept.
+    let mut kept = Vec::new();
     for (index, tab) in snapshot.tabs.into_iter().enumerate() {
         if tabs.len() >= MAX_TABS {
             eprintln!(
@@ -546,14 +652,36 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
             group,
             options: tab.options.sanitized(),
         });
+        kept.push(index);
     }
     if tabs.is_empty() {
         return None;
     }
+    let windows = partition.map_or_else(Vec::new, |parts| kept_windows(parts, &kept));
+    let counts = if windows.is_empty() {
+        vec![tabs.len()]
+    } else {
+        windows.iter().map(|window| window.tabs).collect()
+    };
+    // The window of every tab kept.
+    let owner: Vec<usize> = counts
+        .iter()
+        .enumerate()
+        .flat_map(|(window, &count)| std::iter::repeat_n(window, count))
+        .collect();
     if dropped_launches > 0 {
         eprintln!("Session: {dropped_launches} host panes come back as plain shells (invalid host or user name)");
     }
-    let grouped: HashSet<usize> = valid_groups(&tabs).into_iter().flatten().collect();
+    // A group lives in one window (a tab moved to another window leaves its group).
+    let grouped: HashSet<usize> = valid_groups(&tabs)
+        .into_iter()
+        .filter(|indices| {
+            indices
+                .iter()
+                .all(|&index| owner[index] == owner[indices[0]])
+        })
+        .flatten()
+        .collect();
     let mut ungrouped = 0;
     for (index, tab) in tabs.iter_mut().enumerate() {
         if !grouped.contains(&index) && tab.group.take().is_some() {
@@ -563,17 +691,114 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
     if ungrouped > 0 {
         eprintln!("Session: {ungrouped} tabs come back without their host group (the saved group is incomplete or inconsistent)");
     }
-    let unpinned = unpin_after_unpinned(tabs.iter_mut().map(|tab| &mut tab.options));
+    // Pinned tabs come first in every window.
+    let mut unpinned = 0;
+    let mut rest = tabs.as_mut_slice();
+    for &count in &counts {
+        let (window, behind) = rest.split_at_mut(count);
+        unpinned += unpin_after_unpinned(window.iter_mut().map(|tab| &mut tab.options));
+        rest = behind;
+    }
     if unpinned > 0 {
         eprintln!("Session: {unpinned} tabs come back unpinned (pinned tabs must come first)");
     }
-    let active = wanted - dropped_before.min(wanted);
+    let active = match windows.first() {
+        Some(first) => first.active,
+        None => wanted - dropped_before.min(wanted),
+    };
     let active = if active < tabs.len() { active } else { 0 };
+    let windows = if worth_listing(&windows) {
+        windows
+    } else {
+        Vec::new()
+    };
     Some(Snapshot {
         version: VERSION,
         active,
         tabs,
+        windows,
     })
+}
+
+/// Whether the windows are written to the session: several of them, the dropdown window
+/// alone (it opens hidden), or one normal window with its size or maximised state (since
+/// 0.8.0; versions before 0.8 ignore the field and open the tabs as one list, as before).
+fn worth_listing(windows: &[WindowSnap]) -> bool {
+    windows.len() > 1
+        || windows.iter().any(|window| {
+            window.dropdown
+                || window.maximized
+                || (window.width.is_some() && window.height.is_some())
+        })
+}
+
+/// The saved windows if they share out the `total` saved tabs (each one has tabs, the
+/// numbers add up, at most `MAX_WINDOWS`), with sizes kept in bounds and at most one
+/// dropdown window; `None` for one window or a partition that does not fit (logged: then
+/// every tab opens in one window).
+fn window_partition(windows: &[WindowSnap], total: usize) -> Option<Vec<WindowSnap>> {
+    if !worth_listing(windows) {
+        return None;
+    }
+    let sum = windows
+        .iter()
+        .try_fold(0usize, |sum, window| sum.checked_add(window.tabs));
+    let fits = windows.len() <= MAX_WINDOWS
+        && windows.iter().all(|window| window.tabs > 0)
+        && sum == Some(total);
+    if !fits {
+        eprintln!(
+            "Session: the saved windows do not fit the saved tabs; all tabs open in one window"
+        );
+        return None;
+    }
+    let side = |value: Option<f32>| {
+        value
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(MIN_WINDOW_SIDE, MAX_WINDOW_SIDE))
+    };
+    let mut dropdown = false;
+    let windows = windows
+        .iter()
+        .map(|window| {
+            let first_dropdown = window.dropdown && !dropdown;
+            dropdown |= window.dropdown;
+            WindowSnap {
+                width: side(window.width),
+                height: side(window.height),
+                dropdown: first_dropdown,
+                ..window.clone()
+            }
+        })
+        .collect();
+    Some(windows)
+}
+
+/// The windows of `parts` with only the tabs `kept` (their indices in the saved list, in
+/// order): every window loses the tabs left out, its shown tab follows (the next one if it
+/// is left out, the first one if none is behind it), windows left without tabs go.
+fn kept_windows(parts: Vec<WindowSnap>, kept: &[usize]) -> Vec<WindowSnap> {
+    let mut windows = Vec::new();
+    let mut start = 0;
+    for part in parts {
+        let range = start..start + part.tabs;
+        start = range.end;
+        let tabs = kept.iter().filter(|&&index| range.contains(&index)).count();
+        if tabs == 0 {
+            continue;
+        }
+        let shown = range.start + part.active.min(part.tabs);
+        let active = kept
+            .iter()
+            .filter(|&&index| index >= range.start && index < shown)
+            .count();
+        windows.push(WindowSnap {
+            tabs,
+            active: if active < tabs { active } else { 0 },
+            ..part
+        });
+    }
+    windows
 }
 
 fn sanitize_layout(
@@ -847,6 +1072,7 @@ mod tests {
 
     fn sample() -> Snapshot {
         Snapshot {
+            windows: Vec::new(),
             version: VERSION,
             active: 1,
             tabs: vec![
@@ -950,6 +1176,7 @@ mod tests {
         save(
             &file,
             &Snapshot {
+                windows: Vec::new(),
                 version: VERSION,
                 active: 3,
                 tabs,
@@ -974,6 +1201,7 @@ mod tests {
         }
         assert_eq!(wide.leaf_count(), MAX_PANES_PER_TAB);
         let snapshot = Snapshot {
+            windows: Vec::new(),
             version: VERSION,
             active: 1,
             tabs: vec![
@@ -1183,6 +1411,7 @@ mod tests {
             pane(&"/".repeat(MAX_PATH_BYTES + 1), Some(&"x".repeat(500))),
         );
         let snapshot = Snapshot {
+            windows: Vec::new(),
             version: VERSION,
             active: 9,
             tabs: vec![TabSnap {
@@ -1236,6 +1465,7 @@ mod tests {
             crate::panename::MAX_NAME_CHARS
         );
         let low = sanitize(Snapshot {
+            windows: Vec::new(),
             version: VERSION,
             active: 0,
             tabs: vec![TabSnap {
@@ -1269,6 +1499,7 @@ mod tests {
             })
             .collect();
         let many = sanitize(Snapshot {
+            windows: Vec::new(),
             version: VERSION,
             active: 5,
             tabs,
@@ -1285,6 +1516,7 @@ mod tests {
             wide = split(SplitAxis::Vertical, 0.5, wide, pane("/", None));
         }
         let cleaned = sanitize(Snapshot {
+            windows: Vec::new(),
             version: VERSION,
             active: 3,
             tabs: vec![
@@ -1325,6 +1557,7 @@ mod tests {
         // Nothing usable at all.
         assert_eq!(
             sanitize(Snapshot {
+                windows: Vec::new(),
                 version: VERSION,
                 active: 0,
                 tabs: vec![]
@@ -1725,6 +1958,7 @@ mod tests {
         // Inconsistent groups: wrong count, a missing or repeated index, indices out
         // of tab order, differing names, never numbered. A good group stays.
         let cleaned = sanitize(Snapshot {
+            windows: Vec::new(),
             version: VERSION,
             active: 0,
             tabs: vec![
@@ -1897,5 +2131,238 @@ mod tests {
             assert_eq!(profile.as_deref(), expected, "{text}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn plain_tabs(count: usize) -> Vec<TabSnap> {
+        (0..count)
+            .map(|index| TabSnap {
+                title: Some(format!("tab {index}")),
+                ..tab_with(TabOptions::default())
+            })
+            .collect()
+    }
+
+    fn part(tabs: usize, active: usize) -> WindowSnap {
+        WindowSnap {
+            tabs,
+            active,
+            width: Some(800.0),
+            height: Some(600.0),
+            ..WindowSnap::default()
+        }
+    }
+
+    fn titles(snapshot: &Snapshot) -> Vec<String> {
+        snapshot
+            .tabs
+            .iter()
+            .map(|tab| tab.title.clone().unwrap_or_default())
+            .collect()
+    }
+
+    #[test]
+    fn one_window_is_written_as_before_with_only_its_size() {
+        let sizeless = WindowSnap {
+            tabs: 2,
+            ..WindowSnap::default()
+        };
+        let one = Snapshot::new(0, plain_tabs(2)).with_windows(vec![sizeless]);
+        assert!(one.windows.is_empty());
+        let text = serde_json::to_string(&one).unwrap();
+        assert!(!text.contains("windows"), "{text}");
+        // A file of 0.7 (no windows) reads as one window.
+        let read: Snapshot = serde_json::from_str(&text).unwrap();
+        assert_eq!(sanitize(read).unwrap().windows, Vec::new());
+        // One window with its size (or maximised) keeps it; the tabs stay one list.
+        let sized = Snapshot::new(1, plain_tabs(2)).with_windows(vec![part(2, 1)]);
+        let text = serde_json::to_string(&sized).unwrap();
+        assert!(text.contains("\"width\":800"), "{text}");
+        let read = sanitize(serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(read.window_counts(), [2]);
+        assert_eq!(
+            (read.windows[0].width, read.windows[0].height),
+            (Some(800.0), Some(600.0))
+        );
+        assert_eq!(read.active, 1);
+        let maximized = WindowSnap {
+            tabs: 2,
+            maximized: true,
+            ..WindowSnap::default()
+        };
+        let one = Snapshot::new(0, plain_tabs(2)).with_windows(vec![maximized]);
+        assert!(one.windows[0].maximized);
+        // Versions before 0.8 read the same file as one list of tabs.
+        let old: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(old["tabs"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_windows_of_a_session_are_read_back() {
+        let saved = Snapshot::new(1, plain_tabs(5)).with_windows(vec![part(2, 1), part(3, 2)]);
+        let text = serde_json::to_string(&saved).unwrap();
+        assert!(text.contains("\"windows\""), "{text}");
+        let read = sanitize(serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(read, saved);
+        assert_eq!(read.window_counts(), [2, 3]);
+        // Versions before 0.8 read the same file as one list of tabs.
+        let old: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(old["tabs"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn windows_that_do_not_fit_the_tabs_are_ignored() {
+        let windows = |windows: Vec<WindowSnap>| {
+            let snapshot = Snapshot {
+                version: VERSION,
+                active: 1,
+                tabs: plain_tabs(4),
+                windows,
+            };
+            let clean = sanitize(snapshot).unwrap();
+            assert_eq!(clean.tabs.len(), 4, "every tab is kept");
+            assert_eq!(clean.active, 1);
+            clean.windows
+        };
+        assert!(windows(vec![part(2, 0), part(1, 0)]).is_empty(), "too few");
+        assert!(windows(vec![part(2, 0), part(3, 0)]).is_empty(), "too many");
+        assert!(
+            windows(vec![part(4, 0), part(0, 0)]).is_empty(),
+            "empty window"
+        );
+        assert!(windows(vec![part(usize::MAX, 0), part(5, 0)]).is_empty());
+        let many = vec![part(1, 0); MAX_WINDOWS + 1];
+        let snapshot = Snapshot {
+            version: VERSION,
+            active: 0,
+            tabs: plain_tabs(MAX_WINDOWS + 1),
+            windows: many,
+        };
+        assert!(sanitize(snapshot).unwrap().windows.is_empty());
+        // A value of the wrong shape counts as absent.
+        let mut text: serde_json::Value =
+            serde_json::to_value(Snapshot::new(0, plain_tabs(2))).unwrap();
+        text["windows"] = serde_json::json!("two");
+        let read: Snapshot = serde_json::from_value(text).unwrap();
+        assert!(read.windows.is_empty());
+        assert_eq!(read.tabs.len(), 2);
+    }
+
+    #[test]
+    fn a_dropped_tab_leaves_its_window() {
+        let mut chain = pane("/", None);
+        for _ in 0..MAX_DEPTH + 2 {
+            chain = split(SplitAxis::Vertical, 0.5, chain, pane("/", None));
+        }
+        let mut tabs = plain_tabs(5);
+        // Window 2 shows its second tab, which is dropped: the next one is shown.
+        tabs[3].layout = chain.clone();
+        let snapshot = Snapshot {
+            version: VERSION,
+            active: 1,
+            tabs: tabs.clone(),
+            windows: vec![part(2, 1), part(3, 1)],
+        };
+        let clean = sanitize(snapshot).unwrap();
+        assert_eq!(titles(&clean), ["tab 0", "tab 1", "tab 2", "tab 4"]);
+        assert_eq!(clean.window_counts(), [2, 2]);
+        assert_eq!(clean.windows[1].active, 1);
+        assert_eq!(clean.active, 1);
+        // A window without tabs goes; the one window left keeps its size.
+        tabs[2].layout = chain.clone();
+        tabs[4].layout = chain;
+        let snapshot = Snapshot {
+            version: VERSION,
+            active: 1,
+            tabs,
+            windows: vec![part(2, 1), part(3, 0)],
+        };
+        let clean = sanitize(snapshot).unwrap();
+        assert_eq!(titles(&clean), ["tab 0", "tab 1"]);
+        assert_eq!(clean.window_counts(), [2]);
+        assert_eq!(clean.active, 1);
+    }
+
+    #[test]
+    fn the_windows_of_a_session_are_cleaned() {
+        let mut tabs = plain_tabs(4);
+        // Pinned tabs come first in every window, not in the whole list.
+        tabs[2].options.pinned = true;
+        tabs[1].options.pinned = true;
+        // A group that spans windows is no group.
+        tabs[0].group = Some(GroupSnap::new(7, "web"));
+        tabs[3].group = Some(GroupSnap::new(7, "web"));
+        let mut snapshot = Snapshot::new(0, tabs);
+        snapshot.windows = vec![
+            WindowSnap {
+                width: Some(f32::NAN),
+                height: Some(1.0e9),
+                dropdown: true,
+                ..part(2, 5)
+            },
+            WindowSnap {
+                width: Some(1.0),
+                dropdown: true,
+                ..part(2, 1)
+            },
+        ];
+        let clean = sanitize(snapshot).unwrap();
+        let pins: Vec<bool> = clean.tabs.iter().map(|tab| tab.options.pinned).collect();
+        assert_eq!(pins, [false, false, true, false]);
+        assert!(clean.tabs.iter().all(|tab| tab.group.is_none()));
+        let [first, second] = &clean.windows[..] else {
+            panic!("{:?}", clean.windows)
+        };
+        assert_eq!((first.width, first.height), (None, Some(MAX_WINDOW_SIDE)));
+        assert_eq!(second.width, Some(MIN_WINDOW_SIDE));
+        assert!(first.dropdown && !second.dropdown, "one dropdown window");
+        assert_eq!(
+            (first.active, clean.active),
+            (0, 0),
+            "out of range: the first"
+        );
+        assert_eq!(second.active, 1);
+        assert_eq!(sanitize(clean.clone()), Some(clean));
+    }
+
+    #[test]
+    fn the_dropdown_window_alone_is_kept_and_one_normal_window_only_with_its_size() {
+        let alone = Snapshot::new(1, plain_tabs(2)).with_windows(vec![WindowSnap {
+            dropdown: true,
+            ..part(2, 1)
+        }]);
+        assert_eq!(alone.windows.len(), 1);
+        let clean = sanitize(alone.clone()).unwrap();
+        assert_eq!(clean, alone);
+        assert_eq!(
+            Snapshot::new(0, plain_tabs(2))
+                .with_windows(vec![part(2, 1)])
+                .windows
+                .len(),
+            1
+        );
+        assert!(Snapshot::new(0, plain_tabs(2))
+            .with_windows(vec![WindowSnap {
+                tabs: 2,
+                ..WindowSnap::default()
+            }])
+            .windows
+            .is_empty());
+    }
+
+    #[test]
+    fn kept_tabs_keep_their_windows() {
+        let three = Snapshot::new(1, plain_tabs(5)).with_windows(vec![part(2, 1), part(3, 2)]);
+        let kept = three.clone().keep_tabs(&[true, false, true, true, true]);
+        assert_eq!(kept.window_counts(), [1, 3]);
+        assert_eq!((kept.active, kept.windows[0].active), (0, 0));
+        assert_eq!(kept.windows[1].active, 2);
+        let kept = three.clone().keep_tabs(&[true, true, true, false, true]);
+        assert_eq!(kept.window_counts(), [2, 2]);
+        assert_eq!(kept.windows[1].active, 1, "the shown tab follows");
+        assert_eq!(kept.active, 1);
+        let kept = three.keep_tabs(&[false, false]);
+        assert_eq!(kept.window_counts(), [3], "one window left");
+        assert_eq!(titles(&kept), ["tab 2", "tab 3", "tab 4"]);
+        assert_eq!(kept.active, 2);
     }
 }

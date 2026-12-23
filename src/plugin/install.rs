@@ -1,0 +1,823 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Installed plugins on disk: `$XDG_DATA_HOME/patina/plugins/<name>/` (mode 700) with
+//! `manifest.toml`, `plugin.wasm`, the signature files of a signed plugin and `grants.toml`
+//! (the user's choices), all mode 600.
+//!
+//! An install is written into a fresh hidden folder first (every file created new, never through
+//! a link, flushed to the disk) and then swapped in with two renames, so a plugin is either the
+//! old version or the new one. `<name>` is checked to be a plain folder name before it is joined.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use super::archive::{self, Archive, SignatureFiles};
+use super::manifest::{self, Manifest};
+use super::trust::{self, KeyStore, Trust};
+use super::{keys_path, plugins_dir, valid_name, Right, MAX_INSTALLED};
+use crate::config::{parse_line, scan_array, Line, Value};
+use crate::i18n::{fill, tr};
+
+pub const GRANTS: &str = "grants.toml";
+const MAX_GRANTS_FILE: u64 = 16 << 10;
+
+/// What the user allowed a plugin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Grants {
+    pub enabled: bool,
+    /// Only rights the manifest asks for and this version can grant.
+    pub rights: BTreeSet<Right>,
+    /// Unix seconds of the install.
+    pub installed: u64,
+}
+
+/// The rights of `wanted` that `manifest` asks for and this version can grant.
+pub fn effective(wanted: &BTreeSet<Right>, manifest: &Manifest) -> BTreeSet<Right> {
+    wanted
+        .iter()
+        .copied()
+        .filter(|right| right.available() && manifest.requests(*right))
+        .collect()
+}
+
+/// Reads `grants.toml`; rights the manifest does not ask for are dropped. Broken lines are skipped
+/// (a broken file grants nothing it does not say clearly).
+pub fn parse_grants(text: &str, manifest: &Manifest) -> Grants {
+    let mut grants = Grants::default();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut index = 0;
+    let mut rights = BTreeSet::new();
+    while index < lines.len() {
+        let line = parse_line(lines[index]);
+        index += 1;
+        let pair = match line {
+            Some(Line::Table(_) | Line::TableArray(_)) => break,
+            Some(Line::Pair(key, value)) => (key, value),
+            Some(Line::ArrayStart(key, first)) => match scan_array(first, &lines[index..]) {
+                Ok((items, used)) => {
+                    index += used;
+                    (key, Value::Array(items))
+                }
+                Err(skip) => {
+                    index += skip;
+                    continue;
+                }
+            },
+            _ => continue,
+        };
+        match pair {
+            (key, Value::Bool(on)) if key == "enabled" => grants.enabled = on,
+            (key, Value::Int(secs)) if key == "installed" => {
+                grants.installed = u64::try_from(secs).unwrap_or(0);
+            }
+            (key, Value::Array(ids)) if key == "rights" => {
+                rights = ids.iter().filter_map(|id| Right::from_id(id)).collect();
+            }
+            _ => {}
+        }
+    }
+    grants.rights = effective(&rights, manifest);
+    grants
+}
+
+pub fn serialize_grants(grants: &Grants) -> String {
+    let ids: Vec<String> = grants
+        .rights
+        .iter()
+        .map(|right| right.id().to_owned())
+        .collect();
+    format!(
+        "# What this plugin may do (Patina, Settings → Plugins).\nenabled = {}\nrights = {}\ninstalled = {}\n",
+        grants.enabled,
+        crate::config::array(&ids),
+        grants.installed
+    )
+}
+
+/// An installed plugin as found on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    pub dir: PathBuf,
+    pub manifest: Manifest,
+    pub grants: Grants,
+    /// The key line of `minisign.pub` if the plugin is signed (verified when it is loaded).
+    pub key: Option<String>,
+}
+
+impl Installed {
+    pub fn name(&self) -> &str {
+        &self.manifest.name
+    }
+
+    pub fn signed(&self) -> bool {
+        self.key.is_some()
+    }
+
+    /// Whether the user granted `right` (enabled or not).
+    pub fn has(&self, right: Right) -> bool {
+        self.grants.rights.contains(&right)
+    }
+
+    /// Granted both screen reading and sending.
+    pub fn powerful(&self) -> bool {
+        super::powerful(&self.grants.rights)
+    }
+}
+
+/// A plugin file read and checked, waiting for the user's decision.
+#[derive(Clone, Debug)]
+pub struct Review {
+    pub source: PathBuf,
+    pub archive: Archive,
+    pub manifest: Manifest,
+    pub trust: Trust,
+    /// The version installed now, if any.
+    pub installed_version: Option<String>,
+}
+
+impl Review {
+    /// The rights switched on before the user changes anything: the requested low-risk ones.
+    pub fn default_grants(&self) -> BTreeSet<Right> {
+        self.manifest
+            .rights
+            .iter()
+            .copied()
+            .filter(|right| right.granted_by_default())
+            .collect()
+    }
+}
+
+/// Reads the remembered keys; a missing file is an empty store.
+pub fn read_keys(data_dir: &Path) -> io::Result<KeyStore> {
+    Ok(
+        crate::config::read_bounded(&keys_path(data_dir), trust::MAX_KEYS_FILE)?
+            .map(|text| trust::parse(&text))
+            .unwrap_or_default(),
+    )
+}
+
+fn write_keys(data_dir: &Path, keys: &KeyStore) -> io::Result<()> {
+    crate::config::write_atomic(&keys_path(data_dir), |file| {
+        file.write_all(trust::serialize(keys).as_bytes())
+    })
+}
+
+/// Reads and checks a plugin file for the install review (blocking: files only).
+pub fn inspect(file: &Path, data_dir: &Path) -> Result<Review, String> {
+    let bytes = crate::config::read_capped_to(file, archive::MAX_ARCHIVE).map_err(|error| {
+        fill(
+            tr("{file}: {error}"),
+            &[
+                ("file", &file.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        )
+    })?;
+    if bytes.len() as u64 > archive::MAX_ARCHIVE {
+        return Err(archive::ArchiveError::TooLarge.message());
+    }
+    inspect_bytes(&bytes, file, data_dir)
+}
+
+/// [`inspect`] of bytes already read.
+pub fn inspect_bytes(bytes: &[u8], source: &Path, data_dir: &Path) -> Result<Review, String> {
+    let archive = archive::parse(bytes).map_err(|error| error.message())?;
+    let manifest = manifest::parse(&archive.manifest).map_err(|error| error.message())?;
+    // A signature that does not verify refuses the file (it is not "unsigned").
+    let signed = match &archive.signature {
+        Some(sig) => Some(trust::verify(
+            sig,
+            archive.manifest.as_bytes(),
+            &archive.wasm,
+        )?),
+        None => None,
+    };
+    let keys = read_keys(data_dir).map_err(|error| error.to_string())?;
+    let existing = read_installed(&plugins_dir(data_dir).join(&manifest.name), &manifest.name).ok();
+    let trust = trust::assess(
+        &keys,
+        &manifest.name,
+        signed.as_deref(),
+        existing.as_ref().is_some_and(Installed::signed),
+    );
+    Ok(Review {
+        source: source.to_owned(),
+        installed_version: existing.map(|installed| installed.manifest.version),
+        archive,
+        manifest,
+        trust,
+    })
+}
+
+/// Creates a new file (mode 600, never through a link) with `data`, flushed to the disk.
+fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(crate::logging::no_follow())
+        .open(path)?;
+    file.write_all(data)?;
+    file.sync_all()
+}
+
+fn sync_dir(dir: &Path) {
+    if let Ok(dir) = fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
+}
+
+/// Removes a leftover entry: a link or file is unlinked, a folder removed with its content.
+fn remove_entry(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+/// Installs the reviewed plugin with the `granted` rights (enabled), replacing an installed
+/// version, and remembers its key. The caller has asked the user about a changed key or a
+/// missing signature before.
+pub fn commit(
+    review: &Review,
+    granted: &BTreeSet<Right>,
+    data_dir: &Path,
+    now: u64,
+) -> Result<Installed, String> {
+    let io_error = |error: io::Error| error.to_string();
+    let name = review.manifest.name.as_str();
+    debug_assert!(valid_name(name));
+    let plugins = plugins_dir(data_dir);
+    crate::logging::make_state_dir(data_dir).map_err(io_error)?;
+    crate::logging::make_state_dir(&plugins).map_err(io_error)?;
+    let target = plugins.join(name);
+    if review.installed_version.is_none() && fs::symlink_metadata(&target).is_err() {
+        let (installed, _) = list(data_dir);
+        if installed.len() >= MAX_INSTALLED {
+            return Err(fill(
+                tr("At most {count} plugins can be installed."),
+                &[("count", &MAX_INSTALLED.to_string())],
+            ));
+        }
+    }
+    let grants = Grants {
+        enabled: true,
+        rights: effective(granted, &review.manifest),
+        installed: now,
+    };
+    let pid = std::process::id();
+    let tmp = plugins.join(format!(".tmp-{name}-{pid}"));
+    remove_entry(&tmp).map_err(io_error)?;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&tmp)
+        .map_err(io_error)?;
+    let written = (|| {
+        write_new(
+            &tmp.join(archive::MANIFEST),
+            review.archive.manifest.as_bytes(),
+        )?;
+        write_new(&tmp.join(archive::WASM), &review.archive.wasm)?;
+        if let Some(sig) = &review.archive.signature {
+            write_new(&tmp.join(archive::PUBLIC_KEY), sig.public_key.as_bytes())?;
+            write_new(
+                &tmp.join(archive::MANIFEST_SIG),
+                sig.manifest_sig.as_bytes(),
+            )?;
+            write_new(&tmp.join(archive::WASM_SIG), sig.wasm_sig.as_bytes())?;
+        }
+        write_new(&tmp.join(GRANTS), serialize_grants(&grants).as_bytes())?;
+        sync_dir(&tmp);
+        swap(&plugins, name, &tmp)
+    })();
+    if let Err(error) = written {
+        let _ = remove_entry(&tmp);
+        return Err(error.to_string());
+    }
+    if let Some(key) = review.trust.key() {
+        let mut keys = read_keys(data_dir).unwrap_or_default();
+        if keys.get(name) != Some(key) {
+            keys.set(name, key, now);
+            write_keys(data_dir, &keys).map_err(io_error)?;
+        }
+    }
+    Ok(Installed {
+        dir: target,
+        manifest: review.manifest.clone(),
+        grants,
+        key: review.trust.key().map(str::to_owned),
+    })
+}
+
+/// Puts the folder `tmp` in place of `plugins/<name>`; an old version is moved away first and
+/// removed afterwards (back in place if the second rename fails).
+fn swap(plugins: &Path, name: &str, tmp: &Path) -> io::Result<()> {
+    let target = plugins.join(name);
+    let old = plugins.join(format!(".old-{name}-{}", std::process::id()));
+    let had_old = match fs::symlink_metadata(&target) {
+        Ok(meta) if meta.is_dir() => {
+            remove_entry(&old)?;
+            fs::rename(&target, &old)?;
+            true
+        }
+        // A link or file in place of the folder is not ours to keep.
+        Ok(_) => {
+            fs::remove_file(&target)?;
+            false
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+        Err(err) => return Err(err),
+    };
+    if let Err(err) = fs::rename(tmp, &target) {
+        if had_old {
+            let _ = fs::rename(&old, &target);
+        }
+        return Err(err);
+    }
+    if had_old {
+        let _ = fs::remove_dir_all(&old);
+    }
+    sync_dir(plugins);
+    Ok(())
+}
+
+fn read_text(path: &Path, max: usize) -> Result<String, String> {
+    match crate::config::read_bounded(path, max as u64) {
+        Ok(Some(text)) => Ok(text),
+        Ok(None) => Err(fill(
+            tr("{file} is missing"),
+            &[("file", &path.display().to_string())],
+        )),
+        Err(error) => Err(fill(
+            tr("{file}: {error}"),
+            &[
+                ("file", &path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        )),
+    }
+}
+
+/// Reads the plugin folder `dir` (named `name`).
+fn read_installed(dir: &Path, name: &str) -> Result<Installed, String> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(tr("not a folder").to_owned()),
+        Err(error) => return Err(error.to_string()),
+    }
+    let text = read_text(&dir.join(archive::MANIFEST), archive::MAX_MANIFEST)?;
+    let manifest = manifest::parse(&text).map_err(|error| error.message())?;
+    if manifest.name != name {
+        return Err(tr("The folder name does not match the plugin's name.").to_owned());
+    }
+    let grants = match crate::config::read_bounded(&dir.join(GRANTS), MAX_GRANTS_FILE) {
+        Ok(Some(text)) => parse_grants(&text, &manifest),
+        // Without the user's choices nothing is granted and the plugin stays off.
+        _ => Grants::default(),
+    };
+    let key = match fs::symlink_metadata(dir.join(archive::PUBLIC_KEY)) {
+        Ok(_) => Some(trust::key_line(&read_text(
+            &dir.join(archive::PUBLIC_KEY),
+            archive::MAX_SMALL,
+        )?)?),
+        Err(_) => None,
+    };
+    Ok(Installed {
+        dir: dir.to_owned(),
+        manifest,
+        grants,
+        key,
+    })
+}
+
+/// The installed plugins (at most `MAX_INSTALLED`, by name) and a short problem text for each
+/// folder that could not be read. Leftovers of an interrupted install are removed.
+pub fn list(data_dir: &Path) -> (Vec<Installed>, Vec<String>) {
+    let plugins = plugins_dir(data_dir);
+    let mut problems = Vec::new();
+    match fs::symlink_metadata(&plugins) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            problems.push(
+                tr("The plugins folder is not a folder (a link?); no plugins are loaded.")
+                    .to_owned(),
+            );
+            return (Vec::new(), problems);
+        }
+        Err(_) => return (Vec::new(), problems),
+    }
+    let Ok(entries) = fs::read_dir(&plugins) else {
+        return (Vec::new(), problems);
+    };
+    let mut names: Vec<String> = Vec::new();
+    for entry in entries.flatten() {
+        let raw = entry.file_name();
+        let name = raw.to_string_lossy().into_owned();
+        if name.starts_with(".tmp-") || name.starts_with(".old-") {
+            let _ = remove_entry(&entry.path());
+            continue;
+        }
+        if name.starts_with('.') {
+            continue;
+        }
+        if !valid_name(&name) || raw.to_str().is_none() {
+            problems.push(fill(
+                tr("{name}: not a plugin folder"),
+                &[("name", &crate::hosts::printable(&name))],
+            ));
+            continue;
+        }
+        names.push(name);
+    }
+    names.sort();
+    if names.len() > MAX_INSTALLED {
+        problems.push(fill(
+            tr("At most {count} plugins can be installed."),
+            &[("count", &MAX_INSTALLED.to_string())],
+        ));
+        names.truncate(MAX_INSTALLED);
+    }
+    let mut installed = Vec::new();
+    for name in names {
+        match read_installed(&plugins.join(&name), &name) {
+            Ok(plugin) => installed.push(plugin),
+            Err(error) => problems.push(format!("{name}: {error}")),
+        }
+    }
+    (installed, problems)
+}
+
+/// Removes an installed plugin. Its remembered key stays (a later install with another key is
+/// still called out).
+pub fn remove(data_dir: &Path, name: &str) -> io::Result<()> {
+    if !valid_name(name) {
+        return Err(io::Error::other("invalid plugin name"));
+    }
+    let plugins = plugins_dir(data_dir);
+    let target = plugins.join(name);
+    match fs::symlink_metadata(&target) {
+        Ok(meta) if meta.is_dir() => {
+            // Gone at once (one rename), cleaned up after.
+            let old = plugins.join(format!(".old-{name}-{}", std::process::id()));
+            remove_entry(&old)?;
+            fs::rename(&target, &old)?;
+            fs::remove_dir_all(&old)
+        }
+        Ok(_) => fs::remove_file(&target),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+/// Writes the user's choices for an installed plugin.
+pub fn save_grants(installed: &Installed) -> io::Result<()> {
+    crate::config::write_atomic(&installed.dir.join(GRANTS), |file| {
+        file.write_all(serialize_grants(&installed.grants).as_bytes())
+    })
+}
+
+/// The module of an installed plugin, for loading. A signed plugin is verified again, and its key
+/// must still be the remembered one.
+pub fn load_wasm(installed: &Installed, keys: &KeyStore) -> Result<Vec<u8>, String> {
+    let dir = &installed.dir;
+    let path = dir.join(archive::WASM);
+    let wasm = crate::config::read_capped_to(&path, archive::MAX_WASM as u64).map_err(|error| {
+        fill(
+            tr("{file}: {error}"),
+            &[("file", archive::WASM), ("error", &error.to_string())],
+        )
+    })?;
+    if wasm.len() > archive::MAX_WASM {
+        return Err(archive::ArchiveError::TooLarge.message());
+    }
+    if !wasm.starts_with(archive::WASM_MAGIC) {
+        return Err(archive::ArchiveError::NotWasm.message());
+    }
+    if let Some(key) = &installed.key {
+        let sig = SignatureFiles {
+            public_key: read_text(&dir.join(archive::PUBLIC_KEY), archive::MAX_SMALL)?,
+            manifest_sig: read_text(&dir.join(archive::MANIFEST_SIG), archive::MAX_SMALL)?,
+            wasm_sig: read_text(&dir.join(archive::WASM_SIG), archive::MAX_SMALL)?,
+        };
+        let manifest = read_text(&dir.join(archive::MANIFEST), archive::MAX_MANIFEST)?;
+        let verified = trust::verify(&sig, manifest.as_bytes(), &wasm)?;
+        if &verified != key || keys.get(installed.name()) != Some(verified.as_str()) {
+            return Err(tr("The plugin's signing key is not the remembered one.").to_owned());
+        }
+    }
+    Ok(wasm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixtures;
+    use super::*;
+    use crate::test_dir::TempDir;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(path: &Path) -> u32 {
+        fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    fn install(data: &Path, bytes: &[u8], rights: &[Right]) -> Result<Installed, String> {
+        let review = inspect_bytes(bytes, Path::new("/x.patina-plugin"), data)?;
+        commit(&review, &rights.iter().copied().collect(), data, 100)
+    }
+
+    #[test]
+    fn an_install_is_private_and_reads_back() {
+        let data = TempDir::missing("patina");
+        let installed = install(
+            &data,
+            &fixtures::signed(&fixtures::signature_a()),
+            &[Right::Hosts],
+        )
+        .unwrap();
+        assert!(installed.signed());
+        assert_eq!(installed.grants.rights, BTreeSet::from([Right::Hosts]));
+        let plugins = plugins_dir(&data);
+        assert_eq!(mode(&plugins), 0o700);
+        assert_eq!(mode(&installed.dir), 0o700);
+        for file in [
+            archive::MANIFEST,
+            archive::WASM,
+            archive::PUBLIC_KEY,
+            archive::MANIFEST_SIG,
+            archive::WASM_SIG,
+            GRANTS,
+        ] {
+            assert_eq!(mode(&installed.dir.join(file)), 0o600, "{file}");
+        }
+        assert_eq!(mode(&keys_path(&data)), 0o600);
+        let (listed, problems) = list(&data);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(listed, vec![installed.clone()]);
+        let keys = read_keys(&data).unwrap();
+        assert_eq!(keys.get("demo"), Some(fixtures::KEY_A));
+        assert_eq!(load_wasm(&installed, &keys).unwrap(), fixtures::WASM);
+    }
+
+    #[test]
+    fn rights_not_asked_for_or_not_available_are_never_granted() {
+        let data = TempDir::missing("patina");
+        let installed = install(
+            &data,
+            &fixtures::signed(&fixtures::signature_a()),
+            &[Right::Hosts, Right::PaneSend, Right::Network],
+        )
+        .unwrap();
+        assert_eq!(installed.grants.rights, BTreeSet::from([Right::Hosts]));
+        let manifest = fixtures::manifest("net", &["network", "palette"], &[]);
+        let review = inspect_bytes(
+            &fixtures::unsigned(&manifest, fixtures::WASM),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert_eq!(review.default_grants(), BTreeSet::from([Right::Palette]));
+        let installed = commit(
+            &review,
+            &BTreeSet::from([Right::Network, Right::Palette]),
+            &data,
+            1,
+        )
+        .unwrap();
+        assert_eq!(installed.grants.rights, BTreeSet::from([Right::Palette]));
+        // A grants file that names more than the manifest asks for grants only what it asks for.
+        let text = "enabled = true\nrights = [\"palette\", \"pane.send\", \"network\"]\n";
+        assert_eq!(
+            parse_grants(text, &installed.manifest).rights,
+            BTreeSet::from([Right::Palette])
+        );
+    }
+
+    #[test]
+    fn grants_read_back() {
+        let manifest =
+            manifest::parse(&fixtures::manifest("x", &["palette", "status"], &[])).unwrap();
+        let grants = Grants {
+            enabled: false,
+            rights: BTreeSet::from([Right::Status]),
+            installed: 42,
+        };
+        assert_eq!(parse_grants(&serialize_grants(&grants), &manifest), grants);
+        assert_eq!(
+            parse_grants("garbage\n[x]\nenabled = true", &manifest),
+            Grants::default()
+        );
+    }
+
+    #[test]
+    fn trust_follows_the_remembered_key() {
+        let data = TempDir::missing("patina");
+        let first = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_a()),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert_eq!(
+            first.trust,
+            Trust::NewKey {
+                key: fixtures::KEY_A.into()
+            }
+        );
+        commit(&first, &BTreeSet::new(), &data, 1).unwrap();
+        let again = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_a()),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert_eq!(
+            again.trust,
+            Trust::Known {
+                key: fixtures::KEY_A.into()
+            }
+        );
+        assert_eq!(again.installed_version.as_deref(), Some("1.0.0"));
+        let changed = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_b()),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert!(matches!(changed.trust, Trust::Changed { .. }));
+        let unsigned = inspect_bytes(
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert_eq!(unsigned.trust, Trust::Unsigned { was_signed: true });
+        // Installing with the new key replaces the remembered one.
+        let installed = commit(&changed, &BTreeSet::new(), &data, 2).unwrap();
+        assert_eq!(read_keys(&data).unwrap().get("demo"), Some(fixtures::KEY_B));
+        assert!(load_wasm(&installed, &read_keys(&data).unwrap()).is_ok());
+        // A key store that does not know the key any more refuses to load it.
+        assert!(load_wasm(&installed, &KeyStore::default()).is_err());
+    }
+
+    #[test]
+    fn a_bad_signature_refuses_the_file() {
+        let data = TempDir::missing("patina");
+        let mixed = SignatureFiles {
+            public_key: fixtures::PUB_A.into(),
+            ..fixtures::signature_b()
+        };
+        assert!(inspect_bytes(&fixtures::signed(&mixed), Path::new("/x"), &data).is_err());
+        assert!(!plugins_dir(&data).exists());
+        // Version 1.0.1's manifest (and its signature) with version 1.0.0's module (and its):
+        // every file verifies on its own with the same key, the pair does not.
+        let v1 = fixtures::signature_a();
+        let v2 = fixtures::signature_a2();
+        let combined = archive::write(&[
+            (archive::MANIFEST, fixtures::MANIFEST_V2.as_bytes()),
+            (archive::WASM, fixtures::WASM),
+            (archive::PUBLIC_KEY, fixtures::PUB_A.as_bytes()),
+            (archive::MANIFEST_SIG, v2.manifest_sig.as_bytes()),
+            (archive::WASM_SIG, v1.wasm_sig.as_bytes()),
+        ]);
+        assert!(inspect_bytes(&combined, Path::new("/x"), &data).is_err());
+    }
+
+    #[test]
+    fn an_unsigned_file_after_a_removed_signed_plugin_is_a_step_down() {
+        let data = TempDir::missing("patina");
+        install(&data, &fixtures::signed(&fixtures::signature_a()), &[]).unwrap();
+        remove(&data, "demo").unwrap();
+        let review = inspect_bytes(
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert_eq!(review.trust, Trust::Unsigned { was_signed: true });
+    }
+
+    #[test]
+    fn a_changed_file_on_disk_is_not_loaded() {
+        let data = TempDir::missing("patina");
+        let installed = install(&data, &fixtures::signed(&fixtures::signature_a()), &[]).unwrap();
+        let wasm = installed.dir.join(archive::WASM);
+        fs::write(&wasm, b"\0asm\x01\0\0\0\0").unwrap();
+        assert!(load_wasm(&installed, &read_keys(&data).unwrap()).is_err());
+    }
+
+    #[test]
+    fn an_upgrade_swaps_the_folder_and_leaves_nothing_behind() {
+        let data = TempDir::missing("patina");
+        install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[Right::Hosts],
+        )
+        .unwrap();
+        let newer = fixtures::MANIFEST.replace("1.0.0", "1.1.0");
+        let installed = install(&data, &fixtures::unsigned(&newer, fixtures::WASM), &[]).unwrap();
+        assert_eq!(installed.manifest.version, "1.1.0");
+        let names: Vec<_> = fs::read_dir(plugins_dir(&data))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, vec!["demo".to_owned()]);
+        assert!(!installed.dir.join(archive::PUBLIC_KEY).exists());
+    }
+
+    #[test]
+    fn a_symlinked_plugins_folder_is_refused() {
+        let data = TempDir::sub("patina");
+        let elsewhere = TempDir::sub("elsewhere");
+        std::os::unix::fs::symlink(elsewhere.path(), plugins_dir(&data)).unwrap();
+        assert!(install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[]
+        )
+        .is_err());
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+        let (listed, problems) = list(&data);
+        assert!(listed.is_empty());
+        assert_eq!(problems.len(), 1);
+    }
+
+    #[test]
+    fn listing_skips_foreign_folders_and_cleans_leftovers() {
+        let data = TempDir::missing("patina");
+        install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[],
+        )
+        .unwrap();
+        let plugins = plugins_dir(&data);
+        fs::create_dir(plugins.join(".tmp-demo-1")).unwrap();
+        fs::create_dir(plugins.join("Bad Name")).unwrap();
+        fs::create_dir(plugins.join("empty")).unwrap();
+        // A folder whose manifest names another plugin.
+        fs::create_dir(plugins.join("other")).unwrap();
+        fs::write(
+            plugins.join("other").join(archive::MANIFEST),
+            fixtures::MANIFEST,
+        )
+        .unwrap();
+        let (listed, problems) = list(&data);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(!plugins.join(".tmp-demo-1").exists());
+        // Without grants.toml a plugin is off and has no rights.
+        fs::remove_file(listed[0].dir.join(GRANTS)).unwrap();
+        let (listed, _) = list(&data);
+        assert_eq!(listed[0].grants, Grants::default());
+    }
+
+    #[test]
+    fn remove_keeps_the_key() {
+        let data = TempDir::missing("patina");
+        let installed = install(&data, &fixtures::signed(&fixtures::signature_a()), &[]).unwrap();
+        remove(&data, "demo").unwrap();
+        assert!(!installed.dir.exists());
+        assert_eq!(read_keys(&data).unwrap().get("demo"), Some(fixtures::KEY_A));
+        assert!(remove(&data, "demo").is_ok(), "already gone");
+        assert!(remove(&data, "../x").is_err());
+        let again = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_b()),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert!(matches!(again.trust, Trust::Changed { .. }));
+    }
+
+    #[test]
+    fn saved_grants_are_read_by_the_next_listing() {
+        let data = TempDir::missing("patina");
+        let mut installed = install(
+            &data,
+            &fixtures::signed(&fixtures::signature_a()),
+            &[Right::Hosts],
+        )
+        .unwrap();
+        installed.grants.enabled = false;
+        installed.grants.rights.clear();
+        save_grants(&installed).unwrap();
+        assert_eq!(mode(&installed.dir.join(GRANTS)), 0o600);
+        let (listed, _) = list(&data);
+        assert_eq!(listed[0].grants, installed.grants);
+    }
+
+    #[test]
+    fn inspect_reads_a_file() {
+        let data = TempDir::missing("patina");
+        let dir = TempDir::new();
+        let file = dir.join("demo.patina-plugin");
+        fs::write(&file, fixtures::signed(&fixtures::signature_a())).unwrap();
+        assert_eq!(inspect(&file, &data).unwrap().manifest.name, "demo");
+        assert!(inspect(&dir.join("missing"), &data).is_err());
+        assert!(inspect(dir.path(), &data).is_err(), "a folder is no file");
+    }
+}

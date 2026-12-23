@@ -11,6 +11,7 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{glyph_canvas, Glyph};
 use crate::keymap::{Action, Keymap};
+use crate::meter;
 use crate::notify::TabMark;
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
@@ -66,6 +67,53 @@ fn chrome_width() -> f32 {
         + broadcast_extra()
 }
 
+/// Room the meter may take in a window `window_width` wide: what the header leaves besides
+/// its fixed parts, two tabs at their smallest and the gap before the meter.
+pub fn meter_room(window_width: f32) -> f32 {
+    window_width - chrome_width() - 2.0 * dim::tab_min_width() - dim::tab_gap() - dim::bar_gap()
+}
+
+/// The meter items that fit into a window `window_width` wide (from the start of the order).
+pub fn meter_items(items: &[meter::Item], window_width: f32) -> &[meter::Item] {
+    &items[..meter::view::fit(items, meter_room(window_width))]
+}
+
+/// The width the meter takes in the header (with the gap before it), 0 without one.
+pub fn meter_space(items: &[meter::Item], window_width: f32) -> f32 {
+    let width = meter::view::width(meter_items(items, window_width));
+    if width > 0.0 {
+        width + dim::bar_gap()
+    } else {
+        0.0
+    }
+}
+
+/// Longest plugin hint shown in the header, in characters (the tooltip has the rest).
+pub const HINT_CHARS: usize = 32;
+
+/// The text of a plugin hint as the pill shows it.
+fn hint_label(text: &str) -> String {
+    crate::plugin::shown(text, HINT_CHARS)
+}
+
+/// The width a plugin hint takes in the header (with the gap before it) beside a meter taking
+/// `meter_space`; 0 without a hint or when it would take the room of the last two tabs.
+pub fn hint_space(hint: Option<&str>, window_width: f32, meter_space: f32) -> f32 {
+    let Some(text) = hint else {
+        return 0.0;
+    };
+    let padding = theme::pill_padding();
+    let width = text_width(&hint_label(text), dim::font_caption())
+        + padding.left
+        + padding.right
+        + dim::bar_gap();
+    if meter_room(window_width) - meter_space >= width {
+        width
+    } else {
+        0.0
+    }
+}
+
 /// Side of the square top corner zones. They lie above the header bar's
 /// window buttons (which are centred vertically), so a click on a button
 /// never starts a resize.
@@ -79,8 +127,11 @@ pub fn profile_menu_origin(strip: &StripLayout) -> iced::Point {
     iced::Point::new(x, dim::header_height() - dim::space_xs())
 }
 
-/// Identifier of the scrollable tab strip.
-const STRIP_ID: &str = "tab-strip";
+/// Identifier of the scrollable tab strip of the window `window` (each window has its own: a
+/// scroll operation reaches every window).
+fn strip_id(window: u64) -> iced::widget::Id {
+    iced::widget::Id::from(format!("tab-strip-{window}"))
+}
 
 /// Brand colours of the logo mark (they do not change with the colour scheme).
 const LOGO_TILE: Color = Color::from_rgb(
@@ -142,6 +193,8 @@ pub enum Event {
     Wheel(ScrollDelta),
     /// The tab strip reports its scroll offset (touchpad, programmatic).
     Scrolled(f32),
+    /// The performance meter: open or close its detail card.
+    OpenMeter,
 }
 
 /// A tab as the bar shows it.
@@ -171,6 +224,10 @@ pub struct TabLabel {
     pub color: Option<crate::session_state::TabColor>,
     /// Closing the tab asks first: a lock beside the name.
     pub protected: bool,
+    /// What its programs report about their progress (extra "Progress in the tab").
+    pub progress: Option<crate::progress::Progress>,
+    /// The bell rang here while the tab was in the background (extra "Visual bell").
+    pub bell: bool,
 }
 
 /// The inline field while a tab is renamed.
@@ -217,6 +274,8 @@ pub struct BroadcastInfo {
 
 /// Everything the header bar needs to draw.
 pub struct Bar<'a> {
+    /// The window (`WinKey`) the bar belongs to.
+    pub window: u64,
     pub tabs: &'a [TabLabel],
     pub active: TabId,
     pub hovered: Option<TabId>,
@@ -232,6 +291,22 @@ pub struct Bar<'a> {
     pub rename: Option<TabRename<'a>>,
     /// The shortcuts shown in the buttons' help.
     pub keymap: &'a Keymap,
+    /// The performance meter, while it is switched on.
+    pub meter: Option<BarMeter<'a>>,
+    /// The newest plugin hint (`text`, and the tooltip `tip` naming the plugin).
+    pub hint: Option<(&'a str, &'a str)>,
+    /// Horizontal scroll offset of the tab strip (for the fades at its edges).
+    pub strip_offset: f32,
+}
+
+/// The performance meter as the header bar shows it.
+pub struct BarMeter<'a> {
+    pub readings: &'a meter::Readings,
+    /// All chosen items; those that fit are shown.
+    pub items: &'a [meter::Item],
+    pub settings: &'a crate::config::MeterSettings,
+    /// Its detail card is open.
+    pub open: bool,
 }
 
 /// Rough advance of a character in Inter, in em. Slightly generous, so a
@@ -298,12 +373,13 @@ pub struct StripLayout {
 
 /// Pinned tabs have a fixed narrow width; the others share the rest of the available
 /// space evenly, between `TAB_MIN_WIDTH` and `TAB_MAX_WIDTH`; what does not fit scrolls.
-pub fn strip_layout(window_width: f32, tab_count: usize, pinned: usize) -> StripLayout {
+/// `meter` is the room the performance meter takes ([`meter_space`]).
+pub fn strip_layout(window_width: f32, tab_count: usize, pinned: usize, meter: f32) -> StripLayout {
     let tab_count = tab_count.max(1);
     let pinned = pinned.min(tab_count);
     let count = tab_count as f32;
     let gaps = (count - 1.0) * dim::tab_gap();
-    let available = (window_width - chrome_width()).max(0.0);
+    let available = (window_width - chrome_width() - meter).max(0.0);
     let pinned_width = dim::tab_pinned_width();
     let pinned_room = pinned as f32 * pinned_width;
     let others = (tab_count - pinned) as f32;
@@ -324,6 +400,11 @@ pub fn strip_layout(window_width: f32, tab_count: usize, pinned: usize) -> Strip
 }
 
 impl StripLayout {
+    /// Whether tabs are hidden beyond the left and the right edge (the fades show it).
+    pub fn fade_edges(&self, offset: f32) -> (bool, bool) {
+        (offset > 0.5, offset < self.max_offset() - 0.5)
+    }
+
     /// Largest useful scroll offset.
     fn max_offset(&self) -> f32 {
         (self.content - self.viewport).max(0.0)
@@ -385,10 +466,10 @@ pub fn wheel_delta(delta: ScrollDelta) -> f32 {
     }
 }
 
-/// Task that scrolls the tab strip to `offset`.
-pub fn scroll_strip<M: Send + 'static>(offset: f32) -> iced::Task<M> {
+/// Task that scrolls the tab strip of the window `window` to `offset`.
+pub fn scroll_strip<M: Send + 'static>(window: u64, offset: f32) -> iced::Task<M> {
     iced::widget::operation::scroll_to(
-        STRIP_ID,
+        strip_id(window),
         AbsoluteOffset {
             x: Some(offset),
             y: Some(0.0),
@@ -703,6 +784,15 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         )
     } else if let Some(mark) = tab.finished.filter(|_| !active) {
         finished_mark(mark, close_size)
+    } else if tab.bell && !active {
+        let mark = glyph_canvas(
+            Glyph::Bell,
+            t.copper,
+            Some(dim::scaled(13.0)),
+            close_size,
+            close_size,
+        );
+        tip::tip(mark, tr("Bell"), tip::Position::Bottom)
     } else {
         Space::new().width(close_size).height(close_size).into()
     };
@@ -753,6 +843,10 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         Some(color) => stack![body, color_mark(color, width)].into(),
         None => body.into(),
     };
+    let body: Element<'static, Event> = match tab.progress {
+        Some(progress) => stack![body, progress_bar(progress, width)].into(),
+        None => body,
+    };
     let area = mouse_area(body)
         .on_press(Event::SelectTab(tab.id))
         .on_release(Event::TabRelease)
@@ -768,6 +862,50 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
         area.on_middle_press(Event::CloseTab(tab.id))
     };
     lifted(area.into(), tab, width)
+}
+
+/// The progress its programs report: a thin bar at the top edge of the tab, as long as the
+/// share done (verdigris, copper while paused). After an error it spans the tab in red, and
+/// without a percentage faintly (drawn still: no timer runs for it).
+fn progress_bar(progress: crate::progress::Progress, width: f32) -> Element<'static, Event> {
+    use crate::progress::State;
+    let t = theme::tokens();
+    let inset = dim::radius_button_large();
+    let thickness = dim::scaled_hairline(2.0);
+    let track = (width - 2.0 * inset).max(0.0);
+    let (color, share) = match progress.state {
+        State::Normal => (t.verdigris, f32::from(progress.percent) / 100.0),
+        State::Error => (t.live_text, 1.0),
+        State::Paused => (t.copper, f32::from(progress.percent) / 100.0),
+        State::Indeterminate => (
+            Color {
+                a: 0.4,
+                ..t.verdigris
+            },
+            1.0,
+        ),
+    };
+    let bar = container(Space::new())
+        .width(track * share.clamp(0.0, 1.0))
+        .height(thickness)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                radius: (thickness / 2.0).into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    container(bar)
+        .width(width)
+        .height(dim::tab_height())
+        .align_y(iced::alignment::Vertical::Top)
+        .padding(Padding {
+            top: dim::scaled(1.0),
+            left: inset,
+            ..Padding::ZERO
+        })
+        .into()
 }
 
 /// The colour the user marked a tab with: a short bar at its bottom edge.
@@ -868,7 +1006,25 @@ fn insert_mark(width: f32) -> Element<'static, Event> {
 pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let t = theme::tokens();
     let pinned = bar.tabs.iter().take_while(|tab| tab.pinned).count();
-    let layout = strip_layout(bar.window_width, bar.tabs.len(), pinned);
+    let meter_items = bar
+        .meter
+        .as_ref()
+        .map_or(&[][..], |m| meter_items(m.items, bar.window_width));
+    let meter_width = bar
+        .meter
+        .as_ref()
+        .map_or(0.0, |m| meter_space(m.items, bar.window_width));
+    let hint_width = hint_space(
+        bar.hint.map(|(text, _)| text),
+        bar.window_width,
+        meter_width,
+    );
+    let layout = strip_layout(
+        bar.window_width,
+        bar.tabs.len(),
+        pinned,
+        meter_width + hint_width,
+    );
     let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
     let mut tabs = row![]
         .spacing(dim::tab_gap())
@@ -884,13 +1040,15 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     }
     // The strip scrolls (wheel handling is in `Bar` below); "+" stays next to it.
     let strip = iced::widget::scrollable(tabs)
-        .id(STRIP_ID)
+        .id(strip_id(bar.window))
         .direction(scrollable::Direction::Horizontal(
             Scrollbar::new().width(0).scroller_width(0).margin(0),
         ))
         .width(layout.viewport)
         .height(dim::tab_height() + 2.0 * dim::strip_margin())
         .on_scroll(|viewport| Event::Scrolled(viewport.absolute_offset().x));
+    // Short fades at the edges hint at tabs scrolled out of view.
+    let strip = stack![strip, fades(&layout, bar.strip_offset)];
     let plus = icon_button(
         Glyph::Plus,
         dim::new_tab_button(),
@@ -984,8 +1142,35 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     } else {
         (Glyph::Maximize, tr("Maximise"))
     };
+    let meter: Option<Element<'_, Event>> = bar
+        .meter
+        .as_ref()
+        .filter(|_| !meter_items.is_empty())
+        .map(|m| {
+            meter::view::header(
+                m.readings,
+                meter_items,
+                m.settings,
+                m.open,
+                Event::OpenMeter,
+            )
+        });
+    // A plugin's hint: a plain pill (no button), the plugin named in the tooltip.
+    let hint: Option<Element<'_, Event>> =
+        bar.hint.filter(|_| hint_width > 0.0).map(|(text, tip)| {
+            let pill = container(
+                iced::widget::text(hint_label(text))
+                    .size(dim::font_caption())
+                    .wrapping(iced::widget::text::Wrapping::None),
+            )
+            .padding(theme::pill_padding())
+            .style(theme::pill_style(theme::PillKind::Info));
+            tip::tip(pill, tip.to_owned(), tip::Position::Bottom)
+        });
     let controls = row![
+        hint,
         search,
+        meter,
         broadcast_button(bar.broadcast, bar.keymap),
         settings,
         divider,
@@ -1014,6 +1199,47 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .on_press(Event::BarPress)
         .on_scroll(Event::Wheel)
         .into()
+}
+
+/// The fades over the edges of the tab strip where more tabs are scrolled out of view. A
+/// plain container takes no mouse events: the tabs below stay clickable.
+fn fades<'a>(layout: &StripLayout, offset: f32) -> Element<'a, Event> {
+    let (left, right) = layout.fade_edges(offset);
+    let width = dim::scaled(24.0).min(layout.viewport / 2.0);
+    let height = dim::tab_height() + 2.0 * dim::strip_margin();
+    let fade = |shown: bool, from_left: bool| -> Element<'a, Event> {
+        if !shown {
+            return Space::new().width(width).height(height).into();
+        }
+        container(Space::new())
+            .width(width)
+            .height(height)
+            .style(move |_| {
+                let window = theme::tokens().window;
+                let clear = Color { a: 0.0, ..window };
+                let (start, end) = if from_left {
+                    (window, clear)
+                } else {
+                    (clear, window)
+                };
+                let gradient =
+                    iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2))
+                        .add_stop(0.0, start)
+                        .add_stop(1.0, end);
+                container::Style {
+                    background: Some(Background::Gradient(gradient.into())),
+                    ..container::Style::default()
+                }
+            })
+            .into()
+    };
+    row![
+        fade(left, true),
+        Space::new().width(Length::Fill),
+        fade(right, false)
+    ]
+    .width(layout.viewport)
+    .into()
 }
 
 /// The zones for resizing the window in a window of `size`: four corner
@@ -1123,6 +1349,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_plugin_hint_takes_room_only_when_there_is_some() {
+        assert_eq!(hint_space(None, 1200.0, 0.0), 0.0);
+        let short = hint_space(Some("3 alerts"), 1200.0, 0.0);
+        assert!(short > 0.0);
+        // Long hints are cut: they take no more room than the cut text.
+        let long = hint_space(Some(&"x".repeat(500)), 1200.0, 0.0);
+        assert_eq!(
+            long,
+            hint_space(Some(&"x".repeat(HINT_CHARS + 10)), 1200.0, 0.0)
+        );
+        // A narrow window or a wide meter leaves no room.
+        assert_eq!(hint_space(Some("3 alerts"), 200.0, 0.0), 0.0);
+        assert_eq!(hint_space(Some("3 alerts"), 1200.0, 5000.0), 0.0);
+    }
+
+    #[test]
     fn tab_gap_matches_the_design() {
         assert_eq!(dim::tab_gap(), 4.0);
     }
@@ -1169,12 +1411,12 @@ mod tests {
 
     #[test]
     fn more_tabs_mean_less_room_for_titles() {
-        let one = title_width(strip_layout(1200.0, 1, 0).tab_width);
-        let many = title_width(strip_layout(1200.0, 12, 0).tab_width);
+        let one = title_width(strip_layout(1200.0, 1, 0, 0.0).tab_width);
+        let many = title_width(strip_layout(1200.0, 12, 0, 0.0).tab_width);
         assert!(many < one);
         assert!(many > 0.0);
         // With one tab the maximum width limits, not the window.
-        assert_eq!(one, title_width(strip_layout(3000.0, 1, 0).tab_width));
+        assert_eq!(one, title_width(strip_layout(3000.0, 1, 0, 0.0).tab_width));
     }
 
     fn state(hover: f32, select: f32, dragged: bool) -> TabState {
@@ -1250,6 +1492,8 @@ mod tests {
             lifted: false,
             color: None,
             protected: false,
+            progress: None,
+            bell: false,
         }
     }
 
@@ -1373,7 +1617,7 @@ mod tests {
         // The strip leaves room for the broadcast button in its wide form.
         assert!(bar_controls(1000.0).iter().all(|c| c.x >= 0.0));
         let width = 1000.0;
-        let layout = strip_layout(width, 30, 0);
+        let layout = strip_layout(width, 30, 0, 0.0);
         assert!(layout.content > layout.viewport);
         let wide_controls = controls_width() + broadcast_extra();
         // Everything in the row with the strip at full size and the wide broadcast button.
@@ -1437,7 +1681,7 @@ mod tests {
 
     #[test]
     fn few_tabs_fit_without_scrolling() {
-        let layout = strip_layout(1400.0, 3, 0);
+        let layout = strip_layout(1400.0, 3, 0, 0.0);
         assert_eq!(layout.tab_width, dim::tab_max_width());
         assert_eq!(layout.viewport, layout.content);
         assert_eq!(layout.clamp(500.0), 0.0);
@@ -1445,7 +1689,7 @@ mod tests {
 
     #[test]
     fn many_tabs_keep_their_minimum_width_and_scroll() {
-        let layout = strip_layout(1000.0, 20, 0);
+        let layout = strip_layout(1000.0, 20, 0, 0.0);
         assert_eq!(layout.tab_width, dim::tab_min_width());
         assert!(layout.content > layout.viewport);
         assert!(layout.viewport <= 1000.0 - chrome_width() + 0.01);
@@ -1456,7 +1700,7 @@ mod tests {
 
     #[test]
     fn active_tab_is_scrolled_into_view() {
-        let layout = strip_layout(1000.0, 20, 0);
+        let layout = strip_layout(1000.0, 20, 0, 0.0);
         let step = layout.tab_width + dim::tab_gap();
         // Already visible: no change.
         assert_eq!(layout.ensure_visible(0.0, 0), 0.0);
@@ -1480,7 +1724,7 @@ mod tests {
 
     #[test]
     fn pinned_tabs_are_narrow_and_come_first() {
-        let layout = strip_layout(1400.0, 4, 2);
+        let layout = strip_layout(1400.0, 4, 2, 0.0);
         let gap = dim::tab_gap();
         assert_eq!(layout.slot_width(0), dim::tab_pinned_width());
         assert_eq!(layout.slot_width(2), layout.tab_width);
@@ -1496,7 +1740,7 @@ mod tests {
             "the content ends with the last tab"
         );
         // Only pinned tabs: no room is shared out.
-        let only = strip_layout(1400.0, 2, 5);
+        let only = strip_layout(1400.0, 2, 5, 0.0);
         assert_eq!(only.pinned, 2);
         assert_eq!(only.content, 2.0 * dim::tab_pinned_width() + gap);
         // Window coordinates to strip coordinates.
@@ -1522,10 +1766,10 @@ mod tests {
                     "{percent}"
                 );
                 // The tab strip keeps its limits in step with the scale.
-                let layout = strip_layout(dim::scaled(1400.0), 3, 0);
+                let layout = strip_layout(dim::scaled(1400.0), 3, 0, 0.0);
                 assert_eq!(layout.tab_width, dim::tab_max_width());
                 assert_eq!(
-                    strip_layout(dim::scaled(1000.0), 20, 0).tab_width,
+                    strip_layout(dim::scaled(1000.0), 20, 0, 0.0).tab_width,
                     dim::tab_min_width()
                 );
                 // Grab zones scale and stay disjoint.
@@ -1546,6 +1790,57 @@ mod tests {
             base_chrome,
             "the scale is restored afterwards"
         );
+    }
+
+    #[test]
+    fn the_meter_takes_its_room_from_the_tab_strip() {
+        let items: Vec<meter::Item> = meter::DEFAULT_ITEMS
+            .iter()
+            .filter_map(|id| meter::Item::from_id(id))
+            .collect();
+        for percent in [70, 100, 150, 200] {
+            dim::with_ui_scale(percent, || {
+                for width in [640.0, 800.0, 1280.0, 1920.0] {
+                    let width = dim::scaled(width);
+                    let shown = meter_items(&items, width);
+                    let space = meter_space(&items, width);
+                    if shown.is_empty() {
+                        assert_eq!(space, 0.0);
+                    } else {
+                        assert_eq!(space, meter::view::width(shown) + dim::bar_gap());
+                    }
+                    // Two tabs at their smallest always keep their room beside the meter.
+                    let layout = strip_layout(width, 2, 0, space);
+                    assert!(
+                        shown.is_empty()
+                            || layout.viewport + 0.01
+                                >= 2.0 * dim::tab_min_width() + dim::tab_gap(),
+                        "{percent} % at {width}: {layout:?}"
+                    );
+                    // Everything fits into the window: chrome, strip, meter.
+                    assert!(chrome_width() + layout.viewport + space <= width + 0.01);
+                }
+                // A wide window shows all default values.
+                assert_eq!(meter_items(&items, dim::scaled(1920.0)).len(), items.len());
+            });
+        }
+        // Without a meter nothing changes.
+        assert_eq!(meter_space(&[], 1000.0), 0.0);
+        assert_eq!(
+            strip_layout(1000.0, 20, 0, 0.0),
+            strip_layout(1000.0, 20, 0, meter_space(&[], 1000.0))
+        );
+    }
+
+    #[test]
+    fn fades_show_where_tabs_are_hidden() {
+        let few = strip_layout(1400.0, 3, 0, 0.0);
+        assert_eq!(few.fade_edges(0.0), (false, false));
+        let many = strip_layout(1000.0, 20, 0, 0.0);
+        let end = many.content - many.viewport;
+        assert_eq!(many.fade_edges(0.0), (false, true));
+        assert_eq!(many.fade_edges(end / 2.0), (true, true));
+        assert_eq!(many.fade_edges(end), (true, false));
     }
 
     #[test]

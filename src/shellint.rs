@@ -360,7 +360,7 @@ fn zshrc(script: &str) -> String {
 }
 
 /// The effective user id of this process.
-fn effective_uid() -> u32 {
+pub(crate) fn effective_uid() -> u32 {
     // SAFETY: `geteuid` has no preconditions, touches no memory of ours and cannot fail.
     unsafe { libc::geteuid() }
 }
@@ -820,6 +820,8 @@ mod tests {
         let base = temp.path();
         let home = base.join("home");
         fs::create_dir_all(&home).unwrap();
+        // Like a real home: not writable by others (shells check that for their own files).
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
         for (path, content) in rc {
             let path = home.join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1133,7 +1135,13 @@ mod tests {
         let Some(zsh) = installed("zsh") else {
             return;
         };
-        let rc = [(".zshrc", "PROMPT='PROMPT> '\nHISTFILE=/dev/null\n")];
+        // The distribution's /etc/zsh/zshrc stays out of the test: on some systems (CI
+        // runners) its `compinit` finds group-writable system completion folders and stops at
+        // a question before the first prompt. The integration does not depend on it.
+        let rc = [
+            (".zshenv", "unsetopt GLOBAL_RCS\n"),
+            (".zshrc", "PROMPT='PROMPT> '\nHISTFILE=/dev/null\n"),
+        ];
         run_commands_in(Kind::Zsh, &zsh, &rc, "echo status=$?", "zsh");
     }
 

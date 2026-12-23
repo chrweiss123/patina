@@ -1,0 +1,1 @@
+{"actions":[{"send":{"to":"next","text":"ls -l\n","enter":true}},{"status":{"text":"Done","secs":10}}]}

@@ -445,8 +445,7 @@ pub struct Tracker {
 }
 
 impl Tracker {
-    /// What the newest prompt says.
-    #[cfg(test)]
+    /// What the newest prompt says (also the snippet scope's guess at the pane's host).
     pub fn current(&self) -> Option<&Identity> {
         self.current.as_ref()
     }

@@ -107,7 +107,7 @@ impl LineCell {
 }
 
 /// Appends the cells of a grid row; empty cells become spaces, and so do hidden ones
-/// (SGR 8): what is not shown is not found by the search, not part of a URL and not
+/// (SGR 8) and those an image covers: what is not shown is not found by the search, not part of a URL and not
 /// part of a link's text. Spacers of wide characters are skipped, also the one at the
 /// end of a row whose wide character moved to the next row.
 fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
@@ -120,7 +120,7 @@ fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
         {
             continue;
         }
-        let c = if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) {
+        let c = if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) || under_image(cell) {
             ' '
         } else {
             cell.c
@@ -139,9 +139,17 @@ fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
     }
 }
 
+/// Whether an image covers the cell (its text is not shown).
+pub(crate) fn under_image(cell: &Cell) -> bool {
+    cell.extra.is_some()
+        && cell
+            .hyperlink()
+            .is_some_and(|link| crate::graphics::is_image_uri(link.uri()))
+}
+
 /// Does the row continue on the next one (soft wrap)? The terminal marks this
 /// on the last cell of the row.
-fn wraps(grid: &Grid<Cell>, line: i32) -> bool {
+pub(crate) fn wraps(grid: &Grid<Cell>, line: i32) -> bool {
     let columns = grid.columns();
     columns > 0
         && grid[Line(line)][Column(columns - 1)]
@@ -250,13 +258,14 @@ impl Needle {
 
 /// Appends the matches of the pieces from row `first` (which must start a piece)
 /// on; stops after the first piece for which `stop(last row of the piece)` holds.
-/// Gives `(stopped at the limit, last row scanned)`; the limit is [`MAX_MATCHES`]
+/// Gives `(stopped at the limit, last row scanned)`; the limit is `limit` matches
 /// for `found` as a whole.
 fn scan(
     grid: &Grid<Cell>,
     first: i32,
     needle: &Needle,
     found: &mut Vec<Match>,
+    limit: usize,
     mut stop: impl FnMut(i32) -> bool,
 ) -> (bool, i32) {
     // Buffers reused for every logical line.
@@ -271,7 +280,7 @@ fn scan(
         let mut i = 0;
         while i + n <= hay.len() {
             if hay[i..i + n] == needle.chars[..] {
-                if found.len() >= MAX_MATCHES {
+                if found.len() >= limit {
                     return (true, scanned);
                 }
                 found.push(Match {
@@ -294,13 +303,132 @@ fn scan(
 /// All matches of `query` in the whole grid (history and screen), sorted and
 /// non-overlapping. Second value: `true` if it stopped at [`MAX_MATCHES`].
 pub fn find_all<T>(term: &Term<T>, query: &str, case_sensitive: bool) -> (Vec<Match>, bool) {
+    find_limited(term, query, case_sensitive, MAX_MATCHES)
+}
+
+/// Like [`find_all`], with at most `limit` matches.
+pub fn find_limited<T>(
+    term: &Term<T>,
+    query: &str,
+    case_sensitive: bool,
+    limit: usize,
+) -> (Vec<Match>, bool) {
     let mut found = Vec::new();
     let Some(needle) = Needle::new(query, case_sensitive) else {
         return (found, false);
     };
     let grid = term.grid();
-    let (truncated, _) = scan(grid, grid.topmost_line().0, &needle, &mut found, |_| false);
+    let (truncated, _) = scan(
+        grid,
+        grid.topmost_line().0,
+        &needle,
+        &mut found,
+        limit,
+        |_| false,
+    );
     (found, truncated)
+}
+
+/// The text around a match for a list of matches: at most `chars` characters of its logical
+/// line, the match as early as fits after some text before it (an ellipsis first when that
+/// text is cut). Control, bidirectional and
+/// other invisible characters are left out; the range is where the match is in the text (in
+/// characters).
+pub fn preview<T>(term: &Term<T>, found: &Match, chars: usize) -> (String, std::ops::Range<usize>) {
+    let grid = term.grid();
+    let (first, last) = piece_containing(grid, found.start.line);
+    let cells = joined_cells(grid, first, last);
+    let start = cells
+        .iter()
+        .position(|cell| cell.first() == found.start)
+        .unwrap_or(0);
+    let end = cells
+        .iter()
+        .position(|cell| cell.last() == found.end)
+        .map_or(cells.len(), |index| index + 1)
+        .max(start);
+    let shown = |cell: &&LineCell| cell.c == ' ' || !crate::cleantext::is_hidden(cell.c);
+    let found_chars: Vec<char> = cells[start..end]
+        .iter()
+        .filter(shown)
+        .map(|cell| cell.c)
+        .collect();
+    // Some text before the match, the rest after it.
+    let before_room = chars.saturating_sub(found_chars.len()) / 3;
+    let mut text: Vec<char> = cells[..start]
+        .iter()
+        .rev()
+        .filter(shown)
+        .take(before_room + 1)
+        .map(|cell| cell.c)
+        .collect();
+    // More text before than shown: an ellipsis says so.
+    let cut = before_room > 0 && text.len() > before_room;
+    text.truncate(before_room);
+    text.reverse();
+    let leading = text.iter().take_while(|c| c.is_whitespace()).count();
+    text.drain(..leading);
+    if cut {
+        text.insert(0, '…');
+    }
+    let match_start = text.len();
+    text.extend(found_chars);
+    let match_end = text.len();
+    let room = chars.saturating_sub(text.len());
+    text.extend(
+        cells[end..]
+            .iter()
+            .filter(shown)
+            .take(room)
+            .map(|cell| cell.c),
+    );
+    text.truncate(chars);
+    while text.len() > match_end && text.last().is_some_and(|c| c.is_whitespace()) {
+        text.pop();
+    }
+    let match_end = match_end.min(text.len());
+    (
+        text.into_iter().collect(),
+        match_start.min(match_end)..match_end,
+    )
+}
+
+/// A match as a search over all panes found it, to find it again when its pane's search
+/// opens on it later (the output may have moved on meanwhile).
+#[derive(Clone)]
+pub struct Spot {
+    anchor: Anchor,
+}
+
+impl std::fmt::Debug for Spot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Spot")
+            .field("found", &self.anchor.found)
+            .finish()
+    }
+}
+
+impl Spot {
+    /// Remembers `found` with the text of its own rows only (cheap for many matches).
+    pub fn take<T>(term: &Term<T>, found: Match) -> Self {
+        let grid = term.grid();
+        let rows = (found.start.line..=found.end.line)
+            .map(|line| row_text(grid, line))
+            .collect();
+        Self {
+            anchor: Anchor {
+                found,
+                history: term.history_size(),
+                first: found.start.line,
+                rows,
+            },
+        }
+    }
+
+    #[cfg(test)]
+    pub fn found(&self) -> Match {
+        self.anchor.found
+    }
 }
 
 /// Scrolls so the match is visible (centered if it was not visible before).
@@ -330,6 +458,7 @@ fn row_text(grid: &Grid<Cell>, line: i32) -> Vec<char> {
 /// text of the match's rows and of a few rows above them decides which candidate
 /// is the same match. Content that repeats exactly (same rows over and over) can
 /// still be ambiguous; then the smallest fitting shift wins.
+#[derive(Clone)]
 struct Anchor {
     found: Match,
     /// `history_size()` when the anchor was taken.
@@ -642,6 +771,38 @@ impl SearchState {
         self.remember(term);
     }
 
+    /// Searches for `query` and makes the match `spot` the current one: where it is now, if
+    /// the output moved on since it was found; else the match nearest to where it was; else
+    /// as `set_query` would choose.
+    pub fn open_at<T: EventListener>(
+        &mut self,
+        query: &str,
+        case_sensitive: bool,
+        spot: &Spot,
+        term: &mut Term<T>,
+    ) {
+        self.case_sensitive = case_sensitive;
+        self.set_query(query, term);
+        if self.matches.is_empty() {
+            return;
+        }
+        let shift = term.history_size().saturating_sub(spot.anchor.history) as i32;
+        let wanted = spot.anchor.found.start.line - shift;
+        let nearest = self
+            .matches
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, m)| (m.start.line - wanted).abs())
+            .map(|(index, _)| index);
+        self.current = spot
+            .anchor
+            .locate(&self.matches, term)
+            .or(nearest)
+            .or(self.current);
+        self.reveal_current(term);
+        self.remember(term);
+    }
+
     /// Toggles case sensitivity and searches again.
     pub fn toggle_case<T: EventListener>(&mut self, term: &mut Term<T>) {
         self.case_sensitive = !self.case_sensitive;
@@ -793,9 +954,14 @@ impl SearchState {
         let mut truncated = false;
         let keep_after = match head_end {
             Some(end) => {
-                truncated = scan(grid, grid.topmost_line().0, needle, &mut found, |last| {
-                    last >= end
-                })
+                truncated = scan(
+                    grid,
+                    grid.topmost_line().0,
+                    needle,
+                    &mut found,
+                    MAX_MATCHES,
+                    |last| last >= end,
+                )
                 .0;
                 end
             }
@@ -815,7 +981,7 @@ impl SearchState {
                 found.truncate(MAX_MATCHES);
                 truncated = true;
             } else {
-                truncated = scan(grid, from, needle, &mut found, |_| false).0;
+                truncated = scan(grid, from, needle, &mut found, MAX_MATCHES, |_| false).0;
             }
         }
         self.matches = found;
@@ -1089,6 +1255,70 @@ pub(crate) mod tests {
         );
         let (exact, _) = find_all(&term, "Hello", true);
         assert_eq!(exact, vec![one_row(0, 0, 4)]);
+    }
+
+    #[test]
+    fn find_limited_stops_at_its_limit() {
+        let term = term_with(5, 30, "ab ab ab\r\nab\r\n");
+        assert_eq!(
+            find_limited(&term, "ab", false, 2),
+            (vec![one_row(0, 0, 1), one_row(0, 3, 4)], true)
+        );
+        assert_eq!(find_limited(&term, "ab", false, 10).0.len(), 4);
+        assert!(!find_limited(&term, "ab", false, 4).1);
+    }
+
+    #[test]
+    fn a_preview_shows_the_match_with_some_text_around_it_and_no_hidden_characters() {
+        let term = term_with(
+            5,
+            80,
+            "    the quick brown fox \u{202e}jumps over the lazy dog\r\n",
+        );
+        let (found, _) = find_all(&term, "fox", false);
+        let (text, range) = preview(&term, &found[0], 200);
+        assert_eq!(text, "the quick brown fox jumps over the lazy dog");
+        assert_eq!(
+            text.chars()
+                .skip(range.start)
+                .take(range.len())
+                .collect::<String>(),
+            "fox"
+        );
+        // Short: a little before, the match, the rest after it.
+        let (text, range) = preview(&term, &found[0], 12);
+        assert_eq!(text.chars().count(), 12);
+        assert_eq!(
+            text.chars()
+                .skip(range.start)
+                .take(range.len())
+                .collect::<String>(),
+            "fox"
+        );
+        assert_eq!(range.start, 4);
+        assert!(text.starts_with('…'), "{text}");
+        // A match longer than the room is cut.
+        let (found, _) = find_all(&term, "quick brown fox", false);
+        let (text, range) = preview(&term, &found[0], 5);
+        assert_eq!((text.as_str(), range), ("quick", 0..5));
+    }
+
+    #[test]
+    fn opening_at_a_spot_finds_the_match_after_the_output_moved_on() {
+        let mut term = term_with(4, 30, "one\r\nneedle a\r\ntwo\r\nneedle b\r\n");
+        let (found, _) = find_all(&term, "needle", false);
+        let spot = Spot::take(&term, found[0]);
+        // More output scrolls the lines up.
+        feed(&mut term, "x\r\ny\r\nz\r\n");
+        let mut state = SearchState::new(0);
+        state.open_at("needle", false, &spot, &mut term);
+        assert_eq!(current_row(&state, &term), "needle a");
+        let spot = Spot::take(&term, found[0]);
+        assert_eq!(spot.found(), found[0]);
+        // Case sensitivity is the one of the search that found it.
+        let mut state = SearchState::new(0);
+        state.open_at("NEEDLE", true, &spot, &mut term);
+        assert!(state.matches.is_empty() && state.case_sensitive);
     }
 
     #[test]

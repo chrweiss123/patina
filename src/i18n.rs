@@ -10,23 +10,29 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+mod de_allsearch;
 mod de_blocks;
 mod de_broadcast;
 mod de_config;
 mod de_connection;
 mod de_core;
 mod de_crash;
+mod de_dropdown;
+mod de_extras;
 mod de_fixes;
 mod de_guard;
 mod de_hostdialog;
 mod de_hosts;
+mod de_images;
 mod de_keymap;
 mod de_keysui;
 mod de_layouts;
 mod de_links;
+mod de_meter;
 mod de_palette;
 mod de_panes;
 mod de_picker;
+mod de_plugins;
 mod de_profiles;
 mod de_recording;
 mod de_schemes;
@@ -36,8 +42,10 @@ mod de_tabs;
 mod de_terminal;
 mod de_tips;
 mod de_whatsnew;
+mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 26] = [
+const TABLES: [&[(&str, &str)]; 33] = [
+    de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -64,6 +72,12 @@ const TABLES: [&[(&str, &str)]; 26] = [
     de_schemes::ENTRIES,
     de_tabs::ENTRIES,
     de_tips::ENTRIES,
+    de_windows::ENTRIES,
+    de_images::ENTRIES,
+    de_dropdown::ENTRIES,
+    de_meter::ENTRIES,
+    de_extras::ENTRIES,
+    de_plugins::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +168,15 @@ pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
         })
 }
 
+/// A number as text in the user's language: German uses a decimal comma ("14,5").
+pub fn decimal(text: String) -> String {
+    if language() == Lang::De {
+        text.replace('.', ",")
+    } else {
+        text
+    }
+}
+
 /// German names of the modifier and key words in a chord label.
 const GERMAN_KEYS: &[(&str, &str)] = &[
     ("Ctrl", "Strg"),
@@ -196,6 +219,15 @@ pub fn tr_chord(label: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn decimals_follow_the_language() {
+        set_language(Lang::De);
+        assert_eq!(decimal(format!("{:.1}", 2.0)), "2,0");
+        assert_eq!(decimal("14.5".into()), "14,5");
+        set_language(Lang::En);
+        assert_eq!(decimal("14.5".into()), "14.5");
+    }
 
     fn placeholders(text: &str) -> Vec<&str> {
         let mut found: Vec<&str> = text
@@ -312,6 +344,11 @@ pub(crate) mod tests {
             include_str!("palette_entries.rs"),
             include_str!("tabmenu.rs"),
             include_str!("settings_layouts.rs"),
+            include_str!("settings_snippets.rs"),
+            include_str!("snippet_scope.rs"),
+            include_str!("settings_extras.rs"),
+            include_str!("settings_plugins.rs"),
+            include_str!("plugin_app.rs"),
         ] {
             let source = join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {

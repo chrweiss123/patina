@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Parsers of short texts: the pasted host list ("Open hosts"), the ssh/tsh command line a
-//! pane runs, the OSC 8 link guard with its URL helpers, shortcuts (chords) and the
-//! `user@host` of shell prompts.
+//! pane runs, the OSC 8 link guard with its URL helpers, shortcuts (chords), the
+//! `user@host` of shell prompts and the text tools of the extras (clickable host names,
+//! cleaned up pastes, Markdown fences).
 
 use std::collections::BTreeMap;
 
+use crate::cleantext;
+use crate::copyfmt;
+use crate::hostlinks;
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::hyperlinks::{self, Verdict};
+use crate::instance;
 use crate::keymap::{Action, Chord, Keymap};
 use crate::links;
 use crate::urlhost;
@@ -116,7 +121,7 @@ pub(crate) fn check_link(text: &str, uri: &str) {
         // What the opener gets is still a valid link to the same host.
         let escaped = links::for_opener(uri);
         assert!(
-            links::validate_link(&escaped).is_ok(),
+            links::validate_escaped(&escaped).is_ok(),
             "the escaped link is refused: {uri:?} -> {escaped:?}"
         );
         assert_eq!(
@@ -191,6 +196,68 @@ pub fn link_guard(data: &[u8]) {
 }
 
 // ---------------------------------------------------------------------------
+// Text tools of the extras
+// ---------------------------------------------------------------------------
+
+/// Input: any text, as a line of terminal output and as pasted text. Host names found in it
+/// are valid for ssh, ordered, in bounds and never inside a URL; cleaning up a paste is done
+/// after one round; a Markdown fence is longer than every backtick run inside.
+pub fn text_tools(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let urls = links::find_url_ranges(&chars);
+    let mut last_end = 0;
+    for hit in hostlinks::find_hosts(&chars) {
+        let range = hit.range.clone();
+        assert!(
+            range.start >= last_end && range.start < range.end && range.end <= chars.len(),
+            "bad host range {range:?}"
+        );
+        last_end = range.end;
+        assert!(
+            !urls
+                .iter()
+                .any(|url| url.start < range.end && range.start < url.end),
+            "host {:?} inside a URL",
+            hit.target
+        );
+        let (user, host) = match hit.target.rsplit_once('@') {
+            Some((user, host)) => (Some(user), host),
+            None => (None, hit.target.as_str()),
+        };
+        assert!(hosts::validate_host(host), "invalid host {:?}", hit.target);
+        assert!(
+            user.is_none_or(hosts::validate_user),
+            "invalid user {:?}",
+            hit.target
+        );
+        // The target is made of the characters it covers (IPv6 without its brackets).
+        let covered: String = chars[range].iter().collect();
+        assert!(
+            covered.contains(host),
+            "{:?} not in {covered:?}",
+            hit.target
+        );
+    }
+
+    let (clean, _) = cleantext::clean_paste(text);
+    let (again, replaced) = cleantext::clean_paste(&clean);
+    assert_eq!(replaced, 0, "cleaning twice changed {clean:?}");
+    assert_eq!(again, clean);
+
+    let fence = copyfmt::fence_for(text);
+    assert!(fence.len() >= 3 && fence.bytes().all(|b| b == b'`'));
+    assert!(
+        !text.contains(fence.as_str()),
+        "fence {fence} inside the text"
+    );
+    let block = copyfmt::markdown_block(text, "");
+    assert!(block.starts_with(fence.as_str()) && block.ends_with(fence.as_str()));
+}
+
+// ---------------------------------------------------------------------------
 // Shortcuts
 // ---------------------------------------------------------------------------
 
@@ -224,10 +291,14 @@ pub fn chord(data: &[u8]) {
     }
 
     let (keymap, _notices) = Keymap::from_overrides(&overrides);
+    // No two actions share a chord; actions without one (unbound, `action=`) never clash.
     for (i, first) in Action::ALL.iter().enumerate() {
+        let Some(chord) = keymap.chord(*first) else {
+            continue;
+        };
         for second in &Action::ALL[i + 1..] {
             assert_ne!(
-                keymap.chord(*first),
+                Some(chord),
                 keymap.chord(*second),
                 "{first:?} and {second:?} share a chord"
             );
@@ -268,7 +339,10 @@ pub fn prompt(data: &[u8]) {
                 "a second name after the prompt's: {line:?}"
             );
         }
-        for found in [strict, userhost::parse_marked(&chars)].into_iter().flatten() {
+        for found in [strict, userhost::parse_marked(&chars)]
+            .into_iter()
+            .flatten()
+        {
             assert!(
                 found.start < found.end && found.end <= chars.len(),
                 "bad span in {line:?}"
@@ -286,7 +360,10 @@ pub fn prompt(data: &[u8]) {
             );
             assert!(identity.user.chars().count() <= userhost::MAX_USER_CHARS);
             assert!(identity.host.chars().count() <= userhost::MAX_HOST_CHARS);
-            assert!(identity.root || identity.user != "root", "root not seen: {identity:?}");
+            assert!(
+                identity.root || identity.user != "root",
+                "root not seen: {identity:?}"
+            );
             let label = identity.label();
             assert!(
                 label.chars().count() <= userhost::MAX_LABEL_CHARS
@@ -296,4 +373,25 @@ pub fn prompt(data: &[u8]) {
             let _ = userhost::tone(identity, "-live-, prod-*", false);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Requests of later starts (single instance)
+// ---------------------------------------------------------------------------
+
+/// A request on the single-instance socket (`instance::parse_request`): what is accepted is one
+/// of the two commands with an absolute folder and a plain token, and it reads back the same
+/// after it is written again.
+pub fn instance_request(data: &[u8]) {
+    let Ok(request) = instance::parse_request(data) else {
+        return;
+    };
+    if let Some(cwd) = &request.cwd {
+        assert!(cwd.is_absolute(), "relative folder accepted: {cwd:?}");
+    }
+    if let Some(token) = &request.token {
+        assert!(!token.chars().any(char::is_control), "{token:?}");
+    }
+    let again = instance::parse_request(&instance::encode(&request));
+    assert_eq!(again, Ok(request), "the request does not read back");
 }

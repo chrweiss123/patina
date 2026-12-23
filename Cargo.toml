@@ -1,12 +1,17 @@
 [package]
 name = "patina"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2021"
+# The oldest Rust that builds Patina with this Cargo.lock (ordered-float needs 1.90); CI uses
+# the pinned RUST_TOOLCHAIN in .github/workflows/ci.yml.
+rust-version = "1.90"
 description = "Patina – a lean terminal with split panes"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/chrweiss123/patina"
 readme = "README.md"
 publish = false
+# examples/plugins is a workspace of its own (plugins built for WebAssembly), not examples of Patina.
+autoexamples = false
 
 [dependencies]
 # Default features off: no D-Bus theme detection, only what is needed
@@ -21,6 +26,7 @@ iced = { version = "0.14", default-features = false, features = [
     # Blend colours with alpha like browsers do (without gamma correction); the
     # translucent design colours are specified that way and look far too light otherwise.
     "web-colors",
+    "image-without-codecs",
 ] }
 alacritty_terminal = { version = "0.26", default-features = false }
 # The PTY reader of the terminal core is wrapped to spot OSC 133 marks (tap.rs); the same
@@ -38,9 +44,27 @@ minisign-verify = "0.3.2"
 serde_json = "1.0.157"
 serde = { version = "1.0.230", features = ["derive"] }
 png = "0.18.1"
+# zlib-compressed images (kitty graphics, graphics/decode.rs); already in the tree through png.
+flate2 = "1.1.11"
 # Already in the tree through winit; used to finish the startup notification (startup.rs)
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+# Already in the tree through winit (with these features and more); lists the screens of an
+# X11 desktop (RandR), so the dropdown window can open on the chosen one (dropdown.rs).
+x11rb = { version = "=0.13.2", default-features = false, features = ["randr"] }
+# Already in the tree through wgpu; loads NVIDIA's NVML on demand for the GPU values of the
+# performance meter (meter/nvml.rs).
+libloading = "0.8.9"
+# The sandbox for plugins (plugin_rt.rs only; not in the fuzz crate). Wasmtime directly rather
+# than Extism: no WASI, no host functions, fuel and memory limits from wasmtime itself, fewer
+# crates. Version 36 is a long-term support release (security fixes until 2027) whose minimum
+# Rust version (1.86) suits the pinned toolchain. Only the Cranelift compiler and the runtime: no
+# WAT text format, cache, async, GC, threads, component model or profiling.
+wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "runtime", "std"] }
+
+[dev-dependencies]
+# Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.
+wat = "~1.236.1"
 
 # Lint level, the same for local runs and CI (where warnings are errors): clippy's default
 # groups plus a few cheap extra checks. Exceptions only on the smallest item, with a reason.
@@ -69,3 +93,14 @@ debug = 1
 # Smaller binary; only built in CI
 strip = true
 lto = "thin"
+
+[profile.stress]
+# The CI job `stress` only (`cargo test --profile stress -- --ignored stress::`): the speed
+# of a release build with the checks of a debug build, and readable backtraces.
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+lto = false
+strip = false
+debug = "line-tables-only"
+incremental = false

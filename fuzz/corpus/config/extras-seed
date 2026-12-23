@@ -1,0 +1,10 @@
+[extras]
+copy_markdown = true
+copy_without_prompt = true
+clean_paste = true
+putty_mode = false
+copy_group_hosts = true
+ctrl_click_hosts = true
+word_boundaries = "custom"
+word_separators = ",;:@/\"'"
+tab_name_from_host = true

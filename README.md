@@ -19,6 +19,10 @@ Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
   [snippets](#snippets) and [saved layouts](#saved-layouts)
 - Mouse support for programs, safe [links](#mouse), maximise and move panes,
   [notifications](#notifications) for long commands, [recording](#recording-output)
+- Several [windows](#windows), a [dropdown window](#one-patina-dropdown-window),
+  search in all panes, [images](#images) (kitty graphics, Sixel),
+  [transparency](#transparency), a [performance meter](#performance-meter),
+  [extras](#extras) and sandboxed [plugins](#plugins)
 - Usable [with the keyboard](#keyboard-operation), in English and German,
   no telemetry (see [Security](#security))
 
@@ -26,17 +30,40 @@ Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
 
 Packages are available under [Releases](https://github.com/chrweiss123/patina/releases)
 (x86_64). They run on Ubuntu 22.04+, Debian 12+, current Fedora,
-AlmaLinux 9+ and Arch.
+AlmaLinux 9+, Arch and CachyOS.
 
 | System                    | Command                                                    |
 |---------------------------|------------------------------------------------------------|
 | Ubuntu, Debian            | `sudo apt install ./patina_<version>_amd64.deb`            |
 | Fedora, AlmaLinux, RHEL   | `sudo dnf install ./patina-<version>-1.x86_64.rpm`         |
-| Arch (AUR)                | `yay -S patina-bin`                                        |
+| Arch, CachyOS             | `sudo pacman -U ./patina-<version>-1-x86_64.pkg.tar.zst`   |
+| Arch, CachyOS (AUR)       | `yay -S patina-bin`                                        |
 | Anywhere (AppImage)       | `chmod +x Patina-<version>-x86_64.AppImage`, then run it   |
 
 After installation, start Patina from the application menu or with `patina`.
 A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
+
+| Command line | Effect |
+|---|---|
+| `patina` | Open a window (in the running Patina, if there is one) |
+| `patina --toggle` | Show or hide the [dropdown window](#one-patina-dropdown-window) |
+| `patina --new-instance` | Start a Patina of its own |
+| `patina --no-plugins` | Start a Patina of its own without [plugins](#plugins) (safe mode) |
+| `patina --check-plugin <file>` | Check a plugin file and print a report; installs nothing |
+| `patina --version`, `--help` | Print the version or the help |
+
+### Arch Linux and CachyOS
+
+Download `patina-<version>-1-x86_64.pkg.tar.zst` and its `.minisig` from the
+release, verify it (below), then run
+`sudo pacman -U ./patina-<version>-1-x86_64.pkg.tar.zst`. Patina then updates
+itself: after checking the signature it runs `pkexec pacman -U` (system
+password prompt). CachyOS uses the same package. The package is signed with
+minisign, not with a pacman key: if you set `LocalFileSigLevel = Required` in
+`/etc/pacman.conf`, pacman refuses it; use the AUR package then.
+
+Alternatively install `patina-bin` from the AUR; your AUR helper updates it,
+Patina only shows a notice. The two packages conflict: use one of them.
 
 ### Verifying signatures
 
@@ -59,6 +86,7 @@ after a restart.
 | .deb         | `pkexec apt install` (system password prompt)                 |
 | .rpm         | `pkexec dnf install`                                          |
 | AppImage     | The file is replaced                                          |
+| .pkg.tar.zst (Arch, CachyOS) | `pkexec pacman -U`                            |
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
 
 Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. This is Patina's only network connection;
@@ -77,17 +105,34 @@ since nothing is new.
 
 ## Building
 
-Requires Rust (≥ 1.90) and a C compiler (for `ring`). Graphics and window
-libraries are only loaded at runtime.
+Requires Rust 1.90 or newer (`rust-version` in `Cargo.toml`; CI builds with
+1.93) and a C compiler (for `ring`). Graphics and window libraries are only
+loaded at runtime. Distributions often ship an older Rust (Debian 13: 1.85,
+Ubuntu 24.04: 1.75), so install it with [rustup](https://rustup.rs) (or your
+distribution's `rustup` package):
 
 ```bash
-sudo apt install rustc cargo gcc
+sudo apt install gcc curl
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 cargo build --release
 cargo run --release
 ```
 
 On slow machines, `cargo build -j 2` limits the load. The shell from `$SHELL`
 is started.
+
+Tests: `cargo test -- --test-threads=1`. The stress tests in `src/stress` (the
+whole app without a window, fed with large and hostile output, many tabs,
+windows, images and plugins; they fail on leaks, panics and time limits) are
+skipped there; CI runs them with
+`cargo test --profile stress stress:: -- --ignored --test-threads=1`.
+`PATINA_STRESS_SCALE=0.05` makes them small enough for a debug build.
+`ci/perf.py` compares the start time, idle CPU, output speed and memory of
+Patina binaries in a headless sway (`python3 ci/perf.py --binary
+branch=target/release/patina --binary old=/usr/bin/patina --gate old`; it uses
+only temporary folders). The CI job "Coverage" runs the tests with
+`cargo llvm-cov` and lists the coverage of the critical files against their
+floors in `.github/coverage-floors.txt`.
 
 ## Keyboard shortcuts
 
@@ -96,6 +141,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Shortcut                | Action                                         | Id              |
 |-------------------------|------------------------------------------------|-----------------|
 | Ctrl+Shift+T            | New tab (default [profile](#profiles))         | `new_tab`       |
+| Ctrl+Shift+M            | New [window](#windows)                         | `new_window`    |
 | Ctrl+PageDown           | Next tab                                       | `next_tab`      |
 | Ctrl+PageUp             | Previous tab                                   | `prev_tab`      |
 | Ctrl+Shift+PageUp       | Move tab left                                  | `move_tab_left` |
@@ -112,6 +158,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+V            | Paste                                          | `paste`         |
 | Ctrl+Shift+A            | Select all (including scrollback)              | `select_all`    |
 | Ctrl+Shift+F            | Search bar (also: context menu, magnifier button) | `search`     |
+| Ctrl+Shift+G            | Search in all panes of all windows             | `search_all_panes` |
 | Ctrl+Shift+Up / Down    | Jump to the previous / next prompt (needs [command blocks](#command-blocks)) | `prev_prompt`, `next_prompt` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
@@ -133,13 +180,23 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
 their normal terminal encoding. Shift+F10 never reaches programs; if one needs
-it (mc), move the context menu to another key in the settings (Keyboard shortcuts).
+it (mc), move the context menu to another key or remove its shortcut in the
+settings (Keyboard shortcuts: Backspace while the new keys are awaited), or set
+`context_menu = ""` in `[keys]`. The same works for every shortcut.
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the
-shell (cursor forward), like every Ctrl+letter. Zoom changes the font size and is
-saved. In the rename field, Enter applies the name (empty clears it) and Esc
+shell (cursor forward), like every Ctrl+letter. Zoom changes the font size and
+is saved. In the rename field, Enter applies the name (empty clears it) and Esc
 cancels.
+
+Search in all panes (Ctrl+Shift+G or the command palette) searches the
+scrollback of every pane in every window, the hidden dropdown window included,
+from 2 characters on. The matches are listed by pane with their line; Enter
+goes there (window, tab, pane) and opens that pane's search bar on the match.
+Alt+C toggles case sensitivity. At most 500 matches per pane and 2000 in all
+are listed. On Wayland, a match in another window makes that window ask for
+attention instead of taking the focus.
 
 ### Mouse
 
@@ -160,9 +217,9 @@ cancels.
   snippets, settings; while broadcasting also exclude / include the pane, and
   with a recording option, see [Recording output](#recording-output)).
 - Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
-  get clicks, drags, motion and the wheel (xterm modes 1000/1002/1003 with the
-  1005/1006 encodings); a click into another pane also focuses it. **Hold
-  Shift to bypass this**: selecting, middle-click paste, scrolling the history
+  get clicks, drags, motion and the wheel, also sideways (xterm modes
+  1000/1002/1003 with the 1005/1006 encodings); a click into another pane also
+  focuses it. **Hold Shift to bypass this**: selecting, middle-click paste, scrolling the history
   and the context menu (Shift+right click) then work as usual. The terminal
   also keeps the mouse while the view is scrolled back and in a pane whose
   process has ended. The application keypad (DECKPAM) and focus reports
@@ -192,7 +249,8 @@ cancels.
   group or broadcasting tab, red for a tab with live hosts (red wins).
 - Drag a tab to move it (Esc cancels). Double click (or Ctrl+F2) renames it;
   an empty name brings the automatic title back. Right click opens the tab menu:
-  rename, colour, pin, protect, duplicate, close others / to the right, close.
+  rename, colour, pin, protect, duplicate, move to a new or another
+  [window](#windows), close others / to the right, close.
   Pinned tabs stay narrow at the left and only move among each other. A
   protected tab (lock icon) asks before it closes, also when its shell exits
   or the window closes. Duplicating copies the layout, directories and
@@ -220,16 +278,16 @@ terminal.
 - **Esc** closes the dialog. With a text field being edited or a shortcut being
   captured, the first Esc only ends that. In the shortcut list, Enter or Space on
   a row starts capturing; while capturing, Tab and the arrow keys are captured
-  as the new shortcut and Esc cancels. The host dialog is the exception: Esc
+  as the new shortcut, Backspace or Delete removes the shortcut and Esc cancels. The host dialog is the exception: Esc
   cancels it directly.
 - **Confirmations** (paste with several lines, running on live hosts): Enter
   presses the safe default (Cancel when running on live hosts, Paste for a
   paste), Tab moves to the other button, Space presses the focused one,
   Ctrl+Enter still runs a live command at once.
 - **Context menu**: Up / Down / Home / End choose an entry, Enter or Space
-  applies it, any other key closes the menu. The menu itself opens with the
-  mouse only; every one of its actions is also in the command palette
-  (Ctrl+Shift+P).
+  applies it, any other key closes the menu. It opens with a right click,
+  Shift+F10 or the Menu key; every one of its actions is also in the command
+  palette (Ctrl+Shift+P).
 - **Notice, crash and update bars**: Ctrl+Shift+N puts the focus on their
   buttons (Tab moves, Enter or Space presses, Esc leaves).
 - **Panes**: Alt+Arrows focus a neighbouring pane, Ctrl+Shift+Alt+Arrows move
@@ -377,6 +435,36 @@ is a hint, not a proof; the header row keeps its colours. Red after a typed
 `ssh` is a colour only: the confirmation before dangerous commands applies
 only to panes opened as live hosts (from the host list).
 
+## Images
+
+Programs can show pictures in a pane with the kitty graphics protocol or
+Sixel, for example `chafa -f kitty photo.png`, `img2sixel photo.png`,
+`timg -pk photo.png` or the previews of yazi. An image stands in the cells it
+covers: it scrolls with the text, goes into the history, and disappears where
+text overwrites it or the screen is cleared. Images are scaled with the font
+size; a window resize can cut them.
+
+**Settings, Terminal, Images** turns them off (`[terminal] images`). In panes
+of a host and in panes running `ssh` or `tsh` in the foreground they are off
+unless you turn on **Also in ssh panes** (`images_ssh`). tmux, screen, zellij,
+byobu and sshpass in the foreground count as ssh too (another host may show
+through them). Patina only sees the program in the foreground: a script that
+runs ssh, mosh, docker or kubectl counts as local.
+
+What is supported: kitty's direct transfer (`t=d`) of PNG, RGB and RGBA data,
+also zlib-compressed and in chunks, with display (`a=T`, `a=p` with `c`/`r`
+and `C=1`), query and delete. Files, temporary files and shared memory are
+refused (`t=f`, `t=t`, `t=s`), so a program can never make Patina read a
+file. Not supported: animation, Unicode placeholders, relative placements,
+source rectangles, iTerm2 images. Sixel: colours (RGB and HLS), repeats,
+raster size; unpainted pixels stay transparent, and the cursor ends up on the
+image's last row at its first column.
+
+Limits: images up to 4096 × 4096 pixels (16 MP, sides up to 10 000 px), 64 MiB
+of data per transfer, 128 MiB of images per pane and 320 MiB in total (the
+oldest images go first). Images are not kept in the session or in
+recordings.
+
 ## Recording output
 
 Right-click a pane and choose **Record output** (or run "Record output" from
@@ -398,7 +486,8 @@ itself, is not part of broadcast and is not restored with the session.
   recorded; one line, `[full-screen program: output not recorded]`, marks each
   switch.
 * The file starts with `# Patina output log`, the pane name or host as shown,
-  the start time (UTC) and the Patina version, and ends with
+  the start time (local time with its offset from UTC, e.g.
+  `2026-12-23T05:26:40+01:00`) and the Patina version, and ends with
   `# Recording ended <time>`. Names look like `<pane or host>-<YYYYmmdd-HHMMSS>.log`
   (UTC; the name is reduced to letters, digits, `.`, `_` and `-`). A file is
   never overwritten and a symbolic link in its place is never followed: a
@@ -407,11 +496,24 @@ itself, is not part of broadcast and is not restored with the session.
   `user-dirs.dirs`, else `~/Documents`); change it under **Settings, Terminal,
   Recording** or with `[recording] folder = "/path"` (an absolute path or one
   starting with `~/`; a relative one is refused and the default is used). The
-  folder is created with mode 700, files have mode 600.
+  folder is created with mode 700, files have mode 600. The folder must be a
+  real folder of yours: a symbolic link or a folder of another user is refused;
+  if other users have rights on it, Patina sets it to 700 and says so.
 * The output is written by a separate thread, so a slow disk never stalls the
-  terminal. If the disk fills up or cannot keep up, the recording stops with a
-  notice; the pane is not affected. Files are finished when you stop, when the
-  pane or tab closes, when the process ends and when Patina quits.
+  terminal. Each burst of output is handed to the system at once, so little is
+  lost even if Patina is killed. If the disk fills up or cannot keep up, the
+  recording stops with a notice; the pane is not affected. Files are finished
+  (and synced to the disk) when you stop, when the pane or tab closes, when the
+  process ends and when Patina quits or is ended with SIGTERM or SIGHUP; on
+  quit Patina waits up to 5 seconds for a slow disk.
+* Old recordings can be deleted automatically: **Delete recordings after** (or
+  `[recording] keep_days = 30`), off by default. At start and then once a day,
+  files in the recording folder that were last written longer ago are deleted.
+  A changed value is only used once the settings are closed and it has held
+  for 30 seconds, so the values on the way (Off → 1 → 2 → … → 30 days) delete
+  nothing. Only regular files with a recording's name
+  (`<name>-<YYYYmmdd-HHMMSS>.log`) are touched, never links, other files or
+  running recordings.
 * Nothing recorded is written to `patina.log` or sent anywhere.
 
 ## Profiles
@@ -431,6 +533,10 @@ cannot be changed) starts your usual shell, exactly as Patina always did.
   hand-edits take effect within about two seconds.
 * A split pane starts with the profile of the pane it is split from, in the
   same directory. The start directory of a profile only counts for new tabs.
+* Changes to a profile reach its open panes as far as they can: a new **name**
+  and a new **colour scheme** apply at once (the panes follow a rename);
+  shell, arguments, start directory and variables apply to panes started
+  afterwards (the page says so).
 * The session remembers the profile **name** per pane. A profile that no
   longer exists gives the default profile, quietly (one line in the log).
 * **Colour scheme** (Global, System or any of the [colour schemes](#colour-schemes)) paints the terminal text area
@@ -521,6 +627,16 @@ pane.
   are left out with one notice (counts only; nothing of a snippet is ever
   logged). Before Patina rewrites a file that had such entries it keeps a copy
   as `snippets.toml.bak`.
+* **Where a snippet is offered**: optionally limit it to host name patterns
+  (`web-*`, `db?.example.com`), host lists or groups, profiles, or local panes
+  (any of them fits; nothing set = everywhere). The host of the focused pane
+  counts: the host Patina connected it to, an ssh/tsh running in it, or the
+  host its prompt shows. With broadcast on, a snippet is offered only if it
+  fits every participating pane. The palette row "Show hidden snippets" lists
+  the others dimmed, with what they are for; inserting one of them asks first.
+  The snippets page shows whether the snippet fits the current pane. This is a
+  convenience, not a safety check: the live host guard still applies. Older
+  versions of Patina ignore these settings (with a notice).
 * Snippets are not part of the session and need no network.
 
 Example (`\n` is a line break; write the text on one line, in quotes):
@@ -539,26 +655,101 @@ text = "scp {{file}} {{user}}@{{host}}:~/"
 [[snippet]]
 name = "Two steps"
 text = "cd {{folder}}\nls -la\n"
+
+[[snippet]]
+name = "Restart nginx"
+text = "sudo systemctl restart nginx"
+hosts = ["web-*"]                          # host name patterns (* and ?)
+host_lists = ["Production"]                # members of a host list, tabs of a group
+profiles = ["Work"]                        # shell panes of a profile
+local = true                               # panes without a remote host
 ```
+
+## Windows
+
+* Ctrl+Shift+M or "New window" in the command palette opens another window
+  (at most 16) with a fresh tab in the directory of the focused pane.
+* To move a tab to another window, use the tab menu ("Move to new window",
+  "Move to window 2", …) or drag the tab out of the tab bar: dropped on another
+  Patina window it joins the tabs there, dropped anywhere else it opens in a new
+  window. A moved tab leaves its host group and its broadcast stops: broadcast
+  never spans windows. On Wayland the compositor decides whether Patina sees
+  where a tab was dropped; if not, the tab opens in a new window.
+* The close button of a window closes it with its tabs (protected tabs ask
+  first). Patina ends with its last window.
+* The settings open in the window they were called from and apply to all
+  windows.
+* The [session](#session) keeps every window with its tabs and size.
+
+### One Patina, dropdown window
+
+* Starting `patina` while Patina runs opens a new window in the running
+  Patina (in the folder it was started in) instead of a second program.
+  `patina --new-instance` starts a separate Patina; **Settings, General, One
+  Patina for all windows** (`general.single_instance`) turns this off.
+  `patina --toggle` reaches the running Patina either way (only that one has
+  the dropdown window).
+* `patina --toggle` shows and hides the **dropdown window**: a Patina window
+  at the top of the screen with tabs of its own. It starts Patina if it is not
+  running. Its close button and minimise button hide it, its tabs keep
+  running; closing its last tab ends it. Patina keeps running while only the
+  hidden dropdown window is left; `patina` opens a normal window again. A
+  Patina that later starts cannot reach (`--new-instance`, or no
+  `$XDG_RUNTIME_DIR`) never hides its dropdown window: it closes and
+  minimises like a normal window, and a saved one opens as a normal window.
+* **Settings, General, Dropdown window**: height and width (percent of the
+  screen), the screen, always on top, hide when another app gets the focus
+  (`[dropdown]` in `config.toml`). Changes apply the next time it shows.
+* A desktop shortcut for it, in GNOME: **Settings, Keyboard, View and
+  Customise Shortcuts, Custom Shortcuts, +**: name `Patina dropdown`, command
+  `patina --toggle` (for the AppImage its full path), shortcut e.g. F12.
+  Or in a terminal (the third command *replaces* the list of custom shortcuts:
+  add the entries the first command shows, if there are any):
+
+  ```sh
+  gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings
+  P=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/patina-toggle/
+  gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "['$P']"
+  gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$P name 'Patina dropdown'
+  gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$P command 'patina --toggle'
+  gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$P binding 'F12'
+  ```
+
+* Limits under Wayland (GNOME): an app cannot have a global shortcut of its
+  own (hence the desktop shortcut), cannot place its window, keep it on top or
+  hide it. So the dropdown window opens as a normal window of the chosen size
+  where the desktop puts it (usually on the screen with the pointer), and
+  hiding closes it on the screen while its tabs stay. **Super+Up** maximises
+  it, **Alt+Space** opens the window menu with "Always on Top". Without an
+  activation token from the launcher GNOME may show "Patina is ready" instead
+  of focusing the window. Top placement, the screen choice and always on top
+  work on X11.
+* The running Patina listens on a socket in `$XDG_RUNTIME_DIR/patina/`
+  (folder mode 700, socket mode 600, only your own user is accepted). A start
+  can only ask for a new window or the dropdown window; without
+  `$XDG_RUNTIME_DIR` every start is a separate Patina.
 
 ## Saved layouts
 
-A layout is a tab or a whole window kept under a name: its tabs, splits with
+A layout is a tab, a whole window or all windows kept under a name: its tabs, splits with
 their ratios, and per pane the working directory, name and profile, plus the
 tab names and tab options. Host panes keep only host, user and ssh or tsh.
 
 * Save one from the [command palette](#command-palette): "Save tab as
-  layout…" or "Save window as layout…". The settings then show it under
+  layout…", "Save window as layout…" or, with several windows, "Save all
+  windows as layout…". The settings then show it under
   **Settings, Layouts**, with the cursor in its name.
 * Open one from the palette ("Open layout: …") or the menu at "+". Its tabs
-  are added after the ones there are. Host panes open disconnected and show
+  are added after the ones there are; the tabs of its other windows open in
+  new windows. Host panes open disconnected and show
   "Connect"; nothing connects by itself.
-* **Settings, Layouts**: rename, delete (asks first), and choose what the
-  first window opens **on start**: the last session (default), a start layout,
+* **Settings, Layouts**: rename, delete (asks first), and choose what
+  Patina opens **on start**: the last session (default), a start layout,
   or both (the start layout, then the other tabs of the last session). With
   both, the start layout's tabs open as saved at every start: changes in them
-  are kept only by saving the layout again. A second window always starts with
-  one fresh tab.
+  are kept only by saving the layout again. Starting Patina again while it
+  runs opens one new window with a fresh tab in the running Patina (a
+  separate `patina --new-instance` starts with one fresh tab).
 * They live in `$XDG_CONFIG_HOME/patina/layouts.toml` (mode 600, written
   atomically; at most 100 layouts, 64 tabs and 256 panes each); the start
   layout is `general.on_start` and `general.start_layout` in `config.toml`.
@@ -588,6 +779,10 @@ connect = "ssh"               # or "tsh"
 
 [[layout.tab.pane]]
 profile = "Work"
+
+[[layout.tab]]
+window = 2                    # only in layouts of several windows: 1, 2, … in order
+shown = true                  # optional: the tab this window shows (else its first)
 ```
 
 ## Groups and broadcast
@@ -803,23 +998,228 @@ ignored. A scheme whose text, accent text, warning text or terminal colours fall
 below 4.5:1 is still used, with a warning in the notice. Symbolic links are not
 followed (a link is reported).
 
+### Transparency
+
+**Settings, Appearance, Background opacity** makes the terminal area
+see-through (30 to 100 %, `background_opacity`). Tabs, bars, menus and the gaps
+between panes stay opaque; text and coloured cell backgrounds (htop, mc) are
+drawn as usual. Light schemes stay more readable with a higher opacity.
+
+A window can only be see-through if it was created that way, so switching from
+opaque to see-through (and blur) takes effect after a restart of Patina; other
+values and going back to opaque apply at once. It needs a compositing desktop
+and the GPU renderer; the software renderer stays opaque.
+
+**Blur** behind the terminal (`blur`) is only offered by KDE Plasma on Wayland.
+GNOME (and X11 in general) does not offer it to applications, so the setting
+has no effect there.
+
+## Performance meter
+
+A small meter in the title bar, between search and broadcast, shows how your
+own computer is doing. It is off by default: turn it on in **Settings,
+Performance meter** (`[meter] enabled`). Switched on, it shows CPU, load
+(1 minute), memory, network down/up, VPN and a UTC clock. Each value has an
+icon and turns from green to copper to red at thresholds you can change
+(load counts per CPU core, the battery warns when low).
+
+More values can be switched on and ordered there: CPU per core and frequency,
+load 5/15, swap, pressure (PSI cpu/memory/io), network per interface, disk
+rate and fill of a mount, temperature, fans, GPU load and temperature (AMD and
+Intel from `/sys`, NVIDIA through the driver's `libnvidia-ml.so.1`, loaded
+only when a GPU value is on), battery, uptime, a second clock, Patina's own
+CPU and memory, and the number of open `ssh`/`tsh` connections started in
+Patina. VPN is "on" when an interface matching `cscotun*`, `tun*` or `wg*` (or
+your own patterns) is up. When the window is narrow, values are left out from
+the end; the tab strip always ends left of the meter and scrolls (mouse wheel)
+with faded edges.
+
+Click the meter for a card with the last 5 minutes of each value and the top 5
+processes by CPU and memory (process names as `ps` shows them, also those of
+other users).
+
+How it measures: one background thread reads `/proc` and `/sys` of this
+computer, nothing else (no programs, no network, never a remote host), and only
+the values that are shown. It samples every 2 s (0.5 s to 60 s), every 5 s
+while no Patina window has the focus, and not at all while all windows are
+minimised. On Wayland Patina only learns of minimising through its own
+minimise button; minimised by the desktop it keeps the 5 s pace. A source that
+answers slowly twice (for example the fill of a mount on a hanging network file
+system) is left out until the meter is switched off and on again.
+
+## Extras
+
+Small conveniences in **Settings, Extras** (`[extras]`), each with its own
+switch and all off by default.
+
+Copy and paste:
+
+- **Copy as Markdown** adds "Copy as Markdown" to the pane menu, the menu of a
+  command block and the palette: the selection in a fenced code block, a
+  command block as a `console` block (`$ command`, then its output).
+- **Copy without prompts**: copying a selection leaves out the prompts of
+  command blocks and the spaces at line ends; the block menu gets "Copy command
+  and output". Needs the shell integration; a zsh right prompt stays.
+- **Clean up pasted text**: typographic quotes (`“ ” ‘ ’`), dashes (`—` becomes
+  `--`, `–` becomes `--` before a long option and `-` elsewhere), the ellipsis,
+  no-break and thin spaces become plain characters, and invisible characters
+  (zero-width spaces, soft hyphens, direction marks) are removed, before the
+  live-host check and the paste confirmation see the text. A short hint says
+  how many characters were replaced. Snippets and the broadcast input line are
+  not changed; emoji built with zero-width joiners fall apart.
+- **PuTTY mode**: selecting copies to the clipboard at once, a right click
+  pastes the clipboard, Shift+right click opens the menu (the Menu key and
+  Shift+F10 too). Programs that use the mouse (mc, htop, vim with `mouse=a`)
+  still get the right click.
+
+Hosts and groups:
+
+- **Copy host names of a group** adds "Copy host names" to the tab menu (and
+  the palette) of a group's tabs: the group's hosts, one per line, in the order
+  they were opened, without the panes left out of the broadcast.
+- **Ctrl+click on host names**: host names (`web-01.example.com`), IPv4 and
+  IPv6 addresses and `user@host` in the output are underlined under Ctrl; a
+  click opens the quick connect with the host typed in. Nothing connects until
+  you press Enter there. URLs win over host names inside them; file names
+  (`main.rs`, `nginx.conf`), versions and times are left alone.
+- **Word boundaries for double click**: "Standard" (as before), "Hosts" (`@`,
+  `/`, `=` and similar also end a word, so a double click on
+  `root@web-01.example.com:/var` selects the host name) or your own characters.
+- **Name tabs after the ssh host**: a tab without a name of its own shows the
+  host its active pane is connected to (opened as a host, or `ssh` typed in the
+  shell), and the shell's title again when the connection ends.
+
+Display and control:
+
+- **Dim inactive panes**: in a tab with several panes, the text of the panes
+  without the focus fades toward the background (strength 10 to 70 %).
+- **Start time at command blocks**: the time each command started, at the right
+  end of its prompt line (with its duration when it ran long), in the zone of
+  the meter's clock (`[meter] clock`, UTC or local). Needs the shell integration.
+- **Progress in the tab**: programs that report progress with `OSC 9;4` (as
+  for Windows Terminal and ConEmu) show a thin bar at the top of their tab:
+  green with the share done, red after an error, copper while paused, faint
+  across the tab without a percentage. It goes when the program clears it, the
+  command finishes or nothing came for 15 minutes.
+- **Visual bell**: the bell lights the pane up briefly (at most once a second)
+  and puts a bell on its tab while the tab is in the background. Never a sound.
+- **Focus follows the mouse**: the pane under the pointer gets the keyboard
+  focus after 150 ms, not while you drag, a menu or dialog is open or you type
+  in a search bar or name field. It never switches tabs or windows.
+- **Zoom panes with Ctrl+mouse wheel**: only the pane under the pointer changes
+  its text size (also over programs that use the mouse); "Reset pane zoom" in
+  the palette goes back, Ctrl+0 and the other zoom keys stay for the window.
+  Pane zooms are not saved.
+- **Ask before closing running programs**: closing a pane, tab or window asks
+  first while a program other than the shell runs there (`vim`, `top`, an `ssh`
+  typed in the shell) and names it. A protected tab asks one question for
+  both. In a pane opened for a host the connection itself is the program, so
+  only something ssh put in front of it would ask.
+
+Copying never includes text a program hid (SGR 8): hidden cells are copied as
+blanks, with or without the extras.
+
+## Plugins
+
+Plugins add palette commands, hosts for quick connect, snippets and a short
+hint in the header. A plugin is a `.patina-plugin` file (a tar archive with
+`manifest.toml`, `plugin.wasm` and optionally a minisign signature). It is
+installed into `~/.local/share/patina/plugins/<name>/` and asks for rights,
+which you grant one by one and can take back at any time:
+
+| Right | What it allows |
+|---|---|
+| `palette` | commands in the command palette |
+| `status` | a short hint in the header |
+| `hosts` | hosts for quick connect |
+| `snippets` | snippets (they never press Enter by themselves) |
+| `screen.read` | read the active pane's screen when you run one of its commands |
+| `pane.send` | type text into the active or the next pane |
+
+A plugin with `screen.read` and `pane.send` is marked as **powerful**
+everywhere. Text a plugin types into a live pane, or into several panes
+(broadcast), always needs your confirmation first; the question shows the
+whole text and whether Enter is pressed after it. A plugin can send at most
+4 KiB without control characters, five times in 10 seconds. `network`, `files`
+and `programs` are known but refused in this version.
+
+Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
+(no WASI, no imports: no files, no network, no programs), a fresh instance per
+call, a memory limit (32 MiB), a CPU budget per call and a time limit (a call
+is stopped after 2 seconds). A plugin that keeps failing is stopped. Patina uses Wasmtime directly rather than a
+plugin framework such as Extism: plugins exchange plain JSON through two
+exported functions, so no host functions are needed at all. Every plugin action is logged (time, plugin,
+right, pane; never the text) in `plugins.log` in the state folder.
+
+* `patina --no-plugins` (or `PATINA_NO_PLUGINS=1`) starts a separate Patina
+  without any plugin (safe mode).
+* `patina --check-plugin file.patina-plugin` checks a plugin file (format,
+  manifest, signature, module) and calls it once, without installing it.
+* `[plugins] enabled = false` switches all plugins off.
+
+Unsigned plugins get a strong warning; a signed plugin's key is remembered at
+the first install, and a later version signed with another key is called out.
+The signatures of manifest and module are bound to each other, so parts of
+different versions cannot be combined.
+
+### Installing and managing plugins
+
+Settings → **Plugins**:
+
+* **Install from file**: enter the path of a `.patina-plugin` file and press
+  "Load" (on X11 you can also drop the file on the window). Nothing is
+  installed yet: a review shows the title, author, version, the signature and
+  each right with a switch. `screen.read` and `pane.send` start switched off.
+  A plugin that is not signed, or whose signing key changed, can only be
+  installed after ticking "I trust this plugin" (or "I trust the new key").
+* **Installed plugins**: each with its version, state (running, off, failed,
+  suspended) and an on/off switch; "Unsigned" and "Powerful plugin" are marked.
+  Select one to change its rights, see its key and folder, or remove it (its
+  key stays remembered).
+* **Activity**: the newest entries of the action log (time, plugin, right,
+  pane, result; never any content), with "Clear".
+
+### Writing plugins
+
+[examples/plugins](examples/plugins/README.md) has two example plugins (a host
+source, and a palette command that sends the selection to the next pane), a
+small Rust SDK and `pack.sh`. In short:
+
+```sh
+cd examples/plugins
+rustup target add wasm32-unknown-unknown
+cargo build --release --target wasm32-unknown-unknown
+./pack.sh hosts-list target/wasm32-unknown-unknown/release/hosts_list.wasm hosts-list.patina-plugin
+patina --check-plugin hosts-list.patina-plugin
+```
+
+Pass a minisign key pair to `pack.sh` to sign the plugin. The README there
+describes the manifest, the JSON calls and the module interface (any language
+that compiles to WebAssembly without imports works).
+
 ## Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or
 Ctrl+Comma. Changes apply immediately and are written to the
-[configuration file](#configuration-file).
+[configuration file](#configuration-file). Long lists (snippets, layouts, host
+lists) scroll in a box of their own; like the shortcut list, they build only
+the rows near the visible part, so thousands of entries stay smooth.
 
 | Page               | Option                 | Values (default first)                              |
 |--------------------|------------------------|-----------------------------------------------------|
 | General            | Language               | Automatic, English, Deutsch                         |
 | General            | Check for updates      | on / off                                            |
 | General            | Restore session        | on / off                                            |
+| General            | One Patina for all windows | on / off (see [One Patina, dropdown window](#one-patina-dropdown-window)) |
+| General            | Dropdown window        | height, width, screen, always on top, hide when another app gets the focus |
 | General            | Animations             | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
 | Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](#colour-schemes)) |
 | General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
 | Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop). − and + step by 10; a typed value applies on Enter or when the field is left (Escape or an invalid value keeps the old one) |
+| Appearance         | Background opacity     | 100 % (30 to 100 %): below 100 the terminal area is see-through, see [Transparency](#transparency) |
+| Appearance         | Blur behind the terminal | off / on (KDE Plasma on Wayland only)             |
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
@@ -827,9 +1227,12 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Terminal           | Notify when long commands finish | on / off, and the minimum duration in seconds (10; 1 to 3600) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
 | Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](#userhost-in-the-prompt)) |
+| Terminal           | Show images            | on / off (kitty graphics, Sixel; see [Images](#images)) |
+| Terminal           | Also in ssh panes      | off / on (only with images on)                      |
 | Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](#recording-output)) |
+| Terminal           | Delete recordings after | off / 1 to 365 days (off; see [Recording output](#recording-output)) |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](#profiles)) |
-| Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter (see [Snippets](#snippets)) |
+| Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter; show in: host names, host lists or groups, profiles, local panes (see [Snippets](#snippets)) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
 | Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
 | Hosts & Broadcast  | Layout                 | Grid, spread over tabs; All in one tab              |
@@ -839,7 +1242,10 @@ Ctrl+Comma. Changes apply immediately and are written to the
 | Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
 | Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
 | Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts), delete (asks first)  |
-| Keyboard shortcuts | all actions above      | change by pressing the new keys; conflicts are reported; reset one or all |
+| Performance meter  | values, order, thresholds, interval | off; see [Performance meter](#performance-meter) |
+| Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](#extras)) |
+| Keyboard shortcuts | all actions above      | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
+| Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, activity (see [Plugins](#plugins)) |
 
 The live host pattern and the command list are applied after a short pause
 in typing, when you switch pages or when you close the dialog. Host lists
@@ -887,6 +1293,7 @@ version = 1
 language = "auto"          # "auto", "en", "de"
 check_updates = true
 restore_session = true
+single_instance = true     # a second start opens a window in the running Patina
 on_start = "session"       # "session", "layout", "both"; see Saved layouts
 start_layout = ""          # name of the start layout
 animations = true          # subtle fades; see Troubleshooting
@@ -898,6 +1305,8 @@ scheme = "patina-dark"     # "system", a scheme id (see Colour schemes) or "cust
 # font_family = "DejaVu Sans Mono"   # unset = bundled JetBrains Mono
 font_size = 14.0           # 8 to 32; also the zoom level
 ui_scale = 100             # interface size in percent, 70 to 200
+background_opacity = 100   # terminal area in percent, 30 to 100 (below 100: see-through)
+blur = false               # blur behind a see-through window (KDE Plasma on Wayland only)
 
 [terminal]
 cursor_shape = "block"     # "block", "beam", "underline"
@@ -905,6 +1314,8 @@ cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
 highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
+images = true              # kitty graphics and Sixel images (see Images)
+images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
@@ -915,6 +1326,29 @@ finished_after_secs = 10   # 1 to 3600
 
 [recording]
 folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
+keep_days = 0              # delete recordings older than this many days; 0 = never (0 to 3650)
+
+[dropdown]                 # the window of `patina --toggle`
+height = 40                # percent of the screen, 10 to 100
+width = 100                # percent of the screen, 20 to 100
+screen = "follow"          # "follow" (the last Patina window's), "primary", "1" to "8"; X11 only
+always_on_top = true       # X11 only
+hide_on_unfocus = false    # hide when another app gets the focus
+
+[plugins]
+enabled = true             # false: no plugin is loaded
+
+[meter]                    # performance meter in the title bar
+enabled = false
+interval_ms = 2000         # 500 to 60000
+items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
+# more: cpu_cores cpu_freq load5 load15 swap psi_cpu psi_mem psi_io "net:<interface>"
+#       disk disk_fill temp fan gpu gpu_temp battery uptime clock_other self_cpu self_ram ssh
+clock = "utc"              # "utc" or "local"; clock_other shows the other one
+vpn_interfaces = ["cscotun*", "tun*", "wg*"]
+net_interfaces = []        # for "net"; empty = the physical interfaces
+mount = "/"                # for disk_fill
+thresholds = ["cpu=70,90"] # "<item>=<warn>,<critical>"; only the ones you change
 
 # [[profile]] entries and general.default_profile: see the Profiles section
 
@@ -939,6 +1373,14 @@ confirm_commands = [
     "reboot",
     # ...
 ]
+
+[extras]                   # all off by default; see Extras
+clean_paste = false        # typographic quotes, dashes and odd spaces become plain ones when pasting
+putty_mode = false         # select = copy, right click = paste, Shift+right click = menu
+ctrl_click_hosts = false   # Ctrl+click a host name or IP: quick connect filled in, never connects
+word_boundaries = "default" # "default", "hosts" (host names with - and . whole), "custom"
+dim_inactive_panes = false # dim the panes without the focus (dim_strength = 10..70, default 30)
+confirm_close_running = false # closing asks while a program other than the shell runs
 ```
 
 | Key                          | Default         | Meaning                                              |
@@ -956,8 +1398,9 @@ confirm_commands = [
 
 - `version` is the schema version (currently `1`).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord
-  such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`.
-  Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
+  such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`;
+  an empty value (`""`) means no shortcut (versions before 0.8 read it as an
+  invalid chord and use the default). Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
   `comma`, `period`, `plus`, `minus`, `slash`, `backslash`, `semicolon`,
   `quote`, `bracketleft`, `bracketright`, `backtick`, `left`, `right`, `up`,
   `down`, `pageup`, `pagedown`, `home`, `end`, `insert`, `delete`,
@@ -1028,7 +1471,9 @@ protection.
 
 ## Session
 
-Patina remembers the tabs (order and active tab), the split layout including
+Patina remembers the windows (with their size and whether they were
+maximised), their tabs (order and active tab), the split
+layout including
 the divider ratios, the working directory, name and profile name of each pane, and the
 title of group tabs (see [Groups and broadcast](#groups-and-broadcast)).
 Screen contents are never saved.
@@ -1043,16 +1488,25 @@ saved tabs do not fit together comes back as plain tabs.
 
 The state is written to `$XDG_STATE_HOME/patina/session.json`, by default
 `~/.local/state/patina/session.json` (directory mode 700, file mode 600),
-when you close the window and every few seconds while something changes. At
+when you close the window, when Patina is ended with SIGTERM or SIGHUP (for
+example at logout; a second signal two or more seconds later ends a Patina
+that hangs at once) and every few seconds while something changes. At
 the next start it is restored if "Restore session" is on. A directory that no
 longer exists falls back to your home directory; an unreadable or foreign
 file is ignored and a single fresh tab opens. Closing the last pane with
 `exit` does not overwrite the saved session with an empty one. Only the first
-Patina window restores and saves the session (a lock file `session.json.lock`
-next to it tells them apart); a second window started while it runs opens a
-single fresh tab and leaves the saved session alone. Up to 256 tabs
+Patina process restores and saves the session (a lock file `session.json.lock`
+next to it tells them apart). Starting Patina again normally opens a window in
+the running one (see [One Patina, dropdown window](#one-patina-dropdown-window));
+a separate Patina (`--new-instance`, or with **One Patina for all windows** off)
+opens a single fresh tab and leaves the saved session alone. Up to 256 tabs
 are restored; a tab with more than 256 panes or splits nested deeper than 100
 levels is left out.
+
+Closing windows one after another removes them from the session one after
+another, as in a browser: the next start brings back the windows that were
+open when the last one closed. Versions before 0.8 open all saved tabs in one
+window.
 
 ## Languages
 
@@ -1064,9 +1518,16 @@ overridden under Settings, General, Language.
 
 - OSC 52 (clipboard access by programs) is disabled.
 - Window titles from escape sequences are taken as plain text and truncated.
-- Pasted text is stripped of escape characters in bracketed paste mode.
+- Pasted text loses escape and other control characters (all but tab, line
+  feed and carriage return), with or without bracketed paste.
 - Links open only if they are `http` or `https`, and without a shell. Links sent by programs show their
-  real target on hover and need a confirmation if the text pretends another address.
+  real target on hover and need a confirmation if the text pretends another address, or if the
+  text is too long (or cut) to be checked.
+- Clickable host names (an [extra](#extras), off by default) only fill in the
+  quick connect; nothing connects without Enter.
+- The socket of the running Patina (see
+  [One Patina, dropdown window](#one-patina-dropdown-window)) accepts only your
+  own user and only two requests: open a window, show or hide the dropdown.
 - Network only for the update check (HTTPS, GitHub only), signed packages, no
   telemetry. The terminal never sends screen contents anywhere.
 - The configuration, session, host list and history files have mode 600 in
@@ -1085,9 +1546,22 @@ overridden under Settings, General, Language.
   question, live host guard, bracketed paste), a typed value can never add a
   line break or control character, they are stored in plain text (keep
   secrets out) and never logged (see [Snippets](#snippets)).
+- Images (kitty graphics, Sixel; see [Images](#images)) are decoded within
+  fixed limits on size and memory, only from data sent in the output (never
+  from a file or shared memory), and are off for ssh panes (tmux and screen
+  count as ssh) unless you turn them on. Answers to programs are fixed texts
+  with numbers.
+- The performance meter (off by default, see
+  [Performance meter](#performance-meter)) reads only `/proc` and `/sys` of
+  this computer, starts no program and uses no network; only NVIDIA GPU
+  values load the driver's library `libnvidia-ml.so.1`.
 - The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
   is read from the screen text only; it colours the text and the header label and
   never triggers anything.
+- Plugins (see [Plugins](#plugins)) run as WebAssembly without any access to
+  the system (no files, network or programs), only with the rights you grant;
+  text they type into live panes or several panes needs your confirmation.
+  `patina --no-plugins` starts without them.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No
@@ -1142,12 +1616,18 @@ Nothing ticks while no animation runs.
 
 Patina is developed with AI assistance (Claude Code). The maintainer plans the
 features, makes the decisions, reviews the changes and tests them. The checks in
-CI (tests, clippy, rustfmt, cargo-deny, cargo-audit, fuzzing; see
+CI (tests, test coverage, stress tests, a performance comparison with earlier
+releases, clippy, rustfmt, cargo-deny, cargo-audit, fuzzing; see
 [`SECURITY.md`](SECURITY.md)) run on every change.
 
 ## License
 
 GPL-3.0-or-later, see `LICENSE`. Licenses of the crates used: `THIRDPARTY.md`.
+
+The plugin SDK and the example plugins in `examples/plugins` are licensed under
+`MIT OR Apache-2.0` (see `examples/plugins/LICENSE-MIT` and
+`examples/plugins/LICENSE-APACHE`), so plugins written with the SDK can use any
+licence.
 
 ## Font
 
@@ -1157,6 +1637,71 @@ are off: terminal text is drawn with basic shaping), and DejaVu Sans Mono as a
 selectable alternative. Licenses (SIL OFL 1.1 / Bitstream Vera): `LICENSE-Inter.txt`,
 `LICENSE-JetBrainsMono.txt`, `LICENSE-DejaVu.txt`; see `THIRDPARTY.md`.
 
-## Not yet included
+## Known limits
 
-Saving of screen contents (by design).
+Deliberate choices and limits of the toolkit or the desktop. Most of them are
+also described where the feature is.
+
+* Screen contents are never saved (by design).
+* Live hosts: the warning while typing directly into a pane is best effort; the
+  broadcast input line is checked reliably, see [Live hosts](#live-hosts).
+* Without shell integration, old output and a bare `$ ` arriving at once can look
+  like a prompt, see [user@host in the prompt](#userhost-in-the-prompt).
+* Prompts without user@host (such as Starship's `❯`) get no colour; a prompt
+  that arrives in two parts may stay grey instead of red, never green.
+* With bash older than 5.1, `source ~/.bashrc` a second time loses the prompt
+  marks.
+* Any program in a pane can write prompt marks (OSC 133). They only drive
+  command blocks and local notifications; panes of live hosts stay red.
+* The shell integration is left out when `~/.local/state` is writable by the
+  group or others (no integration rather than a file others could change).
+* **Start layout + session**: changes to the start layout's tabs are not kept.
+* user@host stays undimmed in panes excluded from broadcast.
+* A program's cursor shape wins over the cursor setting while the program runs.
+* While a program uses the mouse, Ctrl+click on links and hosts goes to the
+  program; Ctrl+Shift+click opens them.
+* Search highlights can lag about 0.1 s behind fast output.
+* The command palette matches generously, forgets recently used commands at a
+  restart (on purpose) and shows no icons.
+* Snippets: at most 200, each at most 8 KB with 12 placeholders; the file is
+  a TOML subset (no `"""` strings, use `\n` and `\t`).
+* The link check also asks for harmless link texts that look like a host name
+  (`README.md`).
+* Hosts with non-ASCII letters are compared in lowercase punycode without full
+  IDNA normalisation; such links always ask.
+* The link underline uses the interface colour, not the profile's palette.
+* A custom colour scheme file can take on at most 512 different versions per
+  run; after that a changed scheme needs a restart (the notice says so).
+* Recordings are plain text: carriage returns and cursor movement outside
+  full-screen programs are not interpreted, full-screen programs only get a
+  marker line, and passwords typed without echo never appear.
+* The session file is written without syncing it to the disk (the settings,
+  snippets and layouts are synced): a power cut can lose its last change.
+* A crash inside the terminal emulation ends the pane with a notice.
+* **Follow system** can delay the start by up to 0.4 s when the desktop portal
+  does not answer.
+* A window smaller than the minimum size is not enlarged by Patina; the
+  desktop decides.
+* The pane name row follows the interface size, not the terminal zoom.
+* No accessibility tree (see [Accessibility](#accessibility)); drop-down lists
+  need the mouse, clicking a text field does not move the focus ring, and the
+  path in the crash bar is copied with its button, not selected.
+* The profile menu at "+" has no shortcut of its own; the palette has "New tab:
+  <profile>".
+* A maximised pane is not maximised again after a restart.
+* Closing the last pane with `exit` keeps the saved session from before:
+  changes of the last few seconds are lost.
+* The deny list for profile variables is a guard rail against mistakes, not a
+  security boundary: the config file is yours.
+* Output in a hidden tab still wakes the interface for a moment (cheap, but
+  not free).
+* Wayland: Patina only sees minimising through its own button, so the meter
+  then keeps its 5 s pace; the compositor may not say where a tab was dropped
+  (it then opens in a new window); the dropdown window is a normal window, see
+  [One Patina, dropdown window](#one-patina-dropdown-window).
+* NVIDIA GPU values (NVML) have not been tried on NVIDIA hardware yet.
+* Blur is only offered by KDE Plasma on Wayland, and switching from opaque to
+  see-through takes effect after a restart, see [Transparency](#transparency).
+* Plugins are installed from a path typed into the settings (on X11 also by
+  dropping the file); the answer of a plugin command is dropped when its pane
+  closed meanwhile.

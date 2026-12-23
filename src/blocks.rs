@@ -21,7 +21,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use alacritty_terminal::grid::{Dimensions, Grid};
 use alacritty_terminal::index::Side;
@@ -30,6 +30,7 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Term, TermMode};
 
+use crate::clock::ClockZone;
 use crate::osc133::Mark;
 use crate::search::{row_hash, row_id};
 
@@ -91,6 +92,8 @@ pub struct Block {
     pub exit: Option<i32>,
     /// When the command started (`C`).
     pub started_at: Option<Instant>,
+    /// The same moment on the wall clock (shown by the extra "Start time at command blocks").
+    pub started_wall: Option<SystemTime>,
     /// When the command ended (`D`).
     pub finished_at: Option<Instant>,
 }
@@ -106,6 +109,7 @@ impl Block {
             output_end: None,
             exit: None,
             started_at: None,
+            started_wall: None,
             finished_at: None,
         }
     }
@@ -380,6 +384,7 @@ impl Blocks {
                     // The typed line ended with a newline; output begins below it.
                     block.output_start = Some(if col > 0 { line + 1 } else { line });
                     block.started_at = Some(at);
+                    block.started_wall = SystemTime::now().checked_sub(at.elapsed());
                 }
             }
             Mark::Finished(code) => {
@@ -599,15 +604,52 @@ impl Blocks {
         (first <= last).then_some((first as i32, last as i32))
     }
 
-    /// What to draw for the viewport of `term` (see [`Plan`]).
-    pub fn plan_for<T>(&mut self, term: &Term<T>) -> Plan {
+    /// Where the prompts are in the grid, from where each starts (`A`) up to where its
+    /// command begins (`B`; a prompt still without one: its whole first line). For copying
+    /// without prompts (see `selection_text.rs`); nothing over a full-screen program.
+    pub fn prompt_regions<T>(&mut self, term: &Term<T>) -> Vec<crate::selection_text::Region> {
+        self.sync(term);
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return Vec::new();
+        }
+        let top = i64::from(term.topmost_line().0);
+        let bottom = i64::from(term.bottommost_line().0);
+        let clamp = |line: i64| line.clamp(top, bottom + 1) as i32;
+        self.list
+            .iter()
+            .filter_map(|block| {
+                let first = self.grid_line(block.prompt_line);
+                let (end_line, end_col) = match block.cmd_start {
+                    Some(end) => (self.grid_line(end.line), end.col),
+                    None => (first + 1, 0),
+                };
+                (end_line >= top && first <= bottom).then(|| {
+                    let start = if first < top {
+                        (top as i32, 0)
+                    } else {
+                        (first as i32, block.prompt_col)
+                    };
+                    let end = if end_line > bottom {
+                        (bottom as i32 + 1, 0)
+                    } else {
+                        (clamp(end_line), end_col)
+                    };
+                    (start, end)
+                })
+            })
+            .collect()
+    }
+
+    /// What to draw for the viewport of `term` (see [`Plan`]); `stamps`: the start times of
+    /// the commands are shown too, in this zone.
+    pub fn plan_for<T>(&mut self, term: &Term<T>, stamps: Option<ClockZone>) -> Plan {
         self.sync(term);
         // Nothing is drawn over a full-screen program.
         if self.list.is_empty() || term.mode().contains(TermMode::ALT_SCREEN) {
             return Plan::default();
         }
         let top = self.viewport_top(term);
-        plan(self.list.iter(), top, term.screen_lines())
+        plan(self.list.iter(), top, term.screen_lines(), stamps)
     }
 }
 
@@ -904,13 +946,14 @@ pub struct Plan {
     /// Hairlines at the top edge of these rows (the rows of prompts).
     pub separators: Vec<usize>,
     pub markers: Vec<Marker>,
-    /// Duration texts for the right end of these (prompt) rows.
-    pub durations: Vec<(usize, String)>,
+    /// Texts for the right end of these (prompt) rows: how long the command ran, and with
+    /// the extra "Start time at command blocks" when it started.
+    pub labels: Vec<(usize, String)>,
 }
 
 impl Plan {
     pub fn is_empty(&self) -> bool {
-        self.separators.is_empty() && self.markers.is_empty() && self.durations.is_empty()
+        self.separators.is_empty() && self.markers.is_empty() && self.labels.is_empty()
     }
 
     /// The marker covering a viewport row.
@@ -922,7 +965,13 @@ impl Plan {
 }
 
 /// The plan for the blocks in view: the viewport starts at absolute line `top` and has `rows` rows.
-pub fn plan<'a>(blocks: impl Iterator<Item = &'a Block>, top: i64, rows: usize) -> Plan {
+/// `stamps`: the start time of each command goes in front of its duration, in this zone.
+pub fn plan<'a>(
+    blocks: impl Iterator<Item = &'a Block>,
+    top: i64,
+    rows: usize,
+    stamps: Option<ClockZone>,
+) -> Plan {
     let mut plan = Plan::default();
     let bottom = top + rows as i64; // exclusive
     for block in blocks {
@@ -940,12 +989,22 @@ pub fn plan<'a>(blocks: impl Iterator<Item = &'a Block>, top: i64, rows: usize) 
             if row > 0 {
                 plan.separators.push(row);
             }
-            if let Some(text) = block
+            let duration = block
                 .duration()
                 .filter(|d| *d >= MIN_SHOWN_DURATION)
-                .map(format_duration)
-            {
-                plan.durations.push((row, text));
+                .map(format_duration);
+            let started = stamps.zip(block.started_wall).map(|(zone, at)| {
+                let unix = at
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                crate::clock::fmt_hms(unix, zone.offset(unix))
+            });
+            let label = match (started, duration) {
+                (Some(started), Some(duration)) => Some(format!("{started} · {duration}")),
+                (started, duration) => started.or(duration),
+            };
+            if let Some(label) = label {
+                plan.labels.push((row, label));
             }
         }
         if block.state() == State::Finished {
@@ -1035,7 +1094,7 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn plan(&mut self) -> Plan {
-            self.blocks.plan_for(&self.term)
+            self.blocks.plan_for(&self.term, None)
         }
     }
 
@@ -1617,7 +1676,7 @@ pub(crate) mod tests {
             [(0, 1, false), (2, 3, false), (4, 5, true)]
         );
         assert_eq!(
-            plan.durations,
+            plan.labels,
             [(0, "3.4 s".to_owned()), (4, "5.0 s".to_owned())]
         );
         assert_eq!(plan.marker_at(3).map(|m| m.block), Some(2));
@@ -1649,7 +1708,7 @@ pub(crate) mod tests {
             assert_eq!(h.term.grid()[Line(line)][Column(0)].c, '$');
         }
         assert!(plan
-            .durations
+            .labels
             .iter()
             .all(|(row, text)| *row < 6 && text == "3.0 s"));
     }
@@ -1659,7 +1718,7 @@ pub(crate) mod tests {
         let mut h = Harness::new(5, 20, 100);
         h.feed("plain output\r\nmore\r\n");
         assert!(h.plan().is_empty());
-        assert_eq!(plan(std::iter::empty(), 0, 5), Plan::default());
+        assert_eq!(plan(std::iter::empty(), 0, 5, None), Plan::default());
     }
 
     #[test]
@@ -1669,8 +1728,55 @@ pub(crate) mod tests {
         h.tick(10_000);
         let plan = h.plan();
         assert!(plan.markers.is_empty());
-        assert!(plan.durations.is_empty());
+        assert!(plan.labels.is_empty());
         assert_eq!(h.blocks.iter().next().unwrap().duration(), None);
+    }
+
+    #[test]
+    fn start_times_go_in_front_of_durations_only_when_wanted() {
+        let mut h = Harness::new(12, 40, 100);
+        h.run("slow", "x\r\n", 0, 3400);
+        h.run("fast", "y\r\n", 0, 100);
+        h.feed("\x1b]133;A\x07$ \x1b]133;B\x07sleep 5\r\n\x1b]133;C\x07");
+        // 2026-12-24 03:15:07 UTC, 03:15:09 and 03:15:20 for the three commands.
+        let at = |secs: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+        for (block, secs) in h.blocks.list.iter_mut().zip([0, 2, 13]) {
+            block.started_wall = Some(at(1_798_082_107 + secs));
+        }
+        let top = h.blocks.viewport_top(&h.term);
+        let rows = h.term.screen_lines();
+        let utc = plan(h.blocks.iter(), top, rows, Some(ClockZone::Utc));
+        assert_eq!(
+            utc.labels,
+            [
+                (0, "03:15:07 · 3.4 s".to_owned()),
+                // A short command: only its start.
+                (2, "03:15:09".to_owned()),
+                // Still running: only its start.
+                (4, "03:15:20".to_owned()),
+            ]
+        );
+        // Off: the durations as before.
+        let off = plan(h.blocks.iter(), top, rows, None);
+        assert_eq!(off.labels, [(0, "3.4 s".to_owned())]);
+        // A block whose start was never seen on the wall clock shows its duration only.
+        h.blocks.list[0].started_wall = None;
+        let utc = plan(h.blocks.iter(), top, rows, Some(ClockZone::Utc));
+        assert_eq!(utc.labels[0], (0, "3.4 s".to_owned()));
+        // A prompt that has not run anything has no label.
+        h.feed("\x1b]133;D;0\x07\r\n");
+        h.prompt();
+        let utc = plan(h.blocks.iter(), top, rows, Some(ClockZone::Utc));
+        assert!(utc.labels.iter().all(|(row, _)| *row != 6), "{utc:?}");
+    }
+
+    #[test]
+    fn a_started_command_knows_its_wall_clock_time() {
+        let mut h = Harness::new(8, 20, 100);
+        let before = SystemTime::now() - Duration::from_secs(1);
+        h.feed("\x1b]133;A\x07$ \x1b]133;B\x07true\r\n\x1b]133;C\x07");
+        let started = h.blocks.iter().next().unwrap().started_wall.expect("set");
+        assert!(started >= before && started <= SystemTime::now() + Duration::from_secs(1));
     }
 
     #[test]

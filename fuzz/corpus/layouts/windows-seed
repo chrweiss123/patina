@@ -1,0 +1,27 @@
+[[layout]]
+name = "Two windows"
+active = 2
+
+[[layout.tab]]
+name = "Logs"
+split = "beside 0.5 pane pane"
+
+[[layout.tab.pane]]
+cwd = "/var/log"
+
+[[layout.tab.pane]]
+host = "web01"
+user = "admin"
+
+[[layout.tab]]
+window = 2
+pinned = true
+
+[[layout.tab]]
+window = 2
+
+[[layout]]
+name = "Out of order"
+
+[[layout.tab]]
+window = 2

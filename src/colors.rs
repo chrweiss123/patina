@@ -329,6 +329,13 @@ pub fn readable_on(color: Rgba, background: Rgb, min: f32) -> Rgb {
         .unwrap_or_else(|| from_iced(toward))
 }
 
+/// `a` mixed toward `b` by `t` (0: `a`, 1: `b`).
+pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    let f = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+    rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
+}
+
 /// Dimmed variant (2/3 brightness), e.g. for the "dim" attribute.
 pub fn dimmed(color: Rgb) -> Rgb {
     let f = |v: u8| (u16::from(v) * 2 / 3) as u8;
@@ -396,6 +403,18 @@ mod tests {
     use alacritty_terminal::vte::ansi::NamedColor;
 
     const SCHEMES: [(&str, &Palette); 2] = [("dark", &PATINA_DARK), ("light", &PATINA_LIGHT)];
+
+    #[test]
+    fn mix_goes_from_one_colour_to_the_other() {
+        let (a, b) = (rgb(200, 100, 0), rgb(0, 100, 200));
+        assert_eq!(mix(a, b, 0.0), a);
+        assert_eq!(mix(a, b, 1.0), b);
+        assert_eq!(mix(a, b, 0.5), rgb(100, 100, 100));
+        assert_eq!(mix(a, b, 0.3), rgb(140, 100, 60));
+        // Out of range is clamped.
+        assert_eq!(mix(a, b, 7.0), b);
+        assert_eq!(mix(a, b, -1.0), a);
+    }
 
     /// WCAG contrast ratio of two colors.
     fn contrast(a: Rgb, b: Rgb) -> f64 {

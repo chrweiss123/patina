@@ -46,6 +46,12 @@ pub enum Choice {
     /// Protect or stop protecting.
     ToggleProtect,
     Duplicate,
+    /// Copy the host names of the tab's group (extra "copy_group_hosts").
+    CopyHosts,
+    /// Move the tab into a window of its own.
+    MoveToNewWindow,
+    /// Move the tab into another window: an index into the move targets (`State::targets`).
+    MoveToWindow(u8),
     CloseOthers,
     CloseRight,
     Close,
@@ -72,6 +78,12 @@ pub struct State {
     pub others: bool,
     /// There are tabs to the right to close.
     pub right: bool,
+    /// The tab can move into a new window (its window has other tabs).
+    pub new_window: bool,
+    /// "Copy host names" is offered (the extra is on and the tab belongs to a group).
+    pub group_hosts: bool,
+    /// The number of other windows the tab can move into (at most `MAX_TARGETS`).
+    pub targets: u8,
     /// The stop the keyboard is on (an index into [`choices`]).
     pub highlight: Option<usize>,
 }
@@ -79,6 +91,18 @@ pub struct State {
 /// The colour choices in display order: none first.
 fn colors() -> impl Iterator<Item = Option<TabColor>> {
     std::iter::once(None).chain(TabColor::ALL.into_iter().map(Some))
+}
+
+/// The menu offers at most this many other windows to move a tab into.
+pub const MAX_TARGETS: u8 = 8;
+
+/// A window a tab can move into, as the menu shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// Its number ("Window 2").
+    pub number: usize,
+    /// The title of its visible tab (one plain line).
+    pub title: String,
 }
 
 /// What each keyboard stop chooses, in display order; `None` for a disabled row.
@@ -89,6 +113,13 @@ pub fn choices(state: &State) -> Vec<Option<Choice>> {
         Some(Choice::TogglePin),
         Some(Choice::ToggleProtect),
         Some(Choice::Duplicate),
+    ]);
+    if state.group_hosts {
+        list.push(Some(Choice::CopyHosts));
+    }
+    list.push(state.new_window.then_some(Choice::MoveToNewWindow));
+    list.extend((0..state.targets.min(MAX_TARGETS)).map(|index| Some(Choice::MoveToWindow(index))));
+    list.extend([
         state.others.then_some(Choice::CloseOthers),
         state.right.then_some(Choice::CloseRight),
         Some(Choice::Close),
@@ -144,21 +175,31 @@ fn width() -> f32 {
     dim::menu_width().max(dim::scaled(240.0))
 }
 
-/// Height of the card: eight rows (the colour row counts as one), two separators.
-fn height() -> f32 {
-    8.0 * dim::menu_row_height() + 2.0 * separator_height() + 2.0 * padding()
+/// Height of the card: nine rows (the colour row counts as one), a row per window to move to,
+/// one for "Copy host names" when shown, three separators.
+fn height(targets: usize, group_hosts: bool) -> f32 {
+    let rows = 9 + targets + usize::from(group_hosts);
+    rows as f32 * dim::menu_row_height() + 3.0 * separator_height() + 2.0 * padding()
 }
 
-/// The menu as a layer over the whole window; a click outside closes it.
-pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Message> {
+/// The menu as a layer over the whole window; a click outside closes it. `targets`: the other
+/// windows the tab can move into (`State::targets` of them are shown).
+pub fn overlay<'a>(
+    state: State,
+    keymap: &Keymap,
+    anim: f32,
+    targets: Vec<Target>,
+) -> Element<'a, Message> {
     let rename_key = keymap.shortcut_label(Action::RenameTab);
     let close_key = keymap.shortcut_label(Action::CloseTab);
+    let mut targets = targets;
+    targets.truncate(usize::from(state.targets.min(MAX_TARGETS)));
     responsive(move |window: Size| {
-        let size = Size::new(width(), height());
+        let size = Size::new(width(), height(targets.len(), state.group_hosts));
         let x = state.position.x.min(window.width - size.width).max(0.0);
         let y = state.position.y.min(window.height - size.height).max(0.0);
         let card = overlay::card(
-            menu_rows(&state, &rename_key, &close_key),
+            menu_rows(&state, &rename_key, &close_key, &targets),
             CardKind::Menu,
             anim,
         )
@@ -184,7 +225,12 @@ pub fn overlay<'a>(state: State, keymap: &Keymap, anim: f32) -> Element<'a, Mess
     .into()
 }
 
-fn menu_rows<'a>(state: &State, rename_key: &str, close_key: &str) -> Element<'a, Message> {
+fn menu_rows<'a>(
+    state: &State,
+    rename_key: &str,
+    close_key: &str,
+    targets: &[Target],
+) -> Element<'a, Message> {
     let tab = state.tab;
     let lit = |choice: Choice| {
         state
@@ -209,6 +255,23 @@ fn menu_rows<'a>(state: &State, rename_key: &str, close_key: &str) -> Element<'a
             .height(Length::Fixed(separator_height()))
             .into()
     };
+    // "Move to window 2", with the title of that window's visible tab where a shortcut would be.
+    let moves = targets.iter().enumerate().map(|(index, target)| {
+        let choice = Choice::MoveToWindow(index as u8);
+        crate::menu::row_widget_text(
+            Glyph::Restore,
+            fill(
+                tr("Move to window {number}"),
+                &[("number", &target.number.to_string())],
+            ),
+            &target.title,
+            true,
+            false,
+            lit(choice),
+            Some(Message::Choose(tab, choice)),
+        )
+    });
+    let moves = column(moves).spacing(0);
     column![
         entry(
             Glyph::Pencil,
@@ -238,6 +301,22 @@ fn menu_rows<'a>(state: &State, rename_key: &str, close_key: &str) -> Element<'a
             true
         ),
         entry(Glyph::Copy, "Duplicate tab", "", Choice::Duplicate, true),
+        column(state.group_hosts.then(|| entry(
+            Glyph::Copy,
+            "Copy host names",
+            "",
+            Choice::CopyHosts,
+            true
+        ))),
+        separator(),
+        entry(
+            Glyph::Restore,
+            "Move to new window",
+            "",
+            Choice::MoveToNewWindow,
+            state.new_window
+        ),
+        moves,
         separator(),
         entry(
             Glyph::Close,
@@ -348,7 +427,8 @@ fn swatch<'a>(
     tip::tip(swatch, help, tip::Position::Bottom)
 }
 
-/// Closing that has to be confirmed because protected tabs would be closed.
+/// Closing that has to be confirmed: protected tabs would be closed, or programs that still
+/// run (extra "Ask before closing running programs"). Both are asked in one question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingClose {
     /// The tabs that close on "Close" (protected or not).
@@ -357,6 +437,10 @@ pub struct PendingClose {
     /// Protected tabs whose shell ended: they get a new shell unless "Close" closes them.
     /// A question that comes while one about them is open takes them along.
     pub ended: Vec<TabId>,
+    /// The pane that closes on "Close" (a pane of a tab with others; `tabs` is empty then).
+    pub pane: Option<crate::session::PaneId>,
+    /// The programs that still run in what closes (shown below the question).
+    pub running: Vec<String>,
 }
 
 impl PendingClose {
@@ -365,8 +449,55 @@ impl PendingClose {
             tabs,
             why,
             ended: Vec::new(),
+            pane: None,
+            running: Vec::new(),
         }
     }
+
+    /// The same, naming the programs that still run there.
+    pub fn running(mut self, running: Vec<String>) -> Self {
+        self.running = running;
+        self
+    }
+}
+
+/// Where programs still run that closing would end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunScope {
+    /// This program runs in the pane that closes.
+    Pane(String),
+    /// The tab of this name.
+    Tab(String),
+    /// This many of the tabs that close.
+    Tabs(usize),
+    /// The window.
+    Window,
+}
+
+/// Most program names listed below the question; the rest are counted.
+const MAX_PROGRAMS_SHOWN: usize = 5;
+
+/// "Still running: vim, top and 3 more".
+pub fn running_hint(programs: &[String]) -> String {
+    let names: Vec<&str> = programs
+        .iter()
+        .take(MAX_PROGRAMS_SHOWN)
+        .map(String::as_str)
+        .collect();
+    let names = names.join(", ");
+    // One template for the end, so that a language can put it without a comma.
+    let list = if programs.len() > MAX_PROGRAMS_SHOWN {
+        fill(
+            tr("{names} and {count} more"),
+            &[
+                ("names", &names),
+                ("count", &(programs.len() - MAX_PROGRAMS_SHOWN).to_string()),
+            ],
+        )
+    } else {
+        names
+    };
+    fill(tr("Still running: {programs}"), &[("programs", &list)])
 }
 
 /// What asked to close.
@@ -383,6 +514,8 @@ pub enum CloseWhy {
     Ended(String),
     /// The same for this many protected tabs at once.
     EndedMany(usize),
+    /// Nothing is protected, but programs other than the shell still run.
+    Running(RunScope),
 }
 
 /// The answer to the question.
@@ -422,6 +555,24 @@ pub fn question(why: &CloseWhy) -> String {
             tr("The shells in {n} protected tabs ended. Close the tabs?"),
             &[("n", &count.to_string())],
         ),
+        CloseWhy::Running(RunScope::Pane(program)) => fill(
+            tr("“{program}” is still running in this pane. Close it anyway?"),
+            &[("program", program)],
+        ),
+        CloseWhy::Running(RunScope::Tab(name)) => fill(
+            tr("Programs are still running in the tab “{name}”. Close it anyway?"),
+            &[("name", name)],
+        ),
+        CloseWhy::Running(RunScope::Tabs(1)) => {
+            tr("Programs are still running in one of these tabs. Close them anyway?").to_owned()
+        }
+        CloseWhy::Running(RunScope::Tabs(count)) => fill(
+            tr("Programs are still running in {n} tabs. Close them anyway?"),
+            &[("n", &count.to_string())],
+        ),
+        CloseWhy::Running(RunScope::Window) => {
+            tr("Programs are still running in this window. Close it anyway?").to_owned()
+        }
     }
 }
 
@@ -430,9 +581,14 @@ pub fn buttons(why: &CloseWhy) -> (&'static str, &'static str) {
     match why {
         CloseWhy::Ended(_) => (tr("Keep tab"), tr("Close tab")),
         CloseWhy::EndedMany(_) => (tr("Keep tabs"), tr("Close tabs")),
-        CloseWhy::Window { .. } => (tr("Cancel"), tr("Close window")),
-        CloseWhy::Tab(_) => (tr("Cancel"), tr("Close tab")),
-        CloseWhy::Tabs { .. } => (tr("Cancel"), tr("Close tabs")),
+        CloseWhy::Window { .. } | CloseWhy::Running(RunScope::Window) => {
+            (tr("Cancel"), tr("Close window"))
+        }
+        CloseWhy::Tab(_) | CloseWhy::Running(RunScope::Tab(_)) => (tr("Cancel"), tr("Close tab")),
+        CloseWhy::Tabs { .. } | CloseWhy::Running(RunScope::Tabs(_)) => {
+            (tr("Cancel"), tr("Close tabs"))
+        }
+        CloseWhy::Running(RunScope::Pane(_)) => (tr("Cancel"), tr("Close pane")),
     }
 }
 
@@ -442,8 +598,13 @@ pub fn confirm_dialog(
     anim: f32,
     shown: Option<usize>,
 ) -> Element<'_, CloseMsg> {
+    let glyph = if matches!(pending.why, CloseWhy::Running(_)) {
+        Glyph::Prompt
+    } else {
+        Glyph::Lock
+    };
     let header = row![
-        overlay::icon_tile(Glyph::Lock, PillKind::Copper),
+        overlay::icon_tile(glyph, PillKind::Copper),
         text(question(&pending.why))
             .size(dim::font_heading())
             .font(fonts::UI_SEMIBOLD)
@@ -464,6 +625,9 @@ pub fn confirm_dialog(
             )));
         }
         _ => {}
+    }
+    if !pending.running.is_empty() {
+        content = content.push(overlay::hint(running_hint(&pending.running)));
     }
     let (keep, close) = buttons(&pending.why);
     let radius = dim::radius_button_large();
@@ -503,6 +667,9 @@ mod tests {
             color: None,
             others: true,
             right: false,
+            new_window: false,
+            group_hosts: false,
+            targets: 0,
             highlight: None,
         }
     }
@@ -515,10 +682,11 @@ mod tests {
     fn the_keyboard_walks_the_rows_and_the_swatches() {
         let mut state = state();
         let list = choices(&state);
-        assert_eq!(list.len(), 1 + 5 + 6);
+        assert_eq!(list.len(), 1 + 5 + 7);
         assert_eq!(list[1], Some(Choice::Color(None)));
         assert_eq!(list[5], Some(Choice::Color(Some(TabColor::Red))));
-        assert_eq!(list[10], None, "nothing to the right: disabled");
+        assert_eq!(list[9], None, "the only tab of its window: disabled");
+        assert_eq!(list[11], None, "nothing to the right: disabled");
         assert_eq!(
             press(&mut state, Named::Enter),
             Step::Other,
@@ -583,7 +751,14 @@ mod tests {
                         let mut state = state();
                         state.highlight = highlight;
                         state.color = Some(TabColor::Blue);
-                        let _ = overlay(state, &keymap, 1.0);
+                        let _ = overlay(state, &keymap, 1.0, Vec::new());
+                        state.new_window = true;
+                        state.targets = 2;
+                        let target = |number| Target {
+                            number,
+                            title: "vim".into(),
+                        };
+                        let _ = overlay(state, &keymap, 1.0, vec![target(1), target(3)]);
                     }
                     for why in [
                         CloseWhy::Tab("a".into()),
@@ -602,5 +777,53 @@ mod tests {
             }
         }
         colors::set_scheme(Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn running_programs_get_their_own_question_and_buttons() {
+        let pane = CloseWhy::Running(RunScope::Pane("vim".into()));
+        assert_eq!(
+            question(&pane),
+            "“vim” is still running in this pane. Close it anyway?"
+        );
+        assert_eq!(buttons(&pane), ("Cancel", "Close pane"));
+        let tab = CloseWhy::Running(RunScope::Tab("build".into()));
+        assert_eq!(buttons(&tab), ("Cancel", "Close tab"));
+        assert!(question(&tab).contains("“build”"));
+        assert_eq!(
+            buttons(&CloseWhy::Running(RunScope::Tabs(2))),
+            ("Cancel", "Close tabs")
+        );
+        assert_eq!(
+            buttons(&CloseWhy::Running(RunScope::Window)),
+            ("Cancel", "Close window")
+        );
+        let names: Vec<String> = ["a", "b", "c", "d", "e", "f", "g"]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        assert_eq!(running_hint(&names[..2]), "Still running: a, b");
+        assert_eq!(
+            running_hint(&names),
+            "Still running: a, b, c, d, e and 2 more"
+        );
+        // One tab of several, in either language.
+        let one = CloseWhy::Running(RunScope::Tabs(1));
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+            crate::i18n::set_language(lang);
+            let text = question(&one);
+            assert!(
+                !text.contains("1 tabs") && !text.contains("1 Tabs"),
+                "{text}"
+            );
+            assert!(!running_hint(&names).contains(", und"));
+        }
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(
+            question(&one),
+            "Programs are still running in one of these tabs. Close them anyway?"
+        );
+        let pending = PendingClose::new(vec![1], tab).running(names);
+        let _ = confirm_dialog(&pending, 1.0, None);
     }
 }

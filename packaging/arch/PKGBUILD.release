@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The Arch package of a release, built by CI from the release binary with
+# packaging/build-arch.sh (@VERSION@ is replaced there). The AUR package is ./PKGBUILD
+# (patina-bin); the two conflict.
+pkgname=patina
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Lean terminal with split panes (native Wayland, X11 fallback)"
+arch=('x86_64')
+url="https://github.com/chrweiss123/patina"
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon')
+optdepends=(
+    'vulkan-icd-loader: GPU-accelerated rendering'
+    'libx11: X11 fallback'
+    'libxcursor: X11 fallback'
+    'libxi: X11 fallback'
+    'libxrandr: X11 fallback'
+    'libxkbcommon-x11: X11 fallback'
+    'glib2: follow the desktop colour scheme and animation setting (gdbus, gsettings)'
+)
+conflicts=('patina-bin')
+options=('!strip' '!debug')
+
+package() {
+    # Not `cp -a`: under fakeroot the files would keep the build user as their owner.
+    cp -dr --preserve=mode,timestamps "$startdir/stage/usr" "$pkgdir/usr"
+}

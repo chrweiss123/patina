@@ -15,6 +15,7 @@ optdepends=(
     'libxi: X11 fallback'
     'libxrandr: X11 fallback'
     'libxkbcommon-x11: X11 fallback'
+    'glib2: follow the desktop colour scheme and animation setting (gdbus, gsettings)'
 )
 provides=('patina')
 conflicts=('patina')
@@ -23,5 +24,6 @@ source=("patina-$pkgver-x86_64-linux.tar.gz::$url/releases/download/v$pkgver/pat
 sha256sums=('SKIP')
 
 package() {
-    cp -a "$srcdir/usr" "$pkgdir/usr"
+    # Not `cp -a`: under fakeroot the files would keep the build user as their owner.
+    cp -dr --preserve=mode,timestamps "$srcdir/usr" "$pkgdir/usr"
 }

@@ -30,10 +30,13 @@ use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
 use crate::overlay::{self, CardKind, Place};
+use crate::settings_extras;
 use crate::settings_hosts;
 use crate::settings_keys;
 use crate::settings_layouts;
+use crate::settings_meter;
 use crate::settings_pages;
+use crate::settings_plugins;
 use crate::settings_profiles;
 use crate::settings_snippets;
 use crate::theme::{self, dim, ButtonKind};
@@ -41,6 +44,8 @@ use crate::tip;
 
 /// Id of the scrollable around a page.
 const PAGE_SCROLL: &str = "settings-page";
+/// The category list, which scrolls in a low window or at a large interface size.
+const SIDEBAR_SCROLL: &str = "settings-sidebar";
 
 /// Preferred height of the panel (design 5); the width is `dim::settings_width`.
 /// The panel shrinks with the window.
@@ -59,23 +64,29 @@ pub enum Category {
     General,
     Appearance,
     Terminal,
+    Meter,
     Profiles,
     Snippets,
     Layouts,
     Hosts,
+    Extras,
     Keys,
+    Plugins,
 }
 
 impl Category {
-    pub const ALL: [Category; 8] = [
+    pub const ALL: [Category; 11] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
+        Category::Meter,
         Category::Profiles,
         Category::Snippets,
         Category::Layouts,
         Category::Hosts,
+        Category::Extras,
         Category::Keys,
+        Category::Plugins,
     ];
 
     /// English name of the page (the translation key).
@@ -84,11 +95,14 @@ impl Category {
             Category::General => "General",
             Category::Appearance => "Appearance",
             Category::Terminal => "Terminal",
+            Category::Meter => "Performance meter",
             Category::Profiles => "Profiles",
             Category::Snippets => "Snippets",
             Category::Layouts => "Layouts",
             Category::Hosts => "Hosts & Broadcast",
+            Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
+            Category::Plugins => "Plugins",
         }
     }
 
@@ -103,11 +117,14 @@ impl Category {
             Category::General => Glyph::Clock,
             Category::Appearance => Glyph::Palette,
             Category::Terminal => Glyph::Prompt,
+            Category::Meter => Glyph::Gauge,
             Category::Profiles => Glyph::List,
             Category::Snippets => Glyph::Snippet,
             Category::Layouts => Glyph::SplitBeside,
             Category::Hosts => Glyph::Server,
+            Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
+            Category::Plugins => Glyph::Bolt,
         }
     }
 }
@@ -119,16 +136,31 @@ pub enum Change {
     LogLevel(crate::config::LogLevelSetting),
     CheckUpdates(bool),
     RestoreSession(bool),
+    SingleInstance(bool),
+    /// The dropdown window's height and width, in percent of the screen.
+    DropdownHeight(u32),
+    DropdownWidth(u32),
+    DropdownScreen(crate::config::DropdownScreen),
+    DropdownOnTop(bool),
+    DropdownHideOnUnfocus(bool),
     Animations(bool),
     Scheme(SchemeSetting),
     FontFamily(Option<String>),
     FontSize(f32),
     /// Interface size in percent.
     UiScale(u32),
+    /// Opacity of the terminal area in percent.
+    Opacity(u32),
+    /// Blur behind a see-through window.
+    Blur(bool),
     CursorShape(CursorShapeSetting),
     CursorBlink(bool),
     ScrollbackLines(u32),
     CopyOnSelect(bool),
+    /// Programs may show images (kitty graphics, Sixel) ...
+    Images(bool),
+    /// ... also in ssh panes.
+    ImagesSsh(bool),
     /// The prompt's `user@host` in bold colour and in the pane's header row.
     HighlightUserHost(bool),
     ShellIntegration(bool),
@@ -137,6 +169,8 @@ pub enum Change {
     NotifyAfterSecs(u32),
     /// Folder for recordings (empty: the default).
     RecordingFolder(String),
+    /// Days old recordings are kept (0: forever).
+    RecordingKeepDays(u32),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -153,8 +187,14 @@ pub enum Change {
     ProfileScheme(usize, Option<SchemeSetting>),
     /// "Send Enter" of the snippet at this index of the list.
     SnippetEnter(usize, bool),
+    /// "Local panes" in the scope of the snippet at this index of the list.
+    SnippetLocal(usize, bool),
     /// What the first window opens at start.
     OnStart(crate::config::OnStart),
+    /// All extras at once (each switch sends the whole set with its one change).
+    Extras(crate::extras::Extras),
+    /// The master switch of the plugins.
+    PluginsEnabled(bool),
 }
 
 impl Change {
@@ -166,6 +206,12 @@ impl Change {
             Change::LogLevel(value) => settings.general.log_level = value,
             Change::CheckUpdates(value) => settings.general.check_updates = value,
             Change::RestoreSession(value) => settings.general.restore_session = value,
+            Change::SingleInstance(value) => settings.general.single_instance = value,
+            Change::DropdownHeight(value) => settings.dropdown.height = value,
+            Change::DropdownWidth(value) => settings.dropdown.width = value,
+            Change::DropdownScreen(value) => settings.dropdown.screen = value,
+            Change::DropdownOnTop(value) => settings.dropdown.always_on_top = value,
+            Change::DropdownHideOnUnfocus(value) => settings.dropdown.hide_on_unfocus = value,
             Change::Animations(value) => settings.general.animations = value,
             Change::Scheme(value) => settings.appearance.scheme = value,
             Change::FontFamily(value) => settings.appearance.font_family = value,
@@ -175,11 +221,16 @@ impl Change {
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
+            Change::Opacity(value) => settings.appearance.background_opacity = value,
+            Change::Blur(value) => settings.appearance.blur = value,
+            Change::Images(value) => settings.terminal.images = value,
+            Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
             Change::RecordingFolder(value) => settings.recording.folder = value,
+            Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,
@@ -201,7 +252,14 @@ impl Change {
                     snippet.enter = value;
                 }
             }
+            Change::SnippetLocal(index, value) => {
+                if let Some(snippet) = settings.snippets.list.get_mut(index) {
+                    snippet.scope.local = value;
+                }
+            }
             Change::OnStart(value) => settings.general.on_start = value,
+            Change::Extras(value) => settings.extras = value,
+            Change::PluginsEnabled(value) => settings.plugins.enabled = value,
         }
         settings.clamped()
     }
@@ -240,6 +298,12 @@ pub enum Message {
     Snippets(settings_snippets::Msg),
     /// A message of the "Layouts" page.
     Layouts(settings_layouts::Msg),
+    /// A message of the "Performance meter" page.
+    Meter(settings_meter::Msg),
+    /// A message of the "Extras" page.
+    Extras(settings_extras::Msg),
+    /// A message of the "Plugins" page.
+    Plugins(settings_plugins::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -253,6 +317,9 @@ pub enum Outcome {
     Close,
     /// Feed these settings into `Message::SettingsChanged`.
     Apply(Settings),
+    /// Something for the plugins (installing, removing, rights): files and the runtime are the
+    /// application's.
+    Plugins(settings_plugins::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -284,6 +351,14 @@ pub struct State {
     pub snippets: settings_snippets::State,
     /// State of the "Layouts" page (the selected layout, its name being edited).
     pub layouts: settings_layouts::State,
+    /// State of the "Performance meter" page (text being edited, what the machine has).
+    pub meter: settings_meter::State,
+    /// State of the "Extras" page (the word separators being typed).
+    pub extras: settings_extras::State,
+    /// State of the "Plugins" page (the path typed, the review, what the application shows).
+    pub plugins: settings_plugins::State,
+    /// A list box to scroll (its id and offset) because its selection moved out of view.
+    reveal: Option<(&'static str, f32)>,
 }
 
 impl State {
@@ -304,6 +379,10 @@ impl State {
             profiles: settings_profiles::State::new(),
             snippets: settings_snippets::State::new(),
             layouts: settings_layouts::State::new(),
+            meter: settings_meter::State::new(),
+            extras: settings_extras::State::default(),
+            plugins: settings_plugins::State::default(),
+            reveal: None,
         }
     }
 
@@ -316,7 +395,16 @@ impl State {
         let snippets = self.snippets.flush(base);
         let base = snippets.as_ref().unwrap_or(base);
         let layouts = self.layouts.flush(base);
-        let pages = layouts.or(snippets).or(profiles).or(hosts);
+        let base = layouts.as_ref().unwrap_or(base);
+        let meter = self.meter.flush(base);
+        let base = meter.as_ref().unwrap_or(base);
+        let extras = self.extras.flush(base);
+        let pages = extras
+            .or(meter)
+            .or(layouts)
+            .or(snippets)
+            .or(profiles)
+            .or(hosts);
         let scale = self.commit_ui_scale(pages.as_ref().unwrap_or(current));
         scale.or(pages)
     }
@@ -399,6 +487,12 @@ impl State {
                     if category == Category::Layouts {
                         self.layouts.open(flushed.as_ref().unwrap_or(current));
                     }
+                    if category == Category::Meter {
+                        self.meter.open(flushed.as_ref().unwrap_or(current));
+                    }
+                    if category == Category::Extras {
+                        self.extras.open();
+                    }
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -413,7 +507,18 @@ impl State {
                 }
                 // Pending text edits go along, so this change does not undo them.
                 let base = self.flush_pending(current);
-                Outcome::Apply(change.applied_to(base.as_ref().unwrap_or(current)))
+                let base = base.as_ref().unwrap_or(current);
+                let change = match change {
+                    // The extras controls send all extras as the page showed them; the word
+                    // separators being typed (just flushed into `base`) are not in that copy.
+                    Change::Extras(mut next) => {
+                        next.word_separators
+                            .clone_from(&base.extras.word_separators);
+                        Change::Extras(next)
+                    }
+                    change => change,
+                };
+                Outcome::Apply(change.applied_to(base))
             }
             Message::Hosts(msg) => self
                 .hosts
@@ -423,14 +528,37 @@ impl State {
                 .profiles
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
-            Message::Snippets(msg) => self
-                .snippets
+            Message::Snippets(msg) => {
+                let before = (self.snippets.selected, current.snippets.list.len());
+                let applied = self.snippets.update(msg, current);
+                let count = applied.as_ref().unwrap_or(current).snippets.list.len();
+                // Only a selection that moved scrolls the box, not a scroll by the user.
+                if (self.snippets.selected, count) != before {
+                    self.reveal = self.snippets.reveal(count);
+                }
+                applied.map_or(Outcome::Nothing, Outcome::Apply)
+            }
+            Message::Layouts(msg) => {
+                let before = (self.layouts.selected, current.layouts.list.len());
+                let applied = self.layouts.update(msg, current);
+                let count = applied.as_ref().unwrap_or(current).layouts.list.len();
+                if (self.layouts.selected, count) != before {
+                    self.reveal = self.layouts.reveal(count);
+                }
+                applied.map_or(Outcome::Nothing, Outcome::Apply)
+            }
+            Message::Meter(msg) => self
+                .meter
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
-            Message::Layouts(msg) => self
-                .layouts
+            Message::Extras(msg) => self
+                .extras
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Plugins(msg) => self
+                .plugins
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Plugins),
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -450,6 +578,11 @@ impl State {
                 })
             }
         }
+    }
+
+    /// The list box to scroll after the last message (its id and offset), once.
+    pub fn take_reveal(&mut self) -> Option<(&'static str, f32)> {
+        self.reveal.take()
     }
 
     /// Forgets typed text, e.g. after the value changed from outside (config file).
@@ -479,6 +612,8 @@ impl State {
         self.profiles.settings_reloaded(settings);
         self.snippets.settings_reloaded(settings);
         self.layouts.settings_reloaded(settings);
+        self.meter.settings_reloaded(settings);
+        self.extras.settings_reloaded();
     }
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
@@ -493,6 +628,8 @@ impl State {
             self.profiles.subscription().map(Message::Profiles),
             self.snippets.subscription().map(Message::Snippets),
             self.layouts.subscription().map(Message::Layouts),
+            self.meter.subscription().map(Message::Meter),
+            self.extras.subscription().map(Message::Extras),
         ])
     }
 
@@ -560,7 +697,12 @@ impl State {
                 right: dim::scaled(10.0),
                 top: 0.0
             }),
-            column(items).spacing(dim::space_xxs()),
+            // Scrolls when the window is too low for all categories.
+            scrollable(column(items).spacing(dim::space_xxs()))
+                .id(SIDEBAR_SCROLL)
+                .direction(theme::scroll_vertical())
+                .height(Length::Fill)
+                .style(theme::scrollbar_style),
         ])
         .padding([dim::scaled(18.0), dim::scaled(10.0)])
         .width(Length::Fixed(dim::settings_sidebar_width()))
@@ -598,11 +740,14 @@ impl State {
                     settings_pages::appearance(settings, &self.edits, &self.fonts)
                 }
                 Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
+                Category::Meter => settings_meter::view(&self.meter, settings),
                 Category::Profiles => settings_profiles::view(&self.profiles, settings),
                 Category::Snippets => settings_snippets::view(&self.snippets, settings),
                 Category::Layouts => settings_layouts::view(&self.layouts, settings),
                 Category::Hosts => settings_hosts::view(&self.hosts, settings),
+                Category::Extras => settings_extras::view(&self.extras, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
+                Category::Plugins => settings_plugins::view(&self.plugins, settings),
             };
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys {
@@ -693,6 +838,15 @@ impl State {
         }
     }
 
+    /// The scrollable that holds focus stop `index`: the categories are the first stops.
+    fn scroll_id_for(&self, index: usize) -> iced::widget::Id {
+        if index < Category::ALL.len() {
+            SIDEBAR_SCROLL.into()
+        } else {
+            self.scroll_id()
+        }
+    }
+
     /// Feeds a key to the keyboard focus (Tab, Shift+Tab, arrows, Enter, Space). Returns the
     /// message of the activated control, if any, and what to do with the iced focus and scrolling.
     pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> (Option<Message>, Task<Message>) {
@@ -703,7 +857,10 @@ impl State {
         let moved = |this: &Self, index: usize| {
             Task::batch([
                 focus::move_task(&slots, index),
-                focus::scroll_into_view(this.scroll_id(), focus::slot_id(Scope::Settings, index)),
+                focus::scroll_into_view(
+                    this.scroll_id_for(index),
+                    focus::slot_id(Scope::Settings, index),
+                ),
             ])
         };
         let (message, task) = match effect {
@@ -842,6 +999,42 @@ mod tests {
     }
 
     #[test]
+    fn the_category_list_scrolls_to_the_category_with_the_focus() {
+        let mut state = State::new();
+        let sidebar: iced::widget::Id = SIDEBAR_SCROLL.into();
+        let page: iced::widget::Id = PAGE_SCROLL.into();
+        for index in 0..Category::ALL.len() {
+            assert_eq!(state.scroll_id_for(index), sidebar, "{index}");
+        }
+        assert_eq!(state.scroll_id_for(Category::ALL.len()), page);
+        state.category = Category::Keys;
+        let keys: iced::widget::Id = settings_keys::LIST_ID.into();
+        assert_eq!(state.scroll_id_for(0), sidebar);
+        assert_eq!(state.scroll_id_for(Category::ALL.len() + 3), keys);
+    }
+
+    #[test]
+    fn a_switch_right_after_typing_word_separators_keeps_them() {
+        let mut state = State::new();
+        let mut current = Settings::default();
+        current.extras.word_boundaries = crate::extras::WordBoundaries::Custom;
+        // Typed, and within the pause a switch of the same page (its copy has the old text).
+        let typed = state.update(
+            Message::Extras(settings_extras::Msg::Separators(",;".into())),
+            &current,
+            &Keymap::default(),
+        );
+        assert!(matches!(typed, Outcome::Nothing), "{typed:?}");
+        let switched = crate::extras::Extras {
+            visual_bell: true,
+            ..current.extras.clone()
+        };
+        let applied = apply(&mut state, Message::Set(Change::Extras(switched)), &current);
+        assert_eq!(applied.extras.word_separators, ",;");
+        assert!(applied.extras.visual_bell);
+    }
+
+    #[test]
     fn every_control_changes_exactly_its_setting() {
         let mut state = State::new();
         let base = Settings::default();
@@ -858,6 +1051,30 @@ mod tests {
             (
                 Change::RestoreSession(false),
                 Box::new(|s| s.general.restore_session = false),
+            ),
+            (
+                Change::SingleInstance(false),
+                Box::new(|s| s.general.single_instance = false),
+            ),
+            (
+                Change::DropdownHeight(60),
+                Box::new(|s| s.dropdown.height = 60),
+            ),
+            (
+                Change::DropdownWidth(80),
+                Box::new(|s| s.dropdown.width = 80),
+            ),
+            (
+                Change::DropdownScreen(crate::config::DropdownScreen::Primary),
+                Box::new(|s| s.dropdown.screen = crate::config::DropdownScreen::Primary),
+            ),
+            (
+                Change::DropdownOnTop(false),
+                Box::new(|s| s.dropdown.always_on_top = false),
+            ),
+            (
+                Change::DropdownHideOnUnfocus(true),
+                Box::new(|s| s.dropdown.hide_on_unfocus = true),
             ),
             (
                 Change::Animations(false),
@@ -904,6 +1121,19 @@ mod tests {
                 Box::new(|s| s.terminal.copy_on_select = true),
             ),
             (
+                Change::Opacity(85),
+                Box::new(|s| s.appearance.background_opacity = 85),
+            ),
+            (Change::Blur(true), Box::new(|s| s.appearance.blur = true)),
+            (
+                Change::Images(false),
+                Box::new(|s| s.terminal.images = false),
+            ),
+            (
+                Change::ImagesSsh(true),
+                Box::new(|s| s.terminal.images_ssh = true),
+            ),
+            (
                 Change::HighlightUserHost(false),
                 Box::new(|s| s.terminal.highlight_user_host = false),
             ),
@@ -922,6 +1152,10 @@ mod tests {
             (
                 Change::RecordingFolder("/tmp/x".into()),
                 Box::new(|s| s.recording.folder = "/tmp/x".into()),
+            ),
+            (
+                Change::RecordingKeepDays(30),
+                Box::new(|s| s.recording.keep_days = 30),
             ),
             (
                 Change::HostsSshConfig(false),
@@ -959,6 +1193,13 @@ mod tests {
             (
                 Change::ConfirmCommands(vec!["dd".into()]),
                 Box::new(|s| s.broadcast.confirm_commands = vec!["dd".into()]),
+            ),
+            (
+                Change::Extras(crate::extras::Extras {
+                    putty_mode: true,
+                    ..crate::extras::Extras::default()
+                }),
+                Box::new(|s| s.extras.putty_mode = true),
             ),
         ];
         for (change, expected) in cases {
@@ -1355,6 +1596,57 @@ mod tests {
     }
 
     #[test]
+    fn a_snippet_added_below_the_box_is_scrolled_into_view() {
+        let mut settings = Settings::default();
+        for _ in 0..20 {
+            settings.snippets.add_new();
+        }
+        let mut state = state();
+        state.category = Category::Snippets;
+        state.snippets.open(&settings);
+        let view = crate::listwindow::View {
+            offset: 0.0,
+            height: 200.0,
+        };
+        // The user scrolls: nothing to do.
+        let _ = state.update(
+            Message::Snippets(settings_snippets::Msg::ListScrolled(view)),
+            &settings,
+            &Keymap::default(),
+        );
+        assert_eq!(state.take_reveal(), None);
+        let Outcome::Apply(added) = state.update(
+            Message::Snippets(settings_snippets::Msg::Add),
+            &settings,
+            &Keymap::default(),
+        ) else {
+            panic!("a snippet was added");
+        };
+        assert_eq!(state.snippets.selected, Some(20));
+        let (id, offset) = state.take_reveal().expect("the new row is below the box");
+        assert!(offset > 200.0, "{offset}");
+        assert_eq!(state.take_reveal(), None, "once");
+        // Selecting a visible row again scrolls nothing.
+        let _ = state.update(
+            Message::Snippets(settings_snippets::Msg::ListScrolled(
+                crate::listwindow::View {
+                    offset,
+                    height: 200.0,
+                },
+            )),
+            &added,
+            &Keymap::default(),
+        );
+        let _ = state.update(
+            Message::Snippets(settings_snippets::Msg::Select(19)),
+            &added,
+            &Keymap::default(),
+        );
+        assert_eq!(state.take_reveal(), None);
+        assert_eq!(id, "settings-snippet-list");
+    }
+
+    #[test]
     fn the_sidebar_comes_first_then_the_page_then_the_close_button() {
         let settings = Settings::default();
         for category in Category::ALL {
@@ -1441,6 +1733,76 @@ mod tests {
     }
 
     #[test]
+    fn long_lists_keep_one_stop_per_row_and_reach_rows_out_of_view() {
+        let mut settings = Settings::default();
+        settings.snippets.list = (0..crate::snippets::MAX_SNIPPETS)
+            .map(|n| crate::snippets::Snippet {
+                name: format!("snippet {n}"),
+                text: "echo".into(),
+                ..crate::snippets::Snippet::default()
+            })
+            .collect();
+        let mut state = state();
+        let count = |slots: &[focus::Slot], kind: focus::Kind| {
+            slots.iter().filter(|slot| slot.kind == kind).count()
+        };
+        let slots = slots_of(&mut state, Category::Snippets, &settings);
+        assert_eq!(
+            count(&slots, focus::Kind::List),
+            crate::snippets::MAX_SNIPPETS
+        );
+        // The last row is far out of the box; its stop selects it all the same.
+        let last = slots
+            .iter()
+            .rposition(|slot| slot.kind == focus::Kind::List)
+            .unwrap();
+        assert_eq!(
+            focus::press::<Message>(Scope::Settings, last),
+            Some(Message::Snippets(settings_snippets::Msg::Select(
+                crate::snippets::MAX_SNIPPETS - 1
+            )))
+        );
+        // With the ring on it, it is built and the stops stay where they were.
+        state.focus.set(last, &slots);
+        let again = slots_of(&mut state, Category::Snippets, &settings);
+        assert_eq!(again, slots);
+        // Thousands of host lists: two buttons each, whether built or not.
+        let dir = crate::test_dir::TempDir::new();
+        let lists_file = dir.join("lists.toml");
+        let mut state = State::with_hosts(settings_hosts::State::with_paths(
+            Some(lists_file.clone()),
+            None,
+        ));
+        let plain = {
+            let mut fresh =
+                State::with_hosts(settings_hosts::State::with_paths(Some(lists_file), None));
+            count(
+                &slots_of(&mut fresh, Category::Hosts, &settings),
+                focus::Kind::Press,
+            )
+        };
+        state.hosts.lists = (0..3000)
+            .map(|n| crate::hosts::lists::HostList {
+                name: format!("list {n}"),
+                user: None,
+                hosts: vec!["web-01".into()],
+            })
+            .collect();
+        let slots = slots_of(&mut state, Category::Hosts, &settings);
+        assert_eq!(count(&slots, focus::Kind::Press), plain + 2 * 3000);
+        // Scrolling the box changes nothing about the stops.
+        let _ = state.hosts.update(
+            settings_hosts::Msg::ListsScrolled(crate::listwindow::View {
+                offset: 64.0 * 2000.0,
+                height: 400.0,
+            }),
+            &settings,
+        );
+        assert_eq!(slots_of(&mut state, Category::Hosts, &settings), slots);
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
     fn every_page_has_the_kinds_of_controls_the_design_shows() {
         let settings = Settings::default();
         let mut state = state();
@@ -1448,15 +1810,15 @@ mod tests {
             slots.iter().filter(|slot| slot.kind == kind).count()
         };
         let general = slots_of(&mut state, Category::General, &settings);
-        // Language (3) and log level (5) segments, three switches.
+        // Language (3), log level (5) and dropdown screen (5) segments, six switches.
         assert_eq!(
             count(&general, focus::Kind::Radio) - Category::ALL.len(),
-            3 + 5
+            3 + 5 + 5
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            3 + 1,
-            "three switches and the close button"
+            6 + 1,
+            "six switches and the close button"
         );
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
@@ -1471,14 +1833,14 @@ mod tests {
         );
         assert_eq!(
             count(&appearance, focus::Kind::Adjust),
-            3,
-            "font choice, font size, interface size"
+            4,
+            "font choice, font size, interface size, background opacity"
         );
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            2,
-            "scrollback and notification delay"
+            3,
+            "scrollback, notification delay and the days recordings are kept"
         );
         let keys = slots_of(&mut state, Category::Keys, &settings);
         assert_eq!(
@@ -1552,7 +1914,7 @@ mod tests {
             "the ring stays on the category list"
         );
         // A page change by the mouse forgets a ring that was inside the old page.
-        state.focus.set(8, &slots);
+        state.focus.set(Category::ALL.len(), &slots);
         let _ = state.update(
             Message::Select(Category::Terminal),
             &settings,
@@ -1729,11 +2091,14 @@ mod tests {
                 "General",
                 "Appearance",
                 "Terminal",
+                "Performance meter",
                 "Profiles",
                 "Snippets",
                 "Layouts",
                 "Hosts & Broadcast",
-                "Keyboard shortcuts"
+                "Extras",
+                "Keyboard shortcuts",
+                "Plugins"
             ]
         );
     }

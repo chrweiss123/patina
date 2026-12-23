@@ -270,6 +270,8 @@ pub enum Scope {
     PasteConfirm,
     RunConfirm,
     LinkConfirm,
+    /// The question before a snippet goes to panes it is not meant for.
+    SnippetScopeConfirm,
     WhatsNew,
     Bars,
     SnippetCard,
@@ -296,7 +298,25 @@ struct Frame {
 
 thread_local! {
     static BUILDING: RefCell<Option<Frame>> = const { RefCell::new(None) };
-    static LAST: RefCell<HashMap<Scope, Frame>> = RefCell::new(HashMap::new());
+    /// The slots of each scope as last built, per window (each window has its own overlays).
+    static LAST: RefCell<HashMap<(u64, Scope), Frame>> = RefCell::new(HashMap::new());
+    /// The window whose overlays are built or handled now (see `set_window`).
+    static WINDOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The window the following builds and key handling are for (the app sets it before it draws a
+/// window or handles a message of one).
+pub fn set_window(window: u64) {
+    WINDOW.with(|current| current.set(window));
+}
+
+fn key(scope: Scope) -> (u64, Scope) {
+    (WINDOW.with(std::cell::Cell::get), scope)
+}
+
+/// Forgets everything of the window `window` (it closed).
+pub fn forget_window(window: u64) {
+    LAST.with(|last| last.borrow_mut().retain(|(of, _), _| *of != window));
 }
 
 /// Runs `build` (which creates the controls of one overlay) and keeps the slots they
@@ -314,7 +334,7 @@ pub fn scoped<T>(scope: Scope, shown: Option<usize>, build: impl FnOnce() -> T) 
     let result = build();
     let frame = BUILDING.with(|building| building.replace(previous));
     if let Some(frame) = frame {
-        LAST.with(|last| last.borrow_mut().insert(scope, frame));
+        LAST.with(|last| last.borrow_mut().insert(key(scope), frame));
     }
     result
 }
@@ -323,7 +343,7 @@ pub fn scoped<T>(scope: Scope, shown: Option<usize>, build: impl FnOnce() -> T) 
 pub fn slots(scope: Scope) -> Vec<Slot> {
     LAST.with(|last| {
         last.borrow()
-            .get(&scope)
+            .get(&key(scope))
             .map(|frame| frame.slots.clone())
             .unwrap_or_default()
     })
@@ -332,7 +352,7 @@ pub fn slots(scope: Scope) -> Vec<Slot> {
 /// Forgets the slots of `scope` (its overlay closed).
 pub fn clear(scope: Scope) {
     LAST.with(|last| {
-        last.borrow_mut().remove(&scope);
+        last.borrow_mut().remove(&key(scope));
     });
 }
 
@@ -377,7 +397,7 @@ fn action<M: Clone + 'static>(
 ) -> Option<M> {
     LAST.with(|last| {
         let last = last.borrow();
-        let actions = last.get(&scope)?.actions.get(index)?;
+        let actions = last.get(&key(scope))?.actions.get(index)?;
         pick(actions).as_ref()?.downcast_ref::<M>().cloned()
     })
 }
@@ -509,6 +529,40 @@ pub fn register_with_id<M: Clone + 'static>(spec: Spec<M>) -> Registered {
     })
 }
 
+/// How many controls have registered so far in the build (`None` outside [`scoped`]); with
+/// [`ring_since`] and [`forget_since`] a long list registers the rows it does not build (so
+/// the slots keep their numbers while it scrolls) and still builds the one with the ring.
+pub fn mark() -> Option<usize> {
+    BUILDING.with(|building| building.borrow().as_ref().map(|frame| frame.slots.len()))
+}
+
+/// Whether the ring is on a control registered after `mark`.
+pub fn ring_since(mark: Option<usize>) -> bool {
+    let Some(mark) = mark else {
+        return false;
+    };
+    BUILDING.with(|building| {
+        building.borrow().as_ref().is_some_and(|frame| {
+            frame
+                .shown
+                .is_some_and(|shown| shown >= mark && shown < frame.slots.len())
+        })
+    })
+}
+
+/// Takes back the registrations made after `mark`.
+pub fn forget_since(mark: Option<usize>) {
+    let Some(mark) = mark else {
+        return;
+    };
+    BUILDING.with(|building| {
+        if let Some(frame) = building.borrow_mut().as_mut() {
+            frame.slots.truncate(mark);
+            frame.actions.truncate(mark);
+        }
+    });
+}
+
 /// Registers a control; true if the ring is on it.
 #[cfg(test)]
 pub fn register<M: Clone + 'static>(spec: Spec<M>) -> bool {
@@ -628,23 +682,27 @@ pub fn slot_id(scope: Scope, index: usize) -> Id {
     Id::from(format!("focus-{scope:?}-{index}"))
 }
 
-/// Scrolls the scrollable `scroll` so that the frame `target` is fully visible.
+/// Scrolls the scrollable `scroll` so that the frame `target` is fully visible. A target
+/// inside a scrollable within `scroll` (a long list in its own box) scrolls that one too.
 pub fn scroll_into_view<M: Send + 'static>(scroll: Id, target: Id) -> Task<M> {
     let find = Find {
-        scroll: scroll.clone(),
+        scroll,
         target,
         viewport: None,
+        stack: Vec::new(),
+        pending: None,
         found: None,
-        inside: false,
     };
-    iced::advanced::widget::operate(find).then(move |offset: f32| {
-        iced::widget::operation::scroll_to(
-            scroll.clone(),
-            iced::widget::operation::AbsoluteOffset {
-                x: None,
-                y: Some(offset),
-            },
-        )
+    iced::advanced::widget::operate(find).then(|moves: Vec<(Id, f32)>| {
+        Task::batch(moves.into_iter().map(|(id, offset)| {
+            iced::widget::operation::scroll_to(
+                id,
+                iced::widget::operation::AbsoluteOffset {
+                    x: None,
+                    y: Some(offset),
+                },
+            )
+        }))
     })
 }
 
@@ -664,28 +722,99 @@ pub fn offset_for(offset: f32, height: f32, target_top: f32, target_height: f32)
     }
 }
 
+/// A scrollable as an operation sees it: id, bounds, the bounds of its content and the
+/// scroll offset (bounds are those of the layout, not moved by any scrolling).
+#[derive(Clone, Debug)]
+struct Scrolled {
+    id: Option<Id>,
+    bounds: iced::Rectangle,
+    content: iced::Rectangle,
+    offset: f32,
+}
+
 struct Find {
     scroll: Id,
     target: Id,
-    /// Viewport height, current offset and the top of the content.
-    viewport: Option<(f32, f32, f32)>,
-    found: Option<iced::Rectangle>,
-    /// The scrollable was passed: only what comes after it is inside (the tree is walked in order).
-    inside: bool,
+    /// The scrollable `scroll`.
+    viewport: Option<Scrolled>,
+    /// The scrollables whose content is being walked, outermost first.
+    stack: Vec<Scrolled>,
+    /// The scrollable whose content comes next (an operation sees the scrollable first and
+    /// then walks into its content).
+    pending: Option<Scrolled>,
+    /// The frame, and the scrollables inside `scroll` that hold it (outermost first).
+    found: Option<(iced::Rectangle, Vec<Scrolled>)>,
 }
 
-impl iced::advanced::widget::Operation<f32> for Find {
+/// The scroll moves that show `found` (a frame in the content of `outer`, or in the content
+/// of the scrollable `holder` inside it): `holder` first, then `outer`.
+fn moves_for(
+    outer: &Scrolled,
+    holder: Option<&Scrolled>,
+    found: iced::Rectangle,
+) -> Vec<(Id, f32)> {
+    let mut moves = Vec::new();
+    // Where the frame is in the content of `outer` once its own box shows it.
+    let top = match holder {
+        Some(scroll) => {
+            let within = found.y - scroll.content.y;
+            let offset = match offset_for(scroll.offset, scroll.bounds.height, within, found.height)
+            {
+                Some(new) => {
+                    if let Some(id) = &scroll.id {
+                        moves.push((id.clone(), new));
+                    }
+                    new
+                }
+                None => scroll.offset,
+            };
+            scroll.bounds.y + within - offset
+        }
+        None => found.y,
+    };
+    if let (Some(id), Some(new)) = (
+        outer.id.clone(),
+        offset_for(
+            outer.offset,
+            outer.bounds.height,
+            top - outer.content.y,
+            found.height,
+        ),
+    ) {
+        moves.push((id, new));
+    }
+    moves
+}
+
+impl iced::advanced::widget::Operation<Vec<(Id, f32)>> for Find {
     fn traverse(
         &mut self,
-        operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<f32>),
+        operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<Vec<(Id, f32)>>),
     ) {
+        let entered = self.pending.take();
+        let inside = entered.is_some();
+        if let Some(scroll) = entered {
+            self.stack.push(scroll);
+        }
         operate(self);
+        if inside {
+            self.stack.pop();
+        }
     }
 
     fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
-        if self.inside && id == Some(&self.target) {
-            self.found = Some(bounds);
+        self.pending = None;
+        if self.found.is_some() || id != Some(&self.target) {
+            return;
         }
+        let Some(outer) = self
+            .stack
+            .iter()
+            .position(|scroll| scroll.id.as_ref() == Some(&self.scroll))
+        else {
+            return;
+        };
+        self.found = Some((bounds, self.stack[outer + 1..].to_vec()));
     }
 
     fn scrollable(
@@ -696,22 +825,30 @@ impl iced::advanced::widget::Operation<f32> for Find {
         translation: iced::Vector,
         _state: &mut dyn iced::advanced::widget::operation::Scrollable,
     ) {
+        let scrolled = Scrolled {
+            id: id.cloned(),
+            bounds,
+            content: content_bounds,
+            offset: translation.y,
+        };
         if id == Some(&self.scroll) {
-            self.inside = true;
-            self.viewport = Some((bounds.height, translation.y, content_bounds.y));
+            self.viewport = Some(scrolled.clone());
         }
+        self.pending = Some(scrolled);
     }
 
-    fn finish(&self) -> iced::advanced::widget::operation::Outcome<f32> {
+    fn finish(&self) -> iced::advanced::widget::operation::Outcome<Vec<(Id, f32)>> {
         use iced::advanced::widget::operation::Outcome;
-        match (self.viewport, self.found) {
-            (Some((height, offset, top)), Some(found)) => {
-                match offset_for(offset, height, found.y - top, found.height) {
-                    Some(new) => Outcome::Some(new),
-                    None => Outcome::None,
-                }
-            }
-            _ => Outcome::None,
+        let (Some(outer), Some((found, holders))) = (&self.viewport, &self.found) else {
+            return Outcome::None;
+        };
+        // The innermost box that can be scrolled by its id.
+        let holder = holders.iter().rev().find(|scroll| scroll.id.is_some());
+        let moves = moves_for(outer, holder, *found);
+        if moves.is_empty() {
+            Outcome::None
+        } else {
+            Outcome::Some(moves)
         }
     }
 }
@@ -1118,6 +1255,53 @@ mod tests {
             );
             // Never negative.
             assert_eq!(offset_for(50.0, 400.0, 5.0, 30.0), Some(0.0));
+        });
+    }
+
+    fn scrolled(
+        id: Option<&'static str>,
+        y: f32,
+        height: f32,
+        content: f32,
+        offset: f32,
+    ) -> Scrolled {
+        Scrolled {
+            id: id.map(Id::new),
+            bounds: iced::Rectangle::new(iced::Point::new(0.0, y), iced::Size::new(100.0, height)),
+            content: iced::Rectangle::new(
+                iced::Point::new(0.0, y),
+                iced::Size::new(100.0, content),
+            ),
+            offset,
+        }
+    }
+
+    fn rect(y: f32, height: f32) -> iced::Rectangle {
+        iced::Rectangle::new(iced::Point::new(0.0, y), iced::Size::new(50.0, height))
+    }
+
+    #[test]
+    fn a_control_in_a_list_box_scrolls_the_box_and_then_the_page() {
+        theme::dim::with_ui_scale(100, || {
+            let page = scrolled(Some("page"), 0.0, 400.0, 2000.0, 0.0);
+            // Directly on the page: only the page moves.
+            assert_eq!(
+                moves_for(&page, None, rect(900.0, 30.0)),
+                vec![(Id::new("page"), 900.0 + 30.0 + SCROLL_MARGIN - 400.0)]
+            );
+            assert!(moves_for(&page, None, rect(100.0, 30.0)).is_empty());
+            // In a box of 200 px at 100 px on the page whose content is 5000 px long: row at 3000.
+            let list = scrolled(Some("list"), 100.0, 200.0, 5000.0, 0.0);
+            let moves = moves_for(&page, Some(&list), rect(100.0 + 3000.0, 30.0));
+            let inner = 3000.0 + 30.0 + SCROLL_MARGIN - 200.0;
+            assert_eq!(moves, vec![(Id::new("list"), inner)]);
+            // The box is below the page's view: the page follows to where the row now shows.
+            let low = scrolled(Some("list"), 900.0, 200.0, 5000.0, 0.0);
+            let moves = moves_for(&page, Some(&low), rect(900.0 + 20.0, 30.0));
+            assert_eq!(
+                moves,
+                vec![(Id::new("page"), 900.0 + 20.0 + 30.0 + SCROLL_MARGIN - 400.0)]
+            );
         });
     }
 

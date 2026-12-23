@@ -26,6 +26,9 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | ahash | 0.8.17 | MIT OR Apache-2.0 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
 | alacritty_terminal | 0.26.0 | Apache-2.0 |
+| allocator-api2 | 0.2.22 | MIT OR Apache-2.0 |
+| anyhow | 1.0.105 | MIT OR Apache-2.0 |
+| arbitrary | 1.5.0 | MIT OR Apache-2.0 |
 | arrayref | 0.3.9 | BSD-2-Clause |
 | arrayvec | 0.7.9 | MIT OR Apache-2.0 |
 | as-raw-xcb-connection | 1.0.1 | MIT OR Apache-2.0 |
@@ -36,8 +39,10 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | bit-set | 0.8.0 | Apache-2.0 OR MIT |
 | bit-vec | 0.8.0 | Apache-2.0 OR MIT |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 |
+| bumpalo | 3.20.4 | MIT OR Apache-2.0 |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT |
 | bytemuck_derive | 1.12.1 | Zlib OR Apache-2.0 OR MIT |
+| byteorder-lite | 0.1.0 | Unlicense OR MIT |
 | bytes | 1.12.2 | MIT |
 | calloop | 0.13.0 | MIT |
 | calloop | 0.14.5 | MIT |
@@ -48,9 +53,23 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | cfg_aliases | 0.2.2 | MIT |
 | clipboard_wayland | 0.2.2 | Apache-2.0 |
 | clipboard_x11 | 0.4.3 | MIT |
+| cobs | 0.3.0 | MIT OR Apache-2.0 |
 | codespan-reporting | 0.12.0 | Apache-2.0 |
 | core_maths | 0.1.1 | MIT |
 | cosmic-text | 0.15.0 | MIT OR Apache-2.0 |
+| cranelift-assembler-x64 | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-assembler-x64-meta | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-bforest | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-bitset | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-codegen | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-codegen-meta | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-codegen-shared | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-control | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-entity | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-frontend | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-isle | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-native | 0.123.25 | Apache-2.0 WITH LLVM-exception |
+| cranelift-srcgen | 0.123.25 | Apache-2.0 WITH LLVM-exception |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 |
 | cryoglyph | 0.1.0 | MIT OR Apache-2.0 OR Zlib |
 | ctor | 0.10.1 | Apache-2.0 OR MIT |
@@ -59,6 +78,7 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | document-features | 0.2.12 | MIT OR Apache-2.0 |
 | downcast-rs | 1.2.1 | MIT/Apache-2.0 |
 | dpi | 0.1.2 | Apache-2.0 AND MIT |
+| either | 1.19.0 | MIT OR Apache-2.0 |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT |
 | errno | 0.3.15 | MIT OR Apache-2.0 |
 | etagere | 0.2.15 | MIT/Apache-2.0 |
@@ -86,6 +106,7 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | gethostname | 1.1.0 | Apache-2.0 |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 |
 | getrandom | 0.4.4 | MIT OR Apache-2.0 |
+| gimli | 0.32.3 | MIT OR Apache-2.0 |
 | glam | 0.25.0 | MIT OR Apache-2.0 |
 | glow | 0.16.0 | MIT OR Apache-2.0 OR Zlib |
 | gpu-alloc | 0.6.2 | MIT OR Apache-2.0 |
@@ -98,6 +119,7 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 |
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 |
+| heck | 0.5.0 | MIT OR Apache-2.0 |
 | hexf-parse | 0.2.1 | CC0-1.0 |
 | home | 0.5.12 | MIT OR Apache-2.0 |
 | http | 1.6.0 | MIT OR Apache-2.0 |
@@ -114,10 +136,14 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | iced_wgpu | 0.14.0 | MIT |
 | iced_widget | 0.14.2 | MIT |
 | iced_winit | 0.14.1 | MIT |
+| image | 0.25.10 | MIT OR Apache-2.0 |
 | indexmap | 2.15.0 | Apache-2.0 OR MIT |
+| itertools | 0.14.0 | MIT OR Apache-2.0 |
 | itoa | 1.0.19 | MIT OR Apache-2.0 |
+| kamadak-exif | 0.6.2 | BSD-2-Clause |
 | khronos-egl | 6.0.0 | MIT/Apache-2.0 |
 | kurbo | 0.10.4 | MIT OR Apache-2.0 |
+| leb128fmt | 0.1.0 | MIT OR Apache-2.0 |
 | libc | 0.2.192 | MIT OR Apache-2.0 |
 | libloading | 0.8.9 | ISC |
 | libm | 0.2.16 | MIT |
@@ -135,12 +161,16 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | lyon_path | 1.0.19 | MIT OR Apache-2.0 |
 | lyon_tessellation | 1.0.23 | MIT OR Apache-2.0 |
 | memchr | 2.8.4 | Unlicense OR MIT |
+| memfd | 0.6.6 | MIT OR Apache-2.0 |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 |
 | minisign-verify | 0.3.2 | MIT |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
+| moxcms | 0.8.2 | BSD-3-Clause OR Apache-2.0 |
+| mutate_once | 0.1.2 | BSD-2-Clause |
 | naga | 27.0.3 | MIT OR Apache-2.0 |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 |
+| object | 0.37.3 | Apache-2.0 OR MIT |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
 | ordered-float | 5.5.1 | MIT |
 | owned_ttf_parser | 0.25.3 | Apache-2.0 |
@@ -151,14 +181,19 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 |
 | png | 0.18.1 | MIT OR Apache-2.0 |
 | polling | 3.12.0 | Apache-2.0 OR MIT |
+| postcard | 1.2.0 | MIT OR Apache-2.0 |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | profiling | 1.0.18 | MIT OR Apache-2.0 |
+| pulley-interpreter | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| pulley-macros | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| pxfm | 0.2.2 | BSD-3-Clause OR Apache-2.0 |
 | quick-xml | 0.41.0 | MIT |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
 | rangemap | 1.10.0 | MIT/Apache-2.0 |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib |
 | read-fonts | 0.35.0 | MIT OR Apache-2.0 |
 | read-fonts | 0.47.0 | MIT OR Apache-2.0 |
+| regalloc2 | 0.12.2 | Apache-2.0 WITH LLVM-exception |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | renderdoc-sys | 1.1.0 | MIT OR Apache-2.0 |
@@ -176,6 +211,7 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 |
 | sctk-adwaita | 0.10.1 | MIT |
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only |
+| semver | 1.0.28 | MIT OR Apache-2.0 |
 | serde | 1.0.230 | MIT OR Apache-2.0 |
 | serde_core | 1.0.230 | MIT OR Apache-2.0 |
 | serde_derive | 1.0.230 | MIT OR Apache-2.0 |
@@ -205,6 +241,8 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | syn | 3.0.10 | MIT OR Apache-2.0 |
 | synstructure | 0.14.0 | MIT |
 | sys-locale | 0.3.2 | MIT OR Apache-2.0 |
+| target-lexicon | 0.13.6 | Apache-2.0 WITH LLVM-exception |
+| termcolor | 1.4.1 | Unlicense OR MIT |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 |
@@ -229,6 +267,18 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | utf8-zero | 0.8.1 | MIT OR Apache-2.0 |
 | version_check | 0.9.5 | MIT/Apache-2.0 |
 | vte | 0.15.0 | Apache-2.0 OR MIT |
+| wasm-encoder | 0.236.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| wasmparser | 0.236.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| wasmprinter | 0.236.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| wasmtime | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| wasmtime-environ | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| wasmtime-internal-asm-macros | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| wasmtime-internal-cranelift | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| wasmtime-internal-jit-icache-coherence | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| wasmtime-internal-math | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| wasmtime-internal-slab | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| wasmtime-internal-unwinder | 36.0.25 | Apache-2.0 WITH LLVM-exception |
+| wasmtime-internal-versioned-export-macros | 36.0.25 | Apache-2.0 WITH LLVM-exception |
 | wayland-backend | 0.3.17 | MIT |
 | wayland-client | 0.31.15 | MIT |
 | wayland-csd-frame | 0.3.0 | MIT |

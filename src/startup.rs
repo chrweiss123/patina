@@ -25,9 +25,15 @@ use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::{self, XdgActivationV1};
 
 /// Variable through which the launcher hands over the token (Wayland).
-const TOKEN_ENV: &str = "XDG_ACTIVATION_TOKEN";
+pub(crate) const TOKEN_ENV: &str = "XDG_ACTIVATION_TOKEN";
 /// Tokens are short opaque strings; anything longer is not passed on.
 const MAX_TOKEN_LEN: usize = 512;
+
+/// Whether the window system is Wayland (it decides where windows go, whether they stay on
+/// top and which one gets the focus).
+pub fn on_wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
+}
 
 /// The token for Patina's own window, until it has been used.
 static TOKEN: Mutex<Option<String>> = Mutex::new(None);
@@ -41,7 +47,7 @@ pub fn remember_token() {
     *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = token;
 }
 
-fn valid_token(token: &str) -> bool {
+pub(crate) fn valid_token(token: &str) -> bool {
     !token.is_empty() && token.len() <= MAX_TOKEN_LEN && !token.chars().any(char::is_control)
 }
 
@@ -49,19 +55,30 @@ fn take_token() -> Option<String> {
     TOKEN.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
-/// Hands the token back for the (only) window, which ends the startup
+/// Hands the token back for the window `id` (the first one), which ends the startup
 /// notification. Does nothing without a token or outside Wayland.
-pub fn finish<T: Send + 'static>() -> Task<T> {
+pub fn finish_for<T: Send + 'static>(id: iced::window::Id) -> Task<T> {
     if TOKEN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         return Task::none();
     }
-    iced::window::oldest()
-        .and_then(|id| iced::window::run(id, activate))
-        .discard()
+    iced::window::run(id, activate).discard()
 }
 
 fn activate(window: &dyn iced::window::Window) {
     let Some(token) = take_token() else { return };
+    activate_token(window, token);
+}
+
+/// Hands `token` (the activation token of a later start of Patina, see `instance.rs`) to the
+/// window `id`, which lets it take the focus on Wayland; on X11 the window asks for the focus.
+pub fn activate_with<T: Send + 'static>(id: iced::window::Id, token: String) -> Task<T> {
+    Task::batch([
+        iced::window::run(id, move |window| activate_token(window, token)).discard(),
+        iced::window::gain_focus(id),
+    ])
+}
+
+fn activate_token(window: &dyn iced::window::Window, token: String) {
     let (Ok(display), Ok(handle)) = (window.display_handle(), window.window_handle()) else {
         return;
     };

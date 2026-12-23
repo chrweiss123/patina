@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The plugin action log: one line per thing a plugin did or tried (time, plugin, right, pane,
+//! outcome, a count), never any content: no text, no screen data, no host names.
+//!
+//! `$XDG_STATE_HOME/patina/plugins.log` (and `.1`), 256 KiB each, mode 600; the newest
+//! [`KEEP`] entries are also kept in memory for the settings page.
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use super::{valid_name, Right};
+use crate::i18n::tr;
+use crate::logging::Rotator;
+
+pub const FILE_NAME: &str = "plugins.log";
+const MAX_FILES: usize = 2;
+const MAX_FILE_BYTES: u64 = 256 << 10;
+/// Entries kept in memory.
+pub const KEEP: usize = 500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Done (a command ran, hosts or snippets were delivered, a hint shown).
+    Ok,
+    /// Text was typed into a pane.
+    Sent,
+    /// Text waits for the user's confirmation (live pane or several panes).
+    Held,
+    /// The user declined the confirmation.
+    Declined,
+    /// Not allowed (right not granted, text not allowed, no target).
+    Refused,
+    /// Over the rate limit.
+    RateLimited,
+    /// The call failed (trap, out of fuel, invalid answer, reported error).
+    Failed,
+    /// Suspended after repeated failures.
+    Suspended,
+}
+
+impl Outcome {
+    const ALL: [Outcome; 8] = [
+        Outcome::Ok,
+        Outcome::Sent,
+        Outcome::Held,
+        Outcome::Declined,
+        Outcome::Refused,
+        Outcome::RateLimited,
+        Outcome::Failed,
+        Outcome::Suspended,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Outcome::Ok => "ok",
+            Outcome::Sent => "sent",
+            Outcome::Held => "held",
+            Outcome::Declined => "declined",
+            Outcome::Refused => "refused",
+            Outcome::RateLimited => "rate-limited",
+            Outcome::Failed => "failed",
+            Outcome::Suspended => "suspended",
+        }
+    }
+
+    fn from_id(id: &str) -> Option<Outcome> {
+        Outcome::ALL.into_iter().find(|outcome| outcome.id() == id)
+    }
+
+    /// For the settings page.
+    pub fn label(self) -> &'static str {
+        match self {
+            Outcome::Ok => tr("done"),
+            Outcome::Sent => tr("sent"),
+            Outcome::Held => tr("waiting for confirmation"),
+            Outcome::Declined => tr("declined"),
+            Outcome::Refused => tr("refused"),
+            Outcome::RateLimited => tr("too often"),
+            Outcome::Failed => tr("failed"),
+            Outcome::Suspended => tr("suspended"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Unix seconds.
+    pub time: u64,
+    pub plugin: String,
+    pub right: Right,
+    /// The pane's number, if a pane was involved.
+    pub pane: Option<u64>,
+    pub outcome: Outcome,
+    /// How many (hosts, snippets, panes, dropped entries), if it matters.
+    pub count: Option<u32>,
+}
+
+/// One line of the file (with its line break): `<iso time>\t<plugin>\t<right>\t<pane or ->\t<outcome>[\t<count>]`.
+pub fn format_line(entry: &Entry) -> String {
+    let pane = entry
+        .pane
+        .map_or_else(|| "-".to_owned(), |pane| pane.to_string());
+    let mut line = format!(
+        "{}\t{}\t{}\t{}\t{}",
+        crate::logging::iso_time(entry.time),
+        entry.plugin,
+        entry.right.id(),
+        pane,
+        entry.outcome.id()
+    );
+    if let Some(count) = entry.count {
+        line.push_str(&format!("\t{count}"));
+    }
+    line.push('\n');
+    line
+}
+
+/// Reads a line written by [`format_line`]; anything else is `None`.
+pub fn parse_line(line: &str) -> Option<Entry> {
+    let mut fields = line.trim_end_matches('\n').split('\t');
+    let time = parse_iso(fields.next()?)?;
+    let plugin = fields.next()?;
+    if !valid_name(plugin) {
+        return None;
+    }
+    let right = Right::from_id(fields.next()?)?;
+    let pane = match fields.next()? {
+        "-" => None,
+        number => Some(number.parse().ok()?),
+    };
+    let outcome = Outcome::from_id(fields.next()?)?;
+    let count = match fields.next() {
+        None => None,
+        Some(number) => Some(number.parse().ok()?),
+    };
+    if fields.next().is_some() {
+        return None;
+    }
+    Some(Entry {
+        time,
+        plugin: plugin.to_owned(),
+        right,
+        pane,
+        outcome,
+        count,
+    })
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ` (as `logging::iso_time` writes it) back to Unix seconds.
+fn parse_iso(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 20
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+        || bytes[19] != b'Z'
+    {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<u64> {
+        let part = text.get(range)?;
+        part.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| part.parse().ok())?
+    };
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    if year < 1970
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = (era * 146_097 + doe).checked_sub(719_468)?;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
+/// The log: file (if there is a state folder) and the newest entries in memory.
+pub struct ActionLog {
+    file: Option<Rotator>,
+    entries: VecDeque<Entry>,
+}
+
+/// Shared between the UI thread and host sources loading on their own threads.
+pub type Shared = Arc<Mutex<ActionLog>>;
+
+impl ActionLog {
+    /// Opens the log in `state_dir` and reads back its newest entries; without a folder (tests,
+    /// no home) the log lives in memory only.
+    pub fn open(state_dir: Option<&Path>) -> Self {
+        let file = state_dir
+            .and_then(|dir| Rotator::open_named(dir, FILE_NAME, MAX_FILES, MAX_FILE_BYTES).ok());
+        let mut entries = VecDeque::new();
+        if let Some(file) = &file {
+            for line in file.read_recent(MAX_FILE_BYTES) {
+                if let Some(entry) = parse_line(&line) {
+                    if entries.len() == KEEP {
+                        entries.pop_front();
+                    }
+                    entries.push_back(entry);
+                }
+            }
+        }
+        Self { file, entries }
+    }
+
+    pub fn shared(self) -> Shared {
+        Arc::new(Mutex::new(self))
+    }
+
+    pub fn push(&mut self, entry: Entry) {
+        if let Some(file) = &mut self.file {
+            let _ = file.write_line(&format_line(&entry));
+        }
+        if self.entries.len() == KEEP {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(entry);
+    }
+
+    /// Oldest first.
+    pub fn entries(&self) -> impl DoubleEndedIterator<Item = &Entry> {
+        self.entries.iter()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        if let Some(file) = &mut self.file {
+            let _ = file.clear();
+        }
+    }
+}
+
+/// Adds an entry to a shared log (a poisoned lock is used as it is: the log holds no invariants).
+pub fn record(log: &Shared, entry: Entry) {
+    log.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(entry);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TempDir;
+
+    fn entry(outcome: Outcome, pane: Option<u64>, count: Option<u32>) -> Entry {
+        Entry {
+            time: 1_766_400_000,
+            plugin: "send-selection".into(),
+            right: Right::PaneSend,
+            pane,
+            outcome,
+            count,
+        }
+    }
+
+    #[test]
+    fn lines_read_back_and_hold_no_content() {
+        for outcome in Outcome::ALL {
+            for (pane, count) in [(None, None), (Some(7), Some(3)), (Some(0), None)] {
+                let e = entry(outcome, pane, count);
+                let line = format_line(&e);
+                assert_eq!(parse_line(&line), Some(e), "{line}");
+                assert_eq!(line.matches('\t').count(), 4 + usize::from(count.is_some()));
+            }
+        }
+        assert_eq!(
+            format_line(&entry(Outcome::Sent, Some(4), None)),
+            "2025-12-22T10:40:00Z\tsend-selection\tpane.send\t4\tsent\n"
+        );
+        for bad in [
+            "",
+            "2025-12-22T10:40:00Z\tBad\tpane.send\t4\tsent",
+            "2025-12-22T10:40:00Z\tx\tpane.write\t4\tsent",
+            "2025-12-22T10:40:00Z\tx\tpane.send\tfour\tsent",
+            "2025-12-22T10:40:00Z\tx\tpane.send\t4\tsent\t1\textra",
+            "2025-13-22T10:40:00Z\tx\tpane.send\t4\tsent",
+            "yesterday\tx\tpane.send\t4\tsent",
+        ] {
+            assert_eq!(parse_line(bad), None, "{bad}");
+        }
+        assert_eq!(parse_iso("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso("2000-03-01T12:00:00Z"), Some(951_912_000));
+    }
+
+    #[test]
+    fn the_log_survives_a_restart_and_can_be_cleared() {
+        let dir = TempDir::new();
+        let mut log = ActionLog::open(Some(dir.path()));
+        log.push(entry(Outcome::Held, Some(1), None));
+        log.push(entry(Outcome::Sent, Some(1), None));
+        drop(log);
+        let mut log = ActionLog::open(Some(dir.path()));
+        let outcomes: Vec<_> = log.entries().map(|e| e.outcome).collect();
+        assert_eq!(outcomes, vec![Outcome::Held, Outcome::Sent]);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.join(FILE_NAME))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        log.clear();
+        assert_eq!(log.entries().count(), 0);
+        drop(log);
+        assert_eq!(ActionLog::open(Some(dir.path())).entries().count(), 0);
+    }
+
+    #[test]
+    fn a_reopened_log_keeps_its_newest_readable_entries() {
+        let dir = TempDir::new();
+        let mut log = ActionLog::open(Some(dir.path()));
+        for i in 0..KEEP + 5 {
+            log.push(entry(Outcome::Ok, Some(i as u64), None));
+        }
+        drop(log);
+        // A line that was changed by hand (or cut off by a crash) is skipped.
+        let path = dir.join(FILE_NAME);
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("2025-12-22T10:40:00Z\tsend-selection\tpane.send\tseven\tsent\n");
+        text.push_str("garbage without tabs\n");
+        text.push_str(&format_line(&entry(Outcome::Held, Some(9_999), None)));
+        std::fs::write(&path, text).unwrap();
+        let log = ActionLog::open(Some(dir.path()));
+        assert_eq!(log.entries().count(), KEEP);
+        assert_eq!(log.entries().next().unwrap().pane, Some(6));
+        let newest = log.entries().next_back().unwrap();
+        assert_eq!((newest.outcome, newest.pane), (Outcome::Held, Some(9_999)));
+    }
+
+    #[test]
+    fn a_poisoned_log_still_takes_entries() {
+        let shared = ActionLog::open(None).shared();
+        let other = shared.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = other.lock().unwrap();
+            panic!("poison the lock");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        record(&shared, entry(Outcome::Refused, None, Some(2)));
+        let log = shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(log.entries().next().map(|e| e.count), Some(Some(2)));
+    }
+
+    #[test]
+    fn memory_keeps_the_newest_entries() {
+        let mut log = ActionLog::open(None);
+        for i in 0..KEEP + 10 {
+            log.push(entry(Outcome::Ok, Some(i as u64), None));
+        }
+        assert_eq!(log.entries().count(), KEEP);
+        assert_eq!(log.entries().next().unwrap().pane, Some(10));
+        let shared = ActionLog::open(None).shared();
+        record(&shared, entry(Outcome::Refused, None, None));
+        assert_eq!(shared.lock().unwrap().entries().count(), 1);
+    }
+}

@@ -59,3 +59,16 @@ args = ["-l"]
 cwd = ""
 scheme = "global"
 env = ["EDITOR=vim"]
+
+[meter]
+enabled = true
+interval_ms = 500
+items = ["cpu", "net:wlan0", "clock_other", "bogus"]
+clock = "local"
+vpn_interfaces = ["wg*"]
+net_interfaces = []
+disk_device = "nvme0n1"
+mount = "/home"
+temp_sensor = "coretemp/Package id 0"
+gpu_card = ""
+thresholds = ["cpu=60,85", "battery=25,10", "net=1,2"]

@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Wall-clock time for the interface: the calendar date of a Unix time (UTC), the offset of
+//! the local time zone, and "14:05" in UTC or local time. Shared by the clock of the
+//! performance meter, the start times of command blocks and the times of recordings, so they
+//! all show the same zone.
+//!
+//! The local offset comes from the C library (`localtime_r`, which reads `TZ` and
+//! `/etc/localtime`). Patina never changes its environment at run time, so the call is safe
+//! from any thread.
+
+/// Which time the clocks show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ClockZone {
+    /// Coordinated Universal Time (the default: the same for everyone on a call).
+    #[default]
+    Utc,
+    /// The computer's own time zone.
+    Local,
+}
+
+impl ClockZone {
+    pub fn id(self) -> &'static str {
+        match self {
+            ClockZone::Utc => "utc",
+            ClockZone::Local => "local",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "utc" => Some(ClockZone::Utc),
+            "local" => Some(ClockZone::Local),
+            _ => None,
+        }
+    }
+
+    /// The other zone.
+    pub fn other(self) -> Self {
+        match self {
+            ClockZone::Utc => ClockZone::Local,
+            ClockZone::Local => ClockZone::Utc,
+        }
+    }
+
+    /// Seconds east of UTC at `unix` (0 for UTC).
+    pub fn offset(self, unix: u64) -> i32 {
+        match self {
+            ClockZone::Utc => 0,
+            ClockZone::Local => local_offset(unix),
+        }
+    }
+}
+
+/// Date and time (UTC) of seconds since the epoch: year, month, day, hour, minute, second.
+pub fn civil(unix_secs: u64) -> (u64, u64, u64, u64, u64, u64) {
+    let days = unix_secs / 86_400;
+    let rest = unix_secs % 86_400;
+    // Days since 1970-01-01 to a calendar date (proleptic Gregorian, shifted to March).
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    (year, month, day, rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+/// Seconds since the epoch now (0 if the clock is before 1970).
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Offset of the local time zone from UTC at `unix`, in seconds east (0 if it is not known).
+pub fn local_offset(unix: u64) -> i32 {
+    let Ok(time) = libc::time_t::try_from(unix) else {
+        return 0;
+    };
+    // SAFETY: `tm` is plain old data, so all zeroes is a valid value; `localtime_r` only
+    // writes into it and reads `time`, both valid for the call. It is the thread-safe form.
+    let offset = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&time, &mut tm).is_null() {
+            return 0;
+        }
+        tm.tm_gmtoff
+    };
+    // Real offsets are within ±26 hours.
+    i32::try_from(offset)
+        .ok()
+        .filter(|offset| offset.abs() <= 26 * 3600)
+        .unwrap_or(0)
+}
+
+/// Hour and minute of `unix` shifted by `offset` seconds.
+pub fn hour_minute(unix: u64, offset: i32) -> (u8, u8) {
+    let shifted = (unix as i64).saturating_add(i64::from(offset)).max(0) as u64;
+    let (_, _, _, hour, minute, _) = civil(shifted);
+    (hour as u8, minute as u8)
+}
+
+/// `14:05` for `unix` shifted by `offset` seconds.
+pub fn fmt_hm(unix: u64, offset: i32) -> String {
+    let (hour, minute) = hour_minute(unix, offset);
+    format!("{hour:02}:{minute:02}")
+}
+
+/// `14:05:09` for `unix` shifted by `offset` seconds.
+pub fn fmt_hms(unix: u64, offset: i32) -> String {
+    let shifted = (unix as i64).saturating_add(i64::from(offset)).max(0) as u64;
+    let (_, _, _, hour, minute, second) = civil(shifted);
+    format!("{hour:02}:{minute:02}:{second:02}")
+}
+
+/// The short name shown next to a time: `UTC`, or the offset of local time like `+01`
+/// (`+05:30` where it is not whole hours).
+pub fn zone_caption(zone: ClockZone, unix: u64) -> String {
+    match zone {
+        ClockZone::Utc => "UTC".to_owned(),
+        ClockZone::Local => offset_caption(local_offset(unix)),
+    }
+}
+
+/// `+01`, `-03:30`, `+00` for an offset in seconds.
+pub fn offset_caption(offset: i32) -> String {
+    let sign = if offset < 0 { '-' } else { '+' };
+    let minutes = offset.unsigned_abs() / 60;
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+    if minutes == 0 {
+        format!("{sign}{hours:02}")
+    } else {
+        format!("{sign}{hours:02}:{minutes:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil_dates_are_right() {
+        assert_eq!(civil(0), (1970, 1, 1, 0, 0, 0));
+        // 2026-12-24T03:15:00Z
+        assert_eq!(civil(1_798_082_100), (2026, 12, 24, 3, 15, 0));
+        // A leap day.
+        assert_eq!(civil(951_782_400), (2000, 2, 29, 0, 0, 0));
+    }
+
+    #[test]
+    fn hours_and_minutes_follow_the_offset() {
+        let unix = 1_798_082_100; // 03:15 UTC
+        assert_eq!(fmt_hm(unix, 0), "03:15");
+        assert_eq!(fmt_hm(unix, 3600), "04:15");
+        // Newfoundland in winter, and the day before.
+        assert_eq!(fmt_hm(unix, -(3 * 3600 + 1800)), "23:45");
+        // India: half an hour.
+        assert_eq!(fmt_hm(unix, 5 * 3600 + 1800), "08:45");
+        // Midnight wraps.
+        assert_eq!(fmt_hm(unix + 20 * 3600 + 45 * 60, 0), "00:00");
+        // Before the epoch after the shift: clamped, no panic.
+        assert_eq!(fmt_hm(10, -3600), "00:00");
+        // With seconds.
+        assert_eq!(fmt_hms(unix + 9, 0), "03:15:09");
+        assert_eq!(fmt_hms(unix + 59, 5 * 3600 + 1800), "08:45:59");
+        assert_eq!(fmt_hms(10, -3600), "00:00:00");
+    }
+
+    #[test]
+    fn captions_name_the_zone() {
+        assert_eq!(zone_caption(ClockZone::Utc, 0), "UTC");
+        assert_eq!(offset_caption(3600), "+01");
+        assert_eq!(offset_caption(0), "+00");
+        assert_eq!(offset_caption(-(3 * 3600 + 1800)), "-03:30");
+        assert_eq!(offset_caption(5 * 3600 + 2700), "+05:45");
+    }
+
+    #[test]
+    fn zones_read_and_write_their_ids() {
+        for zone in [ClockZone::Utc, ClockZone::Local] {
+            assert_eq!(ClockZone::from_id(zone.id()), Some(zone));
+            assert_eq!(zone.other().other(), zone);
+        }
+        assert_eq!(ClockZone::from_id(" UTC "), Some(ClockZone::Utc));
+        assert_eq!(ClockZone::from_id("gmt"), None);
+        assert_eq!(ClockZone::Utc.offset(1_798_082_100), 0);
+        // The local offset is within the real range, whatever zone the machine has.
+        assert!(local_offset(1_798_082_100).abs() <= 26 * 3600);
+    }
+}

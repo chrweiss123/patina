@@ -109,9 +109,13 @@ pub enum Key {
     HostDialog,
     Picker,
     Palette,
+    /// The "Search in all panes" card.
+    AllSearch,
     PasteConfirm,
     RunConfirm,
     LinkConfirm,
+    /// The question before a snippet goes to panes it is not meant for.
+    SnippetScopeConfirm,
     /// The question before protected tabs are closed.
     CloseConfirm,
     WhatsNew,

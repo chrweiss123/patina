@@ -1,0 +1,821 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The "Performance meter" page of the settings dialog: the switch, the interval and the zone
+//! of the clock; which values are shown and in which order; their thresholds; and where the
+//! values come from (VPN and network interfaces, disk, mount point, sensor, graphics card).
+//!
+//! Switches, order and thresholds apply at once; the text fields after a pause in typing,
+//! when the page is left and when the dialog closes, like the other pages.
+
+use std::time::Instant;
+
+use iced::widget::{button, container, row, text};
+use iced::{Alignment, Element, Length, Subscription};
+
+use crate::clock::ClockZone;
+use crate::config::{meter_name_ok, MeterSettings, Settings, MAX_METER_PATTERNS};
+use crate::focus::{self, Spec};
+use crate::i18n::{fill, tr};
+use crate::icons::{self, Glyph};
+use crate::meter::collect::{gpu_cards, temp_sensors, VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA};
+use crate::meter::fs::{Fs, RealFs};
+use crate::meter::{self, view as meter_view, Item, INTERVAL_MS, MAX_ITEMS};
+use crate::settings_pages::{
+    button_of, muted, page, section, setting, step_targets, stepper, switch_with, SaveTimer,
+};
+use crate::settings_ui::Message;
+use crate::theme::{self, dim, ButtonKind};
+
+const FIELD_WIDTH: f32 = 260.0;
+
+/// The text fields of the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Vpn,
+    Net,
+    Disk,
+    Mount,
+    Temp,
+    Gpu,
+}
+
+impl Field {
+    const ALL: [Field; 6] = [
+        Field::Vpn,
+        Field::Net,
+        Field::Disk,
+        Field::Mount,
+        Field::Temp,
+        Field::Gpu,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Field::Vpn => "meter-vpn",
+            Field::Net => "meter-net",
+            Field::Disk => "meter-disk",
+            Field::Mount => "meter-mount",
+            Field::Temp => "meter-temp",
+            Field::Gpu => "meter-gpu",
+        }
+    }
+
+    /// The field's text for `settings`.
+    fn text_of(self, settings: &MeterSettings) -> String {
+        match self {
+            Field::Vpn => settings.vpn_interfaces.join(", "),
+            Field::Net => settings.net_interfaces.join(", "),
+            Field::Disk => settings.disk_device.clone(),
+            Field::Mount => settings.mount.clone(),
+            Field::Temp => settings.temp_sensor.clone(),
+            Field::Gpu => settings.gpu_card.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Msg {
+    Enabled(bool),
+    IntervalMs(u32),
+    Clock(ClockZone),
+    /// Show or hide an item (by its id).
+    Show(String, bool),
+    /// Move a shown item one place up (`true`) or down.
+    Move(String, bool),
+    /// Warn and critical threshold of an item.
+    Threshold(String, f32, f32),
+    Text(Field, String),
+    /// Timer while a text edit waits to be applied.
+    Tick(Instant),
+}
+
+pub struct State {
+    texts: [String; 6],
+    edited: bool,
+    pub save: SaveTimer,
+    /// What this machine has (read when the page opens).
+    interfaces: Vec<String>,
+    sensors: Vec<String>,
+    cards: Vec<(String, u16)>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl State {
+    pub fn new() -> Self {
+        Self {
+            texts: Default::default(),
+            edited: false,
+            save: SaveTimer::default(),
+            interfaces: Vec::new(),
+            sensors: Vec::new(),
+            cards: Vec::new(),
+        }
+    }
+
+    /// The page is shown: fill the fields and look at what this machine has (names only; no
+    /// sensor is read).
+    pub fn open(&mut self, settings: &Settings) {
+        self.open_with(settings, &RealFs);
+    }
+
+    fn open_with(&mut self, settings: &Settings, fs: &dyn Fs) {
+        let mut interfaces = fs.list("/sys/class/net");
+        interfaces.retain(|name| name != "lo" && meter::IfName::new(name).is_some());
+        interfaces.sort();
+        interfaces.truncate(32);
+        self.interfaces = interfaces;
+        self.sensors = temp_sensors(fs);
+        self.cards = gpu_cards(fs);
+        self.load(settings);
+    }
+
+    fn load(&mut self, settings: &Settings) {
+        for (slot, field) in self.texts.iter_mut().zip(Field::ALL) {
+            *slot = field.text_of(&settings.meter);
+        }
+        self.edited = false;
+        self.save.clear();
+    }
+
+    /// The config file changed from outside: show it unless the user is typing.
+    pub fn settings_reloaded(&mut self, settings: &Settings) {
+        if !self.save.pending() {
+            self.load(settings);
+        }
+    }
+
+    /// The settings with the pending text edits, if they change something. Text that cannot
+    /// be used keeps the old value (the field shows a hint).
+    pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
+        if !self.save.take() || !std::mem::take(&mut self.edited) {
+            return None;
+        }
+        let mut settings = current.clone();
+        let meter = &mut settings.meter;
+        for (text, field) in self.texts.iter().zip(Field::ALL) {
+            match field {
+                Field::Vpn => {
+                    if let Some(list) = patterns(text) {
+                        meter.vpn_interfaces = list;
+                    }
+                }
+                Field::Net => {
+                    if let Some(list) = patterns(text) {
+                        meter.net_interfaces = list;
+                    }
+                }
+                Field::Mount => {
+                    if mount_ok(text) {
+                        meter.mount = text.trim().to_owned();
+                    }
+                }
+                Field::Disk | Field::Temp | Field::Gpu => {
+                    let text = text.trim();
+                    if text.is_empty() || meter_name_ok(text) {
+                        let slot = match field {
+                            Field::Disk => &mut meter.disk_device,
+                            Field::Temp => &mut meter.temp_sensor,
+                            _ => &mut meter.gpu_card,
+                        };
+                        *slot = text.to_owned();
+                    }
+                }
+            }
+        }
+        (settings != *current).then_some(settings)
+    }
+
+    /// A timer exists only while an edit waits to be applied.
+    pub fn subscription(&self) -> Subscription<Msg> {
+        self.save.subscription(Msg::Tick)
+    }
+
+    /// Handles a page message; returns new settings to apply, if any.
+    pub fn update(&mut self, msg: Msg, current: &Settings) -> Option<Settings> {
+        let change = |change: &dyn Fn(&mut MeterSettings), this: &mut Self| {
+            let mut settings = this.flush(current).unwrap_or_else(|| current.clone());
+            change(&mut settings.meter);
+            (settings != *current).then_some(settings)
+        };
+        match msg {
+            Msg::Enabled(on) => change(&|m| m.enabled = on, self),
+            Msg::IntervalMs(ms) => change(
+                &|m| m.interval_ms = ms.clamp(INTERVAL_MS.1, INTERVAL_MS.2),
+                self,
+            ),
+            Msg::Clock(zone) => change(&|m| m.clock = zone, self),
+            Msg::Show(id, on) => change(&|m| show(m, &id, on), self),
+            Msg::Move(id, up) => change(&|m| move_item(m, &id, up), self),
+            Msg::Threshold(id, warn, crit) => change(&|m| set_threshold(m, &id, warn, crit), self),
+            Msg::Text(field, text) => {
+                if let Some(slot) = Field::ALL
+                    .iter()
+                    .position(|f| *f == field)
+                    .and_then(|index| self.texts.get_mut(index))
+                {
+                    *slot = text;
+                }
+                self.edited = true;
+                self.save.touch();
+                None
+            }
+            Msg::Tick(now) if self.save.due(now) => self.flush(current),
+            Msg::Tick(_) => None,
+        }
+    }
+}
+
+/// Comma-separated interface patterns; `None` if one cannot be used.
+fn patterns(text: &str) -> Option<Vec<String>> {
+    let list: Vec<String> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(String::from)
+        .collect();
+    (list.len() <= MAX_METER_PATTERNS && list.iter().all(|p| meter_name_ok(p))).then_some(list)
+}
+
+fn mount_ok(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with('/') && meter_name_ok(text)
+}
+
+/// The shown items as ids, the defaults if the list is empty.
+fn shown_ids(settings: &MeterSettings) -> Vec<String> {
+    meter::items(settings).iter().map(Item::id).collect()
+}
+
+fn show(settings: &mut MeterSettings, id: &str, on: bool) {
+    let mut ids = shown_ids(settings);
+    if on {
+        if !ids.iter().any(|shown| shown == id) && ids.len() < MAX_ITEMS {
+            ids.push(id.to_owned());
+        }
+    } else if ids.len() > 1 {
+        // The last value stays: an empty list means the defaults (the meter itself is switched
+        // off with "Show the performance meter").
+        ids.retain(|shown| shown != id);
+    }
+    settings.items = ids;
+}
+
+fn move_item(settings: &mut MeterSettings, id: &str, up: bool) {
+    let mut ids = shown_ids(settings);
+    if let Some(index) = ids.iter().position(|shown| shown == id) {
+        let other = if up {
+            index.checked_sub(1)
+        } else {
+            Some(index + 1).filter(|i| *i < ids.len())
+        };
+        if let Some(other) = other {
+            ids.swap(index, other);
+        }
+    }
+    settings.items = ids;
+}
+
+/// Stores the thresholds of `id`; equal to the defaults they are dropped (only changes are kept).
+fn set_threshold(settings: &mut MeterSettings, id: &str, warn: f32, crit: f32) {
+    let Some(defaults) = Item::from_id(id).and_then(|item| item.default_thresholds()) else {
+        return;
+    };
+    settings.thresholds.retain(|(key, _, _)| key != id);
+    let same = (warn - defaults.0).abs() < 1e-4 && (crit - defaults.1).abs() < 1e-4;
+    if !same {
+        settings.thresholds.push((id.to_owned(), warn, crit));
+    }
+}
+
+/// Step, highest value and decimals of an item's threshold steppers.
+fn threshold_steps(item: Item) -> (f32, f32, usize) {
+    match item {
+        Item::Load1 | Item::Load5 | Item::Load15 => (0.1, 10.0, 1),
+        Item::Temp | Item::GpuTemp => (5.0, 120.0, 0),
+        Item::SelfRam => (128.0, 65_536.0, 0),
+        Item::SelfCpu => (10.0, 999.0, 0),
+        _ => (5.0, 100.0, 0),
+    }
+}
+
+fn threshold_unit(item: Item) -> Option<&'static str> {
+    match item {
+        Item::Load1 | Item::Load5 | Item::Load15 => None,
+        Item::Temp | Item::GpuTemp => Some("°C"),
+        Item::SelfRam => Some("MiB"),
+        _ => Some("%"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// View
+// ---------------------------------------------------------------------------
+
+fn msg(msg: Msg) -> Message {
+    Message::Meter(msg)
+}
+
+pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let meter = &settings.meter;
+    let mut sections = vec![general_section(meter), items_section(state, meter)];
+    if meter::items(meter)
+        .iter()
+        .any(|item| item.default_thresholds().is_some())
+    {
+        sections.push(thresholds_section(meter));
+    }
+    sections.push(sources_section(state));
+    sections.push(muted(
+        tr("Only this computer is measured: Patina reads /proc and /sys and starts no programs. The meter pauses while Patina is minimised and samples every 5 s at most while no Patina window has the focus. On Wayland, minimising from the desktop is not reported; there the meter keeps the 5 s pace.")
+            .to_owned(),
+    ));
+    page(sections)
+}
+
+fn general_section(meter: &MeterSettings) -> Element<'_, Message> {
+    let seconds = meter.interval_ms as f32 / 1000.0;
+    let (down, up) = step_targets(
+        seconds,
+        0.5,
+        INTERVAL_MS.1 as f32 / 1000.0,
+        INTERVAL_MS.2 as f32 / 1000.0,
+    );
+    let to_msg = |s: f32| msg(Msg::IntervalMs((s * 1000.0).round() as u32));
+    let interval = stepper(
+        container(text(crate::i18n::decimal(format!("{seconds:.1}"))).size(dim::font_ui()))
+            .center_x(Length::Fixed(dim::scaled(40.0)))
+            .into(),
+        Some("s"),
+        down.map(to_msg),
+        up.map(to_msg),
+        false,
+    );
+    let zones = vec![
+        (ClockZone::Utc, tr("UTC").to_owned()),
+        (ClockZone::Local, tr("Local time").to_owned()),
+    ];
+    let clock = segmented_msg(zones, meter.clock);
+    section(
+        None,
+        vec![
+            setting(
+                tr("Show the performance meter").to_owned(),
+                Some(tr("Values of this computer in the header bar, between search and broadcast. A click shows the last minutes and the busiest processes.").to_owned()),
+                switch_with(meter.enabled, |on| msg(Msg::Enabled(on))),
+            ),
+            setting(
+                tr("Interval").to_owned(),
+                Some(tr("How often the values are read (0.5 to 60 s).").to_owned()),
+                interval,
+            ),
+            setting(tr("Clock").to_owned(), None, clock),
+        ],
+    )
+}
+
+/// The segmented control for the clock zone (it sends a page message, not a `Change`).
+pub(crate) fn segmented_msg<'a>(
+    options: Vec<(ClockZone, String)>,
+    selected: ClockZone,
+) -> Element<'a, Message> {
+    let group = focus::new_group();
+    let buttons = options.into_iter().map(|(zone, label)| {
+        let chosen = zone == selected;
+        let message = msg(Msg::Clock(zone));
+        let segment = button(text(label).size(dim::font_ui()))
+            .padding([dim::scaled(5.0), dim::space_l()])
+            .on_press(message.clone())
+            .style(theme::button_style_with_radius(
+                if chosen {
+                    ButtonKind::Soft
+                } else {
+                    ButtonKind::Ghost
+                },
+                dim::radius_button(),
+            ));
+        focus::control(
+            segment,
+            Spec::radio(group, chosen, message),
+            dim::radius_button(),
+        )
+    });
+    row(buttons).spacing(dim::space_xxs()).into()
+}
+
+fn icon_button<'a>(
+    glyph: Glyph,
+    help: &'static str,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    let size = dim::scaled(28.0);
+    let color = if message.is_some() {
+        theme::tokens().text_icon
+    } else {
+        theme::tokens().text_weak
+    };
+    let button =
+        button(container(icons::icon(glyph, color, dim::scaled(15.0))).center(Length::Fill))
+            .padding(0)
+            .width(size)
+            .height(size)
+            .on_press_maybe(message.clone())
+            .style(theme::button_style_with_radius(
+                ButtonKind::Ghost,
+                dim::radius_button(),
+            ));
+    let button = focus::control(button, Spec::press(message), dim::radius_button());
+    crate::tip::tip(button, tr(help), crate::tip::Position::Top)
+}
+
+fn items_section<'a>(state: &'a State, meter: &'a MeterSettings) -> Element<'a, Message> {
+    let shown = meter::items(meter);
+    let mut rows = Vec::new();
+    for (index, item) in shown.iter().enumerate() {
+        let id = item.id();
+        let controls = row![
+            icon_button(
+                Glyph::ChevronUp,
+                "Move up",
+                (index > 0).then(|| msg(Msg::Move(id.clone(), true))),
+            ),
+            icon_button(
+                Glyph::ChevronDown,
+                "Move down",
+                (index + 1 < shown.len()).then(|| msg(Msg::Move(id.clone(), false))),
+            ),
+            last_stays(
+                shown.len() == 1,
+                switch_with(true, {
+                    let id = id.clone();
+                    move |on| msg(Msg::Show(id.clone(), on))
+                }),
+            ),
+        ]
+        .spacing(dim::space_xs())
+        .align_y(Alignment::Center);
+        rows.push(item_row(*item, controls.into()));
+    }
+    for item in Item::ALL.into_iter().filter(|item| !shown.contains(item)) {
+        let id = item.id();
+        rows.push(item_row(
+            item,
+            switch_with(false, move |on| msg(Msg::Show(id.clone(), on))),
+        ));
+    }
+    let free: Vec<&String> = state
+        .interfaces
+        .iter()
+        .filter(|name| !shown.iter().any(|item| item.id() == format!("net:{name}")))
+        .collect();
+    if !free.is_empty() {
+        let buttons = free.into_iter().map(|name| {
+            button_of(
+                &format!("+ {name}"),
+                ButtonKind::Secondary,
+                Some(msg(Msg::Show(format!("net:{name}"), true))),
+            )
+        });
+        rows.push(setting(
+            tr("Network of one interface").to_owned(),
+            None,
+            row(buttons).spacing(dim::space_xs()).wrap().into(),
+        ));
+    }
+    section(Some(tr("Shown values")), rows)
+}
+
+/// The switch of the only value shown, with a tooltip why it stays on (see `show`).
+fn last_stays(last: bool, switch: Element<'_, Message>) -> Element<'_, Message> {
+    if !last {
+        return switch;
+    }
+    crate::tip::tip(
+        switch,
+        tr("At least one value stays shown; “Show the performance meter” switches the meter off."),
+        crate::tip::Position::Left,
+    )
+}
+
+fn item_row<'a>(item: Item, control: Element<'a, Message>) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let name = row![
+        icons::icon(meter_view::glyph(item), t.text_tertiary, dim::scaled(16.0)),
+        text(meter_view::label(item)).size(dim::font_ui())
+    ]
+    .spacing(dim::space_s())
+    .align_y(Alignment::Center);
+    row![container(name).width(Length::Fill), control]
+        .spacing(dim::space_xl())
+        .align_y(Alignment::Center)
+        .padding([dim::scaled(6.0), 0.0])
+        .into()
+}
+
+fn thresholds_section(meter: &MeterSettings) -> Element<'_, Message> {
+    let mut rows = vec![muted(
+        tr("Values reaching the first threshold turn copper, the second red. Load counts per CPU core; for the battery, below is worse.")
+            .to_owned(),
+    )];
+    for item in meter::items(meter) {
+        let Some((warn, crit)) = meter::thresholds(meter, item) else {
+            continue;
+        };
+        let (step, max, decimals) = threshold_steps(item);
+        let id = item.id();
+        let one = |value: f32, set: Box<dyn Fn(f32) -> Msg>| {
+            let (down, up) = step_targets(value, step, 0.0, max);
+            stepper(
+                container(
+                    text(crate::i18n::decimal(format!("{value:.decimals$}"))).size(dim::font_ui()),
+                )
+                .center_x(Length::Fixed(dim::scaled(48.0)))
+                .into(),
+                threshold_unit(item),
+                down.map(|v| msg(set(v))),
+                up.map(|v| msg(set(v))),
+                false,
+            )
+        };
+        let warn_id = id.clone();
+        let crit_id = id.clone();
+        let controls = row![
+            one(
+                warn,
+                Box::new(move |v| Msg::Threshold(warn_id.clone(), v, crit))
+            ),
+            one(
+                crit,
+                Box::new(move |v| Msg::Threshold(crit_id.clone(), warn, v))
+            ),
+        ]
+        .spacing(dim::space_s());
+        rows.push(item_row(item, controls.into()));
+    }
+    section(Some(tr("Thresholds")), rows)
+}
+
+fn sources_section(state: &State) -> Element<'_, Message> {
+    let text_field = |field: Field, placeholder: &str| {
+        let index = Field::ALL.iter().position(|f| *f == field).unwrap_or(0);
+        field_of(field, placeholder, &state.texts[index])
+    };
+    let problem = |field: Field, ok: bool| {
+        (!ok).then(|| {
+            (
+                field,
+                tr("This cannot be used; the last valid value stays."),
+            )
+        })
+    };
+    let index = |field: Field| Field::ALL.iter().position(|f| *f == field).unwrap_or(0);
+    let found = |items: Vec<String>| {
+        if items.is_empty() {
+            tr("Nothing found on this computer.").to_owned()
+        } else {
+            fill(tr("Found: {list}"), &[("list", &items.join(", "))])
+        }
+    };
+    let cards: Vec<String> = state
+        .cards
+        .iter()
+        .map(|(card, vendor)| {
+            let name = match *vendor {
+                VENDOR_AMD => "AMD",
+                VENDOR_NVIDIA => "NVIDIA",
+                VENDOR_INTEL => "Intel",
+                _ => "?",
+            };
+            format!("{card} ({name})")
+        })
+        .collect();
+    let problems = [
+        problem(
+            Field::Vpn,
+            patterns(&state.texts[index(Field::Vpn)]).is_some(),
+        ),
+        problem(
+            Field::Net,
+            patterns(&state.texts[index(Field::Net)]).is_some(),
+        ),
+        problem(Field::Mount, mount_ok(&state.texts[index(Field::Mount)])),
+    ];
+    let hint = |field: Field, normal: String| -> Option<String> {
+        problems
+            .iter()
+            .flatten()
+            .find(|(f, _)| *f == field)
+            .map(|(_, text)| (*text).to_owned())
+            .or(Some(normal))
+    };
+    section(
+        Some(tr("Sources")),
+        vec![
+            setting(
+                tr("VPN interfaces").to_owned(),
+                hint(Field::Vpn, tr("Patterns with * and ?, separated by commas. The VPN counts as connected while one of them is up.").to_owned()),
+                text_field(Field::Vpn, "cscotun*, tun*, wg*"),
+            ),
+            setting(
+                tr("Network interfaces").to_owned(),
+                hint(Field::Net, tr("Patterns the network value adds up. Empty: the physical interfaces.").to_owned()),
+                text_field(Field::Net, tr("Physical interfaces")),
+            ),
+            setting(
+                tr("Disk").to_owned(),
+                Some(tr("For the disk rate, e.g. nvme0n1. Empty: all disks.").to_owned()),
+                text_field(Field::Disk, tr("All disks")),
+            ),
+            setting(
+                tr("Mount point").to_owned(),
+                hint(Field::Mount, tr("Whose fill is shown.").to_owned()),
+                text_field(Field::Mount, "/"),
+            ),
+            setting(
+                tr("Temperature sensor").to_owned(),
+                Some(fill(
+                    tr("Empty: the CPU package. {found}"),
+                    &[("found", &found(state.sensors.clone()))],
+                )),
+                text_field(Field::Temp, tr("Automatic")),
+            ),
+            setting(
+                tr("Graphics card").to_owned(),
+                Some(fill(
+                    tr("Empty: found automatically. NVIDIA cards are read through the driver's NVML library, loaded only while a GPU value is shown. {found}"),
+                    &[("found", &found(cards))],
+                )),
+                text_field(Field::Gpu, tr("Automatic")),
+            ),
+        ],
+    )
+}
+
+fn field_of<'a>(field: Field, placeholder: &str, value: &str) -> Element<'a, Message> {
+    crate::settings_pages::field(
+        field.id(),
+        placeholder,
+        value,
+        move |text| msg(Msg::Text(field, text)),
+        Length::Fixed(dim::scaled(FIELD_WIDTH)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keymap::Keymap;
+    use crate::meter::fs::FakeFs;
+    use crate::settings_ui::{Category, Outcome, State as UiState};
+
+    fn apply(state: &mut State, msg: Msg, settings: &Settings) -> Settings {
+        state.update(msg, settings).expect("a change")
+    }
+
+    #[test]
+    fn switches_order_and_thresholds_apply_at_once() {
+        let mut state = State::new();
+        let mut settings = Settings::default();
+        state.open_with(&settings, &FakeFs::default());
+        settings = apply(&mut state, Msg::Enabled(true), &settings);
+        assert!(settings.meter.enabled);
+        settings = apply(&mut state, Msg::IntervalMs(100), &settings);
+        assert_eq!(settings.meter.interval_ms, 500, "limited");
+        settings = apply(&mut state, Msg::Clock(ClockZone::Local), &settings);
+        assert_eq!(settings.meter.clock, ClockZone::Local);
+        settings = apply(&mut state, Msg::Show("temp".into(), true), &settings);
+        assert_eq!(
+            settings.meter.items.last().map(String::as_str),
+            Some("temp")
+        );
+        settings = apply(&mut state, Msg::Move("temp".into(), true), &settings);
+        assert_eq!(settings.meter.items[5], "temp");
+        settings = apply(&mut state, Msg::Show("cpu".into(), false), &settings);
+        assert!(!settings.meter.items.contains(&"cpu".to_owned()));
+        // The first one cannot move up.
+        let first = settings.meter.items[0].clone();
+        assert_eq!(state.update(Msg::Move(first, true), &settings), None);
+        settings = apply(
+            &mut state,
+            Msg::Threshold("ram".into(), 60.0, 90.0),
+            &settings,
+        );
+        assert_eq!(
+            settings.meter.thresholds,
+            vec![("ram".to_owned(), 60.0, 90.0)]
+        );
+        // Back to the defaults: nothing is kept.
+        settings = apply(
+            &mut state,
+            Msg::Threshold("ram".into(), 80.0, 95.0),
+            &settings,
+        );
+        assert!(settings.meter.thresholds.is_empty());
+        // Items without thresholds take none.
+        assert_eq!(
+            state.update(Msg::Threshold("net".into(), 1.0, 2.0), &settings),
+            None
+        );
+    }
+
+    #[test]
+    fn the_last_shown_value_cannot_be_switched_off() {
+        let mut meter = MeterSettings {
+            items: vec!["clock".into()],
+            ..MeterSettings::default()
+        };
+        show(&mut meter, "clock", false);
+        assert_eq!(meter::items(&meter), [Item::Clock]);
+        // With two, one can go.
+        show(&mut meter, "ram", true);
+        show(&mut meter, "clock", false);
+        assert_eq!(meter::items(&meter), [Item::Ram]);
+    }
+
+    #[test]
+    fn text_fields_apply_after_typing_and_bad_text_keeps_the_old_value() {
+        let mut state = State::new();
+        let settings = Settings::default();
+        state.open_with(&settings, &FakeFs::default());
+        assert_eq!(state.texts[0], "cscotun*, tun*, wg*");
+        assert_eq!(
+            state.update(Msg::Text(Field::Vpn, "wg*, ppp0".into()), &settings),
+            None
+        );
+        assert_eq!(state.subscription().units(), 1);
+        let _ = state.update(Msg::Text(Field::Mount, "relative".into()), &settings);
+        let _ = state.update(Msg::Text(Field::Disk, " nvme0n1 ".into()), &settings);
+        let flushed = state.flush(&settings).unwrap();
+        assert_eq!(flushed.meter.vpn_interfaces, ["wg*", "ppp0"]);
+        assert_eq!(flushed.meter.mount, "/", "a relative path is not used");
+        assert_eq!(flushed.meter.disk_device, "nvme0n1");
+        assert_eq!(state.flush(&flushed), None, "nothing waits any more");
+        // A reload refills the fields unless the user is typing.
+        let mut outside = flushed.clone();
+        outside.meter.mount = "/home".into();
+        state.settings_reloaded(&outside);
+        assert_eq!(state.texts[3], "/home");
+    }
+
+    #[test]
+    fn the_dialog_wires_the_page_in() {
+        let mut ui = UiState::with_hosts(crate::settings_hosts::State::with_paths(None, None));
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        assert_eq!(
+            ui.update(Message::Select(Category::Meter), &settings, &keymap),
+            Outcome::Nothing
+        );
+        let Outcome::Apply(settings) = ui.update(msg(Msg::Enabled(true)), &settings, &keymap)
+        else {
+            panic!("expected Apply");
+        };
+        assert!(settings.meter.enabled);
+        let _ = ui.update(
+            msg(Msg::Text(Field::Gpu, "card0".into())),
+            &settings,
+            &keymap,
+        );
+        assert_eq!(
+            ui.finish(&settings).map(|s| s.meter.gpu_card),
+            Some("card0".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_page_builds_in_every_scheme_scale_and_language() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        let fs = FakeFs::with(&[
+            ("/sys/class/net/eth0/flags", "0x1003"),
+            ("/sys/class/net/lo/flags", "0x9"),
+            ("/sys/class/hwmon/hwmon0/name", "coretemp"),
+            ("/sys/class/hwmon/hwmon0/temp1_input", "50000"),
+            ("/sys/class/drm/card0/device/vendor", "0x8086"),
+        ]);
+        let mut settings = Settings::default();
+        settings.meter.enabled = true;
+        settings.meter.items = Item::ALL.iter().map(Item::id).collect();
+        for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+            crate::i18n::set_language(language);
+            for scheme in [Scheme::PatinaDark, Scheme::PatinaLight] {
+                colors::set_scheme(scheme);
+                for scale in [70, 200] {
+                    dim::with_ui_scale(scale, || {
+                        let mut state = State::new();
+                        state.open_with(&settings, &fs);
+                        assert_eq!(state.interfaces, ["eth0"]);
+                        let _ = view(&state, &settings);
+                        let _ = state.update(Msg::Text(Field::Mount, "x".into()), &settings);
+                        let _ = view(&state, &Settings::default());
+                    });
+                }
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+}

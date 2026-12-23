@@ -4,7 +4,9 @@
 //! with Patina's configuration and event listener (`session.rs`: OSC 52 off), the
 //! command blocks (`blocks.rs`), and what the GUI does with the events and the grid
 //! afterwards (titles, colour and size answers, finished commands, OSC 8 links, the
-//! prompt's `user@host` and its colour, also through a resize).
+//! prompt's `user@host` and its colour, also through a resize), and the images of the kitty
+//! graphics protocol and Sixel (`graphics/`: decoded, stored and stamped on the grid, with
+//! small limits so they are reached).
 //!
 //! The event loop of the core is replaced by a copy of its read/parse cycle (the same
 //! as in the tests of `tap.rs`), so everything runs on one thread and the input alone
@@ -24,9 +26,10 @@ use alacritty_terminal::vte::ansi::{Processor, Rgb, StdSyncHandler};
 use iced::futures::channel::mpsc::{self, UnboundedReceiver};
 
 use crate::blocks;
+use crate::graphics;
 use crate::hyperlinks;
 use crate::links;
-use crate::osc133::Mark;
+use crate::osc133::{Found, Scanner};
 use crate::session::{self, GridSize, Listener, PaneId, Session, TermOptions};
 use crate::tap::{Sink, TapReader};
 
@@ -39,17 +42,37 @@ const SCROLLBACK: usize = 200;
 const MAX_PASSES: usize = 100_000;
 /// Longest title the GUI keeps (`MAX_TITLE_CHARS` in `session.rs`).
 const MAX_TITLE_CHARS: usize = 128;
+/// Image limits of the harness: small, so the fuzzer reaches them.
+pub(crate) const IMAGE_LIMITS: graphics::Limits = graphics::Limits {
+    max_side: 300,
+    max_pixels: 128 * 128,
+    max_pending: 128 * 128 * 4 + 64,
+    png_alloc: 1 << 20,
+    pane_budget: 4 * 128 * 128 * 4,
+    global_budget: 6 * 128 * 128 * 4,
+    max_images: 8,
+    max_placements: 16,
+    max_rows: 50,
+};
+
+/// The image memory of the harness (the program's own counter is left alone).
+static IMAGE_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// State shared by the harness and its sink.
 struct World {
     term: Arc<FairMutex<Term<Listener>>>,
     blocks: blocks::Shared,
+    images: graphics::Shared,
+    /// Replies to image commands, in order.
+    replies: RefCell<Vec<String>>,
     /// The PTY: the pieces it still delivers, one per read.
     pipe: RefCell<VecDeque<Vec<u8>>>,
     /// The loop holds the terminal (a mark must not be recorded then).
     held: Cell<bool>,
     /// Another pass was asked for.
     wake: Cell<bool>,
+    /// The image command being "decoded" (done at once here; applied in the next pass).
+    decoded: RefCell<Option<graphics::Prepared>>,
     /// Everything the parser got, in order.
     parsed: RefCell<Vec<u8>>,
 }
@@ -77,16 +100,52 @@ impl Read for Pipe {
 struct FuzzSink(Rc<World>);
 
 impl Sink for FuzzSink {
-    fn resolve(&mut self, mark: Mark, at: Instant) {
+    fn resolve(&mut self, found: Found, at: Instant, _place: bool) {
         // With the real event loop this would wait for the lock forever.
         assert!(
             !self.0.held.get(),
             "a mark is recorded while the event loop holds the terminal"
         );
-        let term = self.0.term.lock_unfair();
-        // A panic in there is caught in the program (blocks are switched off for the pane);
-        // under the fuzzer it aborts and is reported, which is what we want to see.
-        blocks::record_guarded(&self.0.blocks, &term, mark, at);
+        match found {
+            Found::Mark(mark) => {
+                let term = self.0.term.lock_unfair();
+                // A panic in there is caught in the program (blocks are switched off for the
+                // pane); under the fuzzer it aborts and is reported, which is what we want.
+                blocks::record_guarded(&self.0.blocks, &term, mark, at);
+            }
+            // Images go through `start_decode`.
+            Found::Graphics(_) => {}
+        }
+    }
+
+    fn start_decode(&mut self, cut: graphics::Cut) -> bool {
+        let prepared = graphics::prepare(cut, &IMAGE_LIMITS);
+        assert!(
+            self.0.decoded.replace(Some(prepared)).is_none(),
+            "one image at a time"
+        );
+        // The decoder asks for a pass when it is done.
+        self.0.wake.set(true);
+        true
+    }
+
+    fn finish_decode(&mut self, place: bool) -> bool {
+        assert!(
+            !self.0.held.get(),
+            "an image is placed while the event loop holds the terminal"
+        );
+        let prepared = self.0.decoded.take().expect("an image being decoded");
+        let mut term = self.0.term.lock_unfair();
+        // As `graphics::apply_guarded`, without catching a panic.
+        if let Some(reply) = graphics::apply(&self.0.images, &mut term, prepared, place) {
+            crate::graphics::kitty::check_reply(&reply);
+            self.0.replies.borrow_mut().push(reply);
+        }
+        true
+    }
+
+    fn abandon_decode(&mut self) {
+        self.0.decoded.take();
     }
 
     fn request_pass(&mut self) {
@@ -97,11 +156,17 @@ impl Sink for FuzzSink {
         self.0.wake.set(false);
     }
 
-    fn try_resolve(&mut self, mark: Mark, at: Instant) -> bool {
-        let Some(term) = self.0.term.try_lock_unfair() else {
-            return false;
-        };
-        blocks::record_guarded(&self.0.blocks, &term, mark, at);
+    fn try_resolve(&mut self, found: Found, at: Instant, _place: bool) -> bool {
+        match found {
+            Found::Mark(mark) => {
+                let Some(term) = self.0.term.try_lock_unfair() else {
+                    return false;
+                };
+                blocks::record_guarded(&self.0.blocks, &term, mark, at);
+            }
+            // After the child has ended there is no pass to place an image in.
+            Found::Graphics(_) => return false,
+        }
         true
     }
 
@@ -213,15 +278,24 @@ pub fn terminal(data: &[u8]) {
     let mut session = Session::idle(1, size, (8, 16), tx, options);
     blocks::lock(session.blocks()).set_scrollback(SCROLLBACK);
 
+    let images = graphics::Shared::with_limits(
+        graphics::PolicySetting::default(),
+        IMAGE_LIMITS,
+        &IMAGE_BYTES,
+    );
     let world = Rc::new(World {
         term: session.term.clone(),
         blocks: session.blocks().clone(),
+        images: images.clone(),
+        replies: RefCell::new(Vec::new()),
         pipe: RefCell::new(stream.chunks(piece).map(<[u8]>::to_vec).collect()),
         held: Cell::new(false),
         wake: Cell::new(false),
+        decoded: RefCell::new(None),
         parsed: RefCell::new(Vec::with_capacity(stream.len())),
     });
-    let mut reader = TapReader::new(Pipe(world.clone()), FuzzSink(world.clone()));
+    let mut reader = TapReader::new(Pipe(world.clone()), FuzzSink(world.clone()))
+        .with_scanner(Scanner::with_images(images.clone()));
     if exited {
         reader.finish();
     }
@@ -242,10 +316,13 @@ pub fn terminal(data: &[u8]) {
         handle_events(&mut rx, &session);
         passes += 1;
     }
+    // The terminal got the stream unchanged, apart from the ends and begins of synchronized
+    // updates the tap adds around an image inside one.
     assert!(
-        *world.parsed.borrow() == stream,
+        strip_splits(&world.parsed.borrow(), stream) == stream,
         "the terminal did not get the stream unchanged"
     );
+    check_images(&world.images, &*session.term.lock(), size);
 
     // The prompt's user@host, as the app reads it after output and colours it.
     let mut prompt = crate::userhost::Tracker::default();
@@ -256,7 +333,7 @@ pub fn terminal(data: &[u8]) {
     let ids = {
         let term = session.term.lock();
         let mut blocks = blocks::lock(session.blocks());
-        let _ = blocks.plan_for(&*term);
+        let _ = blocks.plan_for(&*term, Some(crate::clock::ClockZone::Utc));
         // The finished blocks on screen, found the way the context menu finds them (`view.rs`).
         let top = blocks.viewport_top(&*term);
         let mut ids: Vec<blocks::BlockId> = (0..size.lines as i64)
@@ -294,7 +371,14 @@ pub fn terminal(data: &[u8]) {
         let _ = session.block_output(id, 64 * 1024);
     }
     session.select_all();
-    let _ = session.selection_text();
+    let _ = session.copy_text(false);
+    // Without prompts: never more text than the plain copy (only prompts and spaces go).
+    if let (Some(stripped), Some(plain)) = (session.copy_text(true), session.copy_text(false)) {
+        assert!(
+            stripped.len() <= plain.len(),
+            "copying without prompts added text"
+        );
+    }
 
     // A resize to another width, looked at right before and after as the app does it
     // (`resize_grid` in `main.rs`): the prompt's name is found again in the rewrapped rows.
@@ -320,5 +404,56 @@ fn check_tints<T>(prompt: &crate::userhost::Tracker, term: &Term<T>, size: GridS
             tint.row < size.lines && tint.first < tint.last && tint.last <= size.columns,
             "a coloured name outside the grid: {tint:?}"
         );
+    }
+}
+
+/// `parsed` without the pairs `CSI ? 2026 l` `CSI ? 2026 h` the tap adds after an image
+/// inside a synchronized update (where `stream` has no such pair).
+fn strip_splits(parsed: &[u8], stream: &[u8]) -> Vec<u8> {
+    const SPLIT: &[u8] = b"\x1b[?2026l\x1b[?2026h";
+    let mut out = Vec::with_capacity(stream.len());
+    let mut i = 0;
+    while i < parsed.len() {
+        let rest = stream.get(out.len()..).unwrap_or_default();
+        if parsed[i..].starts_with(SPLIT) && !rest.starts_with(SPLIT) {
+            i += SPLIT.len();
+            continue;
+        }
+        out.push(parsed[i]);
+        i += 1;
+    }
+    out
+}
+
+/// The image stamps on the grid name placements inside the grid, and memory stays in bounds.
+fn check_images<T>(images: &graphics::Shared, term: &Term<T>, size: GridSize) {
+    use alacritty_terminal::grid::Dimensions;
+    use alacritty_terminal::index::{Column, Line};
+    let mut store = images.store();
+    assert!(
+        store.bytes() <= IMAGE_LIMITS.pane_budget,
+        "over the pane budget"
+    );
+    assert!(IMAGE_BYTES.load(std::sync::atomic::Ordering::Relaxed) <= IMAGE_LIMITS.global_budget);
+    assert!(store.image_count() <= IMAGE_LIMITS.max_images);
+    assert!(store.placement_count() <= IMAGE_LIMITS.max_placements);
+    let grid = term.grid();
+    for line in 0..size.lines as i32 {
+        for col in 0..grid.columns() {
+            let Some(link) = grid[Line(line)][Column(col)].hyperlink() else {
+                continue;
+            };
+            if let Some((placement, row, col0)) = graphics::parse_uri(link.uri()) {
+                assert!(col0 <= col, "an image cell left of its start");
+                if let Some((placement, image)) = store.lookup(placement) {
+                    assert!(row <= IMAGE_LIMITS.max_rows);
+                    assert!(
+                        image.width <= IMAGE_LIMITS.max_side
+                            && image.height <= IMAGE_LIMITS.max_side
+                    );
+                    assert!(placement.size.0 > 0.0 && placement.size.1 > 0.0);
+                }
+            }
+        }
     }
 }

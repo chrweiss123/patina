@@ -19,6 +19,7 @@ use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use iced::futures::channel::mpsc::UnboundedSender;
 
 use crate::blocks::{self, BlockId, FinishedBlock};
+use crate::graphics;
 use crate::recorder;
 use crate::tap::{LoopEnd, TapPty};
 
@@ -35,7 +36,7 @@ const MAX_TITLE_CHARS: usize = 128;
 pub const DEFAULT_SCROLLBACK_LINES: usize = crate::config::DEFAULT_SCROLLBACK_LINES as usize;
 
 /// The terminal options that can change while sessions are running.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TermOptions {
     /// Lines of history kept per session.
     pub scrollback_lines: usize,
@@ -43,6 +44,10 @@ pub struct TermOptions {
     /// a requested shape wins while it is active, and resetting it (`CSI 0 q`)
     /// returns to this default.
     pub default_cursor_shape: CursorShape,
+    /// Whether programs may show images (kitty graphics, Sixel), locally and over ssh.
+    pub images: graphics::PolicySetting,
+    /// The characters that end a word for a double click (see `extras::Extras::separators`).
+    pub word_separators: String,
 }
 
 impl Default for TermOptions {
@@ -50,15 +55,18 @@ impl Default for TermOptions {
         Self {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             default_cursor_shape: CursorShape::Block,
+            images: graphics::PolicySetting::default(),
+            word_separators: alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS.to_owned(),
         }
     }
 }
 
 impl TermOptions {
     /// The terminal core's configuration for these options.
-    fn config(self) -> Config {
+    fn config(&self) -> Config {
         Config {
             scrolling_history: self.scrollback_lines,
+            semantic_escape_chars: self.word_separators.clone(),
             // Blinking is handled by the GUI (see `terminal_settings`), not by the core.
             default_cursor_style: CursorStyle {
                 shape: self.default_cursor_shape,
@@ -80,9 +88,43 @@ pub struct Listener {
     wakeup_pending: Arc<AtomicBool>,
     /// How the child ended, once it has (see `Session::exit`).
     exit: Arc<Mutex<Option<Option<i32>>>>,
+    /// The pane's images (whether Sixel is offered in the answer to DA1).
+    images: graphics::Shared,
+    /// Bells and progress reports waiting for the GUI.
+    signals: Arc<Signals>,
+}
+
+/// What the terminal reported that the GUI picks up when it gets to it: whether the bell rang
+/// (one event however often it rings until then) and the progress a program reported.
+#[derive(Default)]
+pub struct Signals {
+    /// A bell is in flight and has not been handled by the GUI yet.
+    bell_pending: AtomicBool,
+    /// The pane's progress (see `progress.rs`) and whether it changed since the GUI looked.
+    progress: Mutex<(Option<crate::progress::Progress>, bool)>,
 }
 
 impl Listener {
+    /// A program reported its progress: kept for the GUI, which is woken if it changed.
+    pub fn report_progress(&self, update: crate::progress::Update) {
+        let changed = {
+            let mut slot = self
+                .signals
+                .progress
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let next = update.apply(slot.0);
+            let changed = next != slot.0;
+            if changed {
+                *slot = (next, true);
+            }
+            changed
+        };
+        if changed {
+            self.send_event(Event::Wakeup);
+        }
+    }
+
     /// Remembers the end of the child before the event goes out, so the GUI can
     /// tell an exit of the current session from a late one of a replaced session.
     /// The first report wins: `ChildExit` (with the status) comes before `Exit`.
@@ -103,11 +145,24 @@ impl EventListener for Listener {
         match event {
             // Security: programs may neither read nor write the clipboard.
             Event::ClipboardStore(..) | Event::ClipboardLoad(..) => {}
+            // Coalesce bells: a program ringing in a loop sends one until the GUI handled it.
+            Event::Bell => {
+                if !self.signals.bell_pending.swap(true, Ordering::AcqRel) {
+                    let _ = self.tx.unbounded_send((self.id, Event::Bell));
+                }
+            }
             // Coalesce wakeups: with heavy output one redraw per pass is enough.
             Event::Wakeup => {
                 if !self.wakeup_pending.swap(true, Ordering::AcqRel) {
                     let _ = self.tx.unbounded_send((self.id, Event::Wakeup));
                 }
+            }
+            // The core's answer to "which features?" (DA1): Sixel is announced (feature 4)
+            // where the pane shows images, as programs such as lsix look for it.
+            Event::PtyWrite(text) if text == DA1 && self.images.allowed_now() => {
+                let _ = self
+                    .tx
+                    .unbounded_send((self.id, Event::PtyWrite(DA1_SIXEL.to_owned())));
             }
             other => {
                 // Only fails if the GUI has already shut down.
@@ -116,6 +171,10 @@ impl EventListener for Listener {
         }
     }
 }
+
+/// The terminal core's answer to DA1, and the same with Sixel.
+const DA1: &str = "\x1b[?6c";
+const DA1_SIXEL: &str = "\x1b[?6;4c";
 
 /// Size of the grid in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +206,10 @@ pub struct Session {
     exit: Arc<Mutex<Option<Option<i32>>>>,
     /// The command blocks the shell integration reports (see `blocks.rs`).
     blocks: blocks::Shared,
+    /// The images programs showed (see `graphics/`).
+    images: graphics::Shared,
+    /// Bells and progress reports waiting to be picked up.
+    signals: Arc<Signals>,
     /// Where the PTY reader hands its bytes while the output is recorded (see `recorder.rs`).
     recorder_slot: Arc<recorder::Slot>,
     /// The recording of this session's output, while one runs (or has ended by itself).
@@ -192,7 +255,9 @@ impl Session {
         options: TermOptions,
         extra_env: &[(String, String)],
     ) -> io::Result<Self> {
-        let (term, listener, wakeup_pending, exit) = new_term(id, size, tx, options);
+        let scrollback_lines = options.scrollback_lines;
+        let (term, listener, wakeup_pending, exit, images, signals) =
+            new_term(id, size, tx, options);
         let mut env = HashMap::from([
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
@@ -219,9 +284,11 @@ impl Session {
         let window_size = window_size(size, cell);
         let pty = tty::new(&pty_options, window_size, id)?;
         let child_pid = pty.child().id();
+        images.set_child(child_pid);
+        images.set_cell(cell.0, cell.1);
 
         let blocks = blocks::shared();
-        blocks::lock(&blocks).set_scrollback(options.scrollback_lines);
+        blocks::lock(&blocks).set_scrollback(scrollback_lines);
         let wake = listener.clone();
         let recorder_slot = recorder::Slot::new(move || wake.send_event(Event::Wakeup));
         let loop_ended = Arc::new(AtomicBool::new(false));
@@ -231,6 +298,7 @@ impl Session {
             pty,
             term.clone(),
             blocks.clone(),
+            images.clone(),
             listener.clone(),
             recorder_slot.clone(),
             end,
@@ -254,6 +322,8 @@ impl Session {
             window_size,
             exit,
             blocks,
+            images,
+            signals,
             recorder_slot,
             recording: None,
             loop_ended: Some(loop_ended),
@@ -270,7 +340,8 @@ impl Session {
         tx: UnboundedSender<(PaneId, Event)>,
         options: TermOptions,
     ) -> Self {
-        let (term, _listener, wakeup_pending, exit) = new_term(id, size, tx, options);
+        let (term, _listener, wakeup_pending, exit, images, signals) =
+            new_term(id, size, tx, options);
         Self {
             term,
             io: None,
@@ -278,6 +349,8 @@ impl Session {
             window_size: window_size(size, cell),
             exit,
             blocks: blocks::shared(),
+            images,
+            signals,
             recorder_slot: recorder::Slot::new(|| {}),
             recording: None,
             loop_ended: None,
@@ -327,6 +400,18 @@ impl Session {
         let mut term = self.term.lock();
         term.set_options(options.config());
         blocks::lock(&self.blocks).set_scrollback(options.scrollback_lines);
+        drop(term);
+        self.images.set_policy(options.images);
+    }
+
+    /// The pane was opened for a host: its images follow the setting for ssh panes.
+    pub fn set_remote(&self, remote: bool) {
+        self.images.set_remote(remote);
+    }
+
+    /// The images of this session (lock order: the terminal first).
+    pub fn images(&self) -> &graphics::Shared {
+        &self.images
     }
 
     /// Whether this session's output can be recorded (it has a process).
@@ -343,7 +428,7 @@ impl Session {
     /// session or while a recording exists.
     pub fn start_recording(
         &mut self,
-        out: Box<dyn std::io::Write + Send>,
+        out: Box<dyn recorder::Output>,
         header: String,
     ) -> io::Result<()> {
         if self.io.is_none() || self.recording.is_some() {
@@ -476,15 +561,7 @@ impl Session {
     /// Reads `tpgid` from `/proc/<shell>/stat`, then `/proc/<tpgid>/cmdline`.
     /// `None` if the processes are gone or the files cannot be read.
     pub fn foreground_command(&self) -> Option<Vec<String>> {
-        let stat =
-            std::fs::read_to_string(format!("/proc/{}/stat", self.io.as_ref()?.child_pid)).ok()?;
-        let pgid = foreground_pgid(&stat)?;
-        let file = std::fs::File::open(format!("/proc/{pgid}/cmdline")).ok()?;
-        let mut raw = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CMDLINE_BYTES), &mut raw)
-            .ok()?;
-        let argv = split_cmdline(&raw);
-        (!argv.is_empty()).then_some(argv)
+        foreground_argv(self.io.as_ref()?.child_pid)
     }
 
     /// Current size in cells and pixels.
@@ -498,6 +575,48 @@ impl Session {
         // before that wake-up (such as `loop_ended`), even when that wake-up was not sent
         // because an earlier one was still pending.
         self.wakeup_pending.swap(false, Ordering::AcqRel);
+    }
+
+    /// The GUI has handled the last bell; the next one may be reported again.
+    pub fn bell_handled(&self) {
+        self.signals.bell_pending.store(false, Ordering::Release);
+    }
+
+    /// The progress a program reported, if it changed since the last call (`Some(None)`: it
+    /// was cleared).
+    pub fn take_progress(&self) -> Option<Option<crate::progress::Progress>> {
+        let mut slot = self
+            .signals
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut slot.1).then_some(slot.0)
+    }
+
+    /// Forgets the progress (the command ended, or the extra was switched off).
+    pub fn clear_progress(&self) {
+        let mut slot = self
+            .signals
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = (None, false);
+    }
+
+    /// The name of the program in the foreground of the PTY when it is not the session's own
+    /// process (the shell, or the program a host pane was started with): `Some(name)` while,
+    /// say, `vim` or `sleep` runs in the shell. Read from `/proc` (the terminal's foreground
+    /// process group, then its `comm`); `None` when the shell itself is in front, the
+    /// session has no process, or nothing can be read.
+    pub fn foreground_job(&self) -> Option<String> {
+        let child = self.io.as_ref()?.child_pid;
+        let stat = std::fs::read_to_string(format!("/proc/{child}/stat")).ok()?;
+        let pgid = foreground_pgid(&stat)?;
+        if pgid == child {
+            return None;
+        }
+        let comm = std::fs::read_to_string(format!("/proc/{pgid}/comm")).unwrap_or_default();
+        Some(job_name(&comm))
     }
 
     /// Scrolls the view (positive = into the history, negative = towards the end).
@@ -589,12 +708,61 @@ impl Session {
         (row < grid.screen_lines()).then_some((row, point.column.0))
     }
 
-    /// Selected text, `None` if the selection is empty.
+    /// Selected text, `None` if the selection is empty. Hidden cells (SGR 8) are copied as
+    /// blanks (see `selection_text.rs`).
+    #[cfg(test)]
     pub fn selection_text(&self) -> Option<String> {
-        self.term
-            .lock()
-            .selection_to_string()
-            .filter(|text| !text.is_empty())
+        self.copy_text(false)
+    }
+
+    /// Selected text as it is copied; `strip_prompts` ("Copy without prompts") leaves out the
+    /// prompts of command blocks and the spaces at line ends.
+    pub fn copy_text(&self, strip_prompts: bool) -> Option<String> {
+        let term = self.term.lock();
+        if strip_prompts {
+            let prompts = blocks::lock(&self.blocks).prompt_regions(&term);
+            crate::selection_text::selection_text(&term, Some(&prompts))
+        } else {
+            crate::selection_text::selection_text(&term, None)
+        }
+    }
+
+    /// What the pane shows as text, for a plugin allowed to read the screen: one line per row
+    /// (without trailing blanks), hidden text (SGR 8) and image cells as blanks, at most `max`
+    /// bytes (cut at a line end; a line that alone is longer is cut at a character).
+    pub fn screen_text(&self, max: usize) -> String {
+        use alacritty_terminal::term::cell::Flags;
+
+        let term = self.term.lock();
+        let grid = term.grid();
+        let mut out = String::new();
+        let offset = grid.display_offset() as i32;
+        for line in 0..grid.screen_lines() {
+            let row = &grid[Line(line as i32 - offset)];
+            let mut text = String::new();
+            for col in 0..grid.columns() {
+                let cell = &row[Column(col)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let hidden = cell.flags.contains(Flags::HIDDEN) || crate::search::under_image(cell);
+                text.push(if hidden || cell.c == '\0' {
+                    ' '
+                } else {
+                    cell.c
+                });
+            }
+            let text = text.trim_end();
+            if out.len() + text.len() + 1 > max {
+                if out.is_empty() {
+                    out.push_str(crate::plugin::api::cut(text, max));
+                }
+                break;
+            }
+            out.push_str(text);
+            out.push('\n');
+        }
+        out
     }
 
     /// Visible content as text (one line per grid row, without trailing whitespace).
@@ -635,6 +803,8 @@ type NewTerm = (
     Listener,
     Arc<AtomicBool>,
     Arc<Mutex<Option<Option<i32>>>>,
+    graphics::Shared,
+    Arc<Signals>,
 );
 
 /// The terminal state with its listener, shared by running and idle sessions.
@@ -646,18 +816,22 @@ fn new_term(
 ) -> NewTerm {
     let wakeup_pending = Arc::new(AtomicBool::new(false));
     let exit = Arc::new(Mutex::new(None));
+    let images = graphics::Shared::new(options.images);
+    let signals = Arc::new(Signals::default());
     let listener = Listener {
         id,
         tx,
         wakeup_pending: wakeup_pending.clone(),
         exit: exit.clone(),
+        images: images.clone(),
+        signals: signals.clone(),
     };
     let term = Arc::new(FairMutex::new(Term::new(
         options.config(),
         &size,
         listener.clone(),
     )));
-    (term, listener, wakeup_pending, exit)
+    (term, listener, wakeup_pending, exit, images, signals)
 }
 
 /// Environment variables of the startup notification (X11 or Wayland, xdg-activation).
@@ -683,6 +857,18 @@ pub fn clear_startup_env() {
 /// Upper bound for a foreground command line read from `/proc`.
 const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
 
+/// Command line of the foreground process group of the terminal whose shell is `child_pid`
+/// (see [`Session::foreground_command`]).
+pub fn foreground_argv(child_pid: u32) -> Option<Vec<String>> {
+    let stat = std::fs::read_to_string(format!("/proc/{child_pid}/stat")).ok()?;
+    let pgid = foreground_pgid(&stat)?;
+    let file = std::fs::File::open(format!("/proc/{pgid}/cmdline")).ok()?;
+    let mut raw = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CMDLINE_BYTES), &mut raw).ok()?;
+    let argv = split_cmdline(&raw);
+    (!argv.is_empty()).then_some(argv)
+}
+
 /// The `tpgid` field (foreground process group of the controlling terminal) of a
 /// `/proc/<pid>/stat` line. The command name in parentheses may contain spaces
 /// and parentheses itself, so the fields are counted after the last `)`.
@@ -691,6 +877,24 @@ fn foreground_pgid(stat: &str) -> Option<u32> {
     // After the name: state ppid pgrp session tty_nr tpgid ...
     let tpgid: i64 = rest.split_whitespace().nth(5)?.parse().ok()?;
     u32::try_from(tpgid).ok().filter(|&pgid| pgid > 0)
+}
+
+/// Longest program name shown in the question before closing.
+const MAX_JOB_NAME: usize = 32;
+
+/// A program's name from `/proc/<pid>/comm` as shown to the user: made harmless, at most
+/// [`MAX_JOB_NAME`] characters; empty becomes "a program".
+fn job_name(comm: &str) -> String {
+    let name: String = sanitize_title(comm.trim_end_matches('\n'))
+        .trim()
+        .chars()
+        .take(MAX_JOB_NAME)
+        .collect();
+    if name.is_empty() {
+        crate::i18n::tr("a program").to_owned()
+    } else {
+        name
+    }
 }
 
 /// Splits a NUL-separated `/proc/<pid>/cmdline` into arguments (lossy UTF-8).
@@ -774,6 +978,29 @@ mod tests {
         }
         crate::blocks::tests::feed_session(&session, "\x1b]133;A\x07$ \x1b]133;B\x07");
         session
+    }
+
+    #[test]
+    fn screen_text_hides_hidden_text_and_keeps_the_cap() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let session = Session::idle(
+            1,
+            GridSize {
+                columns: 20,
+                lines: 3,
+            },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        );
+        crate::blocks::tests::feed_session(&session, "one \x1b[8msecret\x1b[0m two\r\nline2");
+        assert_eq!(session.screen_text(1000), "one        two\nline2\n\n");
+        assert_eq!(
+            session.screen_text(16),
+            "one        two\n",
+            "cut at a line end"
+        );
+        assert_eq!(session.screen_text(5), "one  ", "a long first line is cut");
     }
 
     fn display_offset(session: &Session) -> usize {
@@ -1077,6 +1304,100 @@ mod tests {
     }
 
     #[test]
+    fn sixel_is_announced_only_where_images_are_shown() {
+        let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 20,
+            lines: 5,
+        };
+        let session = Session::idle(1, size, (8, 16), tx, TermOptions::default());
+        let mut answer = |session: &Session| {
+            crate::blocks::tests::feed_session(session, "\x1b[c");
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .find_map(|(_, event)| match event {
+                    Event::PtyWrite(text) => Some(text),
+                    _ => None,
+                })
+                .expect("an answer")
+        };
+        assert_eq!(answer(&session), "\x1b[?6;4c");
+        // A pane of a host shows no images by default.
+        session.set_remote(true);
+        assert_eq!(answer(&session), "\x1b[?6c");
+        session.set_options(TermOptions {
+            images: graphics::PolicySetting {
+                local: true,
+                ssh: true,
+            },
+            ..TermOptions::default()
+        });
+        assert_eq!(answer(&session), "\x1b[?6;4c");
+        session.set_options(TermOptions {
+            images: graphics::PolicySetting {
+                local: false,
+                ssh: false,
+            },
+            ..TermOptions::default()
+        });
+        assert_eq!(answer(&session), "\x1b[?6c");
+    }
+
+    #[test]
+    fn a_double_click_ends_words_at_the_chosen_separators() {
+        use crate::extras::{Extras, WordBoundaries};
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 40,
+            lines: 3,
+        };
+        let word = |boundaries: WordBoundaries, separators: &str| {
+            let extras = Extras {
+                word_boundaries: boundaries,
+                word_separators: separators.to_owned(),
+                ..Extras::default()
+            };
+            let options = TermOptions {
+                word_separators: extras.separators(),
+                ..TermOptions::default()
+            };
+            let session = Session::idle(1, size, (8, 16), tx.clone(), options.clone());
+            crate::blocks::tests::feed_session(&session, "root@web-01.example.com:/var x");
+            // A double click on the "e" of "example".
+            let point = Point::new(Line(0), Column(12));
+            session.start_selection(SelectionType::Semantic, point, Side::Left);
+            session.update_selection(point, Side::Right);
+            let text = session.selection_text();
+            // Changing the options later applies as well.
+            session.set_options(TermOptions::default());
+            session.start_selection(SelectionType::Semantic, point, Side::Left);
+            session.update_selection(point, Side::Right);
+            assert_eq!(
+                session.selection_text().as_deref(),
+                Some("root@web-01.example.com")
+            );
+            text
+        };
+        assert_eq!(
+            word(WordBoundaries::Default, "").as_deref(),
+            Some("root@web-01.example.com")
+        );
+        assert_eq!(
+            word(WordBoundaries::Hosts, "").as_deref(),
+            Some("web-01.example.com")
+        );
+        assert_eq!(
+            word(WordBoundaries::Custom, ".").as_deref(),
+            Some("example"),
+            "custom separators"
+        );
+        assert_eq!(
+            word(WordBoundaries::Custom, "\u{7}").as_deref(),
+            Some("root@web-01.example.com"),
+            "unusable separators fall back to the default"
+        );
+    }
+
+    #[test]
     fn select_all_covers_scrollback_and_screen() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize {
@@ -1192,14 +1513,15 @@ mod tests {
             scrollback_lines: 100,
             ..TermOptions::default()
         };
-        let session = Session::new(6, Some(shell), None, size, (8, 16), tx, options).unwrap();
+        let session =
+            Session::new(6, Some(shell), None, size, (8, 16), tx, options.clone()).unwrap();
         session.write(b"seq 1 300; echo done\n".as_slice());
         assert!(wait_for(&session, "done\n$"));
         assert_eq!(session.term.lock().history_size(), 100);
 
         session.set_options(TermOptions {
             scrollback_lines: 10,
-            ..options
+            ..options.clone()
         });
         assert_eq!(session.term.lock().history_size(), 10);
         session.set_options(TermOptions {
@@ -1299,7 +1621,8 @@ mod tests {
             default_cursor_shape: CursorShape::Beam,
             ..TermOptions::default()
         };
-        let session = Session::new(7, Some(shell), None, size, (8, 16), tx, options).unwrap();
+        let session =
+            Session::new(7, Some(shell), None, size, (8, 16), tx, options.clone()).unwrap();
         assert_eq!(session.term.lock().cursor_style().shape, CursorShape::Beam);
 
         // The program asks for a steady underline: that wins, even over a new default.
@@ -1396,5 +1719,103 @@ mod foreground_tests {
                 .as_deref(),
             Some("sleep")
         );
+    }
+
+    #[test]
+    fn bells_are_coalesced_until_handled_and_progress_is_kept_for_the_gui() {
+        use crate::progress::{Progress, State, Update};
+        let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 10,
+            lines: 3,
+        };
+        let (_term, listener, wakeup, _exit, _images, signals) =
+            new_term(1, size, tx, TermOptions::default());
+        for _ in 0..5 {
+            listener.send_event(Event::Bell);
+        }
+        let mut bells = 0;
+        while let Ok((_, event)) = rx.try_recv() {
+            bells += usize::from(matches!(event, Event::Bell));
+        }
+        assert_eq!(bells, 1, "one bell until the GUI handled it");
+        signals.bell_pending.store(false, Ordering::Release);
+        listener.send_event(Event::Bell);
+        assert!(matches!(rx.try_recv(), Ok((_, Event::Bell))));
+        // Progress: kept, and the GUI woken only when it changes.
+        listener.report_progress(Update::Set(State::Normal, Some(30)));
+        assert!(matches!(rx.try_recv(), Ok((_, Event::Wakeup))));
+        signals.progress.lock().unwrap().1 = false;
+        let _ = wakeup.swap(false, Ordering::AcqRel);
+        listener.report_progress(Update::Set(State::Normal, Some(30)));
+        assert!(rx.try_recv().is_err(), "nothing changed, nothing sent");
+        assert_eq!(
+            *signals.progress.lock().unwrap(),
+            (
+                Some(Progress {
+                    state: State::Normal,
+                    percent: 30
+                }),
+                false
+            )
+        );
+    }
+
+    #[test]
+    fn job_names_are_made_harmless_and_short() {
+        assert_eq!(job_name("vim\n"), "vim");
+        assert_eq!(
+            job_name("\u{1b}]0;x\u{7}top\n"),
+            sanitize_title("\u{1b}]0;x\u{7}top")
+        );
+        assert_eq!(job_name(&"x".repeat(100)).chars().count(), MAX_JOB_NAME);
+        assert_eq!(job_name("\n"), "a program");
+    }
+
+    #[test]
+    fn the_foreground_job_is_a_program_other_than_the_shell() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let session = Session::new(
+            1,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
+        // The idle shell: nothing to ask about (once it has started).
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && session.foreground_command().is_none() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(session.foreground_job(), None);
+        session.write(b"sleep 30\n".as_slice());
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut seen = None;
+        while Instant::now() < end {
+            seen = session.foreground_job();
+            if seen.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(seen.as_deref(), Some("sleep"));
+        session.write(b"\x03".as_slice());
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && session.foreground_job().is_some() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(session.foreground_job(), None);
+        // A session without a process never asks.
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let idle = Session::idle(2, size, (8, 16), tx, TermOptions::default());
+        assert_eq!(idle.foreground_job(), None);
     }
 }

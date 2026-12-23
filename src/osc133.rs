@@ -12,9 +12,19 @@
 //! grid later, never from the sequence. Anything else (other kinds, parameters
 //! such as `aid=` or `cl=`, malformed or oversized sequences) is ignored.
 //!
-//! The scanner also follows synchronized updates (DEC mode 2026, exactly `CSI ? 2026 h` and
-//! `CSI ? 2026 l`, the forms the terminal core's parser acts on inside an update): while one is
+//! The scanner also follows synchronized updates (DEC mode 2026) by the core's rules: outside an
+//! update any private mode set (`CSI ? … h`) whose parameters include 2026 begins one; inside
+//! one only the exact forms `CSI ? 2026 h` (extend) and `CSI ? 2026 l` (end) count. While one is
 //! open, the core holds the bytes back, so the tap must not record a mark there (see `tap.rs`).
+//!
+//! It is the one scanner of the PTY tap: it also finds image commands (kitty graphics in
+//! `ESC _ G … ESC \`, Sixel in `ESC P … q … ESC \`) and hands their bodies to the pane's
+//! `graphics::Receiver`; a finished command is a cut like a mark ([`Found::Graphics`]). The
+//! boundaries follow the terminal core's parser (vte), so both agree where a sequence ends.
+//!
+//! On the side it notes the progress programs report (`OSC 9 ; 4 ; …`, see `progress.rs`):
+//! that is no cut, since it needs no position in the terminal; [`Scanner::take_progress`]
+//! hands out the last one.
 
 /// Longest sequence body (after `ESC ] 133 ;`) that is looked at; longer ones are ignored.
 pub const MAX_BODY: usize = 96;
@@ -35,6 +45,13 @@ pub enum Mark {
     Finished(Option<i32>),
 }
 
+/// What the scanner found: a mark, or a finished image command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    Mark(Mark),
+    Graphics(crate::graphics::Cut),
+}
+
 /// What has been seen of a sequence so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -44,29 +61,142 @@ enum State {
     Esc,
     /// After `ESC ]`: this many bytes of `133;` matched.
     Prefix(u8),
+    /// After `ESC ]`: this many bytes of `9;4;` matched.
+    ProgressPrefix(u8),
     /// Inside the body of an OSC 133 sequence.
     Body,
     /// After an ESC inside the body (a string terminator `ESC \` may follow).
     BodyEsc,
-    /// After `ESC [`: this many bytes of `?2026` matched.
-    Sync(u8),
+    /// After `ESC [`: a control sequence (only synchronized updates matter).
+    Csi(Csi),
+    /// After `ESC _` (an APC string; `G` makes it a kitty graphics command).
+    ApcFirst,
+    /// Inside the body of a kitty graphics command.
+    Apc,
+    /// After an ESC inside it.
+    ApcEsc,
+    /// After `ESC P`: the parameters of a DCS string (`q` makes it Sixel).
+    DcsParams,
+    /// Inside the data of a Sixel image.
+    Sixel,
+    /// After an ESC inside it.
+    SixelEsc,
 }
 
 /// The bytes after `ESC ]` that make an OSC 133 sequence.
 const PREFIX: &[u8; 4] = b"133;";
 
+/// The bytes after `ESC ]` that make a progress report.
+const PROGRESS_PREFIX: &[u8; 4] = b"9;4;";
+
 /// The bytes after `ESC [` that make a synchronized update's begin (`h`) or end (`l`).
 const SYNC_PREFIX: &[u8; 5] = b"?2026";
+
+/// What the bytes of a control sequence so far say about a synchronized update, read the
+/// way the core's parser (vte) reads them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Csi {
+    /// Bytes of [`SYNC_PREFIX`] matched exactly, with nothing else (`None`: not exact).
+    exact: Option<u8>,
+    /// A byte other than a control character came after `ESC [`.
+    started: bool,
+    /// It is a private mode sequence (`?` first) that the core does not ignore.
+    private: bool,
+    /// The value being read, and whether it is the first of its parameter (not after `:`).
+    value: u16,
+    subparameter: bool,
+    /// `;` and `:` so far (the core ignores a sequence with more than 32 values).
+    separators: u8,
+    /// The first value of a parameter was 2026.
+    mode_2026: bool,
+}
+
+impl Csi {
+    fn new() -> Self {
+        Self {
+            exact: Some(0),
+            ..Self::default()
+        }
+    }
+
+    fn end_value(&mut self) {
+        if !self.subparameter && self.value == 2026 {
+            self.mode_2026 = true;
+        }
+        self.value = 0;
+    }
+
+    /// The next byte of the sequence; `Err` with how it ended once it has.
+    fn byte(mut self, byte: u8) -> Result<Self, CsiEnd> {
+        let exact = self.exact.and_then(|matched| {
+            (SYNC_PREFIX.get(usize::from(matched)) == Some(&byte)).then_some(matched + 1)
+        });
+        match byte {
+            0x1b => return Err(CsiEnd::Esc),
+            0x18 | 0x1a => return Err(CsiEnd::Cancelled),
+            // Control characters are carried out without ending the sequence; DEL and bytes
+            // past ASCII are ignored.
+            0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => {}
+            b'0'..=b'9' => {
+                self.value = self
+                    .value
+                    .saturating_mul(10)
+                    .saturating_add(u16::from(byte - b'0'));
+            }
+            b';' | b':' => {
+                self.end_value();
+                self.subparameter = byte == b':';
+                self.separators = self.separators.saturating_add(1);
+            }
+            b'<'..=b'?' if !self.started => self.private = byte == b'?',
+            0x40..=0x7e => {
+                self.end_value();
+                return Err(CsiEnd::Final {
+                    byte,
+                    exact: self.exact == Some(SYNC_PREFIX.len() as u8),
+                    begins: byte == b'h' && self.private && self.separators < 32 && self.mode_2026,
+                });
+            }
+            // Intermediates, or a private marker after the start: not a plain private mode.
+            _ => self.private = false,
+        }
+        if !matches!(byte, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff) {
+            self.started = true;
+        }
+        self.exact = exact;
+        Ok(self)
+    }
+}
+
+/// How a control sequence ended.
+enum CsiEnd {
+    /// An ESC begins another escape.
+    Esc,
+    Cancelled,
+    /// With its final byte: whether it was exactly `CSI ? 2026` and whether the core begins
+    /// a synchronized update with it (outside of one).
+    Final {
+        byte: u8,
+        exact: bool,
+        begins: bool,
+    },
+}
 
 /// Looks for OSC 133 sequences in a stream that arrives in arbitrary pieces.
 #[derive(Debug)]
 pub struct Scanner {
     state: State,
     body: Vec<u8>,
+    /// Where image commands go (images are never accepted without a pane's settings).
+    images: crate::graphics::Receiver,
     /// Inside a synchronized update, as far as the bytes scanned tell.
     sync: bool,
     /// A `CSI ? 2026 h` was scanned since `take_sync_begun` was last called.
     sync_begun: bool,
+    /// The body being read is a progress report, not a mark.
+    body_progress: bool,
+    /// The last progress report since `take_progress` was called.
+    progress: Option<crate::progress::Update>,
 }
 
 impl Default for Scanner {
@@ -74,8 +204,11 @@ impl Default for Scanner {
         Self {
             state: State::Ground,
             body: Vec::with_capacity(MAX_BODY),
+            images: crate::graphics::Receiver::new(None),
             sync: false,
             sync_begun: false,
+            body_progress: false,
+            progress: None,
         }
     }
 }
@@ -83,6 +216,20 @@ impl Default for Scanner {
 impl Scanner {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A scanner that also finds image commands for the pane `images` belongs to.
+    pub fn with_images(images: crate::graphics::Shared) -> Self {
+        Self {
+            images: crate::graphics::Receiver::new(Some(images)),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(any(test, fuzzing))]
+    /// Bytes held for image commands in progress (for tests and measurements).
+    pub fn pending_image_bytes(&self) -> usize {
+        self.images.pending_bytes()
     }
 
     /// Whether a synchronized update is open after the bytes scanned so far (for a mark: right
@@ -101,62 +248,215 @@ impl Scanner {
         self.sync = false;
     }
 
+    /// The longest body of the sequence being read.
+    fn body_limit(&self) -> usize {
+        if self.body_progress {
+            crate::progress::MAX_BODY
+        } else {
+            MAX_BODY
+        }
+    }
+
+    /// The last progress report scanned since the last call (see `progress.rs`).
+    pub fn take_progress(&mut self) -> Option<crate::progress::Update> {
+        self.progress.take()
+    }
+
+    /// The body of a sequence has ended: the mark it is, if any. A progress report is noted
+    /// on the side.
+    fn end_body(&mut self) -> Option<Mark> {
+        if self.body_progress {
+            if let Some(update) = crate::progress::parse(&self.body) {
+                self.progress = Some(update);
+            }
+            return None;
+        }
+        parse(&self.body)
+    }
+
     /// Scans `bytes` (the next piece of the stream) up to the end of the first
     /// valid mark. Returns the offset just after its terminator and the mark;
     /// the rest of `bytes` has not been looked at, call again with it. `None`:
     /// no complete mark in `bytes` (an unfinished sequence is remembered).
+    /// Image commands are passed over (a scanner made by `new` never finds any).
+    #[cfg(test)]
     pub fn scan(&mut self, bytes: &[u8]) -> Option<(usize, Mark)> {
+        let mut offset = 0;
+        loop {
+            let (end, found) = self.scan_found(&bytes[offset..])?;
+            offset += end;
+            if let Found::Mark(mark) = found {
+                return Some((offset, mark));
+            }
+        }
+    }
+
+    /// Like `scan`, for marks and finished image commands.
+    pub fn scan_found(&mut self, bytes: &[u8]) -> Option<(usize, Found)> {
         let mut i = 0;
         while i < bytes.len() {
-            if self.state == State::Ground {
-                // The common case: skip to the next ESC.
-                i += memchr::memchr(0x1b, &bytes[i..])? + 1;
-                self.state = State::Esc;
-                continue;
+            match self.state {
+                State::Ground => {
+                    // The common case: skip to the next ESC.
+                    i += memchr::memchr(0x1b, &bytes[i..])? + 1;
+                    self.state = State::Esc;
+                    continue;
+                }
+                State::Apc => {
+                    let rest = &bytes[i..];
+                    let end = memchr::memchr3(0x1b, 0x18, 0x1a, rest).unwrap_or(rest.len());
+                    self.images.apc_data(&rest[..end]);
+                    i += end;
+                    let &byte = bytes.get(i)?;
+                    i += 1;
+                    if byte == 0x1b {
+                        self.state = State::ApcEsc;
+                    } else {
+                        // CAN or SUB: the command is cancelled.
+                        self.images.apc_abort();
+                        self.state = State::Ground;
+                    }
+                    continue;
+                }
+                State::Sixel => {
+                    let rest = &bytes[i..];
+                    let end = rest
+                        .iter()
+                        .position(|&b| matches!(b, 0x18 | 0x1a | 0x1b | 0x9c))
+                        .unwrap_or(rest.len());
+                    self.images.sixel_data(&rest[..end]);
+                    i += end;
+                    let &byte = bytes.get(i)?;
+                    i += 1;
+                    match byte {
+                        0x1b => self.state = State::SixelEsc,
+                        0x9c => {
+                            self.state = State::Ground;
+                            if let Some(cut) = self.images.sixel_end() {
+                                return Some((i, Found::Graphics(cut)));
+                            }
+                        }
+                        _ => {
+                            self.images.sixel_abort();
+                            self.state = State::Ground;
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
             }
             let byte = bytes[i];
             i += 1;
             match self.state {
-                State::Ground => unreachable!("handled above"),
+                State::Ground | State::Apc | State::Sixel => unreachable!("handled above"),
                 State::Esc => {
                     self.state = match byte {
                         b']' => State::Prefix(0),
-                        b'[' => State::Sync(0),
-                        0x1b => State::Esc,
+                        b'[' => State::Csi(Csi::new()),
+                        b'_' => State::ApcFirst,
+                        b'P' => State::DcsParams,
+                        // The core's parser stays in the escape for these (and executes the
+                        // control characters).
+                        0x1b | 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => State::Esc,
                         _ => State::Ground,
                     }
                 }
-                State::Sync(matched) if usize::from(matched) == SYNC_PREFIX.len() => {
+                State::ApcFirst => {
                     self.state = match byte {
-                        b'h' => {
-                            self.sync = true;
-                            self.sync_begun = true;
-                            State::Ground
-                        }
-                        b'l' => {
-                            self.sync = false;
-                            State::Ground
-                        }
+                        b'G' if self.images.apc_start() => State::Apc,
                         0x1b => State::Esc,
+                        // Any other APC string is skipped by the core up to the next ESC.
                         _ => State::Ground,
                     }
                 }
-                State::Sync(matched) => {
-                    self.state = if byte == SYNC_PREFIX[usize::from(matched)] {
-                        State::Sync(matched + 1)
-                    } else if byte == 0x1b {
-                        State::Esc
+                State::ApcEsc => {
+                    if byte == b'\\' {
+                        self.state = State::Ground;
+                        if let Some(cut) = self.images.apc_end() {
+                            return Some((i, Found::Graphics(cut)));
+                        }
                     } else {
-                        State::Ground
+                        // No string terminator: the core takes it as a new escape sequence.
+                        self.images.apc_abort();
+                        self.state = State::Esc;
+                        i -= 1;
+                    }
+                }
+                State::DcsParams => {
+                    self.state = match byte {
+                        b'0'..=b'9' | b';' => State::DcsParams,
+                        b'q' if self.images.sixel_start() => State::Sixel,
+                        // Ignored by the core's parser here.
+                        0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => State::DcsParams,
+                        0x1b => State::Esc,
+                        // Another DCS string (with intermediates, such as DECRQSS and
+                        // XTGETTCAP), or Sixel while images are off: skipped up to the next ESC.
+                        _ => State::Ground,
+                    }
+                }
+                State::SixelEsc => {
+                    // The core ends the string at the ESC whatever follows.
+                    let cut = self.images.sixel_end();
+                    if byte == b'\\' {
+                        self.state = State::Ground;
+                    } else {
+                        self.state = State::Esc;
+                        i -= 1;
+                    }
+                    if let Some(cut) = cut {
+                        return Some((i, Found::Graphics(cut)));
+                    }
+                }
+                State::Csi(csi) => {
+                    self.state = match csi.byte(byte) {
+                        Ok(csi) => State::Csi(csi),
+                        Err(CsiEnd::Esc) => State::Esc,
+                        Err(CsiEnd::Cancelled) => State::Ground,
+                        Err(CsiEnd::Final {
+                            byte,
+                            exact,
+                            begins,
+                        }) => {
+                            if self.sync {
+                                // Inside an update the core acts on the exact forms only.
+                                match byte {
+                                    b'h' if exact => self.sync_begun = true,
+                                    b'l' if exact => self.sync = false,
+                                    _ => {}
+                                }
+                            } else if begins {
+                                self.sync = true;
+                                self.sync_begun = true;
+                            }
+                            State::Ground
+                        }
                     }
                 }
                 State::Prefix(matched) => {
                     self.state = if byte == PREFIX[usize::from(matched)] {
                         if usize::from(matched) + 1 == PREFIX.len() {
                             self.body.clear();
+                            self.body_progress = false;
                             State::Body
                         } else {
                             State::Prefix(matched + 1)
+                        }
+                    } else if matched == 0 && byte == PROGRESS_PREFIX[0] {
+                        State::ProgressPrefix(1)
+                    } else if byte == 0x1b {
+                        State::Esc
+                    } else {
+                        State::Ground
+                    }
+                }
+                State::ProgressPrefix(matched) => {
+                    self.state = if byte == PROGRESS_PREFIX[usize::from(matched)] {
+                        if usize::from(matched) + 1 == PROGRESS_PREFIX.len() {
+                            self.body.clear();
+                            self.body_progress = true;
+                            State::Body
+                        } else {
+                            State::ProgressPrefix(matched + 1)
                         }
                     } else if byte == 0x1b {
                         State::Esc
@@ -167,27 +467,27 @@ impl Scanner {
                 State::Body => match byte {
                     0x07 => {
                         self.state = State::Ground;
-                        if let Some(mark) = parse(&self.body) {
-                            return Some((i, mark));
+                        if let Some(mark) = self.end_body() {
+                            return Some((i, Found::Mark(mark)));
                         }
                     }
                     0x1b => self.state = State::BodyEsc,
                     // Printable ASCII only; anything else (or too much) is no mark.
-                    0x20..=0x7e if self.body.len() < MAX_BODY => self.body.push(byte),
+                    0x20..=0x7e if self.body.len() < self.body_limit() => self.body.push(byte),
                     _ => self.state = State::Ground,
                 },
-                State::BodyEsc => match byte {
-                    b'\\' => {
+                State::BodyEsc => {
+                    if byte == b'\\' {
                         self.state = State::Ground;
-                        if let Some(mark) = parse(&self.body) {
-                            return Some((i, mark));
+                        if let Some(mark) = self.end_body() {
+                            return Some((i, Found::Mark(mark)));
                         }
+                    } else {
+                        // An ESC that ends the body starts the next escape sequence.
+                        self.state = State::Esc;
+                        i -= 1;
                     }
-                    0x1b => self.state = State::Esc,
-                    // An ESC that ends the body may start a CSI sequence.
-                    b'[' => self.state = State::Sync(0),
-                    _ => self.state = State::Ground,
-                },
+                }
             }
         }
         None
@@ -277,6 +577,66 @@ mod tests {
                 Mark::Finished(Some(2))
             ]
         );
+    }
+
+    /// Marks and the last progress report of `stream`, fed in two pieces split at `split`.
+    fn marks_and_progress(
+        stream: &[u8],
+        split: usize,
+    ) -> (Vec<Mark>, Option<crate::progress::Update>) {
+        let mut scanner = Scanner::new();
+        let (mut found, mut progress) = (Vec::new(), None);
+        for piece in [&stream[..split], &stream[split..]] {
+            let mut rest = piece;
+            while let Some((end, mark)) = scanner.scan(rest) {
+                found.push(mark);
+                rest = &rest[end..];
+                progress = scanner.take_progress().or(progress);
+            }
+            progress = scanner.take_progress().or(progress);
+        }
+        (found, progress)
+    }
+
+    #[test]
+    fn progress_reports_are_noted_on_the_side_in_any_two_pieces() {
+        use crate::progress::{State, Update};
+        let stream: &[u8] = b"\x1b]133;C\x07x\x1b]9;4;1;42\x07y\x1b]133;D;0\x1b\\";
+        for split in 0..=stream.len() {
+            let (found, progress) = marks_and_progress(stream, split);
+            assert_eq!(
+                found,
+                [Mark::OutputStart, Mark::Finished(Some(0))],
+                "split {split}"
+            );
+            assert_eq!(
+                progress,
+                Some(Update::Set(State::Normal, Some(42))),
+                "split {split}"
+            );
+        }
+        // With ST, and the last one counts.
+        let stream: &[u8] = b"\x1b]9;4;3\x1b\\\x1b]9;4;0\x07";
+        for split in 0..=stream.len() {
+            assert_eq!(marks_and_progress(stream, split).1, Some(Update::Clear));
+        }
+        // A notification (`OSC 9 ; text`), other OSC 9 kinds and oversized bodies are no
+        // progress; marks after them are still found.
+        for other in [
+            &b"\x1b]9;hello\x07"[..],
+            b"\x1b]9;4\x07",
+            b"\x1b]9;5;1\x07",
+            b"\x1b]9;4;1;50;1;1;1;1;1;1;1;1\x07",
+            b"\x1b]9;4;1;\xe2\x80\x8b\x07",
+        ] {
+            let mut stream = other.to_vec();
+            stream.extend_from_slice(b"\x1b]133;A\x07");
+            let (found, progress) = marks_and_progress(&stream, 0);
+            assert_eq!(found, [Mark::PromptStart], "{other:?}");
+            assert_eq!(progress, None, "{other:?}");
+        }
+        // `9` does not start a mark (`ESC ] 1 9 …` is no progress either).
+        assert_eq!(marks(b"\x1b]19;4;1;5\x07\x1b]133;B\x07"), [Mark::PromptEnd]);
     }
 
     #[test]
@@ -433,18 +793,54 @@ mod tests {
         // The terminal's timeout ends it too.
         scanner.end_sync();
         assert!(!scanner.in_sync());
-        // Only the exact forms count.
-        for other in [
+        // Outside an update, any private mode set with 2026 among its parameters begins one,
+        // as in the core.
+        for begins in [
             &b"\x1b[?2026;1h"[..],
-            b"\x1b[2026h",
+            b"\x1b[?1;2026h",
+            b"\x1b[?1;2026:5;7h",
+            b"\x1b[?02026h",
+            b"\x1b[?20\n26h",
+            b"\x1b[?;2026h",
+        ] {
+            let mut scanner = Scanner::new();
+            assert_eq!(scanner.scan(begins), None);
+            assert!(scanner.in_sync(), "{:?}", String::from_utf8_lossy(begins));
+            assert!(scanner.take_sync_begun());
+        }
+        for other in [
+            &b"\x1b[2026h"[..],
             b"\x1b[?20261h",
             b"\x1b[?202h",
             b"\x1b]?2026h",
+            b"\x1b[?1:2026h",
+            b"\x1b[?1;2026l",
+            b"\x1b[?2026$h",
+            b"\x1b[?1?2026h",
+            b"\x1b[>2026h",
+            b"\x1b[?20\x1826h",
         ] {
             let mut scanner = Scanner::new();
             assert_eq!(scanner.scan(other), None);
             assert!(!scanner.in_sync(), "{:?}", String::from_utf8_lossy(other));
         }
+        // More than 32 values: the core ignores the sequence.
+        let mut many = b"\x1b[?2026".to_vec();
+        many.extend(b";1".repeat(32));
+        many.push(b'h');
+        let mut scanner = Scanner::new();
+        assert_eq!(scanner.scan(&many), None);
+        assert!(!scanner.in_sync());
+        // Inside an update only the exact forms extend or end it.
+        let mut scanner = Scanner::new();
+        scanner.scan(b"\x1b[?2026h");
+        scanner.take_sync_begun();
+        scanner.scan(b"\x1b[?1;2026h\x1b[?1;2026l");
+        assert!(scanner.in_sync() && !scanner.take_sync_begun());
+        scanner.scan(b"\x1b[?2026h");
+        assert!(scanner.take_sync_begun());
+        scanner.scan(b"\x1b[?2026l");
+        assert!(!scanner.in_sync());
         // Split anywhere.
         let stream: &[u8] = b"\x1b[?2026h";
         for split in 0..=stream.len() {

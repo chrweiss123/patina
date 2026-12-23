@@ -1,0 +1,10 @@
+# A host source: three hosts for quick connect. Needs only the right "hosts".
+api = 1
+name = "hosts-list"
+version = "0.1.0"
+title = "Example hosts"
+title_de = "Beispiel-Hosts"
+author = "Patina examples"
+description = "Adds three example hosts to quick connect (a fixed list; a real plugin could build it from an inventory file baked into it)."
+description_de = "Fügt der Schnellwahl drei Beispiel-Hosts hinzu (eine feste Liste; ein echtes Plugin könnte sie aus einem eingebauten Inventar erzeugen)."
+rights = ["hosts"]

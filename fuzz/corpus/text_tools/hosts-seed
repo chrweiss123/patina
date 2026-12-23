@@ -1,0 +1,2 @@
+ping web-01.example.com and 10.0.0.1:22, [2001:db8::1]:22 fe80::1%eth0
+root@web01:~$ ssh admin@db.example.org

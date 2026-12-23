@@ -1,0 +1,6 @@
+api = 2
+name = "Bad"
+[[command]]
+id = "x"
+id = "y"
+[extra]

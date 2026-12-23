@@ -7,7 +7,10 @@
 //! applied after a pause in typing, when another snippet or page is chosen and when the
 //! dialog closes, so `snippets.toml` is not rewritten on every keystroke. Only what was
 //! edited is applied. A value that cannot be used (an empty or taken name, an empty or
-//! too long text) is not applied; the page says why, below the field.
+//! too long text, a host pattern with a blank) is not applied; the page says why, below the field.
+//!
+//! "Show in" edits the scope of the snippet (see `snippet_scope.rs`) and shows whether it fits
+//! the pane that was focused when the dialog opened.
 
 use std::time::Instant;
 
@@ -17,15 +20,20 @@ use iced::{Element, Length, Subscription};
 use crate::config::Settings;
 use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
+use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, error_hint, field, list_row, muted, page, section, setting, switch, SaveTimer,
+    button_of, error_hint, field, list_row, list_row_stop, muted, page, section, setting, switch,
+    SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
+use crate::snippet_scope::{self, Scope, Target};
 use crate::snippets::{self, Snippets};
 use crate::theme::{self, dim, ButtonKind};
 
 const FIELD_WIDTH: f32 = 260.0;
+/// Id of the box of a long list.
+const LIST_ID: &str = "settings-snippet-list";
 const TEXT_HEIGHT: f32 = 130.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,8 +50,16 @@ pub enum Msg {
     Name(String),
     Description(String),
     Text(text_editor::Action),
+    /// The host name patterns of the scope (comma-separated).
+    Hosts(String),
+    /// The host lists or groups of the scope.
+    HostLists(String),
+    /// The profiles of the scope.
+    Profiles(String),
     /// Timer while a text edit waits to be applied.
     Tick(Instant),
+    /// The box of a long list was scrolled.
+    ListScrolled(listwindow::View),
 }
 
 /// Which text fields hold edits that are not applied yet.
@@ -52,13 +68,26 @@ struct Edited {
     name: bool,
     description: bool,
     text: bool,
+    hosts: bool,
+    host_lists: bool,
+    profiles: bool,
 }
 
 impl Edited {
     #[cfg(test)]
     fn any(self) -> bool {
-        self.name || self.description || self.text
+        self.name || self.description || self.text || self.hosts || self.host_lists || self.profiles
     }
+}
+
+/// The pane that was focused when the dialog opened, for the preview of a scope.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaneContext {
+    /// How it is named: its host, or "local".
+    pub label: String,
+    pub target: Target,
+    /// The saved host lists.
+    pub lists: Vec<crate::hosts::lists::HostList>,
 }
 
 pub struct State {
@@ -67,10 +96,18 @@ pub struct State {
     pub name: String,
     pub description: String,
     pub text: text_editor::Content,
+    /// The scope's fields, as typed (comma-separated).
+    pub hosts: String,
+    pub host_lists: String,
+    pub profiles: String,
     edited: Edited,
     /// When the text edits are applied.
     pub save: SaveTimer,
     pub confirm_delete: bool,
+    /// Where the box of a long list is scrolled to.
+    pub list_view: listwindow::View,
+    /// The focused pane (set by the app whenever the dialog opens).
+    pub context: Option<PaneContext>,
 }
 
 impl State {
@@ -80,9 +117,14 @@ impl State {
             name: String::new(),
             description: String::new(),
             text: text_editor::Content::new(),
+            hosts: String::new(),
+            host_lists: String::new(),
+            profiles: String::new(),
             edited: Edited::default(),
             save: SaveTimer::default(),
             confirm_delete: false,
+            list_view: listwindow::View::default(),
+            context: None,
         }
     }
 
@@ -106,6 +148,9 @@ impl State {
         self.name = snippet.name;
         self.description = snippet.description;
         self.text = text_editor::Content::with_text(&snippet.text);
+        self.hosts = snippet_scope::join_list(&snippet.scope.hosts);
+        self.host_lists = snippet_scope::join_list(&snippet.scope.host_lists);
+        self.profiles = snippet_scope::join_list(&snippet.scope.profiles);
         self.edited = Edited::default();
         self.save.clear();
         self.confirm_delete = false;
@@ -151,6 +196,22 @@ impl State {
                 snippet.text = cleaned;
             }
         }
+        // A field that cannot be used is not applied (the page shows why).
+        if edited.hosts {
+            if let Ok(items) = hosts_field(&self.hosts) {
+                snippet.scope.hosts = items;
+            }
+        }
+        if edited.host_lists {
+            if let Ok(items) = names_field(&self.host_lists, crate::hosts::lists::MAX_NAME_CHARS) {
+                snippet.scope.host_lists = items;
+            }
+        }
+        if edited.profiles {
+            if let Ok(items) = names_field(&self.profiles, crate::profiles::MAX_NAME_CHARS) {
+                snippet.scope.profiles = items;
+            }
+        }
         (settings != *current).then_some(settings)
     }
 
@@ -167,6 +228,13 @@ impl State {
     /// The settings with the pending edits already in them (or a plain copy).
     fn base(&mut self, current: &Settings) -> Settings {
         self.flush(current).unwrap_or_else(|| current.clone())
+    }
+
+    /// The list box's id and the offset that shows the selected snippet, if it is out of
+    /// view in a list of `count`.
+    pub fn reveal(&self, count: usize) -> Option<(&'static str, f32)> {
+        let pitch = dim::menu_row_height() + dim::space_xs();
+        listwindow::reveal(self.list_view, count, self.selected?, pitch).map(|y| (LIST_ID, y))
     }
 
     /// Handles a page message; returns new settings to apply, if any.
@@ -242,6 +310,21 @@ impl State {
                 self.edit(|edited| edited.description = true);
                 None
             }
+            Msg::Hosts(text) => {
+                self.hosts = text;
+                self.edit(|edited| edited.hosts = true);
+                None
+            }
+            Msg::HostLists(text) => {
+                self.host_lists = text;
+                self.edit(|edited| edited.host_lists = true);
+                None
+            }
+            Msg::Profiles(text) => {
+                self.profiles = text;
+                self.edit(|edited| edited.profiles = true);
+                None
+            }
             Msg::Text(action) => {
                 let edit = action.is_edit();
                 self.text.perform(action);
@@ -252,6 +335,10 @@ impl State {
             }
             Msg::Tick(now) if self.save.due(now) => self.flush(current),
             Msg::Tick(_) => None,
+            Msg::ListScrolled(view) => {
+                self.list_view = view;
+                None
+            }
         }
     }
 
@@ -260,6 +347,30 @@ impl State {
     pub fn has_pending(&self) -> bool {
         self.edited.any()
     }
+
+    /// The scope as the fields have it now (a field that cannot be used counts as it is saved).
+    fn typed_scope(&self, saved: &Scope) -> Scope {
+        Scope {
+            hosts: hosts_field(&self.hosts).unwrap_or_else(|_| saved.hosts.clone()),
+            host_lists: names_field(&self.host_lists, crate::hosts::lists::MAX_NAME_CHARS)
+                .unwrap_or_else(|_| saved.host_lists.clone()),
+            profiles: names_field(&self.profiles, crate::profiles::MAX_NAME_CHARS)
+                .unwrap_or_else(|_| saved.profiles.clone()),
+            local: saved.local,
+        }
+    }
+}
+
+/// The host patterns in a field, if they can be used.
+fn hosts_field(text: &str) -> Result<Vec<String>, snippet_scope::ScopeProblem> {
+    let items = snippet_scope::split_list(text);
+    snippet_scope::check_hosts(&items).map(|()| items)
+}
+
+/// The names in a field, if they can be used.
+fn names_field(text: &str, max: usize) -> Result<Vec<String>, snippet_scope::ScopeProblem> {
+    let items = snippet_scope::split_list(text);
+    snippet_scope::check_names(&items, max).map(|()| items)
 }
 
 // ---------------------------------------------------------------------------
@@ -288,8 +399,160 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
             .map(|snippet| (index, snippet))
     }) {
         sections.push(editor_section(state, &settings.snippets, index, snippet));
+        sections.push(scope_section(state, settings, index, snippet));
     }
     page(sections)
+}
+
+/// "Show in": the scope of the snippet, and whether it fits the focused pane.
+fn scope_section<'a>(
+    state: &'a State,
+    settings: &'a Settings,
+    index: usize,
+    snippet: &'a snippets::Snippet,
+) -> Element<'a, Message> {
+    let width = Length::Fixed(dim::scaled(FIELD_WIDTH));
+    let mut rows: Vec<Element<'a, Message>> = vec![muted(
+        tr("Leave everything empty to offer the snippet everywhere. A pane fits if it matches any of these.")
+            .to_owned(),
+    )];
+    rows.push(setting(
+        tr("Host names").to_owned(),
+        Some(
+            tr("Patterns with * and ?, separated by commas, e.g. web-*, db?.example.com")
+                .to_owned(),
+        ),
+        field(
+            "snippet-hosts",
+            "web-*, db?.example.com",
+            &state.hosts,
+            |text| msg(Msg::Hosts(text)),
+            width,
+        ),
+    ));
+    if let Err(problem) = hosts_field(&state.hosts) {
+        rows.push(error_hint(problem.message().to_owned()));
+    }
+    rows.push(setting(
+        tr("Host lists or groups").to_owned(),
+        Some(tr("Names separated by commas: panes whose host is in the list, and tabs of a group with this name.").to_owned()),
+        field(
+            "snippet-lists",
+            tr("optional"),
+            &state.host_lists,
+            |text| msg(Msg::HostLists(text)),
+            width,
+        ),
+    ));
+    match names_field(&state.host_lists, crate::hosts::lists::MAX_NAME_CHARS) {
+        Err(problem) => rows.push(error_hint(problem.message().to_owned())),
+        Ok(names) => {
+            // Without the pane context the lists are not known: nothing is flagged.
+            if let Some(context) = &state.context {
+                let unknown: Vec<String> = names
+                    .into_iter()
+                    .filter(|name| {
+                        !context
+                            .lists
+                            .iter()
+                            .any(|list| list.name.to_lowercase() == name.to_lowercase())
+                    })
+                    .collect();
+                if !unknown.is_empty() {
+                    rows.push(unknown_names(
+                        &unknown,
+                        tr("No saved host list with these names (a group may still fit): {names}"),
+                    ));
+                }
+            }
+        }
+    }
+    rows.push(setting(
+        tr("Profiles").to_owned(),
+        Some(tr("Profile names separated by commas.").to_owned()),
+        field(
+            "snippet-profiles",
+            tr("optional"),
+            &state.profiles,
+            |text| msg(Msg::Profiles(text)),
+            width,
+        ),
+    ));
+    match names_field(&state.profiles, crate::profiles::MAX_NAME_CHARS) {
+        Err(problem) => rows.push(error_hint(problem.message().to_owned())),
+        Ok(names) => {
+            let unknown: Vec<String> = names
+                .into_iter()
+                .filter(|name| {
+                    let name = name.to_lowercase();
+                    name != crate::profiles::BUILTIN_NAME.to_lowercase()
+                        && !settings
+                            .profiles
+                            .list
+                            .iter()
+                            .any(|profile| profile.name.to_lowercase() == name)
+                })
+                .collect();
+            if !unknown.is_empty() {
+                rows.push(unknown_names(&unknown, tr("Unknown names: {names}")));
+            }
+        }
+    }
+    rows.push(setting(
+        tr("Local panes").to_owned(),
+        Some(tr("Panes without a remote host (no ssh/tsh connection; the prompt shows this computer).").to_owned()),
+        switch(snippet.scope.local, move |on| Change::SnippetLocal(index, on)),
+    ));
+    let t = theme::tokens();
+    if state.typed_scope(&snippet.scope).is_everywhere() {
+        rows.push(muted(tr("Offered in every pane.").to_owned()));
+    } else if let (Some(context), Some(fits)) = (&state.context, fits_current(state, snippet)) {
+        let (template, color) = if fits {
+            (
+                tr("Matches the current pane ({pane}): yes"),
+                t.verdigris_text,
+            )
+        } else {
+            (tr("Matches the current pane ({pane}): no"), t.copper_text)
+        };
+        rows.push(overlay::hint_colored(
+            fill(
+                template,
+                &[("pane", &crate::palette_entries::plain(&context.label))],
+            ),
+            color,
+        ));
+    }
+    section(Some(tr("Show in")), rows)
+}
+
+/// Whether the scope as typed fits the focused pane (`None`: everywhere, or no pane known).
+fn fits_current(state: &State, snippet: &snippets::Snippet) -> Option<bool> {
+    let scope = state.typed_scope(&snippet.scope);
+    let context = state.context.as_ref()?;
+    (!scope.is_everywhere())
+        .then(|| snippet_scope::matches(&scope, &context.target, &context.lists))
+}
+
+/// "Unknown names: a, b" (shortened).
+fn unknown_names<'a>(names: &[String], template: &str) -> Element<'a, Message> {
+    let names = crate::palette_entries::plain(&names.join(", "));
+    overlay::hint_colored(
+        fill(template, &[("names", &names)]),
+        theme::tokens().copper_text,
+    )
+}
+
+/// The hint of a list row: the description or first line, and the scope if there is one.
+fn row_hint(snippet: &snippets::Snippet) -> String {
+    let hint = snippets::hint_of(snippet);
+    if snippet.scope.is_everywhere() {
+        hint
+    } else if hint.is_empty() {
+        snippet.scope.describe()
+    } else {
+        format!("{hint} · {}", snippet.scope.describe())
+    }
 }
 
 fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Message> {
@@ -300,15 +563,25 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
         ));
     }
     let group = focus::new_group();
-    for (index, snippet) in snippets.list.iter().enumerate() {
-        rows.push(list_row(
-            group,
-            msg(Msg::Select(index)),
-            snippet.name.clone(),
-            snippets::hint_of(snippet),
-            state.selected == Some(index),
-        ));
-    }
+    let list = listwindow::page_list(
+        LIST_ID,
+        snippets.list.len(),
+        state.list_view,
+        dim::menu_row_height(),
+        dim::space_xs(),
+        |index| {
+            let snippet = &snippets.list[index];
+            list_row(
+                group,
+                msg(Msg::Select(index)),
+                snippet.name.clone(),
+                row_hint(snippet),
+                state.selected == Some(index),
+            )
+        },
+        |index| list_row_stop(group, msg(Msg::Select(index))),
+        |view| msg(Msg::ListScrolled(view)),
+    );
     let selected = state.selected.filter(|index| *index < snippets.list.len());
     let can_add = snippets.list.len() < snippets::MAX_SNIPPETS;
     let delete: Element<'a, Message> = if state.confirm_delete {
@@ -365,6 +638,7 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
             hint,
             secrets,
             column(rows).spacing(dim::space_xs()),
+            list,
             buttons
         ]
         .spacing(dim::space_m())
@@ -479,6 +753,7 @@ mod tests {
                 description: String::new(),
                 text: format!("echo {name}"),
                 enter: false,
+                scope: Default::default(),
             });
         }
         settings
@@ -621,6 +896,109 @@ mod tests {
             flushed.snippets.list[0].name, "Renamed outside",
             "the name was not edited: not touched"
         );
+    }
+
+    #[test]
+    fn the_scope_fields_apply_on_flush_and_bad_ones_are_not_applied() {
+        let mut state = State::new();
+        let mut settings = settings_with(&["Work"]);
+        state.open(&settings);
+        assert_eq!((state.hosts.as_str(), state.host_lists.as_str()), ("", ""));
+        let _ = state.update(
+            Msg::Hosts(" web-*, db?.example.com ,web-*".into()),
+            &settings,
+        );
+        let _ = state.update(Msg::HostLists("Production".into()), &settings);
+        let _ = state.update(Msg::Profiles("Work, Home".into()), &settings);
+        settings = state.flush(&settings).unwrap();
+        let scope = &settings.snippets.list[0].scope;
+        assert_eq!(scope.hosts, ["web-*", "db?.example.com"]);
+        assert_eq!(scope.host_lists, ["Production"]);
+        assert_eq!(scope.profiles, ["Work", "Home"]);
+        // The fields show what was saved.
+        state.open(&settings);
+        assert_eq!(state.hosts, "web-*, db?.example.com");
+        // A pattern with a blank is not applied; the other field still is.
+        let _ = state.update(Msg::Hosts("web 01".into()), &settings);
+        let _ = state.update(Msg::Profiles(String::new()), &settings);
+        settings = state.flush(&settings).unwrap();
+        let scope = &settings.snippets.list[0].scope;
+        assert_eq!(scope.hosts, ["web-*", "db?.example.com"]);
+        assert!(scope.profiles.is_empty());
+        assert!(hosts_field("web 01").is_err());
+        let many = (0..=snippet_scope::MAX_SCOPE_ITEMS)
+            .map(|i| format!("p{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(names_field(&many, 40).is_err());
+        // "Local panes" is a switch.
+        let local = Change::SnippetLocal(0, true).applied_to(&settings);
+        assert!(local.snippets.list[0].scope.local);
+        assert_eq!(
+            Change::SnippetLocal(9, true).applied_to(&settings),
+            settings
+        );
+    }
+
+    #[test]
+    fn the_preview_says_whether_the_focused_pane_fits() {
+        let mut state = State::new();
+        let settings = settings_with(&["Work"]);
+        state.open(&settings);
+        let snippet = settings.snippets.list[0].clone();
+        assert_eq!(fits_current(&state, &snippet), None, "everywhere");
+        let _ = state.update(Msg::Hosts("web-*".into()), &settings);
+        assert_eq!(fits_current(&state, &snippet), None, "no pane known");
+        let mut target = Target::default();
+        target.add_host("web-01");
+        state.context = Some(PaneContext {
+            label: "web-01".into(),
+            target,
+            lists: Vec::new(),
+        });
+        assert_eq!(
+            fits_current(&state, &snippet),
+            Some(true),
+            "as typed, before saving"
+        );
+        let _ = state.update(Msg::Hosts("db-*".into()), &settings);
+        assert_eq!(fits_current(&state, &snippet), Some(false));
+        let _ = state.update(Msg::Hosts("db 1".into()), &settings);
+        assert_eq!(
+            fits_current(&state, &snippet),
+            None,
+            "a bad field counts as saved (empty)"
+        );
+        for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+            crate::i18n::set_language(language);
+            for hosts in ["web-*", "db-*", "db 1"] {
+                let _ = state.update(Msg::Hosts(hosts.into()), &settings);
+                let _ = state.update(Msg::HostLists("Nope".into()), &settings);
+                let _ = state.update(Msg::Profiles("Default, Ghost".into()), &settings);
+                let _ = view(&state, &settings);
+            }
+        }
+        crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+
+    #[test]
+    fn a_profile_rename_updates_the_snippet_scopes() {
+        let mut settings = settings_with(&["A"]);
+        settings.profiles.list.push(crate::profiles::Profile {
+            name: "Work".into(),
+            ..Default::default()
+        });
+        settings.snippets.list[0].scope.profiles = vec!["Work".into()];
+        let mut page = crate::settings_profiles::State::new();
+        page.open(&settings);
+        page.selected = Some(0);
+        let _ = page.update(
+            crate::settings_profiles::Msg::Name("Office".into()),
+            &settings,
+        );
+        let renamed = page.flush(&settings).expect("renamed");
+        assert_eq!(renamed.profiles.list[0].name, "Office");
+        assert_eq!(renamed.snippets.list[0].scope.profiles, ["Office"]);
     }
 
     #[test]
@@ -802,8 +1180,8 @@ mod tests {
                         .iter()
                         .filter(|kind| **kind == focus::Kind::Text)
                         .count(),
-                    3,
-                    "name, description, text"
+                    6,
+                    "name, description, text, host names, host lists, profiles"
                 );
             }
             ui.focus.reset();

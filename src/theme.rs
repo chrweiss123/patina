@@ -263,7 +263,6 @@ pub fn tokens() -> &'static Tokens {
 }
 
 /// `color` (with its alpha) drawn over the opaque `background`.
-#[cfg(test)]
 pub fn over(color: Color, background: Color) -> Color {
     let a = color.a;
     Color {
@@ -277,6 +276,97 @@ pub fn over(color: Color, background: Color) -> Color {
 /// `color` with a different alpha.
 pub fn with_alpha(color: Color, alpha: f32) -> Color {
     Color { a: alpha, ..color }
+}
+
+// ---- See-through terminal area ----
+
+/// The see-through terminal area (setting `appearance.background_opacity`). Only the pane
+/// bodies let the desktop through; bars, menus and the gaps between panes stay opaque.
+///
+/// A window can only be see-through if it was created so (on X11 it needs another visual),
+/// and every window of a Patina is created alike: [`surface::start`] decides it once before
+/// the first window, from the settings read at start. A later change between opaque and
+/// see-through takes effect after a restart; a change between two see-through values at once.
+pub mod surface {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    const TRANSPARENT: u32 = 1;
+    const BLUR: u32 = 2;
+
+    // The window flags (bits above) and the opacity in percent. Tests get values per
+    // thread, so parallel tests cannot disturb each other.
+    #[cfg(not(test))]
+    static FLAGS: AtomicU32 = AtomicU32::new(0);
+    #[cfg(not(test))]
+    static OPACITY: AtomicU32 = AtomicU32::new(100);
+    #[cfg(test)]
+    thread_local! {
+        static FLAGS: AtomicU32 = const { AtomicU32::new(0) };
+        static OPACITY: AtomicU32 = const { AtomicU32::new(100) };
+    }
+
+    /// Runs `f` with the window flags and the opacity.
+    fn with<R>(f: impl FnOnce(&AtomicU32, &AtomicU32) -> R) -> R {
+        #[cfg(not(test))]
+        return f(&FLAGS, &OPACITY);
+        #[cfg(test)]
+        FLAGS.with(|flags| OPACITY.with(|opacity| f(flags, opacity)))
+    }
+
+    /// Decides once, before the first window, whether windows are created see-through
+    /// (opacity below 100 %) and ask for blur (only then).
+    pub fn start(opacity: u32, blur: bool) {
+        let transparent = opacity < 100;
+        let flags = if transparent {
+            TRANSPARENT | if blur { BLUR } else { 0 }
+        } else {
+            0
+        };
+        set_flags(flags);
+        set_opacity(opacity);
+    }
+
+    /// The opacity setting changed (applies at once in windows created see-through).
+    pub fn set_opacity(percent: u32) {
+        let percent = crate::config::clamp_opacity(percent);
+        with(|_, opacity| opacity.store(percent, Ordering::Relaxed));
+    }
+
+    fn set_flags(value: u32) {
+        with(|flags, _| flags.store(value, Ordering::Relaxed));
+    }
+
+    fn flags() -> u32 {
+        with(|flags, _| flags.load(Ordering::Relaxed))
+    }
+
+    fn opacity() -> u32 {
+        with(|_, opacity| opacity.load(Ordering::Relaxed))
+    }
+
+    /// New windows are created with an alpha channel.
+    pub fn window_transparent() -> bool {
+        flags() & TRANSPARENT != 0
+    }
+
+    /// New windows ask the compositor to blur what is behind them.
+    pub fn window_blur() -> bool {
+        flags() & BLUR != 0
+    }
+
+    /// The alpha of the pane bodies: the setting in see-through windows, else opaque.
+    pub fn alpha() -> f32 {
+        if window_transparent() {
+            opacity() as f32 / 100.0
+        } else {
+            1.0
+        }
+    }
+
+    /// The pane bodies let the desktop through right now.
+    pub fn see_through() -> bool {
+        alpha() < 1.0
+    }
 }
 
 // ---- Dimensions ----
@@ -721,13 +811,20 @@ pub fn pane_style_in(
 ) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| {
         let t = scheme.map_or_else(tokens, tokens_for);
-        let (background, line, shadow) = match kind {
+        let (mut background, line, mut shadow) = match kind {
             PaneKind::Normal => (t.pane, t.line_subtle, Shadow::default()),
             PaneKind::Active => (t.pane, t.verdigris_border, glow(t.verdigris_glow)),
             PaneKind::Broadcast => (t.pane, t.copper_border, glow(t.copper_glow)),
             PaneKind::BroadcastFocused => (t.pane, t.copper, glow(t.copper_glow)),
             PaneKind::Excluded => (t.pane_excluded, t.line_strong, Shadow::default()),
         };
+        // A see-through body lets the desktop through; a glow would shine through it, so the
+        // border alone shows the state.
+        let alpha = surface::alpha();
+        if alpha < 1.0 {
+            background.a = alpha;
+            shadow = Shadow::default();
+        }
         container::Style {
             background: Some(Background::Color(background)),
             border: border(line, dim::border_width(), dim::radius_pane()),
@@ -1267,6 +1364,41 @@ mod tests {
             assert!(contrast(t.copper, t.pane) >= 3.0, "{name}: copper border");
             assert!(t.scrim.a >= 0.4, "{name}: scrim dims");
         }
+    }
+
+    #[test]
+    fn see_through_panes_have_no_glow() {
+        let theme = iced::Theme::Dark;
+        colors::set_scheme(Scheme::PatinaDark);
+        // Opaque by default: the glow shows the focus.
+        surface::start(100, true);
+        assert!(!surface::window_transparent() && !surface::window_blur());
+        let opaque = pane_style(PaneKind::Active)(&theme);
+        assert_eq!(opaque.background, Some(Background::Color(DARK.pane)));
+        assert_ne!(opaque.shadow, Shadow::default());
+        // A window created see-through: the body gets the alpha, the glow goes.
+        surface::start(80, true);
+        assert!(surface::window_transparent() && surface::window_blur());
+        for kind in [PaneKind::Active, PaneKind::Broadcast, PaneKind::Excluded] {
+            let style = pane_style(kind)(&theme);
+            let Some(Background::Color(color)) = style.background else {
+                panic!("{kind:?}: no background");
+            };
+            assert!((color.a - 0.8).abs() < 1e-6, "{kind:?}");
+            assert_eq!(style.shadow, Shadow::default(), "{kind:?}");
+        }
+        // Back to 100 % in that window: opaque again at once.
+        surface::set_opacity(100);
+        assert!(!surface::see_through());
+        // Below 100 % in a window created opaque has no effect (it has no alpha channel).
+        surface::start(100, false);
+        surface::set_opacity(50);
+        assert_eq!(surface::alpha(), 1.0);
+        // Blur only comes with a see-through window; the value is kept within the limits.
+        surface::start(10, false);
+        assert!(!surface::window_blur());
+        assert!((surface::alpha() - 0.3).abs() < 1e-6);
+        surface::start(100, false);
     }
 
     #[test]

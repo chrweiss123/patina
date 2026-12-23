@@ -13,7 +13,14 @@
 //!
 //! Most of the program is not used here, hence the lints that are off.
 
-#![allow(dead_code, unused_imports, unused_macros, unused_variables, unused_mut, unreachable_code)]
+#![allow(
+    dead_code,
+    unused_imports,
+    unused_macros,
+    unused_variables,
+    unused_mut,
+    unreachable_code
+)]
 #![allow(clippy::all)]
 
 #[path = "../../src"]
@@ -24,28 +31,36 @@ mod patina {
     pub mod broadcast;
     pub mod changelog;
     pub mod cleantext;
+    pub mod clock;
     pub mod colors;
     pub mod config;
     pub mod connection;
+    pub mod copyfmt;
     pub mod crashlog;
     pub mod divider;
     pub mod envpath;
+    pub mod extras;
     pub mod focus;
     pub mod fonts;
+    pub mod graphics;
     pub mod group;
     pub mod guard;
     pub mod hostdialog;
+    pub mod hostlinks;
     pub mod hosts;
     pub mod hyperlinks;
     pub mod i18n;
     pub mod icons;
+    pub mod instance;
     pub mod keymap;
     pub mod keys;
     pub mod layouts;
     pub mod linkcard;
     pub mod links;
+    pub mod listwindow;
     pub mod logging;
     pub mod menu;
+    pub mod meter;
     pub mod mouse_report;
     pub mod notify;
     pub mod osc133;
@@ -57,23 +72,30 @@ mod patina {
     pub mod panelayout;
     pub mod panename;
     pub mod picker;
+    pub mod plugin;
     pub mod portal;
     pub mod profile_menu;
     pub mod profiles;
+    pub mod progress;
     pub mod recorder;
     pub mod schemes;
     pub mod search;
+    pub mod selection_text;
     pub mod session;
     pub mod session_state;
+    pub mod settings_extras;
     pub mod settings_hosts;
     pub mod settings_keys;
     pub mod settings_layouts;
+    pub mod settings_meter;
     pub mod settings_pages;
+    pub mod settings_plugins;
     pub mod settings_profiles;
     pub mod settings_snippets;
     pub mod settings_ui;
     pub mod shellint;
     pub mod snippet_card;
+    pub mod snippet_scope;
     pub mod snippets;
     pub mod startup;
     pub mod subprocess;
@@ -85,6 +107,7 @@ mod patina {
     pub mod ticker;
     pub mod tip;
     pub mod titlebar;
+    pub mod toast;
     pub mod updater;
     pub mod urlhost;
     pub mod userhost;
@@ -95,11 +118,15 @@ mod patina {
 pub(crate) use patina::*;
 
 mod files;
+mod images;
 mod input;
+mod plugin_files;
+mod readings;
 mod stream;
 
-pub use files::{
-    config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file,
-};
-pub use input::{chord, host_list, link_guard, prompt};
+pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
+pub use images::{kitty_graphics, sixel};
+pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
+pub use plugin_files::{plugin_archive, plugin_manifest, plugin_output};
+pub use readings::meter;
 pub use stream::terminal;

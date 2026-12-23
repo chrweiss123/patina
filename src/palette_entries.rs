@@ -42,6 +42,8 @@ pub enum Kind {
     Profile,
     /// Insert a snippet into the focused pane.
     Snippet,
+    /// A command of a plugin (Settings → Plugins).
+    Plugin,
     /// Open a saved layout, or save the tab or the window as one.
     Layout,
     Tab,
@@ -59,6 +61,7 @@ impl Kind {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
             Kind::Snippet => Some(tr("Snippet")),
+            Kind::Plugin => Some(tr("Plugin")),
             Kind::Layout => Some(tr("Saved layout")),
             Kind::Tab => Some(tr("Tab")),
             Kind::Settings => Some(tr("Settings")),
@@ -72,6 +75,7 @@ impl Kind {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
             Kind::Snippet => Some("Snippet"),
+            Kind::Plugin => Some("Plugin"),
             Kind::Layout => Some("Saved layout"),
             Kind::Tab => Some("Tab"),
             Kind::Settings => Some("Settings"),
@@ -101,17 +105,30 @@ pub enum Command {
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
     /// the text then takes the path of a paste: broadcast, confirmations, the live host guard).
     InsertSnippet(String),
+    /// Insert the snippet `name` a plugin offers (the same path as the user's own snippets, but
+    /// it never presses Enter by itself).
+    InsertPluginSnippet { plugin: String, name: String },
+    /// Run the command `command` of the plugin `plugin`.
+    Plugin { plugin: String, command: String },
+    /// List the snippets meant for other panes too (dimmed), or hide them again.
+    ShowHiddenSnippets(bool),
     /// Open the saved layout of this name: its tabs are added (host panes open disconnected).
     OpenLayout(String),
     /// Save the visible tab as a new layout (the settings then show it, to be named).
     SaveTabAsLayout,
     /// Save all tabs of the window as a new layout.
     SaveWindowAsLayout,
+    /// Save the tabs of all windows as a new layout of several windows.
+    SaveAllWindowsAsLayout,
     /// Switch to the colour scheme with this id (`system` follows the desktop); the same as choosing it in the settings.
     SetScheme(String),
     /// Something from the menu of the visible tab (pin, protect, colour, duplicate, close
     /// others or those to the right); the same as choosing it there.
     TabChoice(Choice),
+    /// The focused pane's selection as a Markdown code block ("Copy as Markdown").
+    CopyAsMarkdown,
+    /// The focused pane goes back to the window's text size ("Zoom panes with Ctrl+mouse wheel").
+    ResetPaneZoom,
 }
 
 /// One line of the palette.
@@ -130,6 +147,8 @@ pub struct PaletteEntry {
     /// The shortcut as the keymap has it now (localised, e.g. "Ctrl+Shift+T").
     pub shortcut: Option<String>,
     pub command: Command,
+    /// Shown greyed out: a snippet meant for other panes (listed on request).
+    pub dimmed: bool,
 }
 
 /// A tab as the palette sees it.
@@ -154,11 +173,30 @@ pub struct ProfileInfo {
 }
 
 /// A snippet as the palette sees it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SnippetInfo {
     pub name: String,
     /// Its description, or the first line of its text.
     pub hint: String,
+    /// Its scope, described (`None`: offered everywhere).
+    pub scope: Option<String>,
+    /// The panes it would reach but does not fit (labels); empty: it fits them all.
+    pub misses: Vec<String>,
+    /// How many panes it would reach (more than one with broadcast on).
+    pub panes: usize,
+    /// The plugin that offers it (its name and title); `None`: one of the user's own.
+    pub plugin: Option<(String, String)>,
+}
+
+/// A command of a plugin as the palette sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginCommandInfo {
+    pub plugin: String,
+    pub plugin_title: String,
+    pub id: String,
+    pub title: String,
+    /// The plugin may read the screen and send text ("powerful").
+    pub powerful: bool,
 }
 
 /// A saved layout as the palette sees it.
@@ -197,8 +235,18 @@ pub struct Snapshot<'a> {
     pub recording: Option<bool>,
     /// The profiles, the built-in one first.
     pub profiles: Vec<ProfileInfo>,
-    /// The snippets, in the user's order.
+    /// The snippets, in the user's order, then those of plugins.
     pub snippets: Vec<SnippetInfo>,
+    /// The commands of running plugins with the right `palette`.
+    pub plugin_commands: Vec<PluginCommandInfo>,
+    /// List the snippets that do not fit the focused pane too (dimmed).
+    pub show_hidden_snippets: bool,
+    /// "Copy as Markdown" is switched on (offered with a selection).
+    pub copy_markdown: bool,
+    /// The focused pane has a text size of its own (Ctrl+mouse wheel).
+    pub pane_zoomed: bool,
+    /// More than one window is open.
+    pub several_windows: bool,
     /// The saved layouts, in the user's order.
     pub layouts: Vec<LayoutInfo>,
     /// The colour scheme setting in use (marked in the list of schemes).
@@ -215,6 +263,8 @@ pub struct TabState {
     pub color: Option<TabColor>,
     /// There are tabs to the right of it.
     pub right: bool,
+    /// "Copy host names" is offered (the extra is on and the tab belongs to a group).
+    pub group_hosts: bool,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -273,10 +323,13 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
 pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
     actions(snapshot, &mut entries);
+    copy_markdown(snapshot, &mut entries);
+    reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
+    plugin_commands(snapshot, &mut entries);
     layouts(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     settings_pages(&mut entries);
@@ -293,6 +346,7 @@ fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         .filter(|action| action_offered(*action, snapshot))
     {
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("action:{}", action.id()),
             kind: Kind::Action,
             title: action.label().to_owned(),
@@ -302,6 +356,42 @@ fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             command: Command::Action(action),
         });
     }
+}
+
+/// "Copy selection as Markdown" while the extra is on and something is selected.
+fn copy_markdown(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if !(snapshot.copy_markdown && snapshot.has_selection) {
+        return;
+    }
+    let english = "Copy selection as Markdown";
+    out.push(PaletteEntry {
+        dimmed: false,
+        id: "copy:markdown".to_owned(),
+        kind: Kind::Action,
+        title: tr(english).to_owned(),
+        alt_title: Some(tr_in(i18n::other_language(), english).to_owned()),
+        hint: None,
+        shortcut: None,
+        command: Command::CopyAsMarkdown,
+    });
+}
+
+/// "Reset pane zoom" while the focused pane has a text size of its own.
+fn reset_pane_zoom(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if !snapshot.pane_zoomed {
+        return;
+    }
+    let english = "Reset pane zoom";
+    out.push(PaletteEntry {
+        dimmed: false,
+        id: "pane:reset-zoom".to_owned(),
+        kind: Kind::Action,
+        title: tr(english).to_owned(),
+        alt_title: Some(tr_in(i18n::other_language(), english).to_owned()),
+        hint: None,
+        shortcut: None,
+        command: Command::ResetPaneZoom,
+    });
 }
 
 /// What the menu of the visible tab offers besides renaming and closing (those are actions
@@ -319,6 +409,7 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             None => (tr(english).to_owned(), tr_in(other, english).to_owned()),
         };
         out.push(PaletteEntry {
+            dimmed: false,
             id,
             kind: Kind::Action,
             title,
@@ -347,6 +438,14 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         None,
         Choice::Duplicate,
     );
+    if state.group_hosts {
+        push(
+            "tab-option:copy-hosts".into(),
+            "Copy host names",
+            None,
+            Choice::CopyHosts,
+        );
+    }
     for color in TabColor::ALL
         .into_iter()
         .filter(|color| state.color != Some(*color))
@@ -367,6 +466,12 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         );
     }
     if snapshot.tabs.len() > 1 {
+        push(
+            "tab-option:new-window".into(),
+            "Move tab to new window",
+            None,
+            Choice::MoveToNewWindow,
+        );
         push(
             "tab-option:close-others".into(),
             "Close other tabs",
@@ -396,6 +501,7 @@ fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     };
     let other = i18n::other_language();
     out.push(PaletteEntry {
+        dimmed: false,
         id: "recording:toggle".to_owned(),
         kind: Kind::Recording,
         title: tr(english).to_owned(),
@@ -417,6 +523,7 @@ fn profiles(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             label.clone()
         };
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("profile:{}", profile.name),
             kind: Kind::Profile,
             title: fill(tr("New tab: {name}"), &[("name", &label)]),
@@ -431,21 +538,139 @@ fn profiles(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-/// One entry per snippet: its name, with the description or the first line as the hint.
+/// Most pane labels named in the hint of a snippet that does not fit.
+const MISSES_IN_HINT: usize = 3;
+
+/// One entry per snippet that fits the focused pane (with broadcast: every participating
+/// pane): its name, with the description or the first line as the hint. The others are
+/// hidden behind one row "Show hidden snippets", which lists them dimmed, with their scope.
 fn snippets(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let mut hidden = 0;
+    let mut dimmed = 0;
     for snippet in snapshot.snippets.iter().take(MAX_SNIPPETS) {
         let title = plain(&snippet.name);
         if title.is_empty() {
             continue;
         }
+        let fits = snippet.misses.is_empty();
+        if !fits && !snapshot.show_hidden_snippets {
+            hidden += 1;
+            continue;
+        }
+        let hint = if fits {
+            plain(&snippet.hint)
+        } else {
+            dimmed += 1;
+            let scope = snippet.scope.clone().unwrap_or_default();
+            if snippet.panes > 1 {
+                let mut panes = snippet
+                    .misses
+                    .iter()
+                    .take(MISSES_IN_HINT)
+                    .map(|label| plain(label))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if snippet.misses.len() > MISSES_IN_HINT {
+                    panes += ", …";
+                }
+                fill(
+                    tr("Only for {scope} · does not fit {panes}"),
+                    &[("panes", &panes), ("scope", &scope)],
+                )
+            } else {
+                fill(tr("Only for {scope}"), &[("scope", &scope)])
+            }
+        };
+        let (id, command, hint) = match &snippet.plugin {
+            // A plugin's snippet always names the plugin, so it cannot pass for one of the user's.
+            Some((plugin, plugin_title)) => (
+                format!("plugin-snippet:{plugin}:{}", snippet.name),
+                Command::InsertPluginSnippet {
+                    plugin: plugin.clone(),
+                    name: snippet.name.clone(),
+                },
+                fill(
+                    tr("Plugin: {plugin} · {hint}"),
+                    &[("hint", &hint), ("plugin", &plain(plugin_title))],
+                ),
+            ),
+            None => (
+                format!("snippet:{}", snippet.name),
+                Command::InsertSnippet(snippet.name.clone()),
+                hint,
+            ),
+        };
         out.push(PaletteEntry {
-            id: format!("snippet:{}", snippet.name),
+            dimmed: !fits,
+            id,
             kind: Kind::Snippet,
             title,
             alt_title: None,
-            hint: Some(plain(&snippet.hint)).filter(|hint| !hint.is_empty()),
+            hint: Some(plain(&hint)).filter(|hint| !hint.is_empty()),
             shortcut: None,
-            command: Command::InsertSnippet(snippet.name.clone()),
+            command,
+        });
+    }
+    let toggle = if hidden > 0 {
+        Some((
+            fill(
+                tr("Show hidden snippets ({count})"),
+                &[("count", &hidden.to_string())],
+            ),
+            Some(tr("Snippets for other hosts, dimmed").to_owned()),
+            true,
+        ))
+    } else if dimmed > 0 {
+        Some((tr("Hide snippets for other panes").to_owned(), None, false))
+    } else {
+        None
+    };
+    if let Some((title, hint, on)) = toggle {
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: "snippets:show-hidden".to_owned(),
+            kind: Kind::Snippet,
+            title,
+            alt_title: None,
+            hint,
+            shortcut: None,
+            command: Command::ShowHiddenSnippets(on),
+        });
+    }
+}
+
+/// Most plugin commands offered.
+const MAX_PLUGIN_COMMANDS: usize = 200;
+
+/// One entry per command of a running plugin; the hint always names the plugin (a plugin cannot
+/// pass a command off as one of Patina's own) and marks a powerful one.
+fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    for command in snapshot.plugin_commands.iter().take(MAX_PLUGIN_COMMANDS) {
+        let title = plain(&command.title);
+        if title.is_empty() {
+            continue;
+        }
+        let plugin = plain(&command.plugin_title);
+        let hint = if command.powerful {
+            fill(
+                tr("Plugin: {plugin} · reads the screen and sends text"),
+                &[("plugin", &plugin)],
+            )
+        } else {
+            fill(tr("Plugin: {plugin}"), &[("plugin", &plugin)])
+        };
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: format!("plugin:{}:{}", command.plugin, command.id),
+            kind: Kind::Plugin,
+            title,
+            alt_title: None,
+            hint: Some(hint),
+            shortcut: None,
+            command: Command::Plugin {
+                plugin: command.plugin.clone(),
+                command: command.id.clone(),
+            },
         });
     }
 }
@@ -459,6 +684,7 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             continue;
         }
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("layout:open:{}", layout.name),
             kind: Kind::Layout,
             title: fill(tr("Open layout: {name}"), &[("name", &name)]),
@@ -482,8 +708,17 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Save window as layout…",
             Command::SaveWindowAsLayout,
         ),
+        (
+            "layout:save-windows",
+            "Save all windows as layout…",
+            Command::SaveAllWindowsAsLayout,
+        ),
     ] {
+        if command == Command::SaveAllWindowsAsLayout && !snapshot.several_windows {
+            continue;
+        }
         out.push(PaletteEntry {
+            dimmed: false,
             id: id.to_owned(),
             kind: Kind::Layout,
             title: tr(english).to_owned(),
@@ -509,6 +744,7 @@ fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             });
         }
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("tab:{}", tab.id),
             kind: Kind::Tab,
             title: plain(&tab.title),
@@ -525,6 +761,7 @@ fn settings_pages(out: &mut Vec<PaletteEntry>) {
     for category in Category::ALL {
         let page = category.english_label();
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("settings:{page}"),
             kind: Kind::Settings,
             title: fill(tr("Settings: {page}"), &[("page", category.label())]),
@@ -551,6 +788,7 @@ fn host_lists(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             count => fill(tr("{count} hosts"), &[("count", &count.to_string())]),
         };
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("list:{}", list.name),
             kind: Kind::HostList,
             title: fill(tr("Open host list: {name}"), &[("name", &name)]),
@@ -577,6 +815,7 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             name.clone()
         };
         out.push(PaletteEntry {
+            dimmed: false,
             id: format!("scheme:{}", setting.id()),
             kind: Kind::Scheme,
             title: fill(tr("Color scheme: {name}"), &[("name", &name)]),
@@ -594,6 +833,7 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
 /// "What's new": always offered.
 fn info(out: &mut Vec<PaletteEntry>) {
     out.push(PaletteEntry {
+        dimmed: false,
         id: "info:whats_new".to_owned(),
         kind: Kind::Info,
         title: tr("What's new").to_owned(),
@@ -674,12 +914,19 @@ mod tests {
                 SnippetInfo {
                     name: "Disk usage".into(),
                     hint: "df -h".into(),
+                    ..Default::default()
                 },
                 SnippetInfo {
                     name: "Copy to host".into(),
                     hint: "Copies a file".into(),
+                    ..Default::default()
                 },
             ],
+            show_hidden_snippets: false,
+            plugin_commands: Vec::new(),
+            copy_markdown: false,
+            pane_zoomed: false,
+            several_windows: false,
             layouts: vec![LayoutInfo {
                 name: "Ops".into(),
                 hint: "2 tabs, 3 panes".into(),
@@ -708,6 +955,7 @@ mod tests {
         }
         assert!(!has(&entries, "tab-option:close-right"));
         assert!(!has(&entries, "tab-option:color:none"));
+        assert!(!has(&entries, "tab-option:copy-hosts"), "not a group tab");
         let pin = entries
             .iter()
             .find(|entry| entry.id == "tab-option:pin")
@@ -719,6 +967,7 @@ mod tests {
             protected: true,
             color: Some(TabColor::Copper),
             right: true,
+            group_hosts: true,
         };
         state.tabs.truncate(1);
         let entries = build(&state);
@@ -740,6 +989,7 @@ mod tests {
         );
         assert!(!has(&entries, "tab-option:close-others"), "a single tab");
         assert!(has(&entries, "tab-option:close-right"));
+        assert_eq!(title("tab-option:copy-hosts"), "Copy host names");
     }
 
     fn ids(entries: &[PaletteEntry]) -> Vec<&str> {
@@ -1011,6 +1261,110 @@ mod tests {
         assert!(start[0].shortcut.is_none());
     }
 
+    fn scoped(name: &str, misses: &[&str], panes: usize) -> SnippetInfo {
+        SnippetInfo {
+            name: name.into(),
+            hint: "hint".into(),
+            scope: Some("web-*".into()),
+            misses: misses.iter().map(|m| (*m).to_owned()).collect(),
+            panes,
+            plugin: None,
+        }
+    }
+
+    fn snippet_rows(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
+        build(snapshot)
+            .into_iter()
+            .filter(|entry| entry.kind == Kind::Snippet)
+            .collect()
+    }
+
+    #[test]
+    fn snippets_for_other_panes_are_hidden_behind_one_row() {
+        let keymap = Keymap::default();
+        let mut state = Snapshot {
+            snippets: vec![
+                scoped("Fits", &[], 1),
+                scoped("Web only", &["#3"], 1),
+                scoped("Also web", &["db-01"], 1),
+            ],
+            ..snapshot(&keymap)
+        };
+        let rows = snippet_rows(&state);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Fits", "Show hidden snippets (2)"]);
+        assert!(!rows[0].dimmed);
+        assert_eq!(rows[0].hint.as_deref(), Some("hint"));
+        assert_eq!(rows[1].command, Command::ShowHiddenSnippets(true));
+        assert_eq!(rows[1].id, "snippets:show-hidden");
+        assert_eq!(
+            rows[1].hint.as_deref(),
+            Some("Snippets for other hosts, dimmed")
+        );
+        // Shown: dimmed with their scope, and the row to hide them again.
+        state.show_hidden_snippets = true;
+        let rows = snippet_rows(&state);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Fits",
+                "Web only",
+                "Also web",
+                "Hide snippets for other panes"
+            ]
+        );
+        assert_eq!(
+            rows.iter().map(|row| row.dimmed).collect::<Vec<_>>(),
+            [false, true, true, false]
+        );
+        assert_eq!(rows[1].hint.as_deref(), Some("Only for web-*"));
+        assert_eq!(rows[1].command, Command::InsertSnippet("Web only".into()));
+        assert_eq!(rows[3].command, Command::ShowHiddenSnippets(false));
+        // Nothing hidden: no extra row, either way.
+        for show in [false, true] {
+            let all_fit = Snapshot {
+                snippets: vec![scoped("Fits", &[], 1)],
+                show_hidden_snippets: show,
+                ..snapshot(&keymap)
+            };
+            assert_eq!(snippet_rows(&all_fit).len(), 1);
+        }
+    }
+
+    #[test]
+    fn with_broadcast_the_hint_names_the_panes_that_do_not_fit() {
+        let keymap = Keymap::default();
+        let state = Snapshot {
+            snippets: vec![
+                scoped("Two", &["db-01", "#4"], 3),
+                scoped("Many", &["a", "b", "c", "d"], 5),
+            ],
+            show_hidden_snippets: true,
+            ..snapshot(&keymap)
+        };
+        let rows = snippet_rows(&state);
+        assert_eq!(
+            rows[0].hint.as_deref(),
+            Some("Only for web-* · does not fit db-01, #4")
+        );
+        assert_eq!(
+            rows[1].hint.as_deref(),
+            Some("Only for web-* · does not fit a, b, c, …")
+        );
+        // German.
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = snippet_rows(&Snapshot {
+            show_hidden_snippets: false,
+            plugin_commands: Vec::new(),
+            copy_markdown: false,
+            pane_zoomed: false,
+            ..state.clone()
+        });
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german[0].title, "Ausgeblendete Snippets anzeigen (2)");
+    }
+
     #[test]
     fn every_snippet_gets_an_entry_with_its_hint_and_runs_by_name() {
         let keymap = Keymap::default();
@@ -1037,6 +1391,7 @@ mod tests {
             snippets: vec![SnippetInfo {
                 name: "a\u{1b}[31m\nb".into(),
                 hint: "x\u{7}\u{202e}y".into(),
+                ..Default::default()
             }],
             ..snapshot(&keymap)
         };
@@ -1059,6 +1414,7 @@ mod tests {
             snippets: vec![SnippetInfo {
                 name: "\u{1b}".into(),
                 hint: String::new(),
+                ..Default::default()
             }],
             ..snapshot(&keymap)
         };
@@ -1105,6 +1461,13 @@ mod tests {
         assert_eq!(found[1].command, Command::SaveTabAsLayout);
         assert_eq!(found[2].command, Command::SaveWindowAsLayout);
         assert!(found[0].secondary_texts().contains(&"Saved layout"));
+        // With several windows, all of them can be saved as one layout.
+        let several = build(&Snapshot {
+            several_windows: true,
+            ..snapshot(&keymap)
+        });
+        assert!(several.iter().any(|entry| entry.id == "layout:save-windows"
+            && entry.command == Command::SaveAllWindowsAsLayout));
         // After the snippets, before the tabs.
         let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
         let first = order.iter().position(|kind| *kind == Kind::Layout).unwrap();
@@ -1259,6 +1622,7 @@ mod tests {
                 .map(|n| SnippetInfo {
                     name: format!("s{n}"),
                     hint: String::new(),
+                    ..Default::default()
                 })
                 .collect(),
             ..snapshot(&keymap)

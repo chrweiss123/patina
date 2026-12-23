@@ -146,43 +146,33 @@ pub fn format_line(unix_secs: u64, level: Level, target: &str, message: &str) ->
 
 /// `2026-12-22T03:15:00Z` for seconds since the Unix epoch.
 pub fn iso_time(unix_secs: u64) -> String {
-    let (y, mo, d, h, mi, s) = civil(unix_secs);
+    let (y, mo, d, h, mi, s) = crate::clock::civil(unix_secs);
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
+}
+
+/// `2026-12-22T04:15:00+01:00` for seconds since the Unix epoch, as local time `offset` seconds
+/// east of UTC (RFC 3339; the offset always written, `+00:00` for UTC).
+pub fn iso_time_with_offset(unix_secs: u64, offset: i32) -> String {
+    let shifted = (unix_secs as i64).saturating_add(i64::from(offset)).max(0) as u64;
+    let (y, mo, d, h, mi, s) = crate::clock::civil(shifted);
+    let sign = if offset < 0 { '-' } else { '+' };
+    let minutes = offset.unsigned_abs() / 60;
+    format!(
+        "{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}{sign}{:02}:{:02}",
+        minutes / 60,
+        minutes % 60
+    )
 }
 
 /// `20261222-031500` for seconds since the Unix epoch (UTC), for file names.
 pub fn file_stamp(unix_secs: u64) -> String {
-    let (y, mo, d, h, mi, s) = civil(unix_secs);
+    let (y, mo, d, h, mi, s) = crate::clock::civil(unix_secs);
     format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}")
-}
-
-/// Date and time (UTC) of seconds since the epoch: year, month, day, hour, minute, second.
-fn civil(unix_secs: u64) -> (u64, u64, u64, u64, u64, u64) {
-    let days = unix_secs / 86_400;
-    let rest = unix_secs % 86_400;
-    // Days since 1970-01-01 to a calendar date (proleptic Gregorian, shifted to March).
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let day_of_era = z - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    (year, month, day, rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
 /// Seconds since the epoch now (0 if the clock is before 1970).
 pub fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    crate::clock::now_secs()
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +183,7 @@ pub fn now_secs() -> u64 {
 /// costs one `write` call and, once per megabyte, the rotation.
 pub struct Rotator {
     dir: PathBuf,
+    name: String,
     max_files: usize,
     max_bytes: u64,
     file: Option<File>,
@@ -202,9 +193,20 @@ pub struct Rotator {
 impl Rotator {
     /// Opens (creates) `patina.log` in `dir`; the directory gets mode 700 if it is new (or too open).
     pub fn open(dir: &Path, max_files: usize, max_bytes: u64) -> io::Result<Self> {
+        Self::open_named(dir, FILE_NAME, max_files, max_bytes)
+    }
+
+    /// [`Rotator::open`] for another log file `name` in `dir` (the plugin action log).
+    pub fn open_named(
+        dir: &Path,
+        name: &str,
+        max_files: usize,
+        max_bytes: u64,
+    ) -> io::Result<Self> {
         make_state_dir(dir)?;
         let mut rotator = Rotator {
             dir: dir.to_owned(),
+            name: name.to_owned(),
             max_files: max_files.max(1),
             max_bytes: max_bytes.max(1),
             file: None,
@@ -216,9 +218,9 @@ impl Rotator {
 
     fn path(&self, index: usize) -> PathBuf {
         if index == 0 {
-            self.dir.join(FILE_NAME)
+            self.dir.join(&self.name)
         } else {
-            self.dir.join(format!("{FILE_NAME}.{index}"))
+            self.dir.join(format!("{}.{index}", self.name))
         }
     }
 
@@ -255,6 +257,35 @@ impl Rotator {
         file.write_all(line.as_bytes())?;
         self.size += len;
         Ok(())
+    }
+
+    /// Removes every file of this log and starts an empty one.
+    pub fn clear(&mut self) -> io::Result<()> {
+        self.file = None;
+        for index in 0..self.max_files {
+            match fs::remove_file(self.path(index)) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err),
+            }
+        }
+        self.reopen()
+    }
+
+    /// The lines of the current file and the newest rotated one (oldest first), at most
+    /// `max_bytes` of each, for showing a log again after a start.
+    pub fn read_recent(&self, max_bytes: u64) -> Vec<String> {
+        let mut lines = Vec::new();
+        for index in [1, 0] {
+            if index >= self.max_files {
+                continue;
+            }
+            let Ok(bytes) = crate::config::read_capped_to(&self.path(index), max_bytes) else {
+                continue;
+            };
+            lines.extend(String::from_utf8_lossy(&bytes).lines().map(str::to_owned));
+        }
+        lines
     }
 
     /// `patina.log` becomes `.1`, `.1` becomes `.2` and so on; the oldest one goes.
@@ -615,6 +646,24 @@ mod tests {
         assert_eq!(iso_time(951_782_400), "2000-02-29T00:00:00Z");
         assert_eq!(iso_time(951_868_800), "2000-03-01T00:00:00Z");
         assert_eq!(iso_time(4_102_444_799), "2099-12-31T23:59:59Z");
+        // With the local offset: east, west, half hours, across midnight and the year.
+        assert_eq!(
+            iso_time_with_offset(1_797_909_300, 3600),
+            "2026-12-22T04:15:00+01:00"
+        );
+        assert_eq!(
+            iso_time_with_offset(1_797_909_300, 0),
+            "2026-12-22T03:15:00+00:00"
+        );
+        assert_eq!(
+            iso_time_with_offset(1_797_909_300, -(3 * 3600 + 1800)),
+            "2026-12-21T23:45:00-03:30"
+        );
+        assert_eq!(
+            iso_time_with_offset(4_102_444_799, 5 * 3600 + 2700),
+            "2100-01-01T05:44:59+05:45"
+        );
+        assert_eq!(iso_time_with_offset(0, -3600), "1970-01-01T00:00:00-01:00");
     }
 
     #[test]

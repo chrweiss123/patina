@@ -43,11 +43,16 @@ pub const MAX_FONT_SIZE: f32 = 32.0;
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 pub const MAX_SCROLLBACK_LINES: u32 = 100_000;
 pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;
+/// Opacity of the terminal area in percent (`appearance.background_opacity`).
+pub const MIN_OPACITY: u32 = 30;
+pub const MAX_OPACITY: u32 = 100;
 pub const MIN_HOSTS_PER_TAB: u32 = 1;
 pub const MAX_HOSTS_PER_TAB: u32 = 64;
 pub const DEFAULT_HOSTS_PER_TAB: u32 = 12;
 pub const MIN_FINISHED_AFTER_SECS: u32 = 1;
 pub const MAX_FINISHED_AFTER_SECS: u32 = 3600;
+/// Most days old recordings can be kept before the clean-up deletes them (0: never deleted).
+pub const MAX_RECORDING_KEEP_DAYS: u32 = 3650;
 pub const DEFAULT_FINISHED_AFTER_SECS: u32 = 10;
 pub const DEFAULT_LIVE_PATTERN: &str = "-live-";
 /// Most entries kept from `broadcast.confirm_commands`.
@@ -77,6 +82,14 @@ pub struct Settings {
     pub shell: ShellSettings,
     pub notifications: Notifications,
     pub recording: RecordingSettings,
+    /// The dropdown window (`patina --toggle`, see `dropdown.rs`).
+    pub dropdown: Dropdown,
+    /// The performance meter in the header bar (see `meter/`).
+    pub meter: MeterSettings,
+    /// Small conveniences, all off by default (see `extras.rs`).
+    pub extras: crate::extras::Extras,
+    /// Plugins (see `plugin/`).
+    pub plugins: PluginSettings,
     /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
     pub profiles: Profiles,
     /// The command snippets. They live in their own file (`snippets.toml`, see
@@ -90,12 +103,177 @@ pub struct Settings {
     pub layouts: Layouts,
 }
 
+/// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
+/// with each plugin (`$XDG_DATA_HOME/patina/plugins/<name>/grants.toml`), not here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginSettings {
+    /// Off: no plugin is loaded (as with `patina --no-plugins`).
+    pub enabled: bool,
+}
+
+impl Default for PluginSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 /// Recording the output of a pane to a file (see `recorder.rs`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecordingSettings {
     /// Where the files go; empty: `<documents folder>/patina-protokolle`. An absolute path
     /// (or one starting with `~/`); anything else is refused when a recording starts.
     pub folder: String,
+    /// Recordings older than this many days are deleted (at start and once a day);
+    /// 0: never (the default). At most `MAX_RECORDING_KEEP_DAYS`.
+    pub keep_days: u32,
+}
+
+/// Smallest and largest height of the dropdown window, in percent of the screen.
+pub const DROPDOWN_HEIGHT_RANGE: (u32, u32) = (10, 100);
+/// Smallest and largest width of the dropdown window, in percent of the screen.
+pub const DROPDOWN_WIDTH_RANGE: (u32, u32) = (20, 100);
+/// The highest screen number the dropdown can be put on.
+pub const MAX_DROPDOWN_SCREEN: u8 = 8;
+
+/// The dropdown window (`patina --toggle`): its size, where it opens and how it behaves. Where
+/// it opens and "always on top" only work where the window system lets an app decide (X11).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dropdown {
+    /// Percent of the screen height (`DROPDOWN_HEIGHT_RANGE`).
+    pub height: u32,
+    /// Percent of the screen width (`DROPDOWN_WIDTH_RANGE`).
+    pub width: u32,
+    pub screen: DropdownScreen,
+    pub always_on_top: bool,
+    /// Hide it when another app gets the keyboard focus.
+    pub hide_on_unfocus: bool,
+}
+
+impl Default for Dropdown {
+    fn default() -> Self {
+        Self {
+            height: 40,
+            width: 100,
+            screen: DropdownScreen::Follow,
+            always_on_top: true,
+            hide_on_unfocus: false,
+        }
+    }
+}
+
+impl Dropdown {
+    fn clamped(mut self) -> Self {
+        self.height = self
+            .height
+            .clamp(DROPDOWN_HEIGHT_RANGE.0, DROPDOWN_HEIGHT_RANGE.1);
+        self.width = self
+            .width
+            .clamp(DROPDOWN_WIDTH_RANGE.0, DROPDOWN_WIDTH_RANGE.1);
+        if let DropdownScreen::Number(number) = self.screen {
+            self.screen = DropdownScreen::Number(number.clamp(1, MAX_DROPDOWN_SCREEN));
+        }
+        self
+    }
+}
+
+/// The screen the dropdown window opens on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DropdownScreen {
+    /// The screen of the last Patina window (the primary one without any).
+    #[default]
+    Follow,
+    Primary,
+    /// The screen with this number (1 = the first one the window system lists).
+    Number(u8),
+}
+
+impl DropdownScreen {
+    pub fn id(self) -> String {
+        match self {
+            DropdownScreen::Follow => "follow".to_owned(),
+            DropdownScreen::Primary => "primary".to_owned(),
+            DropdownScreen::Number(number) => number.to_string(),
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.to_ascii_lowercase().as_str() {
+            "follow" => Some(DropdownScreen::Follow),
+            "primary" => Some(DropdownScreen::Primary),
+            number => number
+                .parse::<u8>()
+                .ok()
+                .filter(|number| (1..=MAX_DROPDOWN_SCREEN).contains(number))
+                .map(DropdownScreen::Number),
+        }
+    }
+}
+
+/// The most entries of the meter's interface pattern lists.
+pub const MAX_METER_PATTERNS: usize = 16;
+/// The longest interface pattern, device, sensor or card name of the meter.
+pub const MAX_METER_NAME: usize = 64;
+
+/// The performance meter in the header bar (see `meter/`). Off by default.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeterSettings {
+    pub enabled: bool,
+    /// Milliseconds between samples (`meter::INTERVAL_MS`).
+    pub interval_ms: u32,
+    /// The shown items in their order (`meter::Item` ids; empty: the defaults).
+    pub items: Vec<String>,
+    /// The zone of the clock (also used for the start times of command blocks).
+    pub clock: crate::clock::ClockZone,
+    /// Patterns (`*`, `?`) of the interfaces that count as VPN.
+    pub vpn_interfaces: Vec<String>,
+    /// Patterns of the interfaces the network value adds up (empty: the physical ones).
+    pub net_interfaces: Vec<String>,
+    /// The disk of the disk rate (`nvme0n1`; empty: all physical disks).
+    pub disk_device: String,
+    /// The mount point whose fill is shown (absolute).
+    pub mount: String,
+    /// The temperature sensor as `<hwmon name>/<label>` (empty: the CPU package).
+    pub temp_sensor: String,
+    /// The graphics card (`card0`; empty: found automatically).
+    pub gpu_card: String,
+    /// Thresholds set by the user: item id, warn, critical (only those differing from the defaults).
+    pub thresholds: Vec<(String, f32, f32)>,
+}
+
+impl Default for MeterSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_ms: crate::meter::INTERVAL_MS.0,
+            items: crate::meter::DEFAULT_ITEMS.map(String::from).to_vec(),
+            clock: crate::clock::ClockZone::Utc,
+            vpn_interfaces: ["cscotun*", "tun*", "wg*"].map(String::from).to_vec(),
+            net_interfaces: Vec::new(),
+            disk_device: String::new(),
+            mount: "/".to_owned(),
+            temp_sensor: String::new(),
+            gpu_card: String::new(),
+            thresholds: Vec::new(),
+        }
+    }
+}
+
+impl MeterSettings {
+    fn clamped(mut self) -> Self {
+        let (_, min, max) = crate::meter::INTERVAL_MS;
+        self.interval_ms = self.interval_ms.clamp(min, max);
+        self.items.truncate(crate::meter::MAX_ITEMS);
+        self.vpn_interfaces.truncate(MAX_METER_PATTERNS);
+        self.net_interfaces.truncate(MAX_METER_PATTERNS);
+        self.thresholds.truncate(crate::meter::Item::ALL.len());
+        self
+    }
+}
+
+/// A name the meter may use as an interface pattern, device, sensor or card: short, no
+/// control characters, no path separators except inside a sensor name.
+pub(crate) fn meter_name_ok(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_METER_NAME && !text.chars().any(char::is_control)
 }
 
 /// Desktop notifications for long commands that finish out of sight (see `notify.rs`).
@@ -136,6 +314,9 @@ pub struct General {
     pub language: LanguageSetting,
     pub check_updates: bool,
     pub restore_session: bool,
+    /// A second start opens a window in the running Patina (see `instance.rs`); off: every
+    /// start is a Patina of its own.
+    pub single_instance: bool,
     /// What the first window opens at start (see `layouts::start`).
     pub on_start: OnStart,
     /// Subtle fades and slides (overlays, tabs); also off when the system turns animations off.
@@ -154,6 +335,13 @@ pub struct Appearance {
     /// Size of the interface (bars, buttons, dialogs) in percent; the terminal text
     /// has its own size. Clamped to `UI_SCALE_MIN..=UI_SCALE_MAX`.
     pub ui_scale: u32,
+    /// Opacity of the terminal area in percent; below `MAX_OPACITY` the desktop shows through
+    /// (bars and menus stay opaque, see `theme::surface_alpha`). Clamped to
+    /// `MIN_OPACITY..=MAX_OPACITY`.
+    pub background_opacity: u32,
+    /// Ask the desktop to blur what is behind a see-through window (only KDE Plasma on
+    /// Wayland offers it).
+    pub blur: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,6 +355,10 @@ pub struct Terminal {
     /// The prompt's `user@host` in bold colour in the terminal and in the pane's header row
     /// (see `userhost.rs`).
     pub highlight_user_host: bool,
+    /// Programs may show images (kitty graphics, Sixel) in local panes (see `graphics/`).
+    pub images: bool,
+    /// ... and in panes of a host or with ssh/tsh in the foreground (only with `images`).
+    pub images_ssh: bool,
 }
 
 /// Host sources for the quick picker and how opened groups are laid out.
@@ -340,6 +532,7 @@ impl Default for General {
             language: LanguageSetting::Auto,
             check_updates: true,
             restore_session: true,
+            single_instance: true,
             on_start: OnStart::Session,
             animations: true,
             log_level: LogLevelSetting::Info,
@@ -354,6 +547,8 @@ impl Default for Appearance {
             font_family: None,
             font_size: DEFAULT_FONT_SIZE,
             ui_scale: UI_SCALE_DEFAULT,
+            background_opacity: MAX_OPACITY,
+            blur: false,
         }
     }
 }
@@ -366,6 +561,8 @@ impl Default for Terminal {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             copy_on_select: false,
             highlight_user_host: true,
+            images: true,
+            images_ssh: false,
         }
     }
 }
@@ -438,6 +635,7 @@ impl Settings {
     pub fn clamped(mut self) -> Self {
         self.appearance.font_size = clamp_font_size(self.appearance.font_size);
         self.appearance.ui_scale = crate::theme::dim::clamp_ui_scale(self.appearance.ui_scale);
+        self.appearance.background_opacity = clamp_opacity(self.appearance.background_opacity);
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES);
         self.hosts.per_tab = self
             .hosts
@@ -447,6 +645,13 @@ impl Settings {
             .notifications
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
+        self.recording.keep_days = self.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS);
+        self.extras.dim_strength = self
+            .extras
+            .dim_strength
+            .clamp(crate::extras::DIM_MIN, crate::extras::DIM_MAX);
+        self.dropdown = self.dropdown.clamped();
+        self.meter = self.meter.clamped();
         self.broadcast
             .confirm_commands
             .truncate(MAX_CONFIRM_COMMANDS);
@@ -458,6 +663,10 @@ impl Settings {
 }
 
 /// Limits a font size to the allowed range (NaN and infinity give the default).
+pub fn clamp_opacity(percent: u32) -> u32 {
+    percent.clamp(MIN_OPACITY, MAX_OPACITY)
+}
+
 pub fn clamp_font_size(size: f32) -> f32 {
     if size.is_finite() {
         size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
@@ -953,6 +1162,10 @@ fn parse_onto(text: &str, base: &Settings) -> Parsed {
                         | "shell"
                         | "notifications"
                         | "recording"
+                        | "dropdown"
+                        | "meter"
+                        | "extras"
+                        | "plugins"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -1087,6 +1300,11 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.general.restore_session);
                 true
             }
+            ("general", "single_instance") => {
+                self.out.general.single_instance =
+                    self.boolean(&name, &value, base.general.single_instance);
+                true
+            }
             ("general", "on_start") => {
                 self.out.general.on_start =
                     self.choice(&name, &value, OnStart::from_id, base.general.on_start);
@@ -1212,6 +1430,26 @@ impl Reader<'_> {
                 };
                 true
             }
+            ("appearance", "background_opacity") => {
+                self.out.appearance.background_opacity = match value {
+                    Value::Int(percent) => {
+                        let clamped = percent.clamp(i64::from(MIN_OPACITY), i64::from(MAX_OPACITY));
+                        if clamped != percent {
+                            self.limited(&name, &clamped.to_string());
+                        }
+                        clamped as u32
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.appearance.background_opacity
+                    }
+                };
+                true
+            }
+            ("appearance", "blur") => {
+                self.out.appearance.blur = self.boolean(&name, &value, base.appearance.blur);
+                true
+            }
             ("terminal", "cursor_shape") => {
                 self.out.terminal.cursor_shape = self.choice(
                     &name,
@@ -1247,6 +1485,15 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.terminal.copy_on_select);
                 true
             }
+            ("terminal", "images") => {
+                self.out.terminal.images = self.boolean(&name, &value, base.terminal.images);
+                true
+            }
+            ("terminal", "images_ssh") => {
+                self.out.terminal.images_ssh =
+                    self.boolean(&name, &value, base.terminal.images_ssh);
+                true
+            }
             ("terminal", "highlight_user_host") => {
                 self.out.terminal.highlight_user_host =
                     self.boolean(&name, &value, base.terminal.highlight_user_host);
@@ -1280,12 +1527,68 @@ impl Reader<'_> {
                 };
                 true
             }
+            ("dropdown", "height") => {
+                self.out.dropdown.height =
+                    self.percent(&name, &value, DROPDOWN_HEIGHT_RANGE, base.dropdown.height);
+                true
+            }
+            ("dropdown", "width") => {
+                self.out.dropdown.width =
+                    self.percent(&name, &value, DROPDOWN_WIDTH_RANGE, base.dropdown.width);
+                true
+            }
+            ("dropdown", "screen") => {
+                self.out.dropdown.screen = match &value {
+                    Value::Str(id) => DropdownScreen::from_id(id.trim()),
+                    Value::Int(number) => u8::try_from(*number)
+                        .ok()
+                        .and_then(|number| DropdownScreen::from_id(&number.to_string())),
+                    _ => None,
+                }
+                .unwrap_or_else(|| {
+                    self.invalid(&name);
+                    base.dropdown.screen
+                });
+                true
+            }
+            ("dropdown", "always_on_top") => {
+                self.out.dropdown.always_on_top =
+                    self.boolean(&name, &value, base.dropdown.always_on_top);
+                true
+            }
+            ("plugins", "enabled") => {
+                self.out.plugins.enabled = self.boolean(&name, &value, base.plugins.enabled);
+                true
+            }
+            ("dropdown", "hide_on_unfocus") => {
+                self.out.dropdown.hide_on_unfocus =
+                    self.boolean(&name, &value, base.dropdown.hide_on_unfocus);
+                true
+            }
+            ("meter", _) => return self.meter_pair(key, &name, value),
+            ("extras", _) => return self.extras_pair(key, &name, value),
             ("recording", "folder") => {
                 self.out.recording.folder = match &value {
                     Value::Str(folder) if usable_text(folder) => folder.trim().to_owned(),
                     _ => {
                         self.invalid(&name);
                         base.recording.folder.clone()
+                    }
+                };
+                true
+            }
+            ("recording", "keep_days") => {
+                self.out.recording.keep_days = match value {
+                    Value::Int(days) => {
+                        let clamped = days.clamp(0, i64::from(MAX_RECORDING_KEEP_DAYS));
+                        if clamped != days {
+                            self.limited(&name, &clamped.to_string());
+                        }
+                        clamped as u32
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.recording.keep_days
                     }
                 };
                 true
@@ -1381,6 +1684,255 @@ impl Reader<'_> {
         } else {
             self.dropped += 1;
             self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", &name));
+        }
+    }
+
+    /// A key of `[extras]`.
+    fn extras_pair(&mut self, key: &str, name: &str, value: Value) {
+        use crate::extras::{valid_separators, WordBoundaries};
+        let all = self.base;
+        let base = &all.extras;
+        let known = if let Some(fallback) = extras_flag(&mut base.clone(), key).map(|on| *on) {
+            let on = self.boolean(name, &value, fallback);
+            if let Some(slot) = extras_flag(&mut self.out.extras, key) {
+                *slot = on;
+            }
+            true
+        } else if key == "word_boundaries" {
+            let fallback = base.word_boundaries;
+            self.out.extras.word_boundaries =
+                self.choice(name, &value, WordBoundaries::from_id, fallback);
+            true
+        } else if key == "dim_strength" {
+            use crate::extras::{DIM_MAX, DIM_MIN};
+            self.out.extras.dim_strength = match value {
+                Value::Int(percent) => {
+                    let clamped = percent.clamp(i64::from(DIM_MIN), i64::from(DIM_MAX));
+                    if clamped != percent {
+                        self.limited(name, &clamped.to_string());
+                    }
+                    clamped as u32
+                }
+                _ => {
+                    self.invalid(name);
+                    base.dim_strength
+                }
+            };
+            true
+        } else if key == "word_separators" {
+            self.out.extras.word_separators = match &value {
+                Value::Str(text) if valid_separators(text) => text.clone(),
+                _ => {
+                    let fallback = base.word_separators.clone();
+                    self.invalid(name);
+                    fallback
+                }
+            };
+            true
+        } else {
+            false
+        };
+        if known {
+            self.recognized += 1;
+        } else {
+            self.dropped += 1;
+            self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", name));
+        }
+    }
+
+    /// A key of `[meter]`.
+    fn meter_pair(&mut self, key: &str, name: &str, value: Value) {
+        let all = self.base;
+        let base = &all.meter;
+        let out = match key {
+            "enabled" => {
+                let enabled = self.boolean(name, &value, base.enabled);
+                self.out.meter.enabled = enabled;
+                true
+            }
+            "interval_ms" => {
+                let (_, min, max) = crate::meter::INTERVAL_MS;
+                self.out.meter.interval_ms = match value {
+                    Value::Int(ms) => {
+                        let clamped = ms.clamp(i64::from(min), i64::from(max));
+                        if clamped != ms {
+                            self.limited(name, &clamped.to_string());
+                        }
+                        clamped as u32
+                    }
+                    _ => {
+                        self.invalid(name);
+                        base.interval_ms
+                    }
+                };
+                true
+            }
+            "items" => {
+                let fallback = base.items.clone();
+                self.out.meter.items = match self.meter_list(name, value, crate::meter::MAX_ITEMS) {
+                    Some(list) => {
+                        let mut items: Vec<String> = Vec::new();
+                        for id in list {
+                            match crate::meter::Item::from_id(&id) {
+                                Some(item) if !items.contains(&item.id()) => items.push(item.id()),
+                                Some(_) => {}
+                                None => self.notice(fill(
+                                    tr("Setting '{name}': '{value}' is not known and was left out."),
+                                    &[("name", name), ("value", &shown_name(&id))],
+                                )),
+                            }
+                        }
+                        items
+                    }
+                    None => fallback,
+                };
+                true
+            }
+            "clock" => {
+                let zone = self.choice(name, &value, crate::clock::ClockZone::from_id, base.clock);
+                self.out.meter.clock = zone;
+                true
+            }
+            "vpn_interfaces" | "net_interfaces" => {
+                let fallback = if key == "vpn_interfaces" {
+                    base.vpn_interfaces.clone()
+                } else {
+                    base.net_interfaces.clone()
+                };
+                let list = self
+                    .meter_list(name, value, MAX_METER_PATTERNS)
+                    .unwrap_or(fallback);
+                if key == "vpn_interfaces" {
+                    self.out.meter.vpn_interfaces = list;
+                } else {
+                    self.out.meter.net_interfaces = list;
+                }
+                true
+            }
+            "disk_device" | "temp_sensor" | "gpu_card" | "mount" => {
+                let fallback = match key {
+                    "disk_device" => &base.disk_device,
+                    "temp_sensor" => &base.temp_sensor,
+                    "gpu_card" => &base.gpu_card,
+                    _ => &base.mount,
+                }
+                .clone();
+                let text = match &value {
+                    Value::Str(text) if text.trim().is_empty() && key != "mount" => String::new(),
+                    Value::Str(text)
+                        if meter_name_ok(text.trim())
+                            && (key != "mount" || text.trim().starts_with('/')) =>
+                    {
+                        text.trim().to_owned()
+                    }
+                    _ => {
+                        self.invalid(name);
+                        fallback
+                    }
+                };
+                match key {
+                    "disk_device" => self.out.meter.disk_device = text,
+                    "temp_sensor" => self.out.meter.temp_sensor = text,
+                    "gpu_card" => self.out.meter.gpu_card = text,
+                    _ => self.out.meter.mount = text,
+                }
+                true
+            }
+            "thresholds" => {
+                let fallback = base.thresholds.clone();
+                self.out.meter.thresholds = match self.meter_list(
+                    name,
+                    value,
+                    crate::meter::Item::ALL.len(),
+                ) {
+                    Some(list) => {
+                        let mut thresholds: Vec<(String, f32, f32)> = Vec::new();
+                        for entry in list {
+                            let parsed = crate::meter::sample::parse_threshold(&entry)
+                                .filter(|(id, _, _)| {
+                                    crate::meter::Item::from_id(id)
+                                        .is_some_and(|item| item.default_thresholds().is_some())
+                                })
+                                .filter(|(id, _, _)| {
+                                    !thresholds.iter().any(|(seen, _, _)| seen == id)
+                                });
+                            match parsed {
+                                    Some(threshold) => thresholds.push(threshold),
+                                    None => self.notice(fill(
+                                        tr("Setting '{name}': '{value}' is not known and was left out."),
+                                        &[("name", name), ("value", &shown_name(&entry))],
+                                    )),
+                                }
+                        }
+                        thresholds
+                    }
+                    None => fallback,
+                };
+                true
+            }
+            _ => false,
+        };
+        if out {
+            self.recognized += 1;
+        } else {
+            self.dropped += 1;
+            self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", name));
+        }
+    }
+
+    /// A list of short names (meter settings): trimmed, empty entries dropped, at most `max`;
+    /// `None` (with a notice) for a value that is not a list of usable names.
+    fn meter_list(&mut self, name: &str, value: Value, max: usize) -> Option<Vec<String>> {
+        self.meter_list_of(name, value, max, meter_name_ok)
+    }
+
+    /// Like `meter_list`, with the check each entry must pass.
+    fn meter_list_of(
+        &mut self,
+        name: &str,
+        value: Value,
+        max: usize,
+        valid: fn(&str) -> bool,
+    ) -> Option<Vec<String>> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return None;
+        };
+        let mut list: Vec<String> = items
+            .iter()
+            .map(|item| item.trim())
+            .filter(|item| !item.is_empty())
+            .map(String::from)
+            .collect();
+        if !list.iter().all(|item| valid(item)) {
+            self.invalid(name);
+            return None;
+        }
+        if list.len() > max {
+            list.truncate(max);
+            self.dropped += 1;
+            self.notice(fill(
+                tr("Setting '{name}' has more than {count} entries; only the first {count} are used."),
+                &[("name", name), ("count", &max.to_string())],
+            ));
+        }
+        Some(list)
+    }
+
+    /// A whole number in `range` (a number outside is limited to it, with a notice).
+    fn percent(&mut self, name: &str, value: &Value, range: (u32, u32), fallback: u32) -> u32 {
+        match value {
+            Value::Int(number) => {
+                let clamped = (*number).clamp(i64::from(range.0), i64::from(range.1));
+                if clamped != *number {
+                    self.limited(name, &clamped.to_string());
+                }
+                clamped as u32
+            }
+            _ => {
+                self.invalid(name);
+                fallback
+            }
         }
     }
 
@@ -1627,14 +2179,13 @@ impl Reader<'_> {
         }
     }
 
-    /// An entry of `[keys]`: action ID → chord. The chord itself is checked by the keymap.
+    /// An entry of `[keys]`: action ID → chord. The chord itself is checked by the keymap; an
+    /// empty chord means "no shortcut".
     fn shortcut(&mut self, action: &str, name: &str, value: Value) {
         self.recognized += 1;
-        let usable = |text: &str| {
-            !text.is_empty() && text.chars().count() <= 64 && !text.chars().any(char::is_control)
-        };
+        let usable = |text: &str| text.chars().count() <= 64 && !text.chars().any(char::is_control);
         match value {
-            Value::Str(chord) if usable(&chord) && usable(action) => {
+            Value::Str(chord) if usable(&chord) && !action.is_empty() && usable(action) => {
                 if self.out.keys.len() < MAX_KEY_ENTRIES {
                     self.out.keys.insert(action.to_owned(), chord);
                 } else {
@@ -1653,6 +2204,27 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+/// The switch of `[extras]` named `key`, if it is one.
+fn extras_flag<'a>(extras: &'a mut crate::extras::Extras, key: &str) -> Option<&'a mut bool> {
+    Some(match key {
+        "copy_markdown" => &mut extras.copy_markdown,
+        "copy_without_prompt" => &mut extras.copy_without_prompt,
+        "clean_paste" => &mut extras.clean_paste,
+        "putty_mode" => &mut extras.putty_mode,
+        "copy_group_hosts" => &mut extras.copy_group_hosts,
+        "ctrl_click_hosts" => &mut extras.ctrl_click_hosts,
+        "tab_name_from_host" => &mut extras.tab_name_from_host,
+        "dim_inactive_panes" => &mut extras.dim_inactive_panes,
+        "block_timestamps" => &mut extras.block_timestamps,
+        "tab_progress" => &mut extras.tab_progress,
+        "visual_bell" => &mut extras.visual_bell,
+        "focus_follows_mouse" => &mut extras.focus_follows_mouse,
+        "pane_zoom" => &mut extras.pane_zoom,
+        "confirm_close_running" => &mut extras.confirm_close_running,
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1676,6 +2248,10 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!(
         "restore_session = {}\n",
         settings.general.restore_session
+    ));
+    out.push_str(&format!(
+        "single_instance = {}\n",
+        settings.general.single_instance
     ));
     out.push_str(&format!(
         "on_start = {}\n",
@@ -1713,9 +2289,14 @@ pub fn serialize(settings: &Settings) -> String {
         float(clamp_font_size(settings.appearance.font_size))
     ));
     out.push_str(&format!(
-        "ui_scale = {}\n\n",
+        "ui_scale = {}\n",
         crate::theme::dim::clamp_ui_scale(settings.appearance.ui_scale)
     ));
+    out.push_str(&format!(
+        "background_opacity = {}\n",
+        clamp_opacity(settings.appearance.background_opacity)
+    ));
+    out.push_str(&format!("blur = {}\n\n", settings.appearance.blur));
 
     out.push_str("[terminal]\n");
     out.push_str(&format!(
@@ -1735,8 +2316,13 @@ pub fn serialize(settings: &Settings) -> String {
         settings.terminal.copy_on_select
     ));
     out.push_str(&format!(
-        "highlight_user_host = {}\n\n",
+        "highlight_user_host = {}\n",
         settings.terminal.highlight_user_host
+    ));
+    out.push_str(&format!("images = {}\n", settings.terminal.images));
+    out.push_str(&format!(
+        "images_ssh = {}\n\n",
+        settings.terminal.images_ssh
     ));
 
     out.push_str("[shell]\n");
@@ -1753,10 +2339,50 @@ pub fn serialize(settings: &Settings) -> String {
     ));
 
     out.push_str("[recording]\n");
+    out.push_str(&format!("folder = {}\n", quote(&settings.recording.folder)));
     out.push_str(&format!(
-        "folder = {}\n\n",
-        quote(&settings.recording.folder)
+        "keep_days = {}\n\n",
+        settings.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS)
     ));
+
+    let dropdown = settings.dropdown.clone().clamped();
+    out.push_str("[dropdown]\n");
+    out.push_str(&format!("height = {}\n", dropdown.height));
+    out.push_str(&format!("width = {}\n", dropdown.width));
+    out.push_str(&format!("screen = {}\n", quote(&dropdown.screen.id())));
+    out.push_str(&format!("always_on_top = {}\n", dropdown.always_on_top));
+    out.push_str(&format!(
+        "hide_on_unfocus = {}\n\n",
+        dropdown.hide_on_unfocus
+    ));
+
+    out.push_str("[plugins]\n");
+    out.push_str(&format!("enabled = {}\n\n", settings.plugins.enabled));
+
+    let meter = settings.meter.clone().clamped();
+    out.push_str("[meter]\n");
+    out.push_str(&format!("enabled = {}\n", meter.enabled));
+    out.push_str(&format!("interval_ms = {}\n", meter.interval_ms));
+    out.push_str(&format!("items = {}\n", array(&meter.items)));
+    out.push_str(&format!("clock = {}\n", quote(meter.clock.id())));
+    out.push_str(&format!(
+        "vpn_interfaces = {}\n",
+        array(&meter.vpn_interfaces)
+    ));
+    out.push_str(&format!(
+        "net_interfaces = {}\n",
+        array(&meter.net_interfaces)
+    ));
+    out.push_str(&format!("disk_device = {}\n", quote(&meter.disk_device)));
+    out.push_str(&format!("mount = {}\n", quote(&meter.mount)));
+    out.push_str(&format!("temp_sensor = {}\n", quote(&meter.temp_sensor)));
+    out.push_str(&format!("gpu_card = {}\n", quote(&meter.gpu_card)));
+    let thresholds: Vec<String> = meter
+        .thresholds
+        .iter()
+        .map(|(id, warn, crit)| format!("{id}={},{}", float(*warn), float(*crit)))
+        .collect();
+    out.push_str(&format!("thresholds = {}\n\n", array(&thresholds)));
 
     let hosts = &settings.hosts;
     out.push_str("[hosts]\n");
@@ -1784,6 +2410,53 @@ pub fn serialize(settings: &Settings) -> String {
     let commands =
         &broadcast.confirm_commands[..broadcast.confirm_commands.len().min(MAX_CONFIRM_COMMANDS)];
     out.push_str(&format!("confirm_commands = {}\n", array(commands)));
+
+    let extras = &settings.extras;
+    out.push_str("\n[extras]\n");
+    for (key, on) in [
+        ("copy_markdown", extras.copy_markdown),
+        ("copy_without_prompt", extras.copy_without_prompt),
+        ("clean_paste", extras.clean_paste),
+        ("putty_mode", extras.putty_mode),
+        ("copy_group_hosts", extras.copy_group_hosts),
+        ("ctrl_click_hosts", extras.ctrl_click_hosts),
+    ] {
+        out.push_str(&format!("{key} = {on}\n"));
+    }
+    out.push_str(&format!(
+        "word_boundaries = {}\n",
+        quote(extras.word_boundaries.id())
+    ));
+    let separators = if crate::extras::valid_separators(&extras.word_separators) {
+        extras.word_separators.as_str()
+    } else {
+        ""
+    };
+    out.push_str(&format!("word_separators = {}\n", quote(separators)));
+    out.push_str(&format!(
+        "tab_name_from_host = {}\n",
+        extras.tab_name_from_host
+    ));
+    out.push_str(&format!(
+        "dim_inactive_panes = {}\n",
+        extras.dim_inactive_panes
+    ));
+    out.push_str(&format!(
+        "dim_strength = {}\n",
+        extras
+            .dim_strength
+            .clamp(crate::extras::DIM_MIN, crate::extras::DIM_MAX)
+    ));
+    for (key, on) in [
+        ("block_timestamps", extras.block_timestamps),
+        ("tab_progress", extras.tab_progress),
+        ("visual_bell", extras.visual_bell),
+        ("focus_follows_mouse", extras.focus_follows_mouse),
+        ("pane_zoom", extras.pane_zoom),
+        ("confirm_close_running", extras.confirm_close_running),
+    ] {
+        out.push_str(&format!("{key} = {on}\n"));
+    }
 
     if !settings.keys.is_empty() {
         out.push_str("\n[keys]\n");
@@ -1820,7 +2493,7 @@ pub(crate) fn usable_text(text: &str) -> bool {
 }
 
 /// An array of strings, one item per line (`[]` when empty).
-fn array(items: &[String]) -> String {
+pub(crate) fn array(items: &[String]) -> String {
     if items.is_empty() {
         return "[]".to_owned();
     }
@@ -2243,17 +2916,22 @@ mod tests {
         settings.general.language = LanguageSetting::German;
         settings.general.check_updates = false;
         settings.general.restore_session = false;
+        settings.general.single_instance = false;
         settings.general.animations = false;
         settings.general.log_level = LogLevelSetting::Debug;
         settings.appearance.scheme = SchemeSetting::System;
         settings.appearance.font_family = Some("Fira \"Code\" \\ Mono".to_owned());
         settings.appearance.font_size = 12.5;
         settings.appearance.ui_scale = 130;
+        settings.appearance.background_opacity = 85;
+        settings.appearance.blur = true;
         settings.terminal.cursor_shape = CursorShapeSetting::Underline;
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
         settings.terminal.copy_on_select = true;
         settings.terminal.highlight_user_host = false;
+        settings.terminal.images = false;
+        settings.terminal.images_ssh = true;
         settings.notifications = Notifications {
             enabled: false,
             finished_after_secs: 75,
@@ -2273,6 +2951,12 @@ mod tests {
             per_tab: 7,
             layout: GroupLayout::SingleTab,
             keep_ended_connections: false,
+        };
+        settings.extras = crate::extras::Extras {
+            clean_paste: true,
+            word_boundaries: crate::extras::WordBoundaries::Hosts,
+            word_separators: "@ \\\"".to_owned(),
+            ..crate::extras::Extras::default()
         };
         settings.broadcast = Broadcast {
             groups_default: false,
@@ -2295,6 +2979,7 @@ mod tests {
                 language: LanguageSetting::Auto,
                 check_updates: true,
                 restore_session: true,
+                single_instance: true,
                 on_start: OnStart::Session,
                 animations: true,
                 log_level: LogLevelSetting::Info
@@ -2306,13 +2991,17 @@ mod tests {
                 scheme: SchemeSetting::PatinaDark,
                 font_family: None,
                 font_size: 14.0,
-                ui_scale: 100
+                ui_scale: 100,
+                background_opacity: 100,
+                blur: false
             }
         );
         assert_eq!(settings.terminal.scrollback_lines, 10_000);
         assert_eq!(settings.terminal.cursor_shape, CursorShapeSetting::Block);
         assert!(!settings.terminal.cursor_blink && !settings.terminal.copy_on_select);
         assert!(settings.terminal.highlight_user_host);
+        // Images locally, not in ssh panes.
+        assert!(settings.terminal.images && !settings.terminal.images_ssh);
         assert!(settings.keys.is_empty());
         let hosts = &settings.hosts;
         assert!(hosts.ssh_config && hosts.lists && hosts.history && hosts.teleport);
@@ -2623,6 +3312,171 @@ mod tests {
     }
 
     #[test]
+    fn meter_settings_are_read_checked_and_written() {
+        let defaults = MeterSettings::default();
+        assert!(!defaults.enabled);
+        assert_eq!(defaults.interval_ms, 2000);
+        assert_eq!(
+            defaults.items,
+            ["cpu", "load1", "ram", "net", "vpn", "clock"]
+        );
+        assert_eq!(defaults.vpn_interfaces, ["cscotun*", "tun*", "wg*"]);
+        assert_eq!(defaults.clock, crate::clock::ClockZone::Utc);
+        assert_eq!(defaults.mount, "/");
+        assert_eq!(parse("").settings.meter, defaults);
+        let report = parse(
+            "[meter]\nenabled = true\ninterval_ms = 500\nitems = [\"ram\", \"net:wlan0\", \"ram\", \"clock_other\"]\n\
+             clock = \"local\"\nvpn_interfaces = [\"wg*\"]\nnet_interfaces = [\"en*\"]\ndisk_device = \"nvme0n1\"\n\
+             mount = \"/home\"\ntemp_sensor = \"coretemp/Package id 0\"\ngpu_card = \"card1\"\n\
+             thresholds = [\"cpu=60,85\", \"battery=25,10\"]\n",
+        );
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let meter = &report.settings.meter;
+        assert!(meter.enabled);
+        assert_eq!(meter.interval_ms, 500);
+        assert_eq!(
+            meter.items,
+            ["ram", "net:wlan0", "clock_other"],
+            "duplicates dropped"
+        );
+        assert_eq!(meter.clock, crate::clock::ClockZone::Local);
+        assert_eq!(meter.vpn_interfaces, ["wg*"]);
+        assert_eq!(meter.net_interfaces, ["en*"]);
+        assert_eq!(
+            (meter.disk_device.as_str(), meter.mount.as_str()),
+            ("nvme0n1", "/home")
+        );
+        assert_eq!(meter.temp_sensor, "coretemp/Package id 0");
+        assert_eq!(meter.gpu_card, "card1");
+        assert_eq!(
+            meter.thresholds,
+            vec![
+                ("cpu".to_owned(), 60.0, 85.0),
+                ("battery".to_owned(), 25.0, 10.0)
+            ]
+        );
+        // Written and read back the same.
+        let again = parse(&serialize(&report.settings));
+        assert!(again.notices.is_empty(), "{:?}", again.notices);
+        assert_eq!(again.settings.meter, *meter);
+        // Out of range, unknown and wrong values: one notice each, the rest is kept.
+        let report = parse(
+            "[meter]\ninterval_ms = 10\nitems = [\"cpu\", \"bogus\"]\nclock = \"mars\"\nmount = \"relative\"\n\
+             thresholds = [\"net=1,2\", \"cpu=x\", \"ram=50,60\"]\nvpn_interfaces = 3\nwhat = 1\n",
+        );
+        let meter = &report.settings.meter;
+        assert_eq!(meter.interval_ms, 500);
+        assert_eq!(meter.items, ["cpu"]);
+        assert_eq!(meter.clock, crate::clock::ClockZone::Utc);
+        assert_eq!(meter.mount, "/");
+        assert_eq!(meter.thresholds, vec![("ram".to_owned(), 50.0, 60.0)]);
+        assert_eq!(meter.vpn_interfaces, defaults.vpn_interfaces);
+        // interval, bogus, clock, mount, net=…, cpu=x, vpn_interfaces, what.
+        assert_eq!(report.notices.len(), 8, "{:?}", report.notices);
+        assert!(report.notices.iter().any(|n| n.contains("meter.what")));
+        // Too many patterns are cut.
+        let many: Vec<String> = (0..20).map(|i| format!("\"tun{i}\"")).collect();
+        let report = parse(&format!(
+            "[meter]\nvpn_interfaces = [{}]\n",
+            many.join(", ")
+        ));
+        assert_eq!(
+            report.settings.meter.vpn_interfaces.len(),
+            MAX_METER_PATTERNS
+        );
+        assert_eq!(report.notices.len(), 1);
+        // Values from the interface are limited.
+        let settings = Settings {
+            meter: MeterSettings {
+                interval_ms: 1_000_000,
+                ..MeterSettings::default()
+            },
+            ..Settings::default()
+        }
+        .clamped();
+        assert_eq!(settings.meter.interval_ms, 60_000);
+    }
+
+    #[test]
+    fn extras_are_off_by_default_read_checked_and_written() {
+        use crate::extras::{Extras, WordBoundaries};
+        assert_eq!(parse("").settings.extras, Extras::default());
+        let report = parse(
+            "[extras]\ncopy_markdown = true\ncopy_without_prompt = true\nclean_paste = true\n\
+             putty_mode = true\ncopy_group_hosts = true\nctrl_click_hosts = true\n\
+             word_boundaries = \"custom\"\nword_separators = \",;\\\"\\\\@\"\ntab_name_from_host = true\n\
+             dim_inactive_panes = true\ndim_strength = 50\nblock_timestamps = true\ntab_progress = true\n\
+             visual_bell = true\nfocus_follows_mouse = true\npane_zoom = true\nconfirm_close_running = true\n",
+        );
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let extras = &report.settings.extras;
+        assert_eq!(
+            *extras,
+            Extras {
+                copy_markdown: true,
+                copy_without_prompt: true,
+                clean_paste: true,
+                putty_mode: true,
+                copy_group_hosts: true,
+                ctrl_click_hosts: true,
+                word_boundaries: WordBoundaries::Custom,
+                word_separators: ",;\"\\@".into(),
+                tab_name_from_host: true,
+                dim_inactive_panes: true,
+                dim_strength: 50,
+                block_timestamps: true,
+                tab_progress: true,
+                visual_bell: true,
+                focus_follows_mouse: true,
+                pane_zoom: true,
+                confirm_close_running: true,
+            }
+        );
+        // Written and read back the same.
+        let text = serialize(&report.settings);
+        let again = parse(&text);
+        assert!(again.notices.is_empty(), "{:?}", again.notices);
+        assert_eq!(again.settings.extras, *extras, "{text}");
+        // Wrong values keep the default, one notice each; unknown keys are reported.
+        let long = "x".repeat(crate::extras::MAX_SEPARATORS + 1);
+        let report = parse(
+            "[extras]\ncopy_markdown = \"yes\"\nword_boundaries = \"words\"\n\
+             word_separators = \"a\\u0007\"\nwhat = true\n",
+        );
+        assert_eq!(report.settings.extras, Extras::default());
+        assert_eq!(report.notices.len(), 4, "{:?}", report.notices);
+        assert!(report.notices.iter().any(|n| n.contains("extras.what")));
+        let report = parse(&format!("[extras]\nword_separators = \"{long}\"\n"));
+        assert_eq!(report.settings.extras.word_separators, "");
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[extras]\nclean_paste = true\nclean_paste = false\n");
+        assert!(report.settings.extras.clean_paste);
+        assert_eq!(report.notices.len(), 1, "duplicate reported");
+        // The dimming is limited to its range, with a notice; a wrong type keeps the default.
+        let report = parse("[extras]\ndim_strength = 5\n");
+        assert_eq!(report.settings.extras.dim_strength, crate::extras::DIM_MIN);
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[extras]\ndim_strength = 500\n");
+        assert_eq!(report.settings.extras.dim_strength, crate::extras::DIM_MAX);
+        let report = parse("[extras]\ndim_strength = \"strong\"\n");
+        assert_eq!(
+            report.settings.extras.dim_strength,
+            crate::extras::DIM_DEFAULT
+        );
+        assert_eq!(report.notices.len(), 1);
+        let mut settings = Settings::default();
+        settings.extras.dim_strength = 99;
+        assert_eq!(
+            settings.clamped().extras.dim_strength,
+            crate::extras::DIM_MAX
+        );
+        // A value the file could not hold is never written.
+        let mut settings = Settings::default();
+        settings.extras.word_separators = "\u{7}".into();
+        assert!(serialize(&settings).contains("word_separators = \"\"\n"));
+    }
+
+    #[test]
     fn recording_folder_is_read_checked_and_written() {
         assert_eq!(parse("").settings.recording.folder, "");
         let report = parse("[recording]\nfolder = \"  /var/term logs \"\n");
@@ -2651,6 +3505,112 @@ mod tests {
         );
         assert_eq!(parse(&text).settings.recording.folder, "/data/\"x\"");
         assert!(serialize(&Settings::default()).contains("[recording]\nfolder = \"\"\n"));
+    }
+
+    #[test]
+    fn dropdown_settings_have_defaults_limits_and_round_trip() {
+        let defaults = parse("").settings.dropdown;
+        assert_eq!(defaults, Dropdown::default());
+        assert_eq!((defaults.height, defaults.width), (40, 100));
+        assert!(defaults.always_on_top && !defaults.hide_on_unfocus);
+        assert!(serialize(&Settings::default()).contains(
+            "[dropdown]\nheight = 40\nwidth = 100\nscreen = \"follow\"\nalways_on_top = true\nhide_on_unfocus = false\n"
+        ));
+        let report = parse("[dropdown]\nheight = 5\nwidth = 500\nscreen = 2\nalways_on_top = false\nhide_on_unfocus = true\n");
+        let dropdown = &report.settings.dropdown;
+        assert_eq!((dropdown.height, dropdown.width), (10, 100));
+        assert_eq!(dropdown.screen, DropdownScreen::Number(2));
+        assert!(!dropdown.always_on_top && dropdown.hide_on_unfocus);
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+        for bad in ["\"9\"", "0", "\"left\"", "true"] {
+            let report = parse(&format!("[dropdown]\nscreen = {bad}\n"));
+            assert_eq!(
+                report.settings.dropdown.screen,
+                DropdownScreen::Follow,
+                "{bad}"
+            );
+            assert!(report.notices[0].contains("dropdown.screen"));
+        }
+        assert_eq!(
+            parse("[dropdown]\nscreen = \"Primary\"\n")
+                .settings
+                .dropdown
+                .screen,
+            DropdownScreen::Primary
+        );
+        let mut settings = Settings {
+            dropdown: Dropdown {
+                height: 55,
+                width: 70,
+                screen: DropdownScreen::Number(3),
+                always_on_top: false,
+                hide_on_unfocus: true,
+            },
+            ..Settings::default()
+        };
+        assert_eq!(
+            parse(&serialize(&settings)).settings.dropdown,
+            settings.dropdown
+        );
+        settings.dropdown.height = 0;
+        settings.dropdown.screen = DropdownScreen::Number(200);
+        let clamped = settings.clamped().dropdown;
+        assert_eq!(clamped.height, 10);
+        assert_eq!(clamped.screen, DropdownScreen::Number(MAX_DROPDOWN_SCREEN));
+    }
+
+    #[test]
+    fn plugins_are_on_by_default_and_the_switch_round_trips() {
+        assert!(Settings::default().plugins.enabled);
+        let report = parse("[plugins]\nenabled = false\n");
+        assert!(!report.settings.plugins.enabled);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let settings = Settings {
+            plugins: PluginSettings { enabled: false },
+            ..Settings::default()
+        };
+        assert_eq!(
+            parse(&serialize(&settings)).settings.plugins,
+            settings.plugins
+        );
+        let report = parse("[plugins]\nenabled = 3\n");
+        assert!(
+            report.settings.plugins.enabled,
+            "an invalid value keeps the default"
+        );
+        assert_eq!(report.notices.len(), 1);
+    }
+
+    #[test]
+    fn recording_keep_days_is_off_by_default_limited_and_round_trips() {
+        assert_eq!(parse("").settings.recording.keep_days, 0);
+        assert!(serialize(&Settings::default()).contains("keep_days = 0\n"));
+        let report = parse("[recording]\nkeep_days = 30\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.recording.keep_days, 30);
+        // Out of range: limited, with a hint; negative means off.
+        let report = parse("[recording]\nkeep_days = 100000\n");
+        assert_eq!(report.settings.recording.keep_days, MAX_RECORDING_KEEP_DAYS);
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[recording]\nkeep_days = -3\n");
+        assert_eq!(report.settings.recording.keep_days, 0);
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[recording]\nkeep_days = \"7\"\n");
+        assert_eq!(report.settings.recording.keep_days, 0);
+        assert!(report.notices[0].contains("recording.keep_days"));
+        let mut settings = Settings::default();
+        settings.recording.keep_days = 14;
+        let text = serialize(&settings);
+        assert!(
+            text.contains("[recording]\nfolder = \"\"\nkeep_days = 14\n"),
+            "{text}"
+        );
+        assert_eq!(parse(&text).settings.recording.keep_days, 14);
+        settings.recording.keep_days = u32::MAX;
+        assert_eq!(
+            settings.clamped().recording.keep_days,
+            MAX_RECORDING_KEEP_DAYS
+        );
     }
 
     #[test]
@@ -2781,6 +3741,23 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_shortcut_means_none_and_survives_a_save() {
+        let report = parse("[keys]\ncontext_menu = \"\"\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(
+            report.settings.keys.get("context_menu").map(String::as_str),
+            Some("")
+        );
+        let written = serialize(&report.settings);
+        assert!(written.contains("context_menu = \"\""), "{written}");
+        assert_eq!(parse(&written).settings.keys, report.settings.keys);
+        // An empty action name is still refused.
+        let report = parse("[keys]\n\"\" = \"ctrl+t\"\n");
+        assert!(report.settings.keys.is_empty());
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+    }
+
+    #[test]
     fn invalid_values_fall_back_to_defaults_with_one_notice_each() {
         let text = "[general]\nlanguage = \"klingon\"\ncheck_updates = \"yes\"\nrestore_session = 1\n\
                     [appearance]\nscheme = 3\nfont_family = true\nfont_size = \"big\"\n\
@@ -2816,6 +3793,43 @@ mod tests {
                 .appearance
                 .font_size,
             DEFAULT_FONT_SIZE
+        );
+    }
+
+    #[test]
+    fn background_opacity_is_read_limited_and_written() {
+        let report = parse("");
+        assert_eq!(report.settings.appearance.background_opacity, 100);
+        assert!(!report.settings.appearance.blur);
+        let report = parse("[appearance]\nbackground_opacity = 80\nblur = true\n");
+        assert_eq!(report.settings.appearance.background_opacity, 80);
+        assert!(report.settings.appearance.blur);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        // Out of range is cut to the limits, with a notice.
+        let report = parse("[appearance]\nbackground_opacity = 5\n");
+        assert_eq!(report.settings.appearance.background_opacity, MIN_OPACITY);
+        assert!(!report.notices.is_empty());
+        let report = parse("[appearance]\nbackground_opacity = 250\n");
+        assert_eq!(report.settings.appearance.background_opacity, MAX_OPACITY);
+        // A fraction, NaN or text is no valid value: the default stays.
+        for bad in ["0.8", "nan", "\"80 %\"", "-1"] {
+            let report = parse(&format!("[appearance]\nbackground_opacity = {bad}\n"));
+            let opacity = report.settings.appearance.background_opacity;
+            assert!(
+                opacity == 100 || (bad == "-1" && opacity == MIN_OPACITY),
+                "{bad}: {opacity}"
+            );
+            assert!(!report.notices.is_empty(), "{bad}");
+        }
+        let report = parse("[appearance]\nblur = \"yes\"\n");
+        assert!(!report.settings.appearance.blur && !report.notices.is_empty());
+        let text = serialize(&Settings::default());
+        assert!(text.contains("background_opacity = 100\n") && text.contains("blur = false\n"));
+        let mut settings = Settings::default();
+        settings.appearance.background_opacity = 3;
+        assert_eq!(
+            settings.clamped().appearance.background_opacity,
+            MIN_OPACITY
         );
     }
 
@@ -2943,7 +3957,8 @@ mod tests {
         for index in 0..(MAX_KEY_ENTRIES + 10) {
             text.push_str(&format!("a{index} = \"ctrl+x\"\n"));
         }
-        text.push_str("empty = \"\"\n");
+        // An invalid value (an empty one means "no shortcut" and is valid).
+        text.push_str("bad = 5\n");
         let report = parse(&text);
         assert_eq!(report.settings.keys.len(), MAX_KEY_ENTRIES);
         assert!(report.notices.len() >= 2);
@@ -3742,7 +4757,9 @@ mod tests {
         // Defaults: the last session, no start layout (nothing written for it).
         let text = serialize(&Settings::default());
         assert!(
-            text.contains("restore_session = true\non_start = \"session\"\n"),
+            text.contains(
+                "restore_session = true\nsingle_instance = true\non_start = \"session\"\n"
+            ),
             "{text}"
         );
         assert!(!text.contains("start_layout"));
@@ -3759,6 +4776,8 @@ mod tests {
         assert_eq!(report.settings, settings);
         // The layout list is not in the config file, only the start layout's name.
         settings.layouts.list.push(crate::layouts::SavedLayout {
+            windows: Vec::new(),
+            shown: Vec::new(),
             id: crate::layouts::LayoutId::fresh(),
             name: "Work".into(),
             active: 0,

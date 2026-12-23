@@ -388,14 +388,19 @@ pub fn load(
     lists: bool,
     history: bool,
     teleport: bool,
+    extra: Vec<Box<dyn hosts::HostSource>>,
 ) -> (Vec<Host>, Vec<String>) {
-    let registry = hosts::Registry::with_builtin(|id| match id {
+    let mut registry = hosts::Registry::with_builtin(|id| match id {
         hosts::SOURCE_SSH => ssh_config,
         hosts::SOURCE_LISTS => lists,
         hosts::SOURCE_HISTORY => history,
         hosts::SOURCE_TELEPORT => teleport,
         _ => false,
     });
+    // Sources of plugins come after the built-in ones.
+    for source in extra {
+        registry.register(source);
+    }
     let loaded = registry.load();
     (
         loaded.hosts,

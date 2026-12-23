@@ -67,6 +67,9 @@ pub struct State {
     pub fields: Vec<Field>,
     /// The keyboard focus (which control the ring is on); the first field first.
     pub focus: focus::Ring,
+    /// The pane that had the focus when the card opened (the snippet's scope was checked for
+    /// it); the app inserts only while it still has the focus.
+    pub pane: Option<crate::session::PaneId>,
 }
 
 impl State {
@@ -90,6 +93,7 @@ impl State {
             snippet,
             fields,
             focus: focus::Ring::starting_at(0),
+            pane: None,
         }
     }
 
@@ -104,6 +108,19 @@ impl State {
             Task::none()
         } else {
             iced::widget::operation::focus(Self::field_id(0))
+        }
+    }
+
+    /// Gives the keys back after a question on top of the card: the field the focus ring is on,
+    /// otherwise no field (a button had the focus).
+    pub fn refocus(&self) -> Task<Msg> {
+        let slots = focus::slots(Scope::SnippetCard);
+        match self.focus.current().and_then(|index| slots.get(index)) {
+            Some(slot) => slot
+                .text
+                .clone()
+                .map_or_else(focus::release_text, iced::widget::operation::focus),
+            None => self.focus_first(),
         }
     }
 
@@ -313,6 +330,7 @@ mod tests {
             description: String::new(),
             text: text.into(),
             enter,
+            scope: Default::default(),
         }
     }
 

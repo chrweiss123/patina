@@ -81,6 +81,10 @@ pub fn question(pending: &Pending) -> String {
             tr("This link has a user name in front of the host and leads to {host}. Open anyway?"),
             &[("host", &host)],
         ),
+        Why::LongText => fill(
+            tr("The text of this link is too long to be checked. It leads to {host}. Open anyway?"),
+            &[("host", &host)],
+        ),
     }
 }
 
@@ -161,6 +165,24 @@ mod tests {
         set_language(Lang::En);
         assert!(
             german.contains("Benutzername") && german.contains("evil.example"),
+            "{german}"
+        );
+    }
+
+    #[test]
+    fn the_question_for_a_long_text_names_the_real_host_in_both_languages() {
+        use crate::i18n::{set_language, Lang};
+        let pending = Pending::new(&"x".repeat(5000), "https://evil.example/", Why::LongText);
+        let english = question(&pending);
+        assert!(
+            english.contains("too long") && english.contains("evil.example"),
+            "{english}"
+        );
+        set_language(Lang::De);
+        let german = question(&pending);
+        set_language(Lang::En);
+        assert!(
+            german.contains("zu lang") && german.contains("evil.example"),
             "{german}"
         );
     }

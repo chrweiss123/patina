@@ -160,3 +160,43 @@ fn chord() {
 fn prompt() {
     run("prompt", patina_fuzz::prompt);
 }
+
+#[test]
+fn instance() {
+    run("instance", patina_fuzz::instance_request);
+}
+
+#[test]
+fn kitty_graphics() {
+    run("kitty_graphics", patina_fuzz::kitty_graphics);
+}
+
+#[test]
+fn sixel() {
+    run("sixel", patina_fuzz::sixel);
+}
+
+#[test]
+fn meter() {
+    run("meter", patina_fuzz::meter);
+}
+
+#[test]
+fn text_tools() {
+    run("text_tools", patina_fuzz::text_tools);
+}
+
+#[test]
+fn plugin_archive() {
+    run("plugin_archive", patina_fuzz::plugin_archive);
+}
+
+#[test]
+fn plugin_manifest() {
+    run("plugin_manifest", patina_fuzz::plugin_manifest);
+}
+
+#[test]
+fn plugin_output() {
+    run("plugin_output", patina_fuzz::plugin_output);
+}

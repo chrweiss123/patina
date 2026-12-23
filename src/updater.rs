@@ -61,7 +61,9 @@ pub enum InstallKind {
     Rpm,
     /// Path of the AppImage file.
     AppImage(PathBuf),
-    /// Arch Linux: updates go through the AUR helper.
+    /// Arch Linux, the package `patina` of the release: updated with `pkexec pacman -U`.
+    Pacman,
+    /// Arch Linux, another package (the AUR's `patina-bin`): updates go through the AUR helper.
     Arch,
     /// Tarball or unknown: hint only.
     Manual,
@@ -83,7 +85,7 @@ pub struct Available {
     /// Version number without the `v`.
     pub version: String,
     pub kind: InstallKind,
-    /// Only present for Deb, Rpm and AppImage.
+    /// Only present for Deb, Rpm, Pacman and AppImage.
     pub asset: Option<Asset>,
 }
 
@@ -207,7 +209,7 @@ fn parse_release(
 
     let asset = match kind {
         InstallKind::Arch | InstallKind::Manual => None,
-        InstallKind::Deb | InstallKind::Rpm | InstallKind::AppImage(_) => {
+        InstallKind::Deb | InstallKind::Rpm | InstallKind::Pacman | InstallKind::AppImage(_) => {
             // Every file of a release carries the same signed comment, so the
             // signature alone does not tell the packages apart: the name must
             // fit the install kind and the URL must point at exactly that file
@@ -278,11 +280,19 @@ fn package_name_matches(kind: &InstallKind, name: &str, version: &str) -> bool {
         InstallKind::Rpm => name
             .strip_prefix(&format!("patina-{version}-"))
             .and_then(|rest| rest.strip_suffix(".x86_64.rpm"))
-            .is_some_and(|release| {
-                !release.is_empty() && release.bytes().all(|b| b.is_ascii_digit())
-            }),
+            .is_some_and(all_digits),
+        // patina-<version>-<pkgrel>-x86_64.pkg.tar.zst
+        InstallKind::Pacman => name
+            .strip_prefix(&format!("patina-{version}-"))
+            .and_then(|rest| rest.strip_suffix("-x86_64.pkg.tar.zst"))
+            .is_some_and(all_digits),
         InstallKind::Arch | InstallKind::Manual => false,
     }
+}
+
+/// A release number: one or more ASCII digits.
+fn all_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Is `offered` (`X.Y.Z`) a newer version than `than`? Unreadable versions are never newer.
@@ -345,7 +355,14 @@ fn detect_kind() -> InstallKind {
     if let Some(path) = appimage_path(env.appimage.as_deref(), env.appdir.as_deref(), &exe) {
         return InstallKind::AppImage(path);
     }
-    // The package manager only owns the file if it knows it.
+    // Arch: the local pacman database says which package owns the file (read, nothing started).
+    match pacman_owner(Path::new(PACMAN_DB), &exe).as_deref() {
+        Some("patina") => return InstallKind::Pacman,
+        Some(_) => return InstallKind::Arch,
+        None => {}
+    }
+    // The package manager only owns the file if it knows it (absolute paths: a program of the
+    // same name in PATH cannot pretend).
     let owned_by = |tool: &str, args: &[&str]| {
         Command::new(tool)
             .args(args)
@@ -356,15 +373,52 @@ fn detect_kind() -> InstallKind {
             .status()
             .is_ok_and(|s| s.success())
     };
-    if owned_by("dpkg", &["-S"]) {
+    if owned_by("/usr/bin/dpkg", &["-S"]) {
         InstallKind::Deb
-    } else if owned_by("rpm", &["-qf"]) {
+    } else if owned_by("/usr/bin/rpm", &["-qf"]) {
         InstallKind::Rpm
-    } else if owned_by("pacman", &["-Qo"]) {
+    } else if owned_by(PACMAN, &["-Qo"]) {
+        // A pacman with another database path: only the hint.
         InstallKind::Arch
     } else {
         InstallKind::Manual
     }
+}
+
+/// The local pacman database (one folder `<name>-<version>-<rel>` per package with the files
+/// `desc` and `files`).
+const PACMAN_DB: &str = "/var/lib/pacman/local";
+/// Largest `desc` or `files` read from it.
+const MAX_PACMAN_FILE_BYTES: u64 = 4 << 20;
+
+/// The name of the package in the pacman database `db` that owns `exe` (an absolute path).
+/// Only packages whose folder starts with `patina` are looked at: another package owning the
+/// file is not found here (the `pacman -Qo` check covers it). Nothing is started.
+fn pacman_owner(db: &Path, exe: &Path) -> Option<String> {
+    // The database lists paths without the leading slash.
+    let wanted = exe.strip_prefix("/").ok()?.to_str()?;
+    let read = |path: PathBuf| crate::config::read_bounded(&path, MAX_PACMAN_FILE_BYTES).ok()?;
+    let mut folders: Vec<PathBuf> = fs::read_dir(db)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"patina"))
+        .map(|entry| entry.path())
+        .collect();
+    folders.sort();
+    folders.into_iter().find_map(|folder| {
+        let files = read(folder.join("files"))?;
+        if !files.lines().any(|line| line == wanted) {
+            return None;
+        }
+        let desc = read(folder.join("desc"))?;
+        let mut lines = desc.lines();
+        lines.find(|line| *line == "%NAME%")?;
+        lines
+            .next()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -435,6 +489,22 @@ fn verify(data: &[u8], signature: &str, tag: &str) -> Result<(), String> {
 }
 
 fn verify_with(public_key: &str, data: &[u8], signature: &str, tag: &str) -> Result<(), String> {
+    let signature = check_signature(public_key, data, signature)?;
+    // The signed comment binds the package to exactly this release (no swapping in an old one).
+    if signature.trusted_comment() != format!("Patina {tag}") {
+        return Err(tr("Signature belongs to a different release").to_owned());
+    }
+    Ok(())
+}
+
+/// Checks a minisign `signature` (the `.minisig` text) of `data` against `public_key` (the text of a
+/// `minisign.pub` file: comment line and key line). Returns the signature for its comments; the
+/// trusted comment is not checked here. Also used for plugins (`plugin::trust`).
+pub fn check_signature(
+    public_key: &str,
+    data: &[u8],
+    signature: &str,
+) -> Result<Signature, String> {
     let key = PublicKey::decode(public_key).map_err(|e| {
         fill(
             tr("Public key invalid: {error}"),
@@ -454,11 +524,7 @@ fn verify_with(public_key: &str, data: &[u8], signature: &str, tag: &str) -> Res
             &[("error", &e.to_string())],
         )
     })?;
-    // The signed comment binds the package to exactly this release (no swapping in an old one).
-    if signature.trusted_comment() != format!("Patina {tag}") {
-        return Err(tr("Signature belongs to a different release").to_owned());
-    }
-    Ok(())
+    Ok(signature)
 }
 
 /// Downloads package and signature and returns the verified package data.
@@ -501,6 +567,9 @@ pub fn install(available: &Available) -> Result<(), String> {
         InstallKind::AppImage(target) => replace_file(target, &data),
         InstallKind::Deb => install_package(&data, &asset.name, APT, &["install", "-y"]),
         InstallKind::Rpm => install_package(&data, &asset.name, DNF, &["install", "-y"]),
+        // `--noconfirm` is safe here: the package conflicts with nothing installed (the AUR's
+        // `patina-bin` is the `Arch` kind and never gets this far).
+        InstallKind::Pacman => install_package(&data, &asset.name, PACMAN, &["-U", "--noconfirm"]),
         InstallKind::Arch | InstallKind::Manual => Err(tr("Self-update not possible").to_owned()),
     }
 }
@@ -516,6 +585,8 @@ fn check_format(kind: &InstallKind, data: &[u8]) -> Result<(), String> {
         InstallKind::Deb => data.starts_with(b"!<arch>\ndebian-binary"),
         // RPM lead.
         InstallKind::Rpm => data.starts_with(b"\xed\xab\xee\xdb"),
+        // A zstd frame (the compressed tar of a pacman package).
+        InstallKind::Pacman => data.starts_with(b"\x28\xb5\x2f\xfd"),
         InstallKind::Arch | InstallKind::Manual => false,
     };
     if ok {
@@ -565,6 +636,7 @@ fn replace_file(target: &Path, data: &[u8]) -> Result<(), String> {
 const PKEXEC: &str = "/usr/bin/pkexec";
 const APT: &str = "/usr/bin/apt";
 const DNF: &str = "/usr/bin/dnf";
+const PACMAN: &str = "/usr/bin/pacman";
 
 /// Stores the verified package in a private directory and has `pkexec` install it with
 /// `tool` (an absolute path).
@@ -691,6 +763,8 @@ mod tests {
             format!("patina_{v}_amd64.deb"),
             format!("patina-{v}-1.x86_64.rpm"),
             format!("Patina-{v}-x86_64.AppImage"),
+            format!("patina-{v}-1-x86_64.pkg.tar.zst"),
+            format!("patina-{v}-x86_64-linux.tar.gz"),
         ];
         let assets: Vec<String> = names
             .iter()
@@ -750,7 +824,20 @@ mod tests {
         .unwrap();
         assert_eq!(image.asset.unwrap().name, "Patina-0.2.1-x86_64.AppImage");
 
-        // Arch and manual installs only get a hint.
+        // The Arch package of the release updates itself.
+        let pacman = parse_release(&json, "0.2.0", InstallKind::Pacman)
+            .unwrap()
+            .unwrap();
+        assert!(pacman.installable());
+        let asset = pacman.asset.unwrap();
+        assert_eq!(asset.name, "patina-0.2.1-1-x86_64.pkg.tar.zst");
+        assert_eq!(
+            asset.url,
+            format!("{DOWNLOAD_PREFIX}v0.2.1/patina-0.2.1-1-x86_64.pkg.tar.zst")
+        );
+        assert_eq!(asset.signature_url, format!("{}.minisig", asset.url));
+
+        // The AUR package and manual installs only get a hint.
         let arch = parse_release(&json, "0.2.0", InstallKind::Arch)
             .unwrap()
             .unwrap();
@@ -788,6 +875,13 @@ mod tests {
         assert!(parse_release(&evil, "0.2.0", InstallKind::Deb).is_err());
         let unsigned = release_json("v0.2.1", "").replace("amd64.deb.minisig", "amd64.deb.txt");
         assert!(parse_release(&unsigned, "0.2.0", InstallKind::Deb).is_err());
+        assert!(parse_release(&evil, "0.2.0", InstallKind::Pacman).is_err());
+        let unsigned = release_json("v0.2.1", "").replace("pkg.tar.zst.minisig", "pkg.tar.zst.txt");
+        assert!(parse_release(&unsigned, "0.2.0", InstallKind::Pacman).is_err());
+        // A release without the Arch package offers nothing to install.
+        let without =
+            release_json("v0.2.1", "").replace("-1-x86_64.pkg.tar.zst", "-1-any.pkg.tar.zst");
+        assert!(parse_release(&without, "0.2.0", InstallKind::Pacman).is_err());
         assert!(parse_release("not json", "0.2.0", InstallKind::Deb).is_err());
     }
 
@@ -861,6 +955,15 @@ mod tests {
             "Patina-0.2.1-x86_64.AppImage",
             "0.2.1"
         ));
+        for name in [
+            "patina-0.2.1-1-x86_64.pkg.tar.zst",
+            "patina-0.2.1-12-x86_64.pkg.tar.zst",
+        ] {
+            assert!(
+                package_name_matches(&InstallKind::Pacman, name, "0.2.1"),
+                "{name}"
+            );
+        }
         for (kind, name) in [
             (&InstallKind::Deb, "patina_0.2.10_amd64.deb"),
             (&InstallKind::Deb, "evil-patina_0.2.1_amd64.deb"),
@@ -871,6 +974,20 @@ mod tests {
             (&image, "patina-0.2.1-x86_64-linux.tar.gz-x86_64.AppImage"),
             (&image, "Patina-0.2.1-x86_64.AppImage.minisig"),
             (&InstallKind::Arch, "patina_0.2.1_amd64.deb"),
+            (&InstallKind::Arch, "patina-0.2.1-1-x86_64.pkg.tar.zst"),
+            (&InstallKind::Pacman, "patina-0.2.1-1-any.pkg.tar.zst"),
+            (&InstallKind::Pacman, "patina-0.2.1-1-x86_64.pkg.tar.xz"),
+            (
+                &InstallKind::Pacman,
+                "patina-bin-0.2.1-1-x86_64.pkg.tar.zst",
+            ),
+            (&InstallKind::Pacman, "patina-0.2.1-1a-x86_64.pkg.tar.zst"),
+            (&InstallKind::Pacman, "patina-0.2.1--x86_64.pkg.tar.zst"),
+            (&InstallKind::Pacman, "patina-0.2.1-1/x-x86_64.pkg.tar.zst"),
+            (&InstallKind::Pacman, "patina-0.2.10-1-x86_64.pkg.tar.zst"),
+            (&InstallKind::Pacman, "patina-0.2.1-1.x86_64.rpm"),
+            (&InstallKind::Pacman, "patina-0.2.1-x86_64-linux.tar.gz"),
+            (&InstallKind::Rpm, "patina-0.2.1-1-x86_64.pkg.tar.zst"),
         ] {
             assert!(
                 !package_name_matches(kind, name, "0.2.1"),
@@ -899,6 +1016,7 @@ mod tests {
             b"!<arch>\ndebian-binary   1342943816  0     0     100644  4         `\n2.0\n".to_vec();
         let rpm = b"\xed\xab\xee\xdb\x03\x00\x00\x00".to_vec();
         let tarball = b"\x1f\x8b\x08\x00\x00\x00\x00\x00".to_vec();
+        let zstd = b"\x28\xb5\x2f\xfd\x04\x58\x00\x00".to_vec();
 
         assert_eq!(check_format(&image, &appimage), Ok(()));
         assert_eq!(check_format(&InstallKind::Deb, &deb), Ok(()));
@@ -916,9 +1034,15 @@ mod tests {
         for data in [&appimage, &rpm, &tarball] {
             assert!(check_format(&InstallKind::Deb, data).is_err());
         }
-        for data in [&appimage, &deb, &tarball] {
+        for data in [&appimage, &deb, &tarball, &zstd] {
             assert!(check_format(&InstallKind::Rpm, data).is_err());
         }
+        assert_eq!(check_format(&InstallKind::Pacman, &zstd), Ok(()));
+        for data in [&appimage, &deb, &rpm, &tarball, &Vec::new()] {
+            assert!(check_format(&InstallKind::Pacman, data).is_err());
+        }
+        assert!(check_format(&InstallKind::Deb, &zstd).is_err());
+        assert!(check_format(&InstallKind::Arch, &zstd).is_err());
         assert!(check_format(&InstallKind::Manual, &appimage).is_err());
     }
 
@@ -966,6 +1090,100 @@ mod tests {
         );
     }
 
+    /// A package folder of a pacman database.
+    fn pacman_package(db: &Path, folder: &str, name: &str, files: &[&str]) {
+        let dir = db.join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("desc"),
+            format!("%NAME%\n{name}\n\n%VERSION%\n0.8.0-1\n\n%ARCH%\nx86_64\n"),
+        )
+        .unwrap();
+        let mut list = String::from("%FILES%\n");
+        for file in files {
+            list.push_str(file);
+            list.push('\n');
+        }
+        fs::write(dir.join("files"), list).unwrap();
+    }
+
+    #[test]
+    fn the_pacman_database_tells_the_arch_package_apart() {
+        let temp = crate::test_dir::TempDir::new();
+        let db = temp.path().join("local");
+        let exe = Path::new("/usr/bin/patina");
+        assert_eq!(pacman_owner(&db, exe), None, "no database");
+        fs::create_dir_all(&db).unwrap();
+        assert_eq!(pacman_owner(&db, exe), None, "empty database");
+        pacman_package(
+            &db,
+            "bash-5.2-1",
+            "bash",
+            &["usr/", "usr/bin/", "usr/bin/bash"],
+        );
+        pacman_package(
+            &db,
+            "patina-0.8.0-1",
+            "patina",
+            &[
+                "usr/",
+                "usr/bin/",
+                "usr/bin/patina",
+                "usr/share/doc/patina/README.md",
+            ],
+        );
+        assert_eq!(pacman_owner(&db, exe).as_deref(), Some("patina"));
+        assert_eq!(
+            pacman_owner(&db, Path::new("/usr/bin/bash")),
+            None,
+            "not a patina folder"
+        );
+        assert_eq!(
+            pacman_owner(&db, Path::new("/opt/patina")),
+            None,
+            "not listed"
+        );
+        assert_eq!(
+            pacman_owner(&db, Path::new("usr/bin/patina")),
+            None,
+            "relative"
+        );
+        assert_eq!(
+            pacman_owner(&db, Path::new("/usr/bin")),
+            None,
+            "only whole lines count"
+        );
+
+        // The AUR package instead.
+        let aur = temp.path().join("aur");
+        pacman_package(
+            &aur,
+            "patina-bin-0.7.1-1",
+            "patina-bin",
+            &["usr/bin/patina"],
+        );
+        assert_eq!(pacman_owner(&aur, exe).as_deref(), Some("patina-bin"));
+
+        // A broken entry: no name, an oversized list, a folder instead of a file.
+        let broken = temp.path().join("broken");
+        pacman_package(&broken, "patina-0.8.0-1", "patina", &["usr/bin/patina"]);
+        fs::write(broken.join("patina-0.8.0-1/desc"), "%VERSION%\n0.8.0-1\n").unwrap();
+        assert_eq!(pacman_owner(&broken, exe), None);
+        fs::write(broken.join("patina-0.8.0-1/desc"), "%NAME%\n\n").unwrap();
+        assert_eq!(pacman_owner(&broken, exe), None, "an empty name");
+        fs::write(
+            broken.join("patina-0.8.0-1/files"),
+            "usr/bin/patina\n".repeat((MAX_PACMAN_FILE_BYTES / 10) as usize),
+        )
+        .unwrap();
+        assert_eq!(pacman_owner(&broken, exe), None, "too large");
+        fs::remove_file(broken.join("patina-0.8.0-1/files")).unwrap();
+        fs::create_dir(broken.join("patina-0.8.0-1/files")).unwrap();
+        assert_eq!(pacman_owner(&broken, exe), None);
+        // Nothing of this reads through a program: the real database path is absolute.
+        assert!(Path::new(PACMAN_DB).is_absolute());
+    }
+
     #[test]
     fn newer_versions_are_recognized() {
         assert!(is_newer("0.2.1", "0.2.0"));
@@ -1009,7 +1227,7 @@ mod tests {
 
     #[test]
     fn packages_are_installed_by_programs_with_an_absolute_path() {
-        for program in [PKEXEC, APT, DNF] {
+        for program in [PKEXEC, APT, DNF, PACMAN] {
             assert!(Path::new(program).is_absolute(), "{program}");
         }
         // A missing program: an error before anything is written or started.

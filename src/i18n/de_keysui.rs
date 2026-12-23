@@ -3,7 +3,10 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("No shortcut", "Kein Kürzel"),
-    ("Press the new shortcut…", "Neues Kürzel drücken …"),
+    (
+        "Press the new shortcut (Backspace: none)…",
+        "Neues Kürzel drücken (Rücktaste: keins) …",
+    ),
     ("Reset shortcut", "Zurücksetzen"),
     ("Reset all shortcuts", "Alle Kürzel zurücksetzen"),
 ];

@@ -19,14 +19,30 @@
 //! them all at its end, so the terminal is not in the state right after a mark there: such
 //! marks are dropped (a missing prompt is better than one recorded on a wrong line).
 //!
+//! Image commands (kitty graphics, Sixel; see `graphics/`) are cut like marks. In the next
+//! pass the command goes to the pane's decoder thread and the reader ends the pass at once
+//! ("would block"), so the loop gives up its lease on the terminal while the image decodes (the
+//! GUI would wait for it otherwise). Meanwhile the poller is told not to report the PTY as
+//! readable (the loop polls it level-triggered and would spin), and nothing after the command
+//! is handed out. The decoder wakes the loop when it is done, and that pass places the image
+//! at the cursor right after its sequence, then goes on with the rest. After the child has
+//! ended, image commands are dropped (there is no further pass to place them in).
+//!
+//! Inside a synchronized update the reader splits the update around an image instead of
+//! dropping it: after the command it hands out an end of the update (`CSI ? 2026 l`, so the
+//! core applies what it held back), places the image, and then begins the update again
+//! (`CSI ? 2026 h`) before the rest. These two sequences are the only bytes the reader ever
+//! adds; they are not part of a recording.
+//!
 //! While a pane's output is recorded (see `recorder.rs`), every chunk handed out is also
 //! copied to the recorder's slot; without a recording that costs one atomic load.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, BorrowedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
@@ -36,7 +52,8 @@ use alacritty_terminal::tty::{ChildEvent, EventedPty, EventedReadWrite, Pty};
 use polling::{Event as PollEvent, PollMode, Poller};
 
 use crate::blocks;
-use crate::osc133::{Mark, Scanner};
+use crate::graphics;
+use crate::osc133::{Found, Scanner};
 use crate::recorder;
 use crate::session::Listener;
 
@@ -47,22 +64,40 @@ const READ_KEY: usize = 0;
 /// begin (`SYNC_UPDATE_TIMEOUT` in vte); it ends it once the PTY has nothing more to read then.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 
-/// What the reader does with the marks it finds.
+/// The end and the begin of a synchronized update, handed out around an image inside one.
+const SYNC_END: &[u8] = b"\x1b[?2026l";
+const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
+
+/// What the reader does with the marks and image commands it finds.
 pub trait Sink {
-    /// A mark is to be recorded now: the terminal is in the state right after its sequence
-    /// and is not locked by the event loop.
-    fn resolve(&mut self, mark: Mark, at: Instant);
+    /// A mark is to be recorded (an image command carried out) now: the terminal is in the
+    /// state right after its sequence and is not locked by the event loop. `place`: false for
+    /// an image inside a synchronized update that could not be split (it is stored, not shown).
+    fn resolve(&mut self, found: Found, at: Instant, place: bool);
     /// Make the event loop run another pass over the PTY (data is being held back).
     fn request_pass(&mut self);
     /// The loop has started that pass.
     fn pass_started(&mut self);
     /// Like `resolve`, for when the loop cannot be asked to end its pass: records the mark
     /// if the terminal is free right now. `false`: it was not, the mark is dropped.
-    fn try_resolve(&mut self, mark: Mark, at: Instant) -> bool;
+    fn try_resolve(&mut self, found: Found, at: Instant, place: bool) -> bool;
     /// The reader is about to report "would block" while the loop still has bytes it could not
     /// parse (the terminal was busy): wait until the terminal is free, so the loop does not
     /// spin on read attempts meanwhile. Only called when the loop does not hold the terminal.
     fn wait_for_terminal(&mut self);
+    /// An image command is to be carried out now (the terminal is in the state right after its
+    /// sequence): start decoding it away from the event loop, and have the loop make another
+    /// pass when that is done. `false`: there is nothing to wait for (images are off).
+    fn start_decode(&mut self, cut: graphics::Cut) -> bool;
+    /// If the image started last is decoded: apply it (the terminal is not locked by the
+    /// loop and still in the state right after its sequence) and return `true`. `false`: it
+    /// is still being decoded.
+    fn finish_decode(&mut self, place: bool) -> bool;
+    /// Forget the image being decoded (the child has ended).
+    fn abandon_decode(&mut self);
+    /// A program reported its progress (`OSC 9;4`, see `progress.rs`). It needs no place in
+    /// the terminal, so it is no cut: it is handed on as soon as it is scanned.
+    fn progress(&mut self, _update: crate::progress::Update) {}
 }
 
 /// Where the reader is in handing out a mark.
@@ -74,6 +109,8 @@ enum Gate {
     Delivered,
     /// The loop has parsed them and its pass was ended; the mark is recorded at the next read.
     Parsed,
+    /// An image command is being decoded; nothing is handed out until it is applied.
+    Decoding,
 }
 
 /// Reads from the PTY, cutting each read at the end of a mark (see the module description).
@@ -87,7 +124,14 @@ pub struct TapReader<R, S> {
     /// The largest buffer size seen: what the loop offers when it has nothing unparsed.
     full: usize,
     gate: Gate,
-    mark: Option<(Mark, Instant)>,
+    /// What ends the bytes handed out, when it was found, and whether it lies inside a
+    /// synchronized update.
+    found: Option<(Found, Instant, bool)>,
+    /// The end of the update was handed out after an image inside one (see the module
+    /// description); the begin follows once the image is placed.
+    split: bool,
+    /// Whether the image being decoded may be placed.
+    decode_place: bool,
     /// The child has ended: the loop reads what is left in one last pass.
     exited: bool,
     /// Where the bytes handed out are copied to while the pane is recorded (see `recorder.rs`).
@@ -108,12 +152,20 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             pending_from: 0,
             full: 0,
             gate: Gate::Open,
-            mark: None,
+            found: None,
+            split: false,
+            decode_place: false,
             exited: false,
             recorder: None,
             sync_deadline: None,
             drained: false,
         }
+    }
+
+    /// Uses `scanner` (one that also finds image commands) instead of a plain one.
+    pub fn with_scanner(mut self, scanner: Scanner) -> Self {
+        self.scanner = scanner;
+        self
     }
 
     /// Copies everything this reader hands out into `slot` while a recording runs.
@@ -133,10 +185,11 @@ impl<R: Read, S: Sink> TapReader<R, S> {
         self.exited = true;
     }
 
-    /// Scans `bytes` for the next mark to record: where to cut (just after it) and the mark,
-    /// or the whole length and `None`. A mark inside a synchronized update is passed over (see
-    /// the module description).
-    fn next_mark(&mut self, bytes: &[u8]) -> (usize, Option<Mark>) {
+    /// Scans `bytes` for the next mark to record or image command to carry out: where to
+    /// cut (just after it) and what it is, with whether it lies inside a synchronized update;
+    /// or the whole length and `None`. A mark inside an update is passed over (see the
+    /// module description).
+    fn next_cut(&mut self, bytes: &[u8]) -> (usize, Option<(Found, bool)>) {
         let now = Instant::now();
         // The core ended an update without its end sequence: the PTY ran dry after the timeout.
         if self.drained && self.sync_deadline.is_some_and(|deadline| now >= deadline) {
@@ -144,16 +197,28 @@ impl<R: Read, S: Sink> TapReader<R, S> {
         }
         let mut offset = 0;
         loop {
-            let found = self.scanner.scan(&bytes[offset..]);
+            let found = self.scanner.scan_found(&bytes[offset..]);
+            if let Some(update) = self.scanner.take_progress() {
+                self.sink.progress(update);
+            }
             if self.scanner.take_sync_begun() {
                 self.sync_deadline = Some(now + SYNC_TIMEOUT);
                 self.drained = false;
             }
             match found {
-                Some((end, mark)) => {
+                Some((end, found)) => {
                     offset += end;
-                    if !self.scanner.in_sync() {
-                        return (offset, Some(mark));
+                    // After the child has ended no image is placed any more (see
+                    // `Sink::try_resolve`), so an image command is no cut. Cutting there would
+                    // even hand out nothing at all for a Sixel image whose closing ESC ended
+                    // the previous read (it ends at offset 0 of this one): an empty read ends
+                    // the last pass with the rest of the output still unread.
+                    if self.exited && matches!(found, Found::Graphics(_)) {
+                        continue;
+                    }
+                    let in_sync = self.scanner.in_sync();
+                    if matches!(found, Found::Graphics(_)) || !in_sync {
+                        return (offset, Some((found, in_sync)));
                     }
                 }
                 None => return (bytes.len(), None),
@@ -161,10 +226,10 @@ impl<R: Read, S: Sink> TapReader<R, S> {
         }
     }
 
-    /// Notes that a mark ends the bytes just handed out.
-    fn deliver(&mut self, mark: Option<Mark>) {
-        if let Some(mark) = mark {
-            self.mark = Some((mark, Instant::now()));
+    /// Notes what ends the bytes just handed out.
+    fn deliver(&mut self, found: Option<(Found, bool)>) {
+        if let Some((found, in_sync)) = found {
+            self.found = Some((found, Instant::now(), in_sync));
             self.gate = Gate::Delivered;
             // The loop may end its pass right after parsing this read (it does so after a
             // large amount of data) without asking again: make sure there is another pass
@@ -175,23 +240,30 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             }
         }
     }
+
+    /// The bytes handed out end with an image inside a synchronized update that has not
+    /// been split yet.
+    fn wants_split(&self) -> bool {
+        !self.split && matches!(self.found, Some((Found::Graphics(_), _, true)))
+    }
 }
 
 impl<R: Read, S: Sink> Read for TapReader<R, S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let result = self.read_tapped(buf);
-        if let (Ok(len), Some(slot)) = (&result, &self.recorder) {
-            // Exactly the bytes the terminal gets, in order.
+        if let (Ok((len, false)), Some(slot)) = (&result, &self.recorder) {
+            // Exactly the bytes the program sent, in order (not the ones the reader added).
             slot.feed(&buf[..*len]);
         }
-        result
+        result.map(|(len, _)| len)
     }
 }
 
 impl<R: Read, S: Sink> TapReader<R, S> {
-    fn read_tapped(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+    /// Like `read`; `true` with the length: the reader added these bytes itself.
+    fn read_tapped(&mut self, buf: &mut [u8]) -> io::Result<(usize, bool)> {
         if buf.is_empty() {
-            return Ok(0);
+            return Ok((0, false));
         }
         // The loop reads into the rest of its buffer, so a buffer of the full size
         // means that everything it read before has been parsed.
@@ -205,11 +277,17 @@ impl<R: Read, S: Sink> TapReader<R, S> {
                     return Err(io::ErrorKind::WouldBlock.into());
                 }
                 self.gate = Gate::Open;
-                if let Some((mark, at)) = self.mark.take() {
-                    self.sink.try_resolve(mark, at);
+                if let Some((found, at, in_sync)) = self.found.take() {
+                    self.sink.try_resolve(found, at, !in_sync);
                 }
             }
             Gate::Delivered => {
+                if buf.len() == self.full && self.wants_split() && buf.len() >= SYNC_END.len() {
+                    // Parsed: end the update, so the core applies what it held back.
+                    buf[..SYNC_END.len()].copy_from_slice(SYNC_END);
+                    self.split = true;
+                    return Ok((SYNC_END.len(), true));
+                }
                 if buf.len() == self.full {
                     // Parsed. Reporting "nothing more" ends the pass, and with it the loop's
                     // hold on the terminal; the mark is recorded in the next one.
@@ -223,28 +301,78 @@ impl<R: Read, S: Sink> TapReader<R, S> {
                 }
                 return Err(io::ErrorKind::WouldBlock.into());
             }
+            Gate::Decoding => {
+                if self.exited {
+                    // No further pass would place it.
+                    self.sink.abandon_decode();
+                } else {
+                    // Wake-ups are taken first: the decoder's, if it finishes after the look
+                    // below, stays and brings another pass.
+                    self.sink.pass_started();
+                    if !self.sink.finish_decode(self.decode_place) {
+                        // Still decoding: end the pass without holding anything.
+                        return Err(io::ErrorKind::WouldBlock.into());
+                    }
+                }
+                self.gate = Gate::Open;
+                if let Some(begin) = self.begin_again(buf) {
+                    return Ok((begin, true));
+                }
+            }
             Gate::Parsed => {
                 self.gate = Gate::Open;
-                if let Some((mark, at)) = self.mark.take() {
-                    self.sink.resolve(mark, at);
+                match self.found.take() {
+                    Some((Found::Graphics(cut), _, in_sync)) => {
+                        self.sink.pass_started();
+                        if self.sink.start_decode(cut) {
+                            // The pass ends here; the decoder asks for the next one.
+                            self.gate = Gate::Decoding;
+                            self.decode_place = !in_sync || self.split;
+                            return Err(io::ErrorKind::WouldBlock.into());
+                        }
+                    }
+                    Some((found, at, in_sync)) => {
+                        self.sink.resolve(found, at, !in_sync || self.split);
+                    }
+                    None => {}
                 }
                 self.sink.pass_started();
+                if let Some(begin) = self.begin_again(buf) {
+                    return Ok((begin, true));
+                }
             }
         }
 
+        self.hand_out(buf)
+    }
+
+    /// After an image that split a synchronized update: begins the update again in `buf`
+    /// before the rest of it; the length handed out.
+    fn begin_again(&mut self, buf: &mut [u8]) -> Option<usize> {
+        if std::mem::take(&mut self.split) && buf.len() >= SYNC_BEGIN.len() {
+            buf[..SYNC_BEGIN.len()].copy_from_slice(SYNC_BEGIN);
+            self.sync_deadline = Some(Instant::now() + SYNC_TIMEOUT);
+            self.drained = false;
+            return Some(SYNC_BEGIN.len());
+        }
+        None
+    }
+
+    /// Hands out held-back bytes, or reads new ones, up to the next cut.
+    fn hand_out(&mut self, buf: &mut [u8]) -> io::Result<(usize, bool)> {
         if self.pending_from < self.pending.len() {
             let rest = &self.pending[self.pending_from..];
             let take = rest.len().min(buf.len());
             // Only the first `len` bytes count as handed out.
             buf[..take].copy_from_slice(&rest[..take]);
-            let (len, mark) = self.next_mark(&buf[..take]);
+            let (len, found) = self.next_cut(&buf[..take]);
             self.pending_from += len;
             if self.pending_from == self.pending.len() {
                 self.pending.clear();
                 self.pending_from = 0;
             }
-            self.deliver(mark);
-            return Ok(len);
+            self.deliver(found);
+            return Ok((len, false));
         }
 
         let got = match self.inner.read(buf) {
@@ -258,38 +386,130 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             }
         };
         if got == 0 {
-            return Ok(0);
+            return Ok((0, false));
         }
-        let (len, mark) = self.next_mark(&buf[..got]);
+        let (len, found) = self.next_cut(&buf[..got]);
         if len < got {
             self.pending.clear();
             self.pending.extend_from_slice(&buf[len..got]);
             self.pending_from = 0;
         }
-        self.deliver(mark);
-        Ok(len)
+        self.deliver(found);
+        Ok((len, false))
     }
 }
 
-/// The real sink: records the mark in the pane's blocks and wakes the event loop through a socket.
+/// The PTY's registration with the event loop's poller, shared by [`TapPty`] (which the loop
+/// registers) and its sink (which stops the PTY from being reported as readable while an image
+/// decodes, see the module description).
+#[derive(Default)]
+struct Registration {
+    poll: Option<Arc<Poller>>,
+    /// What the loop asked for last, and how.
+    interest: Option<(PollEvent, PollMode)>,
+    /// Reading is paused: the PTY is registered without "readable".
+    paused: bool,
+}
+
+impl Registration {
+    /// What the PTY is registered for: what the loop asked for, without "readable" while
+    /// paused.
+    fn effective(&self, mut interest: PollEvent) -> PollEvent {
+        interest.readable &= !self.paused;
+        interest
+    }
+
+    /// Pauses or resumes reading the PTY `fd` (registered as the loop asked for).
+    fn set_reading(&mut self, fd: BorrowedFd<'_>, on: bool) {
+        if self.paused != on {
+            return;
+        }
+        self.paused = !on;
+        let (Some(poll), Some((mut interest, mode))) = (&self.poll, self.interest) else {
+            return;
+        };
+        interest.key = READ_KEY;
+        if let Err(err) = poll.modify_with_mode(fd, self.effective(interest), mode) {
+            log::warn!("pausing the PTY for an image failed: {err}");
+        }
+    }
+}
+
+/// The real sink: records the mark in the pane's blocks (or carries out the image command)
+/// and wakes the event loop through a socket.
 pub struct PtySink {
     term: Arc<FairMutex<Term<Listener>>>,
     blocks: blocks::Shared,
+    images: graphics::Shared,
+    decoder: graphics::Decoder,
     listener: Listener,
     /// Written to ask for another pass; the read end is registered with the event loop's poller.
     wake_tx: UnixStream,
     wake_rx: UnixStream,
+    registration: Arc<Mutex<Registration>>,
+    /// The PTY's own descriptor (the one registered with the poller; owned by [`TapPty`]).
+    pty_fd: RawFd,
+}
+
+impl PtySink {
+    fn set_reading(&self, on: bool) {
+        // SAFETY: the descriptor belongs to the `Pty` of the `TapPty` that owns this sink (as
+        // its reader's sink); it is open as long as that `TapPty` exists, and this is only
+        // called from the reader while the event loop uses it.
+        let fd = unsafe { BorrowedFd::borrow_raw(self.pty_fd) };
+        self.registration
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .set_reading(fd, on);
+    }
 }
 
 impl Sink for PtySink {
-    fn resolve(&mut self, mark: Mark, at: Instant) {
-        {
-            // Lock order: terminal, then blocks.
-            let term = self.term.lock_unfair();
-            blocks::record_guarded(&self.blocks, &term, mark, at);
+    fn resolve(&mut self, found: Found, at: Instant, _place: bool) {
+        match found {
+            Found::Mark(mark) => {
+                // Lock order: terminal, then blocks.
+                let term = self.term.lock_unfair();
+                blocks::record_guarded(&self.blocks, &term, mark, at);
+            }
+            // Images go through `start_decode`.
+            Found::Graphics(_) => {}
         }
         // The GUI redraws and looks for finished commands.
         self.listener.send_event(Event::Wakeup);
+    }
+
+    fn start_decode(&mut self, cut: graphics::Cut) -> bool {
+        if !self.decoder.start(cut) {
+            return false;
+        }
+        self.set_reading(false);
+        true
+    }
+
+    fn finish_decode(&mut self, place: bool) -> bool {
+        let graphics::Decoded::Done(prepared) = self.decoder.take() else {
+            return false;
+        };
+        self.set_reading(true);
+        // The reply goes to the program like other answers of the terminal (in order, before
+        // anything the core answers to the bytes after the command).
+        if let Some(reply) = prepared
+            .and_then(|prepared| graphics::apply_guarded(&self.images, &self.term, prepared, place))
+        {
+            self.listener.send_event(Event::PtyWrite(reply));
+        }
+        self.listener.send_event(Event::Wakeup);
+        true
+    }
+
+    fn abandon_decode(&mut self) {
+        self.decoder.abandon();
+        self.set_reading(true);
+    }
+
+    fn progress(&mut self, update: crate::progress::Update) {
+        self.listener.report_progress(update);
     }
 
     fn request_pass(&mut self) {
@@ -297,12 +517,17 @@ impl Sink for PtySink {
         let _ = (&self.wake_tx).write(&[1]);
     }
 
-    fn try_resolve(&mut self, mark: Mark, at: Instant) -> bool {
-        let Some(term) = self.term.try_lock_unfair() else {
-            return false;
-        };
-        blocks::record_guarded(&self.blocks, &term, mark, at);
-        drop(term);
+    fn try_resolve(&mut self, found: Found, at: Instant, _place: bool) -> bool {
+        match found {
+            Found::Mark(mark) => {
+                let Some(term) = self.term.try_lock_unfair() else {
+                    return false;
+                };
+                blocks::record_guarded(&self.blocks, &term, mark, at);
+            }
+            // After the child has ended there is no pass to place an image in.
+            Found::Graphics(_) => return false,
+        }
         self.listener.send_event(Event::Wakeup);
         true
     }
@@ -358,6 +583,7 @@ pub struct TapPty {
     reader: TapReader<File, PtySink>,
     /// The read end of the wake-up socket, for the poller (a copy of the sink's).
     wake: UnixStream,
+    registration: Arc<Mutex<Registration>>,
     end: LoopEnd,
 }
 
@@ -366,6 +592,7 @@ impl TapPty {
         pty: Pty,
         term: Arc<FairMutex<Term<Listener>>>,
         blocks: blocks::Shared,
+        images: graphics::Shared,
         listener: Listener,
         recorder: Arc<recorder::Slot>,
         end: LoopEnd,
@@ -375,19 +602,41 @@ impl TapPty {
         wake_rx.set_nonblocking(true)?;
         let wake = wake_rx.try_clone()?;
         let file = pty.file().try_clone()?;
+        let scanner = Scanner::with_images(images.clone());
+        // The decoder's thread asks for another pass when an image is decoded.
+        let decoder_wake = wake_tx.try_clone()?;
+        let decoder = graphics::Decoder::new(images.clone(), move || {
+            let _ = (&decoder_wake).write(&[1]);
+        });
+        let registration = Arc::new(Mutex::new(Registration::default()));
         let sink = PtySink {
             term,
             blocks,
+            images,
+            decoder,
             listener,
             wake_tx,
             wake_rx,
+            registration: registration.clone(),
+            pty_fd: pty.file().as_raw_fd(),
         };
         Ok(Self {
             pty,
-            reader: TapReader::new(file, sink).with_recorder(recorder),
+            reader: TapReader::new(file, sink)
+                .with_scanner(scanner)
+                .with_recorder(recorder),
             wake,
+            registration,
             end,
         })
+    }
+}
+
+impl TapPty {
+    fn registration(&self) -> std::sync::MutexGuard<'_, Registration> {
+        self.registration
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -401,6 +650,11 @@ impl EventedReadWrite for TapPty {
         interest: PollEvent,
         mode: PollMode,
     ) -> io::Result<()> {
+        {
+            let mut registration = self.registration();
+            registration.poll = Some(poll.clone());
+            registration.interest = Some((interest, mode));
+        }
         // SAFETY: the sources outlive their registration (they are removed in `deregister`
         // before the event loop drops them), as the trait demands.
         unsafe {
@@ -416,7 +670,12 @@ impl EventedReadWrite for TapPty {
         interest: PollEvent,
         mode: PollMode,
     ) -> io::Result<()> {
-        self.pty.reregister(poll, interest, mode)
+        let effective = {
+            let mut registration = self.registration();
+            registration.interest = Some((interest, mode));
+            registration.effective(interest)
+        };
+        self.pty.reregister(poll, effective, mode)
     }
 
     fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
@@ -448,6 +707,11 @@ impl EventedPty for TapPty {
 
 impl OnResize for TapPty {
     fn on_resize(&mut self, window_size: WindowSize) {
+        // Images are sized in the cells programs are told about.
+        self.reader
+            .sink
+            .images
+            .set_cell(window_size.cell_width, window_size.cell_height);
         self.pty.on_resize(window_size);
     }
 }
@@ -455,8 +719,10 @@ impl OnResize for TapPty {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::osc133::Mark;
     use std::cell::RefCell;
     use std::collections::VecDeque;
+    use std::os::fd::AsFd;
     use std::rc::Rc;
 
     /// The size of the buffer the loop offers; any size works as long as it is constant.
@@ -469,21 +735,33 @@ mod tests {
         parsed: Vec<u8>,
         /// Each recorded mark with the number of bytes parsed at that moment.
         marks: Vec<(Mark, usize)>,
+        /// Each image command with the bytes parsed at that moment and whether it may be placed.
+        cuts: Vec<(graphics::Cut, usize, bool)>,
         wake_requested: bool,
         locked: bool,
+        /// The image command being decoded.
+        decoding: Option<graphics::Cut>,
+        /// How many more looks at the decoder find it still busy (per image).
+        decode_waits: usize,
+        decode_waits_left: usize,
+        /// Times the reader waited for the terminal.
+        waits: usize,
     }
 
     struct TestSink(Rc<RefCell<World>>);
 
     impl Sink for TestSink {
-        fn resolve(&mut self, mark: Mark, _at: Instant) {
+        fn resolve(&mut self, found: Found, _at: Instant, place: bool) {
             let mut world = self.0.borrow_mut();
             assert!(
                 !world.locked,
                 "the mark is resolved while the loop holds the terminal"
             );
             let parsed = world.parsed.len();
-            world.marks.push((mark, parsed));
+            match found {
+                Found::Mark(mark) => world.marks.push((mark, parsed)),
+                Found::Graphics(cut) => world.cuts.push((cut, parsed, place)),
+            }
         }
         fn request_pass(&mut self) {
             self.0.borrow_mut().wake_requested = true;
@@ -491,14 +769,47 @@ mod tests {
         fn pass_started(&mut self) {
             self.0.borrow_mut().wake_requested = false;
         }
-        fn wait_for_terminal(&mut self) {}
-        fn try_resolve(&mut self, mark: Mark, _at: Instant) -> bool {
+        fn wait_for_terminal(&mut self) {
+            self.0.borrow_mut().waits += 1;
+        }
+        fn start_decode(&mut self, cut: graphics::Cut) -> bool {
+            let mut world = self.0.borrow_mut();
+            assert!(world.decoding.is_none(), "one image at a time");
+            world.decoding = Some(cut);
+            world.decode_waits_left = world.decode_waits;
+            // The decoder asks for a pass when it is done.
+            world.wake_requested = true;
+            true
+        }
+        fn finish_decode(&mut self, place: bool) -> bool {
+            let mut world = self.0.borrow_mut();
+            assert!(
+                !world.locked,
+                "an image is placed while the loop holds the terminal"
+            );
+            if world.decode_waits_left > 0 {
+                world.decode_waits_left -= 1;
+                world.wake_requested = true;
+                return false;
+            }
+            let cut = world.decoding.take().expect("an image being decoded");
+            let parsed = world.parsed.len();
+            world.cuts.push((cut, parsed, place));
+            true
+        }
+        fn abandon_decode(&mut self) {
+            self.0.borrow_mut().decoding = None;
+        }
+        fn try_resolve(&mut self, found: Found, _at: Instant, place: bool) -> bool {
             let mut world = self.0.borrow_mut();
             if world.locked {
                 return false;
             }
             let parsed = world.parsed.len();
-            world.marks.push((mark, parsed));
+            match found {
+                Found::Mark(mark) => world.marks.push((mark, parsed)),
+                Found::Graphics(cut) => world.cuts.push((cut, parsed, place)),
+            }
             true
         }
     }
@@ -751,15 +1062,22 @@ mod tests {
     struct LockSink(Arc<FairMutex<()>>);
 
     impl Sink for LockSink {
-        fn resolve(&mut self, _mark: Mark, _at: Instant) {}
+        fn resolve(&mut self, _found: Found, _at: Instant, _place: bool) {}
         fn request_pass(&mut self) {}
         fn pass_started(&mut self) {}
-        fn try_resolve(&mut self, _mark: Mark, _at: Instant) -> bool {
+        fn try_resolve(&mut self, _found: Found, _at: Instant, _place: bool) -> bool {
             true
         }
         fn wait_for_terminal(&mut self) {
             drop(self.0.lock_unfair());
         }
+        fn start_decode(&mut self, _cut: graphics::Cut) -> bool {
+            false
+        }
+        fn finish_decode(&mut self, _place: bool) -> bool {
+            true
+        }
+        fn abandon_decode(&mut self) {}
     }
 
     #[test]
@@ -812,6 +1130,8 @@ mod tests {
     /// A writer into memory that the test can look into.
     #[derive(Clone, Default)]
     struct Buffer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl recorder::Output for Buffer {}
 
     impl Write for Buffer {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -893,5 +1213,384 @@ mod tests {
         }));
         assert!(ended.load(Ordering::Acquire));
         assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    }
+
+    /// Like `run`, with a scanner that finds image commands.
+    fn run_images(pieces: &[&[u8]], busy: usize) -> World {
+        run_images_with(pieces, busy, 0)
+    }
+
+    /// `decode_waits`: passes per image that find the decoder still busy.
+    fn run_images_with(pieces: &[&[u8]], busy: usize, decode_waits: usize) -> World {
+        let world = Rc::new(RefCell::new(World {
+            decode_waits,
+            ..World::default()
+        }));
+        let pipe = Pipe(pieces.iter().map(|piece| piece.to_vec()).collect());
+        let shared = graphics::Shared::with_limits(
+            graphics::PolicySetting::default(),
+            graphics::Limits::DEFAULT,
+            graphics::tests::counter(),
+        );
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()))
+            .with_scanner(Scanner::with_images(shared));
+        for _ in 0..10_000 {
+            if reader.inner.0.is_empty() && !world.borrow().wake_requested {
+                break;
+            }
+            pass(&mut reader, &world, busy);
+        }
+        assert!(reader.inner.0.is_empty() && reader.pending.is_empty());
+        let result = std::mem::take(&mut *world.borrow_mut());
+        result
+    }
+
+    #[test]
+    fn after_the_child_ended_an_image_ending_at_a_read_boundary_leaves_nothing_behind() {
+        // The ESC that ends the Sixel image is the last byte of a read; the next read starts
+        // with the byte after it, where the image ends. Without a child no image is placed,
+        // and the one last pass must still bring everything.
+        let stream: &[u8] = b"a\x1bPq#1~\x1b]7;x\x07tail\r\n\x1b]133;A\x07$ ";
+        let esc = stream.iter().rposition(|&b| b == 0x1b).unwrap();
+        let sixel_end = stream[..esc].iter().rposition(|&b| b == 0x1b).unwrap();
+        for busy in [0, 1] {
+            let pieces = [&stream[..=sixel_end], &stream[sixel_end + 1..]];
+            let world = run_images_exited(&pieces, busy);
+            assert_eq!(world.parsed, stream, "busy {busy}");
+            assert!(world.cuts.is_empty(), "nothing is placed after the exit");
+            // Every split, also into single bytes.
+            for split in 1..stream.len() {
+                let world = run_images_exited(&[&stream[..split], &stream[split..]], busy);
+                assert_eq!(world.parsed, stream, "split {split}, busy {busy}");
+            }
+            let singles: Vec<&[u8]> = stream.chunks(1).collect();
+            assert_eq!(run_images_exited(&singles, busy).parsed, stream);
+        }
+    }
+
+    /// Like `run_images`, after the child has ended: one pass must bring everything.
+    fn run_images_exited(pieces: &[&[u8]], busy: usize) -> World {
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = Pipe(pieces.iter().map(|piece| piece.to_vec()).collect());
+        let shared = graphics::Shared::with_limits(
+            graphics::PolicySetting::default(),
+            graphics::Limits::DEFAULT,
+            graphics::tests::counter(),
+        );
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()))
+            .with_scanner(Scanner::with_images(shared));
+        reader.finish();
+        pass(&mut reader, &world, busy);
+        assert!(
+            reader.inner.0.is_empty() && reader.pending.is_empty(),
+            "the pass of an ended child left data behind"
+        );
+        assert!(
+            !world.borrow().wake_requested,
+            "no further pass is asked for"
+        );
+        let result = std::mem::take(&mut *world.borrow_mut());
+        result
+    }
+
+    /// A kitty command, a Sixel image and a mark, with text in between.
+    const IMAGES: &[u8] =
+        b"a\x1b_Ga=T,f=24,s=1,v=1,i=3;AQID\x1b\\b\x1bPq#1~\x1b\\c\x1b]133;A\x07d\x1b_Ga=d\x1b\\e";
+
+    #[test]
+    fn image_commands_are_cut_exactly_after_their_sequence_wherever_the_stream_is_split() {
+        let whole = run_images(&[IMAGES], 0);
+        assert_eq!(whole.parsed, IMAGES);
+        let offsets: Vec<usize> = whole.cuts.iter().map(|(_, at, _)| *at).collect();
+        let first = IMAGES.windows(2).position(|w| w == b"\x1b\\").unwrap() + 2;
+        assert_eq!(offsets[0], first);
+        assert_eq!(offsets.len(), 3, "kitty, sixel, delete");
+        assert!(matches!(whole.cuts[1].0, graphics::Cut::Sixel(ref body) if body == b"#1~"));
+        assert!(whole.cuts.iter().all(|(_, _, place)| *place));
+        assert_eq!(whole.marks.len(), 1);
+        for split in 1..IMAGES.len() {
+            for busy in [0, 1] {
+                let world = run_images(&[&IMAGES[..split], &IMAGES[split..]], busy);
+                assert_eq!(world.parsed, IMAGES, "split at {split}");
+                assert_eq!(world.cuts, whole.cuts, "split at {split}");
+                assert_eq!(world.marks, whole.marks, "split at {split}");
+            }
+        }
+        let singles: Vec<&[u8]> = IMAGES.chunks(1).collect();
+        let world = run_images(&singles, 1);
+        assert_eq!(world.cuts, whole.cuts);
+        // A slow decoder changes nothing either.
+        for waits in [1, 5] {
+            let world = run_images_with(&[IMAGES], 1, waits);
+            assert_eq!(world.parsed, IMAGES, "waits {waits}");
+            assert_eq!(world.cuts, whole.cuts, "waits {waits}");
+            assert_eq!(world.marks, whole.marks, "waits {waits}");
+        }
+    }
+
+    #[test]
+    fn while_an_image_decodes_nothing_is_handed_out_and_nothing_is_waited_for() {
+        let world = Rc::new(RefCell::new(World {
+            decode_waits: 3,
+            ..World::default()
+        }));
+        let shared = graphics::Shared::with_limits(
+            graphics::PolicySetting::default(),
+            graphics::Limits::DEFAULT,
+            graphics::tests::counter(),
+        );
+        let stream = b"a\x1bPq#1~\x1b\\after";
+        let mut reader = TapReader::new(
+            Pipe(VecDeque::from([stream.to_vec()])),
+            TestSink(world.clone()),
+        )
+        .with_scanner(Scanner::with_images(shared));
+        let cut_at = stream.len() - b"after".len();
+        // The pass that parses the command, and the one that starts decoding it.
+        pass(&mut reader, &world, 0);
+        pass(&mut reader, &world, 0);
+        assert!(world.borrow().decoding.is_some());
+        for _ in 0..3 {
+            assert_eq!(world.borrow().parsed.len(), cut_at);
+            // Each read while decoding ends the pass at once.
+            let mut buf = [0u8; FULL];
+            assert_eq!(
+                reader.read(&mut buf).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        }
+        for _ in 0..10 {
+            pass(&mut reader, &world, 0);
+        }
+        let world = world.borrow();
+        assert_eq!(world.parsed, stream);
+        assert_eq!(world.cuts.len(), 1);
+        assert_eq!(world.cuts[0].1, cut_at);
+        assert_eq!(world.waits, 0, "the reader never waited for the terminal");
+    }
+
+    /// A sink whose "decoding" runs on another thread, as the real decoder's does, and ends
+    /// only when the test releases it.
+    struct GatedSink {
+        started: std::sync::mpsc::Sender<()>,
+        release: Option<std::sync::mpsc::Receiver<()>>,
+        done: Arc<AtomicBool>,
+        wake: Arc<AtomicBool>,
+    }
+
+    impl Sink for GatedSink {
+        fn resolve(&mut self, _found: Found, _at: Instant, _place: bool) {}
+        fn request_pass(&mut self) {
+            self.wake.store(true, Ordering::SeqCst);
+        }
+        fn pass_started(&mut self) {
+            self.wake.store(false, Ordering::SeqCst);
+        }
+        fn try_resolve(&mut self, _found: Found, _at: Instant, _place: bool) -> bool {
+            true
+        }
+        fn wait_for_terminal(&mut self) {}
+        fn start_decode(&mut self, _cut: graphics::Cut) -> bool {
+            let release = self.release.take().expect("one image");
+            let (done, wake) = (self.done.clone(), self.wake.clone());
+            std::thread::spawn(move || {
+                // Released by the test (or its sender is dropped when the test fails).
+                let _ = release.recv();
+                done.store(true, Ordering::SeqCst);
+                wake.store(true, Ordering::SeqCst);
+            });
+            let _ = self.started.send(());
+            true
+        }
+        fn finish_decode(&mut self, _place: bool) -> bool {
+            self.done.load(Ordering::SeqCst)
+        }
+        fn abandon_decode(&mut self) {}
+    }
+
+    #[test]
+    fn the_gui_gets_the_terminal_while_an_image_decodes() {
+        // Only a loop that keeps its lease runs into this; no timing is measured.
+        const PATIENCE: Duration = Duration::from_secs(20);
+        let mutex = Arc::new(FairMutex::new(()));
+        let done = Arc::new(AtomicBool::new(false));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let event_loop = {
+            let (mutex, done) = (mutex.clone(), done.clone());
+            std::thread::spawn(move || {
+                let shared = graphics::Shared::with_limits(
+                    graphics::PolicySetting::default(),
+                    graphics::Limits::DEFAULT,
+                    graphics::tests::counter(),
+                );
+                let wake = Arc::new(AtomicBool::new(false));
+                let sink = GatedSink {
+                    started: started_tx,
+                    release: Some(release_rx),
+                    done,
+                    wake: wake.clone(),
+                };
+                let pipe = Pipe(VecDeque::from([b"\x1bPq#1~\x1b\\rest".to_vec()]));
+                let mut reader =
+                    TapReader::new(pipe, sink).with_scanner(Scanner::with_images(shared));
+                // `EventLoop` in the core, reduced: a pass whenever the PTY or a wake-up asks.
+                let begun = Instant::now();
+                while !reader.inner.0.is_empty()
+                    || !reader.pending.is_empty()
+                    || reader.gate != Gate::Open
+                    || wake.load(Ordering::SeqCst)
+                {
+                    assert!(begun.elapsed() < 4 * PATIENCE, "the loop never ended");
+                    let lease = mutex.lease();
+                    // The terminal is always free here, so every read is parsed at once.
+                    let mut buf = [0u8; FULL];
+                    let mut terminal = None;
+                    loop {
+                        match reader.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(_) => {}
+                            Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                            Err(err) => panic!("{err}"),
+                        }
+                        if terminal.is_none() {
+                            terminal = Some(mutex.lock_unfair());
+                        }
+                    }
+                    drop(terminal);
+                    drop(lease);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        };
+        started_rx
+            .recv_timeout(PATIENCE)
+            .expect("the image started decoding");
+        // The decode cannot end before `release_tx` sends, so every lock below happens while
+        // it is pending. A loop that kept its lease meanwhile would make `lock` wait forever.
+        for _ in 0..5 {
+            let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+            let gui = {
+                let mutex = mutex.clone();
+                std::thread::spawn(move || {
+                    drop(mutex.lock());
+                    let _ = locked_tx.send(());
+                })
+            };
+            assert!(
+                locked_rx.recv_timeout(PATIENCE).is_ok(),
+                "the GUI did not get the terminal while the image decoded"
+            );
+            gui.join().unwrap();
+        }
+        assert!(!done.load(Ordering::SeqCst), "still decoding meanwhile");
+        release_tx.send(()).unwrap();
+        event_loop.join().unwrap();
+        assert!(done.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn reading_the_pty_is_paused_while_an_image_decodes() {
+        let poller = Arc::new(Poller::new().unwrap());
+        let (pty, program) = UnixStream::pair().unwrap();
+        // SAFETY: `pty` lives until the end of the test, after the poller's last use.
+        unsafe {
+            poller
+                .add_with_mode(&pty, PollEvent::readable(READ_KEY), PollMode::Level)
+                .unwrap();
+        }
+        (&program).write_all(b"more output").unwrap();
+        let mut registration = Registration {
+            poll: Some(poller.clone()),
+            interest: Some((PollEvent::readable(READ_KEY), PollMode::Level)),
+            paused: false,
+        };
+        let readable = || {
+            let mut events = polling::Events::new();
+            poller
+                .wait(&mut events, Some(Duration::from_millis(20)))
+                .unwrap();
+            let readable = events.iter().any(|event| event.readable);
+            readable
+        };
+        assert!(readable());
+        registration.set_reading(pty.as_fd(), false);
+        assert!(!readable(), "paused");
+        // The loop asking for write interest meanwhile keeps it paused.
+        assert!(!registration.effective(PollEvent::all(READ_KEY)).readable);
+        registration.set_reading(pty.as_fd(), true);
+        assert!(readable(), "resumed");
+        poller.delete(&pty).unwrap();
+    }
+
+    #[test]
+    fn without_images_the_commands_are_just_bytes() {
+        let world = run(&[IMAGES], 0);
+        assert_eq!(world.parsed, IMAGES);
+        assert!(world.cuts.is_empty());
+        assert_eq!(world.marks.len(), 1);
+    }
+
+    #[test]
+    fn an_image_inside_a_synchronized_update_splits_it() {
+        let image = b"\x1b_Ga=T,f=24,s=1,v=1,i=3;AQID\x1b\\";
+        let mut stream = b"\x1b[?2026hframe ".to_vec();
+        stream.extend_from_slice(image);
+        stream.extend_from_slice(b" rest\x1b[?2026l");
+        let at = stream.len() - b" rest\x1b[?2026l".len();
+        let mut expected = stream[..at].to_vec();
+        expected.extend_from_slice(SYNC_END);
+        expected.extend_from_slice(SYNC_BEGIN);
+        expected.extend_from_slice(&stream[at..]);
+        for busy in [0, 2] {
+            let world = run_images(&[&stream], busy);
+            assert_eq!(world.parsed, expected, "busy {busy}");
+            // Placed with the end of the update parsed, so the core applied the frame.
+            assert_eq!(world.cuts.len(), 1);
+            assert_eq!(
+                (world.cuts[0].1, world.cuts[0].2),
+                (at + SYNC_END.len(), true)
+            );
+        }
+        // Marks inside the update are still dropped.
+        let mut with_mark = b"\x1b[?2026h\x1b]133;A\x07".to_vec();
+        with_mark.extend_from_slice(image);
+        with_mark.extend_from_slice(b"\x1b[?2026l");
+        let world = run_images(&[&with_mark], 0);
+        assert!(world.marks.is_empty());
+        assert_eq!(world.cuts.len(), 1);
+    }
+
+    #[test]
+    fn the_recorder_never_gets_the_added_sequences() {
+        let mut stream = b"\x1b[?2026hx".to_vec();
+        stream.extend_from_slice(b"\x1b_Ga=T,f=24,s=1,v=1,i=3;AQID\x1b\\");
+        stream.extend_from_slice(b"y\x1b[?2026l\r\n");
+        let world = Rc::new(RefCell::new(World::default()));
+        let slot = recorder::Slot::new(|| {});
+        let buffer = Buffer::default();
+        let recording =
+            recorder::start(&slot, Box::new(buffer.clone()), String::new(), false).unwrap();
+        let shared = graphics::Shared::with_limits(
+            graphics::PolicySetting::default(),
+            graphics::Limits::DEFAULT,
+            graphics::tests::counter(),
+        );
+        let mut reader = TapReader::new(
+            Pipe(VecDeque::from([stream.clone()])),
+            TestSink(world.clone()),
+        )
+        .with_scanner(Scanner::with_images(shared))
+        .with_recorder(slot.clone());
+        for _ in 0..100 {
+            pass(&mut reader, &world, 0);
+        }
+        assert_eq!(
+            world.borrow().parsed.len(),
+            stream.len() + SYNC_END.len() + SYNC_BEGIN.len()
+        );
+        assert_eq!(recording.stop(), None);
+        let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+        assert!(text.starts_with("xy\n# Recording ended "), "{text:?}");
     }
 }
