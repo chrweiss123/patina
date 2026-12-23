@@ -7,7 +7,9 @@ Patina), each run with fresh temporary HOME and XDG folders. A run measures:
 
   start_ms        exec until sway reports the new window (Wayland maps it with its first frame)
   idle_cpu_s20    CPU seconds over 20 s of doing nothing (after 5 s to settle)
-  rss_idle_mib    resident memory then
+  rss_idle_mib    resident memory then; rss_idle_anon_mib / rss_idle_file_mib its heap, stacks
+                  and written pages (relocated data of the binary included) / pages mapped from
+                  files (the binary's code, fonts, libraries), idle_threads the thread count
   flood_wall_s    `seq 1 2000000` in the shell until the title printed right after it reaches sway
                   (the title is set only after every byte before it was parsed and drawn)
   flood_cpu_s     CPU seconds of the process meanwhile; flood_ui_cpu_s the main (UI) thread,
@@ -61,6 +63,7 @@ COLUMNS = [
     "start_ms", "idle_cpu_s20", "rss_idle_mib", "flood_wall_s", "flood_cpu_s",
     "flood_ui_cpu_s", "flood_pty_cpu_s", "rss_flood_mib", "hwm_mib",
     "idle_cpu_s20_meter2000", "idle_cpu_s20_meter500",
+    "rss_idle_anon_mib", "rss_idle_file_mib", "idle_threads",
 ]
 
 FLOOD_SH = """#!/bin/sh
@@ -209,17 +212,25 @@ def threads(pid):
     return out
 
 
-def memory(pid):
+def status(pid):
+    """VmRSS, VmHWM, RssAnon, RssFile (MiB) and Threads of /proc/<pid>/status."""
     values = {}
     try:
         with open(f"/proc/{pid}/status") as f:
             for line in f:
                 key, _, rest = line.partition(":")
-                if key in ("VmRSS", "VmHWM"):
-                    values[key] = int(rest.split()[0]) / 1024
+                if key in ("VmRSS", "VmHWM", "RssAnon", "RssFile"):
+                    values[key] = round(int(rest.split()[0]) / 1024, 1)
+                elif key == "Threads":
+                    values[key] = int(rest.split()[0])
     except (OSError, ValueError):
         pass
-    return round(values.get("VmRSS", 0), 1), round(values.get("VmHWM", 0), 1)
+    return values
+
+
+def memory(pid):
+    values = status(pid)
+    return values.get("VmRSS", 0), values.get("VmHWM", 0)
 
 
 def version_of(binary):
@@ -294,7 +305,11 @@ def run_once(sway, binary, meter_ms=None):
             result[f"idle_cpu_s20_meter{meter_ms}"] = idle
             return result
         result["idle_cpu_s20"] = idle
-        result["rss_idle_mib"] = memory(proc.pid)[0]
+        idle_status = status(proc.pid)
+        result["rss_idle_mib"] = idle_status.get("VmRSS", 0)
+        result["rss_idle_anon_mib"] = idle_status.get("RssAnon", 0)
+        result["rss_idle_file_mib"] = idle_status.get("RssFile", 0)
+        result["idle_threads"] = idle_status.get("Threads", 0)
         tasks_before = threads(proc.pid)
         total_before = cpu_ticks(f"/proc/{proc.pid}/stat")
         go = os.path.join(work, "go")
