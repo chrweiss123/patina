@@ -287,7 +287,7 @@ pub const HISTORY_ID_PREFIX: &str = "broadcast:history:";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectionInfo {
     pub name: String,
-    /// "3 hosts · 1 patterns".
+    /// "3 hosts · 1 pattern".
     pub summary: String,
 }
 
@@ -1436,7 +1436,7 @@ mod tests {
         let entries = build(&Snapshot {
             saved_selections: vec![SelectionInfo {
                 name: "DNS live".into(),
-                summary: "2 hosts · 1 patterns".into(),
+                summary: "2 hosts · 1 pattern".into(),
             }],
             ..snapshot(&keymap)
         });
@@ -1445,7 +1445,7 @@ mod tests {
             .find(|entry| entry.id == "broadcast:sel:DNS live")
             .expect("the selection's entry");
         assert_eq!(entry.title, "Broadcast selection: DNS live");
-        assert_eq!(entry.hint.as_deref(), Some("2 hosts · 1 patterns"));
+        assert_eq!(entry.hint.as_deref(), Some("2 hosts · 1 pattern"));
         assert_eq!(
             entry.command,
             Command::BroadcastSelection("DNS live".into())

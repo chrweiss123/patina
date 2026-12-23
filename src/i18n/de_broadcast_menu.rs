@@ -11,6 +11,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Broadcast an {n} von {total} Panes",
     ),
     ("Window {n} · {tab}", "Fenster {n} · {tab}"),
+    ("Dropdown · {tab}", "Dropdown · {tab}"),
     ("Stop broadcast", "Broadcast beenden"),
     (
         "Broadcast to all panes in this tab",
@@ -63,6 +64,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Across tabs and windows
     ("{count} live", "{count} Live"),
+    (
+        "A question about these panes is open in another window.",
+        "In einem anderen Fenster ist eine Frage zu diesen Panes offen.",
+    ),
     // Saved selections
     ("Save selection…", "Auswahl speichern …"),
     ("Saved selections", "Gespeicherte Auswahlen"),
@@ -76,15 +81,17 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Kein offenes Pane passt zu „{name}“.",
     ),
     (
+        "1 host of “{name}” is not open.",
+        "1 Host aus „{name}“ ist nicht offen.",
+    ),
+    (
         "{count} hosts of “{name}” are not open.",
         "{count} Hosts aus „{name}“ sind nicht offen.",
     ),
     ("Saved “{name}”.", "„{name}“ gespeichert."),
     ("Broadcast selection: {name}", "Broadcast-Auswahl: {name}"),
-    (
-        "{hosts} hosts · {patterns} patterns",
-        "{hosts} Hosts · {patterns} Muster",
-    ),
+    ("1 pattern", "1 Muster"),
+    ("{count} patterns", "{count} Muster"),
     ("A selection needs a name.", "Eine Auswahl braucht einen Namen."),
     (
         "A selection can hold at most {count} hosts.",
@@ -95,6 +102,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Prüfe die Muster: höchstens 32, ohne Steuerzeichen.",
     ),
     ("Add a host or a pattern.", "Gib einen Host oder ein Muster an."),
+    (
+        "1 saved broadcast selection could not be read.",
+        "1 gespeicherte Broadcast-Auswahl konnte nicht gelesen werden.",
+    ),
     (
         "{count} saved broadcast selections could not be read.",
         "{count} gespeicherte Broadcast-Auswahlen konnten nicht gelesen werden.",
@@ -112,6 +123,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "die Datei ist nicht lesbar ({reason}); korrigiere oder entferne sie zuerst",
     ),
     ("at most {count} selections", "höchstens {count} Auswahlen"),
+    (
+        "the selections would make the file larger than 1 MiB",
+        "die Auswahlen würden die Datei größer als 1 MiB machen",
+    ),
     ("Save broadcast selection", "Broadcast-Auswahl speichern"),
     (
         "Saved as host names and patterns, not as panes: it applies to the panes open at that time.",
@@ -123,10 +138,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Patterns", "Muster"),
     (
+        "1 pane without a host name is left out.",
+        "1 Pane ohne Hostnamen wird nicht gespeichert.",
+    ),
+    (
         "{count} panes without a host name are left out.",
         "{count} Panes ohne Hostnamen werden nicht gespeichert.",
     ),
-    ("Replace", "Ersetzen"),
+    ("Replace selection", "Auswahl ersetzen"),
     (
         "A selection named “{name}” already exists.",
         "Eine Auswahl namens „{name}“ gibt es schon.",
@@ -175,6 +194,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Same output", "Gleiche Ausgabe"),
     ("Result of “{command}”", "Ergebnis von „{command}“"),
     (
+        "{time} · {panes} panes · 1 group",
+        "{time} · {panes} Panes · 1 Gruppe",
+    ),
+    (
         "{time} · {panes} panes · {groups} groups",
         "{time} · {panes} Panes · {groups} Gruppen",
     ),
@@ -215,6 +238,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Panes: {panes}", "Panes: {panes}"),
     ("Groups: {groups}", "Gruppen: {groups}"),
     ("Hosts: {hosts}", "Hosts: {hosts}"),
+    ("… 1 more line", "… 1 weitere Zeile"),
     ("… {count} more lines", "… {count} weitere Zeilen"),
     ("Copy as text", "Als Text kopieren"),
     ("Host names only", "Nur Hostnamen"),

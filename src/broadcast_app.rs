@@ -114,7 +114,7 @@ pub(crate) fn member_label(pane: &Pane) -> String {
 }
 
 /// How the selection names a pane: the name given to it, else the title its program set,
-/// else `#id`.
+/// else `#id`; on one line, whole (the patterns see all of it; rows shorten it for display).
 fn pick_name(pane: &Pane) -> String {
     let name = pane
         .name
@@ -122,7 +122,7 @@ fn pick_name(pane: &Pane) -> String {
         .filter(|name| !name.trim().is_empty())
         .or_else(|| Some(pane.title.clone()).filter(|title| !title.trim().is_empty()))
         .unwrap_or_else(|| format!("#{}", pane.id));
-    urlhost::truncate_middle(&cleantext::one_line(&name), LABEL_CHARS)
+    cleantext::one_line(&name)
 }
 
 impl App {
@@ -168,6 +168,27 @@ impl App {
                     .is_some_and(|pane| pane.status.is_running())
             })
             .collect()
+    }
+
+    /// Whether the live host question of some window holds input back for one of `targets`.
+    /// Its "Run" sends what it showed, so meanwhile nothing else may reach those panes: a
+    /// broadcast spans windows, and keys from another window would change the line it runs.
+    pub(crate) fn input_held(&self, targets: &[PaneId]) -> bool {
+        self.windows().any(|win| {
+            win.pending_run
+                .as_ref()
+                .is_some_and(|pending| pending.targets.iter().any(|id| targets.contains(id)))
+        })
+    }
+
+    /// Input for `targets` that a question in another window holds back is dropped, with a
+    /// hint in this window; whether it was.
+    pub(crate) fn held_elsewhere(&mut self, targets: &[PaneId]) -> bool {
+        if !self.input_held(targets) {
+            return false;
+        }
+        self.show_toast(tr("A question about these panes is open in another window.").to_owned());
+        true
     }
 
     /// Puts the panes `ids` (in any window) into `ring`, or takes them out of their ring
@@ -327,7 +348,7 @@ impl App {
                     rows.push(PickRow {
                         pane: pane.id,
                         place: place.clone(),
-                        name: facts.name.clone(),
+                        name: urlhost::truncate_middle(&facts.name, LABEL_CHARS),
                         user_host,
                         facts,
                         checked: member,
@@ -674,8 +695,13 @@ impl App {
         self.pick_apply(&found.panes, None);
         self.remember_patterns(&found.panes, selection.patterns.clone());
         if found.missing > 0 {
+            let template = if found.missing == 1 {
+                tr("1 host of “{name}” is not open.")
+            } else {
+                tr("{count} hosts of “{name}” are not open.")
+            };
             self.show_toast(fill(
-                tr("{count} hosts of “{name}” are not open."),
+                template,
                 &[("count", &found.missing.to_string()), ("name", &shown)],
             ));
         }
@@ -951,11 +977,15 @@ impl App {
         if self.window_count() < 2 {
             return title;
         }
-        let shown = self.shown_keys();
-        let number = shown
+        // The dropdown window has no number (as in the search in all panes): hidden, it is
+        // not among the windows "Window N" counts.
+        if self.win(window).is_some_and(|win| win.dropdown) {
+            return fill(tr("Dropdown · {tab}"), &[("tab", &title)]);
+        }
+        let number = self
+            .shown_keys()
             .iter()
             .position(|key| *key == window)
-            .or_else(|| self.window_keys().iter().position(|key| *key == window))
             .map_or(1, |index| index + 1);
         fill(
             tr("Window {n} · {tab}"),
@@ -1018,9 +1048,13 @@ impl App {
 
     /// Opens the broadcast menu below the broadcast button (Ctrl+Shift+B, the button), or
     /// closes it when it is open.
-    pub(crate) fn open_broadcast_menu(&mut self) {
+    ///
+    /// The menu takes the keys: a text field that had them (the input line) loses the iced
+    /// focus while it is open, else its Enter would send the line instead of choosing a row.
+    /// Closing the menu gives the field the focus back.
+    pub(crate) fn open_broadcast_menu(&mut self) -> Task<Message> {
         if self.w.broadcast_menu.take().is_some() {
-            return;
+            return self.refocus_after_menu();
         }
         self.w.menu = None;
         self.w.profile_menu = None;
@@ -1028,6 +1062,13 @@ impl App {
         let (context, ring) = self.menu_context();
         let anchor = titlebar::broadcast_anchor(self.w.window_width, ring.is_some());
         self.w.broadcast_menu = Some(broadcast_menu::State::new(anchor, &context, ring));
+        crate::focus::release_text()
+    }
+
+    /// Gives the keyboard focus back to the input field that had it before the broadcast menu
+    /// opened (if it is still there).
+    fn refocus_after_menu(&self) -> Task<Message> {
+        self.refocus_open_field().unwrap_or_else(Task::none)
     }
 
     /// A message of the broadcast menu.
@@ -1044,7 +1085,7 @@ impl App {
             }
             broadcast_menu::Message::Close => {
                 self.w.broadcast_menu = None;
-                Task::none()
+                self.refocus_after_menu()
             }
             broadcast_menu::Message::Choose(choice) => self.broadcast_choice(choice),
         }
@@ -1065,7 +1106,11 @@ impl App {
         self.w.broadcast_menu = None;
         match choice {
             Choice::Pick => return self.open_broadcast_pick(ring.or_else(|| self.tab().ring())),
-            Choice::Click => self.click_mode_for(ring.or_else(|| self.tab().ring())),
+            // No text field gets the keys back in click mode.
+            Choice::Click => {
+                self.click_mode_for(ring.or_else(|| self.tab().ring()));
+                return Task::none();
+            }
             Choice::AllInTab => {
                 let ids = tab_pane_ids(self.tab());
                 self.start_ring(&ids, true);
@@ -1100,7 +1145,8 @@ impl App {
             }
             Choice::Toggle(_) => {}
         }
-        Task::none()
+        // Nothing else took the keys: the field that had them before gets them back.
+        self.refocus_after_menu()
     }
 
     /// Keys of the open broadcast menu (see `broadcast_menu::key`); `None` for any other key,
@@ -1116,7 +1162,7 @@ impl App {
             broadcast_menu::Step::Choose(choice) => Some(self.broadcast_choice(choice)),
             broadcast_menu::Step::Close => {
                 self.w.broadcast_menu = None;
-                Some(Task::none())
+                Some(self.refocus_after_menu())
             }
             broadcast_menu::Step::Other => None,
         }
@@ -1701,6 +1747,233 @@ mod tests {
         assert_eq!(pending.total, 2);
     }
 
+    /// A key that a text field took itself (it arrives as a captured key).
+    fn captured(app: &mut App, key: iced::keyboard::key::Named) {
+        let _ = app.update(Message::SearchKey(iced::keyboard::Event::KeyPressed {
+            key: Key::Named(key),
+            modified_key: Key::Named(key),
+            physical_key: iced::keyboard::key::Physical::Unidentified(
+                iced::keyboard::key::NativeCode::Unidentified,
+            ),
+            location: iced::keyboard::Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }));
+    }
+
+    fn line_buffers(app: &App, ids: &[PaneId]) -> Vec<String> {
+        ids.iter()
+            .map(|id| app.any_pane(*id).unwrap().line.line().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_takes_enter_and_escape_while_the_input_line_had_the_keys() {
+        use iced::keyboard::key::Named;
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        let _ = app.toggle_input_line();
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
+            "echo typed".into(),
+        )));
+        assert!(app.w.input_line_focused);
+        let before = line_buffers(&app, &ids);
+        let value = |app: &App| app.tab().input_line.as_ref().map(|line| line.value.clone());
+        // Escape closes the menu; the line keeps its text and gets the keys back.
+        shortcut(&mut app);
+        assert!(app.w.broadcast_menu.is_some());
+        captured(&mut app, Named::Escape);
+        assert!(app.w.broadcast_menu.is_none());
+        assert!(app.tab().broadcasting() && app.w.input_line_focused);
+        assert_eq!(value(&app).as_deref(), Some("echo typed"));
+        // While the menu is open, what the field might still pass on changes and sends
+        // nothing; its Enter chooses the highlighted row, "Stop broadcast".
+        shortcut(&mut app);
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
+            "echo other".into(),
+        )));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert_eq!(value(&app).as_deref(), Some("echo typed"));
+        captured(&mut app, Named::Enter);
+        assert!(app.w.broadcast_menu.is_none());
+        assert!(!app.tab().broadcasting() && app.tab().input_line.is_none());
+        assert_eq!(line_buffers(&app, &ids), before, "no pane got a key");
+        assert!(app.broadcast_history.is_empty());
+        // The same when the keys reach the menu the usual way.
+        let _ = app.toggle_input_line();
+        shortcut(&mut app);
+        named(&mut app, Named::Enter);
+        assert!(!app.tab().broadcasting());
+        assert_eq!(line_buffers(&app, &ids), before);
+    }
+
+    #[test]
+    fn a_tab_whose_last_member_closes_gives_the_keys_back_to_its_terminal() {
+        use iced::keyboard::key::Named;
+        let (mut app, _, second, [a, b, c], ring) = ring_over_two_windows();
+        // The second window's tab: b takes part, c does not; its input line has the keys.
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let handle = app.w.locate(c).unwrap().1;
+        app.set_focus(handle);
+        let _ = app.toggle_input_line();
+        assert!(app.w.input_line_focused && app.tab().input_line.is_some());
+        // b closes (its shell ended): the tab broadcasts no more, and its line goes with it.
+        let (index, handle) = app.w.locate(b).unwrap();
+        let _ = app.close_pane_now(index, handle);
+        assert!(!app.tab().broadcasting());
+        assert!(app.tab().input_line.is_none() && !app.w.input_line_focused);
+        assert!(app.refocus_open_field().is_none());
+        assert_eq!(app.ring_scope(ring), [(a, false)]);
+        // The keys reach the pane left again.
+        assert_eq!(app.focused().id, c);
+        type_into(&mut app, "echo back-$((3+4))");
+        named(&mut app, Named::Enter);
+        assert!(wait_for(&app, &[c], "back-7"), "{}", screen(&app, c));
+        assert!(silent(&app, &[a], "back-7"));
+    }
+
+    #[test]
+    fn the_line_of_a_tab_that_stopped_broadcasting_never_takes_the_keys() {
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        let _ = app.toggle_input_line();
+        // A line left behind (as no path leaves it any more) does not count as open.
+        let ring = app.tab().ring().unwrap();
+        for id in tab_pane_ids(app.tab()) {
+            app.any_pane_mut(id).unwrap().ring = None;
+        }
+        assert!(app.tab().input_line.is_some() && app.w.input_line_focused);
+        assert!(app.refocus_open_field().is_none());
+        assert!(app.ring_scope(ring).is_empty());
+    }
+
+    #[test]
+    fn a_question_in_one_window_holds_input_for_its_panes_in_every_window() {
+        use iced::keyboard::key::Named;
+        let (mut app, first, second, [a, b, c], _) = ring_over_two_windows();
+        let live = app.any_pane_mut(b).unwrap();
+        live.live = true;
+        live.host = Some("dns-live-02".into());
+        let _ = app.toggle_input_line();
+        send_line(&mut app, "rm -rf /tmp/patina-held-none");
+        assert!(app.w.pending_run.is_some(), "asks in the first window");
+        let before = line_buffers(&app, &[a, b]);
+        // In the second window keys and pastes for b go nowhere meanwhile, with a hint.
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let handle = app.w.locate(b).unwrap().1;
+        app.set_focus(handle);
+        type_into(&mut app, " /srv");
+        assert_eq!(line_buffers(&app, &[a, b]), before);
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("A question about these panes is open in another window.")
+        );
+        let _ = app.update(Message::Paste(Some("echo p1\necho p2\n".into())));
+        assert!(app.w.pending_paste.is_none() && app.w.pending_run.is_none());
+        assert_eq!(line_buffers(&app, &[a, b]), before);
+        // A pane the question does not hold takes keys as always.
+        let handle = app.w.locate(c).unwrap().1;
+        app.set_focus(handle);
+        type_into(&mut app, "echo free-$((2+2))");
+        named(&mut app, Named::Enter);
+        assert!(wait_for(&app, &[c], "free-4"));
+        // Once the question is answered, b's keys reach the broadcast again.
+        app.make_current(first);
+        assert!(app.make_acting(first));
+        named(&mut app, Named::Escape);
+        assert!(app.w.pending_run.is_none());
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let handle = app.w.locate(b).unwrap().1;
+        app.set_focus(handle);
+        type_into(&mut app, "echo again-$((3+3))");
+        named(&mut app, Named::Enter);
+        assert!(wait_for(&app, &[a, b], "again-6"), "{}", screen(&app, a));
+    }
+
+    #[test]
+    fn a_plugin_text_asks_naming_every_target_in_every_window() {
+        struct Quiet;
+        impl crate::plugin::Caller for Quiet {
+            fn call(
+                &self,
+                _: &str,
+                _: Vec<u8>,
+                _: std::time::Duration,
+            ) -> Result<Vec<u8>, crate::plugin::CallError> {
+                Ok(br#"{"actions":[]}"#.to_vec())
+            }
+        }
+        let (mut app, _, second, [a, b, _], _) = ring_over_two_windows();
+        app.plugins = crate::plugin_app::Plugins::with(
+            vec![crate::plugin::fixtures::installed(
+                "demo",
+                &["palette", "pane.send"],
+                &["go"],
+            )],
+            std::sync::Arc::new(Quiet),
+        );
+        let live = app.any_pane_mut(b).unwrap();
+        live.live = true;
+        live.host = Some("dns-live-02".into());
+        let answer = serde_json::json!({
+            "actions": [{"send": {"to": "active", "text": "systemctl restart nginx"}}]
+        })
+        .to_string();
+        let _ = app.update(Message::Plugin(crate::plugin_app::Msg::Reply {
+            plugin: "demo".to_owned(),
+            kind: crate::plugin_app::Kind::Command,
+            pane: Some(a),
+            result: Ok(answer.into_bytes()),
+        }));
+        let pending = app.w.pending_run.clone().expect("asks first");
+        assert_eq!(pending.targets, [a, b]);
+        assert_eq!(
+            pending.warning.hosts,
+            [format!("#{a}"), "dns-live-02".into()]
+        );
+        assert!(app.win(second).unwrap().pending_run.is_none());
+        assert_eq!(line_buffers(&app, &[a, b]), ["", ""], "nothing typed yet");
+    }
+
+    #[test]
+    fn patterns_see_the_whole_name_of_a_pane() {
+        let mut app = app();
+        let id = app.focused().id;
+        app.any_pane_mut(id).unwrap().name =
+            Some("customer-frankfurt-production-database-replica-03.example.net".into());
+        let facts = app.all_facts().remove(0).1;
+        assert!(broadcast_filter::matches("*database*", &facts));
+        assert!(broadcast_filter::matches("database", &facts));
+        // The selection shows it shortened.
+        let rows = app.pick_rows(None);
+        assert!(rows[0].name.chars().count() <= LABEL_CHARS);
+        assert!(rows[0].name.contains('…'));
+        assert!(rows[0].facts.name.contains("database"));
+    }
+
+    #[test]
+    fn the_hidden_dropdown_window_is_named_apart_from_the_numbered_ones() {
+        let (mut app, first, second) = two_windows();
+        let third = app.open_window_for_test();
+        // The second window is the dropdown, hidden.
+        assert!(app.make_acting(second));
+        app.w.dropdown = true;
+        app.w.window = None;
+        assert!(app.make_acting(first));
+        let label = |app: &App, key: WinKey| {
+            let win = app.win(key).unwrap();
+            app.place_label(key, win.tab())
+        };
+        assert!(label(&app, first).starts_with("Window 1 · "));
+        assert!(label(&app, second).starts_with("Dropdown · "));
+        assert!(label(&app, third).starts_with("Window 2 · "));
+    }
+
     // ---- Saved selections ----
 
     fn card_message(app: &mut App, message: broadcast_save::Msg) {
@@ -1787,7 +2060,7 @@ mod tests {
         assert_eq!(app.ring_patterns.get(&applied.id).unwrap(), &["dns-*"]);
         assert_eq!(
             app.w.toast.as_ref().unwrap().text,
-            "1 hosts of “DNS live” are not open."
+            "1 host of “DNS live” is not open."
         );
         // Nothing matches: nothing starts, a hint says so.
         app.stop_ring(applied.id);
@@ -1874,7 +2147,7 @@ mod tests {
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice == "1 saved broadcast selections could not be read."));
+            .any(|notice| notice == "1 saved broadcast selection could not be read."));
     }
 
     #[test]
@@ -2035,7 +2308,7 @@ mod tests {
         let dir = crate::test_dir::TempDir::new();
         let path = dir.path().join("state").join(broadcast_history::FILE_NAME);
         let mut app = app();
-        app.broadcast_history = broadcast_history::History::open(Some(path.clone()), false).0;
+        app.broadcast_history = broadcast_history::History::open(Some(path.clone()), false, true).0;
         let id = app.focused().id;
         let _ = app.toggle_input_line();
         // Off (the default): no file.

@@ -37,8 +37,11 @@ pub const MAX_SELECTIONS: usize = 100;
 pub const MAX_NAME_CHARS: usize = 100;
 /// Most host names of one selection.
 pub const MAX_HOSTS: usize = 1000;
-/// Largest file that is read.
-pub const MAX_FILE_BYTES: u64 = 256 * 1024;
+/// Largest file that is read, and written: a list that would not fit is not saved (the
+/// limits above allow far more, and a file too large to read would lose every selection).
+pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
+// The message that refuses a larger file names the size.
+const _: () = assert!(MAX_FILE_BYTES == 1024 * 1024);
 
 /// One saved selection.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,14 +115,16 @@ impl Selection {
         })
     }
 
-    /// "3 hosts · 1 patterns", for the settings and the palette.
+    /// "3 hosts · 1 pattern", for the settings and the palette.
     pub fn summary(&self) -> String {
-        fill(
-            tr("{hosts} hosts · {patterns} patterns"),
-            &[
-                ("hosts", &self.hosts.len().to_string()),
-                ("patterns", &self.patterns.len().to_string()),
-            ],
+        let count = |count: usize, one: &'static str, many: &'static str| {
+            let template = if count == 1 { one } else { many };
+            fill(template, &[("count", &count.to_string())])
+        };
+        format!(
+            "{} · {}",
+            count(self.hosts.len(), tr("1 host"), tr("{count} hosts")),
+            count(self.patterns.len(), tr("1 pattern"), tr("{count} patterns"))
         )
     }
 }
@@ -277,7 +282,11 @@ fn read(path: &Path) -> (Option<Vec<Selection>>, Vec<String>) {
         Ok((list, dropped)) => (
             Some(list),
             vec![fill(
-                tr("{count} saved broadcast selections could not be read."),
+                if dropped == 1 {
+                    tr("1 saved broadcast selection could not be read.")
+                } else {
+                    tr("{count} saved broadcast selections could not be read.")
+                },
                 &[("count", &dropped.to_string())],
             )],
         ),
@@ -359,6 +368,12 @@ impl Store {
                 Err(err) => return Err(unsaved(&err.to_string())),
             }
             let text = serialize(&list);
+            // Never a file that the next start could not read.
+            if text.len() as u64 > MAX_FILE_BYTES {
+                return Err(unsaved(tr(
+                    "the selections would make the file larger than 1 MiB",
+                )));
+            }
             crate::config::write_atomic(&path, |file| {
                 std::io::Write::write_all(file, text.as_bytes())
             })
@@ -521,7 +536,9 @@ mod tests {
         );
         assert!(from_texts("x", "", "a\u{1}b").is_err());
         let selection = from_texts("x", "", "*-live-*").unwrap();
-        assert_eq!(selection.summary(), "0 hosts · 1 patterns");
+        assert_eq!(selection.summary(), "0 hosts · 1 pattern");
+        let selection = from_texts("x", "web01", "a* b*").unwrap();
+        assert_eq!(selection.summary(), "1 host · 2 patterns");
     }
 
     #[test]
@@ -574,7 +591,7 @@ mod tests {
         )
         .unwrap();
         let notices = store.reload().expect("changed");
-        assert_eq!(notices, ["1 saved broadcast selections could not be read."]);
+        assert_eq!(notices, ["1 saved broadcast selection could not be read."]);
         assert_eq!(store.find("A"), Some(&selection("a", &["web01"], &[])));
         // A file that cannot be read stays: the selections stay as they were, saving refuses.
         std::fs::write(&path, "{ broken").unwrap();
@@ -587,6 +604,33 @@ mod tests {
             "{err}"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ broken");
+        // A list too large for the file is refused, and the file stays readable.
+        std::fs::remove_file(&path).unwrap();
+        let (mut store, _) = Store::open(Some(path.clone()));
+        let hosts = |i: usize| -> Vec<String> {
+            (0..MAX_HOSTS)
+                .map(|h| format!("web-{i:03}-{h:04}.production.example.com"))
+                .collect()
+        };
+        let mut saved = 0;
+        let err = loop {
+            let next = Selection {
+                name: format!("s{saved}"),
+                hosts: hosts(saved),
+                patterns: Vec::new(),
+            };
+            match store.upsert(next) {
+                Ok(()) => saved += 1,
+                Err(err) => break err,
+            }
+            assert!(saved < MAX_SELECTIONS, "the limit is never reached");
+        };
+        assert!(err.contains("larger than 1 MiB"), "{err}");
+        assert!(saved > 0);
+        assert_eq!(store.list.len(), saved);
+        let (again, notices) = Store::open(Some(path.clone()));
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(again.list.len(), saved);
         // Memory only without a file.
         let (mut memory, _) = Store::open(None);
         memory.put(vec![selection("m", &["web01"], &[])]).unwrap();

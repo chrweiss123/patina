@@ -266,7 +266,11 @@ fn result_body<'a>(state: &'a State, outcome: &'a Outcome, height: f32) -> Eleme
     .id(iced::widget::Id::new(LIST_ID))
     .height(Length::Fixed(height.max(dim::scaled(80.0))));
     let summary = fill(
-        tr("{time} · {panes} panes · {groups} groups"),
+        if outcome.groups.len() == 1 {
+            tr("{time} · {panes} panes · 1 group")
+        } else {
+            tr("{time} · {panes} panes · {groups} groups")
+        },
         &[
             (
                 "time",

@@ -113,8 +113,18 @@ pub(crate) enum Status {
     Comparing {
         total: usize,
     },
-    /// Done: this many groups.
+    /// Done: the number of groups the bar names (see `bar_groups`).
     Groups(usize),
+}
+
+/// The number of groups the input bar names for `outcome`: 1 ("Same output") only when every
+/// pane answered alike; panes that did not answer properly count as groups of their own, as
+/// the result card lists them; 0 ("Show last result") when no pane answered properly.
+fn bar_groups(outcome: &Outcome) -> usize {
+    match outcome.groups.len() {
+        0 => 0,
+        groups => groups + outcome.special.len(),
+    }
 }
 
 impl Compare {
@@ -134,7 +144,7 @@ impl Compare {
         }
         self.outcome
             .as_ref()
-            .map(|outcome| Status::Groups(outcome.groups.len()))
+            .map(|outcome| Status::Groups(bar_groups(outcome)))
     }
 
     /// A pane's mark: its group if that is not the reference, or why it did not answer.
@@ -710,6 +720,42 @@ mod tests {
         assert_eq!(result.groups[0].excerpt, ["late"]);
         let (label, _) = app.compare.mark(ids[2]).unwrap();
         assert_eq!(label, "No answer");
+        // The bar does not say "Same output": it counts the pane without an answer as a
+        // group of its own, as the card lists it.
+        assert_eq!(
+            app.compare.status(app.tab().ring()),
+            Some(Status::Groups(2))
+        );
+    }
+
+    #[test]
+    fn the_bar_says_same_output_only_when_every_pane_answered_alike() {
+        let member = |pane: PaneId| compare::Member {
+            pane,
+            label: format!("#{pane}"),
+        };
+        let mut outcome = Outcome {
+            run: 1,
+            command: "uptime".into(),
+            at_unix: 0,
+            options: Options::default(),
+            panes: Vec::new(),
+            groups: Vec::new(),
+            special: vec![(Special::NoAnswer, vec![member(1), member(2)])],
+        };
+        // Nobody answered properly: no group to name.
+        assert_eq!(bar_groups(&outcome), 0);
+        outcome.groups.push(compare::Group {
+            letter: "A".into(),
+            members: vec![member(3)],
+            excerpt: vec!["up 3 days".into()],
+            lines: 1,
+            first_diff: None,
+            truncated: false,
+        });
+        assert_eq!(bar_groups(&outcome), 2);
+        outcome.special.clear();
+        assert_eq!(bar_groups(&outcome), 1);
     }
 
     #[test]

@@ -880,18 +880,20 @@ impl App {
         }
         let origin = Origin::Plugin(target, enter);
         let targets = self.input_targets(origin);
-        if targets.is_empty() {
+        // A question in another window may hold some of the targets (a broadcast spans windows).
+        if targets.is_empty() || self.held_elsewhere(&targets) {
             self.plugins
                 .record(name, Right::PaneSend, Some(target), Outcome::Refused);
             return;
         }
+        // The targets can be in any window: the question names all of them.
         let live = targets
             .iter()
-            .any(|id| self.pane_by_id(*id).is_some_and(|pane| pane.live));
+            .any(|id| self.any_pane(*id).is_some_and(|pane| pane.live));
         if live || targets.len() > 1 {
             let hosts = targets
                 .iter()
-                .filter_map(|id| self.pane_by_id(*id))
+                .filter_map(|id| self.any_pane(*id))
                 .map(Self::pane_label)
                 .collect();
             self.w.menu = None;

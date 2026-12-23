@@ -28,7 +28,7 @@ pub enum Msg {
     Name(String),
     Hosts(String),
     Patterns(String),
-    /// "Save" / "Replace", or Enter in a field.
+    /// "Save" / "Replace selection", or Enter in a field.
     Save,
     /// "Cancel" or a click beside the card.
     Cancel,
@@ -185,7 +185,11 @@ impl SaveCard {
         if self.left_out > 0 {
             body = body.push(overlay::hint_colored(
                 fill(
-                    tr("{count} panes without a host name are left out."),
+                    if self.left_out == 1 {
+                        tr("1 pane without a host name is left out.")
+                    } else {
+                        tr("{count} panes without a host name are left out.")
+                    },
                     &[("count", &self.left_out.to_string())],
                 ),
                 t.copper_text,
@@ -195,7 +199,7 @@ impl SaveCard {
             body = body.push(overlay::hint_colored(error.clone(), t.live_text));
         }
         let primary = if self.replaces() {
-            tr("Replace")
+            tr("Replace selection")
         } else {
             tr("Save")
         };

@@ -16,6 +16,8 @@
 //! Like bash's `ignorespace`, a command that starts with a space is never kept; nor is an
 //! empty one or one longer than 4096 characters. A command sent to the same panes again
 //! right after itself replaces its older entry. Turning the setting off deletes the file.
+//! The file holds only as many of the newest entries as fit into its size limit (the
+//! memory may keep more), so it can always be read again.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -63,12 +65,6 @@ struct FileIn {
     version: u32,
     #[serde(default)]
     entries: Vec<serde_json::Value>,
-}
-
-#[derive(Serialize)]
-struct FileOut<'a> {
-    version: u32,
-    entries: Vec<&'a Entry>,
 }
 
 /// Whether a command of the input line is kept at all (see the module comment). Control
@@ -124,13 +120,29 @@ pub fn parse(text: &str) -> Result<(Vec<Entry>, usize), String> {
     Ok((kept, dropped))
 }
 
-/// The file's text for these entries (newest first).
+/// The file's text for these entries (newest first): as many of the newest as fit into
+/// [`MAX_FILE_BYTES`] (at most [`FILE_ENTRIES`]), so the file can always be read again.
 pub fn serialize<'a>(entries: impl Iterator<Item = &'a Entry>) -> String {
-    let file = FileOut {
-        version: VERSION,
-        entries: entries.take(FILE_ENTRIES).collect(),
-    };
-    serde_json::to_string_pretty(&file).unwrap_or_default()
+    const END: &str = "]}";
+    let mut out = format!("{{\"version\":{VERSION},\"entries\":[");
+    let mut first = true;
+    for entry in entries.take(FILE_ENTRIES) {
+        // Plain strings and numbers only: this cannot fail.
+        let Ok(text) = serde_json::to_string(entry) else {
+            continue;
+        };
+        let comma = usize::from(!first);
+        if (out.len() + comma + text.len() + END.len()) as u64 > MAX_FILE_BYTES {
+            break;
+        }
+        if !first {
+            out.push(',');
+        }
+        out.push_str(&text);
+        first = false;
+    }
+    out.push_str(END);
+    out
 }
 
 /// Where the file is; `None` in tests (they never touch the user's files).
@@ -167,9 +179,12 @@ pub struct History {
 }
 
 impl History {
-    /// The history at start: the file's entries when `file` is on; with it off, a file left
-    /// from before is deleted. Returns what the user should know (counts only, no commands).
-    pub fn open(path: Option<PathBuf>, file: bool) -> (Self, Vec<String>) {
+    /// The history at start: the file's entries when `file` is on. With it off, a file left
+    /// from before is deleted, but only when `tidy` (the config file was read without any
+    /// problem: one that could not be used gives the default "off", which must not cost a
+    /// history the user chose to keep). Returns what the user should know (counts only, no
+    /// commands).
+    pub fn open(path: Option<PathBuf>, file: bool, tidy: bool) -> (Self, Vec<String>) {
         let mut history = Self {
             path,
             file,
@@ -180,8 +195,10 @@ impl History {
             return (history, notices);
         };
         if !file {
-            if let Err(err) = remove(&path) {
-                log::warn!("could not delete the broadcast history file: {err}");
+            if tidy {
+                if let Err(err) = remove(&path) {
+                    log::warn!("could not delete the broadcast history file: {err}");
+                }
             }
             return (history, notices);
         }
@@ -425,7 +442,7 @@ mod tests {
         history.record(10, "uptime", hosts(&["web01", "web02"]), 2);
         history.record(20, "df -h", hosts(&["web01"]), 1);
         let text = serialize(history.entries());
-        assert!(text.contains("\"version\": 1"));
+        assert!(text.starts_with("{\"version\":1,\"entries\":[{"));
         assert!(!text.contains("seq"));
         let (entries, dropped) = parse(&text).unwrap();
         assert_eq!(dropped, 0);
@@ -455,7 +472,7 @@ mod tests {
         let dir = TempDir::new();
         let path = dir.path().join("state").join(FILE_NAME);
         // Off: a command leaves no file.
-        let (mut history, notices) = History::open(Some(path.clone()), false);
+        let (mut history, notices) = History::open(Some(path.clone()), false, true);
         assert!(notices.is_empty());
         history.record(1, "uptime", hosts(&["web01"]), 1);
         assert!(!path.exists());
@@ -468,25 +485,56 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("uptime") && text.contains("df -h"));
         // A restart with the setting on brings them back.
-        let (again, notices) = History::open(Some(path.clone()), true);
+        let (again, notices) = History::open(Some(path.clone()), true, true);
         assert!(notices.is_empty());
         assert_eq!(commands(&again), ["df -h", "uptime"]);
         // Off deletes the file; the memory stays.
         assert_eq!(history.set_file(false), None);
         assert!(!path.exists());
         assert_eq!(history.len(), 2);
-        // A file left from before is deleted when the setting is off at start.
-        std::fs::write(&path, text).unwrap();
-        let (history, _) = History::open(Some(path.clone()), false);
+        // A file left from before is deleted when the setting is off at start, but not
+        // when the config file could not be read (its "off" is only the default then).
+        std::fs::write(&path, &text).unwrap();
+        let (history, _) = History::open(Some(path.clone()), false, false);
+        assert!(history.is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        let (history, _) = History::open(Some(path.clone()), false, true);
         assert!(history.is_empty());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_file_never_grows_beyond_what_is_read_back() {
+        let dir = TempDir::new();
+        let path = dir.path().join(FILE_NAME);
+        let (mut history, _) = History::open(Some(path.clone()), true, true);
+        // The longest commands to the most panes with the longest names (about 60 KB an
+        // entry): 30 of them are more than 1 MiB.
+        let labels: Vec<String> = (0..MAX_HOSTS)
+            .map(|i| format!("{i:02}-{}", "€".repeat(MAX_LABEL_CHARS - 3)))
+            .collect();
+        let count = 30;
+        for n in 0..count {
+            let command = format!("echo {n} {}", "€".repeat(MAX_COMMAND_CHARS - 20));
+            let (kept, error) = history.record(n as u64, &command, labels.clone(), 64);
+            assert!(kept && error.is_none());
+        }
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert!(size <= MAX_FILE_BYTES, "{size}");
+        // The newest come back after a restart; the memory still has them all.
+        let (again, notices) = History::open(Some(path.clone()), true, true);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert!(again.len() > 1 && again.len() < count, "{}", again.len());
+        let newest: Vec<String> = commands(&history).into_iter().take(again.len()).collect();
+        assert_eq!(commands(&again), newest);
+        assert_eq!(history.len(), count);
     }
 
     #[test]
     fn clearing_and_a_broken_file() {
         let dir = TempDir::new();
         let path = dir.path().join(FILE_NAME);
-        let (mut history, _) = History::open(Some(path.clone()), true);
+        let (mut history, _) = History::open(Some(path.clone()), true, true);
         history.record(1, "uptime", hosts(&["web01"]), 1);
         assert!(path.exists());
         assert_eq!(history.clear(), None);
@@ -495,7 +543,7 @@ mod tests {
         // A broken file: a notice (without its content), an empty history, replaced by the
         // next command.
         std::fs::write(&path, "{\"version\": 1, \"entries\": [secret").unwrap();
-        let (mut history, notices) = History::open(Some(path.clone()), true);
+        let (mut history, notices) = History::open(Some(path.clone()), true, true);
         assert_eq!(notices.len(), 1);
         assert!(!notices[0].contains("secret"));
         assert!(history.is_empty());

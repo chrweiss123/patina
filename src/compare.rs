@@ -959,10 +959,13 @@ fn hosts_line(members: &[Member]) -> String {
 /// "… 3 more lines" after an excerpt that does not show all of the output.
 fn more_lines(group: &Group) -> Option<String> {
     (group.lines > group.excerpt.len()).then(|| {
-        fill(
-            tr("… {count} more lines"),
-            &[("count", &(group.lines - group.excerpt.len()).to_string())],
-        )
+        let more = group.lines - group.excerpt.len();
+        let template = if more == 1 {
+            tr("… 1 more line")
+        } else {
+            tr("… {count} more lines")
+        };
+        fill(template, &[("count", &more.to_string())])
     })
 }
 
@@ -1072,6 +1075,20 @@ pub fn escape_markdown(text: &str) -> String {
     out
 }
 
+/// A Markdown line that starts with an (escaped) label: a marker at its start would make it
+/// a list item (`- `, `+ `, `1. `, `1) `), a rule or heading underline (`---`, `===`) or a
+/// code fence (`~~~`), so that gets a backslash too and the label stays text.
+fn escape_line_start(line: &str) -> String {
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    if (1..=9).contains(&digits) && line[digits..].starts_with(['.', ')']) {
+        return format!("{}\\{}", &line[..digits], &line[digits..]);
+    }
+    if line.starts_with(['-', '+', '=', '~']) {
+        return format!("\\{line}");
+    }
+    line.to_owned()
+}
+
 /// Inline code that no backtick in `text` can end early: the fence is one backtick longer
 /// than the longest run inside.
 fn inline_code(text: &str) -> String {
@@ -1135,7 +1152,7 @@ pub fn report_markdown(outcome: &Outcome, hosts_only: bool) -> String {
             .iter()
             .map(|member| escape_markdown(&plain(&member.label)))
             .collect();
-        out.push_str(&hosts.join(", "));
+        out.push_str(&escape_line_start(&hosts.join(", ")));
         out.push('\n');
         if hosts_only {
             continue;
@@ -1754,6 +1771,36 @@ mod tests {
         );
         // The text report keeps the command on one line.
         assert!(report_text(&outcome, true).contains("Command: for h in a b do echo $h; done\n"));
+    }
+
+    #[test]
+    fn a_label_at_the_start_of_a_line_never_becomes_a_list_or_a_rule() {
+        let mut outcome = report_outcome();
+        outcome.groups[0].members[0].label = "- staging".into();
+        outcome.groups[1].members[0].label = "1. prod".into();
+        let markdown = report_markdown(&outcome, true);
+        assert!(markdown.contains("\n\\- staging, web02\n"), "{markdown}");
+        assert!(markdown.contains("\n1\\. prod\n"), "{markdown}");
+        for (label, line) in [
+            ("+ x", "\\+ x"),
+            ("12) y", "12\\) y"),
+            ("===", "\\==="),
+            ("~~~", "\\~~~"),
+            ("2026 web", "2026 web"),
+            ("1234567890. z", "1234567890. z"),
+        ] {
+            outcome.groups[1].members[0].label = label.into();
+            let markdown = report_markdown(&outcome, true);
+            assert!(
+                markdown.contains(&format!("\n{line}\n")),
+                "{label}: {markdown}"
+            );
+        }
+        // The text report shows them as they are.
+        assert!(report_text(&outcome, true).contains("Hosts: - staging, web02\n"));
+        // One line more than the excerpt shows is one line.
+        outcome.groups[1].lines = outcome.groups[1].excerpt.len() + 1;
+        assert!(report_text(&outcome, false).contains("    … 1 more line\n"));
     }
 
     #[test]

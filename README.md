@@ -893,8 +893,9 @@ right now whose host is in it or whose host or pane name matches one of its
 patterns. Nothing is connected: hosts without an open pane are only counted
 ("2 hosts of “DNS live” are not open."). Settings → Hosts & Broadcast →
 "Saved broadcast selections" adds, edits and deletes them. They live in
-`~/.config/patina/broadcast-selections.json` (readable only by you); a file
-Patina cannot read is never overwritten.
+`~/.config/patina/broadcast-selections.json` (readable only by you, at most
+1 MiB: a change that would make it larger is refused); a file Patina cannot
+read is never overwritten.
 
 The broadcast history keeps the commands you send with the input line, with
 their time and the hosts they went to, never their output. Keystrokes typed
@@ -906,8 +907,9 @@ history: uptime"). Choosing one puts it into the input line of the tab
 (opening it, and with it a broadcast over the tab, if needed); it is never
 sent until you press Enter there. The history stays in memory (the 100
 newest) unless "Keep the broadcast history after a restart" (Settings →
-Hosts & Broadcast → "Broadcast history") is on: then the 200 newest are also
-kept in `~/.local/state/patina/broadcast-history.json`, readable only by you.
+Hosts & Broadcast → "Broadcast input line") is on: then the newest (up to 200,
+as many as fit into 1 MiB) are also kept in
+`~/.local/state/patina/broadcast-history.json`, readable only by you.
 Switching the setting off deletes that file; "Clear broadcast history"
 forgets everything.
 
@@ -917,7 +919,9 @@ After a command of the input line that goes to two panes or more, Patina
 collects what each pane prints, only in memory, until the pane has been quiet
 for 1.5 seconds after a new prompt (at most 30 seconds, or until the pane
 ends), and groups equal outputs. The input bar counts the panes meanwhile
-("Comparing… 4/6") and then shows "Same output" or "3 groups"; the largest
+("Comparing… 4/6") and then shows "Same output" (only when every pane
+answered alike; panes without a proper answer count as groups of their own)
+or "3 groups"; the largest
 group is the reference, and every pane whose output differs gets a pill
 "Differs · B" beside its "Broadcast" pill ("No answer", "Still running" or
 "Full-screen" for panes that ended, timed out or ran a full-screen program).

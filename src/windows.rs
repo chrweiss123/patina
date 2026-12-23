@@ -618,8 +618,9 @@ impl App {
         focus::set_window(self.w.key.0);
         log::info!("window closed ({} left)", self.window_count());
         let close = closed.window.map_or_else(Task::none, iced::window::close);
-        // Its tabs go with it: their shells end.
+        // Its tabs go with it: their shells end (and broadcasts only they took part in).
         drop(closed);
+        self.prune_input_lines();
         Task::batch([settings, close])
     }
 
@@ -693,6 +694,7 @@ impl App {
         }
         crate::broadcast_app::leave_rings(&mut tab, self.metrics);
         tab.input_line = None;
+        self.prune_input_lines();
         tab.finished = None;
         tab.bell = false;
         for (_, pane) in tab.panes.iter() {

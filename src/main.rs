@@ -1372,6 +1372,8 @@ impl App {
             mut settings,
             mut notices,
         } = report;
+        // The config file had no problem: its settings are the user's, not defaults in its place.
+        let config_clean = notices.is_empty();
         // The snippets live in their own file next to the config file (none without one: tests).
         let snippets_path = config_path.as_deref().map(snippets::path_beside);
         let themes_dir = config_path.as_deref().map(themefile::beside);
@@ -1413,6 +1415,7 @@ impl App {
         let (broadcast_history, history_notices) = broadcast_history::History::open(
             broadcast_history::default_path(),
             settings.broadcast.history_file,
+            config_clean,
         );
         notices.extend(history_notices);
         notices.truncate(MAX_NOTICES);
@@ -2135,6 +2138,8 @@ impl App {
                 tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
             }
         }
+        // Its tab may have lost its last broadcasting pane (and with it its input line).
+        self.prune_input_lines();
         Task::none()
     }
 
@@ -2389,6 +2394,8 @@ impl App {
         }
         // Its shells end with it.
         drop(self.detach_tab(index));
+        // Broadcasts it alone took part in are forgotten.
+        self.prune_input_lines();
         Task::none()
     }
 
@@ -2481,7 +2488,7 @@ impl App {
             Bar::NewTab => self.new_tab(),
             Bar::NewTabMenu => self.open_profile_menu(),
             Bar::OpenSettings => self.open_settings(),
-            Bar::ToggleBroadcast => self.open_broadcast_menu(),
+            Bar::ToggleBroadcast => return self.open_broadcast_menu(),
             Bar::OpenSearch => return self.open_search(),
             Bar::BarPress => {
                 let now = Instant::now();
@@ -3164,6 +3171,11 @@ impl App {
                 if self.w.pending_paste.is_some() {
                     return self.paste_confirmation_key(&key, modifiers);
                 }
+                // The broadcast menu's own keys still choose and move, should a text field
+                // have kept the focus (its Enter does not send the input line meanwhile).
+                if let Some(task) = self.broadcast_menu_key(&key, modifiers) {
+                    return task;
+                }
                 // An open context menu closes first (Escape only closes the menu).
                 if self.w.menu.take().is_some()
                     || self.w.profile_menu.take().is_some()
@@ -3457,7 +3469,7 @@ impl App {
             Action::OpenSettings => self.open_settings(),
             Action::OpenHostList => return self.open_host_dialog(),
             Action::OpenSnippets => return self.open_snippets(),
-            Action::ToggleBroadcast => self.open_broadcast_menu(),
+            Action::ToggleBroadcast => return self.open_broadcast_menu(),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
@@ -3566,11 +3578,13 @@ impl App {
     /// The open input field `refocus_open_field` gives the focus back to.
     fn open_field(&self) -> Option<&iced::widget::Id> {
         let pane = self.focused();
+        // Only a line that is shown: a tab that stopped broadcasting has none.
         let line = self
             .w
             .input_line_focused
-            .then(|| self.tab().input_line.as_ref().map(|line| &line.id))
-            .flatten();
+            .then(|| self.tab())
+            .filter(|tab| tab.broadcasting())
+            .and_then(|tab| tab.input_line.as_ref().map(|line| &line.id));
         self.w
             .tab_rename
             .as_ref()
@@ -6689,13 +6703,14 @@ impl App {
     /// The live host guard sits here: if a dangerous command (see
     /// `guard::dangerous`) would run on a live target, the whole input is held
     /// back and the confirmation opens instead (see `guard_hold`). Input that
-    /// arrives while the confirmation is open is dropped.
+    /// arrives while the confirmation is open is dropped, also from another window
+    /// for the panes it holds back.
     fn broadcast_send(&mut self, bytes: Vec<u8>, origin: Origin) -> Task<Message> {
         if self.w.pending_run.is_some() {
             return Task::none();
         }
         let targets = self.input_targets(origin);
-        if self.guard_hold(&targets, &bytes, origin) {
+        if self.held_elsewhere(&targets) || self.guard_hold(&targets, &bytes, origin) {
             return Task::none();
         }
         self.deliver(&targets, &bytes, origin);
@@ -7070,7 +7085,7 @@ impl App {
             None => Origin::Paste(source),
         };
         let targets = self.input_targets(origin);
-        if self.guard_hold(&targets, text.as_bytes(), origin) {
+        if self.held_elsewhere(&targets) || self.guard_hold(&targets, text.as_bytes(), origin) {
             return Task::none();
         }
         let pending = broadcast::PendingPaste {
@@ -7140,9 +7155,12 @@ impl App {
             broadcast::Msg::TogglePane(id) => self.toggle_excluded(id),
             broadcast::Msg::ShowResult => return self.show_result(None),
             // The field keeps its text while the live host confirmation or the question before
-            // closing tabs is open (the Enter that answers the question never sends the line).
+            // closing tabs is open (the Enter that answers the question never sends the line),
+            // and while the broadcast menu has the keys (its Enter chooses a row).
             broadcast::Msg::Input(_) | broadcast::Msg::Submit
-                if self.w.pending_run.is_some() || self.w.pending_close.is_some() => {}
+                if self.w.pending_run.is_some()
+                    || self.w.pending_close.is_some()
+                    || self.w.broadcast_menu.is_some() => {}
             broadcast::Msg::Input(value) => {
                 self.w.input_line_focused = true;
                 if let Some(line) = self.tab_mut().input_line.as_mut() {
