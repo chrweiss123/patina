@@ -2,7 +2,8 @@
 //! The "Plugins" page of the settings dialog: the master switch, installing a plugin file after a
 //! review of what it asks for, the installed plugins with their rights and the servers they may
 //! contact (each approved on its own, off at first), their API tokens (entered here, kept in the
-//! system keyring), and the action log.
+//! system keyring), the data channels they publish and the ones of other plugins they read (each
+//! approved on its own, on at first), and the action log.
 //!
 //! The page never touches files or the runtime. It shows a [`Snapshot`] the application keeps up
 //! to date (`plugin_app.rs`), and what the user decides leaves as a [`Request`] through
@@ -45,12 +46,13 @@ pub const LOG_SHOWN: usize = 200;
 pub enum Request {
     /// Read and check this plugin file for the install review.
     Inspect(PathBuf),
-    /// Install the reviewed plugin with these rights and approved servers (`HostEntry::id`).
-    /// `acknowledged`: the user ticked "I trust this plugin" (needed when it is not signed or its
-    /// key changed).
+    /// Install the reviewed plugin with these rights, approved servers (`HostEntry::id`) and
+    /// approved channels to read (`<plugin>.<channel>`). `acknowledged`: the user ticked "I trust
+    /// this plugin" (needed when it is not signed or its key changed).
     Install {
         rights: BTreeSet<Right>,
         hosts: BTreeSet<String>,
+        reads: BTreeSet<String>,
         acknowledged: bool,
     },
     /// Drop the review.
@@ -59,6 +61,8 @@ pub enum Request {
     SetRight(String, Right, bool),
     /// Approve or revoke a server of a plugin (plugin, server).
     SetHost(String, String, bool),
+    /// Approve or revoke a channel a plugin reads (plugin, channel).
+    SetRead(String, String, bool),
     /// Save this token of a plugin in the keyring (checked: `SecretText::token` is one).
     SetToken(String, SecretText),
     RemoveToken(String),
@@ -78,6 +82,8 @@ pub enum Msg {
     ReviewRight(Right, bool),
     /// A server switched in the review.
     ReviewHost(String, bool),
+    /// A channel to read switched in the review.
+    ReviewRead(String, bool),
     /// "I trust this plugin" ticked or not.
     ReviewTrust(bool),
     ReviewInstall,
@@ -90,6 +96,8 @@ pub enum Msg {
     Right(String, Right, bool),
     /// A server of the selected plugin switched (plugin, server).
     Host(String, String, bool),
+    /// A channel the selected plugin reads switched (plugin, channel).
+    Read(String, String, bool),
     /// "Set…" or "Change…": the token field of the selected plugin opens.
     TokenEdit,
     TokenInput(SecretText),
@@ -143,6 +151,22 @@ pub struct Row {
     pub approved: BTreeSet<String>,
     /// Its API token, if the manifest asks for one.
     pub secret: Option<SecretRow>,
+    /// The channels it publishes: full name and description.
+    pub publishes: Vec<(String, String)>,
+    /// The channels of other plugins it reads, in the manifest's order.
+    pub reads: Vec<ReadRow>,
+    /// The approved ones (full names).
+    pub approved_reads: BTreeSet<String>,
+}
+
+/// A channel of another plugin that a plugin reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadRow {
+    /// `<plugin>.<channel>`.
+    pub channel: String,
+    /// The name of the plugin that publishes it, and its title if it is installed.
+    pub publisher: String,
+    pub title: Option<String>,
 }
 
 /// The token a plugin asks for, and where it stands in the keyring.
@@ -198,6 +222,13 @@ pub struct ReviewInfo {
     pub default_hosts: BTreeSet<String>,
     /// The token it asks for: its label and the servers it goes to.
     pub secret: Option<(String, Vec<String>)>,
+    /// The channels it publishes: full name and description.
+    pub publishes: Vec<(String, String)>,
+    /// The channels of other plugins it reads.
+    pub reads: Vec<ReadRow>,
+    /// The channels approved before the user changes anything (all of them; an update keeps
+    /// the ones revoked for the installed version off).
+    pub default_reads: BTreeSet<String>,
 }
 
 /// Why no plugin runs at all.
@@ -235,6 +266,8 @@ pub struct State {
     granted: Option<BTreeSet<Right>>,
     /// The servers the user approved in the review (`None`: the defaults of the review).
     granted_hosts: Option<BTreeSet<String>>,
+    /// The channels the user approved in the review (`None`: the defaults of the review).
+    granted_reads: Option<BTreeSet<String>>,
     /// "I trust this plugin" is ticked.
     acknowledged: bool,
     /// The plugin whose details are shown (by name: survives reloading the list).
@@ -255,6 +288,7 @@ impl State {
     pub fn review_opened(&mut self) {
         self.granted = None;
         self.granted_hosts = None;
+        self.granted_reads = None;
         self.acknowledged = false;
     }
 
@@ -299,13 +333,26 @@ impl State {
         }
     }
 
+    /// The channels to read approved in the review.
+    pub fn review_reads(&self) -> BTreeSet<String> {
+        match (&self.granted_reads, &self.data.review) {
+            (Some(reads), _) => reads.clone(),
+            (None, Some(review)) => review.default_reads.clone(),
+            (None, None) => BTreeSet::new(),
+        }
+    }
+
     /// What the plugin of the review could do with the choices so far (the network right with
-    /// any approved server).
+    /// any approved server, the right to read channels with any approved channel).
     fn review_effective(&self) -> BTreeSet<Right> {
         let mut rights = self.review_rights();
         rights.remove(&Right::Network);
+        rights.remove(&Right::ChannelRead);
         if !self.review_hosts().is_empty() {
             rights.insert(Right::Network);
+        }
+        if !self.review_reads().is_empty() {
+            rights.insert(Right::ChannelRead);
         }
         rights
     }
@@ -386,6 +433,20 @@ impl State {
                 self.granted_hosts = Some(hosts);
                 None
             }
+            Msg::ReviewRead(channel, on) => {
+                let review = self.data.review.as_ref()?;
+                if on && !review.reads.iter().any(|read| read.channel == channel) {
+                    return None;
+                }
+                let mut reads = self.review_reads();
+                if on {
+                    reads.insert(channel);
+                } else {
+                    reads.remove(&channel);
+                }
+                self.granted_reads = Some(reads);
+                None
+            }
             Msg::ReviewTrust(on) => {
                 self.acknowledged = on;
                 None
@@ -398,6 +459,7 @@ impl State {
                 let request = Request::Install {
                     rights: self.review_rights(),
                     hosts: self.review_hosts(),
+                    reads: self.review_reads(),
                     acknowledged: self.acknowledged,
                 };
                 self.review_opened();
@@ -430,6 +492,13 @@ impl State {
                     return None;
                 }
                 Some(Request::SetHost(name, host, on))
+            }
+            Msg::Read(name, channel, on) => {
+                let row = self.data.rows.iter().find(|row| row.name == name)?;
+                if on && !row.reads.iter().any(|read| read.channel == channel) {
+                    return None;
+                }
+                Some(Request::SetRead(name, channel, on))
             }
             Msg::TokenEdit => {
                 let row = self.selected_row()?;
@@ -626,9 +695,10 @@ fn tick<'a>(label: &str, on: bool, message: impl Fn(bool) -> Message) -> Element
 }
 
 /// Whether a right has a switch of its own: one this version can grant, except the network
-/// right (it follows the servers the user approves).
+/// right and the right to read channels (they follow the servers and channels the user
+/// approves).
 fn switchable(right: Right) -> bool {
-    right.available() && right != Right::Network
+    right.available() && !matches!(right, Right::Network | Right::ChannelRead)
 }
 
 /// What a right allows, with a word on the sensitive ones.
@@ -644,12 +714,16 @@ fn right_hint(right: Right) -> Option<String> {
         Right::PaneSend => {
             Some(tr("Typed like a snippet. A live pane or several panes ask you first.").to_owned())
         }
+        Right::ChannelPublish => Some(
+            tr("Kept in memory only; other plugins read it only where you allow it.").to_owned(),
+        ),
         _ => None,
     }
 }
 
 /// One row per right: a switch for the ones this version can grant, a note for the others. With
-/// `servers`, the network right is left out (the servers have the switches).
+/// `servers`, the network right is left out (the servers have the switches); the right to read
+/// channels always is (the channels have them).
 fn right_rows<'a>(
     rights: &[Right],
     granted: &BTreeSet<Right>,
@@ -661,7 +735,7 @@ fn right_rows<'a>(
     }
     rights
         .iter()
-        .filter(|right| !(servers && **right == Right::Network))
+        .filter(|right| !(servers && **right == Right::Network) && **right != Right::ChannelRead)
         .map(|right| {
             let right = *right;
             let control: Element<'a, Message> = if switchable(right) {
@@ -702,6 +776,50 @@ fn host_rows<'a>(
         tr("HTTPS only, certificate checked, no redirects to other servers, at most 10 requests a minute. Every request is logged (server, status, size).")
             .to_owned(),
     ));
+    rows
+}
+
+/// The channels a plugin publishes: full name and description.
+fn publish_rows<'a>(publishes: &[(String, String)]) -> Vec<Element<'a, Message>> {
+    if publishes.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![overlay::section_label(tr("Publishes for other plugins"))];
+    for (channel, description) in publishes {
+        rows.push(muted(format!("{channel} – {description}")));
+    }
+    rows
+}
+
+/// The channels of other plugins a plugin reads, one switch each, with the plugin that
+/// publishes them.
+fn read_rows<'a>(
+    reads: &[ReadRow],
+    approved: &BTreeSet<String>,
+    message: impl Fn(String, bool) -> Message + Clone + 'a,
+) -> Vec<Element<'a, Message>> {
+    if reads.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![overlay::section_label(tr("Reads from other plugins"))];
+    for read in reads {
+        let message = message.clone();
+        let id = read.channel.clone();
+        let hint = match &read.title {
+            Some(title) => fill(tr("From “{plugin}”"), &[("plugin", title)]),
+            None => fill(
+                tr("Plugin “{plugin}” is not installed."),
+                &[("plugin", &read.publisher)],
+            ),
+        };
+        rows.push(setting(
+            read.channel.clone(),
+            Some(hint),
+            switch_with(approved.contains(&read.channel), move |on| {
+                message(id.clone(), on)
+            }),
+        ));
+    }
     rows
 }
 
@@ -900,6 +1018,12 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
             &[("label", label), ("hosts", &hosts.join(", "))],
         )));
     }
+    rows.extend(publish_rows(&review.publishes));
+    rows.extend(read_rows(
+        &review.reads,
+        &state.review_reads(),
+        |channel, on| msg(Msg::ReviewRead(channel, on)),
+    ));
     rows.extend(powerful_hints(&granted));
     let (label, kind) = match (&review.trust, review.trust.is_danger()) {
         (Trust::Changed { .. }, _) => (tr("Install with new key"), ButtonKind::Danger),
@@ -1045,6 +1169,13 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
     if let Some(secret) = &row.secret {
         rows.extend(token_rows(state, secret));
     }
+    rows.extend(publish_rows(&row.publishes));
+    let name = row.name.clone();
+    rows.extend(read_rows(
+        &row.reads,
+        &row.approved_reads,
+        move |channel, on| msg(Msg::Read(name.clone(), channel, on)),
+    ));
     rows.extend(powerful_hints(&row.granted));
     let question = if row.secret.is_some() {
         tr("Remove this plugin and its token?")
@@ -1298,6 +1429,9 @@ mod tests {
             hosts: Vec::new(),
             default_hosts: BTreeSet::new(),
             secret: None,
+            publishes: Vec::new(),
+            reads: Vec::new(),
+            default_reads: BTreeSet::new(),
         }
     }
 
@@ -1317,6 +1451,9 @@ mod tests {
             hosts: Vec::new(),
             approved: BTreeSet::new(),
             secret: None,
+            publishes: Vec::new(),
+            reads: Vec::new(),
+            approved_reads: BTreeSet::new(),
         }
     }
 
@@ -1345,6 +1482,7 @@ mod tests {
             Some(Request::Install {
                 rights: [Right::ScreenRead].into(),
                 hosts: BTreeSet::new(),
+                reads: BTreeSet::new(),
                 acknowledged: false
             })
         );
@@ -1389,6 +1527,7 @@ mod tests {
             Some(Request::Install {
                 rights: [Right::Status, Right::ScreenRead].into(),
                 hosts: ["x.test:8443".to_owned()].into(),
+                reads: BTreeSet::new(),
                 acknowledged: false
             })
         );
@@ -1431,6 +1570,68 @@ mod tests {
         );
     }
 
+    fn read(channel: &str, title: Option<&str>) -> ReadRow {
+        ReadRow {
+            channel: channel.into(),
+            publisher: channel.split('.').next().unwrap().into(),
+            title: title.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn channels_to_read_are_on_at_first_and_switched_one_by_one() {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            available: true,
+            review: Some(ReviewInfo {
+                rights: vec![Right::Status, Right::ChannelRead, Right::ChannelPublish],
+                defaults: [Right::Status, Right::ChannelRead, Right::ChannelPublish].into(),
+                publishes: vec![("hint.seen".into(), "Seen alarms".into())],
+                reads: vec![read("feed.alarms", Some("Feed")), read("other.data", None)],
+                default_reads: ["feed.alarms".to_owned(), "other.data".to_owned()].into(),
+                ..review(Trust::Known { key: "K".into() })
+            }),
+            ..Snapshot::default()
+        });
+        state.review_opened();
+        assert!(state.review_effective().contains(&Right::ChannelRead));
+        // The right to read has no switch of its own; only channels of the manifest.
+        assert!(!switchable(Right::ChannelRead) && switchable(Right::ChannelPublish));
+        assert_eq!(
+            state.update(Msg::ReviewRead("evil.data".into(), true)),
+            None
+        );
+        let _ = state.update(Msg::ReviewRead("other.data".into(), false));
+        assert_eq!(
+            state.update(Msg::ReviewInstall),
+            Some(Request::Install {
+                rights: [Right::Status, Right::ChannelRead, Right::ChannelPublish].into(),
+                hosts: BTreeSet::new(),
+                reads: ["feed.alarms".to_owned()].into(),
+                acknowledged: false
+            })
+        );
+        // Without any channel the plugin cannot read.
+        let _ = state.update(Msg::ReviewRead("feed.alarms".into(), false));
+        let _ = state.update(Msg::ReviewRead("other.data".into(), false));
+        assert!(!state.review_effective().contains(&Right::ChannelRead));
+        // The details switch the channels of the installed plugin.
+        let mut hint = row("hint");
+        hint.reads = vec![read("feed.alarms", Some("Feed"))];
+        state.set_data(Snapshot {
+            rows: vec![hint],
+            ..Snapshot::default()
+        });
+        assert_eq!(
+            state.update(Msg::Read("hint".into(), "feed.alarms".into(), false)),
+            Some(Request::SetRead("hint".into(), "feed.alarms".into(), false))
+        );
+        assert_eq!(
+            state.update(Msg::Read("hint".into(), "evil.data".into(), true)),
+            None
+        );
+    }
+
     #[test]
     fn an_unsigned_plugin_or_a_changed_key_needs_the_box_ticked() {
         for trust in [
@@ -1451,6 +1652,7 @@ mod tests {
                 Some(Request::Install {
                     rights: [Right::Palette].into(),
                     hosts: BTreeSet::new(),
+                    reads: BTreeSet::new(),
                     acknowledged: true
                 })
             );
@@ -1620,6 +1822,9 @@ mod tests {
         suspended.requested = vec![Right::ScreenRead, Right::PaneSend, Right::Network];
         suspended.hosts = vec!["alarms.example.com".into(), "x.test:8443".into()];
         suspended.approved = ["x.test:8443".to_owned()].into();
+        suspended.publishes = vec![("c.alarms".into(), "Open alarms".into())];
+        suspended.reads = vec![read("feed.alarms", Some("Feed")), read("other.data", None)];
+        suspended.approved_reads = ["feed.alarms".to_owned()].into();
         for trust in [
             Trust::Unsigned { was_signed: true },
             Trust::NewKey { key: "K".into() },
@@ -1656,6 +1861,9 @@ mod tests {
         let mut review = network_review(&["x.test:8443"]).data.review;
         if let Some(review) = &mut review {
             review.secret = Some(("API token".into(), vec!["alarms.example.com".into()]));
+            review.publishes = vec![("demo.alarms".into(), "Open alarms".into())];
+            review.reads = vec![read("feed.alarms", None)];
+            review.default_reads = ["feed.alarms".to_owned()].into();
         }
         state.set_data(Snapshot {
             review,

@@ -117,6 +117,7 @@ pub fn plugin_output(data: &[u8]) {
         Call::Hosts,
         Call::Snippets,
         Call::Status,
+        Call::Refresh,
     ];
     for call in &calls {
         let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz") else {
@@ -147,7 +148,7 @@ pub fn plugin_output(data: &[u8]) {
                 for action in &actions {
                     match action {
                         Action::Send { text, .. } => {
-                            assert!(*call != Call::Status, "a status call sends text");
+                            assert!(call.may_send(), "a background call sends text");
                             assert!(api::send_text_ok(text));
                             assert!(text.len() <= api::MAX_SEND);
                             assert!(!text
@@ -160,6 +161,12 @@ pub fn plugin_output(data: &[u8]) {
                             );
                             assert!(!text.chars().any(crate::cleantext::is_hidden));
                             assert!(api::STATUS_SECS.contains(secs));
+                        }
+                        Action::Publish { channel, data } => {
+                            assert!(call.may_publish(), "a command publishes");
+                            assert!(crate::plugin::valid_name(channel), "{channel:?}");
+                            let json = serde_json::to_vec(data).unwrap();
+                            assert!(json.len() <= crate::plugin::channels::MAX_DATA);
                         }
                     }
                 }

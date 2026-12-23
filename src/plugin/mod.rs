@@ -2,7 +2,8 @@
 //! Plugins: WebAssembly modules that run in a sandbox and can only do what the user allowed, one
 //! right at a time. Stage 2 (manifest API 2) adds HTTPS requests to servers the user approved one
 //! by one, made by Patina on the plugin's behalf (`net`), with an API token from the system
-//! keyring that the plugin never sees (`secret`).
+//! keyring that the plugin never sees (`secret`), and named data channels that a plugin publishes
+//! and others read with the user's approval (`channels`).
 //!
 //! This module and its children are plain Rust without the WebAssembly runtime (so the fuzz
 //! crate can compile them): the archive and manifest parsers, signatures and trust, the files
@@ -13,6 +14,7 @@
 pub mod actlog;
 pub mod api;
 pub mod archive;
+pub mod channels;
 pub mod exchange;
 pub mod install;
 pub mod limits;
@@ -52,6 +54,10 @@ pub enum Right {
     PaneSend,
     /// HTTPS requests to the servers of the manifest that the user approved (API 2).
     Network,
+    /// Data in channels of its own, for other plugins (API 2).
+    ChannelPublish,
+    /// The channels of other plugins that the user approved (API 2).
+    ChannelRead,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -59,7 +65,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 9] = [
+    pub const ALL: [Right; 11] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -67,6 +73,8 @@ impl Right {
         Right::ScreenRead,
         Right::PaneSend,
         Right::Network,
+        Right::ChannelPublish,
+        Right::ChannelRead,
         Right::Files,
         Right::Programs,
     ];
@@ -81,6 +89,8 @@ impl Right {
             Right::ScreenRead => "screen.read",
             Right::PaneSend => "pane.send",
             Right::Network => "network",
+            Right::ChannelPublish => "channel.publish",
+            Right::ChannelRead => "channel.read",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -91,7 +101,7 @@ impl Right {
     }
 
     /// Whether this version can grant the right at all (files and programs: never). The network
-    /// right also needs servers in the manifest (`Manifest::grantable`).
+    /// and channel rights also need servers or channels in the manifest (`Manifest::grantable`).
     pub fn available(self) -> bool {
         !matches!(self, Right::Files | Right::Programs)
     }
@@ -117,6 +127,8 @@ impl Right {
             Right::ScreenRead => tr("Read the active pane's screen"),
             Right::PaneSend => tr("Send text to a pane"),
             Right::Network => tr("Network access"),
+            Right::ChannelPublish => tr("Publish data for other plugins"),
+            Right::ChannelRead => tr("Read data of other plugins"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -269,6 +281,10 @@ mod tests {
         assert!(!Right::ScreenRead.granted_by_default());
         assert!(!Right::PaneSend.granted_by_default());
         assert!(Right::Hosts.granted_by_default());
+        // Channels carry no screen and reach no server: on at first.
+        assert!(Right::ChannelPublish.granted_by_default());
+        assert!(Right::ChannelRead.granted_by_default());
+        assert_eq!(Right::from_id("channel.read"), Some(Right::ChannelRead));
     }
 
     #[test]

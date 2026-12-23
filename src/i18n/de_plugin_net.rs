@@ -115,4 +115,30 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Plugin “{plugin}” could not read its token from the system keyring.",
         "Plugin „{plugin}“ konnte seinen Token nicht aus dem System-Schlüsselbund lesen.",
     ),
+    // Data channels between plugins.
+    (
+        "Publish data for other plugins",
+        "Daten für andere Plugins veröffentlichen",
+    ),
+    ("Read data of other plugins", "Daten anderer Plugins lesen"),
+    ("Publishes for other plugins", "Veröffentlicht für andere Plugins"),
+    ("Reads from other plugins", "Liest von anderen Plugins"),
+    ("From “{plugin}”", "Von „{plugin}“"),
+    (
+        "Plugin “{plugin}” is not installed.",
+        "Plugin „{plugin}“ ist nicht installiert.",
+    ),
+    (
+        "Kept in memory only; other plugins read it only where you allow it.",
+        "Nur im Arbeitsspeicher; andere Plugins lesen es nur, wo du es erlaubst.",
+    ),
+    ("a command may not publish", "ein Befehl darf nichts veröffentlichen"),
+    (
+        "the name of a channel is not valid",
+        "der Name eines Kanals ist nicht gültig",
+    ),
+    (
+        "the data of a channel is larger than 16 KiB",
+        "die Daten eines Kanals sind größer als 16 KiB",
+    ),
 ];

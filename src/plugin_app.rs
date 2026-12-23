@@ -15,6 +15,11 @@
 //! plugin off, removing it or revoking a server ends its running exchanges at once. A request
 //! that is to carry the plugin's token gets it from the system keyring (`keyring.rs`) on that
 //! thread; the token is never kept anywhere else, and removing the plugin removes it.
+//!
+//! What plugins publish in their data channels (`plugin::channels`) stays in memory on a board
+//! the app keeps; every request of an API 2 plugin carries its own channels and the ones of other
+//! plugins the user approved for it. A plugin that stops, is removed or loses the right to
+//! publish takes its channels along.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -28,6 +33,7 @@ use crate::broadcast::Origin;
 use crate::i18n::{fill, tr};
 use crate::plugin::actlog::{self, Entry, Outcome};
 use crate::plugin::api::{self, Action, Call, Context, FetchFor, Output, OutputError, SendTo};
+use crate::plugin::channels::{Board, PublishError, SharedBoard};
 use crate::plugin::exchange::{self, Job, Note};
 use crate::plugin::install::{self, Installed, Review};
 use crate::plugin::limits::{Failures, RateLimit};
@@ -226,6 +232,20 @@ impl Plugin {
             .collect()
     }
 
+    /// The channels its requests carry: its own and, with the right `channel.read`, the approved
+    /// ones of other plugins (none for a plugin of API 1 or one that does not run).
+    fn readable(&self) -> BTreeSet<String> {
+        let manifest = &self.installed.manifest;
+        if manifest.api < 2 || self.state != State::Running {
+            return BTreeSet::new();
+        }
+        let mut readable: BTreeSet<String> = manifest.published().into_iter().collect();
+        if self.may(Right::ChannelRead) {
+            readable.extend(self.installed.grants.reads.iter().cloned());
+        }
+        readable
+    }
+
     /// Ends its running fetch exchanges; later calls get a fresh flag.
     fn cancel_exchanges(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -316,6 +336,8 @@ pub(crate) struct Plugins {
     pub(crate) review_error: Option<String>,
     /// A plugin file is being read and checked for the review.
     pub(crate) inspecting: bool,
+    /// The data channels of the running plugins (memory only).
+    board: SharedBoard,
 }
 
 impl Plugins {
@@ -340,6 +362,34 @@ impl Plugins {
 
     fn record(&self, plugin: &str, right: Right, pane: Option<PaneId>, outcome: Outcome) {
         self.record_count(plugin, right, pane, outcome, None);
+    }
+
+    /// The data channels (a lock left poisoned by a panic is taken over: the board holds plain
+    /// data that stays consistent).
+    fn board(&self) -> std::sync::MutexGuard<'_, Board> {
+        self.board
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The channels `plugin` may read now, for its request; channels of other plugins with
+    /// data it did not get before are logged (`channel.read`, their number).
+    fn channels_for(&self, plugin: &Plugin) -> plugin::channels::Channels {
+        let readable = plugin.readable();
+        if readable.is_empty() {
+            return plugin::channels::Channels::new();
+        }
+        let (channels, new) = self.board().for_consumer(plugin.name(), &readable);
+        if new > 0 {
+            self.record_count(
+                plugin.name(),
+                Right::ChannelRead,
+                None,
+                Outcome::Ok,
+                Some(new),
+            );
+        }
+        channels
     }
 
     fn record_count(
@@ -519,6 +569,7 @@ impl App {
             let installed = plugin.installed.clone();
             *plugin = Plugin::new(installed, State::Disabled);
         }
+        *self.plugins.board() = Board::default();
         for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
             win.plugin_hint = None;
         }
@@ -841,6 +892,7 @@ impl App {
             None => (FetchFor::Status, 1, Vec::new()),
         };
         let manifest = &plugin.installed.manifest;
+        let channels = self.plugins.channels_for(plugin);
         let secret = manifest
             .secret
             .as_ref()
@@ -860,7 +912,7 @@ impl App {
                 Call::Command { id, .. } => Some(id.clone()),
                 _ => None,
             },
-            request: api::request_json(call, plugin.installed.manifest.api, lang),
+            request: api::request_fitted(call, manifest.api, lang, channels),
             timeout: CALL_TIMEOUT,
             hosts,
             budget: plugin::net::EXCHANGE_BUDGET,
@@ -880,13 +932,16 @@ impl App {
             .iter()
             .filter(|plugin| plugin.may(Right::Hosts))
             .map(|plugin| {
-                Box::new(plugin::source::PluginSource::new(
-                    plugin.name(),
-                    plugin.installed.manifest.api,
-                    plugin.title(),
-                    caller.clone(),
-                    self.plugins.log.clone(),
-                )) as Box<dyn hosts::HostSource>
+                Box::new(
+                    plugin::source::PluginSource::new(
+                        plugin.name(),
+                        plugin.installed.manifest.api,
+                        plugin.title(),
+                        caller.clone(),
+                        self.plugins.log.clone(),
+                    )
+                    .reading(self.plugins.board.clone(), plugin.readable()),
+                ) as Box<dyn hosts::HostSource>
             })
             .collect()
     }
@@ -1067,6 +1122,7 @@ impl App {
             if let Some(runtime) = &self.plugins.runtime {
                 runtime.unload(name);
             }
+            self.plugins.board().clear_plugin(name);
             self.plugins.record(name, right, None, Outcome::Suspended);
             log::warn!("plugins: {name} was suspended after repeated errors");
             self.add_notice(fill(
@@ -1120,6 +1176,9 @@ impl App {
                         Action::Send { to, text, enter } => {
                             self.plugin_send(name, pane, to, &text, enter);
                         }
+                        Action::Publish { channel, data } => {
+                            self.plugin_publish(name, &channel, data);
+                        }
                     }
                 }
             }
@@ -1152,6 +1211,34 @@ impl App {
             win.plugin_hint = Some(hint.clone());
         }
         self.plugins.record(name, Right::Status, None, Outcome::Ok);
+    }
+
+    /// Keeps what plugin `name` published in its channel `channel` (its short name), with the
+    /// right `channel.publish`, at most one value in ten seconds per channel. Logged with its size.
+    fn plugin_publish(&mut self, name: &str, channel: &str, data: serde_json::Value) {
+        let Some(plugin) = self
+            .plugins
+            .find(name)
+            .filter(|plugin| plugin.may(Right::ChannelPublish))
+        else {
+            self.plugins
+                .record(name, Right::ChannelPublish, None, Outcome::Refused);
+            return;
+        };
+        let result = self.plugins.board().publish(
+            &plugin.installed.manifest,
+            channel,
+            data,
+            Instant::now(),
+            crate::clock::now_secs(),
+        );
+        let (outcome, count) = match result {
+            Ok(bytes) => (Outcome::Ok, Some(bytes)),
+            Err(PublishError::RateLimited) => (Outcome::RateLimited, None),
+            Err(PublishError::Undeclared | PublishError::TooLarge) => (Outcome::Refused, None),
+        };
+        self.plugins
+            .record_count(name, Right::ChannelPublish, None, outcome, count);
     }
 
     /// Types `text` for plugin `name` into the pane `pane` (the one active when its command
@@ -1360,8 +1447,9 @@ impl App {
             Request::Install {
                 rights,
                 hosts,
+                reads,
                 acknowledged,
-            } => self.plugin_install(rights, hosts, acknowledged),
+            } => self.plugin_install(rights, hosts, reads, acknowledged),
             Request::CancelReview => {
                 self.plugin_cancel_review();
                 Task::none()
@@ -1370,6 +1458,10 @@ impl App {
             Request::SetRight(name, right, on) => self.plugin_set_right(&name, right, on),
             Request::SetHost(name, host, on) => {
                 self.plugin_set_host(&name, &host, on);
+                Task::none()
+            }
+            Request::SetRead(name, channel, on) => {
+                self.plugin_set_read(&name, &channel, on);
                 Task::none()
             }
             Request::SetToken(name, text) => self.plugin_set_token(&name, &text),
@@ -1462,6 +1554,9 @@ impl App {
                                 .cloned()
                                 .unwrap_or(TokenStatus::Checking),
                         }),
+                    publishes: self.plugin_publish_rows(manifest),
+                    reads: self.plugin_read_rows(manifest),
+                    approved_reads: plugin.installed.grants.reads.clone(),
                 }
             })
             .collect();
@@ -1489,6 +1584,9 @@ impl App {
                         spec.hosts.iter().map(HostEntry::id).collect(),
                     )
                 }),
+                publishes: self.plugin_publish_rows(manifest),
+                reads: self.plugin_read_rows(manifest),
+                default_reads: self.plugin_review_default_reads(),
             }
         });
         let mut log = self.plugin_log();
@@ -1513,6 +1611,48 @@ impl App {
                 .map(|error| plugin::shown(error, 300)),
             log,
         }
+    }
+
+    /// The channels `manifest` publishes: full name and description (as the page shows them).
+    fn plugin_publish_rows(&self, manifest: &plugin::manifest::Manifest) -> Vec<(String, String)> {
+        let lang = crate::i18n::language();
+        manifest
+            .channels
+            .iter()
+            .map(|def| {
+                (
+                    manifest.channel_id(def),
+                    plugin::shown(
+                        def.description_in(lang),
+                        plugin::manifest::MAX_CHANNEL_DESCRIPTION,
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    /// The channels of other plugins `manifest` reads, with the title of their plugin if it is
+    /// installed.
+    fn plugin_read_rows(
+        &self,
+        manifest: &plugin::manifest::Manifest,
+    ) -> Vec<settings_plugins::ReadRow> {
+        manifest
+            .reads
+            .iter()
+            .map(|channel| {
+                let publisher = channel.split('.').next().unwrap_or_default().to_owned();
+                let title = self
+                    .plugins
+                    .find(&publisher)
+                    .map(|plugin| plugin::shown(plugin.title(), plugin::manifest::MAX_TITLE));
+                settings_plugins::ReadRow {
+                    channel: channel.clone(),
+                    publisher,
+                    title,
+                }
+            })
+            .collect()
     }
 
     /// Reads and checks a plugin file for the install review (in the background; the module is
@@ -1566,13 +1706,39 @@ impl App {
             .collect()
     }
 
-    /// Installs the reviewed plugin with the rights `granted` and the approved servers `hosts`,
-    /// then loads the plugins again. An unsigned plugin or a changed key needs `acknowledged`
-    /// (the user ticked "I trust this plugin" in the review); without it nothing is installed.
+    /// The channels of other plugins the reviewed plugin may read before the user changes
+    /// anything: all of them (reading is low-risk), but an update keeps the ones revoked for the
+    /// installed version off.
+    pub(crate) fn plugin_review_default_reads(&self) -> BTreeSet<String> {
+        let Some(review) = &self.plugins.review else {
+            return BTreeSet::new();
+        };
+        let installed = self
+            .plugins
+            .find(&review.manifest.name)
+            .map(|plugin| &plugin.installed);
+        review
+            .manifest
+            .reads
+            .iter()
+            .filter(|id| {
+                installed.is_none_or(|installed| {
+                    !installed.manifest.reads.contains(*id) || installed.grants.reads.contains(*id)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Installs the reviewed plugin with the rights `granted`, the approved servers `hosts` and
+    /// the approved channels `reads`, then loads the plugins again. An unsigned plugin or a
+    /// changed key needs `acknowledged` (the user ticked "I trust this plugin" in the review);
+    /// without it nothing is installed.
     pub(crate) fn plugin_install(
         &mut self,
         granted: BTreeSet<Right>,
         hosts: BTreeSet<String>,
+        reads: BTreeSet<String>,
         acknowledged: bool,
     ) -> Task<Message> {
         let Some(dir) = self.plugins.data_dir.clone() else {
@@ -1617,8 +1783,15 @@ impl App {
         }
         Task::perform(
             updater::blocking(move || {
-                install::commit_with(&review, &granted, &hosts, &dir, crate::clock::now_secs())
-                    .map(|installed| installed.name().to_owned())
+                install::commit_with(
+                    &review,
+                    &granted,
+                    &hosts,
+                    &reads,
+                    &dir,
+                    crate::clock::now_secs(),
+                )
+                .map(|installed| installed.name().to_owned())
             }),
             |result| {
                 Message::Plugin(Msg::Changed(Arc::new(
@@ -1646,6 +1819,7 @@ impl App {
             plugin.cancel_exchanges();
             plugin.installed.manifest.secret.is_some()
         });
+        self.plugins.board().clear_plugin(name);
         // Its token goes with it (no keyring: there is none to remove).
         let store = has_token.then(|| self.plugins.store());
         let name = name.to_owned();
@@ -1676,29 +1850,32 @@ impl App {
     }
 
     /// Grants or revokes `right` of plugin `name` (saved in its folder). A revoked right stops at
-    /// once; files and programs are never granted, and the network right follows the approved
-    /// servers (it has no switch of its own).
+    /// once; files and programs are never granted, and the network right and the right to read
+    /// channels follow the approved servers and channels (they have no switch of their own).
     pub(crate) fn plugin_set_right(&mut self, name: &str, right: Right, on: bool) -> Task<Message> {
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
         };
-        if right == Right::Network || (on && !plugin.installed.manifest.grantable(right)) {
+        if matches!(right, Right::Network | Right::ChannelRead)
+            || (on && !plugin.installed.manifest.grantable(right))
+        {
             return Task::none();
         }
-        let mut wanted = plugin.installed.grants.rights.clone();
-        if on {
-            wanted.insert(right);
-        } else {
-            wanted.remove(&right);
-        }
         let grants = &mut plugin.installed.grants;
-        (grants.rights, grants.hosts) =
-            install::effective(&wanted, &grants.hosts, &plugin.installed.manifest);
+        if on {
+            grants.rights.insert(right);
+        } else {
+            grants.rights.remove(&right);
+        }
+        grants.limit_to(&plugin.installed.manifest);
         if let Err(error) = install::save_grants(&plugin.installed) {
             self.add_notice(fill(
                 tr("Plugin “{plugin}”: {error}"),
                 &[("plugin", name), ("error", &error.to_string())],
             ));
+        }
+        if right == Right::ChannelPublish && !on {
+            self.plugins.board().clear_plugin(name);
         }
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
@@ -1733,19 +1910,43 @@ impl App {
         if on && !(known && manifest.grantable(Right::Network)) {
             return;
         }
-        let mut hosts = plugin.installed.grants.hosts.clone();
-        if on {
-            hosts.insert(host.to_owned());
-        } else {
-            hosts.remove(host);
-        }
         let grants = &mut plugin.installed.grants;
-        let wanted = grants.rights.clone();
-        (grants.rights, grants.hosts) =
-            install::effective(&wanted, &hosts, &plugin.installed.manifest);
+        if on {
+            grants.hosts.insert(host.to_owned());
+        } else {
+            grants.hosts.remove(host);
+        }
+        grants.limit_to(&plugin.installed.manifest);
         if !on {
             plugin.cancel_exchanges();
         }
+        if let Err(error) = install::save_grants(&plugin.installed) {
+            self.add_notice(fill(
+                tr("Plugin “{plugin}”: {error}"),
+                &[("plugin", name), ("error", &error.to_string())],
+            ));
+        }
+    }
+
+    /// Approves or revokes the channel `channel` (`<plugin>.<channel>`) that plugin `name` reads
+    /// (saved in its folder); the right to read channels follows. Its next request carries only
+    /// what it may read then.
+    pub(crate) fn plugin_set_read(&mut self, name: &str, channel: &str, on: bool) {
+        let Some(plugin) = self.plugins.find_mut(name) else {
+            return;
+        };
+        let manifest = &plugin.installed.manifest;
+        let known = manifest.reads.iter().any(|id| id == channel);
+        if on && !(known && manifest.grantable(Right::ChannelRead)) {
+            return;
+        }
+        let grants = &mut plugin.installed.grants;
+        if on {
+            grants.reads.insert(channel.to_owned());
+        } else {
+            grants.reads.remove(channel);
+        }
+        grants.limit_to(&plugin.installed.manifest);
         if let Err(error) = install::save_grants(&plugin.installed) {
             self.add_notice(fill(
                 tr("Plugin “{plugin}”: {error}"),
@@ -1949,6 +2150,12 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             spec.header,
             hosts.join(", ")
         ));
+    }
+    if !manifest.channels.is_empty() {
+        lines.push(format!("publishes: {}", manifest.published().join(", ")));
+    }
+    if !manifest.reads.is_empty() {
+        lines.push(format!("reads: {}", manifest.reads.join(", ")));
     }
     let mut ok = true;
     for right in &manifest.rights {
@@ -2737,9 +2944,19 @@ mod tests {
         let shown = snapshot.review.expect("the page shows the review");
         assert_eq!(shown.source, "/x/other.patina-plugin");
         assert!(!shown.defaults.contains(&Right::PaneSend), "sensitive: off");
-        let _ = app.plugin_install([Right::Palette].into(), Default::default(), false);
+        let _ = app.plugin_install(
+            [Right::Palette].into(),
+            Default::default(),
+            Default::default(),
+            false,
+        );
         assert!(app.plugins.review.is_some(), "not without the tick");
-        let _ = app.plugin_install([Right::Palette].into(), Default::default(), true);
+        let _ = app.plugin_install(
+            [Right::Palette].into(),
+            Default::default(),
+            Default::default(),
+            true,
+        );
         assert!(app.plugins.review.is_none(), "installing");
     }
 
@@ -3013,6 +3230,227 @@ mod tests {
         assert!(lines.iter().any(|line| line == "refresh: 1 action(s)"));
     }
 
+    /// A plugin of API 2 that publishes the channel `alarms`, and one that reads it.
+    const FEED: &str = "api = 2\nname = \"feed\"\ntitle = \"Alarm feed\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"channel.publish\", \"status\", \"palette\"]\n\n[[command]]\nid = \"go\"\ntitle = \"Go\"\n\n[[channel]]\nname = \"alarms\"\ndescription = \"Open alarms\"\n";
+    const HINT: &str = "api = 2\nname = \"hint\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Hints.\"\nrights = [\"channel.read\", \"status\", \"hosts\"]\nreads = [\"feed.alarms\", \"other.data\"]\n";
+
+    fn publish(channel: &str, count: u32) -> String {
+        serde_json::json!({"actions": [{"publish": {"channel": channel, "data": {"count": count}}}]})
+            .to_string()
+    }
+
+    fn reply_of(app: &mut App, plugin: &str, kind: Kind, answer: &str) {
+        let _ = app.update(Message::Plugin(Msg::Reply {
+            plugin: plugin.to_owned(),
+            kind,
+            pane: None,
+            result: Ok(answer.as_bytes().to_vec()),
+        }));
+    }
+
+    /// The channels in the status request of `plugin` (`Null` when it carries none).
+    fn channels_of(app: &App, plugin: &str) -> serde_json::Value {
+        let job = app
+            .plugin_job(plugin, Kind::Status, &Call::Status)
+            .expect("a job");
+        let request: serde_json::Value = serde_json::from_slice(&job.request).unwrap();
+        request["channels"].clone()
+    }
+
+    /// The outcomes and counts of the log for `right`, oldest first.
+    fn counted(app: &App, right: Right) -> Vec<(Outcome, Option<u32>)> {
+        let mut list: Vec<_> = app
+            .plugin_log()
+            .into_iter()
+            .filter(|entry| entry.right == right)
+            .map(|entry| (entry.outcome, entry.count))
+            .collect();
+        list.reverse();
+        list
+    }
+
+    #[test]
+    fn channels_carry_what_a_plugin_publishes_to_the_plugins_allowed_to_read_it() {
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        let fake = Arc::new(Fake::default());
+        app.plugins = Plugins::with(
+            vec![
+                fixtures::installed_from(FEED),
+                fixtures::installed_from(HINT),
+            ],
+            fake.clone(),
+        );
+        assert!(app.plugins.list[1].installed.has(Right::ChannelRead));
+        assert_eq!(
+            channels_of(&app, "hint"),
+            serde_json::Value::Null,
+            "nothing yet"
+        );
+        // A status answer publishes; the size is logged, never the data.
+        reply_of(&mut app, "feed", Kind::Status, &publish("alarms", 2));
+        assert_eq!(
+            counted(&app, Right::ChannelPublish),
+            [(Outcome::Ok, Some(11))]
+        );
+        let channels = channels_of(&app, "hint");
+        assert_eq!(channels["feed.alarms"]["data"]["count"], 2);
+        assert!(channels["feed.alarms"]["updated"].as_u64().unwrap() > 0);
+        assert_eq!(counted(&app, Right::ChannelRead), [(Outcome::Ok, Some(1))]);
+        let _ = channels_of(&app, "hint");
+        assert_eq!(counted(&app, Right::ChannelRead).len(), 1, "nothing new");
+        // The publisher gets its own channel, not logged as reading.
+        assert_eq!(channels_of(&app, "feed")["feed.alarms"]["data"]["count"], 2);
+        assert_eq!(counted(&app, Right::ChannelRead).len(), 1);
+        // One value in ten seconds; only declared channels; never from a command.
+        reply_of(&mut app, "feed", Kind::Status, &publish("alarms", 3));
+        reply_of(&mut app, "feed", Kind::Status, &publish("spare", 3));
+        assert_eq!(
+            counted(&app, Right::ChannelPublish)[1..],
+            [(Outcome::RateLimited, None), (Outcome::Refused, None)]
+        );
+        reply_of(&mut app, "feed", Kind::Command, &publish("alarms", 4));
+        assert_eq!(outcomes(&app, Right::Palette), [Outcome::Failed]);
+        assert_eq!(channels_of(&app, "hint")["feed.alarms"]["data"]["count"], 2);
+        // The host source of the reader carries the channels as well.
+        let sources = app.plugin_host_sources();
+        assert_eq!(sources.len(), 1);
+        sources[0].load().unwrap();
+        let calls = fake.calls.lock().unwrap().clone();
+        assert!(
+            calls.iter().any(|call| call.starts_with("hint:")
+                && call.contains(r#""call":"hosts""#)
+                && call.contains(r#""feed.alarms""#)),
+            "{calls:?}"
+        );
+        // Reading follows the approved channels; the right has no switch of its own.
+        let _ = app.plugin_set_right("hint", Right::ChannelRead, false);
+        assert!(app.plugins.list[1].installed.has(Right::ChannelRead));
+        app.plugin_set_read("hint", "evil.data", true);
+        app.plugin_set_read("hint", "feed.alarms", false);
+        app.plugin_set_read("hint", "other.data", false);
+        assert!(!app.plugins.list[1].installed.has(Right::ChannelRead));
+        assert_eq!(channels_of(&app, "hint"), serde_json::Value::Null);
+        app.plugin_set_read("hint", "feed.alarms", true);
+        assert!(app.plugins.list[1].installed.has(Right::ChannelRead));
+        assert_eq!(
+            app.plugins.list[1].installed.grants.reads,
+            ["feed.alarms".to_owned()].into()
+        );
+        assert!(!channels_of(&app, "hint").is_null());
+        // The page shows both sides.
+        let snapshot = app.plugin_snapshot();
+        assert_eq!(
+            snapshot.rows[0].publishes,
+            [("feed.alarms".to_owned(), "Open alarms".to_owned())]
+        );
+        assert_eq!(snapshot.rows[1].reads.len(), 2);
+        assert_eq!(
+            snapshot.rows[1].reads[0].title.as_deref(),
+            Some("Alarm feed")
+        );
+        assert_eq!(snapshot.rows[1].reads[1].publisher, "other");
+        assert_eq!(snapshot.rows[1].reads[1].title, None, "not installed");
+        assert_eq!(
+            snapshot.rows[1].approved_reads,
+            ["feed.alarms".to_owned()].into()
+        );
+        // Revoking the right to publish takes the channels along.
+        let _ = app.plugin_set_right("feed", Right::ChannelPublish, false);
+        assert_eq!(channels_of(&app, "hint"), serde_json::Value::Null);
+        reply_of(&mut app, "feed", Kind::Status, &publish("alarms", 5));
+        assert_eq!(
+            counted(&app, Right::ChannelPublish).last(),
+            Some(&(Outcome::Refused, None))
+        );
+        let _ = app.plugin_set_right("feed", Right::ChannelPublish, true);
+        reply_of(&mut app, "feed", Kind::Status, &publish("alarms", 6));
+        assert_eq!(channels_of(&app, "hint")["feed.alarms"]["data"]["count"], 6);
+        // A suspended plugin takes them along too.
+        for _ in 0..3 {
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "feed".to_owned(),
+                kind: Kind::Status,
+                pane: None,
+                result: Err(CallError::OutOfFuel),
+            }));
+        }
+        assert_eq!(app.plugins.list[0].state, State::Suspended);
+        assert_eq!(channels_of(&app, "hint"), serde_json::Value::Null);
+        // And stopping the plugins empties the board.
+        let feed = app.plugins.list[0].installed.manifest.clone();
+        app.plugins
+            .board()
+            .publish(&feed, "alarms", serde_json::json!(1), Instant::now(), 1)
+            .unwrap();
+        app.stop_plugins();
+        let readable = ["feed.alarms".to_owned()].into();
+        assert!(app
+            .plugins
+            .board()
+            .for_consumer("x", &readable)
+            .0
+            .is_empty());
+    }
+
+    #[test]
+    fn an_update_keeps_revoked_channels_off_and_reads_new_ones() {
+        let dir = crate::test_dir::TempDir::new();
+        let shell = crate::test_env::shell();
+        let mut app = App::with_shell(Some(shell)).0;
+        let mut hint = fixtures::installed_from(HINT);
+        hint.grants.reads.remove("feed.alarms");
+        hint.grants.limit_to(&hint.manifest);
+        app.plugins = Plugins::with(vec![hint], Arc::new(Fake::default()));
+        app.plugins.data_dir = Some(dir.path().to_owned());
+        let newer = HINT
+            .replace("1.0.0", "1.1.0")
+            .replace("\"other.data\"]", "\"other.data\", \"third.x\"]");
+        let file = fixtures::unsigned(&newer, &fixtures::echo_wasm());
+        let review = crate::plugin::install::inspect_bytes(
+            &file,
+            std::path::Path::new("/x/hint.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        let _ = app.update(Message::Plugin(Msg::Reviewed(Arc::new(Ok(review)))));
+        assert_eq!(
+            app.plugin_review_default_reads(),
+            ["other.data".to_owned(), "third.x".to_owned()].into()
+        );
+        let shown = app.plugin_snapshot().review.expect("the review");
+        assert_eq!(shown.reads.len(), 3);
+        assert!(shown.reads.iter().all(|read| read.title.is_none()));
+        // A new plugin reads every channel at first.
+        app.plugins.list.clear();
+        assert_eq!(app.plugin_review_default_reads().len(), 3);
+    }
+
+    #[test]
+    fn the_check_names_the_channels() {
+        let runtime = Runtime::start().unwrap();
+        let answer = r#"{"actions":[{"publish":{"channel":"alarms","data":[1]}}]}"#;
+        let file = fixtures::unsigned(FEED, &fixtures::answer_wasm(answer));
+        let (ok, lines) = check_report(&file, &runtime);
+        assert!(
+            lines.iter().any(|line| line == "publishes: feed.alarms"),
+            "{lines:?}"
+        );
+        // The command may not publish: the same answer fails there.
+        assert!(!ok, "{lines:?}");
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("error: command go:")));
+        let file = fixtures::unsigned(HINT, &fixtures::answer_wasm(r#"{"hosts":[]}"#));
+        let (_, lines) = check_report(&file, &runtime);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "reads: feed.alarms, other.data"),
+            "{lines:?}"
+        );
+    }
+
     /// The `[secret]` of the plugin `net`: a token for alarms.example.com only.
     const TOKEN: &str = "\n[secret]\nlabel = \"API token\"\nheader = \"Authorization\"\nprefix = \"Bearer \"\nhosts = [\"alarms.example.com\"]\n";
     /// A request that is to carry the token.
@@ -3209,12 +3647,22 @@ mod tests {
         };
         // An update signed as before (here: unsigned as before) keeps its token: no notice.
         app.plugins.review = Some(review("net"));
-        let _ = app.plugin_install([Right::Status].into(), Default::default(), true);
+        let _ = app.plugin_install(
+            [Right::Status].into(),
+            Default::default(),
+            Default::default(),
+            true,
+        );
         assert!(app.plugins.review.is_none(), "installing");
         assert_eq!(app.plugins.token_notice, None);
         // A new plugin is told where its token goes, once the install is done.
         app.plugins.review = Some(review("feed"));
-        let _ = app.plugin_install([Right::Status].into(), Default::default(), true);
+        let _ = app.plugin_install(
+            [Right::Status].into(),
+            Default::default(),
+            Default::default(),
+            true,
+        );
         assert_eq!(app.plugins.token_notice.as_deref(), Some("feed"));
         app.notices.clear();
         let _ = app.update(Message::Plugin(Msg::Changed(Arc::new(Ok(

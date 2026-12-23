@@ -6,13 +6,21 @@
 //! carries `pane`, `screen` and `selection`. API 2 adds the periodic `refresh` call and the fetch
 //! exchange: an answer to `command`, `status`, `refresh` or `fetched` may ask for HTTPS requests
 //! instead (`{"fetch":[…],"state":…}`, [`parse_fetch`]), which Patina checks and makes, and the
-//! plugin gets the responses in a `fetched` call. Answers are checked here, before anything reaches the app: hosts must be valid
-//! ssh targets, snippets get the same limits as the user's own (and never press Enter), text to
-//! send has no control characters except line breaks and tabs, and there are only a few actions
-//! per call. An answer with an unknown action, or a send from a background call, is refused whole.
+//! plugin gets the responses in a `fetched` call. An API 2 plugin also gets the data channels it
+//! may read (`channels`, in every request but `fetched`), and the answer to a `status` or
+//! `refresh` call may publish to its own channels.
+//!
+//! Answers are checked here, before anything reaches the app: hosts must be valid ssh targets,
+//! snippets get the same limits as the user's own (and never press Enter), text to send has no
+//! control characters except line breaks and tabs, channel data is small, and there are only a
+//! few actions per call. An answer with an unknown action, a send from a background call or a
+//! publish from a command is refused whole.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::channels::{self, Channels};
 use super::net::{self, FetchError, RawRequest};
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr, Lang};
@@ -130,12 +138,26 @@ impl Call {
     }
 
     /// Whether an answer may type into a pane: only a command's (also after its requests).
-    fn may_send(&self) -> bool {
+    pub fn may_send(&self) -> bool {
         matches!(
             self,
             Call::Command { .. }
                 | Call::Fetched {
                     origin: FetchFor::Command,
+                    ..
+                }
+        )
+    }
+
+    /// Whether an answer may publish to the plugin's channels: a status or refresh call's (also
+    /// after its requests), never a command's (it may be built from what a pane shows).
+    pub fn may_publish(&self) -> bool {
+        matches!(
+            self,
+            Call::Status
+                | Call::Refresh
+                | Call::Fetched {
+                    origin: FetchFor::Status | FetchFor::Refresh,
                     ..
                 }
         )
@@ -161,6 +183,15 @@ struct Request<'a> {
     state: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     responses: Option<Vec<ResponseJson<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channels: Option<BTreeMap<&'a str, ChannelJson<'a>>>,
+}
+
+/// A channel as the plugin reads it: its data and when it was published (Unix seconds).
+#[derive(Serialize)]
+struct ChannelJson<'a> {
+    data: &'a serde_json::Value,
+    updated: u64,
 }
 
 /// A [`Response`] as the plugin reads it: `status`, `type`, `location` (3xx) and `body`, or
@@ -223,6 +254,12 @@ pub fn cut(text: &str, max: usize) -> &str {
 
 /// The request for `call` to a plugin of manifest API `api`, as JSON.
 pub fn request_json(call: &Call, api: u32, lang: Lang) -> Vec<u8> {
+    request_json_with(call, api, lang, &Channels::new())
+}
+
+/// [`request_json`] with the data `channels` the plugin may read (only API 2 plugins get them,
+/// and never in a `fetched` call).
+pub fn request_json_with(call: &Call, api: u32, lang: Lang, channels: &Channels) -> Vec<u8> {
     let (command, context) = match call {
         Call::Command { id, context } => (Some(id.as_str()), context.as_ref()),
         Call::Fetched { command, .. } => (command.as_deref(), None),
@@ -263,8 +300,50 @@ pub fn request_json(call: &Call, api: u32, lang: Lang) -> Vec<u8> {
         origin,
         state,
         responses,
+        channels: (api >= 2 && !channels.is_empty() && !matches!(call, Call::Fetched { .. })).then(
+            || {
+                channels
+                    .iter()
+                    .map(|(id, value)| {
+                        (
+                            id.as_str(),
+                            ChannelJson {
+                                data: value.data.as_ref(),
+                                updated: value.updated,
+                            },
+                        )
+                    })
+                    .collect()
+            },
+        ),
     };
     serde_json::to_vec(&request).unwrap_or_default()
+}
+
+/// [`request_json_with`] in at most [`MAX_INPUT`] bytes: while the request is larger, the largest
+/// channel is left out (the screen of a command goes first).
+pub fn request_fitted(call: &Call, api: u32, lang: Lang, channels: Channels) -> Vec<u8> {
+    fit(call, api, lang, channels, MAX_INPUT)
+}
+
+fn fit(call: &Call, api: u32, lang: Lang, mut channels: Channels, limit: usize) -> Vec<u8> {
+    loop {
+        let request = request_json_with(call, api, lang, &channels);
+        if request.len() <= limit {
+            return request;
+        }
+        let largest = channels
+            .iter()
+            .max_by_key(|(_, value)| value.bytes)
+            .map(|(id, _)| id.clone());
+        match largest {
+            Some(id) => {
+                channels.remove(&id);
+            }
+            // Nothing left to drop: the runtime refuses the request as too large.
+            None => return request,
+        }
+    }
 }
 
 /// Where a send action types.
@@ -286,6 +365,12 @@ pub enum Action {
     Status {
         text: String,
         secs: u32,
+    },
+    /// Data for the plugin's channel `channel` (its short name; at most `channels::MAX_DATA`
+    /// bytes of JSON).
+    Publish {
+        channel: String,
+        data: serde_json::Value,
     },
 }
 
@@ -457,6 +542,13 @@ struct RawSnippet {
 enum RawAction {
     Send(RawSend),
     Status(RawStatus),
+    Publish(RawPublish),
+}
+
+#[derive(Deserialize)]
+struct RawPublish {
+    channel: String,
+    data: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -550,6 +642,24 @@ pub fn parse_output(
                             .unwrap_or(DEFAULT_STATUS_SECS)
                             .clamp(*STATUS_SECS.start(), *STATUS_SECS.end());
                         Action::Status { text, secs }
+                    }
+                    RawAction::Publish(publish) => {
+                        // What a command answers may come from the screen.
+                        if !call.may_publish() {
+                            return Err(invalid("a command may not publish"));
+                        }
+                        if !super::valid_name(&publish.channel) {
+                            return Err(invalid("the name of a channel is not valid"));
+                        }
+                        let bytes =
+                            serde_json::to_vec(&publish.data).map_or(usize::MAX, |json| json.len());
+                        if bytes > channels::MAX_DATA {
+                            return Err(invalid("the data of a channel is larger than 16 KiB"));
+                        }
+                        Action::Publish {
+                            channel: publish.channel,
+                            data: publish.data,
+                        }
                     }
                 });
             }
@@ -1000,6 +1110,119 @@ mod tests {
             refresh,
             serde_json::json!({"api": 2, "call": "refresh", "lang": "en"})
         );
+    }
+
+    #[test]
+    fn status_and_refresh_answers_may_publish_and_commands_may_not() {
+        let publish = r#"{"actions":[{"publish":{"channel":"alarms","data":{"count":2}}}]}"#;
+        let fetched = |origin| Call::Fetched {
+            origin,
+            command: None,
+            state: None,
+            responses: Vec::new(),
+        };
+        let expected = Ok(Output::Actions(vec![Action::Publish {
+            channel: "alarms".into(),
+            data: serde_json::json!({"count": 2}),
+        }]));
+        for call in [
+            Call::Status,
+            Call::Refresh,
+            fetched(FetchFor::Status),
+            fetched(FetchFor::Refresh),
+        ] {
+            assert_eq!(parse(&call, publish), expected, "{call:?}");
+        }
+        for call in [command(), fetched(FetchFor::Command)] {
+            assert!(
+                matches!(parse(&call, publish), Err(OutputError::Invalid(_))),
+                "{call:?}"
+            );
+        }
+        let big = serde_json::json!({
+            "actions": [{"publish": {"channel": "alarms", "data": "x".repeat(channels::MAX_DATA - 1)}}]
+        })
+        .to_string();
+        let fits = big.replace(
+            &"x".repeat(channels::MAX_DATA - 1),
+            &"x".repeat(channels::MAX_DATA - 2),
+        );
+        assert!(parse(&Call::Status, &fits).is_ok());
+        for bad in [
+            big,
+            r#"{"actions":[{"publish":{"channel":"feed.alarms","data":1}}]}"#.to_owned(),
+            r#"{"actions":[{"publish":{"channel":"","data":1}}]}"#.to_owned(),
+            r#"{"actions":[{"publish":{"channel":"alarms"}}]}"#.to_owned(),
+        ] {
+            assert!(
+                matches!(parse(&Call::Status, &bad), Err(OutputError::Invalid(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    fn channel(data: serde_json::Value, updated: u64) -> channels::ChannelValue {
+        let bytes = serde_json::to_vec(&data).unwrap().len();
+        channels::ChannelValue {
+            data: std::sync::Arc::new(data),
+            updated,
+            bytes,
+        }
+    }
+
+    #[test]
+    fn requests_of_api_two_carry_the_channels_but_fetched_calls_do_not() {
+        let mut list = Channels::new();
+        list.insert(
+            "feed.alarms".into(),
+            channel(serde_json::json!({"count": 2}), 1_766_500_000),
+        );
+        let json: serde_json::Value =
+            serde_json::from_slice(&request_json_with(&Call::Status, 2, Lang::En, &list)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"api": 2, "call": "status", "lang": "en", "channels": {
+                "feed.alarms": {"data": {"count": 2}, "updated": 1_766_500_000u64}
+            }})
+        );
+        // API 1 plugins, fetched calls and empty lists: no field at all.
+        let fetched = Call::Fetched {
+            origin: FetchFor::Status,
+            command: None,
+            state: None,
+            responses: Vec::new(),
+        };
+        for (call, api) in [(&Call::Status, 1), (&fetched, 2)] {
+            let json: serde_json::Value =
+                serde_json::from_slice(&request_json_with(call, api, Lang::En, &list)).unwrap();
+            assert!(json.get("channels").is_none(), "{json}");
+        }
+        assert_eq!(
+            request_json_with(&Call::Hosts, 2, Lang::En, &Channels::new()),
+            request_json(&Call::Hosts, 2, Lang::En)
+        );
+    }
+
+    #[test]
+    fn a_request_too_large_leaves_out_its_largest_channels() {
+        let mut list = Channels::new();
+        list.insert(
+            "a.big".into(),
+            channel(serde_json::json!("x".repeat(500)), 1),
+        );
+        list.insert("a.small".into(), channel(serde_json::json!(1), 1));
+        let all = request_json_with(&Call::Status, 2, Lang::En, &list);
+        let fitted = fit(&Call::Status, 2, Lang::En, list.clone(), all.len() - 1);
+        let json: serde_json::Value = serde_json::from_slice(&fitted).unwrap();
+        assert!(json["channels"].get("a.big").is_none());
+        assert!(json["channels"].get("a.small").is_some());
+        let bare = fit(&Call::Status, 2, Lang::En, list.clone(), 10);
+        assert_eq!(
+            bare,
+            request_json(&Call::Status, 2, Lang::En),
+            "nothing left to drop"
+        );
+        assert_eq!(request_fitted(&Call::Status, 2, Lang::En, list), all);
     }
 
     #[test]

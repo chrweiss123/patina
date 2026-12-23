@@ -8,7 +8,9 @@
 //!
 //! API 2 adds the servers a plugin may contact (`[network]`, with the right `network`), an API
 //! token kept in the system keyring (`[secret]`: which header carries it to which of those
-//! servers) and a periodic `refresh` call. An API 1 manifest is read exactly as before and may
+//! servers), a periodic `refresh` call, data channels it publishes for other plugins
+//! (`[[channel]]`, with the right `channel.publish`) and the channels of other plugins it reads
+//! (`reads`, with the right `channel.read`). An API 1 manifest is read exactly as before and may
 //! not use them.
 
 use std::collections::BTreeSet;
@@ -32,6 +34,10 @@ pub const REFRESH_INTERVAL: std::ops::RangeInclusive<u32> = 30..=86400;
 pub const MAX_SECRET_LABEL: usize = 40;
 pub const MAX_SECRET_HEADER: usize = 40;
 pub const MAX_SECRET_PREFIX: usize = 32;
+/// `[[channel]]` tables a plugin may publish, and channels of other plugins it may read.
+pub const MAX_CHANNELS: usize = 4;
+pub const MAX_READS: usize = 4;
+pub const MAX_CHANNEL_DESCRIPTION: usize = 120;
 /// Headers a token may not go in: they frame the request or carry something else.
 const FORBIDDEN_SECRET_HEADERS: &[&str] = &[
     "host",
@@ -72,6 +78,26 @@ pub struct Manifest {
     pub network: Vec<HostEntry>,
     /// Its API token (API 2, `[secret]`).
     pub secret: Option<SecretSpec>,
+    /// The channels it publishes, in the order of the manifest (API 2, `[[channel]]`).
+    pub channels: Vec<ChannelDef>,
+    /// The channels of other plugins it reads: `<plugin>.<channel>`, in the order of the
+    /// manifest (API 2, `reads`).
+    pub reads: Vec<String>,
+}
+
+/// A channel a plugin publishes. Its full name is `<plugin>.<name>`: plugin names have no dots,
+/// so no plugin can publish in another one's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelDef {
+    pub name: String,
+    pub description: String,
+    pub description_de: Option<String>,
+}
+
+impl ChannelDef {
+    pub fn description_in(&self, lang: Lang) -> &str {
+        localized(&self.description, self.description_de.as_deref(), lang)
+    }
 }
 
 /// The token a plugin asks for: what the user is shown, the header Patina puts it in and the
@@ -122,14 +148,30 @@ impl Manifest {
     }
 
     /// Whether the user can grant `right`: the manifest asks for it, this version can grant it,
-    /// and what it needs is there (the network right: servers in `[network]`).
+    /// and what it needs is there (the network right: servers in `[network]`; the channel
+    /// rights: channels to publish or to read).
     pub fn grantable(&self, right: Right) -> bool {
         right.available()
             && self.requests(right)
             && match right {
                 Right::Network => !self.network.is_empty(),
+                Right::ChannelPublish => !self.channels.is_empty(),
+                Right::ChannelRead => !self.reads.is_empty(),
                 _ => true,
             }
+    }
+
+    /// The full name of one of its channels: `<plugin>.<channel>`.
+    pub fn channel_id(&self, def: &ChannelDef) -> String {
+        format!("{}.{}", self.name, def.name)
+    }
+
+    /// The full names of the channels it publishes.
+    pub fn published(&self) -> Vec<String> {
+        self.channels
+            .iter()
+            .map(|def| self.channel_id(def))
+            .collect()
     }
 }
 
@@ -205,6 +247,7 @@ enum Section {
     Command,
     Network,
     Secret,
+    Channel,
 }
 
 /// The keys of the top level.
@@ -220,11 +263,14 @@ const TOP_KEYS: &[&str] = &[
     "rights",
     "status_interval",
     "refresh_interval",
+    "reads",
 ];
 /// The keys of `[network]`.
 const NETWORK_KEYS: &[&str] = &["hosts"];
 /// The keys of `[secret]`.
 const SECRET_KEYS: &[&str] = &["label", "label_de", "header", "prefix", "hosts"];
+/// The keys of a `[[channel]]`.
+const CHANNEL_KEYS: &[&str] = &["name", "description", "description_de"];
 
 /// Adds `key` to a table that knows `allowed`.
 fn table_key(
@@ -252,6 +298,7 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let mut commands: Vec<CommandDraft> = Vec::new();
     let mut network: Option<TableDraft> = None;
     let mut secret: Option<TableDraft> = None;
+    let mut channels: Vec<TableDraft> = Vec::new();
     let mut section = Section::Top;
     let mut index = 0;
     while index < lines.len() {
@@ -266,6 +313,14 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 }
                 commands.push(CommandDraft::default());
                 section = Section::Command;
+                continue;
+            }
+            Line::TableArray(name) if name == "channel" => {
+                if channels.len() == MAX_CHANNELS {
+                    return Err(ManifestError::Invalid("channel"));
+                }
+                channels.push(TableDraft::default());
+                section = Section::Channel;
                 continue;
             }
             Line::Table(name) if name == "network" => {
@@ -326,10 +381,16 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 };
                 table_key(&mut table.values, SECRET_KEYS, number, key, value)?;
             }
+            Section::Channel => {
+                let Some(table) = channels.last_mut() else {
+                    return Err(ManifestError::Syntax(number));
+                };
+                table_key(&mut table.values, CHANNEL_KEYS, number, key, value)?;
+            }
             Section::Top => table_key(&mut top, TOP_KEYS, number, key, value)?,
         }
     }
-    build(top, commands, network, secret)
+    build(top, commands, network, secret, channels)
 }
 
 fn take(top: &mut Vec<(String, Value)>, key: &str) -> Option<Value> {
@@ -445,11 +506,66 @@ fn secret_spec(mut table: TableDraft, network: &[HostEntry]) -> Result<SecretSpe
     })
 }
 
+/// The `[[channel]]` tables: each with a name (a plugin name's rules, each once) and a
+/// description.
+fn channel_defs(drafts: Vec<TableDraft>) -> Result<Vec<ChannelDef>, ManifestError> {
+    let mut channels: Vec<ChannelDef> = Vec::with_capacity(drafts.len());
+    for mut draft in drafts {
+        let name = match take(&mut draft.values, "name") {
+            None => return Err(ManifestError::Missing("channel.name")),
+            Some(Value::Str(name))
+                if valid_name(&name) && !channels.iter().any(|known| known.name == name) =>
+            {
+                name
+            }
+            Some(_) => return Err(ManifestError::Invalid("channel.name")),
+        };
+        let description = required(
+            one_line_text(
+                take(&mut draft.values, "description"),
+                "channel.description",
+                MAX_CHANNEL_DESCRIPTION,
+            )?,
+            "channel.description",
+        )?;
+        let description_de = one_line_text(
+            take(&mut draft.values, "description_de"),
+            "channel.description_de",
+            MAX_CHANNEL_DESCRIPTION,
+        )?;
+        channels.push(ChannelDef {
+            name,
+            description,
+            description_de,
+        });
+    }
+    Ok(channels)
+}
+
+/// `reads`: 1 to `MAX_READS` channels of other plugins, `<plugin>.<channel>`, each once.
+fn channel_reads(ids: Vec<String>, own: &str) -> Result<Vec<String>, ManifestError> {
+    if ids.is_empty() || ids.len() > MAX_READS {
+        return Err(ManifestError::Invalid("reads"));
+    }
+    let mut reads: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let fine = id.split_once('.').is_some_and(|(plugin, channel)| {
+            valid_name(plugin) && valid_name(channel) && plugin != own
+        });
+        if !fine || reads.contains(&id) {
+            return Err(ManifestError::Invalid("reads"));
+        }
+        reads.push(id);
+    }
+    Ok(reads)
+}
+
 fn build(
     mut top: Vec<(String, Value)>,
     drafts: Vec<CommandDraft>,
     network: Option<TableDraft>,
     secret: Option<TableDraft>,
+    channel_drafts: Vec<TableDraft>,
 ) -> Result<Manifest, ManifestError> {
     let api = match take(&mut top, "api") {
         None => return Err(ManifestError::Missing("api")),
@@ -526,9 +642,29 @@ fn build(
         }
         Some(_) => return Err(ManifestError::Invalid("refresh_interval")),
     };
-    let stage_two = network.is_some() || secret.is_some() || refresh_interval > 0;
+    let reads = match take(&mut top, "reads") {
+        None => None,
+        Some(Value::Array(ids)) => Some(channel_reads(ids, &name)?),
+        Some(_) => return Err(ManifestError::Invalid("reads")),
+    };
+    let stage_two = network.is_some()
+        || secret.is_some()
+        || refresh_interval > 0
+        || !channel_drafts.is_empty()
+        || reads.is_some()
+        || rights.contains(&Right::ChannelPublish)
+        || rights.contains(&Right::ChannelRead);
     if api == 1 && stage_two {
         return Err(ManifestError::Invalid("api"));
+    }
+    let reads = reads.unwrap_or_default();
+    let channels = channel_defs(channel_drafts)?;
+    // API 2: a right to publish comes with channels, a right to read with channels to read.
+    if api >= 2 && rights.contains(&Right::ChannelPublish) == channels.is_empty() {
+        return Err(ManifestError::Invalid("channel"));
+    }
+    if api >= 2 && rights.contains(&Right::ChannelRead) == reads.is_empty() {
+        return Err(ManifestError::Invalid("reads"));
     }
     let network = match network {
         Some(table) => network_hosts(table)?,
@@ -581,6 +717,8 @@ fn build(
         refresh_interval,
         network,
         secret,
+        channels,
+        reads,
     })
 }
 
@@ -859,6 +997,119 @@ hosts = ["alarms.example.com", "x.test:8443"]
         let alone = format!("{}{TOKEN}", GOOD.replace("api = 1", "api = 2"));
         assert_eq!(parse(&alone), Err(ManifestError::Invalid("secret")));
         let old = format!("{GOOD}{TOKEN}");
+        assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
+    }
+
+    const FEED: &str = r#"api = 2
+name = "alarm-feed"
+version = "0.1.0"
+author = "Patina examples"
+description = "Publishes the open alarms."
+rights = ["channel.publish", "status"]
+status_interval = 30
+
+[[channel]]
+name = "alarms"
+description = "Open alarms: count and affected hosts"
+description_de = "Offene Alarme: Anzahl und betroffene Hosts"
+"#;
+
+    const HINT: &str = r#"api = 2
+name = "alarm-hint"
+version = "0.1.0"
+author = "Patina examples"
+description = "Shows the open alarms."
+rights = ["channel.read", "status"]
+reads = ["alarm-feed.alarms"]
+"#;
+
+    #[test]
+    fn channels_are_published_under_the_plugins_name_and_read_by_their_full_name() {
+        let feed = parse(FEED).unwrap();
+        assert_eq!(feed.published(), ["alarm-feed.alarms"]);
+        assert_eq!(
+            feed.channels[0].description_in(Lang::De),
+            "Offene Alarme: Anzahl und betroffene Hosts"
+        );
+        assert!(feed.grantable(Right::ChannelPublish));
+        assert!(!feed.grantable(Right::ChannelRead), "not asked for");
+        assert!(feed.reads.is_empty());
+        let hint = parse(HINT).unwrap();
+        assert_eq!(hint.reads, ["alarm-feed.alarms"]);
+        assert!(hint.grantable(Right::ChannelRead));
+        assert!(hint.channels.is_empty() && hint.published().is_empty());
+        // A plugin may publish and read; up to four channels of each.
+        let both = FEED.replace(
+            "[\"channel.publish\", \"status\"]",
+            "[\"channel.publish\", \"channel.read\"]\nreads = [\"a.b\", \"a.c\", \"b.c\", \"c.d\"]",
+        );
+        assert_eq!(parse(&both).unwrap().reads.len(), MAX_READS);
+        let mut many = FEED.to_owned();
+        for i in 1..MAX_CHANNELS {
+            many.push_str(&format!(
+                "\n[[channel]]\nname = \"c{i}\"\ndescription = \"d\"\n"
+            ));
+        }
+        assert_eq!(parse(&many).unwrap().channels.len(), MAX_CHANNELS);
+        many.push_str("\n[[channel]]\nname = \"more\"\ndescription = \"d\"\n");
+        assert_eq!(parse(&many), Err(ManifestError::Invalid("channel")));
+    }
+
+    #[test]
+    fn anything_wrong_in_the_channels_refuses_the_manifest() {
+        let description = "description = \"Open alarms: count and affected hosts\"";
+        let feed: Vec<(&str, String)> = vec![
+            ("api = 2", "api = 1".into()),
+            ("name = \"alarms\"", "name = \"Alarms\"".into()),
+            ("name = \"alarms\"", "name = \"a.b\"".into()),
+            ("name = \"alarms\"", "name = 5".into()),
+            ("name = \"alarms\"\n", String::new()),
+            (description, String::new()),
+            (description, format!("description = \"{}\"", "d".repeat(121))),
+            (description, "description = \"a\\u202Eb\"".into()),
+            ("description_de = ", "colour = \"red\"\ndescription_de = ".into()),
+            (
+                "[[channel]]\nname = \"alarms\"",
+                "[[channel]]\nname = \"alarms\"\ndescription = \"x\"\n[[channel]]\nname = \"alarms\""
+                    .into(),
+            ),
+            ("\"channel.publish\", ", String::new()),
+        ];
+        for (from, to) in &feed {
+            assert!(FEED.contains(from), "{from}");
+            let text = FEED.replacen(from, to, 1);
+            assert!(parse(&text).is_err(), "accepted after {from:?} -> {to:?}");
+        }
+        // The right to publish without a channel.
+        let bare = FEED.split("\n[[channel]]").next().unwrap();
+        assert_eq!(parse(bare), Err(ManifestError::Invalid("channel")));
+        let reads = "reads = [\"alarm-feed.alarms\"]";
+        let hint: Vec<(&str, String)> = vec![
+            ("api = 2", "api = 1".into()),
+            (reads, "reads = [\"alarm-hint.mine\"]".into()),
+            (reads, "reads = [\"alarm-feed\"]".into()),
+            (reads, "reads = [\"alarm-feed.alarms.x\"]".into()),
+            (reads, "reads = [\"Alarm-feed.alarms\"]".into()),
+            (reads, "reads = [\".alarms\"]".into()),
+            (reads, "reads = []".into()),
+            (reads, "reads = [\"a.b\", \"a.b\"]".into()),
+            (
+                reads,
+                "reads = [\"a.b\", \"a.c\", \"a.d\", \"a.e\", \"a.f\"]".into(),
+            ),
+            (reads, "reads = \"alarm-feed.alarms\"".into()),
+            (reads, String::new()),
+            ("\"channel.read\", ", String::new()),
+        ];
+        for (from, to) in &hint {
+            assert!(HINT.contains(from), "{from}");
+            let text = HINT.replacen(from, to, 1);
+            assert!(parse(&text).is_err(), "accepted after {from:?} -> {to:?}");
+        }
+        // API 1 knows none of it.
+        let old = GOOD.replace("\"pane.send\"", "\"channel.publish\"");
+        assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
+        let old = GOOD.replace("status_interval = 0", "reads = [\"a.b\"]");
         assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
     }
 

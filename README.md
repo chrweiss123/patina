@@ -1137,6 +1137,8 @@ which you grant one by one and can take back at any time:
 | `screen.read` | read the active pane's screen when you run one of its commands |
 | `pane.send` | type text into the active or the next pane |
 | `network` | HTTPS requests to the servers you approved (API 2) |
+| `channel.publish` | publish small data for other plugins in its own channels (API 2) |
+| `channel.read` | read the channels of other plugins you approved (API 2) |
 
 A plugin with `screen.read` and `pane.send`, or with `screen.read` and
 `network`, is marked as **powerful** everywhere. Text a plugin types into a
@@ -1170,6 +1172,19 @@ token; a locked keyring is only unlocked when you ask for it. Removing the
 plugin removes its token, and a token saved for one signing key is not given to
 a version signed with another.
 
+**Channels.** A plugin of API 2 can share small data with other plugins: one
+that declares channels in its manifest (`[[channel]]`, at most 4) publishes
+JSON values there (at most 16 KiB each, one per channel in 10 seconds), always
+under its own name (`<plugin>.<channel>`). Another plugin lists the channels it
+reads (`reads`), and you approve each one in the review or in its details; they
+start switched on, since reading shares nothing with the outside, and an update
+keeps the ones you switched off. Channels live in memory only and go when their
+plugin stops. Only the answers of background calls (status and refresh) may
+publish, never a command, so what a pane shows cannot flow into a channel.
+Publishing is logged with the size, reading with the number of new values,
+never the data. Reading adds no way out: what a plugin can do with the data
+is still limited by its other rights.
+
 Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
 (no WASI, no imports: no files, no network, no programs), a fresh instance per
 call, a memory limit (32 MiB), a CPU budget per call and a time limit (a call
@@ -1199,12 +1214,13 @@ Settings → **Plugins**:
   "Load" (on X11 you can also drop the file on the window). Nothing is
   installed yet: a review shows the title, author, version, the signature and
   each right with a switch. `screen.read` and `pane.send` start switched off,
-  and so does each server the plugin may contact.
+  and so does each server the plugin may contact; the channels of other
+  plugins it reads start switched on.
   A plugin that is not signed, or whose signing key changed, can only be
   installed after ticking "I trust this plugin" (or "I trust the new key").
 * **Installed plugins**: each with its version, state (running, off, failed,
   suspended) and an on/off switch; "Unsigned" and "Powerful plugin" are marked.
-  Select one to change its rights and servers, set, change or remove its token,
+  Select one to change its rights, servers and channels, set, change or remove its token,
   see its key and folder, or remove it (its key stays remembered).
 * **Activity**: the newest entries of the action log (time, plugin, right,
   pane, result, and server, status and size of network requests and whether

@@ -139,24 +139,24 @@ pub fn installed(name: &str, rights: &[&str], commands: &[&str]) -> super::insta
 }
 
 /// An installed, enabled plugin with this manifest, everything it asks for granted (every
-/// server of its `[network]` too).
+/// server of its `[network]` and every channel of its `reads` too).
 pub fn installed_from(text: &str) -> super::install::Installed {
     let manifest = super::manifest::parse(text).expect("valid manifest");
-    let rights = manifest.rights.iter().copied().collect();
-    let hosts = manifest
-        .network
-        .iter()
-        .map(super::net::HostEntry::id)
-        .collect();
-    let (rights, hosts) = super::install::effective(&rights, &hosts, &manifest);
+    let mut grants = super::install::Grants {
+        enabled: true,
+        rights: manifest.rights.iter().copied().collect(),
+        hosts: manifest
+            .network
+            .iter()
+            .map(super::net::HostEntry::id)
+            .collect(),
+        reads: manifest.reads.iter().cloned().collect(),
+        installed: 0,
+    };
+    grants.limit_to(&manifest);
     super::install::Installed {
         dir: std::path::PathBuf::from("/nonexistent/patina-test-plugins").join(&manifest.name),
-        grants: super::install::Grants {
-            enabled: true,
-            rights,
-            hosts,
-            installed: 0,
-        },
+        grants,
         manifest,
         key: None,
     }
