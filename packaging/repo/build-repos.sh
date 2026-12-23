@@ -103,15 +103,15 @@ sed -e "s/@FINGERPRINT@/$fpr/g" -e "s/@VERSIONS@/$versions/g" \
 
 # copy_packages <pattern> <dir>: copies the matching packages, prints how many.
 copy_packages() {
-    count=0
+    copied=0
     # shellcheck disable=SC2086 # $1 is the file pattern
     for f in "$pkgs"/$1; do
         [ -f "$f" ] || continue
         cp "$f" "$2/"
-        count=$((count + 1))
+        copied=$((copied + 1))
     done
-    [ "$count" -gt 0 ] || die "no $1 in $pkgs"
-    echo "$count"
+    [ "$copied" -gt 0 ] || die "no $1 in $pkgs"
+    echo "$copied"
 }
 
 build_apt() {
