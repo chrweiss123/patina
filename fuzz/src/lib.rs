@@ -35,6 +35,7 @@ mod patina {
     pub mod colors;
     pub mod config;
     pub mod connection;
+    pub mod copyfmt;
     pub mod crashlog;
     pub mod divider;
     pub mod envpath;
@@ -76,6 +77,7 @@ mod patina {
     pub mod recorder;
     pub mod schemes;
     pub mod search;
+    pub mod selection_text;
     pub mod session;
     pub mod session_state;
     pub mod settings_extras;

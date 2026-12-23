@@ -1005,6 +1005,34 @@ minimise button; minimised by the desktop it keeps the 5 s pace. A source that
 answers slowly twice (for example the fill of a mount on a hanging network file
 system) is left out until the meter is switched off and on again.
 
+## Extras
+
+Small conveniences in **Settings, Extras** (`[extras]`), each with its own
+switch and all off by default.
+
+Copy and paste:
+
+- **Copy as Markdown** adds "Copy as Markdown" to the pane menu, the menu of a
+  command block and the palette: the selection in a fenced code block, a
+  command block as a `console` block (`$ command`, then its output).
+- **Copy without prompts**: copying a selection leaves out the prompts of
+  command blocks and the spaces at line ends; the block menu gets "Copy command
+  and output". Needs the shell integration; a zsh right prompt stays.
+- **Clean up pasted text**: typographic quotes (`“ ” ‘ ’`), dashes (`—` becomes
+  `--`, `–` becomes `--` before a long option and `-` elsewhere), the ellipsis,
+  no-break and thin spaces become plain characters, and invisible characters
+  (zero-width spaces, soft hyphens, direction marks) are removed, before the
+  live-host check and the paste confirmation see the text. A short hint says
+  how many characters were replaced. Snippets and the broadcast input line are
+  not changed; emoji built with zero-width joiners fall apart.
+- **PuTTY mode**: selecting copies to the clipboard at once, a right click
+  pastes the clipboard, Shift+right click opens the menu (the Menu key and
+  Shift+F10 too). Programs that use the mouse (mc, htop, vim with `mouse=a`)
+  still get the right click.
+
+Copying never includes text a program hid (SGR 8): hidden cells are copied as
+blanks, with or without the extras.
+
 ## Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or

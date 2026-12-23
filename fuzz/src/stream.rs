@@ -368,7 +368,11 @@ pub fn terminal(data: &[u8]) {
         let _ = session.block_output(id, 64 * 1024);
     }
     session.select_all();
-    let _ = session.selection_text();
+    let _ = session.copy_text(false);
+    // Without prompts: never more text than the plain copy (only prompts and spaces go).
+    if let (Some(stripped), Some(plain)) = (session.copy_text(true), session.copy_text(false)) {
+        assert!(stripped.len() <= plain.len(), "copying without prompts added text");
+    }
 
     // A resize to another width, looked at right before and after as the app does it
     // (`resize_grid` in `main.rs`): the prompt's name is found again in the rewrapped rows.

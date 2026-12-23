@@ -179,6 +179,8 @@ pub enum ViewEvent {
         text: String,
         word: String,
     },
+    /// Right click in PuTTY mode: paste the clipboard.
+    PasteClipboard,
     /// Right click: open the context menu at this window position; `block` is the
     /// finished command block under the pointer, if any.
     ContextMenu {
@@ -236,6 +238,8 @@ pub struct TerminalView<'a> {
     /// Set when drawn: the window position of the drawing area's top-left corner (the
     /// keyboard opens the context menu at the text cursor from it).
     pub origin: &'a std::cell::Cell<Option<Point>>,
+    /// PuTTY mode: a right click pastes the clipboard, Shift+right click opens the menu.
+    pub putty: bool,
 }
 
 #[derive(Default)]
@@ -424,6 +428,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
             mouse::Event::ButtonPressed(mouse::Button::Right) if cursor.is_over(bounds) => {
                 // A program that owns the mouse got the click in `report_mouse`
                 // (Shift+right click comes here and opens the menu).
+                if self.putty && !state.shift {
+                    return Some(Action::publish(ViewEvent::PasteClipboard).and_capture());
+                }
                 let position = cursor.position()?;
                 let block = cursor
                     .position_in(bounds)
@@ -1770,6 +1777,18 @@ mod tests {
         event: mouse::Event,
         cursor: mouse::Cursor,
     ) -> Option<(Option<ViewEvent>, bool)> {
+        mouse_event_in(session, state, running, false, event, cursor)
+    }
+
+    /// Like [`mouse_event`], in PuTTY mode or not.
+    fn mouse_event_in(
+        session: &Session,
+        state: &mut ViewState,
+        running: bool,
+        putty: bool,
+        event: mouse::Event,
+        cursor: mouse::Cursor,
+    ) -> Option<(Option<ViewEvent>, bool)> {
         let cache = Cache::new();
         let origin = std::cell::Cell::new(None);
         let view = TerminalView {
@@ -1789,6 +1808,7 @@ mod tests {
             live_pattern: "",
             live: false,
             origin: &origin,
+            putty,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2014,6 +2034,7 @@ mod tests {
             live_pattern: "",
             live: false,
             origin: &origin,
+            putty: false,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2096,6 +2117,7 @@ mod tests {
             live_pattern: "",
             live: false,
             origin: &origin,
+            putty: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();
@@ -2107,6 +2129,43 @@ mod tests {
     }
 
     /// "see the docs ok" with a link on "the docs" (columns 4 to 11), a plain URL and an ignored link below.
+    #[test]
+    fn in_putty_mode_a_right_click_pastes_and_shift_opens_the_menu() {
+        let cursor = at(45.0, 61.0);
+        let plain = pane_with("text");
+        let mut state = state();
+        let right = |state: &mut ViewState, pane: &Session, putty| {
+            mouse_event_in(
+                pane,
+                state,
+                true,
+                putty,
+                press(mouse::Button::Right),
+                cursor,
+            )
+        };
+        assert!(matches!(
+            right(&mut state, &plain, true),
+            Some((Some(ViewEvent::PasteClipboard), true))
+        ));
+        assert!(matches!(
+            right(&mut state, &plain, false),
+            Some((Some(ViewEvent::ContextMenu { .. }), true))
+        ));
+        state.shift = true;
+        assert!(matches!(
+            right(&mut state, &plain, true),
+            Some((Some(ViewEvent::ContextMenu { .. }), true))
+        ));
+        // A program that owns the mouse still gets the right click.
+        let owned = pane_with("\x1b[?1000h\x1b[?1006h");
+        let mut state = self::state();
+        assert_eq!(
+            written(right(&mut state, &owned, true)),
+            Some(b"\x1b[<2;5;4M".to_vec())
+        );
+    }
+
     fn pane_with_links() -> Session {
         pane_with(concat!(
             "see \x1b]8;;https://example.com/docs\x1b\\the docs\x1b]8;;\x1b\\ ok\r\n",

@@ -41,6 +41,8 @@ pub enum Message {
     ToggleRecording(PaneId),
     /// Something to do with a command block.
     Block(BlockOp, BlockRef),
+    /// "Copy as Markdown": the pane's selection as a Markdown code block.
+    CopyMarkdown(PaneId),
 }
 
 /// What the menu can do with a command block.
@@ -49,6 +51,19 @@ pub enum BlockOp {
     CopyCommand,
     CopyOutput,
     SelectOutput,
+    /// Command and output without the prompt ("Copy without prompts").
+    CopyBlock,
+    /// Command and output as a Markdown code block ("Copy as Markdown").
+    CopyMarkdown,
+}
+
+/// The copy entries the extras add (see `extras.rs`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CopyExtras {
+    /// "Copy as Markdown" for the selection and the block.
+    pub markdown: bool,
+    /// "Copy command and output" for the block.
+    pub whole_block: bool,
 }
 
 /// A finished command block in a pane.
@@ -88,6 +103,8 @@ pub struct State {
     pub block: Option<BlockRef>,
     /// Only the block's entries (the menu of its exit marker), not the usual ones.
     pub block_only: bool,
+    /// The clicked pane and the copy entries the extras add.
+    pub copy_extras: Option<(PaneId, CopyExtras)>,
 }
 
 /// An entry that is not an app action (no shortcut), shown after the regular items.
@@ -102,16 +119,47 @@ pub struct Extra {
 /// from broadcast" or "Include in broadcast" while the pane's tab broadcasts.
 pub fn extras(state: &State) -> Vec<Extra> {
     let mut extras = Vec::new();
+    let copy = state.copy_extras.map(|(_, copy)| copy).unwrap_or_default();
     if let Some(block) = state.block {
-        for (label, glyph, op) in [
-            ("Copy command", Glyph::Copy, BlockOp::CopyCommand),
-            ("Copy output", Glyph::Copy, BlockOp::CopyOutput),
-            ("Select output", Glyph::SelectAll, BlockOp::SelectOutput),
+        for (label, glyph, op, shown) in [
+            ("Copy command", Glyph::Copy, BlockOp::CopyCommand, true),
+            ("Copy output", Glyph::Copy, BlockOp::CopyOutput, true),
+            (
+                "Copy command and output",
+                Glyph::Copy,
+                BlockOp::CopyBlock,
+                copy.whole_block,
+            ),
+            (
+                "Copy as Markdown",
+                Glyph::Copy,
+                BlockOp::CopyMarkdown,
+                copy.markdown,
+            ),
+            (
+                "Select output",
+                Glyph::SelectAll,
+                BlockOp::SelectOutput,
+                true,
+            ),
         ] {
+            if shown {
+                extras.push(Extra {
+                    label,
+                    glyph,
+                    message: Message::Block(op, block),
+                });
+            }
+        }
+    }
+    // The selection as Markdown (the block's own entry says "Copy as Markdown" too, so only
+    // one of them is offered: the block's wins under the pointer).
+    if let Some((pane, copy)) = state.copy_extras {
+        if copy.markdown && state.can_copy && !state.block_only && state.block.is_none() {
             extras.push(Extra {
-                label,
-                glyph,
-                message: Message::Block(op, block),
+                label: "Copy as Markdown",
+                glyph: Glyph::Copy,
+                message: Message::CopyMarkdown(pane),
             });
         }
     }
@@ -468,6 +516,7 @@ mod tests {
             recording: None,
             block: None,
             block_only: false,
+            copy_extras: None,
         }
     }
 
@@ -611,6 +660,7 @@ mod tests {
             recording: None,
             block: None,
             block_only: false,
+            copy_extras: None,
         };
         assert!(extras(&state(None)).is_empty());
         let exclude = extras(&state(Some((7, false))));
@@ -640,6 +690,7 @@ mod tests {
             recording,
             block: None,
             block_only: false,
+            copy_extras: None,
         };
         assert!(
             extras(&state(None, None)).is_empty(),
@@ -663,6 +714,7 @@ mod tests {
         let block_menu = State {
             block: Some(target),
             block_only: true,
+            copy_extras: None,
             ..state(Some((4, false)), None)
         };
         assert!(extras(&block_menu)
@@ -684,6 +736,7 @@ mod tests {
             recording: None,
             block: Some(target),
             block_only: false,
+            copy_extras: None,
         };
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
         assert_eq!(
@@ -719,6 +772,7 @@ mod tests {
             recording: None,
             block: Some(target),
             block_only: true,
+            copy_extras: None,
         };
         assert!(state_items(&state, &Keymap::default()).is_empty());
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
@@ -727,6 +781,7 @@ mod tests {
         assert_eq!(extras_height(&extras(&state), false), 3.0 * item_height());
         let full = State {
             block_only: false,
+            copy_extras: None,
             ..state
         };
         assert_eq!(

@@ -116,6 +116,8 @@ pub enum Command {
     /// Something from the menu of the visible tab (pin, protect, colour, duplicate, close
     /// others or those to the right); the same as choosing it there.
     TabChoice(Choice),
+    /// The focused pane's selection as a Markdown code block ("Copy as Markdown").
+    CopyAsMarkdown,
 }
 
 /// One line of the palette.
@@ -213,6 +215,8 @@ pub struct Snapshot<'a> {
     pub snippets: Vec<SnippetInfo>,
     /// List the snippets that do not fit the focused pane too (dimmed).
     pub show_hidden_snippets: bool,
+    /// "Copy as Markdown" is switched on (offered with a selection).
+    pub copy_markdown: bool,
     /// More than one window is open.
     pub several_windows: bool,
     /// The saved layouts, in the user's order.
@@ -289,6 +293,7 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
 pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
     actions(snapshot, &mut entries);
+    copy_markdown(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
@@ -319,6 +324,24 @@ fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             command: Command::Action(action),
         });
     }
+}
+
+/// "Copy selection as Markdown" while the extra is on and something is selected.
+fn copy_markdown(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if !(snapshot.copy_markdown && snapshot.has_selection) {
+        return;
+    }
+    let english = "Copy selection as Markdown";
+    out.push(PaletteEntry {
+        dimmed: false,
+        id: "copy:markdown".to_owned(),
+        kind: Kind::Action,
+        title: tr(english).to_owned(),
+        alt_title: Some(tr_in(i18n::other_language(), english).to_owned()),
+        hint: None,
+        shortcut: None,
+        command: Command::CopyAsMarkdown,
+    });
 }
 
 /// What the menu of the visible tab offers besides renaming and closing (those are actions
@@ -787,6 +810,7 @@ mod tests {
                 },
             ],
             show_hidden_snippets: false,
+            copy_markdown: false,
             several_windows: false,
             layouts: vec![LayoutInfo {
                 name: "Ops".into(),
@@ -1213,6 +1237,7 @@ mod tests {
         crate::i18n::set_language(crate::i18n::Lang::De);
         let german = snippet_rows(&Snapshot {
             show_hidden_snippets: false,
+            copy_markdown: false,
             ..state.clone()
         });
         crate::i18n::set_language(crate::i18n::Lang::En);

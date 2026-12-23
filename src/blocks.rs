@@ -599,6 +599,42 @@ impl Blocks {
         (first <= last).then_some((first as i32, last as i32))
     }
 
+    /// Where the prompts are in the grid, from where each starts (`A`) up to where its
+    /// command begins (`B`; a prompt still without one: its whole first line). For copying
+    /// without prompts (see `selection_text.rs`); nothing over a full-screen program.
+    pub fn prompt_regions<T>(&mut self, term: &Term<T>) -> Vec<crate::selection_text::Region> {
+        self.sync(term);
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return Vec::new();
+        }
+        let top = i64::from(term.topmost_line().0);
+        let bottom = i64::from(term.bottommost_line().0);
+        let clamp = |line: i64| line.clamp(top, bottom + 1) as i32;
+        self.list
+            .iter()
+            .filter_map(|block| {
+                let first = self.grid_line(block.prompt_line);
+                let (end_line, end_col) = match block.cmd_start {
+                    Some(end) => (self.grid_line(end.line), end.col),
+                    None => (first + 1, 0),
+                };
+                (end_line >= top && first <= bottom).then(|| {
+                    let start = if first < top {
+                        (top as i32, 0)
+                    } else {
+                        (first as i32, block.prompt_col)
+                    };
+                    let end = if end_line > bottom {
+                        (bottom as i32 + 1, 0)
+                    } else {
+                        (clamp(end_line), end_col)
+                    };
+                    (start, end)
+                })
+            })
+            .collect()
+    }
+
     /// What to draw for the viewport of `term` (see [`Plan`]).
     pub fn plan_for<T>(&mut self, term: &Term<T>) -> Plan {
         self.sync(term);

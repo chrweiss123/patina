@@ -12,6 +12,7 @@ mod clock;
 mod colors;
 mod config;
 mod connection;
+mod copyfmt;
 mod crashlog;
 mod divider;
 mod dropdown;
@@ -57,6 +58,7 @@ mod profiles;
 mod recorder;
 mod schemes;
 mod search;
+mod selection_text;
 mod session;
 mod session_state;
 mod settings_extras;
@@ -3022,7 +3024,7 @@ impl App {
     /// Copies the focused pane's selection to the clipboard (no selection, or one of blank
     /// cells only: nothing, the clipboard keeps what it has, as the greyed-out "Copy" says).
     fn copy_selection(&self) -> Task<Message> {
-        match self.focused().session.selection_text() {
+        match self.focused().session.copy_text(self.strip_prompts()) {
             Some(text) if !text.trim().is_empty() => iced::clipboard::write(text),
             _ => Task::none(),
         }
@@ -3034,9 +3036,9 @@ impl App {
         let pane = self.focused();
         pane.session.select_all();
         pane.cache.clear();
-        match pane.session.selection_text() {
+        match pane.session.copy_text(self.strip_prompts()) {
             Some(text) if !text.is_empty() => {
-                terminal_settings::publish_selection(text, self.settings.terminal.copy_on_select)
+                terminal_settings::publish_selection(text, self.copy_on_select())
             }
             _ => Task::none(),
         }
@@ -3054,13 +3056,15 @@ impl App {
             }
             menu::Message::ToggleRecording(id) => self.toggle_recording(id),
             menu::Message::Block(op, target) => self.block_action(op, target),
+            menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Close => Task::none(),
         }
     }
 
     /// Copies the command or the output of a command block, or selects its output.
     fn block_action(&mut self, op: menu::BlockOp, target: menu::BlockRef) -> Task<Message> {
-        let copy_on_select = self.settings.terminal.copy_on_select;
+        let copy_on_select = self.copy_on_select();
+        let strip = self.strip_prompts();
         let Some(pane) = self.pane_by_id(target.pane) else {
             return Task::none();
         };
@@ -3081,13 +3085,16 @@ impl App {
                 }
                 None => Task::none(),
             },
+            menu::BlockOp::CopyBlock | menu::BlockOp::CopyMarkdown => {
+                self.copy_block(op == menu::BlockOp::CopyMarkdown, target)
+            }
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
                 }
                 pane.cache.clear();
                 // Like a mouse selection: into the primary selection, Ctrl+Shift+C copies it.
-                match pane.session.selection_text() {
+                match pane.session.copy_text(strip) {
                     Some(text) => terminal_settings::publish_selection(text, copy_on_select),
                     None => Task::none(),
                 }
@@ -3172,6 +3179,7 @@ impl App {
             self.tab().broadcast,
             iced::Point::ORIGIN,
             None,
+            self.menu_copy_extras(),
         );
         state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
         self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
@@ -3188,6 +3196,7 @@ impl App {
         broadcasting: bool,
         position: iced::Point,
         block: Option<menu::BlockRef>,
+        copy: Option<menu::CopyExtras>,
     ) -> menu::State {
         let id = pane.id;
         menu::State {
@@ -3197,6 +3206,7 @@ impl App {
             recording: Self::can_record(pane).then_some((id, pane.session.is_recording())),
             block,
             block_only: false,
+            copy_extras: copy.map(|copy| (id, copy)),
         }
     }
 
@@ -4360,6 +4370,7 @@ impl App {
                 event,
                 ViewEvent::Select(Selecting::Start { .. })
                     | ViewEvent::PastePrimary
+                    | ViewEvent::PasteClipboard
                     | ViewEvent::ContextMenu { .. }
                     | ViewEvent::BlockMenu { .. }
                     | ViewEvent::OpenLink(_)
@@ -4371,7 +4382,9 @@ impl App {
             self.w.input_line_focused = false;
         }
         let metrics = self.metrics;
-        let copy_on_select = self.settings.terminal.copy_on_select;
+        let copy_on_select = self.copy_on_select();
+        let strip = self.strip_prompts();
+        let copy_extras = self.menu_copy_extras();
         let broadcasting = self.w.tabs[index].broadcast;
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
@@ -4426,7 +4439,7 @@ impl App {
                     pane.session.update_selection(point, side);
                     pane.cache.clear();
                 }
-                Selecting::End => match pane.session.selection_text() {
+                Selecting::End => match pane.session.copy_text(strip) {
                     // Selected text lands in the primary selection as usual. Blank cells only
                     // replace nothing there (as "Copy" is greyed out for them).
                     Some(text) if !text.trim().is_empty() => {
@@ -4441,12 +4454,20 @@ impl App {
                 },
             },
             ViewEvent::PastePrimary => return iced::clipboard::read_primary().map(Message::Paste),
+            // The same way as Ctrl+Shift+V: blocked states, the live-host guard, confirmations.
+            ViewEvent::PasteClipboard => return iced::clipboard::read().map(Message::Paste),
             // A plain URL is its own text: user information and internationalised hosts ask.
             ViewEvent::OpenLink(url) => self.open_hyperlink(&url, &url, &url),
             ViewEvent::OpenHyperlink { uri, text, word } => self.open_hyperlink(&text, &word, &uri),
             ViewEvent::ContextMenu { position, block } => {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
-                self.w.menu = Some(Self::pane_menu(pane, broadcasting, position, block));
+                self.w.menu = Some(Self::pane_menu(
+                    pane,
+                    broadcasting,
+                    position,
+                    block,
+                    copy_extras,
+                ));
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
@@ -4460,6 +4481,7 @@ impl App {
                     recording: None,
                     block,
                     block_only: true,
+                    copy_extras: copy_extras.map(|copy| (id, copy)),
                 });
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
@@ -4523,6 +4545,7 @@ impl App {
                 live_pattern: &self.settings.broadcast.live_pattern,
                 live: pane.live,
                 origin: &pane.origin,
+                putty: self.settings.extras.putty_mode,
             };
             let id = pane.id;
             let canvas = Element::from(
@@ -7133,6 +7156,7 @@ impl App {
             profiles: self.profile_choices(),
             snippets,
             show_hidden_snippets: self.w.snippets_show_hidden,
+            copy_markdown: self.settings.extras.copy_markdown,
             several_windows: self.windows().filter(|win| !win.dropdown).count() > 1,
             layouts: self
                 .settings
@@ -7338,6 +7362,7 @@ impl App {
                 let id = self.focused().id;
                 self.toggle_recording(id)
             }
+            Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
             Command::SwitchTab(id) => {
                 if let Some(index) = self.tab_index(id) {
                     self.select_tab(index);
@@ -9539,6 +9564,7 @@ mod tests {
                 recording: None,
                 block: None,
                 block_only: false,
+                copy_extras: None,
             });
             let _ = app.update(Message::AnimTick);
             assert!(!app.w.anims.is_active(), "case {case}");
@@ -9636,6 +9662,7 @@ mod tests {
                 recording: None,
                 block: None,
                 block_only: false,
+                copy_extras: None,
             });
             app.w.pending_paste = Some(broadcast::PendingPaste {
                 source: id,
@@ -9769,7 +9796,8 @@ mod tests {
                 broadcast: None,
                 recording: None,
                 block: Some(target),
-                block_only: true
+                block_only: true,
+                copy_extras: None
             })
         );
         let _ = app.view();
@@ -9862,7 +9890,8 @@ mod tests {
                 broadcast: None,
                 recording: Some((first_id, false)),
                 block: None,
-                block_only: false
+                block_only: false,
+                copy_extras: None
             })
         );
 

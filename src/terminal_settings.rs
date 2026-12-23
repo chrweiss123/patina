@@ -466,6 +466,12 @@ mod tests {
             2,
             "primary selection and clipboard"
         );
+        // The PuTTY mode includes it.
+        change(&mut app, |s| {
+            s.terminal.copy_on_select = false;
+            s.extras.putty_mode = true;
+        });
+        assert_eq!(finish_selection(&mut app), 2, "PuTTY mode copies at once");
     }
 
     #[test]

@@ -622,12 +622,23 @@ impl Session {
         (row < grid.screen_lines()).then_some((row, point.column.0))
     }
 
-    /// Selected text, `None` if the selection is empty.
+    /// Selected text, `None` if the selection is empty. Hidden cells (SGR 8) are copied as
+    /// blanks (see `selection_text.rs`).
+    #[cfg(test)]
     pub fn selection_text(&self) -> Option<String> {
-        self.term
-            .lock()
-            .selection_to_string()
-            .filter(|text| !text.is_empty())
+        self.copy_text(false)
+    }
+
+    /// Selected text as it is copied; `strip_prompts` ("Copy without prompts") leaves out the
+    /// prompts of command blocks and the spaces at line ends.
+    pub fn copy_text(&self, strip_prompts: bool) -> Option<String> {
+        let term = self.term.lock();
+        if strip_prompts {
+            let prompts = blocks::lock(&self.blocks).prompt_regions(&term);
+            crate::selection_text::selection_text(&term, Some(&prompts))
+        } else {
+            crate::selection_text::selection_text(&term, None)
+        }
     }
 
     /// Visible content as text (one line per grid row, without trailing whitespace).

@@ -140,7 +140,7 @@ fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
 }
 
 /// Whether an image covers the cell (its text is not shown).
-fn under_image(cell: &Cell) -> bool {
+pub(crate) fn under_image(cell: &Cell) -> bool {
     cell.extra.is_some()
         && cell
             .hyperlink()
