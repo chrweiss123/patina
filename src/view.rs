@@ -1215,7 +1215,14 @@ fn paint(
     } else {
         to_iced(default_bg)
     };
-    frame.fill_rectangle(Point::ORIGIN, frame.size(), base);
+    // See-through: the pane body below already has the pane colour with its alpha, so the
+    // canvas only paints a background a program set (OSC 11), with the same alpha.
+    let alpha = theme::surface::alpha();
+    if alpha >= 1.0 {
+        frame.fill_rectangle(Point::ORIGIN, frame.size(), base);
+    } else if !excluded && default_bg != palette.background {
+        frame.fill_rectangle(Point::ORIGIN, frame.size(), theme::with_alpha(base, alpha));
+    }
     if !plan.is_empty() {
         paint_block_lines(frame, plan, metrics, term.columns());
     }

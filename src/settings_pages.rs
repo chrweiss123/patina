@@ -11,7 +11,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Subscription};
 use crate::colors::Scheme;
 use crate::config::{
     CursorShapeSetting, LanguageSetting, LogLevelSetting, SchemeSetting, Settings, MAX_FONT_SIZE,
-    MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
+    MAX_OPACITY, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE, MIN_OPACITY,
 };
 use crate::focus::{self, Spec};
 use crate::fonts;
@@ -1058,7 +1058,85 @@ pub fn appearance<'a>(
         ))
         .spacing(dim::space_s())
         .into(),
+        column(transparency_rows(settings))
+            .spacing(dim::space_s())
+            .into(),
     ])
+}
+
+/// Steps of the opacity stepper, in percent.
+const OPACITY_STEP: u32 = 5;
+
+/// The "Transparency" section: the opacity of the terminal area, blur behind it, what this
+/// desktop offers, and a note while a change waits for a restart (see `theme::surface`).
+fn transparency_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
+    let percent = settings.appearance.background_opacity;
+    let (down, up) = step_targets(
+        percent as f32,
+        OPACITY_STEP as f32,
+        MIN_OPACITY as f32,
+        MAX_OPACITY as f32,
+    );
+    let shown = container(
+        text(percent.to_string())
+            .size(dim::font_ui())
+            .align_x(Alignment::Center)
+            .width(Length::Fill),
+    )
+    .width(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)));
+    let opacity = stepper(
+        shown.into(),
+        Some("%"),
+        down.map(|value| Message::Set(Change::Opacity(value as u32))),
+        up.map(|value| Message::Set(Change::Opacity(value as u32))),
+        false,
+    );
+    let mut rows = vec![
+        overlay::section_label(tr("Transparency")),
+        setting(
+            tr("Background opacity").to_owned(),
+            Some(tr("Below 100 % the desktop shows through the terminal area; tabs, bars and menus stay opaque. Light schemes stay more readable with a higher opacity.").to_owned()),
+            opacity,
+        ),
+        setting(
+            tr("Blur behind the terminal").to_owned(),
+            Some(
+                if blur_offered() {
+                    tr("Available on this desktop.")
+                } else {
+                    tr("Not offered by this desktop (for example GNOME or X11); only KDE Plasma on Wayland offers it.")
+                }
+                .to_owned(),
+            ),
+            switch(settings.appearance.blur, Change::Blur),
+        ),
+    ];
+    if needs_restart(settings) {
+        rows.push(overlay::hint(tr(
+            "See-through windows and blur take effect after a restart of Patina.",
+        )));
+    }
+    rows
+}
+
+/// The settings ask for see-through windows that were not created so: only a new start gives
+/// the windows their alpha channel and blur. (Back to opaque shows at once.)
+fn needs_restart(settings: &Settings) -> bool {
+    let transparent = settings.appearance.background_opacity < MAX_OPACITY;
+    transparent
+        && (!theme::surface::window_transparent()
+            || settings.appearance.blur != theme::surface::window_blur())
+}
+
+/// The desktop can blur behind windows: iced (winit) only asks KDE's KWin for it, on Wayland.
+fn blur_offered() -> bool {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktops| {
+        desktops
+            .split(':')
+            .any(|name| name.eq_ignore_ascii_case("kde"))
+    });
+    wayland && kde
 }
 
 /// The "Interface size" section: the stepper with its typable value, the hint, and a
@@ -1603,6 +1681,28 @@ mod tests {
         let lum = |c: Color| 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
         let (x, y) = (lum(a), lum(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn transparency_changes_between_opaque_and_see_through_wait_for_a_restart() {
+        let mut settings = Settings::default();
+        // Opaque window, opaque setting; blur alone changes nothing without transparency.
+        theme::surface::start(100, false);
+        assert!(!needs_restart(&settings));
+        settings.appearance.blur = true;
+        assert!(!needs_restart(&settings));
+        // See-through asked for in an opaque window: only a restart can do it.
+        settings.appearance.background_opacity = 80;
+        assert!(needs_restart(&settings));
+        // A see-through window takes other values at once, blur only after a restart.
+        theme::surface::start(90, true);
+        assert!(!needs_restart(&settings));
+        settings.appearance.blur = false;
+        assert!(needs_restart(&settings));
+        // Back to opaque shows at once.
+        settings.appearance.background_opacity = 100;
+        assert!(!needs_restart(&settings));
+        theme::surface::start(100, false);
     }
 
     #[test]

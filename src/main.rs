@@ -42,6 +42,7 @@ mod palette;
 mod palette_entries;
 mod palette_match;
 mod panedrag;
+mod panegap;
 mod panelayout;
 mod panename;
 mod picker;
@@ -291,6 +292,11 @@ fn main() -> iced::Result {
     if let Some(settings) = &early {
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
         logging::set_setting(settings.general.log_level);
+        // Whether windows are created see-through is decided once, before the first one.
+        theme::surface::start(
+            settings.appearance.background_opacity,
+            settings.appearance.blur,
+        );
     }
     if let Some(reason) = standalone {
         log::info!("single instance: this Patina runs on its own ({reason})");
@@ -310,6 +316,7 @@ fn main() -> iced::Result {
         .default_font(fonts::UI_FONT)
         .title(App::title_of)
         .theme(App::theme_of)
+        .style(App::style_of)
         .subscription(App::subscription)
         .run();
     // Later starts run on their own from now on (nothing here would open their windows).
@@ -320,6 +327,22 @@ fn main() -> iced::Result {
         log::warn!("a recording was still being written when Patina ended");
     }
     result
+}
+
+/// `content` on the window colour where the window itself is cleared to nothing (see-through
+/// panes, see `theme::surface`), so bars and banners stay opaque; else `content` as it is.
+fn on_window<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    let content = content.into();
+    if !theme::surface::see_through() {
+        return content;
+    }
+    container(content)
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(iced::Background::Color(theme::tokens().window)),
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// The requests of later starts of Patina.
@@ -3708,6 +3731,12 @@ impl App {
                 }
             }
         }
+        // A change between two see-through values shows at once (the canvases paint the alpha).
+        let alpha = theme::surface::alpha();
+        theme::surface::set_opacity(self.settings.appearance.background_opacity);
+        if theme::surface::alpha() != alpha {
+            self.clear_pane_caches();
+        }
         // Rebuilding only for changed overrides keeps dismissed notices from coming back.
         if self.applied_keys.as_ref() != Some(&self.settings.keys) {
             let keys = self.settings.keys.clone();
@@ -4567,12 +4596,32 @@ impl App {
         // The panes float on the window colour with a gap to the window edge (design 1);
         // banners and bars span the full width, so the gap belongs to the grid alone.
         let gap = theme::dim::pane_gap();
-        let grid = container(grid).padding(Padding {
-            top: 0.0,
-            right: gap,
-            bottom: gap,
-            left: gap,
-        });
+        let grid: Element<'_, Message> = container(grid)
+            .padding(Padding {
+                top: 0.0,
+                right: gap,
+                bottom: gap,
+                left: gap,
+            })
+            .into();
+        // See-through panes: the window is cleared to nothing, so the gaps get their paint
+        // from a canvas behind the grid with a hole for each pane.
+        let grid: Element<'_, Message> = if theme::surface::see_through() {
+            let gaps = panegap::Gaps {
+                layout: tab.panes.layout().clone(),
+                maximized: tab.panes.maximized().is_some(),
+                spacing: pane_spacing(),
+                min_size: min_pane_size(),
+                padding: [gap, 0.0, gap, gap],
+            };
+            let gaps = Canvas::new(gaps).width(Length::Fill).height(Length::Fill);
+            stack![gaps, grid]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else {
+            grid
+        };
         let grid: Element<'_, Message> = match tab.input_line.as_ref().filter(|_| tab.broadcast) {
             Some(line) => {
                 let panes = win.input_targets(Origin::InputLine(tab.id)).len();
@@ -4584,9 +4633,9 @@ impl App {
                     bottom: gap,
                     left: gap,
                 });
-                column![grid, bar].into()
+                column![grid, on_window(bar)].into()
             }
-            None => grid.into(),
+            None => grid,
         };
         // The bars' buttons register for the keyboard focus from the top down.
         let (notices, crash, update) = focus::scoped(
@@ -4595,15 +4644,15 @@ impl App {
             || (self.notice_bar(), self.crash_banner(), self.update_banner()),
         );
         let body: Element<'_, Message> = match update {
-            Some(banner) => column![banner, grid].into(),
+            Some(banner) => column![on_window(banner), grid].into(),
             None => grid,
         };
         let body: Element<'_, Message> = match crash {
-            Some(banner) => column![banner, body].into(),
+            Some(banner) => column![on_window(banner), body].into(),
             None => body,
         };
         let body: Element<'_, Message> = match notices {
-            Some(notices) => column![notices, body].into(),
+            Some(notices) => column![on_window(notices), body].into(),
             None => body,
         };
         let slots = win.tab_slots();
@@ -4671,7 +4720,8 @@ impl App {
         )
         .map(Message::Title);
         let edges = titlebar::resize_edges(!win.maximized).map(Message::Title);
-        let mut layers: Vec<Element<'_, Message>> = vec![column![bar, body].into(), edges];
+        let mut layers: Vec<Element<'_, Message>> =
+            vec![column![on_window(bar), body].into(), edges];
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = win.menu {
             layers.push(
@@ -5257,6 +5307,11 @@ impl App {
     /// the terminal canvases additionally need their caches cleared.
     fn apply_scheme(&self, scheme: colors::Scheme) {
         colors::set_scheme(scheme);
+        self.clear_pane_caches();
+    }
+
+    /// The terminal canvases are drawn again (colours or the opacity changed).
+    fn clear_pane_caches(&self) {
         for tab in self.windows().flat_map(|win| &win.tabs) {
             for (_, pane) in tab.panes.iter() {
                 pane.cache.clear();

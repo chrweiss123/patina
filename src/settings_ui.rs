@@ -132,6 +132,10 @@ pub enum Change {
     FontSize(f32),
     /// Interface size in percent.
     UiScale(u32),
+    /// Opacity of the terminal area in percent.
+    Opacity(u32),
+    /// Blur behind a see-through window.
+    Blur(bool),
     CursorShape(CursorShapeSetting),
     CursorBlink(bool),
     ScrollbackLines(u32),
@@ -196,6 +200,8 @@ impl Change {
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
+            Change::Opacity(value) => settings.appearance.background_opacity = value,
+            Change::Blur(value) => settings.appearance.blur = value,
             Change::Images(value) => settings.terminal.images = value,
             Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
@@ -957,6 +963,11 @@ mod tests {
                 Box::new(|s| s.terminal.copy_on_select = true),
             ),
             (
+                Change::Opacity(85),
+                Box::new(|s| s.appearance.background_opacity = 85),
+            ),
+            (Change::Blur(true), Box::new(|s| s.appearance.blur = true)),
+            (
                 Change::Images(false),
                 Box::new(|s| s.terminal.images = false),
             ),
@@ -1606,8 +1617,8 @@ mod tests {
         );
         assert_eq!(
             count(&appearance, focus::Kind::Adjust),
-            3,
-            "font choice, font size, interface size"
+            4,
+            "font choice, font size, interface size, background opacity"
         );
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(

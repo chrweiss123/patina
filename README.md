@@ -954,6 +954,22 @@ ignored. A scheme whose text, accent text, warning text or terminal colours fall
 below 4.5:1 is still used, with a warning in the notice. Symbolic links are not
 followed (a link is reported).
 
+### Transparency
+
+**Settings, Appearance, Background opacity** makes the terminal area
+see-through (30 to 100 %, `background_opacity`). Tabs, bars, menus and the gaps
+between panes stay opaque; text and coloured cell backgrounds (htop, mc) are
+drawn as usual. Light schemes stay more readable with a higher opacity.
+
+A window can only be see-through if it was created that way, so switching from
+opaque to see-through (and blur) takes effect after a restart of Patina; other
+values and going back to opaque apply at once. It needs a compositing desktop
+and the GPU renderer; the software renderer stays opaque.
+
+**Blur** behind the terminal (`blur`) is only offered by KDE Plasma on Wayland.
+GNOME (and X11 in general) does not offer it to applications, so the setting
+has no effect there.
+
 ## Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or
@@ -973,6 +989,8 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
 | Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop). − and + step by 10; a typed value applies on Enter or when the field is left (Escape or an invalid value keeps the old one) |
+| Appearance         | Background opacity     | 100 % (30 to 100 %): below 100 the terminal area is see-through, see [Transparency](#transparency) |
+| Appearance         | Blur behind the terminal | off / on (KDE Plasma on Wayland only)             |
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
@@ -980,6 +998,8 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Terminal           | Notify when long commands finish | on / off, and the minimum duration in seconds (10; 1 to 3600) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
 | Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](#userhost-in-the-prompt)) |
+| Terminal           | Show images            | on / off (kitty graphics, Sixel; see [Images](#images)) |
+| Terminal           | Also in ssh panes      | off / on (only with images on)                      |
 | Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](#recording-output)) |
 | Terminal           | Delete recordings after | off / 1 to 365 days (off; see [Recording output](#recording-output)) |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](#profiles)) |
@@ -1053,6 +1073,8 @@ scheme = "patina-dark"     # "system", a scheme id (see Colour schemes) or "cust
 # font_family = "DejaVu Sans Mono"   # unset = bundled JetBrains Mono
 font_size = 14.0           # 8 to 32; also the zoom level
 ui_scale = 100             # interface size in percent, 70 to 200
+background_opacity = 100   # terminal area in percent, 30 to 100 (below 100: see-through)
+blur = false               # blur behind a see-through window (KDE Plasma on Wayland only)
 
 [terminal]
 cursor_shape = "block"     # "block", "beam", "underline"

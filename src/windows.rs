@@ -713,6 +713,9 @@ impl App {
             decorations: false,
             // The close request is handled by the app so the layout is saved first.
             exit_on_close_request: false,
+            // See-through pane bodies need an alpha channel from the start (see `theme::surface`).
+            transparent: crate::theme::surface::window_transparent(),
+            blur: crate::theme::surface::window_blur(),
             platform_specific: iced::window::settings::PlatformSpecific {
                 application_id: "io.github.chrweiss123.Patina".to_owned(),
                 ..Default::default()
@@ -733,6 +736,20 @@ impl App {
     /// Every window has the same theme.
     pub(crate) fn theme_of(&self, _id: iced::window::Id) -> Theme {
         self.theme()
+    }
+
+    /// The clear colour of every window: none where the pane bodies let the desktop through
+    /// (the bars and gaps paint their own background then), else the window colour.
+    pub(crate) fn style_of(&self, _theme: &Theme) -> iced::theme::Style {
+        let t = crate::theme::tokens();
+        iced::theme::Style {
+            background_color: if crate::theme::surface::see_through() {
+                iced::Color::TRANSPARENT
+            } else {
+                t.window
+            },
+            text_color: t.text,
+        }
     }
 
     /// The view of the window `id`; its messages say which window they come from. A window
@@ -1418,6 +1435,41 @@ mod tests {
         assert_eq!(app.title_of(id), "build");
         let _ = app.view_of(id);
         let _ = app.view_of(iced::window::Id::unique());
+    }
+
+    #[test]
+    fn see_through_windows_are_created_with_an_alpha_channel() {
+        let theme = Theme::Dark;
+        let mut app = app();
+        // Opaque (the default): the window colour clears the window, no alpha channel.
+        crate::theme::surface::start(100, true);
+        let opaque = App::window_settings(Size::new(800.0, 600.0));
+        assert!(!opaque.transparent && !opaque.blur);
+        assert_eq!(
+            app.style_of(&theme).background_color,
+            crate::theme::tokens().window
+        );
+        // See-through: created with alpha (and blur when asked), cleared to nothing; the
+        // view (gap canvas, opaque bars) builds for a split tab too.
+        crate::theme::surface::start(80, true);
+        let clear = App::window_settings(Size::new(800.0, 600.0));
+        assert!(clear.transparent && clear.blur);
+        assert_eq!(
+            app.style_of(&theme).background_color,
+            iced::Color::TRANSPARENT
+        );
+        let id = iced::window::Id::unique();
+        app.w.window = Some(id);
+        let _ = app.view_of(id);
+        let _ = app.run_action(crate::keymap::Action::SplitBeside);
+        let _ = app.view_of(id);
+        // The setting back at 100 % in such a window: opaque again at once.
+        crate::theme::surface::set_opacity(100);
+        assert_eq!(
+            app.style_of(&theme).background_color,
+            crate::theme::tokens().window
+        );
+        crate::theme::surface::start(100, false);
     }
 
     // Stage-5 review findings.

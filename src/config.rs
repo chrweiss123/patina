@@ -43,6 +43,9 @@ pub const MAX_FONT_SIZE: f32 = 32.0;
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 pub const MAX_SCROLLBACK_LINES: u32 = 100_000;
 pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;
+/// Opacity of the terminal area in percent (`appearance.background_opacity`).
+pub const MIN_OPACITY: u32 = 30;
+pub const MAX_OPACITY: u32 = 100;
 pub const MIN_HOSTS_PER_TAB: u32 = 1;
 pub const MAX_HOSTS_PER_TAB: u32 = 64;
 pub const DEFAULT_HOSTS_PER_TAB: u32 = 12;
@@ -245,6 +248,13 @@ pub struct Appearance {
     /// Size of the interface (bars, buttons, dialogs) in percent; the terminal text
     /// has its own size. Clamped to `UI_SCALE_MIN..=UI_SCALE_MAX`.
     pub ui_scale: u32,
+    /// Opacity of the terminal area in percent; below `MAX_OPACITY` the desktop shows through
+    /// (bars and menus stay opaque, see `theme::surface_alpha`). Clamped to
+    /// `MIN_OPACITY..=MAX_OPACITY`.
+    pub background_opacity: u32,
+    /// Ask the desktop to blur what is behind a see-through window (only KDE Plasma on
+    /// Wayland offers it).
+    pub blur: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -450,6 +460,8 @@ impl Default for Appearance {
             font_family: None,
             font_size: DEFAULT_FONT_SIZE,
             ui_scale: UI_SCALE_DEFAULT,
+            background_opacity: MAX_OPACITY,
+            blur: false,
         }
     }
 }
@@ -536,6 +548,7 @@ impl Settings {
     pub fn clamped(mut self) -> Self {
         self.appearance.font_size = clamp_font_size(self.appearance.font_size);
         self.appearance.ui_scale = crate::theme::dim::clamp_ui_scale(self.appearance.ui_scale);
+        self.appearance.background_opacity = clamp_opacity(self.appearance.background_opacity);
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.min(MAX_SCROLLBACK_LINES);
         self.hosts.per_tab = self
             .hosts
@@ -558,6 +571,10 @@ impl Settings {
 }
 
 /// Limits a font size to the allowed range (NaN and infinity give the default).
+pub fn clamp_opacity(percent: u32) -> u32 {
+    percent.clamp(MIN_OPACITY, MAX_OPACITY)
+}
+
 pub fn clamp_font_size(size: f32) -> f32 {
     if size.is_finite() {
         size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
@@ -1318,6 +1335,26 @@ impl Reader<'_> {
                 };
                 true
             }
+            ("appearance", "background_opacity") => {
+                self.out.appearance.background_opacity = match value {
+                    Value::Int(percent) => {
+                        let clamped = percent.clamp(i64::from(MIN_OPACITY), i64::from(MAX_OPACITY));
+                        if clamped != percent {
+                            self.limited(&name, &clamped.to_string());
+                        }
+                        clamped as u32
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.appearance.background_opacity
+                    }
+                };
+                true
+            }
+            ("appearance", "blur") => {
+                self.out.appearance.blur = self.boolean(&name, &value, base.appearance.blur);
+                true
+            }
             ("terminal", "cursor_shape") => {
                 self.out.terminal.cursor_shape = self.choice(
                     &name,
@@ -1899,9 +1936,14 @@ pub fn serialize(settings: &Settings) -> String {
         float(clamp_font_size(settings.appearance.font_size))
     ));
     out.push_str(&format!(
-        "ui_scale = {}\n\n",
+        "ui_scale = {}\n",
         crate::theme::dim::clamp_ui_scale(settings.appearance.ui_scale)
     ));
+    out.push_str(&format!(
+        "background_opacity = {}\n",
+        clamp_opacity(settings.appearance.background_opacity)
+    ));
+    out.push_str(&format!("blur = {}\n\n", settings.appearance.blur));
 
     out.push_str("[terminal]\n");
     out.push_str(&format!(
@@ -2453,6 +2495,8 @@ mod tests {
         settings.appearance.font_family = Some("Fira \"Code\" \\ Mono".to_owned());
         settings.appearance.font_size = 12.5;
         settings.appearance.ui_scale = 130;
+        settings.appearance.background_opacity = 85;
+        settings.appearance.blur = true;
         settings.terminal.cursor_shape = CursorShapeSetting::Underline;
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
@@ -2513,7 +2557,9 @@ mod tests {
                 scheme: SchemeSetting::PatinaDark,
                 font_family: None,
                 font_size: 14.0,
-                ui_scale: 100
+                ui_scale: 100,
+                background_opacity: 100,
+                blur: false
             }
         );
         assert_eq!(settings.terminal.scrollback_lines, 10_000);
@@ -3109,6 +3155,43 @@ mod tests {
                 .appearance
                 .font_size,
             DEFAULT_FONT_SIZE
+        );
+    }
+
+    #[test]
+    fn background_opacity_is_read_limited_and_written() {
+        let report = parse("");
+        assert_eq!(report.settings.appearance.background_opacity, 100);
+        assert!(!report.settings.appearance.blur);
+        let report = parse("[appearance]\nbackground_opacity = 80\nblur = true\n");
+        assert_eq!(report.settings.appearance.background_opacity, 80);
+        assert!(report.settings.appearance.blur);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        // Out of range is cut to the limits, with a notice.
+        let report = parse("[appearance]\nbackground_opacity = 5\n");
+        assert_eq!(report.settings.appearance.background_opacity, MIN_OPACITY);
+        assert!(!report.notices.is_empty());
+        let report = parse("[appearance]\nbackground_opacity = 250\n");
+        assert_eq!(report.settings.appearance.background_opacity, MAX_OPACITY);
+        // A fraction, NaN or text is no valid value: the default stays.
+        for bad in ["0.8", "nan", "\"80 %\"", "-1"] {
+            let report = parse(&format!("[appearance]\nbackground_opacity = {bad}\n"));
+            let opacity = report.settings.appearance.background_opacity;
+            assert!(
+                opacity == 100 || (bad == "-1" && opacity == MIN_OPACITY),
+                "{bad}: {opacity}"
+            );
+            assert!(!report.notices.is_empty(), "{bad}");
+        }
+        let report = parse("[appearance]\nblur = \"yes\"\n");
+        assert!(!report.settings.appearance.blur && !report.notices.is_empty());
+        let text = serialize(&Settings::default());
+        assert!(text.contains("background_opacity = 100\n") && text.contains("blur = false\n"));
+        let mut settings = Settings::default();
+        settings.appearance.background_opacity = 3;
+        assert_eq!(
+            settings.clamped().appearance.background_opacity,
+            MIN_OPACITY
         );
     }
 
