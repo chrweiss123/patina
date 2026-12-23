@@ -86,9 +86,45 @@ pub fn sanitize_note(raw: &str) -> Option<String> {
     crate::cleantext::name(raw, MAX_NOTE_CHARS)
 }
 
-/// The key a note is found by: the host name without regard to case.
+/// The key a note is found by: the host name without regard to case (an IPv6 address with or
+/// without its brackets).
 pub fn note_key(host: &str) -> String {
-    host.to_ascii_lowercase()
+    host.strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host)
+        .to_ascii_lowercase()
+}
+
+/// The notes by host, for showing them beside the host (see `note_key`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notes(std::collections::HashMap<String, String>);
+
+impl Notes {
+    /// The notes as `clean_notes` keeps them (of two for one host, the first counts).
+    pub fn new(notes: &[HostNote]) -> Self {
+        let mut map = std::collections::HashMap::new();
+        for note in clean_notes(notes.to_vec()) {
+            map.entry(note_key(&note.host)).or_insert(note.text);
+        }
+        Self(map)
+    }
+
+    /// The note of `host` (a host name without a user).
+    pub fn get(&self, host: &str) -> Option<&str> {
+        self.0.get(&note_key(host)).map(String::as_str)
+    }
+}
+
+/// `text` cut to `max` characters for a narrow place, with "…" when something is left out
+/// (the whole text is then shown as its tooltip).
+pub fn shown_note(text: &str, max: usize) -> (String, bool) {
+    if text.chars().count() <= max {
+        return (text.to_owned(), false);
+    }
+    let mut shown: String = text.chars().take(max.saturating_sub(1)).collect();
+    shown.truncate(shown.trim_end().len());
+    shown.push('…');
+    (shown, true)
 }
 
 /// The notes as Patina keeps them: the host must be a valid host name (without a user) and
@@ -1067,6 +1103,28 @@ text = 'no host'
             .map(|n| note(&format!("h{n}"), "x"))
             .collect();
         assert_eq!(clean_notes(many).len(), MAX_NOTES);
+    }
+
+    #[test]
+    fn notes_are_found_by_host_without_regard_to_case() {
+        let notes = Notes::new(&[
+            note("Web01", "primary"),
+            note("web01", "a second one"),
+            note("[2001:db8::1]", "v6"),
+            note("-bad", "dropped"),
+            note("db1", " \u{202e}cut\nline "),
+        ]);
+        assert_eq!(notes.get("WEB01"), Some("primary"));
+        assert_eq!(notes.get("2001:DB8::1"), Some("v6"));
+        assert_eq!(notes.get("[2001:db8::1]"), Some("v6"));
+        assert_eq!(notes.get("db1"), Some("cut line"));
+        assert_eq!(notes.get("-bad"), None);
+        assert_eq!(notes.get("web02"), None);
+        assert_eq!(Notes::default().get("web01"), None);
+        assert_eq!(shown_note("short", 10), ("short".to_owned(), false));
+        assert_eq!(shown_note("abcd efgh", 6), ("abcd…".to_owned(), true));
+        assert_eq!(shown_note("äöüäöü", 6), ("äöüäöü".to_owned(), false));
+        assert_eq!(shown_note("äöüäöüx", 6), ("äöüäö…".to_owned(), true));
     }
 
     #[test]

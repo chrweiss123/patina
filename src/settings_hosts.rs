@@ -255,6 +255,8 @@ pub struct State {
     pub notes_error: Option<String>,
     /// "Saved", or the backup the save made.
     pub notes_notice: Option<String>,
+    /// The notes a save just wrote, for the application to show (see `take_saved_notes`).
+    saved_notes: Option<Vec<HostNote>>,
 }
 
 impl State {
@@ -295,6 +297,7 @@ impl State {
             notes_stored: Vec::new(),
             notes_error: None,
             notes_notice: None,
+            saved_notes: None,
         }
     }
 
@@ -319,6 +322,11 @@ impl State {
         self.reload_lists();
         self.reload_notes();
         self.notes_notice = None;
+    }
+
+    /// The notes the page wrote since the last call: the panes and the host picker show them.
+    pub fn take_saved_notes(&mut self) -> Option<Vec<HostNote>> {
+        self.saved_notes.take()
     }
 
     /// The typed notes differ from the stored ones.
@@ -574,6 +582,7 @@ impl State {
         match lists::set_notes(&path, self.notes_parsed.notes.clone()) {
             Ok(notice) => {
                 self.reload_notes();
+                self.saved_notes = Some(self.notes_stored.clone());
                 self.notes_notice =
                     Some(notice.unwrap_or_else(|| tr("Host notes saved.").to_owned()));
             }
@@ -1836,6 +1845,9 @@ mod tests {
         assert_eq!(state.notes.text().trim_end(), "a1 first\nb1 second");
         assert!(!state.notes_changed());
         assert_eq!(state.notes_notice.as_deref(), Some("Host notes saved."));
+        // The application gets the saved notes once.
+        assert_eq!(state.take_saved_notes(), Some(file.notes.clone()));
+        assert_eq!(state.take_saved_notes(), None);
         // Saving a list keeps the notes; Revert brings back what is stored.
         let _ = state.update(Msg::EditList("A".into()), &settings);
         let _ = state.update(Msg::EditorUser("root".into()), &settings);

@@ -75,12 +75,17 @@ pub struct Strip<'a, M> {
     /// The `user@host` of the newest prompt (see `userhost.rs`) and its pill colours.
     /// Only shown, never clickable.
     pub user_host: Option<(String, theme::PillKind)>,
+    /// The user's note about the pane's host (Settings → Hosts & Broadcast), shown last.
+    pub note: Option<&'a str>,
 }
 
+/// Longest note shown in the header row; a longer one ends in "…" and shows whole as its tooltip.
+pub const NOTE_CHARS: usize = 40;
+
 /// The header row above the terminal: pills first (broadcast, live, recording, maximised), then the
-/// name, then the prompt's `user@host`. Without pills the name itself is a pill (verdigris when
-/// focused); next to pills it is plain text, as in the drafts. While renaming, the input
-/// field takes the name's place. The row keeps its height either way.
+/// name, then the prompt's `user@host`, then the host's note. Without pills the name itself is a
+/// pill (verdigris when focused); next to pills it is plain text, as in the drafts. While
+/// renaming, the input field takes the name's place. The row keeps its height either way.
 pub fn strip<'a, M: Clone + 'a>(
     strip: Strip<'a, M>,
     on_rename: impl Fn(RenameMsg) -> M + 'a,
@@ -95,6 +100,7 @@ pub fn strip<'a, M: Clone + 'a>(
         maximised,
         drag,
         user_host,
+        note,
     } = strip;
     let with_pills = live
         || broadcast.is_some()
@@ -168,6 +174,18 @@ pub fn strip<'a, M: Clone + 'a>(
             .style(theme::pill_style(kind))
             .into(),
         );
+    }
+    if let Some(note) = note {
+        let (shown, cut) = crate::hosts::lists::shown_note(note, NOTE_CHARS);
+        let label = text(shown)
+            .size(theme::dim::font_caption())
+            .color(theme::tokens().text_tertiary)
+            .wrapping(text::Wrapping::None);
+        items.push(if cut {
+            crate::tip::tip(label, note.to_owned(), crate::tip::Position::Bottom)
+        } else {
+            label.into()
+        });
     }
     container(
         row(items)

@@ -44,6 +44,7 @@ mod menu;
 mod meter;
 mod meter_app;
 mod mouse_report;
+mod notes_app;
 mod notify;
 mod osc133;
 mod overlay;
@@ -428,6 +429,8 @@ struct Pane {
     /// Host the pane is connected to (opened through `open_hosts`; without the
     /// user). `live` is evaluated again from it when the live pattern changes.
     host: Option<String>,
+    /// The user's note about `host`, shown in the header row (see `notes_app.rs`).
+    note: Option<String>,
     /// Best-effort copy of the command line typed into this pane, fed with the
     /// bytes actually sent to it (see `guard::LineBuffer`).
     line: guard::LineBuffer,
@@ -839,6 +842,8 @@ struct App {
     launch_program: Option<Shell>,
     /// The host connections that failed (memory only, see `failures.rs`).
     failures: failures::Failures,
+    /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
+    host_notes: Arc<hosts::lists::Notes>,
 }
 
 /// The state the animations were last started from.
@@ -986,6 +991,8 @@ enum Message {
     HostDialog(hostdialog::Msg),
     /// Message from the host quick picker.
     Picker(picker::Msg),
+    /// The host notes were read again (see `notes_app.rs`).
+    HostNotes(Arc<hosts::lists::Notes>),
     /// Message from the command palette.
     Palette(palette::Msg),
     /// Message from the "Search in all panes" card.
@@ -1438,6 +1445,7 @@ impl App {
             #[cfg(test)]
             launch_program: None,
             failures: failures::Failures::default(),
+            host_notes: Arc::new(notes_app::read()),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -2738,6 +2746,7 @@ impl App {
             Message::Broadcast(message) => return self.broadcast_message(message),
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
+            Message::HostNotes(notes) => self.set_host_notes(&notes),
             Message::Palette(message) => return self.palette_message(message),
             Message::AllSearch(message) => return self.all_search_message(message),
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
@@ -3703,8 +3712,12 @@ impl App {
                 iced::widget::operation::AbsoluteOffset { x: 0.0, y },
             )
         });
+        let saved_notes = dialog.hosts.take_saved_notes();
         // The Plugins page shows the application's plugins (after it was chosen, too).
         self.plugin_page_refresh();
+        if let Some(notes) = saved_notes {
+            self.set_host_notes(&hosts::lists::Notes::new(&notes));
+        }
         let task = match outcome {
             settings_ui::Outcome::Nothing => Task::none(),
             settings_ui::Outcome::Close => self.close_settings(),
@@ -4877,6 +4890,7 @@ impl App {
                             .prompt
                             .header(&self.settings.broadcast.live_pattern, pane.live)
                             .filter(|_| show_user_host),
+                        note: pane.note.as_deref(),
                     },
                     move |msg| Message::Rename(id, msg),
                 );
@@ -6529,6 +6543,7 @@ impl App {
         pane.name = panename::sanitize_name(&member.title);
         pane.launched = true;
         pane.live = member.live;
+        pane.note = self.note_for(member.host.as_deref());
         pane.host = member.host;
         pane.launch = member.launch;
         Some(pane)
@@ -7301,6 +7316,7 @@ impl App {
             .or_else(|| panename::sanitize_name(&launch.title()));
         pane.launched = true;
         pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
+        pane.note = self.note_for(Some(launch.host.as_str()));
         pane.host = Some(launch.host.clone());
         pane.status = connection::Status::Disconnected;
         pane.launch = Some(launch);
@@ -7333,6 +7349,7 @@ impl App {
         if let Some(query) = query {
             picker.set_query(query);
         }
+        picker.set_notes(Arc::clone(&self.host_notes));
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.w.picker = Some(picker);
         let config::Hosts {
@@ -7347,7 +7364,12 @@ impl App {
             updater::blocking(move || picker::load(ssh_config, lists, history, teleport, extra)),
             move |result| Message::Picker(picker::Msg::Loaded(id, result)),
         );
-        Task::batch([iced::widget::operation::focus(search), load])
+        // A note edited by hand shows when the picker opens.
+        Task::batch([
+            iced::widget::operation::focus(search),
+            load,
+            notes_app::read_later(),
+        ])
     }
 
     /// Keys while the picker is open; none of them reaches a shell. `captured`:
@@ -8861,6 +8883,7 @@ impl Pane {
             status: connection::Status::Running,
             live: false,
             host: None,
+            note: None,
             line: guard::LineBuffer::new(),
             broadcast_excluded: false,
             connection: None,
@@ -8884,8 +8907,9 @@ impl Pane {
 
     /// Whether the header row above the canvas is shown: with a name or while
     /// renaming, for a live pane (its mark), while its output is recorded (the "REC"
-    /// pill), while its tab `broadcasting` (the broadcast pill), and once a prompt
-    /// showed a `user@host` (it stays, so the terminal does not change size with every prompt).
+    /// pill), while its tab `broadcasting` (the broadcast pill), once a prompt
+    /// showed a `user@host` (it stays, so the terminal does not change size with every prompt),
+    /// and while its host has a note.
     fn has_strip(&self, broadcasting: bool) -> bool {
         self.name.is_some()
             || self.rename.is_some()
@@ -8893,6 +8917,7 @@ impl Pane {
             || self.session.is_recording()
             || broadcasting
             || self.prompt.header_row()
+            || self.note.is_some()
     }
 
     /// Looks at the newest prompt after output (see `userhost.rs`); a changed label or pill

@@ -913,6 +913,11 @@ without a note, or for a host that already has one is named in red, and
 "Save notes" waits until every line is a note. Host names are matched without
 regard to case.
 
+A note shows in the header row of the host's panes (cut to 40 characters; the
+whole note is its tooltip) and in the host's row of the quick picker. It is
+only shown, never searched or sent anywhere. Saved notes show at once; a note
+edited by hand in `hosts.toml` shows when the quick picker opens next.
+
 A host list can be marked "Only on this device" in its editor (the list shows
 "This device"): an export of the settings leaves such lists out. Saving a list
 from the "Open hosts" dialog keeps that mark.
