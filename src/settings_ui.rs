@@ -505,7 +505,18 @@ impl State {
                 }
                 // Pending text edits go along, so this change does not undo them.
                 let base = self.flush_pending(current);
-                Outcome::Apply(change.applied_to(base.as_ref().unwrap_or(current)))
+                let base = base.as_ref().unwrap_or(current);
+                let change = match change {
+                    // The extras controls send all extras as the page showed them; the word
+                    // separators being typed (just flushed into `base`) are not in that copy.
+                    Change::Extras(mut next) => {
+                        next.word_separators
+                            .clone_from(&base.extras.word_separators);
+                        Change::Extras(next)
+                    }
+                    change => change,
+                };
+                Outcome::Apply(change.applied_to(base))
             }
             Message::Hosts(msg) => self
                 .hosts
@@ -970,6 +981,27 @@ mod tests {
             Outcome::Apply(new) => new,
             other => panic!("expected Apply, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_switch_right_after_typing_word_separators_keeps_them() {
+        let mut state = State::new();
+        let mut current = Settings::default();
+        current.extras.word_boundaries = crate::extras::WordBoundaries::Custom;
+        // Typed, and within the pause a switch of the same page (its copy has the old text).
+        let typed = state.update(
+            Message::Extras(settings_extras::Msg::Separators(",;".into())),
+            &current,
+            &Keymap::default(),
+        );
+        assert!(matches!(typed, Outcome::Nothing), "{typed:?}");
+        let switched = crate::extras::Extras {
+            visual_bell: true,
+            ..current.extras.clone()
+        };
+        let applied = apply(&mut state, Message::Set(Change::Extras(switched)), &current);
+        assert_eq!(applied.extras.word_separators, ",;");
+        assert!(applied.extras.visual_bell);
     }
 
     #[test]
