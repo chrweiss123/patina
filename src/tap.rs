@@ -1369,13 +1369,16 @@ mod tests {
         assert_eq!(world.waits, 0, "the reader never waited for the terminal");
     }
 
-    /// A sink whose "decoding" takes a while on another thread, as the real decoder's does.
-    struct SlowSink {
+    /// A sink whose "decoding" runs on another thread, as the real decoder's does, and ends
+    /// only when the test releases it.
+    struct GatedSink {
+        started: std::sync::mpsc::Sender<()>,
+        release: Option<std::sync::mpsc::Receiver<()>>,
         done: Arc<AtomicBool>,
         wake: Arc<AtomicBool>,
     }
 
-    impl Sink for SlowSink {
+    impl Sink for GatedSink {
         fn resolve(&mut self, _found: Found, _at: Instant, _place: bool) {}
         fn request_pass(&mut self) {
             self.wake.store(true, Ordering::SeqCst);
@@ -1388,12 +1391,15 @@ mod tests {
         }
         fn wait_for_terminal(&mut self) {}
         fn start_decode(&mut self, _cut: graphics::Cut) -> bool {
+            let release = self.release.take().expect("one image");
             let (done, wake) = (self.done.clone(), self.wake.clone());
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(300));
+                // Released by the test (or its sender is dropped when the test fails).
+                let _ = release.recv();
                 done.store(true, Ordering::SeqCst);
                 wake.store(true, Ordering::SeqCst);
             });
+            let _ = self.started.send(());
             true
         }
         fn finish_decode(&mut self, _place: bool) -> bool {
@@ -1404,10 +1410,14 @@ mod tests {
 
     #[test]
     fn the_gui_gets_the_terminal_while_an_image_decodes() {
+        // Only a loop that keeps its lease runs into this; no timing is measured.
+        const PATIENCE: Duration = Duration::from_secs(20);
         let mutex = Arc::new(FairMutex::new(()));
-        let finished = Arc::new(AtomicBool::new(false));
-        let thread = {
-            let (mutex, finished) = (mutex.clone(), finished.clone());
+        let done = Arc::new(AtomicBool::new(false));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let event_loop = {
+            let (mutex, done) = (mutex.clone(), done.clone());
             std::thread::spawn(move || {
                 let shared = graphics::Shared::with_limits(
                     graphics::PolicySetting::default(),
@@ -1415,21 +1425,23 @@ mod tests {
                     graphics::tests::counter(),
                 );
                 let wake = Arc::new(AtomicBool::new(false));
-                let sink = SlowSink {
-                    done: Arc::new(AtomicBool::new(false)),
+                let sink = GatedSink {
+                    started: started_tx,
+                    release: Some(release_rx),
+                    done,
                     wake: wake.clone(),
                 };
                 let pipe = Pipe(VecDeque::from([b"\x1bPq#1~\x1b\\rest".to_vec()]));
                 let mut reader =
                     TapReader::new(pipe, sink).with_scanner(Scanner::with_images(shared));
                 // `EventLoop` in the core, reduced: a pass whenever the PTY or a wake-up asks.
-                let started = Instant::now();
+                let begun = Instant::now();
                 while !reader.inner.0.is_empty()
                     || !reader.pending.is_empty()
                     || reader.gate != Gate::Open
                     || wake.load(Ordering::SeqCst)
                 {
-                    assert!(started.elapsed() < Duration::from_secs(10));
+                    assert!(begun.elapsed() < 4 * PATIENCE, "the loop never ended");
                     let lease = mutex.lease();
                     // The terminal is always free here, so every read is parsed at once.
                     let mut buf = [0u8; FULL];
@@ -1449,24 +1461,32 @@ mod tests {
                     drop(lease);
                     std::thread::sleep(Duration::from_millis(1));
                 }
-                finished.store(true, Ordering::SeqCst);
             })
         };
-        // The GUI locks the terminal (fairly, as it does) while the image decodes.
-        std::thread::sleep(Duration::from_millis(50));
+        started_rx
+            .recv_timeout(PATIENCE)
+            .expect("the image started decoding");
+        // The decode cannot end before `release_tx` sends, so every lock below happens while
+        // it is pending. A loop that kept its lease meanwhile would make `lock` wait forever.
         for _ in 0..5 {
-            let asked = Instant::now();
-            drop(mutex.lock());
+            let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+            let gui = {
+                let mutex = mutex.clone();
+                std::thread::spawn(move || {
+                    drop(mutex.lock());
+                    let _ = locked_tx.send(());
+                })
+            };
             assert!(
-                asked.elapsed() < Duration::from_millis(100),
-                "the GUI waited {:?}",
-                asked.elapsed()
+                locked_rx.recv_timeout(PATIENCE).is_ok(),
+                "the GUI did not get the terminal while the image decoded"
             );
-            std::thread::sleep(Duration::from_millis(20));
+            gui.join().unwrap();
         }
-        assert!(!finished.load(Ordering::SeqCst), "still decoding meanwhile");
-        thread.join().unwrap();
-        assert!(finished.load(Ordering::SeqCst));
+        assert!(!done.load(Ordering::SeqCst), "still decoding meanwhile");
+        release_tx.send(()).unwrap();
+        event_loop.join().unwrap();
+        assert!(done.load(Ordering::SeqCst));
     }
 
     #[test]
