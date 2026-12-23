@@ -3814,6 +3814,7 @@ mod tests {
         assert_eq!(report.settings, settings);
         // The layout list is not in the config file, only the start layout's name.
         settings.layouts.list.push(crate::layouts::SavedLayout {
+            windows: Vec::new(),
             id: crate::layouts::LayoutId::fresh(),
             name: "Work".into(),
             active: 0,

@@ -14,4 +14,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "There are already {count} windows.",
         "Es sind schon {count} Fenster offen.",
     ),
+    ("{count} windows", "{count} Fenster"),
+    (
+        "window numbers out of order",
+        "Fensternummern nicht der Reihe nach",
+    ),
+    (
+        "Save all windows as layout…",
+        "Alle Fenster als Layout speichern…",
+    ),
+    ("Windows", "Fenster"),
 ];

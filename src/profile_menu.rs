@@ -443,6 +443,7 @@ mod tests {
             profile: None,
         };
         let layout = |name: &str, tabs: usize| SavedLayout {
+            windows: Vec::new(),
             id: crate::layouts::LayoutId::fresh(),
             name: name.to_owned(),
             active: 0,

@@ -1124,10 +1124,13 @@ impl App {
             log::info!("start: the start layout is missing; starting without it");
             app.add_notice(notice);
         }
+        let mut start_windows = Task::none();
         if let Some(layout) = &start_layout {
-            app.restore_tabs(&layout.to_snapshot(), size);
+            let snapshot = layout.to_snapshot();
+            let restored = app.restore_tabs(&snapshot, size);
             app.mark_layout_tabs(0, layout.id);
-            log::info!("start layout opened: {} tab(s)", app.w.tabs.len());
+            log::info!("start layout opened: {} tab(s)", restored.len());
+            start_windows = app.restore_windows(0, &restored, &snapshot);
         }
         let snapshot = restore
             .then(|| app.state_file.as_deref().and_then(session_state::load))
@@ -1170,7 +1173,10 @@ impl App {
         // Programs are told about focus changes from now on, not about the start.
         app.focus_reported = app.focus_holder();
         app.booted = true;
-        (app, Task::batch([Task::stream(events), windows]))
+        (
+            app,
+            Task::batch([Task::stream(events), start_windows, windows]),
+        )
     }
 
     /// Rebuilds the remembered tabs, split layouts and panes. A plain pane gets a
@@ -3090,7 +3096,7 @@ impl App {
         match message {
             profile_menu::Message::Close | profile_menu::Message::Scroll(_) => {}
             profile_menu::Message::Choose(name) => self.new_tab_with(Some(&name)),
-            profile_menu::Message::OpenLayout(name) => self.open_layout(&name),
+            profile_menu::Message::OpenLayout(name) => return self.open_layout(&name),
         }
         Task::none()
     }
@@ -5289,7 +5295,8 @@ impl App {
         if tab.group.take().is_some() {
             tab.title = None;
         }
-        let Some(first) = self.append_snapshot(&session_state::Snapshot::new(0, vec![tab])) else {
+        let Some((first, _)) = self.append_snapshot(&session_state::Snapshot::new(0, vec![tab]))
+        else {
             return;
         };
         // Right beside the original, so also in its area (pinned or not).
@@ -5299,20 +5306,23 @@ impl App {
     }
 
     /// Appends the tabs of `snapshot` (restored like the session) and points `active` at its
-    /// active tab. Returns the index of the first new tab; `None` when none started (then
-    /// `active` stays).
-    fn append_snapshot(&mut self, snapshot: &session_state::Snapshot) -> Option<usize> {
+    /// active tab. Returns the index of the first new tab and the snapshot index of every new
+    /// tab; `None` when none started (then `active` stays).
+    fn append_snapshot(
+        &mut self,
+        snapshot: &session_state::Snapshot,
+    ) -> Option<(usize, Vec<usize>)> {
         let size = grid_size_of(&self.focused().session);
         let before = self.w.tabs.len();
         let active = self.w.active;
-        self.restore_tabs(snapshot, size);
+        let restored = self.restore_tabs(snapshot, size);
         if self.w.tabs.len() == before {
             self.w.active = active;
             return None;
         }
         // `restore_tabs` points `active` at the snapshot's active tab (if that one started).
         self.w.active = self.w.active.max(before);
-        Some(before)
+        Some((before, restored))
     }
 
     /// Opens the inline name field of tab `id` (and puts the keyboard focus into it).
@@ -6766,6 +6776,7 @@ impl App {
             profiles: self.profile_choices(),
             snippets,
             show_hidden_snippets: self.w.snippets_show_hidden,
+            several_windows: self.window_count() > 1,
             layouts: self
                 .settings
                 .layouts
@@ -6949,12 +6960,10 @@ impl App {
                 self.w.snippets_show_hidden = on;
                 Task::none()
             }
-            Command::OpenLayout(name) => {
-                self.open_layout(&name);
-                Task::none()
-            }
-            Command::SaveTabAsLayout => self.save_as_layout(false),
-            Command::SaveWindowAsLayout => self.save_as_layout(true),
+            Command::OpenLayout(name) => self.open_layout(&name),
+            Command::SaveTabAsLayout => self.save_as_layout(LayoutScope::Tab),
+            Command::SaveWindowAsLayout => self.save_as_layout(LayoutScope::Window),
+            Command::SaveAllWindowsAsLayout => self.save_as_layout(LayoutScope::AllWindows),
             Command::NewTabWithProfile(name) => {
                 self.new_tab_with(Some(&name));
                 Task::none()
@@ -6985,32 +6994,44 @@ impl App {
     }
 }
 
-/// Saved layouts (see `layouts.rs`): opening one, saving the tab or the window as one.
+/// What "Save … as layout" saves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LayoutScope {
+    Tab,
+    Window,
+    AllWindows,
+}
+
+/// Saved layouts (see `layouts.rs`): opening one, saving the tab, the window or all windows as one.
 impl App {
-    /// Opens the tabs of the layout `name` after the ones there are and shows its active tab.
-    /// They are restored like the session: host panes come back disconnected.
-    fn open_layout(&mut self, name: &str) {
+    /// Opens the tabs of the layout `name` after the ones there are and shows its active tab;
+    /// the tabs of its other windows (a layout of several windows) open in new windows. They are
+    /// restored like the session: host panes come back disconnected.
+    fn open_layout(&mut self, name: &str) -> Task<Message> {
         let Some(layout) = self.settings.layouts.get(name) else {
             self.add_notice(i18n::fill(
                 tr("The layout “{name}” no longer exists."),
                 &[("name", &palette_entries::plain(name))],
             ));
-            return;
+            return Task::none();
         };
         let id = layout.id;
-        let Some(first) = self.append_snapshot(&layout.to_snapshot()) else {
+        let snapshot = layout.to_snapshot();
+        let Some((first, restored)) = self.append_snapshot(&snapshot) else {
             self.add_notice(i18n::fill(
                 tr("The layout “{name}” could not be opened: none of its panes started."),
                 &[("name", &palette_entries::plain(name))],
             ));
-            return;
+            return Task::none();
         };
         // Opened by hand, the start layout's tabs are its tabs too ("Both" leaves them out
         // of the session, else they would come back twice).
         self.mark_layout_tabs(first, id);
+        let windows = self.restore_windows(first, &restored, &snapshot);
         // Its pinned tabs join the pinned ones at the left.
         self.pinned_first();
         self.select_tab(self.w.active);
+        windows
     }
 
     /// Marks the tabs from `first` on as tabs of the layout `id`.
@@ -7042,19 +7063,28 @@ impl App {
         self.w.active = shown.and_then(|id| self.tab_index(id)).unwrap_or(0);
     }
 
-    /// "Save tab as layout…" and "Save window as layout…": adds a layout of the visible tab or of
-    /// all tabs under a free name and shows it in the settings, with the cursor in its name.
-    fn save_as_layout(&mut self, whole_window: bool) -> Task<Message> {
+    /// "Save tab as layout…", "Save window as layout…" and "Save all windows as layout…": adds a
+    /// layout of the visible tab, of all tabs of the window or of all windows under a free name
+    /// and shows it in the settings, with the cursor in its name.
+    fn save_as_layout(&mut self, scope: LayoutScope) -> Task<Message> {
         let snapshot = self.window_snapshot();
-        let (base, active, tabs) = if whole_window {
-            (tr("Window").to_owned(), snapshot.active, snapshot.tabs)
-        } else {
-            let tab = snapshot.tabs.into_iter().nth(snapshot.active);
-            (Self::tab_label(self.tab()), 0, tab.into_iter().collect())
+        let layout = match scope {
+            LayoutScope::Tab => {
+                let tab = snapshot.tabs.into_iter().nth(snapshot.active);
+                let tabs: Vec<_> = tab.into_iter().collect();
+                layouts::SavedLayout::from_tabs(Self::tab_label(self.tab()), 0, &tabs)
+            }
+            LayoutScope::Window => layouts::SavedLayout::from_tabs(
+                tr("Window").to_owned(),
+                snapshot.active,
+                &snapshot.tabs,
+            ),
+            LayoutScope::AllWindows => {
+                layouts::SavedLayout::from_snapshot(tr("Windows").to_owned(), &self.snapshot())
+            }
         };
         let mut settings = self.settings.clone();
-        let added = layouts::SavedLayout::from_tabs(base, active, &tabs)
-            .and_then(|layout| settings.layouts.add(layout));
+        let added = layout.and_then(|layout| settings.layouts.add(layout));
         let index = match added {
             Ok(index) => index,
             Err(problem) => {
@@ -7065,10 +7095,14 @@ impl App {
         // The saved tabs are the layout's tabs now: made the start layout under "Both", they
         // come from it at the next start (and not from the session as well).
         let id = settings.layouts.list[index].id;
-        if whole_window {
-            self.mark_layout_tabs(0, id);
-        } else if let Some(tab) = self.w.tabs.get_mut(self.w.active) {
-            tab.layouts.push(id);
+        match scope {
+            LayoutScope::Tab => {
+                if let Some(tab) = self.w.tabs.get_mut(self.w.active) {
+                    tab.layouts.push(id);
+                }
+            }
+            LayoutScope::Window => self.mark_layout_tabs(0, id),
+            LayoutScope::AllWindows => self.for_each_window(|app| app.mark_layout_tabs(0, id)),
         }
         let saved = self.update_message(Message::SettingsChanged(settings));
         self.open_settings();
@@ -17713,6 +17747,7 @@ mod tests {
 
     fn layout_of(name: &str, cwd: &str, tabs: &[&str]) -> layouts::SavedLayout {
         layouts::SavedLayout {
+            windows: Vec::new(),
             id: layouts::LayoutId::fresh(),
             name: name.to_owned(),
             active: tabs.len() - 1,
@@ -17831,7 +17866,7 @@ mod tests {
         layout.tabs[0].options.protected = true;
         layout.tabs[1].options.color = Some(session_state::TabColor::Copper);
         app.settings.layouts.list.push(layout);
-        app.open_layout("Pins");
+        let _ = app.open_layout("Pins");
         let shown: Vec<(Option<&str>, bool)> = app
             .w
             .tabs
@@ -18110,7 +18145,7 @@ mod tests {
             settings(OnStart::Session, "Morning"),
         );
         assert_eq!(tab_titles(&app), [Some("Rest")]);
-        app.open_layout("Morning");
+        let _ = app.open_layout("Morning");
         let mut both = app.settings.clone();
         both.general.on_start = OnStart::Both;
         let _ = app.update(Message::SettingsChanged(both));

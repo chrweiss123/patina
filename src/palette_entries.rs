@@ -109,6 +109,8 @@ pub enum Command {
     SaveTabAsLayout,
     /// Save all tabs of the window as a new layout.
     SaveWindowAsLayout,
+    /// Save the tabs of all windows as a new layout of several windows.
+    SaveAllWindowsAsLayout,
     /// Switch to the colour scheme with this id (`system` follows the desktop); the same as choosing it in the settings.
     SetScheme(String),
     /// Something from the menu of the visible tab (pin, protect, colour, duplicate, close
@@ -211,6 +213,8 @@ pub struct Snapshot<'a> {
     pub snippets: Vec<SnippetInfo>,
     /// List the snippets that do not fit the focused pane too (dimmed).
     pub show_hidden_snippets: bool,
+    /// More than one window is open.
+    pub several_windows: bool,
     /// The saved layouts, in the user's order.
     pub layouts: Vec<LayoutInfo>,
     /// The colour scheme setting in use (marked in the list of schemes).
@@ -568,7 +572,15 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Save window as layout…",
             Command::SaveWindowAsLayout,
         ),
+        (
+            "layout:save-windows",
+            "Save all windows as layout…",
+            Command::SaveAllWindowsAsLayout,
+        ),
     ] {
+        if command == Command::SaveAllWindowsAsLayout && !snapshot.several_windows {
+            continue;
+        }
         out.push(PaletteEntry {
             dimmed: false,
             id: id.to_owned(),
@@ -775,6 +787,7 @@ mod tests {
                 },
             ],
             show_hidden_snippets: false,
+            several_windows: false,
             layouts: vec![LayoutInfo {
                 name: "Ops".into(),
                 hint: "2 tabs, 3 panes".into(),
@@ -1302,6 +1315,13 @@ mod tests {
         assert_eq!(found[1].command, Command::SaveTabAsLayout);
         assert_eq!(found[2].command, Command::SaveWindowAsLayout);
         assert!(found[0].secondary_texts().contains(&"Saved layout"));
+        // With several windows, all of them can be saved as one layout.
+        let several = build(&Snapshot {
+            several_windows: true,
+            ..snapshot(&keymap)
+        });
+        assert!(several.iter().any(|entry| entry.id == "layout:save-windows"
+            && entry.command == Command::SaveAllWindowsAsLayout));
         // After the snippets, before the tabs.
         let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
         let first = order.iter().position(|kind| *kind == Kind::Layout).unwrap();

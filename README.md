@@ -111,6 +111,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Shortcut                | Action                                         | Id              |
 |-------------------------|------------------------------------------------|-----------------|
 | Ctrl+Shift+T            | New tab (default [profile](#profiles))         | `new_tab`       |
+| Ctrl+Shift+M            | New [window](#windows)                         | `new_window`    |
 | Ctrl+PageDown           | Next tab                                       | `next_tab`      |
 | Ctrl+PageUp             | Previous tab                                   | `prev_tab`      |
 | Ctrl+Shift+PageUp       | Move tab left                                  | `move_tab_left` |
@@ -207,7 +208,8 @@ cancels.
   group or broadcasting tab, red for a tab with live hosts (red wins).
 - Drag a tab to move it (Esc cancels). Double click (or Ctrl+F2) renames it;
   an empty name brings the automatic title back. Right click opens the tab menu:
-  rename, colour, pin, protect, duplicate, close others / to the right, close.
+  rename, colour, pin, protect, duplicate, move to a new or another
+  [window](#windows), close others / to the right, close.
   Pinned tabs stay narrow at the left and only move among each other. A
   protected tab (lock icon) asks before it closes, also when its shell exits
   or the window closes. Duplicating copies the layout, directories and
@@ -588,24 +590,42 @@ profiles = ["Work"]                        # shell panes of a profile
 local = true                               # panes without a remote host
 ```
 
+## Windows
+
+* Ctrl+Shift+M or "New window" in the command palette opens another window
+  (at most 16) with a fresh tab in the directory of the focused pane.
+* To move a tab to another window, use the tab menu ("Move to new window",
+  "Move to window 2", …) or drag the tab out of the tab bar: dropped on another
+  Patina window it joins the tabs there, dropped anywhere else it opens in a new
+  window. A moved tab leaves its host group and its broadcast stops: broadcast
+  never spans windows. On Wayland the compositor decides whether Patina sees
+  where a tab was dropped; if not, the tab opens in a new window.
+* The close button of a window closes it with its tabs (protected tabs ask
+  first). Patina ends with its last window.
+* The settings open in the window they were called from and apply to all
+  windows.
+* The [session](#session) keeps every window with its tabs and size.
+
 ## Saved layouts
 
-A layout is a tab or a whole window kept under a name: its tabs, splits with
+A layout is a tab, a whole window or all windows kept under a name: its tabs, splits with
 their ratios, and per pane the working directory, name and profile, plus the
 tab names and tab options. Host panes keep only host, user and ssh or tsh.
 
 * Save one from the [command palette](#command-palette): "Save tab as
-  layout…" or "Save window as layout…". The settings then show it under
+  layout…", "Save window as layout…" or, with several windows, "Save all
+  windows as layout…". The settings then show it under
   **Settings, Layouts**, with the cursor in its name.
 * Open one from the palette ("Open layout: …") or the menu at "+". Its tabs
-  are added after the ones there are. Host panes open disconnected and show
+  are added after the ones there are; the tabs of its other windows open in
+  new windows. Host panes open disconnected and show
   "Connect"; nothing connects by itself.
-* **Settings, Layouts**: rename, delete (asks first), and choose what the
-  first window opens **on start**: the last session (default), a start layout,
+* **Settings, Layouts**: rename, delete (asks first), and choose what
+  Patina opens **on start**: the last session (default), a start layout,
   or both (the start layout, then the other tabs of the last session). With
   both, the start layout's tabs open as saved at every start: changes in them
-  are kept only by saving the layout again. A second window always starts with
-  one fresh tab.
+  are kept only by saving the layout again. A second Patina started while one
+  runs always starts with one fresh tab.
 * They live in `$XDG_CONFIG_HOME/patina/layouts.toml` (mode 600, written
   atomically; at most 100 layouts, 64 tabs and 256 panes each); the start
   layout is `general.on_start` and `general.start_layout` in `config.toml`.
@@ -635,6 +655,9 @@ connect = "ssh"               # or "tsh"
 
 [[layout.tab.pane]]
 profile = "Work"
+
+[[layout.tab]]
+window = 2                    # only in layouts of several windows: 1, 2, … in order
 ```
 
 ## Groups and broadcast
@@ -1079,7 +1102,8 @@ protection.
 
 ## Session
 
-Patina remembers the tabs (order and active tab), the split layout including
+Patina remembers the windows (size and maximised), their tabs (order and
+active tab), the split layout including
 the divider ratios, the working directory, name and profile name of each pane, and the
 title of group tabs (see [Groups and broadcast](#groups-and-broadcast)).
 Screen contents are never saved.
@@ -1099,11 +1123,16 @@ the next start it is restored if "Restore session" is on. A directory that no
 longer exists falls back to your home directory; an unreadable or foreign
 file is ignored and a single fresh tab opens. Closing the last pane with
 `exit` does not overwrite the saved session with an empty one. Only the first
-Patina window restores and saves the session (a lock file `session.json.lock`
-next to it tells them apart); a second window started while it runs opens a
+Patina process restores and saves the session (a lock file `session.json.lock`
+next to it tells them apart); a second Patina started while it runs opens a
 single fresh tab and leaves the saved session alone. Up to 256 tabs
 are restored; a tab with more than 256 panes or splits nested deeper than 100
 levels is left out.
+
+Closing windows one after another removes them from the session one after
+another, as in a browser: the next start brings back the windows that were
+open when the last one closed. Versions before 0.8 open all saved tabs in one
+window.
 
 ## Languages
 

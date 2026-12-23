@@ -287,11 +287,12 @@ impl App {
                 continue;
             }
             let part = &parts[window];
-            if window == 0 || self.w.tabs.is_empty() {
+            // Without room for another window, the tabs join the first one.
+            if window == 0 || self.w.tabs.is_empty() || self.window_count() >= MAX_WINDOWS {
                 // Into the first window: `active` points at its shown tab already (or else
                 // at that of the window whose tabs take its place).
                 let shown = shown_of(window, &tabs);
-                if window > 0 {
+                if window > 0 && self.w.tabs.len() == first {
                     self.w.active = first + shown;
                 }
                 self.w.tabs.extend(tabs.into_iter().map(|(_, tab)| tab));
@@ -308,7 +309,7 @@ impl App {
         if self.w.active >= self.w.tabs.len() {
             self.w.active = 0;
         }
-        log::info!("session: {} window(s) restored", self.window_count());
+        log::info!("windows restored: {} open", self.window_count());
         Task::batch(tasks)
     }
 
@@ -1034,6 +1035,33 @@ mod tests {
         assert_eq!(app.window_count(), 1);
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(!text.contains("windows"), "{text}");
+    }
+
+    #[test]
+    fn all_windows_are_saved_as_one_layout_and_open_again() {
+        let (mut app, first, second) = two_windows();
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let _ = app.run_command(crate::palette_entries::Command::SaveAllWindowsAsLayout);
+        let layout = app.settings.layouts.list.last().cloned().unwrap();
+        assert_eq!(layout.name, "Windows");
+        assert_eq!(layout.windows, [1, 2]);
+        assert!(app
+            .windows()
+            .flat_map(|win| &win.tabs)
+            .all(|tab| tab.layouts.contains(&layout.id)));
+        // Opened: the first window's tabs join the current window, the others open new windows.
+        app.make_acting(first);
+        app.make_current(first);
+        let _ = app.open_layout(&layout.name);
+        assert_eq!(app.window_count(), 3);
+        assert_eq!(app.w.key, first);
+        assert_eq!(app.w.tabs.len(), 2);
+        assert_eq!(tab_ids(&app, second).len(), 2);
+        let third = app.window_keys()[2];
+        assert_eq!(tab_ids(&app, third).len(), 2);
+        assert!(app.win(third).unwrap().window.is_some());
+        // The session has all three windows.
+        assert_eq!(app.snapshot().window_counts(), [2, 2, 2]);
     }
 
     fn pane_ids(app: &App, key: WinKey, tab: TabId) -> Vec<PaneId> {
