@@ -124,6 +124,7 @@ mod patina {
 
 pub(crate) use patina::*;
 
+mod broadcasting;
 mod files;
 mod images;
 mod input;
@@ -131,6 +132,7 @@ mod plugin_files;
 mod readings;
 mod stream;
 
+pub use broadcasting::{broadcast_filter, compare_output};
 pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};

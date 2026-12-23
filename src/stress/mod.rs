@@ -18,6 +18,7 @@
 //! debug build: `PATINA_STRESS_SCALE=0.05 cargo test stress:: -- --ignored --test-threads=1`.
 //! `PATINA_STRESS_REPORT=<file>` appends one JSON line per scenario.
 
+mod broadcast;
 mod draw;
 mod images;
 mod mem;
@@ -649,6 +650,7 @@ stress_test!(many_windows, windows);
 stress_test!(image_flood, images);
 stress_test!(plugin_load, plugins);
 stress_test!(meter_half_second, meter);
+stress_test!(broadcast_many, broadcast);
 
 use output::{binary as output_binary, long as output_long, structured as output_structured};
 

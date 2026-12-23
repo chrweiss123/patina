@@ -1,0 +1,5 @@
+*-live-*,dns-*
+dns-live-01	dns-live-01
+web01	Web One
+Root@DNS-LIVE-02.	
+[fe80::1]	local

@@ -46,11 +46,12 @@ pub fn parse_patterns(text: &str) -> (Vec<String>, usize) {
         .split(|c: char| c == ',' || c.is_whitespace())
         .filter(|item| !item.is_empty())
     {
-        if !snippet_scope::pattern_ok(item) {
+        // Checked as kept: lowercase can be longer (`İ` becomes two characters).
+        let item = item.to_lowercase();
+        if !snippet_scope::pattern_ok(&item) {
             rejected += 1;
             continue;
         }
-        let item = item.to_lowercase();
         if patterns.contains(&item) {
             continue;
         }
@@ -196,5 +197,8 @@ mod tests {
         let (patterns, rejected) = parse_patterns(&many);
         assert_eq!((patterns.len(), rejected), (MAX_PATTERNS, 1));
         assert_eq!(patterns.last().map(String::as_str), Some("h31"));
+        // The limit holds for the pattern as kept: `İ` is two characters in lowercase.
+        let dotted = "\u{130}".repeat(snippet_scope::MAX_PATTERN_CHARS);
+        assert_eq!(parse_patterns(&dotted), (Vec::new(), 1));
     }
 }

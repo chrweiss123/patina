@@ -265,7 +265,10 @@ pub fn normalise(text: &str, own: &Own, options: Options) -> String {
         if index > 0 {
             out.push('\n');
         }
-        let chars: Vec<char> = line.chars().collect();
+        // Blanks first, so a rule never sees a run of them that a second pass would not.
+        let mut blanks_collapsed = String::with_capacity(line.len());
+        collapse_blanks(&line.chars().collect::<Vec<_>>(), &mut blanks_collapsed);
+        let chars: Vec<char> = blanks_collapsed.chars().collect();
         let named = replace_own(&chars, own);
         let scanned = scan(&named, options);
         collapse_blanks(&scanned, &mut out);
@@ -287,9 +290,17 @@ fn placeholder_end(line: &[char], at: usize) -> Option<usize> {
     (inner > 0 && line.get(at + 1 + inner) == Some(&CLOSE)).then_some(at + inner + 2)
 }
 
-/// The characters of host and user names, for the boundaries of a name.
+/// The characters of host and user names, for the boundaries of a name. A placeholder
+/// counts as a word.
 fn is_name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+    is_word(c) || c == '_' || c == '-'
+}
+
+/// A letter or digit, or the end of a placeholder: what a token must not follow. The rules
+/// look at what came out so far (not at what was there before a placeholder replaced it),
+/// so normalising twice decides the same.
+fn is_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == OPEN || c == CLOSE
 }
 
 /// Whether `word` (lowercase) is at `at`, ignoring case.
@@ -315,7 +326,7 @@ fn replace_own(line: &[char], own: &Own) -> Vec<char> {
             i = end;
             continue;
         }
-        let prev = i.checked_sub(1).map(|p| line[p]);
+        let prev = out.last().copied();
         if !prev.is_some_and(is_name_char) {
             let name = own.names.iter().find(|name| {
                 word_at(line, i, name)
@@ -327,7 +338,7 @@ fn replace_own(line: &[char], own: &Own) -> Vec<char> {
                 continue;
             }
         }
-        if !prev.is_some_and(|p| p.is_ascii_alphanumeric() || p == '.' || p == ':') {
+        if !prev.is_some_and(|p| is_word(p) || p == '.' || p == ':') {
             let ip = own
                 .ips
                 .iter()
@@ -349,8 +360,8 @@ fn replace_own(line: &[char], own: &Own) -> Vec<char> {
 fn token_ends(line: &[char], at: usize) -> bool {
     match line.get(at) {
         None => true,
-        Some(c) if c.is_ascii_alphanumeric() => false,
-        Some('.' | ':') => !line.get(at + 1).is_some_and(|c| c.is_ascii_alphanumeric()),
+        Some(c) if is_word(*c) => false,
+        Some('.' | ':') => !line.get(at + 1).is_some_and(|c| is_word(*c)),
         Some(_) => true,
     }
 }
@@ -379,7 +390,7 @@ fn scan(line: &[char], options: Options) -> Vec<char> {
             continue;
         }
         let c = line[i];
-        let prev = i.checked_sub(1).map(|p| line[p]);
+        let prev = out.last().copied();
         let after_digit = prev.is_some_and(|p| p.is_ascii_digit());
         if c.is_ascii_digit() && !after_digit {
             if let Some(len) = iso_date(line, i) {
@@ -388,7 +399,7 @@ fn scan(line: &[char], options: Options) -> Vec<char> {
                 continue;
             }
         }
-        if c.is_ascii_alphabetic() && !prev.is_some_and(|p| p.is_ascii_alphanumeric()) {
+        if c.is_ascii_alphabetic() && !prev.is_some_and(is_word) {
             if let Some(len) = weekday_date(line, i).or_else(|| month_date(line, i)) {
                 push_str(&mut out, DATE);
                 i += len;
@@ -414,7 +425,7 @@ fn scan(line: &[char], options: Options) -> Vec<char> {
         }
         if options.ips
             && (c.is_ascii_hexdigit() || c == ':')
-            && !prev.is_some_and(|p| p.is_ascii_alphanumeric() || p == '.' || p == ':')
+            && !prev.is_some_and(|p| is_word(p) || p == '.' || p == ':')
         {
             if let Some(len) = ipv4(line, i).or_else(|| ipv6(line, i)) {
                 push_str(&mut out, IP);
@@ -429,10 +440,7 @@ fn scan(line: &[char], options: Options) -> Vec<char> {
                 continue;
             }
         }
-        if options.numbers
-            && c.is_ascii_digit()
-            && !prev.is_some_and(|p| p.is_ascii_alphanumeric() || p == '_')
-        {
+        if options.numbers && c.is_ascii_digit() && !prev.is_some_and(|p| is_word(p) || p == '_') {
             let mut len = digits(line, i, 1, usize::MAX).unwrap_or(1);
             if line.get(i + len) == Some(&'.') && digit(line, i + len + 1) {
                 len += 1 + digits(line, i + len + 1, 1, usize::MAX).unwrap_or(0);
@@ -486,11 +494,7 @@ fn time(line: &[char], at: usize) -> Option<usize> {
         return None;
     }
     match line.get(at + len) {
-        Some('Z')
-            if !line
-                .get(at + len + 1)
-                .is_some_and(|c| c.is_ascii_alphanumeric()) =>
-        {
+        Some('Z') if !line.get(at + len + 1).is_some_and(|c| is_word(*c)) => {
             len += 1;
         }
         Some('+' | '-') => {
@@ -602,11 +606,7 @@ fn ipv4(line: &[char], at: usize) -> Option<usize> {
         len += count;
     }
     let continues = line.get(at + len) == Some(&'.') && digit(line, at + len + 1);
-    (!continues
-        && !line
-            .get(at + len)
-            .is_some_and(|c| c.is_ascii_alphanumeric()))
-    .then_some(len)
+    (!continues && !line.get(at + len).is_some_and(|c| is_word(*c))).then_some(len)
 }
 
 /// An IPv6 address: hexadecimal digits and at least two colons that make a valid address.
@@ -615,10 +615,7 @@ fn ipv6(line: &[char], at: usize) -> Option<usize> {
         .iter()
         .take_while(|c| c.is_ascii_hexdigit() || **c == ':')
         .count();
-    if line
-        .get(at + run)
-        .is_some_and(|c| c.is_ascii_alphanumeric())
-    {
+    if line.get(at + run).is_some_and(|c| is_word(*c)) {
         return None;
     }
     let mut len = run;
@@ -1412,12 +1409,29 @@ mod tests {
             "web01 2026-12-23T19:49:00Z sshd[12]: from 10.1.1.1 port 22",
             "Wed Dec 23 19:49:00 UTC 2026 pid=4 ::1 3.14",
             "‹weird› ‹ ›‹host› text",
+            // Found by the fuzz target `compare_output`: a rule must not see the end of a
+            // token another rule replaced as a letter or digit the second time only.
+            "2026-12-23 19:49:00.1234Dec 23 19:56+01:00",
+            "pid  42 and PID:  7",
+            "web01ab2026-12-23 x",
+            "b8::42ine/6 and fe80::1x",
         ] {
             for options in [Options::default(), all] {
                 let once = normalise(text, &mine, options);
                 assert_eq!(normalise(&once, &mine, options), once, "{text}");
             }
         }
+        // A month right after a replaced time is no date; double blanks are no obstacle.
+        assert_eq!(
+            norm("2026-12-23 19:49:00.1234Dec 23 19:56+01:00"),
+            "‹date›Dec 23 ‹time›"
+        );
+        assert_eq!(norm("pid  42"), "pid ‹pid›");
+        // An own address that a placeholder follows stays (as before the placeholder).
+        let hex = own(&["::a"]);
+        let once = normalise("::a2026-12-23", &hex, Options::default());
+        assert_eq!(once, "::a‹date›");
+        assert_eq!(normalise(&once, &hex, Options::default()), once);
     }
 
     // ---- group ----

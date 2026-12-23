@@ -93,11 +93,11 @@ impl Selection {
         }
         let mut patterns: Vec<String> = Vec::new();
         for pattern in &self.patterns {
-            let pattern = pattern.trim();
-            if !crate::snippet_scope::pattern_ok(pattern) || pattern.contains([',', ' ']) {
+            // Checked as kept: lowercase can be longer (`İ` becomes two characters).
+            let pattern = pattern.trim().to_lowercase();
+            if !crate::snippet_scope::pattern_ok(&pattern) || pattern.contains([',', ' ']) {
                 return None;
             }
-            let pattern = pattern.to_lowercase();
             if !patterns.contains(&pattern) {
                 patterns.push(pattern);
             }
@@ -487,6 +487,10 @@ mod tests {
         }
         .normalised()
         .is_none());
+        // A pattern too long once in lowercase (`İ` is two characters there) never reaches
+        // the file, so what is written reads back the same.
+        let dotted = "\u{130}".repeat(crate::snippet_scope::MAX_PATTERN_CHARS);
+        assert_eq!(selection("dotted", &[], &[&dotted]).normalised(), None);
     }
 
     #[test]

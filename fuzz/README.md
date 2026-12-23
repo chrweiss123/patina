@@ -24,6 +24,8 @@ Targets:
 - `plugin_archive`: `.patina-plugin` files (the ustar subset) and the manifest inside: only the allowed member names, sizes within the limits, signature files all or none
 - `plugin_manifest`: `manifest.toml` of a plugin: accepted manifests have a safe name, unique command ids, one-line texts without hidden characters and known rights
 - `plugin_output`: The JSON answers of plugins for every kind of call: hosts are valid ssh targets, snippets never press Enter and keep the snippet limits, few actions, text to send has no control characters, a status call never sends
+- `compare_output`: The output comparison of the broadcast (command, NUL, raw bytes of a pane): the extracted output holds no control or hidden characters, normalising keeps the line count, is bounded and changes nothing the second time, equal outputs share a group and the largest group is the reference, the copied reports have balanced code fences
+- `broadcast_filter`: Broadcast patterns (first line) against panes (`host TAB name` per line): case never counts, `*` takes every host, a host matches itself; or a saved-selections file (starting with `{`): what is kept keeps every rule and reads back the same after writing
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no
