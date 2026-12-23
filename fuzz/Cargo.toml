@@ -163,3 +163,10 @@ path = "fuzz_targets/meter.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "text_tools"
+path = "fuzz_targets/text_tools.rs"
+test = false
+doc = false
+bench = false

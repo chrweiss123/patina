@@ -745,9 +745,13 @@ impl crate::App {
             let tabs = win.tabs.len();
             for (number, tab) in win.tabs.iter().enumerate() {
                 let tab_label = if tabs > 1 {
-                    format!("{}: {}", number + 1, Self::tab_label(tab))
+                    format!(
+                        "{}: {}",
+                        number + 1,
+                        Self::tab_label(tab, self.settings.extras.tab_name_from_host)
+                    )
                 } else {
-                    Self::tab_label(tab)
+                    Self::tab_label(tab, self.settings.extras.tab_name_from_host)
                 };
                 let several = tab.panes.len() > 1;
                 for (_, pane) in tab.panes.iter() {

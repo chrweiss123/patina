@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Parsers of short texts: the pasted host list ("Open hosts"), the ssh/tsh command line a
-//! pane runs, the OSC 8 link guard with its URL helpers, shortcuts (chords) and the
-//! `user@host` of shell prompts.
+//! pane runs, the OSC 8 link guard with its URL helpers, shortcuts (chords), the
+//! `user@host` of shell prompts and the text tools of the extras (clickable host names,
+//! cleaned up pastes, Markdown fences).
 
 use std::collections::BTreeMap;
 
+use crate::cleantext;
+use crate::copyfmt;
+use crate::hostlinks;
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::hyperlinks::{self, Verdict};
 use crate::instance;
@@ -189,6 +193,65 @@ pub fn link_guard(data: &[u8]) {
         let url: String = chars[range].iter().collect();
         check_link(&url, &url);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Text tools of the extras
+// ---------------------------------------------------------------------------
+
+/// Input: any text, as a line of terminal output and as pasted text. Host names found in it
+/// are valid for ssh, ordered, in bounds and never inside a URL; cleaning up a paste is done
+/// after one round; a Markdown fence is longer than every backtick run inside.
+pub fn text_tools(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let urls = links::find_url_ranges(&chars);
+    let mut last_end = 0;
+    for hit in hostlinks::find_hosts(&chars) {
+        let range = hit.range.clone();
+        assert!(
+            range.start >= last_end && range.start < range.end && range.end <= chars.len(),
+            "bad host range {range:?}"
+        );
+        last_end = range.end;
+        assert!(
+            !urls
+                .iter()
+                .any(|url| url.start < range.end && range.start < url.end),
+            "host {:?} inside a URL",
+            hit.target
+        );
+        let (user, host) = match hit.target.rsplit_once('@') {
+            Some((user, host)) => (Some(user), host),
+            None => (None, hit.target.as_str()),
+        };
+        assert!(hosts::validate_host(host), "invalid host {:?}", hit.target);
+        assert!(
+            user.is_none_or(hosts::validate_user),
+            "invalid user {:?}",
+            hit.target
+        );
+        // The target is made of the characters it covers (IPv6 without its brackets).
+        let covered: String = chars[range].iter().collect();
+        assert!(
+            covered.contains(host),
+            "{:?} not in {covered:?}",
+            hit.target
+        );
+    }
+
+    let (clean, _) = cleantext::clean_paste(text);
+    let (again, replaced) = cleantext::clean_paste(&clean);
+    assert_eq!(replaced, 0, "cleaning twice changed {clean:?}");
+    assert_eq!(again, clean);
+
+    let fence = copyfmt::fence_for(text);
+    assert!(fence.len() >= 3 && fence.bytes().all(|b| b == b'`'));
+    assert!(!text.contains(fence.as_str()), "fence {fence} inside the text");
+    let block = copyfmt::markdown_block(text, "");
+    assert!(block.starts_with(fence.as_str()) && block.ends_with(fence.as_str()));
 }
 
 // ---------------------------------------------------------------------------

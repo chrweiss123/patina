@@ -1030,6 +1030,23 @@ Copy and paste:
   Shift+F10 too). Programs that use the mouse (mc, htop, vim with `mouse=a`)
   still get the right click.
 
+Hosts and groups:
+
+- **Copy host names of a group** adds "Copy host names" to the tab menu (and
+  the palette) of a group's tabs: the group's hosts, one per line, in the order
+  they were opened, without the panes left out of the broadcast.
+- **Ctrl+click on host names**: host names (`web-01.example.com`), IPv4 and
+  IPv6 addresses and `user@host` in the output are underlined under Ctrl; a
+  click opens the quick connect with the host typed in. Nothing connects until
+  you press Enter there. URLs win over host names inside them; file names
+  (`main.rs`, `nginx.conf`), versions and times are left alone.
+- **Word boundaries for double click**: "Standard" (as before), "Hosts" (`@`,
+  `/`, `=` and similar also end a word, so a double click on
+  `root@web-01.example.com:/var` selects the host name) or your own characters.
+- **Name tabs after the ssh host**: a tab without a name of its own shows the
+  host its active pane is connected to (opened as a host, or `ssh` typed in the
+  shell), and the shell's title again when the connection ends.
+
 Copying never includes text a program hid (SGR 8): hidden cells are copied as
 blanks, with or without the extras.
 

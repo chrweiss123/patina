@@ -25,6 +25,7 @@ mod graphics;
 mod group;
 mod guard;
 mod hostdialog;
+mod hostlinks;
 mod hosts;
 mod hyperlinks;
 mod i18n;
@@ -2174,8 +2175,13 @@ impl App {
     }
 
     /// Title of a tab: the name or else the shell title of its active pane, otherwise `None`.
-    fn tab_title(tab: &Tab) -> Option<&str> {
+    fn tab_title(tab: &Tab, from_host: bool) -> Option<&str> {
         let pane = tab.panes.get(tab.focus)?;
+        if from_host && pane.name.is_none() {
+            if let Some(host) = pane.connected_host() {
+                return Some(host);
+            }
+        }
         let title = pane.name.as_deref().unwrap_or(pane.title.as_str());
         (!title.is_empty()).then_some(title)
     }
@@ -4375,6 +4381,7 @@ impl App {
                     | ViewEvent::BlockMenu { .. }
                     | ViewEvent::OpenLink(_)
                     | ViewEvent::OpenHyperlink { .. }
+                    | ViewEvent::OpenHost(_)
                     | ViewEvent::Press(_)
             )
         {
@@ -4459,6 +4466,7 @@ impl App {
             // A plain URL is its own text: user information and internationalised hosts ask.
             ViewEvent::OpenLink(url) => self.open_hyperlink(&url, &url, &url),
             ViewEvent::OpenHyperlink { uri, text, word } => self.open_hyperlink(&text, &word, &uri),
+            ViewEvent::OpenHost(target) => return self.open_host_link(&target),
             ViewEvent::ContextMenu { position, block } => {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
                 self.w.menu = Some(Self::pane_menu(
@@ -4546,6 +4554,7 @@ impl App {
                 live: pane.live,
                 origin: &pane.origin,
                 putty: self.settings.extras.putty_mode,
+                host_links: self.settings.extras.ctrl_click_hosts,
             };
             let id = pane.id;
             let canvas = Element::from(
@@ -4760,7 +4769,7 @@ impl App {
             .map(|(slot, &(index, left))| (slot, &win.tabs[index], left))
             .map(|(slot, tab, left)| TabLabel {
                 id: tab.id,
-                title: Self::tab_label(tab),
+                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
                 grouped: tab.group.is_some(),
                 broadcasting: tab.broadcast,
@@ -5237,6 +5246,7 @@ impl App {
     fn housekeeping_wanted(&self) -> bool {
         (self.state_file.is_some() && self.settings.general.restore_session)
             || self.settings.hosts.history
+            || self.settings.extras.tab_name_from_host
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
@@ -5395,7 +5405,9 @@ impl App {
     /// Window title: title of the active tab (the shell's title in the focused pane).
     #[cfg(test)]
     fn title(&self) -> String {
-        Self::tab_title(self.tab()).unwrap_or(APP_TITLE).to_owned()
+        Self::tab_title(self.tab(), self.settings.extras.tab_name_from_host)
+            .unwrap_or(APP_TITLE)
+            .to_owned()
     }
 
     fn theme(&self) -> Theme {
@@ -5566,6 +5578,7 @@ impl App {
             others: self.w.tabs.len() > 1,
             right: index + 1 < self.w.tabs.len(),
             new_window: self.w.tabs.len() > 1,
+            group_hosts: self.settings.extras.copy_group_hosts && tab.group.is_some(),
             targets: self.move_targets().len() as u8,
             highlight: None,
         });
@@ -5591,6 +5604,7 @@ impl App {
             Choice::TogglePin => self.set_pinned(index, !self.w.tabs[index].pinned),
             Choice::ToggleProtect => self.w.tabs[index].protected = !self.w.tabs[index].protected,
             Choice::Duplicate => self.duplicate_tab(index),
+            Choice::CopyHosts => return self.copy_group_hosts(index),
             Choice::MoveToNewWindow => return self.move_tab_to(id, None, None),
             Choice::MoveToWindow(target) => {
                 let key = self.move_targets().get(usize::from(target)).copied();
@@ -5716,7 +5730,7 @@ impl App {
         if self.focused().rename.is_some() {
             let _ = self.update_rename(pane, RenameMsg::Commit);
         }
-        let current = Self::tab_label(&self.w.tabs[index]);
+        let current = Self::tab_label(&self.w.tabs[index], self.settings.extras.tab_name_from_host);
         let rename = self
             .w
             .tab_rename
@@ -5742,7 +5756,7 @@ impl App {
         // The automatic title typed back unchanged does not become a fixed name.
         let automatic = {
             let saved = tab.name.take();
-            let label = Self::tab_label(tab);
+            let label = Self::tab_label(tab, self.settings.extras.tab_name_from_host);
             tab.name = saved;
             label
         };
@@ -5771,7 +5785,7 @@ impl App {
         let why = match protected.as_slice() {
             [] => return self.close_tabs_now(&ids),
             [index] if ids.len() == 1 => {
-                tabmenu::CloseWhy::Tab(Self::question_label(&self.w.tabs[*index]))
+                tabmenu::CloseWhy::Tab(self.question_label(&self.w.tabs[*index]))
             }
             _ => tabmenu::CloseWhy::Tabs {
                 protected: protected.len(),
@@ -5782,9 +5796,12 @@ impl App {
 
     /// The tab's label as a question names it: one plain line, shortened in the middle (a
     /// program sets the title and could otherwise make the question read differently).
-    fn question_label(tab: &Tab) -> String {
+    fn question_label(&self, tab: &Tab) -> String {
         urlhost::truncate_middle(
-            &cleantext::one_line(&Self::tab_label(tab)),
+            &cleantext::one_line(&Self::tab_label(
+                tab,
+                self.settings.extras.tab_name_from_host,
+            )),
             QUESTION_LABEL_CHARS,
         )
     }
@@ -5839,7 +5856,7 @@ impl App {
             pending.why = match ended.as_slice() {
                 [id] => tabmenu::CloseWhy::Ended(
                     self.tab_index(*id)
-                        .map(|index| Self::question_label(&self.w.tabs[index]))
+                        .map(|index| self.question_label(&self.w.tabs[index]))
                         .unwrap_or_default(),
                 ),
                 _ => tabmenu::CloseWhy::EndedMany(ended.len()),
@@ -5942,11 +5959,14 @@ impl App {
 impl App {
     /// Text of a tab in the tab strip: its fixed title (group tabs), otherwise the
     /// title of its focused pane, otherwise the shell's name.
-    fn tab_label(tab: &Tab) -> String {
+    /// `from_host` ("Name tabs after the ssh host"): before the pane's title comes the host its
+    /// focused pane is connected to (worked out each time, never stored, so a name the user
+    /// gives always wins).
+    fn tab_label(tab: &Tab, from_host: bool) -> String {
         tab.name
             .clone()
             .or_else(|| tab.title.clone())
-            .or_else(|| Self::tab_title(tab).map(str::to_owned))
+            .or_else(|| Self::tab_title(tab, from_host).map(str::to_owned))
             .unwrap_or_else(fallback_title)
     }
 
@@ -6709,7 +6729,7 @@ impl App {
         // The last pane of a protected tab: the tab does not just close.
         let last_protected = self.w.tabs[index].protected && self.w.tabs[index].panes.len() == 1;
         let tab_id = self.w.tabs[index].id;
-        let tab_name = Self::question_label(&self.w.tabs[index]);
+        let tab_name = self.question_label(&self.w.tabs[index]);
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -6918,9 +6938,17 @@ impl App {
         if self.w.picker.take().is_some() {
             return Task::none();
         }
+        self.open_picker(None)
+    }
+
+    /// Opens the host picker (replacing one that is open), with `query` already typed.
+    pub(crate) fn open_picker(&mut self, query: Option<String>) -> Task<Message> {
         self.w.menu = None;
         self.w.profile_menu = None;
-        let picker = picker::Picker::new();
+        let mut picker = picker::Picker::new();
+        if let Some(query) = query {
+            picker.set_query(query);
+        }
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.w.picker = Some(picker);
         let config::Hosts {
@@ -7050,7 +7078,9 @@ impl App {
     /// history on a background thread. Panes started with their own program by
     /// Patina are skipped: `open_hosts` has recorded them already.
     fn watch_connections(&mut self) -> Task<Message> {
-        if !self.settings.hosts.history {
+        // Followed for the history and for tabs named after their ssh host.
+        let history = self.settings.hosts.history;
+        if !history && !self.settings.extras.tab_name_from_host {
             return Task::none();
         }
         let mut found = Vec::new();
@@ -7063,7 +7093,8 @@ impl App {
                 found.extend(picker::connection_to_record(&mut pane.connection, current));
             }
         }
-        let Some(path) = hosts::history::default_path().filter(|_| !found.is_empty()) else {
+        let Some(path) = hosts::history::default_path().filter(|_| history && !found.is_empty())
+        else {
             return Task::none();
         };
         Task::future(updater::blocking(move || {
@@ -7090,7 +7121,7 @@ impl App {
             .enumerate()
             .map(|(index, tab)| palette_entries::TabInfo {
                 id: tab.id,
-                title: Self::tab_label(tab),
+                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
                 detail: tab
                     .group
                     .as_ref()
@@ -7174,6 +7205,7 @@ impl App {
                 protected: self.tab().protected,
                 color: self.tab().color,
                 right: self.w.active + 1 < self.w.tabs.len(),
+                group_hosts: self.settings.extras.copy_group_hosts && self.tab().group.is_some(),
             },
         }
     }
@@ -7455,7 +7487,11 @@ impl App {
             LayoutScope::Tab => {
                 let tab = snapshot.tabs.into_iter().nth(snapshot.active);
                 let tabs: Vec<_> = tab.into_iter().collect();
-                layouts::SavedLayout::from_tabs(Self::tab_label(self.tab()), 0, &tabs)
+                layouts::SavedLayout::from_tabs(
+                    Self::tab_label(self.tab(), self.settings.extras.tab_name_from_host),
+                    0,
+                    &tabs,
+                )
             }
             LayoutScope::Window => layouts::SavedLayout::from_tabs(
                 tr("Window").to_owned(),
@@ -8342,6 +8378,16 @@ fn housekeeping_ticks() -> impl iced::futures::Stream<Item = Message> {
 }
 
 impl Pane {
+    /// The ssh host this pane is connected to: the one its shell runs in the foreground right
+    /// now, else the host it was opened for.
+    fn connected_host(&self) -> Option<&str> {
+        self.connection
+            .as_ref()
+            .map(|seen| seen.host.as_str())
+            .or(self.host.as_deref())
+            .filter(|host| !host.is_empty())
+    }
+
     fn new(id: PaneId, session: Session) -> Self {
         Self {
             id,
@@ -9162,7 +9208,7 @@ mod tests {
         let mut app = app();
         chord(&mut app, "T");
         let id = app.w.tabs[0].id;
-        let automatic = App::tab_label(&app.w.tabs[0]);
+        let automatic = App::tab_label(&app.w.tabs[0], false);
         // Double click: the field opens with the title; unchanged it fixes nothing.
         tab_event(&mut app, titlebar::Event::RenameTab(id));
         assert_eq!(
@@ -9184,7 +9230,7 @@ mod tests {
         );
         named_key(&mut app, Named::Enter, Modifiers::empty());
         assert_eq!(app.w.tabs[0].name.as_deref(), Some("Logs"));
-        assert_eq!(App::tab_label(&app.w.tabs[0]), "Logs");
+        assert_eq!(App::tab_label(&app.w.tabs[0], false), "Logs");
         // Escape keeps the old name.
         tab_event(&mut app, titlebar::Event::RenameTab(id));
         tab_event(&mut app, titlebar::Event::RenameInput("other".into()));
@@ -9205,7 +9251,7 @@ mod tests {
         tab_event(&mut app, titlebar::Event::RenameInput("   ".into()));
         tab_event(&mut app, titlebar::Event::RenameCommit);
         assert_eq!(app.w.tabs[0].name, None);
-        assert_eq!(App::tab_label(&app.w.tabs[0]), automatic);
+        assert_eq!(App::tab_label(&app.w.tabs[0], false), automatic);
         // While the field is open, keys never reach the shell and pastes are dropped.
         tab_event(&mut app, titlebar::Event::RenameTab(id));
         assert!(app.update(Message::Paste(Some("x".into()))).units() == 0);
@@ -9468,12 +9514,12 @@ mod tests {
         let first_pane = app.focused().id;
         chord(&mut app, "T");
         let second_pane = app.focused().id;
-        assert_eq!(App::tab_title(&app.w.tabs[1]), None);
+        assert_eq!(App::tab_title(&app.w.tabs[1], false), None);
         assert_eq!(app.title(), APP_TITLE);
 
         // The title of a pane in a hidden tab reaches that tab, not the window title.
         set_title(&mut app, first_pane, "first");
-        assert_eq!(App::tab_title(&app.w.tabs[0]), Some("first"));
+        assert_eq!(App::tab_title(&app.w.tabs[0], false), Some("first"));
         assert_eq!(app.title(), APP_TITLE);
         set_title(&mut app, second_pane, "second\x1b[31m");
         assert_eq!(app.title(), "second[31m");
@@ -9490,7 +9536,7 @@ mod tests {
         set_title(&mut app, inner, "inner");
         assert_eq!(app.title(), "inner");
         let _ = app.update(Message::Term(inner, TermEvent::ResetTitle));
-        assert_eq!(App::tab_title(app.tab()), None);
+        assert_eq!(App::tab_title(app.tab(), false), None);
     }
 
     #[test]
@@ -12044,7 +12090,7 @@ mod tests {
         assert_eq!(app.title(), "shell title");
         rename_with(&mut app, "api server");
         assert_eq!(app.title(), "api server");
-        assert_eq!(App::tab_title(app.tab()), Some("api server"));
+        assert_eq!(App::tab_title(app.tab(), false), Some("api server"));
         // New shell titles do not override the name.
         set_title(&mut app, id, "newer");
         assert_eq!(app.title(), "api server");
@@ -12081,7 +12127,7 @@ mod tests {
             .panes
             .iter()
             .all(|(_, pane)| pane.rename.is_none()));
-        assert_eq!(App::tab_title(&app.w.tabs[1]), Some("left behind"));
+        assert_eq!(App::tab_title(&app.w.tabs[1], false), Some("left behind"));
     }
 
     #[test]
@@ -12295,6 +12341,72 @@ mod tests {
         app
     }
 
+    #[test]
+    fn copy_host_names_lists_the_group_over_its_tabs_without_excluded_panes() {
+        let mut app = app();
+        let mut hosts = members(3);
+        for (member, host) in hosts.iter_mut().zip(["web01", "web02", "web01"]) {
+            member.host = Some(host.to_owned());
+        }
+        let _ = app.open_group(
+            "web".to_owned(),
+            hosts,
+            2,
+            group::Layout::Distributed,
+            false,
+        );
+        let first = app
+            .w
+            .tabs
+            .iter()
+            .position(|tab| tab.group.is_some())
+            .unwrap();
+        assert!(
+            app.w.tabs[first + 1].group.is_some(),
+            "spread over two tabs"
+        );
+        // Off: not offered in the tab menu.
+        let tab = app.w.tabs[first].id;
+        app.open_tab_menu(tab);
+        assert!(!app.w.tab_menu.unwrap().group_hosts);
+        app.settings.extras.copy_group_hosts = true;
+        app.open_tab_menu(tab);
+        assert!(app.w.tab_menu.unwrap().group_hosts);
+        // Not for a tab outside the group.
+        app.open_tab_menu(app.w.tabs[0].id);
+        assert!(!app.w.tab_menu.unwrap().group_hosts);
+        app.w.tab_menu = None;
+        // Each host once, in member order, from any tab of the group.
+        assert_eq!(app.group_hosts(first), ["web01", "web02"]);
+        assert_eq!(app.group_hosts(first + 1), ["web01", "web02"]);
+        assert!(app.group_hosts(0).is_empty());
+        // A pane left out of the broadcast is left out here too.
+        let second = app.w.tabs[first]
+            .panes
+            .iter()
+            .map(|(_, pane)| pane.id)
+            .max()
+            .unwrap();
+        app.pane_mut(second).unwrap().broadcast_excluded = true;
+        assert_eq!(app.group_hosts(first), ["web01"]);
+        tab_choice(&mut app, tab, tabmenu::Choice::CopyHosts);
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("Host names copied: 1")
+        );
+        for (_, pane) in app.w.tabs[first].panes.iter_mut() {
+            pane.broadcast_excluded = true;
+        }
+        for (_, pane) in app.w.tabs[first + 1].panes.iter_mut() {
+            pane.broadcast_excluded = true;
+        }
+        tab_choice(&mut app, tab, tabmenu::Choice::CopyHosts);
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("No host names to copy")
+        );
+    }
+
     fn pane_screen(app: &App, id: PaneId) -> String {
         let (index, handle) = app.locate(id).expect("pane exists");
         app.w.tabs[index]
@@ -12341,7 +12453,12 @@ mod tests {
             (app.w.tabs[1].panes.len(), app.w.tabs[2].panes.len()),
             (7, 6)
         );
-        let labels: Vec<String> = app.w.tabs.iter().map(App::tab_label).collect();
+        let labels: Vec<String> = app
+            .w
+            .tabs
+            .iter()
+            .map(|tab| App::tab_label(tab, false))
+            .collect();
         assert_eq!(labels[1..], ["DNS live (1/2)", "DNS live (2/2)"]);
         assert_eq!(app.w.tabs[1].group, app.w.tabs[2].group);
         assert!(app.w.tabs[0].group.is_none() && app.w.tabs[0].title.is_none());
@@ -12387,7 +12504,7 @@ mod tests {
             false,
         );
         assert_eq!(app.w.tabs.len(), 4);
-        assert_eq!(App::tab_label(&app.w.tabs[3]), "web");
+        assert_eq!(App::tab_label(&app.w.tabs[3], false), "web");
         assert_ne!(app.w.tabs[3].group, app.w.tabs[1].group);
         let regions = app.w.tabs[3]
             .panes
@@ -13183,7 +13300,12 @@ mod tests {
         session_state::save(&file, &snapshot).unwrap();
         let (restored, _task) = App::with_state(sh(), Some(file), true);
         assert_eq!(restored.w.tabs.len(), 3);
-        let labels: Vec<String> = restored.w.tabs.iter().map(App::tab_label).collect();
+        let labels: Vec<String> = restored
+            .w
+            .tabs
+            .iter()
+            .map(|tab| App::tab_label(tab, false))
+            .collect();
         assert_eq!(labels, ["mine", "DNS live (1/2)", "DNS live (2/2)"]);
         assert_eq!(restored.w.tabs[1].panes.len(), 7);
         // Members started without a host launch come back as plain shells without
@@ -13306,7 +13428,12 @@ mod tests {
             .unwrap();
         assert!(shell.session.has_process() && shell.status.is_running());
         // The group spans both tabs again, under a fresh id; broadcast is off everywhere.
-        let labels: Vec<String> = restored.w.tabs.iter().map(App::tab_label).collect();
+        let labels: Vec<String> = restored
+            .w
+            .tabs
+            .iter()
+            .map(|tab| App::tab_label(tab, false))
+            .collect();
         assert_eq!(labels[1..], ["db (1/2)", "db (2/2)"]);
         assert!(
             restored.w.tabs[1].group.is_some()

@@ -46,6 +46,8 @@ pub enum Choice {
     /// Protect or stop protecting.
     ToggleProtect,
     Duplicate,
+    /// Copy the host names of the tab's group (extra "copy_group_hosts").
+    CopyHosts,
     /// Move the tab into a window of its own.
     MoveToNewWindow,
     /// Move the tab into another window: an index into the move targets (`State::targets`).
@@ -78,6 +80,8 @@ pub struct State {
     pub right: bool,
     /// The tab can move into a new window (its window has other tabs).
     pub new_window: bool,
+    /// "Copy host names" is offered (the extra is on and the tab belongs to a group).
+    pub group_hosts: bool,
     /// The number of other windows the tab can move into (at most `MAX_TARGETS`).
     pub targets: u8,
     /// The stop the keyboard is on (an index into [`choices`]).
@@ -109,8 +113,11 @@ pub fn choices(state: &State) -> Vec<Option<Choice>> {
         Some(Choice::TogglePin),
         Some(Choice::ToggleProtect),
         Some(Choice::Duplicate),
-        state.new_window.then_some(Choice::MoveToNewWindow),
     ]);
+    if state.group_hosts {
+        list.push(Some(Choice::CopyHosts));
+    }
+    list.push(state.new_window.then_some(Choice::MoveToNewWindow));
     list.extend((0..state.targets.min(MAX_TARGETS)).map(|index| Some(Choice::MoveToWindow(index))));
     list.extend([
         state.others.then_some(Choice::CloseOthers),
@@ -169,9 +176,10 @@ fn width() -> f32 {
 }
 
 /// Height of the card: nine rows (the colour row counts as one), a row per window to move to,
-/// three separators.
-fn height(targets: usize) -> f32 {
-    (9 + targets) as f32 * dim::menu_row_height() + 3.0 * separator_height() + 2.0 * padding()
+/// one for "Copy host names" when shown, three separators.
+fn height(targets: usize, group_hosts: bool) -> f32 {
+    let rows = 9 + targets + usize::from(group_hosts);
+    rows as f32 * dim::menu_row_height() + 3.0 * separator_height() + 2.0 * padding()
 }
 
 /// The menu as a layer over the whole window; a click outside closes it. `targets`: the other
@@ -187,7 +195,7 @@ pub fn overlay<'a>(
     let mut targets = targets;
     targets.truncate(usize::from(state.targets.min(MAX_TARGETS)));
     responsive(move |window: Size| {
-        let size = Size::new(width(), height(targets.len()));
+        let size = Size::new(width(), height(targets.len(), state.group_hosts));
         let x = state.position.x.min(window.width - size.width).max(0.0);
         let y = state.position.y.min(window.height - size.height).max(0.0);
         let card = overlay::card(
@@ -293,6 +301,13 @@ fn menu_rows<'a>(
             true
         ),
         entry(Glyph::Copy, "Duplicate tab", "", Choice::Duplicate, true),
+        column(state.group_hosts.then(|| entry(
+            Glyph::Copy,
+            "Copy host names",
+            "",
+            Choice::CopyHosts,
+            true
+        ))),
         separator(),
         entry(
             Glyph::Restore,
@@ -568,6 +583,7 @@ mod tests {
             others: true,
             right: false,
             new_window: false,
+            group_hosts: false,
             targets: 0,
             highlight: None,
         }

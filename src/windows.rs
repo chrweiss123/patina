@@ -541,7 +541,10 @@ impl App {
                 Some(tabmenu::Target {
                     number: index + 1,
                     title: crate::urlhost::truncate_middle(
-                        &crate::cleantext::one_line(&Self::tab_label(shown)),
+                        &crate::cleantext::one_line(&Self::tab_label(
+                            shown,
+                            self.settings.extras.tab_name_from_host,
+                        )),
                         TARGET_TITLE_CHARS,
                     ),
                 })
@@ -731,7 +734,9 @@ impl App {
             .windows()
             .find(|win| win.window == Some(id))
             .map_or_else(|| self.tab(), Win::tab);
-        Self::tab_title(tab).unwrap_or(crate::APP_TITLE).to_owned()
+        Self::tab_title(tab, self.settings.extras.tab_name_from_host)
+            .unwrap_or(crate::APP_TITLE)
+            .to_owned()
     }
 
     /// Every window has the same theme.

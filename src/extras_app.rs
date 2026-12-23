@@ -9,7 +9,7 @@ use iced::Task;
 use crate::i18n::{fill, tr};
 use crate::session::PaneId;
 use crate::toast::Toast;
-use crate::{blocks, cleantext, copyfmt, menu, App, Message};
+use crate::{blocks, cleantext, copyfmt, group, hosts, menu, App, Message};
 
 impl App {
     /// Shows a short hint at the bottom of the window the message is for (replacing one that
@@ -84,6 +84,54 @@ impl App {
         iced::clipboard::write(block_text(markdown, &command, &output))
     }
 
+    /// The host names of the group of the tab at `index` (all its tabs in this window; groups
+    /// never span windows), for "Copy host names" (see `group::host_list`).
+    pub(crate) fn group_hosts(&self, index: usize) -> Vec<String> {
+        let Some(group) = self.w.tabs.get(index).and_then(|tab| tab.group.as_ref()) else {
+            return Vec::new();
+        };
+        let items: Vec<_> = self
+            .w
+            .tabs
+            .iter()
+            .filter(|tab| tab.group.as_ref().is_some_and(|tag| tag.id == group.id))
+            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+            .filter_map(|pane| {
+                let host = pane
+                    .launch
+                    .as_ref()
+                    .map(|launch| launch.host.as_str())
+                    .or(pane.host.as_deref())?;
+                Some((pane.id, host, pane.broadcast_excluded))
+            })
+            .collect();
+        group::host_list(&items)
+    }
+
+    /// "Copy host names": the group's host names, one per line, to the clipboard.
+    pub(crate) fn copy_group_hosts(&mut self, index: usize) -> Task<Message> {
+        let names = self.group_hosts(index);
+        if names.is_empty() {
+            self.show_toast(tr("No host names to copy").to_owned());
+            return Task::none();
+        }
+        self.show_toast(fill(
+            tr("Host names copied: {n}"),
+            &[("n", &names.len().to_string())],
+        ));
+        iced::clipboard::write(names.join("\n"))
+    }
+
+    /// Ctrl+click on a host in a pane's output: the quick connect opens with it typed in. It
+    /// never connects by itself; the user presses Enter there. The target came from program
+    /// output, so it is checked again like every typed host.
+    pub(crate) fn open_host_link(&mut self, target: &str) -> Task<Message> {
+        if !self.settings.extras.ctrl_click_hosts || !host_target_ok(target) {
+            return Task::none();
+        }
+        self.open_picker(Some(target.to_owned()))
+    }
+
     /// Takes away the hints that are over.
     pub(crate) fn expire_toasts(&mut self, now: Instant) {
         for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
@@ -92,6 +140,15 @@ impl App {
             }
         }
     }
+}
+
+/// Whether a clicked host is `host` or `user@host` with names ssh may get.
+fn host_target_ok(target: &str) -> bool {
+    let (user, host) = match target.rsplit_once('@') {
+        Some((user, host)) => (Some(user), host),
+        None => (None, target),
+    };
+    hosts::validate_host(host) && user.is_none_or(hosts::validate_user)
 }
 
 /// A command block as copied: the command, then its output; or both as a Markdown block.
@@ -266,5 +323,88 @@ mod tests {
             super::block_text(true, "echo hi", "hi"),
             "```console\n$ echo hi\nhi\n```"
         );
+    }
+
+    #[test]
+    fn a_tab_is_named_after_its_ssh_host_while_nobody_named_it() {
+        let mut app = test_app();
+        let id = app.focused().id;
+        app.pane_mut(id).expect("pane").title = "user@laptop: ~".into();
+        let label = |app: &App| App::tab_label(app.tab(), app.settings.extras.tab_name_from_host);
+        // Nothing connected: the shell title, with or without the extra.
+        app.settings.extras.tab_name_from_host = true;
+        assert_eq!(label(&app), "user@laptop: ~");
+        assert!(app.housekeeping_wanted(), "connections are followed");
+        // An ssh in the foreground names the tab only with the extra.
+        app.pane_mut(id).expect("pane").connection = Some(crate::picker::Seen {
+            host: "web01.example.org".into(),
+            user: Some("root".into()),
+            connect: crate::hosts::Connect::Ssh,
+        });
+        assert_eq!(label(&app), "web01.example.org");
+        app.settings.extras.tab_name_from_host = false;
+        assert_eq!(label(&app), "user@laptop: ~");
+        app.settings.extras.tab_name_from_host = true;
+        // The ssh ended: back to the shell title (worked out each time, never stored).
+        app.pane_mut(id).expect("pane").connection = None;
+        assert_eq!(label(&app), "user@laptop: ~");
+        // A pane opened for a host counts too.
+        app.pane_mut(id).expect("pane").host = Some("db02".into());
+        assert_eq!(label(&app), "db02");
+        // A name given to the pane or the tab always wins.
+        app.pane_mut(id).expect("pane").name = Some("my pane".into());
+        assert_eq!(label(&app), "my pane");
+        app.pane_mut(id).expect("pane").name = None;
+        app.tab_mut().name = Some("my tab".into());
+        assert_eq!(label(&app), "my tab");
+    }
+
+    #[test]
+    fn a_clicked_host_only_fills_the_quick_connect() {
+        let mut app = test_app();
+        let panes = app.w.tabs.iter().map(|tab| tab.panes.len()).sum::<usize>();
+        // Off: nothing happens.
+        let _ = app.open_host_link("web01.example.com");
+        assert!(app.w.picker.is_none());
+        app.settings.extras.ctrl_click_hosts = true;
+        // Not a host ssh may get: nothing happens.
+        for bad in [
+            "-oProxyCommand=x",
+            "a b",
+            "user@",
+            "@host",
+            "x;y.example.com",
+            "",
+        ] {
+            let _ = app.open_host_link(bad);
+            assert!(app.w.picker.is_none(), "{bad}");
+        }
+        let _ = app.open_host_link("root@web01.example.com");
+        let picker = app.w.picker.as_ref().expect("the quick connect is open");
+        assert_eq!(picker.query, "root@web01.example.com");
+        assert!(picker.has_typed_row(), "\"Connect to …\" is offered");
+        // Even a single known match after loading does not connect by itself.
+        let id = picker.load_id;
+        let known = crate::hosts::Host {
+            name: "web01.example.com".into(),
+            user: Some("root".into()),
+            source: crate::hosts::SourceId::List("work".into()),
+            connect: crate::hosts::Connect::Ssh,
+        };
+        let _ = app.update(Message::Picker(crate::picker::Msg::Loaded(
+            id,
+            Ok((vec![known], Vec::new())),
+        )));
+        assert!(app.w.picker.is_some(), "still open, waiting for Enter");
+        assert_eq!(
+            app.w.tabs.iter().map(|tab| tab.panes.len()).sum::<usize>(),
+            panes,
+            "nothing connected"
+        );
+        // A second click replaces the query.
+        let _ = app.open_host_link("10.0.0.1");
+        assert_eq!(app.w.picker.as_ref().unwrap().query, "10.0.0.1");
+        assert!(super::host_target_ok("fe80::1%eth0"));
+        assert!(!super::host_target_ok("a@b@c"));
     }
 }

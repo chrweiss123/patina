@@ -26,6 +26,7 @@ use crate::blocks::{self, BlockId};
 use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index_in, to_iced};
 use crate::graphics;
+use crate::hostlinks;
 use crate::hyperlinks;
 use crate::i18n::tr;
 use crate::links;
@@ -181,6 +182,9 @@ pub enum ViewEvent {
     },
     /// Right click in PuTTY mode: paste the clipboard.
     PasteClipboard,
+    /// Ctrl+click on a host name or address (extra "ctrl_click_hosts"): `host` or
+    /// `user@host` for the quick connect, which only opens prefilled.
+    OpenHost(String),
     /// Right click: open the context menu at this window position; `block` is the
     /// finished command block under the pointer, if any.
     ContextMenu {
@@ -240,6 +244,8 @@ pub struct TerminalView<'a> {
     pub origin: &'a std::cell::Cell<Option<Point>>,
     /// PuTTY mode: a right click pastes the clipboard, Shift+right click opens the menu.
     pub putty: bool,
+    /// Host names and addresses are Ctrl+clickable (extra "ctrl_click_hosts"); URLs win.
+    pub host_links: bool,
 }
 
 #[derive(Default)]
@@ -362,6 +368,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     }
                     if let Some(link) = self.link_under(position) {
                         return Some(Action::publish(ViewEvent::OpenLink(link.url)).and_capture());
+                    }
+                    if let Some((_, target)) = self.host_under(position) {
+                        return Some(Action::publish(ViewEvent::OpenHost(target)).and_capture());
                     }
                 }
                 let (point, side) = self.grid_position(position);
@@ -538,7 +547,13 @@ impl Program<ViewEvent> for TerminalView<'_> {
             self.paint_hover(&mut frame, span, cursor.position_in(bounds), state.ctrl);
             geometries.push(frame.into_geometry());
         } else if state.ctrl && !owns {
-            if let Some(link) = cursor.position_in(bounds).and_then(|p| self.link_under(p)) {
+            // A URL, else a host name (URLs win: a host inside one is never found).
+            let hover = cursor.position_in(bounds).and_then(|p| {
+                self.link_under(p)
+                    .map(|link| (link, false))
+                    .or_else(|| self.host_under(p).map(|(link, _)| (link, true)))
+            });
+            if let Some((link, host)) = hover {
                 let (offset, columns, lines) = {
                     let term = self.lock_term();
                     (
@@ -569,7 +584,12 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     word: link.url.clone(),
                     link,
                 };
-                self.paint_pill(&mut frame, &span, cursor.position_in(bounds), true);
+                let pointer = cursor.position_in(bounds);
+                if host {
+                    self.paint_host_pill(&mut frame, &span.link.url, pointer);
+                } else {
+                    self.paint_pill(&mut frame, &span, pointer, true);
+                }
                 geometries.push(frame.into_geometry());
             }
         }
@@ -589,7 +609,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 && inside.is_some()
                 && !self.owns_mouse(state)
                 && inside.is_some_and(|p| {
-                    self.hyperlink_cell(p).is_some() || self.link_under(p).is_some()
+                    self.hyperlink_cell(p).is_some()
+                        || self.link_under(p).is_some()
+                        || self.host_under(p).is_some()
                 })
         };
         let over_marker = || {
@@ -963,9 +985,19 @@ impl TerminalView<'_> {
         }
     }
 
-    /// URL under a position in the canvas.
-    fn link_under(&self, position: Point) -> Option<links::Link> {
+    /// Host name or address under a position in the canvas, with its quick connect target
+    /// (only with the extra on).
+    fn host_under(&self, position: Point) -> Option<(links::Link, String)> {
+        if !self.host_links {
+            return None;
+        }
         let term = self.lock_term();
+        let (row, column) = self.cell_under(&term, position)?;
+        hostlinks::host_at(&term, row, column)
+    }
+
+    /// Row (grid coordinate) and column of the cell at a position in the canvas, if any.
+    fn cell_under(&self, term: &Term<Listener>, position: Point) -> Option<(i32, usize)> {
         let offset = term.grid().display_offset() as i32;
         let column = (position.x / self.metrics.width).floor();
         let row = (position.y / self.metrics.height).floor();
@@ -976,7 +1008,81 @@ impl TerminalView<'_> {
         {
             return None;
         }
-        links::link_at(&term, row as i32 - offset, column as usize)
+        Some((row as i32 - offset, column as usize))
+    }
+
+    /// The pill for a host under Ctrl: where the quick connect will be prefilled to.
+    fn paint_host_pill(&self, frame: &mut Frame, target: &str, pointer: Option<Point>) {
+        let t = theme::tokens();
+        let size = theme::dim::font_small();
+        let margin = theme::dim::scaled(6.0);
+        let pad = Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0));
+        let hint = tr("Ctrl+click: quick connect");
+        let gap = theme::dim::scaled(10.0);
+        let hint_width = gap + ui_text_width(hint, size);
+        let available = frame.width() - 2.0 * (margin + pad.width) - hint_width;
+        if available < size * 4.0 {
+            return;
+        }
+        let chars = ((available / (size * 0.55)) as usize).max(8);
+        let shown = format!(
+            "\u{2192} {}",
+            crate::urlhost::truncate_middle(&crate::cleantext::one_line(target), chars)
+        );
+        let shown_width = ui_text_width(&shown, size).min(available);
+        let width = shown_width + hint_width + 2.0 * pad.width;
+        let height = size * 1.3 + 2.0 * pad.height;
+        let on_left = pointer.is_none_or(|p| {
+            hyperlinks::pill_on_left(p.x, p.y, frame.width(), frame.height(), width, height)
+        });
+        let origin = Point::new(
+            if on_left {
+                margin
+            } else {
+                frame.width() - margin - width
+            },
+            frame.height() - margin - height,
+        );
+        let path = canvas::Path::rounded_rectangle(
+            origin,
+            Size::new(width, height),
+            theme::dim::radius_button().into(),
+        );
+        frame.fill(&path, t.card);
+        frame.stroke(
+            &path,
+            canvas::Stroke::default()
+                .with_color(t.line)
+                .with_width(theme::dim::border_width()),
+        );
+        let mut text = |content: String, x: f32, color: iced::Color| {
+            frame.fill_text(Text {
+                content,
+                position: Point::new(x, origin.y + height / 2.0),
+                max_width: f32::INFINITY,
+                color,
+                size: Pixels(size),
+                line_height: LineHeight::default(),
+                font: crate::fonts::UI_FONT,
+                align_x: Alignment::Left,
+                align_y: Vertical::Center,
+                shaping: Shaping::Advanced,
+            });
+        };
+        let text_x = origin.x + pad.width;
+        text(shown, text_x, t.text);
+        text(
+            hint.to_string(),
+            text_x + shown_width + gap,
+            t.text_secondary,
+        );
+    }
+
+    /// URL under a position in the canvas.
+    fn link_under(&self, position: Point) -> Option<links::Link> {
+        let term = self.lock_term();
+        let (row, column) = self.cell_under(&term, position)?;
+        links::link_at(&term, row, column)
     }
 
     /// Grid cell and cell half for a position in the canvas.
@@ -1789,6 +1895,18 @@ mod tests {
         event: mouse::Event,
         cursor: mouse::Cursor,
     ) -> Option<(Option<ViewEvent>, bool)> {
+        mouse_event_with(session, state, running, (putty, false), event, cursor)
+    }
+
+    /// Like [`mouse_event`] with the extras `(putty, host_links)`.
+    fn mouse_event_with(
+        session: &Session,
+        state: &mut ViewState,
+        running: bool,
+        (putty, host_links): (bool, bool),
+        event: mouse::Event,
+        cursor: mouse::Cursor,
+    ) -> Option<(Option<ViewEvent>, bool)> {
         let cache = Cache::new();
         let origin = std::cell::Cell::new(None);
         let view = TerminalView {
@@ -1809,6 +1927,7 @@ mod tests {
             live: false,
             origin: &origin,
             putty,
+            host_links,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2035,6 +2154,7 @@ mod tests {
             live: false,
             origin: &origin,
             putty: false,
+            host_links: false,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2118,6 +2238,7 @@ mod tests {
             live: false,
             origin: &origin,
             putty: false,
+            host_links: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();
@@ -2296,6 +2417,53 @@ mod tests {
             panic!("{result:?}");
         };
         assert_eq!(url, "https://plain.example/x");
+    }
+
+    #[test]
+    fn ctrl_click_on_a_host_asks_for_the_quick_connect_only_with_the_extra() {
+        let pane = pane_with("ping root@web01.example.com https://www.example.org/\r\n");
+        let click = |state: &mut ViewState, host_links, x| {
+            mouse_event_with(
+                &pane,
+                state,
+                true,
+                (false, host_links),
+                press(mouse::Button::Left),
+                at(x, 10.0),
+            )
+        };
+        let mut state = ctrl_state();
+        let result = click(&mut state, true, 105.0);
+        let Some((Some(ViewEvent::OpenHost(target)), true)) = result else {
+            panic!("{result:?}");
+        };
+        assert_eq!(target, "root@web01.example.com");
+        // The URL wins over the host inside it.
+        let mut state = ctrl_state();
+        let result = click(&mut state, true, 335.0);
+        assert!(
+            matches!(result, Some((Some(ViewEvent::OpenLink(_)), true))),
+            "{result:?}"
+        );
+        // Off, or without Ctrl: a normal click.
+        let mut state = ctrl_state();
+        let result = click(&mut state, false, 105.0);
+        assert!(
+            matches!(
+                result,
+                Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))
+            ),
+            "{result:?}"
+        );
+        let mut plain = super::tests::state();
+        let result = click(&mut plain, true, 105.0);
+        assert!(
+            matches!(
+                result,
+                Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))
+            ),
+            "{result:?}"
+        );
     }
 
     #[test]

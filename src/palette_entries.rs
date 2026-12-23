@@ -235,6 +235,8 @@ pub struct TabState {
     pub color: Option<TabColor>,
     /// There are tabs to the right of it.
     pub right: bool,
+    /// "Copy host names" is offered (the extra is on and the tab belongs to a group).
+    pub group_hosts: bool,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -388,6 +390,14 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         None,
         Choice::Duplicate,
     );
+    if state.group_hosts {
+        push(
+            "tab-option:copy-hosts".into(),
+            "Copy host names",
+            None,
+            Choice::CopyHosts,
+        );
+    }
     for color in TabColor::ALL
         .into_iter()
         .filter(|color| state.color != Some(*color))
@@ -840,6 +850,7 @@ mod tests {
         }
         assert!(!has(&entries, "tab-option:close-right"));
         assert!(!has(&entries, "tab-option:color:none"));
+        assert!(!has(&entries, "tab-option:copy-hosts"), "not a group tab");
         let pin = entries
             .iter()
             .find(|entry| entry.id == "tab-option:pin")
@@ -851,6 +862,7 @@ mod tests {
             protected: true,
             color: Some(TabColor::Copper),
             right: true,
+            group_hosts: true,
         };
         state.tabs.truncate(1);
         let entries = build(&state);
@@ -872,6 +884,7 @@ mod tests {
         );
         assert!(!has(&entries, "tab-option:close-others"), "a single tab");
         assert!(has(&entries, "tab-option:close-right"));
+        assert_eq!(title("tab-option:copy-hosts"), "Copy host names");
     }
 
     fn ids(entries: &[PaletteEntry]) -> Vec<&str> {

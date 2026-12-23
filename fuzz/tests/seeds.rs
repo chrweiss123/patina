@@ -180,3 +180,8 @@ fn sixel() {
 fn meter() {
     run("meter", patina_fuzz::meter);
 }
+
+#[test]
+fn text_tools() {
+    run("text_tools", patina_fuzz::text_tools);
+}
