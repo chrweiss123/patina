@@ -755,6 +755,7 @@ profile = "Work"
 
 [[layout.tab]]
 window = 2                    # only in layouts of several windows: 1, 2, … in order
+shown = true                  # optional: the tab this window shows (else its first)
 ```
 
 ## Groups and broadcast

@@ -397,6 +397,7 @@ mod tests {
     fn layout(name: &str) -> SavedLayout {
         SavedLayout {
             windows: Vec::new(),
+            shown: Vec::new(),
             id: crate::layouts::LayoutId::fresh(),
             name: name.to_owned(),
             active: 0,

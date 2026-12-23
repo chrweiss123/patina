@@ -50,7 +50,7 @@ const MAX_DEPTH: usize = 64;
 const MAX_SPLIT_BYTES: usize = 16 * 1024;
 
 /// The comment lines at the top of the file as Patina writes it.
-pub const HEADER: [&str; 7] = [
+pub const HEADER: [&str; 8] = [
     "# Patina layouts. Open them from the command palette (Ctrl+Shift+P) or the menu at \"+\".",
     "# Host panes keep only host and user name; they open disconnected and never connect by themselves.",
     "# split: the panes of a tab, in order: \"pane\" is one pane (the next [[layout.tab.pane]]),",
@@ -58,6 +58,7 @@ pub const HEADER: [&str; 7] = [
     "# the ratio (0.1 to 0.9) is the share of A.",
     "# Example: split = \"beside 0.5 pane below 0.3 pane pane\" (three panes).",
     "# window: the window of a tab (1, 2, ...) in a layout of several windows; absent: 1.",
+    "# shown = true: the tab a window shows when it opens (absent: \"active\" or the first tab).",
 ];
 
 /// One tab of a layout.
@@ -97,6 +98,10 @@ pub struct SavedLayout {
     /// With several windows: how many of `tabs` each window has, window by window (each at
     /// least one, together all). Empty: one window.
     pub windows: Vec<usize>,
+    /// With several windows: the tab each window shows, counted in its own tabs. The window
+    /// of `active` shows that tab. Empty (or missing entries): the first tab. Kept as
+    /// [`shown_of`] makes it, so that equal layouts compare equal.
+    pub shown: Vec<usize>,
 }
 
 impl PartialEq for SavedLayout {
@@ -105,6 +110,31 @@ impl PartialEq for SavedLayout {
             && self.active == other.active
             && self.tabs == other.tabs
             && self.windows == other.windows
+            && self.shown == other.shown
+    }
+}
+
+/// The shown tab of every window of a layout, in the form [`SavedLayout::shown`] keeps it:
+/// an entry per window, 0 where the window shows its first tab or holds `active` (that one
+/// wins), and no entries at all when every window shows its first tab.
+fn shown_of(counts: &[usize], active: usize, wanted: &[usize]) -> Vec<usize> {
+    let mut start = 0;
+    let shown: Vec<usize> = counts
+        .iter()
+        .enumerate()
+        .map(|(window, &count)| {
+            let range = start..start + count;
+            start = range.end;
+            match wanted.get(window) {
+                Some(&index) if index < count && !range.contains(&active) => index,
+                _ => 0,
+            }
+        })
+        .collect();
+    if shown.iter().all(|&index| index == 0) {
+        Vec::new()
+    } else {
+        shown
     }
 }
 
@@ -248,6 +278,7 @@ impl SavedLayout {
             active,
             tabs,
             windows: Vec::new(),
+            shown: Vec::new(),
         }
     }
 
@@ -260,6 +291,12 @@ impl SavedLayout {
         }
         // Pinned tabs come first in each window, not in all of them together.
         let mut layout = Self::from_tabs_in(name, snapshot.active, &snapshot.tabs, &counts)?;
+        let wanted: Vec<usize> = snapshot
+            .windows
+            .iter()
+            .map(|window| window.active)
+            .collect();
+        layout.shown = shown_of(&counts, layout.active, &wanted);
         layout.windows = counts;
         Ok(layout)
     }
@@ -339,12 +376,14 @@ impl SavedLayout {
                 options: tab.options.clone(),
             })
             .collect();
-        // The shown tab is that of the window it is in; the other windows show their first.
+        // The shown tab is that of the window it is in; the other windows show the tab they
+        // keep in `shown`, else their first.
         let mut start = 0;
         let windows: Vec<WindowSnap> = self
             .window_counts()
             .into_iter()
-            .map(|count| {
+            .enumerate()
+            .map(|(window, count)| {
                 let range = start..start + count;
                 start = range.end;
                 WindowSnap {
@@ -352,7 +391,11 @@ impl SavedLayout {
                     active: if range.contains(&self.active) {
                         self.active - range.start
                     } else {
-                        0
+                        self.shown
+                            .get(window)
+                            .copied()
+                            .filter(|&index| index < count)
+                            .unwrap_or(0)
                     },
                     ..WindowSnap::default()
                 }
@@ -708,6 +751,7 @@ struct RawTab {
     focus: Option<Value>,
     split: Option<Value>,
     window: Option<Value>,
+    shown: Option<Value>,
     panes: Vec<RawPane>,
     seen: HashSet<String>,
 }
@@ -960,6 +1004,7 @@ fn tab_pair(tab: &mut RawTab, key: String, value: Value) -> bool {
         "focus" => &mut tab.focus,
         "split" => &mut tab.split,
         "window" => &mut tab.window,
+        "shown" => &mut tab.shown,
         _ => return false,
     };
     *slot = Some(value);
@@ -1020,6 +1065,8 @@ fn check_layout(raw: RawLayout) -> Result<SavedLayout, Fault> {
         return Err(Fault::Empty);
     }
     let mut counts: Vec<usize> = Vec::new();
+    // Per window, the first of its tabs marked `shown = true`, counted in its tabs.
+    let mut wanted: Vec<Option<usize>> = Vec::new();
     let mut tabs = Vec::with_capacity(raw.tabs.len());
     for mut tab in raw.tabs {
         let number = match tab.window.take() {
@@ -1033,8 +1080,13 @@ fn check_layout(raw: RawLayout) -> Result<SavedLayout, Fault> {
             counts[windows - 1] += 1;
         } else if number == windows + 1 && number <= session_state::MAX_WINDOWS {
             counts.push(1);
+            wanted.push(None);
         } else {
             return Err(Fault::Windows);
+        }
+        if flag(tab.shown.take())? {
+            let window = counts.len() - 1;
+            wanted[window].get_or_insert(counts[window] - 1);
         }
         tabs.push(check_tab(tab)?);
     }
@@ -1042,6 +1094,8 @@ fn check_layout(raw: RawLayout) -> Result<SavedLayout, Fault> {
     let active = index_value(raw.active, tabs.len())?;
     let mut layout = SavedLayout::new(name, active, tabs);
     if counts.len() > 1 {
+        let wanted: Vec<usize> = wanted.into_iter().map(Option::unwrap_or_default).collect();
+        layout.shown = shown_of(&counts, active, &wanted);
         layout.windows = counts;
     }
     Ok(layout)
@@ -1210,10 +1264,30 @@ fn entry_text(layout: &SavedLayout) -> String {
         .enumerate()
         .flat_map(|(window, &count)| std::iter::repeat_n(window + 1, count))
         .collect();
+    // The tabs other windows show, as indexes into `tabs` (the window of `active` shows it).
+    let mut start = 0;
+    let shown: Vec<usize> = layout
+        .windows
+        .iter()
+        .enumerate()
+        .filter_map(|(window, &count)| {
+            let first = start;
+            start += count;
+            layout
+                .shown
+                .get(window)
+                .filter(|&&index| index != 0 && index < count)
+                .filter(|_| !(first..start).contains(&layout.active))
+                .map(|index| first + index)
+        })
+        .collect();
     for (index, tab) in layout.tabs.iter().enumerate() {
         out.push_str("\n[[layout.tab]]\n");
         if let Some(window) = windows.get(index) {
             out.push_str(&format!("window = {window}\n"));
+        }
+        if shown.contains(&index) {
+            out.push_str("shown = true\n");
         }
         let options = &tab.options;
         if let Some(name) = &options.name {
@@ -1403,6 +1477,7 @@ mod tests {
         );
         SavedLayout {
             windows: Vec::new(),
+            shown: Vec::new(),
             id: LayoutId::fresh(),
             name: name.to_owned(),
             active: 1,
@@ -2032,6 +2107,7 @@ mod tests {
                 .collect();
             SavedLayout {
                 windows: Vec::new(),
+                shown: Vec::new(),
                 id: LayoutId::fresh(),
                 name,
                 active: 0,
@@ -2169,6 +2245,64 @@ mod tests {
         let one = parse(&windowed_text(&[Some("1"), None]));
         assert!(one.layouts.list[0].windows.is_empty());
         assert!(!serialize(&one.layouts).contains("window = "));
+    }
+
+    #[test]
+    fn every_window_of_a_layout_keeps_the_tab_it_showed() {
+        // Window 1 shows its second tab, window 2 its third, window 3 its first.
+        let tab = sample("x").tabs[1].clone();
+        let mut snapshot = SavedLayout::new("Three".into(), 0, vec![tab; 6]).to_snapshot();
+        snapshot = snapshot.with_windows(
+            [(2, 1), (3, 2), (1, 0)]
+                .into_iter()
+                .map(|(tabs, active)| WindowSnap {
+                    tabs,
+                    active,
+                    ..WindowSnap::default()
+                })
+                .collect(),
+        );
+        snapshot.active = 1;
+        let layout = SavedLayout::from_snapshot("Three".into(), &snapshot).unwrap();
+        assert_eq!((layout.active, layout.shown.clone()), (1, vec![0, 2, 0]));
+        let list = Layouts {
+            list: vec![layout.clone()],
+            ..Layouts::default()
+        };
+        let text = serialize(&list);
+        assert_eq!(text.matches("\nshown = true").count(), 1, "{text}");
+        let back = parse(&text);
+        assert!(back.faults.is_empty(), "{:?}", back.faults);
+        assert_eq!(back.layouts, list);
+        let opened = back.layouts.list[0].to_snapshot();
+        let shown: Vec<usize> = opened.windows.iter().map(|w| w.active).collect();
+        assert_eq!((opened.active, shown), (1, vec![1, 2, 0]));
+        // Every window showing its first tab keeps nothing; a mark in the window of
+        // `active`, a second mark and a mark that is not `true` change nothing.
+        let first = SavedLayout::from_snapshot(
+            "Three".into(),
+            &opened.clone().with_windows(
+                opened
+                    .windows
+                    .iter()
+                    .map(|w| WindowSnap {
+                        active: 0,
+                        ..w.clone()
+                    })
+                    .collect(),
+            ),
+        );
+        assert!(first.unwrap().shown.is_empty());
+        let text = "[[layout]]\nname = \"Two\"\nactive = 1\n\
+                    [[layout.tab]]\nwindow = 1\n[[layout.tab]]\nwindow = 1\n\
+                    [[layout.tab]]\nwindow = 2\nshown = false\n\
+                    [[layout.tab]]\nwindow = 2\nshown = true\n\
+                    [[layout.tab]]\nwindow = 2\nshown = true\n";
+        let marked = parse(text);
+        assert!(marked.faults.is_empty(), "{:?}", marked.faults);
+        assert_eq!(marked.layouts.list[0].shown, [0, 1]);
+        let wrong = parse(&text.replace("shown = false", "shown = 1"));
+        assert_eq!(wrong.faults.get(&Fault::Value), Some(&1));
     }
 
     #[test]

@@ -18806,6 +18806,7 @@ mod tests {
     fn layout_of(name: &str, cwd: &str, tabs: &[&str]) -> layouts::SavedLayout {
         layouts::SavedLayout {
             windows: Vec::new(),
+            shown: Vec::new(),
             id: layouts::LayoutId::fresh(),
             name: name.to_owned(),
             active: tabs.len() - 1,
