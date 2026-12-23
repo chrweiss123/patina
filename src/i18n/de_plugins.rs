@@ -206,13 +206,26 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Plugin: {plugin} · {hint}", "Plugin: {plugin} · {hint}"),
     (
-        "Plugin “{plugin}” wants to send “{command}” to {host}.",
-        "Plugin „{plugin}“ will „{command}“ an {host} senden.",
+        "Plugin “{plugin}” wants to type this text into {host}:",
+        "Plugin „{plugin}“ will diesen Text in {host} eintippen:",
     ),
     (
-        "Plugin “{plugin}” wants to send “{command}” to {count} panes.",
-        "Plugin „{plugin}“ will „{command}“ an {count} Panes senden.",
+        "Plugin “{plugin}” wants to type this text into {count} panes:",
+        "Plugin „{plugin}“ will diesen Text in {count} Panes eintippen:",
     ),
+    (
+        "Then Enter is pressed: the text runs at once.",
+        "Danach wird Enter gedrückt: Der Text läuft sofort.",
+    ),
+    (
+        "Enter is not pressed: the text waits on the command line.",
+        "Enter wird nicht gedrückt: Der Text wartet in der Befehlszeile.",
+    ),
+    (
+        "Its line breaks can run each line as it arrives.",
+        "Seine Zeilenumbrüche können jede Zeile gleich ausführen.",
+    ),
+    ("Send and run", "Senden und ausführen"),
     (
         "A plugin wants to type this. Send it only if you expect it.",
         "Ein Plugin will das eintippen. Sende es nur, wenn du damit rechnest.",
