@@ -97,6 +97,8 @@ pub(crate) struct Compare {
     pub marks: bool,
     /// The result card's switches (kept for the next runs; memory only).
     pub options: Options,
+    /// "Host names only" for the copied report (kept like the switches).
+    pub host_names_only: bool,
     pub timing: Timing,
     next_run: u64,
 }
@@ -455,7 +457,7 @@ impl App {
             }
             outcome.special_of(pane).map(Focus::Special)
         });
-        let state = compare_card::State::at(focus);
+        let state = compare_card::State::at(focus, self.compare.host_names_only);
         let scroll = self
             .compare
             .outcome
@@ -491,6 +493,20 @@ impl App {
                 };
                 return self.regroup(options);
             }
+            compare_card::Msg::HostNamesOnly(on) => {
+                self.compare.host_names_only = on;
+                if let Some(Card::Result(state)) = &mut self.w.broadcast_card {
+                    state.host_names_only = on;
+                }
+            }
+            message @ (compare_card::Msg::CopyText | compare_card::Msg::CopyMarkdown) => {
+                let markdown = message == compare_card::Msg::CopyMarkdown;
+                let Some(report) = self.compare_report(markdown) else {
+                    return Task::none();
+                };
+                self.show_toast(tr("Result copied.").to_owned());
+                return iced::clipboard::write(report);
+            }
             compare_card::Msg::Jump(pane) => {
                 self.w.broadcast_card = None;
                 let Some(revealed) = self.reveal_pane(pane) else {
@@ -501,6 +517,18 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// The result as a report for the clipboard (text or Markdown, with or without the
+    /// outputs as "Host names only" says).
+    pub(crate) fn compare_report(&self, markdown: bool) -> Option<String> {
+        let outcome = self.compare.outcome.as_ref()?;
+        let hosts_only = self.compare.host_names_only;
+        Some(if markdown {
+            compare::report_markdown(outcome, hosts_only)
+        } else {
+            compare::report_text(outcome, hosts_only)
+        })
     }
 
     /// Groups the result again with other switches (in the background).
@@ -758,6 +786,11 @@ mod tests {
             compare_card::Msg::Ips(false),
             compare_card::Msg::Stop,
             compare_card::Msg::ClearMarks,
+            compare_card::Msg::HostNamesOnly(true),
+            compare_card::Msg::CopyText,
+            compare_card::Msg::CopyMarkdown,
+            compare_card::Msg::HostNamesOnly(false),
+            compare_card::Msg::CopyText,
             compare_card::Msg::Jump(ids[2]),
             compare_card::Msg::Jump(9_999),
             compare_card::Msg::Close,
@@ -793,6 +826,49 @@ mod tests {
             .any(|text| text == "This pane is closed."));
         // The jump went to its pane.
         assert_eq!(app.focused().id, ids[2]);
+    }
+
+    #[test]
+    fn the_result_is_copied_as_a_report() {
+        let mut app = app();
+        let _ids = panes(&mut app, 2);
+        submit(&mut app, "echo same");
+        settle(&mut app);
+        let _ = app.show_result(None);
+        let _ = app.compare_card_message(compare_card::Msg::CopyText);
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("Result copied.")
+        );
+        let text = app.compare_report(false).expect("a report");
+        assert!(
+            text.starts_with("Broadcast result\nCommand: echo same\nTime: "),
+            "{text}"
+        );
+        assert!(text.contains("Panes: 2 · Groups: 1\n"), "{text}");
+        assert!(text.contains("\n    same\n"), "{text}");
+        // "Host names only" leaves out the outputs, and is kept for the next time.
+        let _ = app.compare_card_message(compare_card::Msg::HostNamesOnly(true));
+        assert!(matches!(
+            &app.w.broadcast_card,
+            Some(Card::Result(state)) if state.host_names_only
+        ));
+        let markdown = app.compare_report(true).expect("a report");
+        assert!(markdown.starts_with("## Broadcast result\n"), "{markdown}");
+        assert!(
+            markdown.contains("- **Command:** `echo same`\n"),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("```"), "{markdown}");
+        let _ = app.compare_card_message(compare_card::Msg::Close);
+        let _ = app.show_result(None);
+        assert!(matches!(
+            &app.w.broadcast_card,
+            Some(Card::Result(state)) if state.host_names_only
+        ));
+        // Without a result there is nothing to copy.
+        app.end_compare(true);
+        assert_eq!(app.compare_report(false), None);
     }
 
     #[test]

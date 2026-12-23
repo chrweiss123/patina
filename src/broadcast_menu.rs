@@ -853,6 +853,7 @@ mod tests {
             include_str!("broadcast.rs"),
             include_str!("compare_app.rs"),
             include_str!("compare_card.rs"),
+            include_str!("compare.rs"),
         ] {
             let source = crate::i18n::tests::join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {

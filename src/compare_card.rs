@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The result card of the broadcast comparison (see `compare.rs`): the groups of equal
 //! output with their panes and an excerpt, the panes that did not answer, two switches that
-//! group again ("Ignore numbers", "Ignore IP addresses"). It only shows: none of its messages
-//! writes to a pane, starts a process or changes a broadcast. A pane's chip shows the pane
-//! (its window, tab and focus), nothing more.
+//! group again ("Ignore numbers", "Ignore IP addresses") and copies the result as a report
+//! (text or Markdown, see `compare::report_text`). It only shows and copies: none of its
+//! messages writes to a pane, starts a process or changes a broadcast. A pane's chip shows the
+//! pane (its window, tab and focus), nothing more.
 
 use iced::widget::{button, column, container, responsive, row, scrollable, space, text};
 use iced::{Color, Element, Length, Padding, Size};
 
-use crate::compare::{Group, Member, Outcome, Special};
+use crate::compare::{group_heading, special_heading, Group, Member, Outcome, Special};
 use crate::i18n::{fill, tr};
 use crate::icons::Glyph;
 use crate::overlay::{self, CardKind, Place};
@@ -33,6 +34,12 @@ pub enum Msg {
     Stop,
     /// "Clear marks": the panes' marks go, the result stays.
     ClearMarks,
+    /// "Copy as text": the result as a plain text report to the clipboard.
+    CopyText,
+    /// "Copy as Markdown": the same as Markdown.
+    CopyMarkdown,
+    /// "Host names only": the copied report leaves out the outputs.
+    HostNamesOnly(bool),
     Close,
 }
 
@@ -48,6 +55,8 @@ pub enum Focus {
 pub struct State {
     /// The group (or special group) whose pane's mark opened the card; drawn highlighted.
     pub focus: Option<Focus>,
+    /// "Host names only" for the copied report.
+    pub host_names_only: bool,
 }
 
 /// What the card shows.
@@ -68,8 +77,11 @@ pub enum Shown<'a> {
 }
 
 impl State {
-    pub fn at(focus: Option<Focus>) -> Self {
-        Self { focus }
+    pub fn at(focus: Option<Focus>, host_names_only: bool) -> Self {
+        Self {
+            focus,
+            host_names_only,
+        }
     }
 
     /// Where the list has to scroll to show the focused group (0 top … 1 bottom).
@@ -97,40 +109,6 @@ fn short(raw: &str, max: usize) -> String {
         shown.push('…');
     }
     shown
-}
-
-/// "1 pane" / "{count} panes".
-pub fn panes_text(count: usize) -> String {
-    if count == 1 {
-        tr("1 pane").to_owned()
-    } else {
-        fill(tr("{count} panes"), &[("count", &count.to_string())])
-    }
-}
-
-/// The heading of a group: "A · 3 panes · Reference" / "B · 1 pane · differs from line 2 on".
-pub fn group_heading(group: &Group) -> String {
-    let what = match group.first_diff {
-        None => tr("Reference").to_owned(),
-        Some(line) => fill(
-            tr("differs from line {line} on"),
-            &[("line", &line.to_string())],
-        ),
-    };
-    format!(
-        "{} · {} · {what}",
-        group.letter,
-        panes_text(group.members.len())
-    )
-}
-
-/// The heading of a special group.
-pub fn special_heading(kind: Special) -> &'static str {
-    match kind {
-        Special::Running => tr("Still running after 30 s"),
-        Special::NoAnswer => tr("No answer"),
-        Special::FullScreen => tr("Full-screen program"),
-    }
 }
 
 /// A pill that is a button (a pane's chip, a pane's mark).
@@ -383,9 +361,28 @@ fn panel<'a>(
         ),
         Shown::Result(outcome) => result_body(state, outcome, list_height),
     };
-    let mut buttons = row![space::horizontal()]
+    let mut buttons = row![]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
+    if matches!(shown, Shown::Result(_)) {
+        buttons = buttons
+            .push(toggle(
+                state.host_names_only,
+                tr("Host names only"),
+                Msg::HostNamesOnly(!state.host_names_only),
+            ))
+            .push(overlay::compact_action(
+                tr("Copy as text"),
+                ButtonKind::Ghost,
+                Some(Msg::CopyText),
+            ))
+            .push(overlay::compact_action(
+                tr("Copy as Markdown"),
+                ButtonKind::Ghost,
+                Some(Msg::CopyMarkdown),
+            ));
+    }
+    buttons = buttons.push(space::horizontal());
     if marks && matches!(shown, Shown::Result(_)) {
         buttons = buttons.push(overlay::compact_action(
             tr("Clear marks"),
@@ -481,12 +478,12 @@ mod tests {
     fn the_focused_group_is_scrolled_to() {
         let outcome = outcome();
         assert_eq!(State::default().scroll_share(&outcome), None);
-        let state = State::at(Some(Focus::Group("A".into())));
+        let state = State::at(Some(Focus::Group("A".into())), false);
         assert_eq!(state.scroll_share(&outcome), Some(0.0));
-        let state = State::at(Some(Focus::Special(Special::NoAnswer)));
+        let state = State::at(Some(Focus::Special(Special::NoAnswer)), false);
         assert_eq!(state.scroll_share(&outcome), Some(1.0));
         assert_eq!(
-            State::at(Some(Focus::Group("Z".into()))).scroll_share(&outcome),
+            State::at(Some(Focus::Group("Z".into())), false).scroll_share(&outcome),
             None
         );
     }
@@ -495,7 +492,7 @@ mod tests {
     fn the_card_builds_in_every_state_and_language() {
         let _ = crate::view::measure_cell(14.0);
         let outcome = outcome();
-        let state = State::at(Some(Focus::Group("B".into())));
+        let state = State::at(Some(Focus::Group("B".into())), true);
         for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             crate::i18n::set_language(language);
             for shown in [

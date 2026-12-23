@@ -208,4 +208,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Collects each pane's output until it is quiet for 1.5 s (at most 30 s), only in memory, and groups equal outputs. Never runs anything.",
         "Sammelt die Ausgabe jedes Panes, bis 1,5 s Ruhe ist (höchstens 30 s), nur im Speicher, und gruppiert gleiche Ausgaben. Führt nie etwas aus.",
     ),
+    // Stage 7: the result as a report.
+    ("Broadcast result", "Broadcast-Ergebnis"),
+    ("Command: {command}", "Befehl: {command}"),
+    ("Time: {time}", "Zeit: {time}"),
+    ("Panes: {panes}", "Panes: {panes}"),
+    ("Groups: {groups}", "Gruppen: {groups}"),
+    ("Hosts: {hosts}", "Hosts: {hosts}"),
+    ("… {count} more lines", "… {count} weitere Zeilen"),
+    ("Copy as text", "Als Text kopieren"),
+    ("Host names only", "Nur Hostnamen"),
+    ("Result copied.", "Ergebnis kopiert."),
 ];

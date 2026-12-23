@@ -935,10 +935,16 @@ the result card.
   ("B · 1 pane · differs from line 3 on"). A pane's chip shows that pane, in
   whatever window and tab it is; the card never types anything. "Stop and
   compare" stops waiting for slow panes, "Clear marks" removes the pills.
+- "Copy as text" and "Copy as Markdown" in the card put the result on the
+  clipboard as a short report for a ticket or a chat: the command, the time
+  (UTC), the counts, and per group its hosts and the first lines of its
+  output ("… 8 more lines" when there are more). "Host names only" leaves
+  the outputs out. The headings follow the interface language.
 - The output is kept for one command at a time, at most 64 KiB per pane, and
   is dropped with the next command or when the broadcast ends; it is never
-  written anywhere. Settings → Hosts & Broadcast → "Compare outputs after
-  input line commands" switches it off.
+  written anywhere (only a report you copy reaches the clipboard).
+  Settings → Hosts & Broadcast → "Compare outputs after input line commands"
+  switches it off.
 
 ### Host quick picker
 

@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
 
+use crate::i18n::{fill, tr};
 use crate::recorder::{Stripper, ALT_SCREEN_MARKER};
 use crate::session::PaneId;
 
@@ -901,6 +902,289 @@ fn first_difference(reference: &[&str], text: &str) -> usize {
         + 1
 }
 
+// ---------------------------------------------------------------------------
+// Headings and the report
+// ---------------------------------------------------------------------------
+
+/// "1 pane" / "{count} panes".
+pub fn panes_text(count: usize) -> String {
+    if count == 1 {
+        tr("1 pane").to_owned()
+    } else {
+        fill(tr("{count} panes"), &[("count", &count.to_string())])
+    }
+}
+
+/// The heading of a group: "A · 3 panes · Reference" / "B · 1 pane · differs from line 2 on".
+pub fn group_heading(group: &Group) -> String {
+    let what = match group.first_diff {
+        None => tr("Reference").to_owned(),
+        Some(line) => fill(
+            tr("differs from line {line} on"),
+            &[("line", &line.to_string())],
+        ),
+    };
+    format!(
+        "{} · {} · {what}",
+        group.letter,
+        panes_text(group.members.len())
+    )
+}
+
+/// The heading of a special group.
+pub fn special_heading(kind: Special) -> &'static str {
+    match kind {
+        Special::Running => tr("Still running after 30 s"),
+        Special::NoAnswer => tr("No answer"),
+        Special::FullScreen => tr("Full-screen program"),
+    }
+}
+
+/// `2026-12-23 19:49:00 UTC` (the report's time never depends on the time zone).
+pub fn utc_time(unix: u64) -> String {
+    let (year, month, day, hour, minute, second) = crate::clock::civil(unix);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
+/// A label as the report shows it: one line, without hidden or reordering characters.
+fn plain(label: &str) -> String {
+    crate::cleantext::one_line(label)
+}
+
+fn hosts_line(members: &[Member]) -> String {
+    members
+        .iter()
+        .map(|member| plain(&member.label))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// "… 3 more lines" after an excerpt that does not show all of the output.
+fn more_lines(group: &Group) -> Option<String> {
+    (group.lines > group.excerpt.len()).then(|| {
+        fill(
+            tr("… {count} more lines"),
+            &[("count", &(group.lines - group.excerpt.len()).to_string())],
+        )
+    })
+}
+
+/// The label of a `"Label: {value}"` template (the part before the value), for Markdown.
+fn label_of(template: &str, value: &str) -> String {
+    template
+        .split(value)
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_owned()
+}
+
+/// The result as plain text (headings in the UI language). `hosts_only` leaves out the
+/// output excerpts.
+pub fn report_text(outcome: &Outcome, hosts_only: bool) -> String {
+    let mut out = String::new();
+    out.push_str(tr("Broadcast result"));
+    out.push('\n');
+    out.push_str(&fill(
+        tr("Command: {command}"),
+        &[("command", &plain(&outcome.command))],
+    ));
+    out.push('\n');
+    out.push_str(&fill(
+        tr("Time: {time}"),
+        &[("time", &utc_time(outcome.at_unix))],
+    ));
+    out.push('\n');
+    out.push_str(&counts(outcome, false));
+    out.push('\n');
+    for group in &outcome.groups {
+        out.push('\n');
+        out.push_str(&group_heading(group));
+        out.push('\n');
+        out.push_str(&fill(
+            tr("Hosts: {hosts}"),
+            &[("hosts", &hosts_line(&group.members))],
+        ));
+        out.push('\n');
+        if hosts_only {
+            continue;
+        }
+        if group.excerpt.is_empty() {
+            out += "    ";
+            out.push_str(tr("No output"));
+            out.push('\n');
+        }
+        for line in &group.excerpt {
+            out += "    ";
+            out.push_str(line);
+            out.push('\n');
+        }
+        if let Some(more) = more_lines(group) {
+            out += "    ";
+            out.push_str(&more);
+            out.push('\n');
+        }
+        if group.truncated {
+            out += "    ";
+            out.push_str(tr("Output cut at 64 KiB"));
+            out.push('\n');
+        }
+    }
+    if !outcome.special.is_empty() {
+        out.push('\n');
+    }
+    for (kind, members) in &outcome.special {
+        out.push_str(&format!(
+            "{}: {}\n",
+            special_heading(*kind),
+            hosts_line(members)
+        ));
+    }
+    out
+}
+
+/// "Panes: 9 · Groups: 3", the labels in bold for Markdown.
+fn counts(outcome: &Outcome, markdown: bool) -> String {
+    let part = |template: &str, value: usize| {
+        let value = value.to_string();
+        if markdown {
+            format!("**{}** {value}", label_of(template, "{"))
+        } else {
+            fill(template, &[("panes", &value), ("groups", &value)])
+        }
+    };
+    format!(
+        "{} · {}",
+        part(tr("Panes: {panes}"), outcome.pane_count()),
+        part(tr("Groups: {groups}"), outcome.groups.len())
+    )
+}
+
+/// Markdown's special characters in a label get a backslash.
+pub fn escape_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(
+            c,
+            '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '|' | '#'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Inline code that no backtick in `text` can end early: the fence is one backtick longer
+/// than the longest run inside.
+fn inline_code(text: &str) -> String {
+    let (mut longest, mut run) = (0, 0);
+    for c in text.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest + 1);
+    if text.starts_with('`') || text.ends_with('`') {
+        format!("{fence} {text} {fence}")
+    } else {
+        format!("{fence}{text}{fence}")
+    }
+}
+
+/// The result as Markdown (headings in the UI language). `hosts_only` leaves out the output
+/// excerpts.
+pub fn report_markdown(outcome: &Outcome, hosts_only: bool) -> String {
+    let mut out = String::new();
+    out += "## ";
+    out.push_str(tr("Broadcast result"));
+    out += "\n\n";
+    let command_label = label_of(tr("Command: {command}"), "{command}");
+    let command = crate::cleantext::one_line(&outcome.command);
+    if outcome.command.trim_end().contains(['\n', '\r']) {
+        out.push_str(&format!("- **{command_label}**\n\n"));
+        let lines: Vec<String> = outcome
+            .command
+            .lines()
+            .map(|line| {
+                line.chars()
+                    .map(|c| if c == '\t' { ' ' } else { c })
+                    .filter(|c| !crate::cleantext::is_hidden(*c))
+                    .collect()
+            })
+            .collect();
+        let block = crate::copyfmt::markdown_block(&lines.join("\n"), "");
+        for line in block.lines() {
+            out += "  ";
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push('\n');
+    } else {
+        out.push_str(&format!(
+            "- **{command_label}** {}\n",
+            inline_code(&command)
+        ));
+    }
+    out.push_str(&format!(
+        "- **{}** {}\n",
+        label_of(tr("Time: {time}"), "{time}"),
+        utc_time(outcome.at_unix)
+    ));
+    out.push_str(&format!("- {}\n", counts(outcome, true)));
+    for group in &outcome.groups {
+        out.push_str(&format!("\n### {}\n", group_heading(group)));
+        let hosts: Vec<String> = group
+            .members
+            .iter()
+            .map(|member| escape_markdown(&plain(&member.label)))
+            .collect();
+        out.push_str(&hosts.join(", "));
+        out.push('\n');
+        if hosts_only {
+            continue;
+        }
+        out.push('\n');
+        if group.excerpt.is_empty() {
+            out.push_str(&format!("_{}_\n", escape_markdown(tr("No output"))));
+        } else {
+            out.push_str(&crate::copyfmt::markdown_block(
+                &group.excerpt.join("\n"),
+                "text",
+            ));
+            out.push('\n');
+        }
+        let notes: Vec<String> = more_lines(group)
+            .into_iter()
+            .chain(
+                group
+                    .truncated
+                    .then(|| tr("Output cut at 64 KiB").to_owned()),
+            )
+            .map(|note| escape_markdown(&note))
+            .collect();
+        if !notes.is_empty() {
+            out.push('\n');
+            out.push_str(&notes.join(" · "));
+            out.push('\n');
+        }
+    }
+    if !outcome.special.is_empty() {
+        out.push('\n');
+    }
+    for (kind, members) in &outcome.special {
+        let hosts: Vec<String> = members
+            .iter()
+            .map(|member| escape_markdown(&plain(&member.label)))
+            .collect();
+        out.push_str(&format!(
+            "- **{}:** {}\n",
+            special_heading(*kind),
+            hosts.join(", ")
+        ));
+    }
+    out
+}
+
 /// Extracts and groups the panes of a run (the work of the background task).
 pub fn evaluate(
     run: u64,
@@ -1286,5 +1570,206 @@ mod tests {
         assert_eq!(first_difference(&["a", "b"], "a\nb\nc"), 3);
         assert_eq!(first_difference(&["a", "b", "c"], "a\nb"), 3);
         assert_eq!(first_difference(&["a"], "b"), 1);
+    }
+
+    // ---- report ----
+
+    /// `uptime` on four panes at 2026-12-23 19:49:00 UTC: two equal, one different, one closed.
+    fn report_outcome() -> Outcome {
+        let inputs = vec![
+            input(1, "web01", "load 0.10\nok", End::Done),
+            input(2, "web02", "load 0.10\nok", End::Done),
+            input(3, "db01", "load 0.10\nfailed", End::Done),
+            input(4, "dns03", "", End::Closed),
+        ];
+        let mut outcome = evaluate(1, "cmd", 1_798_055_340, inputs, Options::default());
+        outcome.command = "uptime".into();
+        outcome
+    }
+
+    #[test]
+    fn the_report_as_text() {
+        let outcome = report_outcome();
+        assert_eq!(
+            report_text(&outcome, false),
+            "Broadcast result\n\
+             Command: uptime\n\
+             Time: 2026-12-23 19:49:00 UTC\n\
+             Panes: 4 · Groups: 2\n\
+             \n\
+             A · 2 panes · Reference\n\
+             Hosts: web01, web02\n\
+             \x20   load 0.10\n\
+             \x20   ok\n\
+             \n\
+             B · 1 pane · differs from line 2 on\n\
+             Hosts: db01\n\
+             \x20   load 0.10\n\
+             \x20   failed\n\
+             \n\
+             No answer: dns03\n"
+        );
+        assert_eq!(
+            report_text(&outcome, true),
+            "Broadcast result\n\
+             Command: uptime\n\
+             Time: 2026-12-23 19:49:00 UTC\n\
+             Panes: 4 · Groups: 2\n\
+             \n\
+             A · 2 panes · Reference\n\
+             Hosts: web01, web02\n\
+             \n\
+             B · 1 pane · differs from line 2 on\n\
+             Hosts: db01\n\
+             \n\
+             No answer: dns03\n"
+        );
+    }
+
+    #[test]
+    fn the_report_as_markdown() {
+        let outcome = report_outcome();
+        assert_eq!(
+            report_markdown(&outcome, false),
+            "## Broadcast result\n\
+             \n\
+             - **Command:** `uptime`\n\
+             - **Time:** 2026-12-23 19:49:00 UTC\n\
+             - **Panes:** 4 · **Groups:** 2\n\
+             \n\
+             ### A · 2 panes · Reference\n\
+             web01, web02\n\
+             \n\
+             ```text\n\
+             load 0.10\n\
+             ok\n\
+             ```\n\
+             \n\
+             ### B · 1 pane · differs from line 2 on\n\
+             db01\n\
+             \n\
+             ```text\n\
+             load 0.10\n\
+             failed\n\
+             ```\n\
+             \n\
+             - **No answer:** dns03\n"
+        );
+        assert_eq!(
+            report_markdown(&outcome, true),
+            "## Broadcast result\n\
+             \n\
+             - **Command:** `uptime`\n\
+             - **Time:** 2026-12-23 19:49:00 UTC\n\
+             - **Panes:** 4 · **Groups:** 2\n\
+             \n\
+             ### A · 2 panes · Reference\n\
+             web01, web02\n\
+             \n\
+             ### B · 1 pane · differs from line 2 on\n\
+             db01\n\
+             \n\
+             - **No answer:** dns03\n"
+        );
+    }
+
+    #[test]
+    fn the_report_headings_follow_the_language() {
+        use crate::i18n::{set_language, Lang};
+        let outcome = report_outcome();
+        set_language(Lang::De);
+        let text = report_text(&outcome, false);
+        let markdown = report_markdown(&outcome, false);
+        set_language(Lang::En);
+        for part in [
+            "Broadcast-Ergebnis\n",
+            "Befehl: uptime\n",
+            "Zeit: 2026-12-23 19:49:00 UTC\n",
+            "Panes: 4 · Gruppen: 2\n",
+            "A · 2 Panes · Referenz\n",
+            "B · 1 Pane · weicht ab Zeile 2 ab\n",
+            "Keine Antwort: dns03\n",
+        ] {
+            assert!(text.contains(part), "{part:?} in {text}");
+        }
+        for part in [
+            "## Broadcast-Ergebnis\n",
+            "- **Befehl:** `uptime`\n",
+            "- **Zeit:** 2026-12-23 19:49:00 UTC\n",
+            "- **Panes:** 4 · **Gruppen:** 2\n",
+        ] {
+            assert!(markdown.contains(part), "{part:?} in {markdown}");
+        }
+    }
+
+    #[test]
+    fn the_report_time_is_utc() {
+        assert_eq!(utc_time(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(utc_time(1_798_055_340), "2026-12-23 19:49:00 UTC");
+        assert_eq!(utc_time(951_782_400), "2000-02-29 00:00:00 UTC");
+    }
+
+    #[test]
+    fn labels_are_escaped_and_commands_stay_code_in_markdown() {
+        let mut outcome = report_outcome();
+        outcome.groups[0].members[0].label = "web*01 `x` [a]_<b>|#\\".into();
+        outcome.groups[0].members[1].label = "web\u{202e}02\nnext".into();
+        outcome.command = "echo `uname` ``x``".into();
+        let markdown = report_markdown(&outcome, true);
+        assert!(
+            markdown.contains("\nweb\\*01 \\`x\\` \\[a\\]\\_\\<b\\>\\|\\#\\\\, web02 next\n"),
+            "{markdown}"
+        );
+        // The fence is longer than any backtick run; a backtick at an end gets a space.
+        assert!(
+            markdown.contains("- **Command:** ``` echo `uname` ``x`` ```\n"),
+            "{markdown}"
+        );
+        outcome.command = "a ``b`` c".into();
+        assert!(report_markdown(&outcome, true).contains("- **Command:** ```a ``b`` c```\n"));
+        // A command that starts with a backtick keeps a space inside the fence.
+        outcome.command = "`date`".into();
+        assert!(report_markdown(&outcome, true).contains("- **Command:** `` `date` ``\n"));
+        // A command with a line break becomes a fenced block in the list item.
+        outcome.command = "for h in a b\ndo echo $h; done".into();
+        let markdown = report_markdown(&outcome, true);
+        assert!(
+            markdown
+                .contains("- **Command:**\n\n  ```\n  for h in a b\n  do echo $h; done\n  ```\n\n"),
+            "{markdown}"
+        );
+        // The text report keeps the command on one line.
+        assert!(report_text(&outcome, true).contains("Command: for h in a b do echo $h; done\n"));
+    }
+
+    #[test]
+    fn excerpt_fences_stay_balanced() {
+        let mut outcome = report_outcome();
+        outcome.groups[0].excerpt = vec!["```".into(), "````rust".into(), "x".into()];
+        outcome.groups[0].lines = 5;
+        outcome.groups[1].excerpt.clear();
+        outcome.groups[1].lines = 0;
+        outcome.groups[1].truncated = true;
+        let markdown = report_markdown(&outcome, false);
+        assert!(
+            markdown.contains("\n`````text\n```\n````rust\nx\n`````\n\n… 2 more lines\n"),
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("db01\n\n_No output_\n\nOutput cut at 64 KiB\n"),
+            "{markdown}"
+        );
+        let text = report_text(&outcome, false);
+        assert!(text.contains("    x\n    … 2 more lines\n"), "{text}");
+        assert!(
+            text.contains("Hosts: db01\n    No output\n    Output cut at 64 KiB\n"),
+            "{text}"
+        );
+        // Every fence opened is closed: an even count of fence lines of each length.
+        let fences: Vec<&str> = markdown
+            .lines()
+            .filter(|line| line.starts_with("`````"))
+            .collect();
+        assert_eq!(fences.len() % 2, 0, "{markdown}");
     }
 }
