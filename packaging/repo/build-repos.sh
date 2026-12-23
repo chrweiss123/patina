@@ -144,14 +144,20 @@ build_rpm() {
     dir="$site/rpm"
     mkdir -p "$dir"
     count=$(copy_packages 'patina-*-1.x86_64.rpm' "$dir")
+    set -- --define "_gpg_name $fpr" --define "_gpg_digest_algo sha512"
     if [ -n "$passfile" ]; then
-        rpmsign --addsign --define "_gpg_name $fpr" --define "_gpg_digest_algo sha512" \
-            --define "_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback --passphrase-file $passfile" \
-            "$dir"/*.rpm >"$work/rpmsign.log" 2>&1 || { cat "$work/rpmsign.log" >&2; die "rpmsign failed"; }
-    else
-        rpmsign --addsign --define "_gpg_name $fpr" --define "_gpg_digest_algo sha512" \
-            "$dir"/*.rpm >"$work/rpmsign.log" 2>&1 || { cat "$work/rpmsign.log" >&2; die "rpmsign failed"; }
+        set -- "$@" --define \
+            "_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback --passphrase-file $passfile"
     fi
+    # rpm 6 signs the v6 packages it builds only in a form older rpm (AlmaLinux 9: 4.16) does
+    # not see: the v4 header signature as well.
+    if rpmsign --help 2>/dev/null | grep -q -e '--rpmv4'; then
+        set -- "$@" --rpmv4
+    fi
+    rpmsign --addsign "$@" "$dir"/*.rpm >"$work/rpmsign.log" 2>&1 || {
+        cat "$work/rpmsign.log" >&2
+        die "rpmsign failed"
+    }
     # A database of its own with only the public key: the system's keys play no part.
     mkdir -p "$work/rpmdb"
     rpmkeys --dbpath "$work/rpmdb" --import "$key"
@@ -163,6 +169,12 @@ build_rpm() {
         cat "$work/checksig" >&2
         die "not every rpm is signed"
     }
+    for f in "$dir"/*.rpm; do
+        legacy=$(rpm --dbpath "$work/rpmdb" -qp --qf '%{RSAHEADER:pgpsig}' "$f" 2>/dev/null) || legacy=
+        case "$legacy" in
+            '' | '(none)') die "${f##*/}: no v4 header signature (rpm before 6 would see none)" ;;
+        esac
+    done
     createrepo_c --quiet --no-database --general-compress-type gz "$dir" >/dev/null
     sign --armor --detach-sign -o "$dir/repodata/repomd.xml.asc" "$dir/repodata/repomd.xml"
     check "$dir/repodata/repomd.xml.asc" "$dir/repodata/repomd.xml"

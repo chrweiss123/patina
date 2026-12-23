@@ -785,9 +785,10 @@ jobs:
           dnf install -y patina
           patina --version
           test "$(rpm -q --qf '%{VERSION}' patina)" = "$VERSION"
-          sig=$(rpm -q --qf '%{RSAHEADER:pgpsig}|%{SIGPGP:pgpsig}' patina)
+          # The v4 header signature, which every supported rpm checks.
+          sig=$(rpm -q --qf '%{RSAHEADER:pgpsig}' patina)
           echo "Signature: $sig"
-          test "$sig" != '(none)|(none)'
+          test "$sig" != '(none)'
           dnf list --showduplicates patina
           test "$(dnf list --showduplicates patina 2>/dev/null | grep -c '^patina\.x86_64')" -ge 2
       - name: pacman
