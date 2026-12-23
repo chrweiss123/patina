@@ -99,11 +99,16 @@ pub(crate) mod long {
     pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
         let pane = h.focused();
         let (count, len, huge) = (h.n(32), h.n(4 * MIB), h.n(64 * MIB));
-        let path = h.payload("long", || {
-            let mut bytes = payload::long_lines(count, len);
-            bytes.extend(std::iter::repeat_n(b'z', huge));
-            bytes.push(b'\n');
-            bytes
+        let path = h.payload_parts("long", |write| {
+            for line in 0..count {
+                write(&payload::long_line(line, len));
+            }
+            let chunk = vec![b'z'; MIB];
+            for _ in 0..huge / MIB {
+                write(&chunk);
+            }
+            write(&vec![b'z'; huge % MIB]);
+            write(b"\n");
         });
         let sizes = [
             Size::new(300.0, 200.0),

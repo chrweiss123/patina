@@ -92,14 +92,10 @@ pub fn text(n: usize) -> Vec<u8> {
     out
 }
 
-/// `count` lines of `len` bytes each without a newline inside; each ends with one.
-pub fn long_lines(count: usize, len: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(count * (len + 1));
-    for i in 0..count {
-        let fill = b'a' + (i % 26) as u8;
-        out.extend(std::iter::repeat_n(fill, len));
-        out.push(b'\n');
-    }
+/// Line `index` (its own letter): `len` bytes without a newline inside, then one.
+pub fn long_line(index: usize, len: usize) -> Vec<u8> {
+    let mut out = vec![b'a' + (index % 26) as u8; len];
+    out.push(b'\n');
     out
 }
 
@@ -192,9 +188,9 @@ mod tests {
         let text = text(10_000);
         assert!(text.len() >= 10_000 && text.len() < 11_000);
         assert!(std::str::from_utf8(&text).is_ok());
-        let lines = long_lines(3, 100);
-        assert_eq!(lines.len(), 303);
-        assert_eq!(lines.iter().filter(|b| **b == b'\n').count(), 3);
+        let line = long_line(27, 100);
+        assert_eq!(line.len(), 101);
+        assert!(line[..100].iter().all(|b| *b == b'b') && line[100] == b'\n');
     }
 
     #[test]

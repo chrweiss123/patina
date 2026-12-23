@@ -18,11 +18,22 @@ pub(crate) const SPEC: Spec = Spec {
     settings,
 };
 
-/// The image memory of `pane` and of all panes is within the limits.
-fn within_limits(h: &Harness, pane: PaneId, what: &str) -> Result<(), String> {
+/// The image memory of `pane` and of all panes is within the limits, and the pane holds
+/// images (they did arrive).
+fn within_limits(h: &mut Harness, pane: PaneId, what: &str) -> Result<(), String> {
+    // The decoder thread may still be at the last image.
+    let until = Instant::now() + Duration::from_secs(5);
+    h.pump(Duration::from_secs(6), |app, _| {
+        Instant::now() >= until
+            || super::find(app, pane).is_some_and(|pane| pane.session.images().bytes() > 0)
+    })?;
     let images = h.pane(pane).ok_or("the pane is gone")?.session.images();
     let limits = images.limits();
     let (own, all) = (images.bytes(), graphics::global_bytes());
+    if own == 0 {
+        return Err(format!("after {what}: no image arrived"));
+    }
+    h.note("highest_pane_image_mib", (own >> 20).into());
     if own > limits.pane_budget || all > limits.global_budget {
         return Err(format!(
             "after {what}: {} MiB in the pane, {} MiB in all (limits {} and {} MiB)",
@@ -39,10 +50,10 @@ pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
     h.action(Action::NewTab);
     let pane = h.focused();
     let count = h.n(500);
-    let path = h.payload("kitty", || {
-        (0..count as u32)
-            .flat_map(|id| payload::kitty_image(id + 1, 256, 256))
-            .collect()
+    let path = h.payload_parts("kitty", |write| {
+        for id in 1..=count as u32 {
+            write(&payload::kitty_image(id, 256, 256));
+        }
     });
     h.run(pane, &format!("cat '{}'", path.display()))?;
     within_limits(h, pane, "the kitty images")?;
@@ -58,9 +69,11 @@ pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
     h.run(pane, &format!("cat '{}'", path.display()))?;
     within_limits(h, pane, "the largest images")?;
     let sixels = h.n(125);
-    let path = h.payload("sixel", || {
+    let path = h.payload_parts("sixel", |write| {
         let image = payload::sixel_image(800, 480);
-        image.repeat(sixels)
+        for _ in 0..sixels {
+            write(&image);
+        }
     });
     h.run(pane, &format!("cat '{}'", path.display()))?;
     within_limits(h, pane, "the Sixel images")?;

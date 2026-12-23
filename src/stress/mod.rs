@@ -306,9 +306,20 @@ impl Harness {
 
     /// The path of the payload file `name`, made by `make` only the first time.
     pub fn payload(&self, name: &str, make: impl FnOnce() -> Vec<u8>) -> PathBuf {
+        self.payload_parts(name, |write| write(&make()))
+    }
+
+    /// Like `payload`, written in parts (`make` hands each to the function it gets), so a
+    /// large payload never has to fit into memory at once.
+    pub fn payload_parts(&self, name: &str, make: impl FnOnce(&mut dyn FnMut(&[u8]))) -> PathBuf {
+        use std::io::Write;
+
         let path = self.dir.join(name);
         if !path.exists() {
-            std::fs::write(&path, make()).expect("payload file");
+            let mut file =
+                std::io::BufWriter::new(std::fs::File::create(&path).expect("payload file"));
+            make(&mut |part| file.write_all(part).expect("payload file"));
+            file.flush().expect("payload file");
         }
         path
     }
@@ -376,7 +387,7 @@ impl Harness {
 }
 
 /// The pane `id` of `app`, in whichever window it is.
-fn find(app: &App, id: PaneId) -> Option<&crate::Pane> {
+pub(crate) fn find(app: &App, id: PaneId) -> Option<&crate::Pane> {
     app.windows()
         .flat_map(|win| win.tabs.iter())
         .flat_map(|tab| tab.panes.iter())
