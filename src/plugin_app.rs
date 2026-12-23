@@ -527,7 +527,11 @@ impl App {
             // Hosts are asked for by the host source, never here.
             Call::Status | Call::Hosts => Kind::Status,
         };
-        let request = api::request_json(&call, crate::i18n::language());
+        let api = self
+            .plugins
+            .find(name)
+            .map_or(1, |plugin| plugin.installed.manifest.api);
+        let request = api::request_json(&call, api, crate::i18n::language());
         let plugin = name.to_owned();
         let target = name.to_owned();
         Task::perform(
@@ -555,6 +559,7 @@ impl App {
             .map(|plugin| {
                 Box::new(plugin::source::PluginSource::new(
                     plugin.name(),
+                    plugin.installed.manifest.api,
                     plugin.title(),
                     caller.clone(),
                     self.plugins.log.clone(),
@@ -1204,8 +1209,14 @@ impl App {
         }
         Task::perform(
             updater::blocking(move || {
-                install::commit(&review, &granted, &dir, crate::clock::now_secs())
-                    .map(|installed| installed.name().to_owned())
+                install::commit_with(
+                    &review,
+                    &granted,
+                    &BTreeSet::new(),
+                    &dir,
+                    crate::clock::now_secs(),
+                )
+                .map(|installed| installed.name().to_owned())
             }),
             |result| {
                 Message::Plugin(Msg::Changed(Arc::new(
@@ -1261,12 +1272,13 @@ impl App {
     }
 
     /// Grants or revokes `right` of plugin `name` (saved in its folder). A revoked right stops at
-    /// once; network, files and programs are never granted.
+    /// once; files and programs are never granted, and the network right follows the approved
+    /// servers (it has no switch of its own).
     pub(crate) fn plugin_set_right(&mut self, name: &str, right: Right, on: bool) -> Task<Message> {
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
         };
-        if on && !(right.available() && plugin.installed.manifest.requests(right)) {
+        if right == Right::Network || (on && !plugin.installed.manifest.grantable(right)) {
             return Task::none();
         }
         let mut wanted = plugin.installed.grants.rights.clone();
@@ -1275,7 +1287,9 @@ impl App {
         } else {
             wanted.remove(&right);
         }
-        plugin.installed.grants.rights = install::effective(&wanted, &plugin.installed.manifest);
+        let grants = &mut plugin.installed.grants;
+        (grants.rights, grants.hosts) =
+            install::effective(&wanted, &grants.hosts, &plugin.installed.manifest);
         if let Err(error) = install::save_grants(&plugin.installed) {
             self.add_notice(fill(
                 tr("Plugin “{plugin}”: {error}"),
@@ -1390,9 +1404,17 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             rights.join(", ")
         }
     ));
+    if !manifest.network.is_empty() {
+        let hosts: Vec<String> = manifest
+            .network
+            .iter()
+            .map(plugin::net::HostEntry::id)
+            .collect();
+        lines.push(format!("network: {}", hosts.join(", ")));
+    }
     let mut ok = true;
     for right in &manifest.rights {
-        if !right.available() {
+        if !manifest.grantable(*right) {
             lines.push(format!(
                 "warning: the right {} is refused by this version of Patina",
                 right.id()
@@ -1443,7 +1465,7 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
         ));
     }
     for (label, call) in calls {
-        let request = api::request_json(&call, crate::i18n::language());
+        let request = api::request_json(&call, manifest.api, crate::i18n::language());
         let answer = match runtime.call(&manifest.name, request, CALL_TIMEOUT) {
             Ok(answer) => answer,
             Err(error) => {
@@ -1816,7 +1838,7 @@ mod tests {
         let entries = palette_entries::build(&app.palette_snapshot());
         assert!(!entries.iter().any(|entry| entry.id.starts_with("plugin")));
         assert!(app.plugin_snippet("demo", "Uptime").is_none());
-        // Network, files and programs are never granted.
+        // Files and programs are never granted; the network right has no switch of its own.
         let _ = app.plugin_set_right("demo", Right::Network, true);
         assert!(!app.plugins.list[0].installed.has(Right::Network));
     }

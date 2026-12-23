@@ -135,14 +135,26 @@ pub fn echo_wasm() -> Vec<u8> {
 /// An installed, enabled plugin `name` (unsigned, in no real folder) asking for `rights` (ids),
 /// all of them granted, with these commands (ids): for tests of the app glue and stress tests.
 pub fn installed(name: &str, rights: &[&str], commands: &[&str]) -> super::install::Installed {
-    let manifest =
-        super::manifest::parse(&manifest(name, rights, commands)).expect("valid manifest");
+    installed_from(&manifest(name, rights, commands))
+}
+
+/// An installed, enabled plugin with this manifest, everything it asks for granted (every
+/// server of its `[network]` too).
+pub fn installed_from(text: &str) -> super::install::Installed {
+    let manifest = super::manifest::parse(text).expect("valid manifest");
     let rights = manifest.rights.iter().copied().collect();
+    let hosts = manifest
+        .network
+        .iter()
+        .map(super::net::HostEntry::id)
+        .collect();
+    let (rights, hosts) = super::install::effective(&rights, &hosts, &manifest);
     super::install::Installed {
-        dir: std::path::PathBuf::from("/nonexistent/patina-test-plugins").join(name),
+        dir: std::path::PathBuf::from("/nonexistent/patina-test-plugins").join(&manifest.name),
         grants: super::install::Grants {
             enabled: true,
-            rights: super::install::effective(&rights, &manifest),
+            rights,
+            hosts,
             installed: 0,
         },
         manifest,

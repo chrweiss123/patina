@@ -253,7 +253,7 @@ impl State {
             }
             Msg::ReviewRight(right, on) => {
                 let review = self.data.review.as_ref()?;
-                if on && !(right.available() && review.rights.contains(&right)) {
+                if on && !(switchable(right) && review.rights.contains(&right)) {
                     return None;
                 }
                 let mut granted = self.review_rights();
@@ -296,7 +296,7 @@ impl State {
             }
             Msg::Enabled(name, on) => Some(Request::SetEnabled(name, on)),
             Msg::Right(name, right, on) => {
-                if on && !right.available() {
+                if on && !switchable(right) {
                     return None;
                 }
                 Some(Request::SetRight(name, right, on))
@@ -441,9 +441,15 @@ fn tick<'a>(label: &str, on: bool, message: impl Fn(bool) -> Message) -> Element
     focus::control(item, Spec::press(Some(flipped)), radius)
 }
 
+/// Whether a right has a switch of its own: one this version can grant, except the network
+/// right (it follows the servers the user approves).
+fn switchable(right: Right) -> bool {
+    right.available() && right != Right::Network
+}
+
 /// What a right allows, with a word on the sensitive ones.
 fn right_hint(right: Right) -> Option<String> {
-    if !right.available() {
+    if !switchable(right) {
         return Some(tr("Not available in this version").to_owned());
     }
     match right {
@@ -471,7 +477,7 @@ fn right_rows<'a>(
         .iter()
         .map(|right| {
             let right = *right;
-            let control: Element<'a, Message> = if right.available() {
+            let control: Element<'a, Message> = if switchable(right) {
                 let message = message.clone();
                 switch_with(granted.contains(&right), move |on| message(right, on))
             } else {

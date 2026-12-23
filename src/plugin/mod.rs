@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Plugins (stage 1): WebAssembly modules that run in a sandbox and can only do what the user
-//! allowed, one right at a time.
+//! Plugins: WebAssembly modules that run in a sandbox and can only do what the user allowed, one
+//! right at a time. Stage 2 (manifest API 2) adds HTTPS requests to servers the user approved one
+//! by one, made by Patina on the plugin's behalf (`net`).
 //!
 //! This module and its children are plain Rust without the WebAssembly runtime (so the fuzz
 //! crate can compile them): the archive and manifest parsers, signatures and trust, the files
@@ -14,6 +15,7 @@ pub mod archive;
 pub mod install;
 pub mod limits;
 pub mod manifest;
+pub mod net;
 pub mod source;
 pub mod trust;
 
@@ -45,7 +47,7 @@ pub enum Right {
     ScreenRead,
     /// Text typed into a pane (held for confirmation for live panes and several panes).
     PaneSend,
-    /// Known, never granted in this version.
+    /// HTTPS requests to the servers of the manifest that the user approved (API 2).
     Network,
     /// Known, never granted in this version.
     Files,
@@ -85,14 +87,16 @@ impl Right {
         Right::ALL.into_iter().find(|right| right.id() == id)
     }
 
-    /// Whether this version can grant the right at all (network, files and programs: never).
+    /// Whether this version can grant the right at all (files and programs: never). The network
+    /// right also needs servers in the manifest (`Manifest::grantable`).
     pub fn available(self) -> bool {
-        !matches!(self, Right::Network | Right::Files | Right::Programs)
+        !matches!(self, Right::Files | Right::Programs)
     }
 
-    /// Rights that see or type into a terminal: off until the user turns them on.
+    /// Rights that see or type into a terminal, or reach other machines: off until the user turns
+    /// them on.
     pub fn sensitive(self) -> bool {
-        matches!(self, Right::ScreenRead | Right::PaneSend)
+        matches!(self, Right::ScreenRead | Right::PaneSend | Right::Network)
     }
 
     /// Whether the right is on in the install review before the user changes anything.
@@ -116,14 +120,16 @@ impl Right {
     }
 }
 
-/// A plugin that may read a terminal and type into one: marked as "powerful" everywhere.
+/// A plugin that may read a terminal and type into one, or send what it read to its servers:
+/// marked as "powerful" everywhere.
 pub fn powerful<'a>(rights: impl IntoIterator<Item = &'a Right>) -> bool {
-    let (mut read, mut send) = (false, false);
+    let (mut read, mut send, mut network) = (false, false, false);
     for right in rights {
         read |= *right == Right::ScreenRead;
         send |= *right == Right::PaneSend;
+        network |= *right == Right::Network;
     }
-    read && send
+    read && (send || network)
 }
 
 /// A plugin or command name: `[a-z0-9][a-z0-9-]{0,39}`. Plugin names are folder names, so
@@ -251,7 +257,11 @@ mod tests {
         }
         assert_eq!(Right::from_id("Palette"), None);
         assert_eq!(Right::from_id(""), None);
-        assert!(!Right::Network.available() && !Right::Files.available());
+        assert!(Right::Network.available() && !Right::Files.available());
+        assert!(
+            !Right::Network.granted_by_default(),
+            "sensitive: off at first"
+        );
         assert!(!Right::Programs.granted_by_default());
         assert!(!Right::ScreenRead.granted_by_default());
         assert!(!Right::PaneSend.granted_by_default());
@@ -259,9 +269,11 @@ mod tests {
     }
 
     #[test]
-    fn powerful_means_read_and_send() {
+    fn powerful_means_read_and_send_or_read_and_network() {
         assert!(powerful(&[Right::ScreenRead, Right::PaneSend]));
+        assert!(powerful(&[Right::Network, Right::ScreenRead]));
         assert!(!powerful(&[Right::ScreenRead, Right::Palette]));
+        assert!(!powerful(&[Right::PaneSend, Right::Network]));
         assert!(!powerful(&[Right::PaneSend]));
     }
 

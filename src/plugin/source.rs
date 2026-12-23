@@ -17,6 +17,8 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct PluginSource {
     plugin: String,
+    /// The plugin's manifest API (requests carry it).
+    api: u32,
     id: String,
     label: String,
     caller: Arc<dyn Caller>,
@@ -26,12 +28,14 @@ pub struct PluginSource {
 impl PluginSource {
     pub fn new(
         plugin: &str,
+        api: u32,
         label: &str,
         caller: Arc<dyn Caller>,
         log: Option<actlog::Shared>,
     ) -> Self {
         Self {
             plugin: plugin.to_owned(),
+            api,
             id: api::source_id(plugin),
             label: label.to_owned(),
             caller,
@@ -66,7 +70,7 @@ impl HostSource for PluginSource {
     }
 
     fn load(&self) -> Result<Vec<Host>, String> {
-        let request = api::request_json(&Call::Hosts, crate::i18n::language());
+        let request = api::request_json(&Call::Hosts, self.api, crate::i18n::language());
         let answer = self
             .caller
             .call(&self.plugin, request, TIMEOUT)
@@ -124,7 +128,13 @@ mod tests {
             requests: Mutex::new(Vec::new()),
         });
         let log = actlog::ActionLog::open(None).shared();
-        let source = PluginSource::new("hosts-list", "Host list", fake.clone(), Some(log.clone()));
+        let source = PluginSource::new(
+            "hosts-list",
+            1,
+            "Host list",
+            fake.clone(),
+            Some(log.clone()),
+        );
         (source, fake, log)
     }
 

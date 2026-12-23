@@ -97,14 +97,14 @@ pub fn cut(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-/// The request for `call` as JSON.
-pub fn request_json(call: &Call, lang: Lang) -> Vec<u8> {
+/// The request for `call` to a plugin of manifest API `api`, as JSON.
+pub fn request_json(call: &Call, api: u32, lang: Lang) -> Vec<u8> {
     let (command, context) = match call {
         Call::Command { id, context } => (Some(id.as_str()), context.as_ref()),
         _ => (None, None),
     };
     let request = Request {
-        api: super::manifest::API,
+        api,
         call: call.name(),
         lang: match lang {
             Lang::De => "de",
@@ -459,13 +459,13 @@ mod tests {
     #[test]
     fn requests_carry_only_what_the_call_needs() {
         let hosts: serde_json::Value =
-            serde_json::from_slice(&request_json(&Call::Hosts, Lang::De)).unwrap();
+            serde_json::from_slice(&request_json(&Call::Hosts, 1, Lang::De)).unwrap();
         assert_eq!(
             hosts,
             serde_json::json!({"api": 1, "call": "hosts", "lang": "de"})
         );
         let plain: serde_json::Value =
-            serde_json::from_slice(&request_json(&command(), Lang::En)).unwrap();
+            serde_json::from_slice(&request_json(&command(), 1, Lang::En)).unwrap();
         assert_eq!(
             plain,
             serde_json::json!({"api": 1, "call": "command", "lang": "en", "command": "x"})
@@ -481,7 +481,8 @@ mod tests {
             }),
         };
         let json: serde_json::Value =
-            serde_json::from_slice(&request_json(&call, Lang::En)).unwrap();
+            serde_json::from_slice(&request_json(&call, 2, Lang::En)).unwrap();
+        assert_eq!(json["api"], 2, "the plugin's own API");
         assert_eq!(
             json["pane"],
             serde_json::json!({"live": true, "host": "db1"})

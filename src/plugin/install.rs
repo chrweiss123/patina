@@ -27,19 +27,42 @@ const MAX_GRANTS_FILE: u64 = 16 << 10;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
     pub enabled: bool,
-    /// Only rights the manifest asks for and this version can grant.
+    /// Only rights the manifest asks for and this version can grant; `network` exactly when
+    /// `hosts` is not empty.
     pub rights: BTreeSet<Right>,
+    /// The servers of the manifest the user approved (`HostEntry::id`).
+    pub hosts: BTreeSet<String>,
     /// Unix seconds of the install.
     pub installed: u64,
 }
 
-/// The rights of `wanted` that `manifest` asks for and this version can grant.
-pub fn effective(wanted: &BTreeSet<Right>, manifest: &Manifest) -> BTreeSet<Right> {
-    wanted
+/// The rights of `wanted` and the servers of `hosts` that `manifest` asks for and this version
+/// can grant. The network right follows the servers: it is granted exactly when at least one of
+/// them is approved (whether `wanted` holds it or not).
+pub fn effective(
+    wanted: &BTreeSet<Right>,
+    hosts: &BTreeSet<String>,
+    manifest: &Manifest,
+) -> (BTreeSet<Right>, BTreeSet<String>) {
+    let hosts: BTreeSet<String> = if manifest.grantable(Right::Network) {
+        manifest
+            .network
+            .iter()
+            .map(super::net::HostEntry::id)
+            .filter(|id| hosts.contains(id))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let mut rights: BTreeSet<Right> = wanted
         .iter()
         .copied()
-        .filter(|right| right.available() && manifest.requests(*right))
-        .collect()
+        .filter(|right| *right != Right::Network && manifest.grantable(*right))
+        .collect();
+    if !hosts.is_empty() {
+        rights.insert(Right::Network);
+    }
+    (rights, hosts)
 }
 
 /// Reads `grants.toml`; rights the manifest does not ask for are dropped. Broken lines are skipped
@@ -49,6 +72,7 @@ pub fn parse_grants(text: &str, manifest: &Manifest) -> Grants {
     let lines: Vec<&str> = text.lines().collect();
     let mut index = 0;
     let mut rights = BTreeSet::new();
+    let mut hosts = BTreeSet::new();
     while index < lines.len() {
         let line = parse_line(lines[index]);
         index += 1;
@@ -75,10 +99,11 @@ pub fn parse_grants(text: &str, manifest: &Manifest) -> Grants {
             (key, Value::Array(ids)) if key == "rights" => {
                 rights = ids.iter().filter_map(|id| Right::from_id(id)).collect();
             }
+            (key, Value::Array(ids)) if key == "hosts" => hosts = ids.into_iter().collect(),
             _ => {}
         }
     }
-    grants.rights = effective(&rights, manifest);
+    (grants.rights, grants.hosts) = effective(&rights, &hosts, manifest);
     grants
 }
 
@@ -88,12 +113,17 @@ pub fn serialize_grants(grants: &Grants) -> String {
         .iter()
         .map(|right| right.id().to_owned())
         .collect();
-    format!(
-        "# What this plugin may do (Patina, Settings → Plugins).\nenabled = {}\nrights = {}\ninstalled = {}\n",
+    let mut text = format!(
+        "# What this plugin may do (Patina, Settings → Plugins).\nenabled = {}\nrights = {}\n",
         grants.enabled,
         crate::config::array(&ids),
-        grants.installed
-    )
+    );
+    if !grants.hosts.is_empty() {
+        let hosts: Vec<String> = grants.hosts.iter().cloned().collect();
+        text.push_str(&format!("hosts = {}\n", crate::config::array(&hosts)));
+    }
+    text.push_str(&format!("installed = {}\n", grants.installed));
+    text
 }
 
 /// An installed plugin as found on disk.
@@ -239,12 +269,24 @@ fn remove_entry(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Installs the reviewed plugin with the `granted` rights (enabled), replacing an installed
-/// version, and remembers its key. The caller has asked the user about a changed key or a
-/// missing signature before.
+/// [`commit_with`] without network servers.
+#[cfg(test)]
 pub fn commit(
     review: &Review,
     granted: &BTreeSet<Right>,
+    data_dir: &Path,
+    now: u64,
+) -> Result<Installed, String> {
+    commit_with(review, granted, &BTreeSet::new(), data_dir, now)
+}
+
+/// Installs the reviewed plugin with the `granted` rights and the approved servers `hosts`
+/// (enabled), replacing an installed version, and remembers its key. The caller has asked the
+/// user about a changed key or a missing signature before.
+pub fn commit_with(
+    review: &Review,
+    granted: &BTreeSet<Right>,
+    hosts: &BTreeSet<String>,
     data_dir: &Path,
     now: u64,
 ) -> Result<Installed, String> {
@@ -264,9 +306,11 @@ pub fn commit(
             ));
         }
     }
+    let (rights, hosts) = effective(granted, hosts, &review.manifest);
     let grants = Grants {
         enabled: true,
-        rights: effective(granted, &review.manifest),
+        rights,
+        hosts,
         installed: now,
     };
     let pid = std::process::id();
@@ -603,12 +647,82 @@ mod tests {
             enabled: false,
             rights: BTreeSet::from([Right::Status]),
             installed: 42,
+            ..Grants::default()
         };
         assert_eq!(parse_grants(&serialize_grants(&grants), &manifest), grants);
         assert_eq!(
             parse_grants("garbage\n[x]\nenabled = true", &manifest),
             Grants::default()
         );
+    }
+
+    const NET: &str = "api = 2\nname = \"net\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"d\"\nrights = [\"network\", \"status\"]\n\n[network]\nhosts = [\"a.example\", \"b.example:8443\"]\n";
+
+    #[test]
+    fn approved_servers_read_back_and_carry_the_network_right() {
+        let manifest = manifest::parse(NET).unwrap();
+        let hosts = BTreeSet::from(["b.example:8443".to_owned(), "evil.example".to_owned()]);
+        // The right follows the servers: asked for or not.
+        let (rights, kept) = effective(&BTreeSet::from([Right::Status]), &hosts, &manifest);
+        assert_eq!(rights, BTreeSet::from([Right::Network, Right::Status]));
+        assert_eq!(kept, BTreeSet::from(["b.example:8443".to_owned()]));
+        let (rights, kept) = effective(
+            &BTreeSet::from([Right::Network, Right::Status]),
+            &BTreeSet::new(),
+            &manifest,
+        );
+        assert_eq!(
+            rights,
+            BTreeSet::from([Right::Status]),
+            "no server, no network"
+        );
+        assert!(kept.is_empty());
+        let grants = Grants {
+            enabled: true,
+            rights: BTreeSet::from([Right::Network]),
+            hosts: BTreeSet::from(["a.example".to_owned()]),
+            installed: 7,
+        };
+        let text = serialize_grants(&grants);
+        assert!(text.contains("\"a.example\""), "{text}");
+        assert_eq!(parse_grants(&text, &manifest), grants);
+        // A file that names a server the manifest does not (any more) grants nothing for it.
+        let text = "enabled = true\nrights = [\"network\"]\nhosts = [\"evil.example\"]\n";
+        assert_eq!(parse_grants(text, &manifest).rights, BTreeSet::new());
+        // An API 1 plugin never gets the right, whatever the file says.
+        let old = manifest::parse(&fixtures::manifest("old", &["network"], &[])).unwrap();
+        let text = "enabled = true\nrights = [\"network\"]\nhosts = [\"a.example\"]\n";
+        let read = parse_grants(text, &old);
+        assert!(read.rights.is_empty() && read.hosts.is_empty());
+        // Old files without servers write and read as before.
+        assert!(!serialize_grants(&Grants::default()).contains("hosts"));
+    }
+
+    #[test]
+    fn an_install_keeps_only_the_approved_servers() {
+        let data = TempDir::missing("patina");
+        let review = inspect_bytes(
+            &fixtures::unsigned(NET, fixtures::WASM),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert_eq!(review.default_grants(), BTreeSet::from([Right::Status]));
+        let installed = commit_with(
+            &review,
+            &BTreeSet::from([Right::Status]),
+            &BTreeSet::from(["a.example".to_owned()]),
+            &data,
+            1,
+        )
+        .unwrap();
+        assert!(installed.has(Right::Network));
+        let (listed, _) = list(&data);
+        assert_eq!(
+            listed[0].grants.hosts,
+            BTreeSet::from(["a.example".to_owned()])
+        );
+        assert!(listed[0].has(Right::Network));
     }
 
     #[test]

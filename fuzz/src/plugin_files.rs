@@ -11,7 +11,23 @@ use crate::plugin::{valid_name, Right};
 /// What every accepted manifest promises.
 fn check_manifest(manifest: &Manifest) {
     assert!(valid_name(&manifest.name), "name {:?}", manifest.name);
-    assert_eq!(manifest.api, manifest::API);
+    assert!((1..=manifest::API).contains(&manifest.api));
+    // API 1 has none of the stage-2 parts; the servers are few, valid and each once.
+    if manifest.api == 1 {
+        assert!(manifest.network.is_empty() && manifest.refresh_interval == 0);
+    }
+    assert!(manifest.network.len() <= crate::plugin::net::MAX_HOSTS);
+    for (at, host) in manifest.network.iter().enumerate() {
+        assert_eq!(
+            crate::plugin::net::parse_host_entry(&host.id()).as_ref(),
+            Some(host)
+        );
+        assert!(!manifest.network[..at].contains(host), "a server twice");
+    }
+    assert!(
+        manifest.refresh_interval == 0
+            || manifest::REFRESH_INTERVAL.contains(&manifest.refresh_interval)
+    );
     assert!(manifest.commands.len() <= manifest::MAX_COMMANDS);
     let mut ids = BTreeSet::new();
     for command in &manifest.commands {
