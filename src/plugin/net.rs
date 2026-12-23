@@ -158,13 +158,6 @@ pub struct RawRequest {
 }
 
 /// Where the plugin's token may go, and in which header (the manifest's `[secret]`).
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "made from the manifest's [secret] with the API tokens"
-    )
-)]
 #[derive(Clone, Copy, Debug)]
 pub struct TokenRule<'a> {
     pub header: &'a str,
@@ -328,6 +321,12 @@ pub enum FetchError {
     TooLarge,
     /// The response body is not UTF-8 text.
     NotText,
+    /// The request is to carry the token, and the user has not saved one.
+    SecretMissing,
+    /// The request is to carry the token, and the keyring is locked.
+    SecretLocked,
+    /// The request is to carry the token, and there is no keyring (or it failed).
+    SecretUnavailable,
     /// Anything else.
     Failed,
 }
@@ -342,6 +341,9 @@ impl FetchError {
             FetchError::Connect => "connect",
             FetchError::TooLarge => "too-large",
             FetchError::NotText => "not-text",
+            FetchError::SecretMissing => "secret-missing",
+            FetchError::SecretLocked => "secret-locked",
+            FetchError::SecretUnavailable => "secret-unavailable",
             FetchError::Failed => "failed",
         }
     }

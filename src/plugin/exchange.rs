@@ -9,6 +9,10 @@
 //! too many rounds) is. Every request is logged with the approved server, the status and the
 //! size, never with its path, query, headers or body.
 //!
+//! A request with `secret` gets the plugin's token (`[secret]`) from the keyring, in the header
+//! of the manifest and only to the servers the token is bound to; the plugin never sees it (it is
+//! taken out of the response). A missing token is an answer too, and a [`Note`] for the user.
+//!
 //! Plain Rust (compiled in the fuzz crate too).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +22,8 @@ use std::time::{Duration, Instant};
 use super::actlog::{self, Entry, NetInfo, Outcome};
 use super::api::{self, Call, FetchFor, OutputError, Reply, Response};
 use super::limits::RateLimit;
-use super::net::{self, FetchError, Fetched, Fetcher, HostEntry, RawRequest};
+use super::net::{self, FetchError, Fetched, Fetcher, HostEntry, RawRequest, TokenRule};
+use super::secret::{SecretError, SecretStore, Token};
 use super::{CallError, Caller, Right};
 use crate::i18n::{tr, Lang};
 
@@ -47,15 +52,113 @@ pub struct Job {
     pub cancel: Arc<AtomicBool>,
     /// The plugin's requests a minute, shared by all its exchanges (refused ones count too).
     pub limiter: Arc<Mutex<RateLimit>>,
+    /// Its token, if the manifest has a `[secret]`.
+    pub secret: Option<Secret>,
+}
+
+/// The token of a plugin as an exchange uses it (the manifest's `[secret]`).
+pub struct Secret {
+    /// The header as the manifest writes it, and what goes before the token there.
+    pub header: String,
+    pub prefix: String,
+    /// The servers it goes to (a request must be approved as well).
+    pub hosts: Vec<HostEntry>,
+    /// What the token is bound to in the keyring (`secret::key_attr`).
+    pub key: String,
+}
+
+/// What the user is to hear of after an exchange (the app says it once per plugin).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Note {
+    /// A request was to carry the token, and none is saved.
+    SecretMissing,
+    /// A request was to carry the token, and the keyring is locked.
+    SecretLocked,
+    /// A request was to carry the token, and there is no keyring.
+    KeyringMissing,
+    /// A request was to carry the token, and the keyring failed.
+    KeyringFailed,
+}
+
+/// How an exchange ended: the plugin's last answer or why there is none, and the notes.
+pub struct Ran {
+    pub result: Result<Vec<u8>, CallError>,
+    pub notes: Vec<Note>,
 }
 
 /// Runs the call of `job` through its rounds: the plugin's last answer (read with
 /// `api::parse_output` for the original call), or why there is none. Without a `fetcher` every
-/// allowed request fails; `log` gets one entry per request.
-pub fn run(
+/// allowed request fails, without `secrets` every request with the token; `log` gets one entry
+/// per request.
+pub fn execute(
     mut job: Job,
     caller: &dyn Caller,
     fetcher: Option<&dyn Fetcher>,
+    secrets: Option<&dyn SecretStore>,
+    log: Option<&actlog::Shared>,
+) -> Ran {
+    let mut tokens = Tokens {
+        store: secrets,
+        got: None,
+        notes: Vec::new(),
+    };
+    let result = rounds(&mut job, caller, fetcher, &mut tokens, log);
+    Ran {
+        result,
+        notes: tokens.notes,
+    }
+}
+
+/// Tests: [`execute`] without a keyring, the result only.
+#[cfg(test)]
+pub fn run(
+    job: Job,
+    caller: &dyn Caller,
+    fetcher: Option<&dyn Fetcher>,
+    log: Option<&actlog::Shared>,
+) -> Result<Vec<u8>, CallError> {
+    execute(job, caller, fetcher, None, log).result
+}
+
+/// The token of one exchange: read from the keyring for the first request that carries it.
+struct Tokens<'a> {
+    store: Option<&'a dyn SecretStore>,
+    got: Option<Result<Token, FetchError>>,
+    notes: Vec<Note>,
+}
+
+impl Tokens<'_> {
+    fn token(&mut self, plugin: &str, key: &str) -> Result<Token, FetchError> {
+        if let Some(got) = &self.got {
+            return got.clone();
+        }
+        let (got, note) = match self.store.map(|store| store.get(plugin, key)) {
+            Some(Ok(Some(token))) => (Ok(token), None),
+            Some(Ok(None)) => (Err(FetchError::SecretMissing), Some(Note::SecretMissing)),
+            Some(Err(SecretError::Locked)) => {
+                (Err(FetchError::SecretLocked), Some(Note::SecretLocked))
+            }
+            None | Some(Err(SecretError::Unavailable)) => (
+                Err(FetchError::SecretUnavailable),
+                Some(Note::KeyringMissing),
+            ),
+            Some(Err(SecretError::Failed(_))) => (
+                Err(FetchError::SecretUnavailable),
+                Some(Note::KeyringFailed),
+            ),
+        };
+        self.notes.extend(note);
+        self.got = Some(got.clone());
+        got
+    }
+}
+
+/// The rounds of [`execute`].
+fn rounds(
+    job: &mut Job,
+    caller: &dyn Caller,
+    fetcher: Option<&dyn Fetcher>,
+    tokens: &mut Tokens<'_>,
     log: Option<&actlog::Shared>,
 ) -> Result<Vec<u8>, CallError> {
     let deadline = Instant::now() + job.budget;
@@ -88,7 +191,7 @@ pub fn run(
             }
             responses.push(Response {
                 id: raw.id.clone(),
-                result: one(&job, raw, fetcher, deadline, log),
+                result: one(job, raw, fetcher, deadline, tokens, log),
             });
         }
         let call = Call::Fetched {
@@ -141,9 +244,14 @@ fn one(
     raw: &RawRequest,
     fetcher: Option<&dyn Fetcher>,
     deadline: Instant,
+    tokens: &mut Tokens<'_>,
     log: Option<&actlog::Shared>,
 ) -> Result<Reply, FetchError> {
-    let planned = net::plan(&job.hosts, raw, None);
+    let rule = job.secret.as_ref().map(|secret| TokenRule {
+        header: &secret.header,
+        hosts: &secret.hosts,
+    });
+    let planned = net::plan(&job.hosts, raw, rule);
     let logged = Logged {
         log,
         plugin: &job.plugin,
@@ -171,17 +279,41 @@ fn one(
         logged.write(Outcome::Failed, None, 0, false);
         return Err(FetchError::Timeout);
     }
+    // `plan` lets a request carry the token only where the `[secret]` allows it.
+    let secret = match (&job.secret, plan.secret) {
+        (Some(secret), true) => match tokens.token(&job.plugin, &secret.key) {
+            Ok(token) => Some((secret, token)),
+            Err(error) => {
+                logged.write(Outcome::Failed, None, 0, false);
+                return Err(error);
+            }
+        },
+        _ => None,
+    };
     let Some(fetcher) = fetcher else {
         logged.write(Outcome::Failed, None, 0, false);
         return Err(FetchError::Failed);
     };
-    match fetcher.fetch(&plan, None, left.min(net::REQUEST_TOTAL)) {
+    let value = secret
+        .as_ref()
+        .map(|(secret, token)| format!("{}{}", secret.prefix, token.expose()));
+    let auth = secret
+        .as_ref()
+        .zip(value.as_deref())
+        .map(|((secret, _), value)| (secret.header.as_str(), value));
+    let carried = auth.is_some();
+    match fetcher.fetch(&plan, auth, left.min(net::REQUEST_TOTAL)) {
         Ok(fetched) => {
-            logged.write(Outcome::Ok, Some(fetched.status), fetched.body.len(), false);
-            reply(fetched, None)
+            logged.write(
+                Outcome::Ok,
+                Some(fetched.status),
+                fetched.body.len(),
+                carried,
+            );
+            reply(fetched, secret.as_ref().map(|(_, token)| token.expose()))
         }
         Err(error) => {
-            logged.write(Outcome::Failed, None, 0, false);
+            logged.write(Outcome::Failed, None, 0, carried);
             Err(error)
         }
     }
@@ -306,10 +438,11 @@ mod tests {
 
     type Answer = Box<dyn Fn(&Plan) -> Result<Fetched, FetchError> + Send + Sync>;
 
-    /// A server that answers through `answer` and keeps what it was asked.
+    /// A server that answers through `answer` and keeps what it was asked (with the token
+    /// header, if one came).
     struct Server {
         answer: Answer,
-        seen: Mutex<Vec<(Plan, Duration)>>,
+        seen: Mutex<Vec<(Plan, Duration, Option<(String, String)>)>>,
     }
 
     impl Server {
@@ -324,7 +457,7 @@ mod tests {
 
         fn paths(&self) -> Vec<String> {
             let seen = self.seen.lock().unwrap();
-            seen.iter().map(|(plan, _)| plan.path.clone()).collect()
+            seen.iter().map(|(plan, ..)| plan.path.clone()).collect()
         }
     }
 
@@ -335,8 +468,8 @@ mod tests {
             auth: Option<(&str, &str)>,
             limit: Duration,
         ) -> Result<Fetched, FetchError> {
-            assert!(auth.is_none(), "no token without a [secret]");
-            self.seen.lock().unwrap().push((plan.clone(), limit));
+            let auth = auth.map(|(name, value)| (name.to_owned(), value.to_owned()));
+            self.seen.lock().unwrap().push((plan.clone(), limit, auth));
             (self.answer)(plan)
         }
     }
@@ -366,6 +499,20 @@ mod tests {
             budget: net::EXCHANGE_BUDGET,
             cancel: Arc::new(AtomicBool::new(false)),
             limiter: Arc::new(Mutex::new(RateLimit::network())),
+            secret: None,
+        }
+    }
+
+    /// The job of a plugin whose token goes to alarms.example.com only.
+    fn job_with_token() -> Job {
+        Job {
+            secret: Some(Secret {
+                header: "Authorization".into(),
+                prefix: "Bearer ".into(),
+                hosts: vec![net::parse_host_entry("alarms.example.com").unwrap()],
+                key: "K".into(),
+            }),
+            ..job(&["alarms.example.com", "other.example"])
         }
     }
 
@@ -384,6 +531,114 @@ mod tests {
 
     const DONE: &str = r#"{"actions":[{"status":{"text":"2 open alarms"}}]}"#;
     const BODY: &str = r#"{"open":2,"secret":"x-body"}"#;
+
+    #[test]
+    fn the_token_goes_only_to_its_servers_and_never_back_to_the_plugin() {
+        use crate::plugin::secret::MemoryStore;
+        let store = MemoryStore::default();
+        store
+            .set(
+                "alarm-feed",
+                "K",
+                "Alarm feed: token",
+                &Token::new("tok3n").unwrap(),
+            )
+            .unwrap();
+        let first = r#"{"fetch":[
+            {"id":"a","url":"https://alarms.example.com/x","secret":true},
+            {"id":"b","url":"https://other.example/y"}]}"#;
+        let second = r#"{"fetch":[
+            {"id":"c","url":"https://other.example/z","secret":true},
+            {"id":"d","url":"https://alarms.example.com/w","headers":{"Authorization":"Bearer mine"}}]}"#;
+        let plugin = Script::new(&[first, second, DONE]);
+        // Only a server that got the token can send it back.
+        let server = Server::new(|plan| {
+            ok(&if plan.secret {
+                format!("you sent tok3n to {}", plan.path)
+            } else {
+                "{}".to_owned()
+            })
+        });
+        let log = actlog::ActionLog::open(None).shared();
+        let ran = execute(
+            job_with_token(),
+            &plugin,
+            Some(&server),
+            Some(&store),
+            Some(&log),
+        );
+        assert_eq!(ran.result, Ok(DONE.as_bytes().to_vec()));
+        assert!(ran.notes.is_empty());
+        let seen = server.seen.lock().unwrap().clone();
+        let sent: Vec<(&str, Option<(&str, &str)>)> = seen
+            .iter()
+            .map(|(plan, _, auth)| {
+                (
+                    plan.path.as_str(),
+                    auth.as_ref().map(|(n, v)| (n.as_str(), v.as_str())),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ("/x", Some(("Authorization", "Bearer tok3n"))),
+                ("/y", None)
+            ],
+            "not to other servers, and a plugin cannot set the header itself"
+        );
+        let requests = plugin.requests();
+        assert_eq!(
+            requests[1]["responses"][0]["body"],
+            format!("you sent {} to /x", net::SCRUBBED)
+        );
+        assert_eq!(requests[2]["responses"][0]["error"], "refused");
+        assert_eq!(requests[2]["responses"][1]["error"], "refused");
+        for request in &requests {
+            assert!(!request.to_string().contains("tok3n"), "{request}");
+        }
+        let tokens: Vec<bool> = entries(&log)
+            .iter()
+            .map(|entry| entry.net.as_ref().unwrap().token)
+            .collect();
+        assert_eq!(tokens, [true, false, false, false]);
+    }
+
+    #[test]
+    fn a_missing_token_is_an_answer_and_one_note() {
+        use crate::plugin::secret::MemoryStore;
+        let ask = r#"{"fetch":[
+            {"id":"a","url":"https://alarms.example.com/a","secret":true},
+            {"id":"b","url":"https://alarms.example.com/b","secret":true}]}"#;
+        let locked = MemoryStore::default();
+        locked
+            .set("alarm-feed", "K", "x", &Token::new("t").unwrap())
+            .unwrap();
+        locked.locked.store(true, Ordering::Relaxed);
+        let other_key = MemoryStore::default();
+        other_key
+            .set("alarm-feed", "K-old", "x", &Token::new("t").unwrap())
+            .unwrap();
+        let missing = MemoryStore::missing();
+        let cases: [(Option<&dyn SecretStore>, &str, Note); 4] = [
+            (Some(&other_key), "secret-missing", Note::SecretMissing),
+            (Some(&locked), "secret-locked", Note::SecretLocked),
+            (Some(&missing), "secret-unavailable", Note::KeyringMissing),
+            (None, "secret-unavailable", Note::KeyringMissing),
+        ];
+        for (store, error, note) in cases {
+            let plugin = Script::new(&[ask, DONE]);
+            let server = Server::new(|_| ok("{}"));
+            let ran = execute(job_with_token(), &plugin, Some(&server), store, None);
+            assert!(ran.result.is_ok(), "never the plugin's failure");
+            assert_eq!(ran.notes, [note], "once for the exchange");
+            assert!(server.paths().is_empty(), "nothing sent without the token");
+            assert_eq!(
+                plugin.requests()[1]["responses"],
+                serde_json::json!([{"id": "a", "error": error}, {"id": "b", "error": error}])
+            );
+        }
+    }
 
     #[test]
     fn two_rounds_of_requests_and_then_the_answer() {

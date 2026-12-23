@@ -40,4 +40,79 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Activity
     ("with token", "mit Token"),
+    // Tokens (review, details, notices)
+    ("Gets the token", "Bekommt den Token"),
+    (
+        "Asks for a token (“{label}”). You enter it after installing; Patina keeps it in the system keyring and sends it only to: {hosts}.",
+        "Braucht einen Token („{label}“). Du gibst ihn nach der Installation ein; Patina bewahrt ihn im System-Schlüsselbund auf und schickt ihn nur an: {hosts}.",
+    ),
+    ("Token", "Token"),
+    ("Set", "Gespeichert"),
+    ("Not set", "Nicht gesetzt"),
+    ("Locked", "Gesperrt"),
+    ("No keyring", "Kein Schlüsselbund"),
+    ("Set…", "Setzen …"),
+    ("Change…", "Ändern …"),
+    ("Unlock", "Entsperren"),
+    ("Save in keyring", "Im Schlüsselbund speichern"),
+    ("Remove token", "Token entfernen"),
+    (
+        "Remove the token from the keyring?",
+        "Den Token aus dem Schlüsselbund entfernen?",
+    ),
+    (
+        "Remove this plugin and its token?",
+        "Dieses Plugin und seinen Token entfernen?",
+    ),
+    ("Sent only to: {hosts}", "Geht nur an: {hosts}"),
+    (
+        "A token is 1 to 4096 visible ASCII characters, without spaces.",
+        "Ein Token besteht aus 1 bis 4096 sichtbaren ASCII-Zeichen, ohne Leerzeichen.",
+    ),
+    (
+        "No system keyring (Secret Service) found. Patina does not save the token anywhere else.",
+        "Kein System-Schlüsselbund (Secret Service) gefunden. Patina speichert den Token nirgendwo sonst.",
+    ),
+    ("The keyring is locked.", "Der Schlüsselbund ist gesperrt."),
+    ("The keyring failed: {error}", "Fehler im Schlüsselbund: {error}"),
+    (
+        "The keyring's question was cancelled.",
+        "Die Abfrage des Schlüsselbunds wurde abgebrochen.",
+    ),
+    (
+        "The saved token is not valid.",
+        "Der gespeicherte Token ist ungültig.",
+    ),
+    (
+        "The keyring has no default collection.",
+        "Der Schlüsselbund hat keine Standard-Sammlung.",
+    ),
+    (
+        "Token saved in the system keyring.",
+        "Token im System-Schlüsselbund gespeichert.",
+    ),
+    (
+        "Patina plugin “{plugin}”: {label}",
+        "Patina-Plugin „{plugin}“: {label}",
+    ),
+    (
+        "Plugin “{plugin}” needs a token: Settings → Plugins → {plugin}.",
+        "Plugin „{plugin}“ braucht einen Token: Einstellungen → Plugins → {plugin}.",
+    ),
+    (
+        "Plugin “{plugin}” needs its token: Settings → Plugins.",
+        "Plugin „{plugin}“ braucht seinen Token: Einstellungen → Plugins.",
+    ),
+    (
+        "Plugin “{plugin}” cannot use its token: the keyring is locked. Unlock it in Settings → Plugins.",
+        "Plugin „{plugin}“ kann seinen Token nicht nutzen: Der Schlüsselbund ist gesperrt. Entsperre ihn unter Einstellungen → Plugins.",
+    ),
+    (
+        "Plugin “{plugin}” cannot use a token: no system keyring (Secret Service) found.",
+        "Plugin „{plugin}“ kann keinen Token nutzen: kein System-Schlüsselbund (Secret Service) gefunden.",
+    ),
+    (
+        "Plugin “{plugin}” could not read its token from the system keyring.",
+        "Plugin „{plugin}“ konnte seinen Token nicht aus dem System-Schlüsselbund lesen.",
+    ),
 ];

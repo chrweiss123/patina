@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Plugins: WebAssembly modules that run in a sandbox and can only do what the user allowed, one
 //! right at a time. Stage 2 (manifest API 2) adds HTTPS requests to servers the user approved one
-//! by one, made by Patina on the plugin's behalf (`net`).
+//! by one, made by Patina on the plugin's behalf (`net`), with an API token from the system
+//! keyring that the plugin never sees (`secret`).
 //!
 //! This module and its children are plain Rust without the WebAssembly runtime (so the fuzz
 //! crate can compile them): the archive and manifest parsers, signatures and trust, the files
@@ -17,6 +18,7 @@ pub mod install;
 pub mod limits;
 pub mod manifest;
 pub mod net;
+pub mod secret;
 pub mod source;
 pub mod trust;
 

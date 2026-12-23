@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The "Plugins" page of the settings dialog: the master switch, installing a plugin file after a
 //! review of what it asks for, the installed plugins with their rights and the servers they may
-//! contact (each approved on its own, off at first), and the action log.
+//! contact (each approved on its own, off at first), their API tokens (entered here, kept in the
+//! system keyring), and the action log.
 //!
 //! The page never touches files or the runtime. It shows a [`Snapshot`] the application keeps up
 //! to date (`plugin_app.rs`), and what the user decides leaves as a [`Request`] through
@@ -21,6 +22,7 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::plugin::actlog::Entry;
+use crate::plugin::secret::SecretText;
 use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
 use crate::settings_pages::{
@@ -31,6 +33,8 @@ use crate::theme::{self, dim, ButtonKind, PillKind};
 
 /// The id of the path field.
 pub const PATH_FIELD: &str = "plugins-path";
+/// The id of the token field.
+pub const TOKEN_FIELD: &str = "plugins-token";
 /// The file name ending of plugin files (a dropped file must have it).
 pub const EXTENSION: &str = "patina-plugin";
 /// Entries of the action log the page shows (newest first).
@@ -55,6 +59,11 @@ pub enum Request {
     SetRight(String, Right, bool),
     /// Approve or revoke a server of a plugin (plugin, server).
     SetHost(String, String, bool),
+    /// Save this token of a plugin in the keyring (checked: `SecretText::token` is one).
+    SetToken(String, SecretText),
+    RemoveToken(String),
+    /// Ask the keyring to unlock (for the token of a plugin).
+    UnlockToken(String),
     Remove(String),
     ClearLog,
 }
@@ -81,6 +90,17 @@ pub enum Msg {
     Right(String, Right, bool),
     /// A server of the selected plugin switched (plugin, server).
     Host(String, String, bool),
+    /// "Set…" or "Change…": the token field of the selected plugin opens.
+    TokenEdit,
+    TokenInput(SecretText),
+    /// "Save in keyring" (or Enter in the token field).
+    TokenSave,
+    TokenCancel,
+    /// "Remove token", then the answer.
+    TokenRemove,
+    TokenRemoveConfirm,
+    TokenRemoveCancel,
+    TokenUnlock,
     /// "Remove", then the answer to "Remove this plugin?".
     Remove,
     RemoveConfirm,
@@ -121,6 +141,31 @@ pub struct Row {
     pub hosts: Vec<String>,
     /// The approved ones.
     pub approved: BTreeSet<String>,
+    /// Its API token, if the manifest asks for one.
+    pub secret: Option<SecretRow>,
+}
+
+/// The token a plugin asks for, and where it stands in the keyring.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretRow {
+    pub label: String,
+    /// The servers it goes to (`HostEntry::id`).
+    pub hosts: Vec<String>,
+    pub status: TokenStatus,
+}
+
+/// Where a token stands, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TokenStatus {
+    /// Not asked yet (the keyring is asked in the background).
+    Checking,
+    Set,
+    NotSet,
+    Locked,
+    /// No Secret Service: nothing can be saved.
+    NoKeyring,
+    /// The keyring failed; what it said.
+    Failed(String),
 }
 
 impl Row {
@@ -151,6 +196,8 @@ pub struct ReviewInfo {
     /// The servers approved before the user changes anything (an update keeps the approvals of
     /// the installed version; otherwise none).
     pub default_hosts: BTreeSet<String>,
+    /// The token it asks for: its label and the servers it goes to.
+    pub secret: Option<(String, Vec<String>)>,
 }
 
 /// Why no plugin runs at all.
@@ -193,6 +240,11 @@ pub struct State {
     /// The plugin whose details are shown (by name: survives reloading the list).
     pub selected: Option<String>,
     pub confirm_remove: bool,
+    /// The token field of the selected plugin, while it is open.
+    pub token_form: Option<SecretText>,
+    /// "Save in keyring" found no valid token in the field.
+    token_error: bool,
+    pub confirm_token_remove: bool,
     /// Why "Load" did nothing (an empty or relative path).
     pub path_error: Option<String>,
     pub data: Snapshot,
@@ -221,6 +273,7 @@ impl State {
         {
             self.selected = None;
             self.confirm_remove = false;
+            self.close_token();
         }
         if data.review.is_none() {
             self.review_opened();
@@ -268,6 +321,19 @@ impl State {
     fn selected_row(&self) -> Option<&Row> {
         let name = self.selected.as_ref()?;
         self.data.rows.iter().find(|row| row.name == *name)
+    }
+
+    /// The selected plugin's name, if it has a token.
+    fn token_plugin(&self) -> Option<String> {
+        let row = self.selected_row()?;
+        row.secret.as_ref().map(|_| row.name.clone())
+    }
+
+    /// Closes the token field and its question; what was typed is dropped.
+    fn close_token(&mut self) {
+        self.token_form = None;
+        self.token_error = false;
+        self.confirm_token_remove = false;
     }
 
     /// Handles a page message; returns what the application has to do, if anything.
@@ -346,6 +412,7 @@ impl State {
             Msg::Select(name) => {
                 if self.selected.as_ref() != Some(&name) {
                     self.confirm_remove = false;
+                    self.close_token();
                 }
                 self.selected = Some(name);
                 None
@@ -364,6 +431,59 @@ impl State {
                 }
                 Some(Request::SetHost(name, host, on))
             }
+            Msg::TokenEdit => {
+                let row = self.selected_row()?;
+                // Without a keyring there is nowhere to save it.
+                if row
+                    .secret
+                    .as_ref()
+                    .is_none_or(|secret| secret.status == TokenStatus::NoKeyring)
+                {
+                    return None;
+                }
+                self.close_token();
+                self.token_form = Some(SecretText::default());
+                None
+            }
+            Msg::TokenInput(text) => {
+                if self.token_form.is_some() {
+                    self.token_form = Some(text);
+                    self.token_error = false;
+                }
+                None
+            }
+            Msg::TokenSave => {
+                let name = self.token_plugin()?;
+                let text = self.token_form.as_ref()?;
+                if text.token().is_none() {
+                    self.token_error = true;
+                    return None;
+                }
+                let text = text.clone();
+                self.close_token();
+                Some(Request::SetToken(name, text))
+            }
+            Msg::TokenCancel => {
+                self.close_token();
+                None
+            }
+            Msg::TokenRemove => {
+                self.token_form = None;
+                self.confirm_token_remove = self.token_plugin().is_some();
+                None
+            }
+            Msg::TokenRemoveCancel => {
+                self.confirm_token_remove = false;
+                None
+            }
+            Msg::TokenRemoveConfirm => {
+                if !self.confirm_token_remove {
+                    return None;
+                }
+                self.confirm_token_remove = false;
+                self.token_plugin().map(Request::RemoveToken)
+            }
+            Msg::TokenUnlock => self.token_plugin().map(Request::UnlockToken),
             Msg::Remove => {
                 self.confirm_remove = self.selected_row().is_some();
                 None
@@ -379,6 +499,7 @@ impl State {
                 self.confirm_remove = false;
                 let name = self.selected_row()?.name.clone();
                 self.selected = None;
+                self.close_token();
                 Some(Request::Remove(name))
             }
             Msg::ClearLog => Some(Request::ClearLog),
@@ -554,10 +675,12 @@ fn right_rows<'a>(
         .collect()
 }
 
-/// The servers a plugin may contact, one switch each, and what holds for every request.
+/// The servers a plugin may contact, one switch each (marked when the token goes there), and
+/// what holds for every request.
 fn host_rows<'a>(
     hosts: &[String],
     approved: &BTreeSet<String>,
+    token_hosts: &[String],
     message: impl Fn(String, bool) -> Message + Clone + 'a,
 ) -> Vec<Element<'a, Message>> {
     if hosts.is_empty() {
@@ -569,7 +692,9 @@ fn host_rows<'a>(
         let id = host.clone();
         rows.push(setting(
             host.clone(),
-            None,
+            token_hosts
+                .contains(host)
+                .then(|| tr("Gets the token").to_owned()),
             switch_with(approved.contains(host), move |on| message(id.clone(), on)),
         ));
     }
@@ -759,11 +884,22 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         servers,
         |right, on| msg(Msg::ReviewRight(right, on)),
     ));
+    let token_hosts = review
+        .secret
+        .as_ref()
+        .map_or(&[][..], |(_, hosts)| hosts.as_slice());
     rows.extend(host_rows(
         &review.hosts,
         &state.review_hosts(),
+        token_hosts,
         |host, on| msg(Msg::ReviewHost(host, on)),
     ));
+    if let Some((label, hosts)) = &review.secret {
+        rows.push(muted(fill(
+            tr("Asks for a token (“{label}”). You enter it after installing; Patina keeps it in the system keyring and sends it only to: {hosts}."),
+            &[("label", label), ("hosts", &hosts.join(", "))],
+        )));
+    }
     rows.extend(powerful_hints(&granted));
     let (label, kind) = match (&review.trust, review.trust.is_danger()) {
         (Trust::Changed { .. }, _) => (tr("Install with new key"), ButtonKind::Danger),
@@ -896,13 +1032,28 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
         move |right, on| msg(Msg::Right(name.clone(), right, on)),
     ));
     let name = row.name.clone();
-    rows.extend(host_rows(&row.hosts, &row.approved, move |host, on| {
-        msg(Msg::Host(name.clone(), host, on))
-    }));
+    let token_hosts = row
+        .secret
+        .as_ref()
+        .map_or(&[][..], |secret| secret.hosts.as_slice());
+    rows.extend(host_rows(
+        &row.hosts,
+        &row.approved,
+        token_hosts,
+        move |host, on| msg(Msg::Host(name.clone(), host, on)),
+    ));
+    if let Some(secret) = &row.secret {
+        rows.extend(token_rows(state, secret));
+    }
     rows.extend(powerful_hints(&row.granted));
+    let question = if row.secret.is_some() {
+        tr("Remove this plugin and its token?")
+    } else {
+        tr("Remove this plugin?")
+    };
     let remove: Element<'a, Message> = if state.confirm_remove {
         row![
-            text(tr("Remove this plugin?").to_owned()).size(dim::font_ui()),
+            text(question.to_owned()).size(dim::font_ui()),
             action_button(tr("Cancel"), Some(Msg::RemoveCancel), ButtonKind::Secondary),
             action_button(tr("Remove"), Some(Msg::RemoveConfirm), ButtonKind::Danger),
         ]
@@ -927,6 +1078,123 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
         Some(&title),
         vec![column(rows).spacing(dim::space_m()).into()],
     )
+}
+
+/// The token of a plugin: where it stands in the keyring, and setting, changing, removing or
+/// unlocking it. The field hides what is typed; the text goes nowhere but the keyring.
+fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Message>> {
+    let (status, kind) = match &secret.status {
+        TokenStatus::Checking => (tr("Checking…"), PillKind::Neutral),
+        TokenStatus::Set => (tr("Set"), PillKind::Verdigris),
+        TokenStatus::NotSet => (tr("Not set"), PillKind::Neutral),
+        TokenStatus::Locked => (tr("Locked"), PillKind::Copper),
+        TokenStatus::NoKeyring => (tr("No keyring"), PillKind::Live),
+        TokenStatus::Failed(_) => (tr("Failed"), PillKind::Live),
+    };
+    let mut head = row![
+        text(secret.label.clone()).size(dim::font_ui()),
+        pill(status, kind),
+        space::horizontal()
+    ]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    // Without a keyring "Set…" stays off; while the field is open it is not needed.
+    let edit = match (&secret.status, state.token_form.is_some()) {
+        (_, true) => None,
+        (TokenStatus::NoKeyring, false) => Some((tr("Set…"), None)),
+        (TokenStatus::Set, false) => Some((tr("Change…"), Some(Msg::TokenEdit))),
+        (_, false) => Some((tr("Set…"), Some(Msg::TokenEdit))),
+    };
+    if let Some((label, on_press)) = edit {
+        head = head.push(action_button(label, on_press, ButtonKind::Secondary));
+    }
+    let mut rows: Vec<Element<'a, Message>> =
+        vec![overlay::section_label(tr("Token")), head.into()];
+    match &secret.status {
+        TokenStatus::NoKeyring => rows.push(error_hint(
+            tr("No system keyring (Secret Service) found. Patina does not save the token anywhere else.")
+                .to_owned(),
+        )),
+        TokenStatus::Failed(error) => rows.push(error_hint(error.clone())),
+        TokenStatus::Locked => rows.push(
+            row![
+                muted(tr("The keyring is locked.").to_owned()),
+                space::horizontal(),
+                action_button(tr("Unlock"), Some(Msg::TokenUnlock), ButtonKind::Secondary)
+            ]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center)
+            .into(),
+        ),
+        _ => {}
+    }
+    if let Some(form) = &state.token_form {
+        let input = text_input(tr("Token"), form.as_str())
+            .id(TOKEN_FIELD)
+            .secure(true)
+            .on_input(|typed| msg(Msg::TokenInput(SecretText::new(typed))))
+            .on_submit(msg(Msg::TokenSave))
+            .size(dim::font_ui())
+            .padding([path_field_padding_y(), dim::space_l()])
+            .width(Length::Fill)
+            .style(overlay::input_style(dim::radius_button_large()));
+        let input = focus::control(
+            input,
+            Spec::text(TOKEN_FIELD.into()),
+            dim::radius_button_large(),
+        );
+        rows.push(input);
+        if state.token_error {
+            rows.push(error_hint(
+                tr("A token is 1 to 4096 visible ASCII characters, without spaces.").to_owned(),
+            ));
+        }
+        rows.push(
+            row![
+                muted(fill(
+                    tr("Sent only to: {hosts}"),
+                    &[("hosts", &secret.hosts.join(", "))]
+                )),
+                space::horizontal(),
+                action_button(tr("Cancel"), Some(Msg::TokenCancel), ButtonKind::Secondary),
+                action_button(
+                    tr("Save in keyring"),
+                    Some(Msg::TokenSave),
+                    ButtonKind::Primary
+                ),
+            ]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center)
+            .into(),
+        );
+    } else if matches!(secret.status, TokenStatus::Set | TokenStatus::Locked) {
+        let remove: Element<'a, Message> = if state.confirm_token_remove {
+            row![
+                text(tr("Remove the token from the keyring?").to_owned()).size(dim::font_ui()),
+                action_button(
+                    tr("Cancel"),
+                    Some(Msg::TokenRemoveCancel),
+                    ButtonKind::Secondary
+                ),
+                action_button(
+                    tr("Remove token"),
+                    Some(Msg::TokenRemoveConfirm),
+                    ButtonKind::Danger
+                ),
+            ]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            action_button(
+                tr("Remove token"),
+                Some(Msg::TokenRemove),
+                ButtonKind::Secondary,
+            )
+        };
+        rows.push(row![space::horizontal(), remove].into());
+    }
+    rows
 }
 
 /// One line of the action log: time, plugin, right, pane, outcome and count.
@@ -1029,6 +1297,7 @@ mod tests {
             defaults: [Right::Palette].into(),
             hosts: Vec::new(),
             default_hosts: BTreeSet::new(),
+            secret: None,
         }
     }
 
@@ -1047,6 +1316,7 @@ mod tests {
             granted: [Right::Palette].into(),
             hosts: Vec::new(),
             approved: BTreeSet::new(),
+            secret: None,
         }
     }
 
@@ -1383,12 +1653,120 @@ mod tests {
                 let _ = view(&state, &settings);
             }
         }
+        let mut review = network_review(&["x.test:8443"]).data.review;
+        if let Some(review) = &mut review {
+            review.secret = Some(("API token".into(), vec!["alarms.example.com".into()]));
+        }
         state.set_data(Snapshot {
-            review: network_review(&["x.test:8443"]).data.review,
+            review,
             ..Snapshot::default()
         });
         let _ = view(&state, &settings);
+        // The token row in each state, with its field and questions.
+        for status in [
+            TokenStatus::Checking,
+            TokenStatus::Set,
+            TokenStatus::NotSet,
+            TokenStatus::Locked,
+            TokenStatus::NoKeyring,
+            TokenStatus::Failed("broken".into()),
+        ] {
+            state.set_data(Snapshot {
+                rows: vec![token_row(status)],
+                ..Snapshot::default()
+            });
+            state.selected = Some("feed".into());
+            for (form, confirm) in [
+                (None, false),
+                (Some(SecretText::default()), false),
+                (None, true),
+            ] {
+                state.token_form = form;
+                state.confirm_token_remove = confirm;
+                state.confirm_remove = confirm;
+                let _ = view(&state, &settings);
+            }
+        }
         state.set_data(Snapshot::default());
         let _ = view(&state, &settings);
+    }
+
+    fn token_row(status: TokenStatus) -> Row {
+        let mut feed = row("feed");
+        feed.requested = vec![Right::Network, Right::Status];
+        feed.hosts = vec!["alarms.example.com".into(), "other.example".into()];
+        feed.approved = ["alarms.example.com".to_owned()].into();
+        feed.secret = Some(SecretRow {
+            label: "API token".into(),
+            hosts: vec!["alarms.example.com".into()],
+            status,
+        });
+        feed
+    }
+
+    fn token_page(status: TokenStatus) -> State {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![token_row(status), row("plain")],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::Select("feed".into()));
+        state
+    }
+
+    #[test]
+    fn a_token_is_typed_checked_and_sent_to_the_keyring_once() {
+        let mut state = token_page(TokenStatus::NotSet);
+        assert_eq!(state.update(Msg::TokenSave), None, "no field open");
+        let _ = state.update(Msg::TokenEdit);
+        assert_eq!(state.token_form, Some(SecretText::default()));
+        // Not a token: the field stays, with a hint.
+        let _ = state.update(Msg::TokenInput(SecretText::new("two words".into())));
+        assert_eq!(state.update(Msg::TokenSave), None);
+        assert!(state.token_error && state.token_form.is_some());
+        let _ = state.update(Msg::TokenInput(SecretText::new(" tok3n ".into())));
+        assert!(!state.token_error);
+        assert_eq!(
+            state.update(Msg::TokenSave),
+            Some(Request::SetToken(
+                "feed".into(),
+                SecretText::new(" tok3n ".into())
+            ))
+        );
+        assert_eq!(state.token_form, None, "the text is dropped after saving");
+        // Cancel drops it too, and so does choosing another plugin.
+        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenInput(SecretText::new("abc".into())));
+        let _ = state.update(Msg::TokenCancel);
+        assert_eq!(state.token_form, None);
+        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::Select("plain".into()));
+        assert_eq!(state.token_form, None);
+        // A plugin without a token has no field.
+        let _ = state.update(Msg::TokenEdit);
+        assert_eq!(state.token_form, None);
+        assert_eq!(state.update(Msg::TokenUnlock), None);
+    }
+
+    #[test]
+    fn without_a_keyring_nothing_can_be_typed_and_removing_asks_first() {
+        let mut state = token_page(TokenStatus::NoKeyring);
+        let _ = state.update(Msg::TokenEdit);
+        assert_eq!(state.token_form, None, "\"Set…\" is off without a keyring");
+        let mut state = token_page(TokenStatus::Set);
+        assert_eq!(state.update(Msg::TokenRemoveConfirm), None, "not asked yet");
+        let _ = state.update(Msg::TokenRemove);
+        assert!(state.confirm_token_remove);
+        let _ = state.update(Msg::TokenRemoveCancel);
+        assert!(!state.confirm_token_remove);
+        let _ = state.update(Msg::TokenRemove);
+        assert_eq!(
+            state.update(Msg::TokenRemoveConfirm),
+            Some(Request::RemoveToken("feed".into()))
+        );
+        assert_eq!(
+            state.update(Msg::TokenUnlock),
+            Some(Request::UnlockToken("feed".into()))
+        );
     }
 }

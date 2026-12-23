@@ -6,8 +6,10 @@
 //! mistake at once, and nothing half-understood is installed). Every text is one line without
 //! control, bidi or invisible characters, so a manifest cannot dress itself up in the UI.
 //!
-//! API 2 adds the servers a plugin may contact (`[network]`, with the right `network`) and a
-//! periodic `refresh` call. An API 1 manifest is read exactly as before and may not use them.
+//! API 2 adds the servers a plugin may contact (`[network]`, with the right `network`), an API
+//! token kept in the system keyring (`[secret]`: which header carries it to which of those
+//! servers) and a periodic `refresh` call. An API 1 manifest is read exactly as before and may
+//! not use them.
 
 use std::collections::BTreeSet;
 
@@ -27,6 +29,27 @@ pub const MAX_COMMANDS: usize = 16;
 pub const STATUS_INTERVAL: std::ops::RangeInclusive<u32> = 5..=3600;
 /// `refresh_interval` (API 2): 0 (no periodic call) or this range in seconds.
 pub const REFRESH_INTERVAL: std::ops::RangeInclusive<u32> = 30..=86400;
+pub const MAX_SECRET_LABEL: usize = 40;
+pub const MAX_SECRET_HEADER: usize = 40;
+pub const MAX_SECRET_PREFIX: usize = 32;
+/// Headers a token may not go in: they frame the request or carry something else.
+const FORBIDDEN_SECRET_HEADERS: &[&str] = &[
+    "host",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "upgrade",
+    "cookie",
+    "proxy-authorization",
+    "proxy-connection",
+    "user-agent",
+    "accept",
+    "accept-encoding",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
@@ -47,6 +70,28 @@ pub struct Manifest {
     pub refresh_interval: u32,
     /// The servers it may contact, in the order of the manifest (API 2, `[network]`).
     pub network: Vec<HostEntry>,
+    /// Its API token (API 2, `[secret]`).
+    pub secret: Option<SecretSpec>,
+}
+
+/// The token a plugin asks for: what the user is shown, the header Patina puts it in and the
+/// servers it goes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretSpec {
+    pub label: String,
+    pub label_de: Option<String>,
+    /// The header name as the manifest writes it (compared without case).
+    pub header: String,
+    /// Put before the token in the header (`Bearer `), visible ASCII and spaces.
+    pub prefix: String,
+    /// Of the `[network]` servers, the ones the token goes to (all of them unless listed).
+    pub hosts: Vec<HostEntry>,
+}
+
+impl SecretSpec {
+    pub fn label_in(&self, lang: Lang) -> &str {
+        localized(&self.label, self.label_de.as_deref(), lang)
+    }
 }
 
 /// A command for the palette (used with the right `palette`).
@@ -159,6 +204,7 @@ enum Section {
     Top,
     Command,
     Network,
+    Secret,
 }
 
 /// The keys of the top level.
@@ -177,6 +223,8 @@ const TOP_KEYS: &[&str] = &[
 ];
 /// The keys of `[network]`.
 const NETWORK_KEYS: &[&str] = &["hosts"];
+/// The keys of `[secret]`.
+const SECRET_KEYS: &[&str] = &["label", "label_de", "header", "prefix", "hosts"];
 
 /// Adds `key` to a table that knows `allowed`.
 fn table_key(
@@ -203,6 +251,7 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let mut top: Vec<(String, Value)> = Vec::new();
     let mut commands: Vec<CommandDraft> = Vec::new();
     let mut network: Option<TableDraft> = None;
+    let mut secret: Option<TableDraft> = None;
     let mut section = Section::Top;
     let mut index = 0;
     while index < lines.len() {
@@ -225,6 +274,14 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 }
                 network = Some(TableDraft::default());
                 section = Section::Network;
+                continue;
+            }
+            Line::Table(name) if name == "secret" => {
+                if secret.is_some() {
+                    return Err(ManifestError::Duplicate(number, name));
+                }
+                secret = Some(TableDraft::default());
+                section = Section::Secret;
                 continue;
             }
             Line::Table(name) | Line::TableArray(name) => {
@@ -263,10 +320,16 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 };
                 table_key(&mut table.values, NETWORK_KEYS, number, key, value)?;
             }
+            Section::Secret => {
+                let Some(table) = secret.as_mut() else {
+                    return Err(ManifestError::Syntax(number));
+                };
+                table_key(&mut table.values, SECRET_KEYS, number, key, value)?;
+            }
             Section::Top => table_key(&mut top, TOP_KEYS, number, key, value)?,
         }
     }
-    build(top, commands, network)
+    build(top, commands, network, secret)
 }
 
 fn take(top: &mut Vec<(String, Value)>, key: &str) -> Option<Value> {
@@ -317,10 +380,76 @@ fn network_hosts(mut table: TableDraft) -> Result<Vec<HostEntry>, ManifestError>
     Ok(hosts)
 }
 
+/// A header name a token may go in: letters, digits and `-`, not one of the headers that frame
+/// the request.
+fn secret_header_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_SECRET_HEADER
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !FORBIDDEN_SECRET_HEADERS.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// `[secret]`, checked against the servers of `[network]`.
+fn secret_spec(mut table: TableDraft, network: &[HostEntry]) -> Result<SecretSpec, ManifestError> {
+    let label = required(
+        one_line_text(
+            take(&mut table.values, "label"),
+            "secret.label",
+            MAX_SECRET_LABEL,
+        )?,
+        "secret.label",
+    )?;
+    let label_de = one_line_text(
+        take(&mut table.values, "label_de"),
+        "secret.label_de",
+        MAX_SECRET_LABEL,
+    )?;
+    let header = match take(&mut table.values, "header") {
+        None => return Err(ManifestError::Missing("secret.header")),
+        Some(Value::Str(name)) if secret_header_ok(&name) => name,
+        Some(_) => return Err(ManifestError::Invalid("secret.header")),
+    };
+    // Not `one_line_text`: a prefix such as "Bearer " ends with a space.
+    let prefix = match take(&mut table.values, "prefix") {
+        None => String::new(),
+        Some(Value::Str(prefix))
+            if prefix.len() <= MAX_SECRET_PREFIX
+                && prefix.bytes().all(|b| (0x20..=0x7e).contains(&b)) =>
+        {
+            prefix
+        }
+        Some(_) => return Err(ManifestError::Invalid("secret.prefix")),
+    };
+    let hosts = match take(&mut table.values, "hosts") {
+        None => network.to_vec(),
+        Some(Value::Array(ids)) if !ids.is_empty() && ids.len() <= net::MAX_HOSTS => {
+            let mut hosts: Vec<HostEntry> = Vec::with_capacity(ids.len());
+            for id in ids {
+                match net::parse_host_entry(&id) {
+                    Some(host) if network.contains(&host) && !hosts.contains(&host) => {
+                        hosts.push(host);
+                    }
+                    _ => return Err(ManifestError::Invalid("secret.hosts")),
+                }
+            }
+            hosts
+        }
+        Some(_) => return Err(ManifestError::Invalid("secret.hosts")),
+    };
+    Ok(SecretSpec {
+        label,
+        label_de,
+        header,
+        prefix,
+        hosts,
+    })
+}
+
 fn build(
     mut top: Vec<(String, Value)>,
     drafts: Vec<CommandDraft>,
     network: Option<TableDraft>,
+    secret: Option<TableDraft>,
 ) -> Result<Manifest, ManifestError> {
     let api = match take(&mut top, "api") {
         None => return Err(ManifestError::Missing("api")),
@@ -397,7 +526,7 @@ fn build(
         }
         Some(_) => return Err(ManifestError::Invalid("refresh_interval")),
     };
-    let stage_two = network.is_some() || refresh_interval > 0;
+    let stage_two = network.is_some() || secret.is_some() || refresh_interval > 0;
     if api == 1 && stage_two {
         return Err(ManifestError::Invalid("api"));
     }
@@ -410,6 +539,12 @@ fn build(
     if api >= 2 && rights.contains(&Right::Network) == network.is_empty() {
         return Err(ManifestError::Invalid("network"));
     }
+    // A token goes only to servers of `[network]`.
+    let secret = match secret {
+        Some(_) if network.is_empty() => return Err(ManifestError::Invalid("secret")),
+        Some(table) => Some(secret_spec(table, &network)?),
+        None => None,
+    };
     let mut commands: Vec<CommandDef> = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let id = draft.id.ok_or(ManifestError::Missing("command.id"))?;
@@ -445,6 +580,7 @@ fn build(
         status_interval,
         refresh_interval,
         network,
+        secret,
     })
 }
 
@@ -647,6 +783,83 @@ hosts = ["alarms.example.com", "x.test:8443"]
         assert!(parse(&GOOD.replace("status_interval = 0", "refresh_interval = 60")).is_err());
         let table = format!("{GOOD}\n[network]\nhosts = [\"a.example\"]\n");
         assert_eq!(parse(&table), Err(ManifestError::Invalid("api")));
+    }
+
+    const TOKEN: &str = "\n[secret]\nlabel = \"API token\"\nlabel_de = \"API-Token\"\nheader = \"Authorization\"\nprefix = \"Bearer \"\nhosts = [\"alarms.example.com\"]\n";
+
+    #[test]
+    fn a_token_goes_in_its_header_to_its_servers() {
+        let manifest = parse(&format!("{SOURCE}{TOKEN}")).unwrap();
+        let secret = manifest.secret.expect("a [secret]");
+        assert_eq!(secret.label_in(Lang::De), "API-Token");
+        assert_eq!(
+            (secret.header.as_str(), secret.prefix.as_str()),
+            ("Authorization", "Bearer ")
+        );
+        let ids: Vec<String> = secret.hosts.iter().map(HostEntry::id).collect();
+        assert_eq!(ids, ["alarms.example.com"]);
+        // Without `hosts`: every server of [network]; without `prefix`: none.
+        let short = "\n[secret]\nlabel = \"Key\"\nheader = \"X-Api-Key\"\n";
+        let secret = parse(&format!("{SOURCE}{short}")).unwrap().secret.unwrap();
+        assert_eq!(secret.hosts, parse(SOURCE).unwrap().network);
+        assert_eq!(secret.prefix, "");
+        assert!(parse(SOURCE).unwrap().secret.is_none());
+    }
+
+    #[test]
+    fn anything_wrong_in_the_secret_refuses_the_manifest() {
+        let full = format!("{SOURCE}{TOKEN}");
+        let cases: Vec<(&str, String)> = vec![
+            ("header = \"Authorization\"", "header = \"Cookie\"".into()),
+            ("header = \"Authorization\"", "header = \"host\"".into()),
+            (
+                "header = \"Authorization\"",
+                "header = \"User-Agent\"".into(),
+            ),
+            ("header = \"Authorization\"", "header = \"X Token\"".into()),
+            ("header = \"Authorization\"", "header = \"X-Token:\"".into()),
+            ("header = \"Authorization\"", "header = \"\"".into()),
+            (
+                "header = \"Authorization\"",
+                format!("header = \"X-{}\"", "a".repeat(39)),
+            ),
+            ("header = \"Authorization\"\n", String::new()),
+            ("prefix = \"Bearer \"", "prefix = \"Bearer\\n\"".into()),
+            (
+                "prefix = \"Bearer \"",
+                format!("prefix = \"{}\"", "b".repeat(33)),
+            ),
+            ("prefix = \"Bearer \"", "prefix = \"Bearer\u{a0}\"".into()),
+            (
+                "hosts = [\"alarms.example.com\"]",
+                "hosts = [\"evil.example\"]".into(),
+            ),
+            ("hosts = [\"alarms.example.com\"]", "hosts = []".into()),
+            (
+                "hosts = [\"alarms.example.com\"]",
+                "hosts = [\"alarms.example.com\", \"alarms.example.com:443\"]".into(),
+            ),
+            ("label = \"API token\"\n", String::new()),
+            (
+                "label = \"API token\"",
+                format!("label = \"{}\"", "l".repeat(41)),
+            ),
+            (
+                "label = \"API token\"",
+                "label = \"API token\"\nvalue = \"x\"".into(),
+            ),
+            ("[secret]", "[secret]\n[secret]".into()),
+        ];
+        for (from, to) in &cases {
+            assert!(full.contains(from), "{from}");
+            let text = full.replacen(from, to, 1);
+            assert!(parse(&text).is_err(), "accepted after {from:?} -> {to:?}");
+        }
+        // Only with [network], only in API 2.
+        let alone = format!("{}{TOKEN}", GOOD.replace("api = 1", "api = 2"));
+        assert_eq!(parse(&alone), Err(ManifestError::Invalid("secret")));
+        let old = format!("{GOOD}{TOKEN}");
+        assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
     }
 
     #[test]

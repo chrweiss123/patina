@@ -32,6 +32,7 @@ mod i18n;
 mod icons;
 mod instance;
 mod keymap;
+mod keyring;
 mod keys;
 mod layouts;
 mod linkcard;
@@ -3691,7 +3692,9 @@ impl App {
             }
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
         };
-        Task::batch([task, reveal])
+        // The Plugins page asks the keyring where the tokens stand when it shows up.
+        let tokens = self.plugin_token_check();
+        Task::batch([task, reveal, tokens])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.

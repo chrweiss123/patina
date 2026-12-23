@@ -370,9 +370,11 @@ mod tests {
         );
     }
 
-    /// A plugin that asks for `/binary` and `/ok`, then reports what it got.
+    /// A plugin that asks for `/binary` and `/ok` (with `token`: `/echo-auth` with its token),
+    /// then reports what it got.
     struct Plugin {
         url: String,
+        token: bool,
         requests: Mutex<Vec<serde_json::Value>>,
     }
 
@@ -386,7 +388,11 @@ mod tests {
             let request: serde_json::Value = serde_json::from_slice(&input).unwrap();
             let first = request["call"] == "refresh";
             self.requests.lock().unwrap().push(request);
-            let answer = if first {
+            let answer = if first && self.token {
+                serde_json::json!({"fetch": [
+                    {"id": "auth", "url": format!("{}/echo-auth", self.url), "secret": true}
+                ]})
+            } else if first {
                 serde_json::json!({"fetch": [
                     {"id": "binary", "url": format!("{}/binary", self.url)},
                     {"id": "ok", "url": format!("{}/ok", self.url)}
@@ -398,15 +404,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_exchange_reaches_the_local_server_and_back() {
-        let server = Server::start(Leaf::Trusted);
-        let plugin = Plugin {
-            url: format!("https://localhost:{}", server.port()),
-            requests: Mutex::new(Vec::new()),
-        };
-        let net = Net::for_tests(server.ca(), SHORT);
-        let job = Job {
+    fn job(server: &Server) -> Job {
+        Job {
             plugin: "alarm-feed".into(),
             api: 2,
             lang: Lang::En,
@@ -414,12 +413,24 @@ mod tests {
             command: None,
             request: api::request_json(&Call::Refresh, 2, Lang::En),
             timeout: Duration::from_secs(5),
-            hosts: vec![host(&server)],
+            hosts: vec![host(server)],
             budget: net::EXCHANGE_BUDGET,
             cancel: Arc::new(AtomicBool::new(false)),
             limiter: Arc::new(Mutex::new(RateLimit::network())),
+            secret: None,
+        }
+    }
+
+    #[test]
+    fn an_exchange_reaches_the_local_server_and_back() {
+        let server = Server::start(Leaf::Trusted);
+        let plugin = Plugin {
+            url: format!("https://localhost:{}", server.port()),
+            token: false,
+            requests: Mutex::new(Vec::new()),
         };
-        let answer = exchange::run(job, &plugin, Some(&net), None).unwrap();
+        let net = Net::for_tests(server.ca(), SHORT);
+        let answer = exchange::run(job(&server), &plugin, Some(&net), None).unwrap();
         assert!(String::from_utf8(answer).unwrap().contains("done"));
         let requests = plugin.requests.lock().unwrap();
         assert_eq!(
@@ -430,6 +441,50 @@ mod tests {
             ])
         );
         assert_eq!(server.seen().len(), 2);
+    }
+
+    #[test]
+    fn the_token_reaches_the_server_and_never_the_plugin() {
+        use crate::plugin::exchange::Secret;
+        use crate::plugin::secret::{MemoryStore, SecretStore, Token};
+        let server = Server::start(Leaf::Trusted);
+        let plugin = Plugin {
+            url: format!("https://localhost:{}", server.port()),
+            token: true,
+            requests: Mutex::new(Vec::new()),
+        };
+        let store = MemoryStore::default();
+        store
+            .set(
+                "alarm-feed",
+                "unsigned",
+                "x",
+                &Token::new("tok3n-XYZ").unwrap(),
+            )
+            .unwrap();
+        let mut job = job(&server);
+        job.secret = Some(Secret {
+            header: "Authorization".into(),
+            prefix: "Bearer ".into(),
+            hosts: vec![host(&server)],
+            key: "unsigned".into(),
+        });
+        let net = Net::for_tests(server.ca(), SHORT);
+        let ran = exchange::execute(job, &plugin, Some(&net), Some(&store), None);
+        assert!(ran.result.is_ok() && ran.notes.is_empty());
+        let seen = server.seen();
+        let auth = seen[0]
+            .headers
+            .iter()
+            .find(|(name, _)| name == "authorization")
+            .map(|(_, value)| value.as_str());
+        assert_eq!(auth, Some("Bearer tok3n-XYZ"));
+        let requests = plugin.requests.lock().unwrap();
+        assert_eq!(
+            requests[1]["responses"][0]["body"],
+            format!("Bearer {}", net::SCRUBBED)
+        );
+        assert!(!serde_json::to_string(&*requests).unwrap().contains("tok3n"));
     }
 
     #[test]

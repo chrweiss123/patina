@@ -72,11 +72,12 @@ jobs:
           restore-keys: test-
       - name: Set up Rust
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
-      - name: Install zsh and fish (their shell-integration tests run when present)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish
+      - name: Install zsh and fish (their shell-integration tests run when present), D-Bus and GNOME Keyring (the keyring tests, on a private bus)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
       - name: Run tests
         env:
           RUSTFLAGS: -D warnings
+          PATINA_TEST_KEYRING: required
         run: cargo test --locked -- --test-threads=1
 
   test-arch-de:
@@ -154,11 +155,12 @@ jobs:
           tar -xzf cov.tar.gz -C "$RUNNER_TEMP/tools" cargo-llvm-cov
           rm cov.tar.gz
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - name: Install zsh and fish (their shell-integration tests run when present)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish
+      - name: Install zsh and fish (their shell-integration tests run when present), D-Bus and GNOME Keyring (the keyring tests, on a private bus)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
       - name: Run the tests with coverage
         env:
           RUSTFLAGS: -D warnings
+          PATINA_TEST_KEYRING: required
         run: cargo llvm-cov --locked --no-report -- --test-threads=1
       - name: Reports
         run: |

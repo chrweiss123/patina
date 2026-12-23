@@ -1159,6 +1159,17 @@ is called on its own every 30 seconds to 24 hours (for example to fetch a
 status). Revoking a server, switching the plugin off or removing it ends its
 running requests at once.
 
+**Tokens.** A plugin that needs an API token says so in its manifest
+(`[secret]`: a label, the header and the servers it is meant for). You type the
+token in the plugin's details; Patina keeps it only in the system keyring
+(Secret Service, such as GNOME Keyring or KWallet), never in a file. The plugin
+never sees it: Patina adds it to requests to those servers only (and only to
+servers you approved), and replaces it with `•••` wherever a response repeats
+it. Without a keyring nothing can be stored and the plugin runs without the
+token; a locked keyring is only unlocked when you ask for it. Removing the
+plugin removes its token, and a token saved for one signing key is not given to
+a version signed with another.
+
 Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
 (no WASI, no imports: no files, no network, no programs), a fresh instance per
 call, a memory limit (32 MiB), a CPU budget per call and a time limit (a call
@@ -1171,7 +1182,8 @@ right, pane; never the text) in `plugins.log` in the state folder.
   without any plugin (safe mode).
 * `patina --check-plugin file.patina-plugin` checks a plugin file (format,
   manifest, signature, module) and calls it once, without installing it. The
-  requests it asks for are checked against its servers but never sent.
+  requests it asks for are checked against its servers but never sent, and no
+  token is read.
 * `[plugins] enabled = false` switches all plugins off.
 
 Unsigned plugins get a strong warning; a signed plugin's key is remembered at
@@ -1192,8 +1204,8 @@ Settings → **Plugins**:
   installed after ticking "I trust this plugin" (or "I trust the new key").
 * **Installed plugins**: each with its version, state (running, off, failed,
   suspended) and an on/off switch; "Unsigned" and "Powerful plugin" are marked.
-  Select one to change its rights and servers, see its key and folder, or
-  remove it (its key stays remembered).
+  Select one to change its rights and servers, set, change or remove its token,
+  see its key and folder, or remove it (its key stays remembered).
 * **Activity**: the newest entries of the action log (time, plugin, right,
   pane, result, and server, status and size of network requests; never any
   content), with "Clear".
