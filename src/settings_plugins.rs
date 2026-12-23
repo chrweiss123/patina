@@ -822,6 +822,16 @@ pub fn log_line(entry: &Entry) -> String {
     if let Some(pane) = entry.pane {
         parts.push(fill(tr("pane {id}"), &[("id", &pane.to_string())]));
     }
+    if let Some(net) = &entry.net {
+        parts.extend(net.host.clone());
+        if let Some(status) = net.status {
+            parts.push(status.to_string());
+            parts.push(size_text(net.bytes));
+        }
+        if net.token {
+            parts.push(tr("with token").to_owned());
+        }
+    }
     parts.push(entry.outcome.label().to_owned());
     if let Some(count) = entry.count {
         parts.push(fill(tr("{count}×"), &[("count", &count.to_string())]));
@@ -829,9 +839,18 @@ pub fn log_line(entry: &Entry) -> String {
     parts.join(" · ")
 }
 
+/// The size of a response for the log: bytes below 1 KiB, then KiB with one decimal.
+fn size_text(bytes: u32) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else {
+        format!("{:.1} KiB", f64::from(bytes) / 1024.0)
+    }
+}
+
 fn log_section(state: &State) -> Element<'_, Message> {
     let mut rows: Vec<Element<'_, Message>> = vec![muted(
-        tr("What plugins did and what was refused, without any content: no text, no screen, no host names. Times in UTC.")
+        tr("What plugins did and what was refused, without any content: no text, no screen, no ssh hosts; network requests with server, status and size. Times in UTC.")
             .to_owned(),
     )];
     if state.data.log.is_empty() {
@@ -1047,6 +1066,7 @@ mod tests {
             pane: Some(3),
             outcome: Outcome::Sent,
             count: Some(2),
+            net: None,
         };
         assert_eq!(
             log_line(&entry),
@@ -1061,6 +1081,37 @@ mod tests {
             log_line(&entry),
             "1970-01-01 00:00:00 · demo · pane.send · sent"
         );
+        let request = Entry {
+            right: Right::Network,
+            outcome: Outcome::Ok,
+            net: Some(crate::plugin::actlog::NetInfo {
+                host: Some("alarms.example.com".into()),
+                status: Some(200),
+                bytes: 5321,
+                token: true,
+            }),
+            ..entry
+        };
+        assert_eq!(
+            log_line(&request),
+            "1970-01-01 00:00:00 · demo · network · alarms.example.com · 200 · 5.2 KiB · with token · done"
+        );
+        let refused = Entry {
+            outcome: Outcome::Refused,
+            net: Some(crate::plugin::actlog::NetInfo {
+                host: None,
+                status: None,
+                bytes: 0,
+                token: false,
+            }),
+            ..request
+        };
+        assert_eq!(
+            log_line(&refused),
+            "1970-01-01 00:00:00 · demo · network · refused"
+        );
+        assert_eq!(size_text(1023), "1023 B");
+        assert_eq!(size_text(64 << 10), "64.0 KiB");
     }
 
     #[test]
@@ -1117,6 +1168,7 @@ mod tests {
                     pane: None,
                     outcome: Outcome::Ok,
                     count: None,
+                    net: None,
                 }],
             });
             for name in ["a", "b", "c"] {

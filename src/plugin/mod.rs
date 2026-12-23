@@ -12,6 +12,7 @@
 pub mod actlog;
 pub mod api;
 pub mod archive;
+pub mod exchange;
 pub mod install;
 pub mod limits;
 pub mod manifest;

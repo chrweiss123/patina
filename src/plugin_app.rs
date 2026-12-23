@@ -245,6 +245,7 @@ impl Plugins {
                 pane,
                 outcome,
                 count: count.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+                net: None,
             },
         );
     }
@@ -525,7 +526,7 @@ impl App {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
             // Hosts are asked for by the host source, never here.
-            Call::Status | Call::Hosts => Kind::Status,
+            Call::Status | Call::Hosts | Call::Refresh | Call::Fetched { .. } => Kind::Status,
         };
         let api = self
             .plugins

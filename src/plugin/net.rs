@@ -21,7 +21,8 @@ use std::time::Duration;
 
 /// The most servers one manifest may name.
 pub const MAX_HOSTS: usize = 8;
-/// Answers that ask for requests, per original call (the plugin's `fetched` answers included).
+/// Plugin calls of one exchange: the original call and its `fetched` calls. The answer to the
+/// last one may not ask for requests (so at most two rounds of requests).
 pub const MAX_ROUNDS: usize = 3;
 /// Requests per answer.
 pub const MAX_FETCHES: usize = 2;
@@ -315,6 +316,66 @@ pub fn plan(
         body,
         secret: request.secret,
     })
+}
+
+/// Why a request got no response, as the plugin reads it (`error` of a response).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchError {
+    /// Not allowed: server, method, header, URL or body, or no server approved at all.
+    Refused,
+    /// Over the plugin's limit of requests a minute.
+    RateLimited,
+    /// No complete response in time (or the exchange's time was used up).
+    Timeout,
+    /// The server's certificate was not accepted (or TLS failed otherwise).
+    Tls,
+    /// The name did not resolve or no connection came about.
+    Connect,
+    /// The response body is larger than the plugin may get.
+    TooLarge,
+    /// The response body is not UTF-8 text.
+    NotText,
+    /// Anything else.
+    Failed,
+}
+
+impl FetchError {
+    pub fn id(self) -> &'static str {
+        match self {
+            FetchError::Refused => "refused",
+            FetchError::RateLimited => "rate-limited",
+            FetchError::Timeout => "timeout",
+            FetchError::Tls => "tls",
+            FetchError::Connect => "connect",
+            FetchError::TooLarge => "too-large",
+            FetchError::NotText => "not-text",
+            FetchError::Failed => "failed",
+        }
+    }
+}
+
+/// A response as it came from the server (any status; redirects are not followed).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fetched {
+    pub status: u16,
+    /// The raw values of `content-type` and `location` (empty when missing).
+    pub content_type: Vec<u8>,
+    pub location: Vec<u8>,
+    /// At most [`MAX_BODY`] bytes (more is [`FetchError::TooLarge`]).
+    pub body: Vec<u8>,
+}
+
+/// Makes checked requests (`plugin_net.rs`; tests use fakes). Blocking: never called on the UI
+/// thread.
+pub trait Fetcher: Send + Sync {
+    /// Sends `plan`, with `auth` (header name and value) added if given, and waits at most
+    /// `limit` for the whole response.
+    fn fetch(
+        &self,
+        plan: &Plan,
+        auth: Option<(&str, &str)>,
+        limit: Duration,
+    ) -> Result<Fetched, FetchError>;
 }
 
 /// `text` with every occurrence of `token` replaced by [`SCRUBBED`] (also inside longer words).

@@ -54,6 +54,7 @@ impl PluginSource {
                     pane: None,
                     outcome,
                     count: count.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+                    net: None,
                 },
             );
         }
