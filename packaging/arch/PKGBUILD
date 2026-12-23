@@ -2,7 +2,7 @@
 # Prebuilt binary from the GitHub release; the release job sets version and checksum
 # (packaging/arch/update.sh).
 pkgname=patina-bin
-pkgver=0.8.0
+pkgver=0.8.1
 pkgrel=1
 pkgdesc="Lean terminal with split panes (native Wayland, X11 fallback)"
 arch=('x86_64')
@@ -22,7 +22,7 @@ provides=('patina')
 conflicts=('patina')
 options=('!strip' '!debug')
 source=("patina-$pkgver-x86_64-linux.tar.gz::$url/releases/download/v$pkgver/patina-$pkgver-x86_64-linux.tar.gz")
-sha256sums=('3284db30315dbae1cf7476e489c824549e16f04d23b52e85b4bde4222a59a0fa')
+sha256sums=('07a14d5fa1c2bd895b54163699665661d10c5129d0aff32f36efc73c2f8a0891')
 
 package() {
     # Not `cp -a`: under fakeroot the files would keep the build user as their owner.
