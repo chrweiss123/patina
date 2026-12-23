@@ -1651,7 +1651,8 @@ mod tests {
         send(&mut app, second, "next", "ls");
         assert_eq!(app.pane_by_id(first).unwrap().line.line(), "ls");
         assert_eq!(app.pane_by_id(second).unwrap().line.line(), "");
-        app.tab_mut().broadcast = true;
+        let active = app.w.active;
+        app.set_broadcast(active, true);
         send(&mut app, first, "active", "date");
         let pending = app
             .w

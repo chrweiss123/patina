@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Broadcast: input typed or pasted into one pane goes to several panes at once
-//! (like cssh). Broadcast is switched per tab; for a host group it spans all
-//! tabs of the group. Single panes can be excluded.
+//! (like cssh). The panes that take part in one broadcast form a ring (`Ring`): all
+//! panes of a tab, of a host group, or panes picked from any tab and window. Several
+//! rings can exist at the same time; a pane belongs to at most one. Single members
+//! can be excluded (they stay members, muted).
 //!
 //! This module holds the pure rules (who receives input, when a paste needs a
 //! confirmation, what the input line sends) and the small widgets (badge,
-//! border, input line, paste confirmation). `main.rs` keeps the state.
+//! border, input line, paste confirmation). `main.rs` keeps the state; the ring
+//! bookkeeping across windows is in `broadcast_app.rs`.
 
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Background, Border, Color, Element, Length, Padding};
@@ -19,6 +22,19 @@ use crate::overlay::{CardKind, Place};
 use crate::session::PaneId;
 use crate::theme::{self, ButtonKind, PillKind, Surface};
 use crate::titlebar::TabId;
+
+/// Names one broadcast for as long as it runs (unique while Patina runs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RingId(pub u64);
+
+/// The broadcast a pane takes part in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ring {
+    pub id: RingId,
+    /// Started for all panes of a tab or a group: a pane split off a member joins too. A ring
+    /// of picked panes never grows by itself.
+    pub whole: bool,
+}
 
 /// Where input that is about to be sent comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,10 +109,9 @@ impl PendingPaste {
     }
 }
 
-/// The panes that receive input. `scope` lists every pane of the tab (or of all
-/// tabs of its group) with its "excluded" flag, in display order; `active` is
-/// whether broadcast is on for that scope. `source` is the pane typed or pasted
-/// in, `None` for the input line.
+/// The panes that receive input. `scope` lists every member of the ring with its
+/// "excluded" flag, in display order; `active` is whether there is a ring at all.
+/// `source` is the pane typed or pasted in, `None` for the input line.
 ///
 /// Typing in an excluded pane, or with broadcast off, reaches only that pane.
 /// The input line reaches all included panes, and nothing with broadcast off.

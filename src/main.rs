@@ -6,6 +6,7 @@ mod anim;
 mod blocks;
 mod boxdraw;
 mod broadcast;
+mod broadcast_app;
 mod changelog;
 mod cleantext;
 mod clock;
@@ -429,7 +430,9 @@ struct Pane {
     /// Best-effort copy of the command line typed into this pane, fed with the
     /// bytes actually sent to it (see `guard::LineBuffer`).
     line: guard::LineBuffer,
-    /// Left out of its tab's broadcast.
+    /// The broadcast it takes part in (see `broadcast_app.rs`); `None` at the start.
+    ring: Option<broadcast::Ring>,
+    /// Left out of its broadcast (still a member, muted).
     broadcast_excluded: bool,
     /// The ssh/tsh connection last seen in the foreground (recorded in the host
     /// history once per connection).
@@ -475,8 +478,6 @@ struct Tab {
     group: Option<group::GroupTag>,
     /// Fixed title for the tab strip (group tabs: "name (1/2)"); otherwise the focused pane decides.
     title: Option<String>,
-    /// Input typed into a pane of this tab goes to all its panes (or all panes of its group).
-    broadcast: bool,
     /// The broadcast input line at the bottom of the tab while it is open.
     input_line: Option<broadcast::InputLine>,
     /// A long command ended here while the tab was in the background (cleared when it is shown).
@@ -497,10 +498,32 @@ struct Tab {
 }
 
 impl Tab {
-    /// Whether the header row of `handle` shows a pill because of the tab: its broadcast
-    /// pill, or the pill of the maximised pane.
+    /// Whether the header row of `handle` shows a pill besides its own: the broadcast pill of
+    /// a ring member, or the pill of the maximised pane.
     fn pills_for(&self, handle: pane_grid::Pane) -> bool {
-        self.broadcast || self.panes.maximized() == Some(handle)
+        self.panes
+            .get(handle)
+            .is_some_and(|pane| pane.ring.is_some())
+            || self.panes.maximized() == Some(handle)
+    }
+
+    /// Whether a pane of the tab takes part in a broadcast.
+    fn broadcasting(&self) -> bool {
+        self.panes.iter().any(|(_, pane)| pane.ring.is_some())
+    }
+
+    /// The broadcast the tab shows (header button, input line): that of its focused pane,
+    /// else that of its first member.
+    fn ring(&self) -> Option<broadcast::RingId> {
+        self.panes
+            .get(self.focus)
+            .and_then(|pane| pane.ring)
+            .or_else(|| {
+                session_state::leaf_handles(self.panes.layout())
+                    .into_iter()
+                    .find_map(|handle| self.panes.get(handle).and_then(|pane| pane.ring))
+            })
+            .map(|ring| ring.id)
     }
 
     fn new(id: TabId, panes: pane_grid::State<Pane>, focus: pane_grid::Pane) -> Self {
@@ -510,7 +533,6 @@ impl Tab {
             focus,
             group: None,
             title: None,
-            broadcast: false,
             input_line: None,
             finished: None,
             pinned: false,
@@ -811,6 +833,8 @@ struct App {
     /// Shortcut overrides the current keymap was built from (`None`: nothing applied yet).
     applied_keys: Option<std::collections::BTreeMap<String, String>>,
     next_group_id: group::GroupId,
+    /// The id of the next broadcast (see `broadcast_app.rs`).
+    next_ring: u64,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -1410,6 +1434,7 @@ impl App {
             focus_reported: None,
             applied_keys: None,
             next_group_id: 1,
+            next_ring: 1,
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
@@ -1977,10 +2002,20 @@ impl App {
         let Some(pane) = self.spawn_profile(size, cwd, profile.as_deref(), false, false) else {
             return;
         };
+        self.split_in(axis, pane);
+    }
+
+    /// Puts `pane` beside the focused pane and focuses it. It joins the broadcast of the tab or
+    /// group the focused pane takes part in (never a ring of picked panes).
+    fn split_in(&mut self, axis: Axis, pane: Pane) {
+        let (id, ring) = (pane.id, self.focused().ring.filter(|ring| ring.whole));
         let tab = self.tab_mut();
         let focus = tab.focus;
         if let Some((handle, _)) = tab.panes.split(axis, focus, pane) {
             self.set_focus(handle);
+            if ring.is_some() {
+                self.set_ring(&[id], ring);
+            }
         }
     }
 
@@ -2056,7 +2091,7 @@ impl App {
         self.w.pane_drag = None;
         let metrics = self.metrics;
         let tab = self.tab_mut();
-        let (broadcasting, focus) = (tab.broadcast, tab.focus);
+        let focus = tab.focus;
         let before = tab.panes.maximized();
         if panelayout::toggle_maximise(&mut tab.panes, focus) == panelayout::Maximise::Unchanged {
             return;
@@ -2065,6 +2100,7 @@ impl App {
         // The "maximised" pill adds or removes the header row of unnamed panes.
         for handle in [before, after].into_iter().flatten() {
             if let Some(pane) = tab.panes.get_mut(handle) {
+                let broadcasting = pane.ring.is_some();
                 let had_strip = pane.has_strip(broadcasting || before == Some(handle));
                 pane.strip_changed(had_strip, broadcasting || after == Some(handle), metrics);
             }
@@ -3372,7 +3408,6 @@ impl App {
         }
         let mut state = Self::pane_menu(
             self.focused(),
-            self.tab().broadcast,
             iced::Point::ORIGIN,
             None,
             self.menu_copy_extras(),
@@ -3385,11 +3420,10 @@ impl App {
         Task::none()
     }
 
-    /// The context menu of `pane` (in a tab that is `broadcasting` or not) at `position`,
-    /// with the entries of the command `block` under the pointer, if any.
+    /// The context menu of `pane` at `position`, with the entries of the command `block` under
+    /// the pointer, if any. "Exclude from broadcast" is there for a member of a broadcast.
     fn pane_menu(
         pane: &Pane,
-        broadcasting: bool,
         position: iced::Point,
         block: Option<menu::BlockRef>,
         copy: Option<menu::CopyExtras>,
@@ -3398,7 +3432,7 @@ impl App {
         menu::State {
             position,
             can_copy: pane.session.has_copyable_selection(),
-            broadcast: broadcasting.then_some((id, pane.broadcast_excluded)),
+            broadcast: pane.ring.is_some().then_some((id, pane.broadcast_excluded)),
             recording: Self::can_record(pane).then_some((id, pane.session.is_recording())),
             block,
             block_only: false,
@@ -3649,7 +3683,7 @@ impl App {
     /// The focused pane for the preview "Matches the current pane" on the snippets page.
     fn snippet_context(&self) -> settings_snippets::PaneContext {
         let pane = self.focused();
-        let target = self.scope_target(self.w.active, pane);
+        let target = self.scope_target(self.tab(), pane);
         settings_snippets::PaneContext {
             label: target
                 .hosts
@@ -4628,7 +4662,6 @@ impl App {
         let copy_on_select = self.copy_on_select();
         let strip = self.strip_prompts();
         let copy_extras = self.menu_copy_extras();
-        let broadcasting = self.w.tabs[index].broadcast;
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -4711,13 +4744,7 @@ impl App {
             ViewEvent::OpenHost(target) => return self.open_host_link(&target),
             ViewEvent::ContextMenu { position, block } => {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
-                self.w.menu = Some(Self::pane_menu(
-                    pane,
-                    broadcasting,
-                    position,
-                    block,
-                    copy_extras,
-                ));
+                self.w.menu = Some(Self::pane_menu(pane, position, block, copy_extras));
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
@@ -4788,7 +4815,7 @@ impl App {
                     .search
                     .as_ref()
                     .map_or(search::Highlight::NONE, SearchState::highlight),
-                excluded: tab.broadcast && pane.broadcast_excluded,
+                excluded: pane.ring.is_some() && pane.broadcast_excluded,
                 running: pane.status.is_running(),
                 blocks: pane.session.blocks(),
                 images: pane.session.images(),
@@ -4818,8 +4845,8 @@ impl App {
             .map(move |event| Message::View(id, event));
             // The header row (pills, name) only exists with a name, a live mark, a
             // broadcast or while renaming; the canvas shrinks by it.
-            let canvas: Element<'_, Message> = if pane.has_strip(tab.broadcast || maximized) {
-                let broadcast = tab.broadcast.then(|| {
+            let canvas: Element<'_, Message> = if pane.has_strip(pane.ring.is_some() || maximized) {
+                let broadcast = pane.ring.is_some().then(|| {
                     Element::from(broadcast::badge(id, pane.broadcast_excluded))
                         .map(Message::Broadcast)
                 });
@@ -4866,7 +4893,7 @@ impl App {
             // canvas out of the dividers' grab zones (see divider.rs). The border
             // and glow show the state: focused (verdigris), broadcasting (copper),
             // left out of a broadcast (dimmed). A lone pane has no focus frame.
-            let kind = if tab.broadcast {
+            let kind = if pane.ring.is_some() {
                 if pane.broadcast_excluded {
                     PaneKind::Excluded
                 } else if focused && !single {
@@ -4981,21 +5008,23 @@ impl App {
         } else {
             grid
         };
-        let grid: Element<'_, Message> = match tab.input_line.as_ref().filter(|_| tab.broadcast) {
-            Some(line) => {
-                let panes = win.input_targets(Origin::InputLine(tab.id)).len();
-                let bar = Element::from(broadcast::input_bar(line, panes)).map(Message::Broadcast);
-                // The bar keeps the same gap to the window edge below it.
-                let bar = container(bar).padding(Padding {
-                    top: 0.0,
-                    right: gap,
-                    bottom: gap,
-                    left: gap,
-                });
-                column![grid, on_window(bar)].into()
-            }
-            None => grid,
-        };
+        let grid: Element<'_, Message> =
+            match tab.input_line.as_ref().filter(|_| tab.broadcasting()) {
+                Some(line) => {
+                    let panes = self.input_targets(Origin::InputLine(tab.id)).len();
+                    let bar =
+                        Element::from(broadcast::input_bar(line, panes)).map(Message::Broadcast);
+                    // The bar keeps the same gap to the window edge below it.
+                    let bar = container(bar).padding(Padding {
+                        top: 0.0,
+                        right: gap,
+                        bottom: gap,
+                        left: gap,
+                    });
+                    column![grid, on_window(bar)].into()
+                }
+                None => grid,
+            };
         // The bars' buttons register for the keyboard focus from the top down.
         let (notices, crash, update) = focus::scoped(
             focus::Scope::Bars,
@@ -5025,7 +5054,7 @@ impl App {
                 title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
                 grouped: tab.group.is_some(),
-                broadcasting: tab.broadcast,
+                broadcasting: tab.broadcasting(),
                 hover: win.anims.value(
                     anim::Key::TabHover(tab.id),
                     now,
@@ -5049,8 +5078,8 @@ impl App {
                 bell: tab.bell,
             })
             .collect();
-        let broadcast = tab.broadcast.then(|| {
-            let scope = win.broadcast_scope(win.active);
+        let broadcast = tab.ring().map(|ring| {
+            let scope = self.ring_scope(ring);
             titlebar::BroadcastInfo {
                 targets: scope.iter().filter(|(_, excluded)| !excluded).count(),
                 total: scope.len(),
@@ -5671,10 +5700,11 @@ impl App {
             let Some(tab) = win.tabs.get_mut(win.active) else {
                 continue;
             };
-            let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
+            let maximised = tab.panes.maximized();
             for (handle, pane) in tab.panes.iter_mut() {
                 if pane.prompt_due {
-                    pane.follow_prompt(broadcast || maximised == Some(*handle), metrics);
+                    let pills = pane.ring.is_some() || maximised == Some(*handle);
+                    pane.follow_prompt(pills, metrics);
                 }
             }
         }
@@ -6335,11 +6365,13 @@ impl App {
             let mut tab = Tab::new(id, panes, focus);
             tab.group = Some(tag.clone());
             tab.title = Some(group::tab_title(&name, index, count));
-            tab.broadcast = broadcast;
             self.w.tabs.push(tab);
         }
         if self.w.tabs.len() > first {
             self.select_tab(first);
+            if broadcast {
+                self.set_broadcast(first, true);
+            }
         }
         Task::none()
     }
@@ -6450,11 +6482,7 @@ impl App {
         let Some(pane) = self.spawn_member(size, member) else {
             return;
         };
-        let tab = self.tab_mut();
-        let focus = tab.focus;
-        if let Some((handle, _)) = tab.panes.split(axis, focus, pane) {
-            self.set_focus(handle);
-        }
+        self.split_in(axis, pane);
     }
 
     /// Starts one group member in a fresh pane.
@@ -6476,11 +6504,6 @@ impl App {
     /// or the tab alone.
     fn scope_tabs(&self, index: usize) -> Vec<usize> {
         self.w.scope_tabs(index)
-    }
-
-    /// The panes input from `origin` goes to (see `broadcast::targets`).
-    fn input_targets(&self, origin: Origin) -> Vec<PaneId> {
-        self.w.input_targets(origin)
     }
 
     /// Keyboard input (encoded keys, word editing actions) for the focused pane;
@@ -6512,11 +6535,14 @@ impl App {
         Task::none()
     }
 
-    /// Writes input to the given panes, without any checks. Each pane's line
+    /// Writes input to the given panes (in any window), without any checks. Each pane's line
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
         for id in targets {
-            let Some(pane) = self.pane_mut(*id).filter(|pane| pane.status.is_running()) else {
+            let Some(pane) = self
+                .any_pane_mut(*id)
+                .filter(|pane| pane.status.is_running())
+            else {
                 continue;
             };
             let data = match origin {
@@ -6596,7 +6622,7 @@ impl App {
         let mut hosts = Vec::new();
         let mut uncertain = false;
         for id in targets {
-            let Some(pane) = self.pane_by_id(*id) else {
+            let Some(pane) = self.any_pane(*id) else {
                 continue;
             };
             if !pane.live
@@ -6795,9 +6821,9 @@ impl App {
         let pattern = self.settings.broadcast.live_pattern.clone();
         let metrics = self.metrics;
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
-            let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
+            let maximised = tab.panes.maximized();
             for (handle, pane) in tab.panes.iter_mut() {
-                let broadcasting = broadcast || maximised == Some(*handle);
+                let broadcasting = pane.ring.is_some() || maximised == Some(*handle);
                 let Some(host) = pane.host.as_deref() else {
                     continue;
                 };
@@ -6819,9 +6845,9 @@ impl App {
         let enabled = self.settings.terminal.highlight_user_host;
         let metrics = self.metrics;
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
-            let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
+            let maximised = tab.panes.maximized();
             for (handle, pane) in tab.panes.iter_mut() {
-                let broadcasting = broadcast || maximised == Some(*handle);
+                let broadcasting = pane.ring.is_some() || maximised == Some(*handle);
                 if pane.prompt.has_tints() {
                     pane.cache.clear();
                 }
@@ -6907,31 +6933,8 @@ impl App {
     /// Switches broadcast for tab `index` (and all tabs of its group).
     fn toggle_broadcast(&mut self, index: usize) {
         if let Some(tab) = self.w.tabs.get(index) {
-            let on = !tab.broadcast;
+            let on = !tab.broadcasting();
             self.set_broadcast(index, on);
-        }
-    }
-
-    /// Turns broadcast on or off for tab `index` and all tabs of its group.
-    /// Turning it off closes the input lines; exclusions are kept.
-    fn set_broadcast(&mut self, index: usize, on: bool) {
-        let metrics = self.metrics;
-        for i in self.scope_tabs(index) {
-            let tab = &mut self.w.tabs[i];
-            // The broadcast pill adds or removes the header row of unnamed panes.
-            let (was, maximised) = (tab.broadcast, tab.panes.maximized());
-            for (handle, pane) in tab.panes.iter_mut() {
-                let shown = maximised == Some(*handle);
-                let had_strip = pane.has_strip(was || shown);
-                pane.strip_changed(had_strip, on || shown, metrics);
-            }
-            tab.broadcast = on;
-            if !on {
-                tab.input_line = None;
-            }
-        }
-        if !on {
-            self.w.input_line_focused = false;
         }
     }
 
@@ -6942,7 +6945,7 @@ impl App {
             self.w.input_line_focused = false;
             return Task::none();
         }
-        if !self.tab().broadcast {
+        if !self.tab().broadcasting() {
             self.set_broadcast(self.w.active, true);
         }
         let line = broadcast::InputLine::new();
@@ -6952,9 +6955,9 @@ impl App {
         iced::widget::operation::focus(id)
     }
 
-    /// Excludes a pane from its tab's broadcast or includes it again.
+    /// Excludes a pane from its broadcast or includes it again.
     fn toggle_excluded(&mut self, id: PaneId) {
-        if let Some(pane) = self.pane_mut(id) {
+        if let Some(pane) = self.any_pane_mut(id) {
             pane.broadcast_excluded = !pane.broadcast_excluded;
             pane.cache.clear();
         }
@@ -8000,9 +8003,8 @@ impl App {
         }
         ids.into_iter()
             .filter_map(|id| {
-                let (index, handle) = self.locate(id)?;
-                let pane = self.w.tabs[index].panes.get(handle)?;
-                Some((Self::pane_label(pane), self.scope_target(index, pane)))
+                let (tab, pane) = self.tab_and_pane(id)?;
+                Some((Self::pane_label(pane), self.scope_target(tab, pane)))
             })
             .collect()
     }
@@ -8010,14 +8012,11 @@ impl App {
     /// What a pane is for the scope of a snippet: its remote hosts (the one Patina connected
     /// it to or the ssh/tsh running in it, then the host its prompt shows unless that is this
     /// computer), its profile and its tab's group. A best guess, not a safety check.
-    fn scope_target(&self, index: usize, pane: &Pane) -> snippet_scope::Target {
+    fn scope_target(&self, tab: &Tab, pane: &Pane) -> snippet_scope::Target {
         let mut target = snippet_scope::Target {
             hosts: Vec::new(),
             profile: pane.profile.clone(),
-            group: self.w.tabs[index]
-                .group
-                .as_ref()
-                .map(|group| group.name.clone()),
+            group: tab.group.as_ref().map(|group| group.name.clone()),
         };
         if let Some(host) = &pane.host {
             target.add_host(host);
@@ -8776,6 +8775,7 @@ impl Pane {
             live: false,
             host: None,
             line: guard::LineBuffer::new(),
+            ring: None,
             broadcast_excluded: false,
             connection: None,
             recording: None,
@@ -12928,7 +12928,7 @@ mod tests {
     fn broadcast_fans_out_typing_to_included_panes_only() {
         let mut app = app_with_group(3, true);
         let ids = tab_panes(&app, 1);
-        assert!(app.w.tabs[1].broadcast);
+        assert!(app.w.tabs[1].broadcasting());
         // The badge of the second pane excludes it.
         let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[1])));
         type_text(&mut app, "echo bc-$((6*7))");
@@ -12967,7 +12967,7 @@ mod tests {
 
         // Broadcast off: back to a single pane.
         chord(&mut app, "B");
-        assert!(!app.w.tabs[1].broadcast);
+        assert!(!app.w.tabs[1].broadcasting());
         type_text(&mut app, "echo one-$((3+3))");
         enter(&mut app);
         assert!(wait_for_all(&app, &[ids[1]], "one-6"));
@@ -13020,8 +13020,8 @@ mod tests {
         assert_eq!(app.input_targets(Origin::Typed(app.focused().id)).len(), 1);
         // Ctrl+Shift+B in a group tab switches all tabs of the group, not the others.
         chord(&mut app, "B");
-        assert!(app.w.tabs[1].broadcast && app.w.tabs[2].broadcast);
-        assert!(!app.w.tabs[0].broadcast);
+        assert!(app.w.tabs[1].broadcasting() && app.w.tabs[2].broadcasting());
+        assert!(!app.w.tabs[0].broadcasting());
         let source = app.focused().id;
         assert_eq!(app.input_targets(Origin::Typed(source)).len(), 13);
         // Excluding via the context menu, which offers the matching entry.
@@ -13048,7 +13048,7 @@ mod tests {
         // The header bar button switches the group off again, from its second tab too.
         app.select_tab(2);
         let _ = app.update(Message::Title(titlebar::Event::ToggleBroadcast));
-        assert!(!app.w.tabs[1].broadcast && !app.w.tabs[2].broadcast);
+        assert!(!app.w.tabs[1].broadcasting() && !app.w.tabs[2].broadcasting());
         let _ = app.update(Message::View(
             other,
             ViewEvent::ContextMenu {
@@ -13061,7 +13061,7 @@ mod tests {
         app.select_tab(0);
         app.split_focused(Axis::Vertical);
         chord(&mut app, "B");
-        assert!(app.w.tabs[0].broadcast && !app.w.tabs[1].broadcast);
+        assert!(app.w.tabs[0].broadcasting() && !app.w.tabs[1].broadcasting());
         assert_eq!(app.input_targets(Origin::Typed(app.focused().id)).len(), 2);
     }
 
@@ -13155,7 +13155,7 @@ mod tests {
         // Opening the input line turns broadcast on.
         chord(&mut app, "I");
         assert!(
-            app.w.tabs[1].broadcast
+            app.w.tabs[1].broadcasting()
                 && app.w.tabs[1].input_line.is_some()
                 && app.w.input_line_focused
         );
@@ -13205,7 +13205,7 @@ mod tests {
         // The shortcut closes it as well.
         chord(&mut app, "I");
         chord(&mut app, "I");
-        assert!(app.w.tabs[1].input_line.is_none() && app.w.tabs[1].broadcast);
+        assert!(app.w.tabs[1].input_line.is_none() && app.w.tabs[1].broadcasting());
     }
 
     /// Marks a pane as connected to the live host `host`.
@@ -13719,7 +13719,7 @@ mod tests {
                 && restored.w.tabs[1].group == restored.w.tabs[2].group
         );
         assert!(restored.w.tabs[0].group.is_none());
-        assert!(restored.w.tabs.iter().all(|t| !t.broadcast));
+        assert!(restored.w.tabs.iter().all(|t| !t.broadcasting()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -13757,7 +13757,7 @@ mod tests {
             None,
         );
         assert_eq!(app.w.tabs.len(), 3);
-        assert!(app.w.tabs[1].broadcast && app.w.tabs[1].group.is_some());
+        assert!(app.w.tabs[1].broadcasting() && app.w.tabs[1].group.is_some());
         let db3 = pane_named(&app, "db3").id;
         app.pane_mut(db3).unwrap().broadcast_excluded = true;
         let snapshot = app.snapshot();
@@ -13843,7 +13843,7 @@ mod tests {
         );
         assert_eq!(restored.w.tabs[1].group.as_ref().unwrap().name, "db");
         assert!(restored.w.tabs[0].group.is_none());
-        assert!(restored.w.tabs.iter().all(|tab| !tab.broadcast));
+        assert!(restored.w.tabs.iter().all(|tab| !tab.broadcasting()));
         assert_eq!(
             restored.next_group_id,
             restored.w.tabs[1].group.as_ref().unwrap().id + 1
@@ -13904,7 +13904,7 @@ mod tests {
         );
         assert_eq!(pane.name.as_deref(), Some("db1"));
         assert_eq!(app.w.tabs[0].title.as_deref(), Some("db (1/2)"));
-        assert!(app.w.tabs[0].group.is_none() && !app.w.tabs[0].broadcast);
+        assert!(app.w.tabs[0].group.is_none() && !app.w.tabs[0].broadcasting());
         // A host name altered in the file is dropped: the pane is a plain shell.
         let app = app_with_host();
         let json = serde_json::to_string(&app.snapshot()).unwrap();
@@ -14352,7 +14352,7 @@ mod tests {
             names.iter().map(|name| test_host(name)).collect(),
             None,
         );
-        assert!(app.tab().broadcast && app.tab().group.is_some());
+        assert!(app.tab().broadcasting() && app.tab().group.is_some());
         let ids = tab_panes(&app, 1);
         assert_eq!(ids.len(), 3);
         assert!(ids
@@ -14790,7 +14790,7 @@ mod tests {
         assert_eq!(sizes[hidden].0, after[hidden].0);
         // Broadcast still goes to every pane of the tab, hidden or not.
         assert_eq!(app.input_targets(Origin::InputLine(app.tab().id)).len(), 2);
-        assert!(app.tab().broadcast);
+        assert!(app.tab().broadcasting());
     }
 
     #[test]

@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use iced::{Element, Point, Size, Task, Theme};
 
-use crate::broadcast::{self, Origin};
 use crate::i18n::{self, tr};
 use crate::session::PaneId;
 use crate::titlebar::{self, TabId};
@@ -154,6 +153,32 @@ impl App {
     /// A pane of any window.
     pub(crate) fn any_pane(&self, id: PaneId) -> Option<&Pane> {
         self.windows().find_map(|win| win.pane_by_id(id))
+    }
+
+    /// A pane of any window, mutable.
+    pub(crate) fn any_pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        std::iter::once(&mut self.w)
+            .chain(self.parked.iter_mut())
+            .find_map(|win| {
+                let (index, handle) = win.locate(id)?;
+                win.tabs[index].panes.get_mut(handle)
+            })
+    }
+
+    /// The pane `id` and its tab, in any window.
+    pub(crate) fn tab_and_pane(&self, id: PaneId) -> Option<(&Tab, &Pane)> {
+        self.windows().find_map(|win| {
+            let (index, handle) = win.locate(id)?;
+            let tab = &win.tabs[index];
+            Some((tab, tab.panes.get(handle)?))
+        })
+    }
+
+    /// The tab `id` of any window (tab ids are unique across windows).
+    pub(crate) fn any_tab(&self, id: TabId) -> Option<&Tab> {
+        self.windows()
+            .flat_map(|win| win.tabs.iter())
+            .find(|tab| tab.id == id)
     }
 
     /// Shows the pane `id` wherever it is: its window comes forward (a hidden dropdown opens; on
@@ -639,9 +664,9 @@ impl App {
 
     /// Moves the tab `id` of the acting window into another window (`to`: `None` for a new one;
     /// `at`: where in its strip, `None`: at the end). Its panes keep running, recordings
-    /// included. It leaves its host group and its broadcast goes off: input never goes to the
-    /// panes of a window out of sight. The window it leaves closes when it has no tab left; the
-    /// window it goes to becomes the current one.
+    /// included. It leaves its host group and its panes leave their broadcasts (a broadcast
+    /// across windows is made on purpose, by choosing its panes). The window it leaves closes
+    /// when it has no tab left; the window it goes to becomes the current one.
     pub(crate) fn move_tab_to(
         &mut self,
         id: TabId,
@@ -663,7 +688,7 @@ impl App {
         if tab.group.take().is_some() {
             self.add_notice(tr("The tab left its host group.").to_owned());
         }
-        tab.broadcast = false;
+        crate::broadcast_app::leave_rings(&mut tab, self.metrics);
         tab.input_line = None;
         tab.finished = None;
         tab.bell = false;
@@ -936,50 +961,6 @@ impl Win {
             None if index < self.tabs.len() => vec![index],
             None => Vec::new(),
         }
-    }
-
-    /// Every pane in the broadcast scope of tab `index` with its "excluded" flag, in display order.
-    pub(crate) fn broadcast_scope(&self, index: usize) -> Vec<(PaneId, bool)> {
-        self.scope_tabs(index)
-            .into_iter()
-            .flat_map(|i| {
-                let panes = &self.tabs[i].panes;
-                session_state::leaf_handles(panes.layout())
-                    .into_iter()
-                    .filter_map(|handle| panes.get(handle))
-                    .map(|pane| (pane.id, pane.broadcast_excluded))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-
-    /// The panes input from `origin` goes to (see `broadcast::targets`).
-    pub(crate) fn input_targets(&self, origin: Origin) -> Vec<PaneId> {
-        let (index, source) = match origin {
-            Origin::Typed(id)
-            | Origin::Paste(id)
-            | Origin::Snippet(id, _)
-            | Origin::Plugin(id, _) => match self.locate(id) {
-                Some((index, _)) => (index, Some(id)),
-                None => return Vec::new(),
-            },
-            Origin::InputLine(tab) => match self.tab_index(tab) {
-                Some(index) => (index, None),
-                None => return Vec::new(),
-            },
-        };
-        // Ended and disconnected panes have no process to write to.
-        broadcast::targets(
-            source,
-            self.tabs[index].broadcast,
-            &self.broadcast_scope(index),
-        )
-        .into_iter()
-        .filter(|id| {
-            self.pane_by_id(*id)
-                .is_some_and(|pane| pane.status.is_running())
-        })
-        .collect()
     }
 
     /// A pane in any tab, by ID.
@@ -1449,12 +1430,12 @@ mod tests {
             name: "web".into(),
         });
         app.w.tabs[1].title = Some("web (1/2)".into());
-        app.w.tabs[1].broadcast = true;
+        app.set_broadcast(1, true);
         app.w.tabs[1].pinned = true;
         let _ = app.move_tab_to(moved, Some(second), Some(1));
         let win = app.win(second).unwrap();
         let tab = win.tabs.iter().find(|tab| tab.id == moved).unwrap();
-        assert!(tab.group.is_none() && !tab.broadcast);
+        assert!(tab.group.is_none() && !tab.broadcasting());
         assert_eq!(tab.title.as_deref(), Some("web (1/2)"));
         // A pinned tab goes among the pinned tabs, before the others.
         assert_eq!(win.tabs[0].id, moved);
@@ -1591,7 +1572,7 @@ mod tests {
         app.make_current(first);
         app.make_acting(first);
         let _ = app.run_action(crate::keymap::Action::SplitBeside);
-        app.w.tabs[0].broadcast = true;
+        app.set_broadcast(0, true);
         let _ = app.run_action(crate::keymap::Action::NewTab);
         let moved = app.w.tabs[1].id;
         let _ = app.move_tab_to(moved, Some(second), None);
