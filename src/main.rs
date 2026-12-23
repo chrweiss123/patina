@@ -9182,14 +9182,13 @@ mod tests {
     #[test]
     fn ctrl_c_interrupts_a_running_command() {
         let mut app = app();
+        // The Ctrl+C below must not reach a shell that is still starting.
+        wait_until_started(&app, &[app.focused().id]);
         type_text(&mut app, "sleep 30");
         enter(&mut app);
         std::thread::sleep(Duration::from_millis(300));
-        let _ = app.update(press(
-            Key::Character("c".into()),
-            Modifiers::CTRL,
-            Some("\u{3}"),
-        ));
+        // The shell is back with a fresh prompt.
+        ctrl_c(&mut app);
         type_text(&mut app, "echo after-ok");
         enter(&mut app);
         assert!(wait_for(&app, "after-ok"), "{}", screen(&app));
@@ -12006,14 +12005,9 @@ mod tests {
             screen(&app)
         );
 
-        // The program switches to the application keypad (DECKPAM).
-        let _ = app.update(press(
-            Key::Character("c".into()),
-            Modifiers::CTRL,
-            Some("\u{3}"),
-        ));
-        // The interrupt flushes what was typed before the shell is back.
-        std::thread::sleep(Duration::from_millis(500));
+        // The program switches to the application keypad (DECKPAM). The interrupt flushes
+        // what was typed before the shell is back, so `ctrl_c` waits for its prompt.
+        ctrl_c(&mut app);
         type_text(&mut app, "printf '\\033='; cat -v");
         enter(&mut app);
         assert!(wait_mode(&app, true), "{}", screen(&app));
@@ -13219,15 +13213,68 @@ mod tests {
         let _ = app.update(press(Key::Named(Named::Enter), Modifiers::CTRL, None));
     }
 
-    /// Ctrl+C, then a moment for the shell to print its new prompt (keys typed
+    /// Where the shell of pane `id` stands: the cursor's row counted from the top of the
+    /// history, and whether that row shows the bare prompt (`$ `) with the cursor after it.
+    fn prompt_at_cursor(app: &App, id: PaneId) -> (usize, bool) {
+        use alacritty_terminal::grid::Dimensions;
+        let term = app.pane_by_id(id).expect("pane exists").session.term.lock();
+        let grid = term.grid();
+        let cursor = grid.cursor.point;
+        let row = &grid[cursor.line];
+        let text: String = (0..grid.columns())
+            .map(|column| row[Column(column)].c)
+            .collect();
+        let number = grid.history_size() + usize::try_from(cursor.line.0).unwrap_or(0);
+        (number, text.trim_end() == "$" && cursor.column.0 == 2)
+    }
+
+    /// Waits until the shell of each pane shows a bare prompt, below the given row if there is
+    /// one (rows as `prompt_at_cursor` counts them). Keys must wait for that: a shell that is
+    /// still starting or handling an interrupt can lose them. bash as `sh` even dies of a
+    /// Ctrl+C that comes before it has set up its signal handlers, and one that comes while it
+    /// starts eats the first key of the next line.
+    fn wait_for_prompts(app: &App, panes: &[(PaneId, Option<usize>)]) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if panes.iter().all(|(id, below)| {
+                let (row, bare) = prompt_at_cursor(app, *id);
+                bare && below.is_none_or(|below| row > below)
+            }) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// Waits until the shells of `ids` have started and show their first prompt.
+    fn wait_until_started(app: &App, ids: &[PaneId]) {
+        let panes: Vec<(PaneId, Option<usize>)> = ids.iter().map(|id| (*id, None)).collect();
+        assert!(
+            wait_for_prompts(app, &panes),
+            "no prompt:\n{}",
+            pane_screen(app, ids[0])
+        );
+    }
+
+    /// Ctrl+C, then waits until every pane it went to shows a fresh prompt (keys typed
     /// before that may be discarded along with the interrupted line).
     fn ctrl_c(app: &mut App) {
+        let panes: Vec<(PaneId, Option<usize>)> = app
+            .input_targets(Origin::Typed(app.focused().id))
+            .into_iter()
+            .map(|id| (id, Some(prompt_at_cursor(app, id).0)))
+            .collect();
         let _ = app.update(press(
             Key::Character("c".into()),
             Modifiers::CTRL,
             Some("\u{3}"),
         ));
-        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            wait_for_prompts(app, &panes),
+            "no fresh prompt after Ctrl+C:\n{}",
+            pane_screen(app, panes[0].0)
+        );
     }
 
     /// Nothing shows up in `ids` for a moment.
@@ -13437,6 +13484,8 @@ mod tests {
         let mut app = app_with_group(3, true);
         let ids = tab_panes(&app, 1);
         let line = |app: &App, id: PaneId| app.pane_by_id(id).unwrap().line.line().to_owned();
+        // The Ctrl+C below must not reach shells that are still starting.
+        wait_until_started(&app, &ids);
         // Broadcast typing reaches every participant's buffer.
         type_text(&mut app, "abc");
         assert!(ids.iter().all(|id| line(&app, *id) == "abc"));
@@ -13481,6 +13530,8 @@ mod tests {
         let mut app = app();
         let id = app.focused().id;
         make_live(&mut app, id, "web-live-1");
+        // The Ctrl+C below must not reach a shell that is still starting.
+        wait_until_started(&app, &[id]);
         // Without a line break nothing runs yet, so nothing asks.
         let _ = app.update(Message::Paste(Some(
             "rm -rf /tmp/patina-guard-none".to_owned(),
