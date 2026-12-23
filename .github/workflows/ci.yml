@@ -721,7 +721,7 @@ jobs:
   repo-smoke:
     name: Repository smoke test ${{ matrix.image }}
     # The README's commands with file:// URLs and the throwaway key: first against a tampered
-    # copy (must fail), then install from the repository and run.
+    # copy (must fail because of its signature), then install from the repository and run.
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
     needs: repo-build
     runs-on: ubuntu-latest
@@ -770,6 +770,11 @@ jobs:
             exit 1
           fi
           cat bad.log
+          # Refused for its signature (gpgv: BADSIG; sqv from Debian 13 on), not for a broken setup.
+          if ! grep -Eq 'BADSIG|signatures were invalid|OpenPGP signature verification failed' bad.log; then
+            echo "::error::apt refused the tampered InRelease, but not because of its signature"
+            exit 1
+          fi
           sources "$PWD/site"
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq patina
@@ -791,6 +796,11 @@ jobs:
             exit 1
           fi
           cat bad.log
+          # Refused for its signature (repo_gpgcheck; dnf4: "Bad GPG", dnf5: "Bad PGP signature").
+          if ! grep -Eqi 'GPG signature verification error|Bad (GPG|PGP) signature' bad.log; then
+            echo "::error::dnf refused the tampered repomd.xml, but not because of its signature"
+            exit 1
+          fi
           dnf clean all
           repo "$PWD/site"
           dnf install -y patina
@@ -822,7 +832,11 @@ jobs:
             exit 1
           fi
           cat bad.log
-          grep -qi 'signature' bad.log
+          # Refused for a bad signature (a missing one would also mention "signature").
+          if ! grep -Eqi 'signature from .* is invalid' bad.log; then
+            echo "::error::pacman refused the tampered database, but not because of its signature"
+            exit 1
+          fi
           repo "$PWD/site"
           pacman -Sy --noconfirm patina
           patina --version
