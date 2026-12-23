@@ -664,13 +664,17 @@ jobs:
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
     needs: [test, stress, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples]
     runs-on: ubuntu-latest
-    # Only this job sees the signing secrets and may write.
+    # Only this job sees the signing secrets and may write: the release, and one commit on main
+    # with the AUR PKGBUILD (last step). contents: write covers both; nothing else is granted.
     # The environment requires manual approval and only applies to v* tags.
     environment: release
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: the last step checks that the tag commit is on main.
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: packages
@@ -712,3 +716,43 @@ jobs:
           sed -i 's/^          //' notes.md
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "Patina $version" --notes-file notes.md out/*
+      - name: Update the AUR PKGBUILD on main
+        # A commit of its own on main with the bot identity that changes only pkgver, pkgrel and
+        # sha256sums (update.sh refuses anything else), from the tarball signed and published
+        # above. Pushed with the job's token: no new rights, and such a push starts no workflow
+        # run. Only plain versions (no -rc) whose tag commit is on main.
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          case "$version" in
+            *[!0-9.]*) echo "Not a plain version: the PKGBUILD stays as it is."; exit 0 ;;
+          esac
+          tarball="out/patina-$version-x86_64-linux.tar.gz"
+          minisign -V -p assets/minisign.pub -m "$tarball"
+          for attempt in 1 2 3; do
+            git fetch --no-tags -q origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+              echo "::warning::The tag is not on main: the PKGBUILD stays as it is."
+              exit 0
+            fi
+            git checkout -q --detach FETCH_HEAD
+            sh packaging/arch/update.sh "$version" "$tarball"
+            if git diff --quiet; then
+              echo "The PKGBUILD is up to date."
+              exit 0
+            fi
+            changed=$(git diff --name-only)
+            if [ "$changed" != packaging/arch/PKGBUILD ]; then
+              echo "::error::Unexpected changes: $changed"
+              exit 1
+            fi
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m "AUR PKGBUILD: patina-bin $version" -- packaging/arch/PKGBUILD
+            git show --stat HEAD
+            if git push origin HEAD:refs/heads/main; then
+              exit 0
+            fi
+            echo "main moved on (attempt $attempt); trying again."
+          done
+          echo "::error::Could not push the PKGBUILD to main."
+          exit 1

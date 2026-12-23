@@ -181,8 +181,11 @@ Release packages are built by CI from the tagged commit. Publishing needs a
 manual approval; only that job has access to the signing key. Every file is
 signed with [minisign](https://jedisct1.github.io/minisign/) (key ID
 `E203A5586A4A0364`), and each signature is checked against the public key built
-into Patina (`assets/minisign.pub`) before the release is created. Verify a
-download with:
+into Patina (`assets/minisign.pub`) before the release is created. After
+publishing, the same job puts version and SHA-256 checksum of the signed tarball
+into the AUR `PKGBUILD` (`packaging/arch/`) with one commit on `main` under the
+bot identity; that commit may change only `pkgver`, `pkgrel` and `sha256sums`,
+and the job has no rights beyond `contents: write`. Verify a download with:
 
 ```bash
 minisign -Vm <file> -P RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx
