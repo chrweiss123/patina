@@ -970,6 +970,39 @@ and the GPU renderer; the software renderer stays opaque.
 GNOME (and X11 in general) does not offer it to applications, so the setting
 has no effect there.
 
+## Performance meter
+
+A small meter in the title bar, between search and broadcast, shows how your
+own computer is doing. It is off by default: turn it on in **Settings,
+Performance meter** (`[meter] enabled`). Switched on, it shows CPU, load
+(1 minute), memory, network down/up, VPN and a UTC clock. Each value has an
+icon and turns from green to copper to red at thresholds you can change
+(load counts per CPU core, the battery warns when low).
+
+More values can be switched on and ordered there: CPU per core and frequency,
+load 5/15, swap, pressure (PSI cpu/memory/io), network per interface, disk
+rate and fill of a mount, temperature, fans, GPU load and temperature (AMD and
+Intel from `/sys`, NVIDIA through the driver's `libnvidia-ml.so.1`, loaded
+only when a GPU value is on), battery, uptime, a second clock, Patina's own
+CPU and memory, and the number of open `ssh`/`tsh` connections started in
+Patina. VPN is "on" when an interface matching `cscotun*`, `tun*` or `wg*` (or
+your own patterns) is up. When the window is narrow, values are left out from
+the end; the tab strip always ends left of the meter and scrolls (mouse wheel)
+with faded edges.
+
+Click the meter for a card with the last 5 minutes of each value and the top 5
+processes by CPU and memory (process names as `ps` shows them, also those of
+other users).
+
+How it measures: one background thread reads `/proc` and `/sys` of this
+computer, nothing else (no programs, no network, never a remote host), and only
+the values that are shown. It samples every 2 s (0.5 s to 60 s), every 5 s
+while no Patina window has the focus, and not at all while all windows are
+minimised. On Wayland Patina only learns of minimising through its own
+minimise button; minimised by the desktop it keeps the 5 s pace. A source that
+answers slowly twice (for example the fill of a mount on a hanging network file
+system) is left out until the meter is switched off and on again.
+
 ## Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or
@@ -1102,6 +1135,18 @@ width = 100                # percent of the screen, 20 to 100
 screen = "follow"          # "follow" (the last Patina window's), "primary", "1" to "8"; X11 only
 always_on_top = true       # X11 only
 hide_on_unfocus = false    # hide when another app gets the focus
+
+[meter]                    # performance meter in the title bar
+enabled = false
+interval_ms = 2000         # 500 to 60000
+items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
+# more: cpu_cores cpu_freq load5 load15 swap psi_cpu psi_mem psi_io "net:<interface>"
+#       disk disk_fill temp fan gpu gpu_temp battery uptime clock_other self_cpu self_ram ssh
+clock = "utc"              # "utc" or "local"; clock_other shows the other one
+vpn_interfaces = ["cscotun*", "tun*", "wg*"]
+net_interfaces = []        # for "net"; empty = the physical interfaces
+mount = "/"                # for disk_fill
+thresholds = ["cpu=70,90"] # "<item>=<warn>,<critical>"; only the ones you change
 
 # [[profile]] entries and general.default_profile: see the Profiles section
 
@@ -1285,6 +1330,10 @@ overridden under Settings, General, Language.
   fixed limits on size and memory, only from data sent in the output (never
   from a file or shared memory), and are off for ssh panes unless you turn
   them on. Answers to programs are fixed texts with numbers.
+- The performance meter (off by default, see
+  [Performance meter](#performance-meter)) reads only `/proc` and `/sys` of
+  this computer, starts no program and uses no network; only NVIDIA GPU
+  values load the driver's library `libnvidia-ml.so.1`.
 - The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
   is read from the screen text only; it colours the text and the header label and
   never triggers anything.

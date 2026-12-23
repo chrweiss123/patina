@@ -513,12 +513,15 @@ impl Sampler {
                     Some(battery) => {
                         let mut shown = percent(Some(battery.percent));
                         shown.on = Some(battery.charging);
-                        let mut detail = format!("{:.1} W", battery.watts);
-                        if let Some(hours) = battery.hours_left {
-                            detail.push_str(" · ");
-                            detail.push_str(&sample::fmt_hours(hours));
+                        // A full battery on the charger draws nothing: no "0.0 W" then.
+                        let mut parts = Vec::new();
+                        if battery.watts >= 0.05 {
+                            parts.push(format!("{:.1} W", battery.watts));
                         }
-                        shown.detail = detail;
+                        if let Some(hours) = battery.hours_left {
+                            parts.push(sample::fmt_hours(hours));
+                        }
+                        shown.detail = parts.join(" · ");
                         shown
                     }
                     None => Shown::unknown(item),
