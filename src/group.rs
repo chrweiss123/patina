@@ -3,9 +3,21 @@
 //! even grid of panes, spread over one or more tabs.
 //!
 //! This module holds the pure layout logic; `App::open_group` in `main.rs`
-//! spawns the panes and builds the tabs from it.
+//! spawns the panes and builds the tabs from it. The group actions (reconnect all, disconnect
+//! all, reconnect the ended ones) and their question are described here too; `group_app.rs`
+//! carries them out.
 
 use iced::widget::pane_grid::{Axis, Configuration};
+use iced::widget::{column, row, text};
+use iced::{Element, Length};
+
+use crate::focus::{self, Scope, Spec};
+use crate::fonts;
+use crate::i18n::{fill, tr};
+use crate::icons::Glyph;
+use crate::overlay::{self, CardKind, Place};
+use crate::tabmenu::CloseMsg;
+use crate::theme::{self, dim, ButtonKind, PillKind};
 
 /// Identifier of an opened group; all tabs of one group share it.
 pub type GroupId = u64;
@@ -171,6 +183,114 @@ pub fn tab_title(name: &str, index: usize, total: usize) -> String {
     } else {
         format!("{name} ({}/{total})", index + 1)
     }
+}
+
+/// What the tab menu (or the palette) does with the host panes of a tab, or of all tabs of
+/// its group in every window: the panes, names, live marks and places stay, only their
+/// connections change. `App::group_action` carries it out (`group_app.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupAction {
+    /// Every host pane connects again; running connections are ended first (asks first).
+    ReconnectAll,
+    /// Every running host pane is disconnected; it stays, with "Connect" (asks first).
+    DisconnectAll,
+    /// Only the ended and the disconnected host panes connect again (never asks).
+    ReconnectEnded,
+}
+
+/// A group action that would end running connections, waiting for the answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingGroup {
+    pub action: GroupAction,
+    /// The host panes it works on (looked at again when it is confirmed).
+    pub panes: Vec<crate::session::PaneId>,
+    /// How many of them run now, and how many of those are live hosts.
+    pub running: usize,
+    pub live: usize,
+    /// The keyboard focus on its buttons (Cancel first). Its own: the question before
+    /// protected tabs close can come on top and moves the ring of the other questions.
+    pub focus: focus::Ring,
+}
+
+/// The question in the header of the card.
+pub fn question(pending: &PendingGroup) -> String {
+    let template = match (pending.action, pending.running) {
+        (GroupAction::DisconnectAll, 1) => tr("Disconnect the running connection?"),
+        (GroupAction::DisconnectAll, _) => tr("Disconnect {n} running connections?"),
+        (_, 1) => tr("Reconnect the running connection?"),
+        _ => tr("Reconnect {n} running connections?"),
+    };
+    fill(template, &[("n", &pending.running.to_string())])
+}
+
+/// The label of the button that confirms.
+pub fn confirm_label(action: GroupAction) -> &'static str {
+    match action {
+        GroupAction::DisconnectAll => tr("Disconnect"),
+        GroupAction::ReconnectAll | GroupAction::ReconnectEnded => tr("Reconnect"),
+    }
+}
+
+/// The hint about live hosts among the running connections, if there are any.
+pub fn live_hint(pending: &PendingGroup) -> Option<String> {
+    match pending.live {
+        0 => None,
+        1 if pending.running == 1 => Some(tr("It is a live host.").to_owned()),
+        1 => Some(tr("One of them is a live host.").to_owned()),
+        live => Some(fill(
+            tr("{n} of them are live hosts."),
+            &[("n", &live.to_string())],
+        )),
+    }
+}
+
+/// The card. Cancel is the default (Enter, Escape, a click beside the card). `shown`: the
+/// button the keyboard focus ring is drawn on.
+pub fn confirm_dialog(
+    pending: &PendingGroup,
+    anim: f32,
+    shown: Option<usize>,
+) -> Element<'_, CloseMsg> {
+    let t = theme::tokens();
+    let header = row![
+        overlay::icon_tile(Glyph::Server, PillKind::Copper),
+        text(question(pending))
+            .size(dim::font_heading())
+            .font(fonts::UI_SEMIBOLD)
+            .width(Length::Fill),
+    ]
+    .spacing(dim::space_l())
+    .align_y(iced::Alignment::Center);
+    let mut content = column![header].spacing(dim::space_xxl());
+    if let Some(live) = live_hint(pending) {
+        content = content.push(overlay::hint_colored(live, t.copper_text));
+    }
+    content = content.push(overlay::hint(tr("Programs running there are ended.")));
+    let radius = dim::radius_button_large();
+    let buttons = focus::scoped(Scope::GroupConfirm, shown, || {
+        row![
+            iced::widget::space::horizontal(),
+            focus::control(
+                overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(CloseMsg::Cancel)),
+                Spec::press(Some(CloseMsg::Cancel)),
+                radius
+            ),
+            focus::control(
+                overlay::action(
+                    confirm_label(pending.action),
+                    ButtonKind::Danger,
+                    Some(CloseMsg::Confirm)
+                ),
+                Spec::press(Some(CloseMsg::Confirm)),
+                radius
+            ),
+        ]
+        .spacing(dim::space_m())
+    });
+    let card = overlay::card(content.push(buttons), CardKind::Panel, anim)
+        .padding(dim::scaled(22.0))
+        .width(Length::Fixed(dim::confirm_width()));
+    overlay::modal(card, Place::Center, Some(CloseMsg::Cancel), anim)
 }
 
 /// Members for the debug hook `PATINA_DEBUG_GROUP="name:n"`: n plain `sh` panes.
@@ -346,6 +466,70 @@ mod tests {
             "{long}"
         );
         assert!(long.ends_with(" (10/12)"));
+    }
+
+    fn pending(action: GroupAction, running: usize, live: usize) -> PendingGroup {
+        PendingGroup {
+            action,
+            panes: (1..=running as u64).collect(),
+            running,
+            live,
+            focus: focus::Ring::starting_at(0),
+        }
+    }
+
+    #[test]
+    fn group_questions_count_the_running_connections_and_live_hosts() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let disconnect = pending(GroupAction::DisconnectAll, 3, 0);
+        assert_eq!(question(&disconnect), "Disconnect 3 running connections?");
+        assert_eq!(live_hint(&disconnect), None);
+        assert_eq!(confirm_label(disconnect.action), "Disconnect");
+        let one = pending(GroupAction::DisconnectAll, 1, 1);
+        assert_eq!(question(&one), "Disconnect the running connection?");
+        assert_eq!(live_hint(&one).as_deref(), Some("It is a live host."));
+        let reconnect = pending(GroupAction::ReconnectAll, 4, 2);
+        assert_eq!(question(&reconnect), "Reconnect 4 running connections?");
+        assert_eq!(
+            live_hint(&reconnect).as_deref(),
+            Some("2 of them are live hosts.")
+        );
+        assert_eq!(confirm_label(reconnect.action), "Reconnect");
+        assert_eq!(
+            live_hint(&pending(GroupAction::ReconnectAll, 4, 1)).as_deref(),
+            Some("One of them is a live host.")
+        );
+        assert_eq!(
+            question(&pending(GroupAction::ReconnectAll, 1, 0)),
+            "Reconnect the running connection?"
+        );
+        // German too, without "1 laufende Verbindungen".
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        assert!(!question(&one).contains('1'), "{}", question(&one));
+        assert!(question(&disconnect).contains('3'));
+        crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+
+    #[test]
+    fn the_group_question_builds_in_every_scheme() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        for scheme in crate::schemes::BUILT_IN {
+            colors::set_scheme(scheme);
+            for scale in [70, 200] {
+                dim::with_ui_scale(scale, || {
+                    for (action, live) in [
+                        (GroupAction::DisconnectAll, 0),
+                        (GroupAction::ReconnectAll, 2),
+                    ] {
+                        let pending = pending(action, 3, live);
+                        let _ = confirm_dialog(&pending, 1.0, Some(1));
+                        let _ = confirm_dialog(&pending, 0.5, None);
+                    }
+                });
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
     }
 
     #[cfg(debug_assertions)]

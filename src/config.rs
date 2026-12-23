@@ -60,7 +60,7 @@ pub const MAX_CONFIRM_COMMANDS: usize = 100;
 /// Larger files are not read at all.
 pub(crate) const MAX_FILE_BYTES: u64 = 1 << 20;
 /// Limits that keep a hostile or broken file from blowing up memory or the notice bar.
-const MAX_KEY_ENTRIES: usize = 256;
+pub(crate) const MAX_KEY_ENTRIES: usize = 256;
 pub(crate) const MAX_TEXT_LEN: usize = 200;
 const MAX_NOTICES: usize = 20;
 /// How often the file is checked for outside changes.
@@ -1110,8 +1110,13 @@ fn shown_name(text: &str) -> String {
 
 /// Where invalid values take their fallback from: `base`.
 fn parse_onto(text: &str, base: &Settings) -> Parsed {
+    parse_from(text, base, Settings::default())
+}
+
+/// [`parse_onto`], with `out` as the settings that keys the text does not have keep.
+fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
     let mut reader = Reader {
-        out: Settings::default(),
+        out,
         base,
         notices: Vec::new(),
         seen: HashSet::new(),
@@ -2577,6 +2582,173 @@ pub(crate) fn quote(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+// ---------------------------------------------------------------------------
+// Portable settings (export and import, see `transfer/`)
+// ---------------------------------------------------------------------------
+
+/// Keys of config.toml that belong to this machine or its desktop: never exported, never
+/// imported. `"profile.env"` stands for the `env` key of every `[[profile]]` (it may hold
+/// tokens). A new key is portable unless it is listed here.
+pub const DEVICE_KEYS: &[&str] = &[
+    "general.log_level",
+    "appearance.font_size",
+    "appearance.ui_scale",
+    "appearance.blur",
+    "recording.folder",
+    "dropdown.screen",
+    "meter.vpn_interfaces",
+    "meter.net_interfaces",
+    "meter.disk_device",
+    "meter.mount",
+    "meter.temp_sensor",
+    "meter.gpu_card",
+    "profile.env",
+];
+
+/// Walks the lines of a config text and calls `visit(setting, lines)` for each line or array:
+/// `setting` is `Some((name, value))` for a setting, with `name` as in [`DEVICE_KEYS`]
+/// (`section.key`, `profile.key` inside a `[[profile]]` entry, `key` at the top), else `None`
+/// (headers, comments, blank lines, lines that are not understood); `lines` are the lines it
+/// takes (more than one for an array over several lines).
+fn walk<'a>(text: &'a str, mut visit: impl FnMut(Option<(&str, &Value)>, &[&'a str])) {
+    let lines: Vec<&str> = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .collect();
+    let mut section = String::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let start = index;
+        let parsed = parse_line(lines[index]);
+        index += 1;
+        let pair = match parsed {
+            Some(Line::Table(name) | Line::TableArray(name)) => {
+                section = name;
+                None
+            }
+            Some(Line::Pair(key, value)) => Some((key, value)),
+            Some(Line::ArrayStart(key, first)) => match scan_array(first, &lines[index..]) {
+                Ok((items, used)) => {
+                    index += used;
+                    Some((key, Value::Array(items)))
+                }
+                Err(skip) => {
+                    index += skip;
+                    None
+                }
+            },
+            Some(Line::Blank) => None,
+            None => {
+                if is_header_line(lines[start]) {
+                    // An unknown table: no key after it matches a known name.
+                    section = "\0".to_owned();
+                }
+                None
+            }
+        };
+        let name = pair.as_ref().map(|(key, _)| {
+            if section.is_empty() {
+                key.clone()
+            } else {
+                format!("{section}.{key}")
+            }
+        });
+        let setting = name.as_deref().zip(pair.as_ref().map(|(_, value)| value));
+        visit(setting, &lines[start..index]);
+    }
+}
+
+/// The settings of a config text as `(name, value)` in file order, named as in
+/// [`DEVICE_KEYS`]. Lines that are not understood are left out.
+pub(crate) fn entries(text: &str) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    walk(text, |setting, _| {
+        if let Some((name, value)) = setting {
+            out.push((name.to_owned(), value.clone()));
+        }
+    });
+    out
+}
+
+/// `text` without the settings of [`DEVICE_KEYS`] (arrays over several lines included); every
+/// other line stays as it is. A foreign file may hold them, so the import strips them too.
+pub fn strip_device_keys(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    walk(text, |setting, lines| {
+        if setting.is_some_and(|(name, _)| DEVICE_KEYS.contains(&name)) {
+            return;
+        }
+        for line in lines {
+            out.push_str(line);
+            out.push('\n');
+        }
+    });
+    out
+}
+
+/// `serialize(settings)` without the [`DEVICE_KEYS`] (the export).
+pub fn serialize_portable(settings: &Settings) -> String {
+    strip_device_keys(&serialize(settings))
+}
+
+/// Reads an exported config text over `base`: the [`DEVICE_KEYS`] are stripped first and keep
+/// the values of `base`, like every other key the text does not have, and an invalid value
+/// falls back to that of `base`. Profiles and shortcuts are only those of the text; the three
+/// keys Patina writes only when they are set (`general.start_layout`,
+/// `general.default_profile`, `appearance.font_family`) mean "not set" when missing. Snippets
+/// and layouts (not part of config.toml) are those of `base`.
+pub fn parse_over(text: &str, base: &Settings) -> LoadReport {
+    let mut start = base.clone();
+    start.profiles.list.clear();
+    start.profiles.default.clear();
+    start.keys.clear();
+    start.appearance.font_family = None;
+    start.layouts.start.clear();
+    parse_from(&strip_device_keys(text), base, start).report
+}
+
+/// `target` with the values of the [`DEVICE_KEYS`] of `from`; each profile of `target` gets
+/// the environment of the profile of `from` with the same name (none if `from` has no such
+/// profile).
+pub fn with_device_values(mut target: Settings, from: &Settings) -> Settings {
+    for key in DEVICE_KEYS {
+        copy_device_value(key, &mut target, from);
+    }
+    target
+}
+
+/// Copies the value of the device key `key` from `from` to `target`; `false` for a key that is
+/// not handled (a test makes sure every entry of [`DEVICE_KEYS`] is).
+fn copy_device_value(key: &str, target: &mut Settings, from: &Settings) -> bool {
+    let (meter, source) = (&mut target.meter, &from.meter);
+    match key {
+        "general.log_level" => target.general.log_level = from.general.log_level,
+        "appearance.font_size" => target.appearance.font_size = from.appearance.font_size,
+        "appearance.ui_scale" => target.appearance.ui_scale = from.appearance.ui_scale,
+        "appearance.blur" => target.appearance.blur = from.appearance.blur,
+        "recording.folder" => target.recording.folder.clone_from(&from.recording.folder),
+        "dropdown.screen" => target.dropdown.screen = from.dropdown.screen,
+        "meter.vpn_interfaces" => meter.vpn_interfaces.clone_from(&source.vpn_interfaces),
+        "meter.net_interfaces" => meter.net_interfaces.clone_from(&source.net_interfaces),
+        "meter.disk_device" => meter.disk_device.clone_from(&source.disk_device),
+        "meter.mount" => meter.mount.clone_from(&source.mount),
+        "meter.temp_sensor" => meter.temp_sensor.clone_from(&source.temp_sensor),
+        "meter.gpu_card" => meter.gpu_card.clone_from(&source.gpu_card),
+        "profile.env" => {
+            for profile in &mut target.profiles.list {
+                profile.env = from
+                    .profiles
+                    .get(&profile.name)
+                    .map(|known| known.env.clone())
+                    .unwrap_or_default();
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 // Protecting a file Patina did not fully understand
@@ -5259,5 +5431,165 @@ env = [
         assert!(saved.notice(SavedFile::Config).is_some());
         assert!(backup_path(&path).exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// [`custom`] with a profile, a default profile and a start layout (every optional key set).
+    fn portable_full() -> Settings {
+        let mut settings = custom();
+        settings.profiles.list.push(Profile {
+            name: "Work".into(),
+            shell: "/usr/bin/zsh".into(),
+            args: vec!["-l".into()],
+            cwd: "~/work".into(),
+            scheme: Some(SchemeSetting::PatinaLight),
+            env: vec![("EDITOR".into(), "vim".into())],
+        });
+        settings.profiles.default = "Work".into();
+        settings.layouts.start = "Morning".into();
+        settings.dropdown.screen = DropdownScreen::Number(2);
+        settings.meter.disk_device = "nvme0n1".into();
+        settings.meter.gpu_card = "card0".into();
+        settings
+    }
+
+    /// Other values for every device key (and another environment for "Work").
+    fn other_device() -> Settings {
+        let mut settings = Settings::default();
+        settings.general.language = LanguageSetting::English;
+        settings.general.log_level = LogLevelSetting::Trace;
+        settings.appearance.font_size = 20.0;
+        settings.appearance.ui_scale = 150;
+        settings.appearance.blur = false;
+        settings.recording.folder = "/elsewhere".into();
+        settings.dropdown.screen = DropdownScreen::Primary;
+        settings.meter.vpn_interfaces = vec!["ppp*".into()];
+        settings.meter.net_interfaces = vec!["eth*".into()];
+        settings.meter.disk_device = "sda".into();
+        settings.meter.mount = "/data".into();
+        settings.meter.temp_sensor = "k10temp/Tctl".into();
+        settings.meter.gpu_card = "card1".into();
+        settings.appearance.font_family = Some("Other Mono".into());
+        settings.profiles.list.push(Profile {
+            name: "Work".into(),
+            env: vec![("TOKEN".into(), "secret".into())],
+            ..Profile::default()
+        });
+        settings
+    }
+
+    #[test]
+    fn every_device_key_is_written_and_handled() {
+        let names: Vec<String> = entries(&serialize(&portable_full()))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        for key in DEVICE_KEYS {
+            assert!(names.iter().any(|name| name == key), "{key} not written");
+            let mut target = Settings::default();
+            assert!(
+                copy_device_value(key, &mut target, &other_device()),
+                "{key} not handled"
+            );
+        }
+        assert!(!copy_device_value(
+            "general.language",
+            &mut Settings::default(),
+            &other_device()
+        ));
+    }
+
+    #[test]
+    fn the_portable_text_keeps_everything_but_the_device_keys() {
+        let full = portable_full();
+        let all = entries(&serialize(&full));
+        let portable = entries(&serialize_portable(&full));
+        let expected: Vec<_> = all
+            .into_iter()
+            .filter(|(name, _)| !DEVICE_KEYS.contains(&name.as_str()))
+            .collect();
+        assert_eq!(portable, expected);
+        let text = serialize_portable(&full);
+        assert!(
+            !text.contains("EDITOR") && !text.contains("nvme0n1"),
+            "{text}"
+        );
+        assert!(text.contains("[keys]") && text.contains("Work"), "{text}");
+    }
+
+    #[test]
+    fn parse_over_keeps_the_device_values_of_the_base() {
+        let full = portable_full();
+        let base = other_device();
+        let report = parse_over(&serialize_portable(&full), &base);
+        assert_eq!(report.notices, Vec::<String>::new());
+        let read = report.settings;
+        assert_eq!(read.general.log_level, LogLevelSetting::Trace);
+        assert_eq!(read.appearance.font_size, 20.0);
+        assert_eq!(read.meter.mount, "/data");
+        assert_eq!(read.general.language, full.general.language);
+        assert_eq!(read.keys, full.keys);
+        assert_eq!(read.profiles.default, "Work");
+        assert_eq!(read.profiles.list.len(), 1);
+        assert!(
+            read.profiles.list[0].env.is_empty(),
+            "no environment in the file"
+        );
+        assert_eq!(
+            with_device_values(read, &base),
+            with_device_values(full.clone(), &base)
+        );
+        // With the file's own values for the device keys, it is the file again.
+        let same = parse_over(&serialize_portable(&full), &full).settings;
+        assert_eq!(with_device_values(same, &full), full);
+    }
+
+    #[test]
+    fn parse_over_keeps_missing_keys_but_not_the_optional_ones() {
+        let base = portable_full();
+        let read = parse_over("[terminal]\ncursor_blink = false\n", &base).settings;
+        assert!(!read.terminal.cursor_blink);
+        assert_eq!(read.general.language, base.general.language);
+        assert_eq!(read.broadcast, base.broadcast);
+        assert_eq!(read.appearance.font_family, None);
+        assert_eq!(read.layouts.start, "");
+        assert_eq!(read.profiles.default, "");
+        assert!(read.profiles.list.is_empty() && read.keys.is_empty());
+        // An invalid value keeps the base's.
+        let read = parse_over("[general]\nlanguage = \"klingon\"\n", &base);
+        assert_eq!(read.settings.general.language, base.general.language);
+        assert_eq!(read.notices.len(), 1);
+        // Device keys in the text do not count, even when valid.
+        let read = parse_over("[appearance]\nfont_size = 30\n", &base).settings;
+        assert_eq!(read.appearance.font_size, base.appearance.font_size);
+    }
+
+    #[test]
+    fn device_keys_are_stripped_from_a_foreign_file() {
+        let text = "\u{feff}version = 1\n[general]\nlog_level = \"trace\" # mine\nlanguage = \"de\"\n\
+                    [meter]\nvpn_interfaces = [\n    \"tun*\",\n    \"wg*\", # two\n]\nenabled = true\n\
+                    [[profile]]\nname = \"Work\"\nenv = [\"TOKEN=secret\"]\nargs = [\n  \"-l\",\n]\n\
+                    [terminal]\nlog_level = 1\n[broken\nfont_size = 3\n";
+        assert_eq!(
+            strip_device_keys(text),
+            "version = 1\n[general]\nlanguage = \"de\"\n[meter]\nenabled = true\n\
+             [[profile]]\nname = \"Work\"\nargs = [\n  \"-l\",\n]\n[terminal]\nlog_level = 1\n\
+             [broken\nfont_size = 3\n"
+        );
+        assert_eq!(strip_device_keys(""), "");
+    }
+
+    #[test]
+    fn entries_name_the_settings_like_the_device_keys() {
+        let text = "version = 1\n[general]\nlanguage = \"de\"\n[[profile]]\nname = \"W\"\n\
+                    args = [\n \"-l\",\n]\nnot understood\n";
+        assert_eq!(
+            entries(text),
+            vec![
+                ("version".to_owned(), Value::Int(1)),
+                ("general.language".to_owned(), Value::Str("de".into())),
+                ("profile.name".to_owned(), Value::Str("W".into())),
+                ("profile.args".to_owned(), Value::Array(vec!["-l".into()])),
+            ]
+        );
     }
 }

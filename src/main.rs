@@ -30,10 +30,12 @@ mod dropdown;
 mod envpath;
 mod extras;
 mod extras_app;
+mod failures;
 mod focus;
 mod fonts;
 mod graphics;
 mod group;
+mod group_app;
 mod guard;
 mod hostdialog;
 mod hostlinks;
@@ -53,6 +55,7 @@ mod menu;
 mod meter;
 mod meter_app;
 mod mouse_report;
+mod notes_app;
 mod notify;
 mod osc133;
 mod overlay;
@@ -88,6 +91,7 @@ mod settings_plugins;
 mod settings_profiles;
 mod settings_selections;
 mod settings_snippets;
+mod settings_transfer;
 mod settings_ui;
 mod shellint;
 mod snippet_card;
@@ -111,9 +115,12 @@ mod ticker;
 mod tip;
 mod titlebar;
 mod toast;
+mod transfer;
+mod transfer_app;
 mod updater;
 mod urlhost;
 mod userhost;
+mod ustar;
 mod view;
 mod whatsnew;
 mod windows;
@@ -438,6 +445,8 @@ struct Pane {
     /// Host the pane is connected to (opened through `open_hosts`; without the
     /// user). `live` is evaluated again from it when the live pattern changes.
     host: Option<String>,
+    /// The user's note about `host`, shown in the header row (see `notes_app.rs`).
+    note: Option<String>,
     /// Best-effort copy of the command line typed into this pane, fed with the
     /// bytes actually sent to it (see `guard::LineBuffer`).
     line: guard::LineBuffer,
@@ -610,6 +619,8 @@ struct Win {
     tab_rename: Option<(TabId, RenameState)>,
     /// The question before protected tabs are closed.
     pending_close: Option<tabmenu::PendingClose>,
+    /// The question before a group action ends running connections (see `group_app.rs`).
+    pending_group: Option<group::PendingGroup>,
     /// A pane being moved by its name (pressed, or dragged past the threshold).
     pane_drag: Option<panedrag::Drag>,
     window_width: f32,
@@ -655,6 +666,8 @@ struct Win {
     all_search: Option<allsearch::State>,
     /// The open "What's new" card, otherwise `None`.
     whats_new: Option<whatsnew::State>,
+    /// The open overview of failed connections, otherwise `None`.
+    failures: Option<failures::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -699,6 +712,7 @@ impl Win {
             tab_menu: None,
             tab_rename: None,
             pending_close: None,
+            pending_group: None,
             pane_drag: None,
             window_width: scaled_size(INITIAL_SIZE).width,
             normal_size: None,
@@ -722,6 +736,7 @@ impl Win {
             palette: None,
             all_search: None,
             whats_new: None,
+            failures: None,
             anims: anim::Anims::new(false),
             anim_seen: AnimSeen::default(),
             focused: true,
@@ -883,6 +898,12 @@ struct App {
     /// after the command was built and validated as usual.
     #[cfg(test)]
     launch_program: Option<Shell>,
+    /// The host connections that failed (memory only, see `failures.rs`).
+    failures: failures::Failures,
+    /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
+    host_notes: Arc<hosts::lists::Notes>,
+    /// Export and import of the settings (see `transfer_app.rs`).
+    transfer: transfer_app::State,
 }
 
 /// The state the animations were last started from.
@@ -971,6 +992,8 @@ enum Message {
     TabMenu(tabmenu::Message),
     /// The answer to the question before protected tabs are closed.
     CloseConfirm(tabmenu::CloseMsg),
+    /// The answer to the question before a group action ends running connections.
+    GroupConfirm(tabmenu::CloseMsg),
     /// A mouse button went down while a tab is renamed: did the field keep the focus?
     TabRenameClick,
     /// The text field that has the keyboard focus after that click.
@@ -1036,6 +1059,8 @@ enum Message {
     HostDialog(hostdialog::Msg),
     /// Message from the host quick picker.
     Picker(picker::Msg),
+    /// The host notes were read again (see `notes_app.rs`).
+    HostNotes(Arc<hosts::lists::Notes>),
     /// Message from the command palette.
     Palette(palette::Msg),
     /// Message from the "Search in all panes" card.
@@ -1053,10 +1078,14 @@ enum Message {
     SnippetScope(snippet_scope::Msg),
     /// Message from the "What's new" card.
     WhatsNew(whatsnew::Msg),
+    /// Message from the overview of failed connections.
+    Failures(failures::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
     /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
     Plugin(plugin_app::Msg),
+    /// A finished export or import of the settings (see `transfer_app.rs`).
+    Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
     /// Frame tick while a transition is in flight.
@@ -1505,6 +1534,9 @@ impl App {
             notify_rate: notify::RateState::default(),
             #[cfg(test)]
             launch_program: None,
+            failures: failures::Failures::default(),
+            host_notes: Arc::new(notes_app::read()),
+            transfer: transfer_app::State::new(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -2823,14 +2855,17 @@ impl App {
             Message::Broadcast(message) => return self.broadcast_message(message),
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
+            Message::HostNotes(notes) => self.set_host_notes(&notes),
             Message::Palette(message) => return self.palette_message(message),
             Message::AllSearch(message) => return self.all_search_message(message),
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
+            Message::Failures(message) => return self.failures_message(message),
             Message::Guard(message) => return self.guard_message(message),
             Message::Plugin(message) => return self.plugin_message(message),
+            Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
@@ -3111,6 +3146,9 @@ impl App {
                 if self.w.pending_close.is_some() {
                     return self.close_confirm_key(&key, modifiers);
                 }
+                if self.w.pending_group.is_some() {
+                    return self.group_confirm_key(&key, modifiers);
+                }
                 // Input of the settings dialog's own fields (including the Escape that
                 // only leaves a field); nothing for the terminal behind it.
                 if self.settings_here() {
@@ -3132,6 +3170,9 @@ impl App {
                 }
                 if self.w.whats_new.is_some() {
                     return self.whats_new_key(&key, modifiers);
+                }
+                if self.w.failures.is_some() {
+                    return self.failures_key(&key, modifiers);
                 }
                 // The "Open hosts" dialog: its fields take the keys; Escape (which a text
                 // field captures) still cancels the dialog.
@@ -3246,10 +3287,12 @@ impl App {
                     || self.w.palette.is_some()
                     || self.w.all_search.is_some()
                     || self.w.whats_new.is_some()
+                    || self.w.failures.is_some()
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
                     || self.w.tab_rename.is_some()
                     || self.w.pending_close.is_some()
+                    || self.w.pending_group.is_some()
                     || self.w.host_dialog.is_some()
                     || self.w.snippet_card.is_some()
                     || self.w.link_confirm.is_some()
@@ -3265,6 +3308,7 @@ impl App {
             Message::Title(event) => return self.update_title(event),
             Message::TabMenu(message) => return self.tab_menu_message(message),
             Message::CloseConfirm(answer) => return self.close_confirm_message(answer),
+            Message::GroupConfirm(answer) => return self.group_confirm_message(answer),
             Message::TabRenameClick => {
                 return iced::advanced::widget::operate(focus::focused_text_field())
                     .map(Message::TabRenameFocus);
@@ -3736,10 +3780,12 @@ impl App {
     fn dialog_open(&self) -> bool {
         self.settings_here()
             || self.w.pending_close.is_some()
+            || self.w.pending_group.is_some()
             || self.w.host_dialog.is_some()
             || self.w.snippet_card.is_some()
             || self.w.broadcast_card.is_some()
             || self.w.whats_new.is_some()
+            || self.w.failures.is_some()
             || self.w.link_confirm.is_some()
             || self.w.snippet_scope_confirm.is_some()
             || self.w.pending_paste.is_some()
@@ -3805,8 +3851,14 @@ impl App {
                 iced::widget::operation::AbsoluteOffset { x: 0.0, y },
             )
         });
-        // The Plugins page shows the application's plugins (after it was chosen, too).
+        let saved_notes = dialog.hosts.take_saved_notes();
+        // The Plugins page shows the application's plugins (after it was chosen, too), the
+        // Export & Import page what the application did.
         self.plugin_page_refresh();
+        self.transfer_page_refresh();
+        if let Some(notes) = saved_notes {
+            self.set_host_notes(&hosts::lists::Notes::new(&notes));
+        }
         let task = match outcome {
             settings_ui::Outcome::Nothing => Task::none(),
             settings_ui::Outcome::Close => self.close_settings(),
@@ -3817,6 +3869,7 @@ impl App {
             }
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
+            settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
         };
         Task::batch([task, reveal])
     }
@@ -3949,6 +4002,10 @@ impl App {
         if self.w.pending_close.is_some() {
             return self.close_confirm_key(key, modifiers);
         }
+        // So is the question before a group action ends connections: Enter and Escape cancel.
+        if self.w.pending_group.is_some() {
+            return self.group_confirm_key(key, modifiers);
+        }
         if self.settings_here() {
             return self.dialog_key(key, modifiers, text);
         }
@@ -3967,6 +4024,10 @@ impl App {
         // The "What's new" card is modal too: Esc and Enter close it, the arrow keys scroll it.
         if self.w.whats_new.is_some() {
             return self.whats_new_key(key, modifiers);
+        }
+        // So is the overview of failed connections: Esc closes it.
+        if self.w.failures.is_some() {
+            return self.failures_key(key, modifiers);
         }
         if self.w.host_dialog.is_some() {
             return self.host_dialog_key(key, modifiers);
@@ -4998,6 +5059,7 @@ impl App {
                             .prompt
                             .header(&self.settings.broadcast.live_pattern, pane.live)
                             .filter(|_| show_user_host),
+                        note: pane.note.as_deref(),
                     },
                     move |msg| Message::Rename(id, msg),
                 );
@@ -5405,6 +5467,17 @@ impl App {
                     .map(Message::WhatsNew),
             );
         }
+        if let Some(card) = &win.failures {
+            layers.push(
+                failures::view(
+                    self.failure_rows(card.filter()),
+                    card,
+                    appear(anim::Key::Failures),
+                    card.focus.shown(),
+                )
+                .map(Message::Failures),
+            );
+        }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = self
             .settings_dialog
@@ -5415,6 +5488,16 @@ impl App {
                 dialog
                     .view(&self.settings, &self.keymap, appear(anim::Key::Settings))
                     .map(Message::Settings),
+            );
+        }
+        if let Some(pending) = &win.pending_group {
+            layers.push(
+                group::confirm_dialog(
+                    pending,
+                    appear(anim::Key::GroupConfirm),
+                    pending.focus.shown(),
+                )
+                .map(Message::GroupConfirm),
             );
         }
         // Except the question before protected tabs close: it can come at any time (the
@@ -5579,6 +5662,12 @@ impl App {
                         if settings_plugins::is_plugin_file(&path) =>
                     {
                         Some(Message::Plugin(plugin_app::Msg::Dropped(path)))
+                    }
+                    // An export file opens the import with its preview.
+                    iced::Event::Window(iced::window::Event::FileDropped(path))
+                        if transfer::files::is_export_file(&path) =>
+                    {
+                        Some(Message::Transfer(transfer_app::Msg::Dropped(path)))
                     }
                     _ => None,
                 };
@@ -5992,7 +6081,7 @@ impl App {
     /// Handles a message of the dialog; "Open" saves the list if asked to and opens the hosts.
     /// Nothing while the question before closing covers it (its text stays as it was).
     fn host_dialog_message(&mut self, message: hostdialog::Msg) -> Task<Message> {
-        if self.w.pending_close.is_some() {
+        if self.w.pending_close.is_some() || self.w.pending_group.is_some() {
             return Task::none();
         }
         let Some(dialog) = &mut self.w.host_dialog else {
@@ -6008,7 +6097,7 @@ impl App {
                 self.w.host_dialog = None;
                 // A failed save (or the backup it made) is reported, the hosts are opened anyway.
                 if let (Some(list), Some(path)) = (request.save, hosts::lists::default_path()) {
-                    match hosts::lists::add_list(&path, list) {
+                    match hosts::lists::add_list_keeping_mark(&path, list) {
                         Ok(None) => {}
                         Ok(Some(notice)) | Err(notice) => self.add_notice(notice),
                     }
@@ -6056,6 +6145,7 @@ impl App {
         self.w.tab_drag = None;
         let layout = self.strip();
         let x = layout.slot_left(index) - self.w.tab_scroll - titlebar::strip_x(0.0, 0.0);
+        let hosts = self.host_counts(&self.group_action_panes(index));
         let tab = &self.w.tabs[index];
         self.w.tab_menu = Some(tabmenu::State {
             tab: id,
@@ -6070,6 +6160,9 @@ impl App {
             right: index + 1 < self.w.tabs.len(),
             new_window: self.w.tabs.len() > 1,
             group_hosts: self.settings.extras.copy_group_hosts && tab.group.is_some(),
+            hosts: hosts.total > 0,
+            hosts_running: hosts.running > 0,
+            hosts_stopped: hosts.stopped > 0,
             targets: self.move_targets().len() as u8,
             highlight: None,
         });
@@ -6096,6 +6189,8 @@ impl App {
             Choice::ToggleProtect => self.w.tabs[index].protected = !self.w.tabs[index].protected,
             Choice::Duplicate => self.duplicate_tab(index),
             Choice::CopyHosts => return self.copy_group_hosts(index),
+            Choice::Group(action) => return self.group_action(index, action),
+            Choice::Failures => return self.open_failures(Some(index)),
             Choice::MoveToNewWindow => return self.move_tab_to(id, None, None),
             Choice::MoveToWindow(target) => {
                 let key = self.move_targets().get(usize::from(target)).copied();
@@ -6678,6 +6773,7 @@ impl App {
         pane.name = panename::sanitize_name(&member.title);
         pane.launched = true;
         pane.live = member.live;
+        pane.note = self.note_for(member.host.as_deref());
         pane.host = member.host;
         pane.launch = member.launch;
         Some(pane)
@@ -7162,6 +7258,7 @@ impl App {
             broadcast::Msg::Input(_) | broadcast::Msg::Submit
                 if self.w.pending_run.is_some()
                     || self.w.pending_close.is_some()
+                    || self.w.pending_group.is_some()
                     || self.w.broadcast_menu.is_some() => {}
             broadcast::Msg::Input(value) => {
                 self.w.input_line_focused = true;
@@ -7231,29 +7328,48 @@ impl App {
         let last_protected = self.w.tabs[index].protected && self.w.tabs[index].panes.len() == 1;
         let tab_id = self.w.tabs[index].id;
         let tab_name = self.question_label(&self.w.tabs[index]);
+        let group = self.w.tabs[index]
+            .group
+            .as_ref()
+            .map(|tag| (tag.id, tag.name.clone()));
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
-        if pane.launch.is_some() {
+        if let Some(launch) = &pane.launch {
             // Late news from a session a reconnect has replaced: the current one still runs.
             let Some(recorded) = pane.session.exit() else {
                 return Task::none();
             };
             if !pane.status.is_running() {
                 // The plain `Exit` after `ChildExit` comes when the last output has been read:
-                // now it is all in the recording, which ends with it.
+                // now it is all in the recording, which ends with it, and in the failure.
                 let id = pane.id;
+                if matches!(pane.status, connection::Status::Ended { code } if code != Some(0)) {
+                    let tail = pane.session.tail_lines(failures::TAIL_LINES);
+                    self.failures.refresh_tail(id, failures::clean_tail(tail));
+                }
                 return if pane.session.is_recording() {
                     self.stop_recording(id)
                 } else {
                     Task::none()
                 };
             }
+            let code = code.or(recorded);
+            // Kept or not, a connection that failed is listed (with what it showed last).
+            if let Some(end) = failures::End::from_code(code) {
+                let tail = pane.session.tail_lines(failures::TAIL_LINES);
+                self.failures.record(failures::Failure {
+                    at: clock::now_secs(),
+                    pane: pane.id,
+                    target: hosts::printable(&launch.title()),
+                    end,
+                    tail: failures::clean_tail(tail),
+                    group,
+                });
+            }
             // A protected tab keeps its last host pane like this too (it can connect again).
             if keep || last_protected {
-                pane.status = connection::Status::Ended {
-                    code: code.or(recorded),
-                };
+                pane.status = connection::Status::Ended { code };
                 pane.line.reset();
                 pane.cache.clear();
                 // The recording goes on until the `Exit` that follows: the event loop reads
@@ -7349,13 +7465,23 @@ impl App {
         let session = match started {
             Ok(session) => session,
             Err(error) => {
+                let target = hosts::printable(&launch.title());
                 self.add_notice(i18n::fill(
                     tr("Could not connect to {host}: {error}"),
-                    &[
-                        ("host", &hosts::printable(&launch.title())),
-                        ("error", &error),
-                    ],
+                    &[("host", &target), ("error", &error)],
                 ));
+                let group = self.locate(id).and_then(|(index, _)| {
+                    let tag = self.w.tabs[index].group.as_ref()?;
+                    Some((tag.id, tag.name.clone()))
+                });
+                self.failures.record(failures::Failure {
+                    at: clock::now_secs(),
+                    pane: id,
+                    target,
+                    end: failures::End::not_started(&error),
+                    tail: Vec::new(),
+                    group,
+                });
                 return Task::none();
             }
         };
@@ -7404,30 +7530,17 @@ impl App {
             .or_else(|| panename::sanitize_name(&launch.title()));
         pane.launched = true;
         pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
+        pane.note = self.note_for(Some(launch.host.as_str()));
         pane.host = Some(launch.host.clone());
         pane.status = connection::Status::Disconnected;
         pane.launch = Some(launch);
         Some(pane)
     }
 
-    /// Connects every disconnected or ended pane in the broadcast scope of tab
-    /// `tab_index` (all tabs of its group, or the tab alone).
+    /// Connects every disconnected or ended host pane of tab `tab_index`, or of every tab of
+    /// its group in every window ("Reconnect ended connections", see `group_app.rs`).
     fn connect_group(&mut self, tab_index: usize) -> Task<Message> {
-        let ids: Vec<PaneId> = self
-            .scope_tabs(tab_index)
-            .into_iter()
-            .flat_map(|index| {
-                let panes = &self.w.tabs[index].panes;
-                session_state::leaf_handles(panes.layout())
-                    .into_iter()
-                    .filter_map(|handle| panes.get(handle))
-                    .filter(|pane| pane.launch.is_some() && !pane.status.is_running())
-                    .map(|pane| pane.id)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        let tasks: Vec<Task<Message>> = ids.into_iter().map(|id| self.connect_pane(id)).collect();
-        Task::batch(tasks)
+        self.group_action(tab_index, group::GroupAction::ReconnectEnded)
     }
 }
 
@@ -7450,6 +7563,7 @@ impl App {
         if let Some(query) = query {
             picker.set_query(query);
         }
+        picker.set_notes(Arc::clone(&self.host_notes));
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.w.picker = Some(picker);
         let config::Hosts {
@@ -7464,7 +7578,12 @@ impl App {
             updater::blocking(move || picker::load(ssh_config, lists, history, teleport, extra)),
             move |result| Message::Picker(picker::Msg::Loaded(id, result)),
         );
-        Task::batch([iced::widget::operation::focus(search), load])
+        // A note edited by hand shows when the picker opens.
+        Task::batch([
+            iced::widget::operation::focus(search),
+            load,
+            notes_app::read_later(),
+        ])
     }
 
     /// Keys while the picker is open; none of them reaches a shell. `captured`:
@@ -7699,6 +7818,7 @@ impl App {
                 name: list.name,
             })
             .collect();
+        let hosts = self.host_counts(&self.group_action_panes(self.w.active));
         palette_entries::Snapshot {
             keymap: &self.keymap,
             tabs,
@@ -7751,6 +7871,9 @@ impl App {
                 color: self.tab().color,
                 right: self.w.active + 1 < self.w.tabs.len(),
                 group_hosts: self.settings.extras.copy_group_hosts && self.tab().group.is_some(),
+                hosts: hosts.total > 0,
+                hosts_running: hosts.running > 0,
+                hosts_stopped: hosts.stopped > 0,
             },
         }
     }
@@ -7916,6 +8039,7 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            Command::Failures => self.open_failures(None),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
             Command::InsertPluginSnippet { plugin, name } => {
                 let snippet = self.plugin_snippet(&plugin, &name);
@@ -8306,7 +8430,7 @@ impl App {
 
     fn snippet_card_message(&mut self, message: snippet_card::Msg) -> Task<Message> {
         // Covered by the close question: the card takes nothing until it is answered.
-        if self.w.pending_close.is_some() {
+        if self.w.pending_close.is_some() || self.w.pending_group.is_some() {
             return Task::none();
         }
         let Some(card) = &mut self.w.snippet_card else {
@@ -8773,6 +8897,7 @@ impl App {
                 Key::Menu,
             ),
             (self.w.pending_close.is_some(), Key::CloseConfirm),
+            (self.w.pending_group.is_some(), Key::GroupConfirm),
             (self.w.pending_paste.is_some(), Key::PasteConfirm),
             (self.w.pending_run.is_some(), Key::RunConfirm),
             (self.w.link_confirm.is_some(), Key::LinkConfirm),
@@ -8788,6 +8913,7 @@ impl App {
             (self.w.palette.is_some(), Key::Palette),
             (self.w.all_search.is_some(), Key::AllSearch),
             (self.w.whats_new.is_some(), Key::WhatsNew),
+            (self.w.failures.is_some(), Key::Failures),
             (self.settings_here(), Key::Settings),
         ];
         keys.extend(
@@ -8997,6 +9123,7 @@ impl Pane {
             status: connection::Status::Running,
             live: false,
             host: None,
+            note: None,
             line: guard::LineBuffer::new(),
             ring: None,
             broadcast_excluded: false,
@@ -9021,8 +9148,9 @@ impl Pane {
 
     /// Whether the header row above the canvas is shown: with a name or while
     /// renaming, for a live pane (its mark), while its output is recorded (the "REC"
-    /// pill), while its tab `broadcasting` (the broadcast pill), and once a prompt
-    /// showed a `user@host` (it stays, so the terminal does not change size with every prompt).
+    /// pill), while its tab `broadcasting` (the broadcast pill), once a prompt
+    /// showed a `user@host` (it stays, so the terminal does not change size with every prompt),
+    /// and while its host has a note.
     fn has_strip(&self, broadcasting: bool) -> bool {
         self.name.is_some()
             || self.rename.is_some()
@@ -9030,6 +9158,7 @@ impl Pane {
             || self.session.is_recording()
             || broadcasting
             || self.prompt.header_row()
+            || self.note.is_some()
     }
 
     /// Looks at the newest prompt after output (see `userhost.rs`); a changed label or pill
@@ -14766,6 +14895,126 @@ mod tests {
             "{:?}",
             app.notices
         );
+    }
+
+    /// The failures recorded so far, newest first.
+    fn failures_of(app: &App) -> Vec<failures::Failure> {
+        app.failures.newest_first(None).cloned().collect()
+    }
+
+    #[test]
+    fn a_failed_connection_is_listed_with_its_code_and_last_lines() {
+        let mut app = app();
+        launch_script(&mut app, "echo boom-$((6*7)); exit 255");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        assert_eq!(
+            status_of(&app, id),
+            connection::Status::Ended { code: Some(255) }
+        );
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].pane, id);
+        assert_eq!(listed[0].end, failures::End::Code(255));
+        assert_eq!(listed[0].target, "admin@web01");
+        assert_eq!(
+            listed[0].group, None,
+            "one host opens in the tab, without a group"
+        );
+        assert!(listed[0].at > 0);
+        // The plain `Exit` comes once the last output has been read: the lines are complete.
+        assert!(wait_for_text(&app, id, "boom-42"), "{}", screen(&app));
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1, "the second event adds nothing");
+        assert!(
+            listed[0].tail.iter().any(|line| line.ends_with("boom-42")),
+            "{:?}",
+            listed[0].tail
+        );
+    }
+
+    #[test]
+    fn a_normal_logout_is_no_failure_but_a_signal_is() {
+        let mut app = app();
+        launch_script(&mut app, "exit 0");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        assert_eq!(
+            status_of(&app, id),
+            connection::Status::Ended { code: Some(0) }
+        );
+        assert!(app.failures.is_empty());
+        launch_script(&mut app, "kill -9 $$");
+        let killed = open_host(&mut app, "web02");
+        finish(&mut app, killed);
+        assert_eq!(
+            status_of(&app, killed),
+            connection::Status::Ended { code: None }
+        );
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].pane, &listed[0].end),
+            (killed, &failures::End::Signal)
+        );
+    }
+
+    #[test]
+    fn a_failure_stays_listed_when_its_pane_closes() {
+        let mut app = app();
+        let mut settings = app.settings.clone();
+        settings.hosts.keep_ended_connections = false;
+        let _ = app.update(Message::settings_changed(settings));
+        launch_script(&mut app, "exit 3");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        assert!(app.pane_by_id(id).is_none(), "the pane closed");
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].pane, &listed[0].end),
+            (id, &failures::End::Code(3))
+        );
+    }
+
+    #[test]
+    fn a_connection_that_cannot_start_is_listed_with_its_group() {
+        let mut app = app();
+        let size = GridSize {
+            columns: 40,
+            lines: 10,
+        };
+        let launch = connection::Launch {
+            host: "-oProxyCommand=x".to_owned(),
+            user: None,
+            connect: hosts::Connect::Ssh,
+        };
+        let pane = app.spawn_disconnected(size, launch, None).unwrap();
+        let id = pane.id;
+        let state =
+            pane_grid::State::with_configuration(group::grid_configuration(vec![pane]).unwrap());
+        let focus = session_state::leaf_handles(state.layout())[0];
+        let mut tab = Tab::new(app.next_tab_id, state, focus);
+        app.next_tab_id += 1;
+        tab.group = Some(group::GroupTag {
+            id: 42,
+            name: "dns".to_owned(),
+        });
+        app.w.tabs.push(tab);
+        let _ = app.connect_pane(id);
+        assert_eq!(status_of(&app, id), connection::Status::Disconnected);
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].group, Some((42, "dns".to_owned())));
+        assert!(listed[0].tail.is_empty());
+        let failures::End::NotStarted(error) = &listed[0].end else {
+            panic!("{:?}", listed[0].end);
+        };
+        assert!(error.contains("Invalid host name"), "{error}");
+        assert_eq!(app.failures.newest_first(Some(42)).count(), 1);
+        assert_eq!(app.failures.newest_first(Some(7)).count(), 0);
     }
 
     // ---- Maximised pane and moving panes by their name ----

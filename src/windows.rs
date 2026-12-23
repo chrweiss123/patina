@@ -66,6 +66,7 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::LinkCard(_)
             | Message::SnippetScope(_)
             | Message::WhatsNew(_)
+            | Message::Failures(_)
             | Message::Menu(_)
             | Message::TabMenu(_)
             | Message::ProfileMenu(_)
@@ -73,6 +74,7 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::BroadcastPick(_)
             | Message::BroadcastCard(_)
             | Message::CloseConfirm(_)
+            | Message::GroupConfirm(_)
     );
     if own {
         Message::For(key, Box::new(message))

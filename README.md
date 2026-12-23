@@ -950,6 +950,33 @@ the result card.
   Settings → Hosts & Broadcast → "Compare outputs after input line commands"
   switches it off.
 
+### Group actions and failed connections
+
+The tab menu of a tab with host panes (and the command palette) has:
+
+- **Reconnect all**: every host pane of the tab, or of all tabs of its group
+  in every window, connects again; running connections end first.
+- **Reconnect ended connections**: only the ended and disconnected ones
+  connect again; running ones are left alone.
+- **Disconnect all**: every running connection ends. The panes stay where they
+  are, with their names and live marks, and show "Disconnected – host" with
+  "Connect".
+
+Before a running connection ends, Patina asks ("Disconnect 4 running
+connections?", naming live hosts among them); Cancel is the default, Enter and
+Esc keep everything. Reconnecting builds and checks the ssh/tsh command again,
+as when the host was opened.
+
+**Failed connections…** (tab menu, or "Failed connections" in the palette)
+lists the connections that ended with an exit code other than 0, by a signal,
+or could not start: host, how it ended, the time, the group and the last lines
+the pane showed. From a group's tab it shows that group ("Show all groups"
+lifts the filter). "Go to pane" shows the pane in its tab and window,
+"Reconnect" connects an ended one again, "Reconnect all ended" all listed ones,
+"Clear the list" forgets them. The list is kept in memory only (at most 50
+entries) and never saved; a normal logout (exit code 0) and "Disconnect all"
+are not failures.
+
 ### Host quick picker
 
 Ctrl+Shift+H opens a search over all hosts Patina knows: `~/.ssh/config`,
@@ -1001,6 +1028,29 @@ any list of host names: paste it from a spreadsheet, a ticket or a file.
   that name is replaced). A saved list keeps one user for all its hosts.
 - Ctrl+Enter or "Open" opens one host in a new pane, several as a group (see
   above). Esc cancels.
+
+### Host notes
+
+Settings → Hosts & Broadcast → "Host notes" keeps a short note per host, one
+per line: the host name, then the note (`web01 Primary web server`). A note is
+one plain line of at most 120 characters (line breaks, control and invisible
+characters are removed); a line without a valid host name (also `user@host`),
+without a note, or for a host that already has one is named in red, and
+"Save notes" waits until every line is a note. Host names are matched without
+regard to case.
+
+A note shows in the header row of the host's panes (cut to 40 characters; the
+whole note is its tooltip) and in the host's row of the quick picker. It is
+only shown, never searched or sent anywhere. Saved notes show at once; a note
+edited by hand in `hosts.toml` shows when the quick picker opens next.
+
+A host list can be marked "Only on this device" in its editor (the list shows
+"This device"): an export of the settings leaves such lists out. Saving a list
+from the "Open hosts" dialog keeps that mark.
+
+Notes and the mark live in `hosts.toml` (`[[note]]` tables with `host` and
+`text`, `device_only = true` in a `[[list]]`). An older Patina still reads the
+lists of such a file and backs it up to `hosts.toml.bak` before it rewrites it.
 
 ## Colour schemes
 
@@ -1368,19 +1418,20 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Live host pattern      | `-live-`, comma-separated (see [Live hosts](#live-hosts)); a test field shows whether a name counts as live |
 | Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
 | Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
-| Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts), delete (asks first)  |
+| Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts, only on this device), delete (asks first) |
+| Hosts & Broadcast  | Host notes             | one per line, "Save notes" / "Revert notes" (see [Host notes](#host-notes)) |
 | Performance meter  | values, order, thresholds, interval | off; see [Performance meter](#performance-meter) |
 | Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](#extras)) |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
 | Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, activity (see [Plugins](#plugins)) |
 
 The live host pattern and the command list are applied after a short pause
-in typing, when you switch pages or when you close the dialog. Host lists
-(`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
+in typing, when you switch pages or when you close the dialog. Host lists and
+notes (`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
 (`$XDG_STATE_HOME/patina/host-history.json`) are separate files, mode 600:
 Save, Delete and Clear write them at once. Before a save rewrites a
 `hosts.toml` with content Patina cannot keep (comments, unknown keys or
-tables, lists without a name or with a duplicate name), the file is first
+tables, lists without a name or with a duplicate name, notes it drops), the file is first
 copied to `hosts.toml.bak`, as for `config.toml`.
 
 "Follow system" reads the desktop's `color-scheme` from the XDG desktop
@@ -1403,6 +1454,78 @@ Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
 Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as
 Ctrl+C). Ctrl+Shift with a symbol that produces a control code (Ctrl+Shift+-
 is Ctrl+_, undo in readline) always goes to the terminal.
+
+## Export and import
+
+Settings → **Export & Import** takes your setup to another computer, or keeps
+a copy of it.
+
+**Export**: switch on the areas you want (Settings & shortcuts, Snippets,
+Layouts, Host lists & notes, Own color schemes, Plugins and their rights),
+check the file name (suggested: `~/patina-export-<date>.patina-export`) and
+press "Export". The result is one `.patina-export` file: a tar archive with
+plain text inside (`patina-export.toml` first, then `config.toml`,
+`snippets.toml`, `layouts.toml`, `hosts.toml`, `themes/<name>.toml`,
+`plugins/<name>.patina-plugin` and `plugins/<name>.grants.toml`). It is
+written with mode 600, never over an existing file and never through a link;
+the folder must exist and is left as it is. An export is at most 64 MB.
+
+Never exported: the session, histories, secrets, host lists marked "Only on
+this device" (and the notes of hosts only those lists hold), the signing keys
+you trusted, the plugins' action log and the settings that belong to this
+computer: font size, interface size, blur, log level, recording folder,
+dropdown screen, meter hardware and the environment variables of profiles.
+The hosts of lists marked "Only on this device" stay out of the other areas
+too: a layout with a pane on such a host is left out, and a snippet loses
+those list and host names in where it is offered (it is left out if nothing
+else is left). The page says how many.
+
+**Import**: enter the path of an export file and press "Load" (on X11 you can
+also drop the file on the window). Nothing changes yet. For each area the page
+shows what an import would do (new, changed, removed, unchanged); "Show
+changes" lists the entries, and settings worth a second look (the live host
+pattern, the commands that ask before broadcast, the plugins switch, the
+update check, a profile's shell or arguments) are marked "Check": they are
+always listed, first, and the area shows how many there are. If "Replace"
+would remove profiles that have environment variables, the page says so. Each
+area can be switched off, and imported with:
+
+* **Merge** (the default): entries of the file are added or replace the ones
+  with the same name; everything else stays.
+* **Replace**: the area becomes what the file holds; for the own color
+  schemes this removes the files the export does not have.
+
+In both modes the settings of this computer keep their values, and host lists
+marked "Only on this device" stay, with their notes. An area the file holds
+but this computer cannot take (an unreadable `hosts.toml`, no folder for it)
+is shown as "Unusable" with the reason.
+
+Before anything is changed, Patina saves the areas the import touches as an
+export file in `~/.local/state/patina/backups/`
+(`before-import-<time>.patina-export`; the newest five are kept, mode 600 in
+a folder with mode 700). Import that file with "Replace" to go back. It also
+holds all host notes, those of hosts in lists marked "Only on this device"
+included. Like every export file it lacks the settings of this computer and
+the environment variables of profiles, so when the settings are imported the
+whole `config.toml` is saved next to it as `before-import-<time>.config.toml`
+(also the newest five, mode 600). If the backup cannot be written, nothing is
+imported. Settings, snippets and layouts are then saved like any other change
+in the settings. A color scheme file the backup does not hold (one Patina
+cannot use, or a link) is never written over or removed; the page names it.
+
+Plugins are never installed by an import. Each plugin of the file that is new
+or differs from the installed one opens the usual install review on the
+Plugins page, one after another: the signature is checked, an unsigned plugin
+needs "I trust this plugin", and every right is confirmed again. The review
+names the rights the other computer allowed. Only rights that are on by
+default and were granted on the other computer start switched on;
+`screen.read` and `pane.send` always start off. "Cancel" leaves a plugin out,
+and the next one follows. Opening another plugin file for review meanwhile
+leaves the imported plugin out, with a notice.
+
+An export file is read strictly: size limits for the file and each part, only
+known names, no links or folders, every part checked by the reader of the file
+it stands for. The reader is fuzzed in CI.
 
 ## Configuration file
 

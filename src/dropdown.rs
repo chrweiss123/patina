@@ -242,6 +242,7 @@ impl App {
         win.pane_drag = None;
         win.hovered_tab = None;
         win.pending_paste = None;
+        win.pending_group = None;
         win.link_confirm = None;
         win.snippet_scope_confirm = None;
         win.snippet_card = None;
@@ -250,6 +251,7 @@ impl App {
         win.palette = None;
         win.all_search = None;
         win.whats_new = None;
+        win.failures = None;
         win.bar_focus = None;
         self.finish_tab_rename(true);
         if self

@@ -210,3 +210,8 @@ fn compare_output() {
 fn broadcast_filter() {
     run("broadcast_filter", patina_fuzz::broadcast_filter);
 }
+
+#[test]
+fn export_file() {
+    run("export_file", patina_fuzz::export_file);
+}

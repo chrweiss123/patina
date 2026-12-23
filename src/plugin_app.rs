@@ -90,8 +90,9 @@ pub(crate) enum Msg {
     },
     /// Hints expire, status calls are due.
     Tick,
-    /// A plugin file was read and checked for the install review.
-    Reviewed(Arc<Result<Review, String>>),
+    /// A plugin file was read and checked for the install review started as number `u64`
+    /// (`Plugins::review_generation`).
+    Reviewed(u64, Arc<Result<Review, String>>),
     /// A plugin was installed or removed (its name, or why it failed).
     Changed(Arc<Result<String, String>>),
     /// A file was dropped on the window: a plugin file opens the install review.
@@ -176,6 +177,16 @@ impl Plugin {
 /// Why no plugin runs at all (the safe mode, or the switch "Plugins" is off).
 pub(crate) use crate::settings_plugins::Off;
 
+/// A plugin of an export file in the install review (see `transfer_app`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FromImport {
+    /// The rights the other device granted: of these, only the ones on by default are on in the
+    /// review, so every right is confirmed again.
+    pub(crate) granted: BTreeSet<Right>,
+    /// How many plugins of the import wait for the review after this one.
+    pub(crate) waiting: usize,
+}
+
 /// The plugins of the app.
 #[derive(Default)]
 pub(crate) struct Plugins {
@@ -190,7 +201,7 @@ pub(crate) struct Plugins {
     /// The action log (opened with the first plugin that is loaded).
     pub(crate) log: Option<actlog::Shared>,
     /// Where the plugins are installed (`None`: no home, or tests).
-    data_dir: Option<PathBuf>,
+    pub(crate) data_dir: Option<PathBuf>,
     /// Counts the loads; the answer of an older one is dropped.
     generation: u64,
     /// The plugin file waiting for the user's decision (the install review).
@@ -199,6 +210,11 @@ pub(crate) struct Plugins {
     pub(crate) review_error: Option<String>,
     /// A plugin file is being read and checked for the review.
     pub(crate) inspecting: bool,
+    /// The reviewed plugin comes from an export file.
+    pub(crate) imported: Option<FromImport>,
+    /// Counts the reviews started: the result of one that a newer review replaced while it was
+    /// read (a plugin file opened during the review of an imported plugin) is dropped.
+    pub(crate) review_generation: u64,
 }
 
 impl Plugins {
@@ -403,7 +419,11 @@ impl App {
                 result,
             } => self.plugin_reply(&plugin, kind, pane, result),
             Msg::Tick => self.plugin_tick(Instant::now()),
-            Msg::Reviewed(result) => {
+            Msg::Reviewed(generation, result) => {
+                // A review replaced while it was read: the newer one decides what is shown.
+                if generation != self.plugins.review_generation {
+                    return Task::none();
+                }
                 self.plugins.inspecting = false;
                 match &*result {
                     Ok(review) => {
@@ -416,6 +436,7 @@ impl App {
                     Err(error) => {
                         self.plugins.review = None;
                         self.plugins.review_error = Some(error.clone());
+                        return self.transfer_review_ended(Some(error.as_str()));
                     }
                 }
                 Task::none()
@@ -428,7 +449,8 @@ impl App {
                         self.plugins.review_error = Some(error.clone());
                     }
                 }
-                self.reload_plugins()
+                let next = self.transfer_review_ended((*result).as_ref().err().map(String::as_str));
+                Task::batch([self.reload_plugins(), next])
             }
             Msg::Dropped(path) => self.plugin_dropped(path),
         }
@@ -1020,7 +1042,7 @@ impl App {
             } => self.plugin_install(rights, acknowledged),
             Request::CancelReview => {
                 self.plugin_cancel_review();
-                Task::none()
+                self.transfer_review_ended(None)
             }
             Request::SetEnabled(name, on) => self.plugin_set_enabled(&name, on),
             Request::SetRight(name, right, on) => self.plugin_set_right(&name, right, on),
@@ -1097,6 +1119,14 @@ impl App {
                 }
             })
             .collect();
+        let imported = self
+            .plugins
+            .imported
+            .as_ref()
+            .map(|from| settings_plugins::ImportInfo {
+                waiting: from.waiting,
+                granted: from.granted.clone(),
+            });
         let review = self.plugins.review.as_ref().map(|review| {
             let manifest = &review.manifest;
             settings_plugins::ReviewInfo {
@@ -1113,6 +1143,7 @@ impl App {
                 installed_version: review.installed_version.clone(),
                 rights: manifest.rights.clone(),
                 defaults: self.plugin_review_defaults(),
+                imported,
             }
         });
         let mut log = self.plugin_log();
@@ -1142,34 +1173,64 @@ impl App {
     /// Reads and checks a plugin file for the install review (in the background; the module is
     /// compiled once in a runtime of its own, nothing is installed).
     pub(crate) fn plugin_inspect(&mut self, file: PathBuf) -> Task<Message> {
+        self.plugin_review_start(None, move |dir| install::inspect(&file, dir))
+    }
+
+    /// Reads a plugin of an export file (`source`) for the install review, like a plugin file.
+    pub(crate) fn plugin_inspect_bytes(
+        &mut self,
+        archive: Vec<u8>,
+        source: PathBuf,
+        from: FromImport,
+    ) -> Task<Message> {
+        self.plugin_review_start(Some(from), move |dir| {
+            install::inspect_bytes(&archive, &source, dir)
+        })
+    }
+
+    fn plugin_review_start(
+        &mut self,
+        imported: Option<FromImport>,
+        read: impl FnOnce(&Path) -> Result<Review, String> + Send + 'static,
+    ) -> Task<Message> {
         let Some(dir) = self.plugins.data_dir.clone() else {
             return Task::none();
         };
         self.plugins.review = None;
         self.plugins.review_error = None;
+        self.plugins.imported = imported;
         self.plugins.inspecting = true;
+        self.plugins.review_generation += 1;
+        let generation = self.plugins.review_generation;
         Task::perform(
             updater::blocking(move || {
-                let review = install::inspect(&file, &dir)?;
+                let review = read(&dir)?;
                 let runtime = Runtime::start().map_err(|error| error.to_string())?;
                 runtime.validate(review.archive.wasm.clone(), LOAD_TIMEOUT)?;
                 Ok(review)
             }),
-            |result| {
-                Message::Plugin(Msg::Reviewed(Arc::new(
-                    result.and_then(std::convert::identity),
-                )))
+            move |result| {
+                Message::Plugin(Msg::Reviewed(
+                    generation,
+                    Arc::new(result.and_then(std::convert::identity)),
+                ))
             },
         )
     }
 
-    /// The rights of the reviewed plugin that are on before the user changes anything.
+    /// The rights of the reviewed plugin that are on before the user changes anything. Of an
+    /// imported plugin, only those the other device granted too.
     pub(crate) fn plugin_review_defaults(&self) -> BTreeSet<Right> {
-        self.plugins
+        let defaults = self
+            .plugins
             .review
             .as_ref()
             .map(Review::default_grants)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        match &self.plugins.imported {
+            Some(from) => defaults.intersection(&from.granted).copied().collect(),
+            None => defaults,
+        }
     }
 
     /// Installs the reviewed plugin with the rights `granted`, then loads the plugins again. An
@@ -1972,7 +2033,11 @@ mod tests {
         )
         .unwrap();
         assert!(review.trust.is_danger());
-        let _ = app.update(Message::Plugin(Msg::Reviewed(Arc::new(Ok(review)))));
+        let generation = app.plugins.review_generation;
+        let _ = app.update(Message::Plugin(Msg::Reviewed(
+            generation,
+            Arc::new(Ok(review)),
+        )));
         assert!(app.plugins.review.is_some());
         assert_eq!(app.plugin_review_defaults(), [Right::Palette].into());
         let snapshot = app.plugin_snapshot();

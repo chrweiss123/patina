@@ -205,3 +205,10 @@ path = "fuzz_targets/broadcast_filter.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "export_file"
+path = "fuzz_targets/export_file.rs"
+test = false
+doc = false
+bench = false

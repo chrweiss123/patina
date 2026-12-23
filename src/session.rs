@@ -801,6 +801,51 @@ impl Session {
         out
     }
 
+    /// The last rows of output as text, top to bottom: at most `max` rows up to the text cursor
+    /// (rows below it are empty after a program ended), from the scrollback too, whatever is
+    /// scrolled into view. Blank rows just above the cursor are skipped (at most a screen of
+    /// them); trailing blanks are trimmed, hidden text (SGR 8) and image cells read as blanks.
+    /// The rows are not cleaned (see `failures::clean_tail`).
+    pub fn tail_lines(&self, max: usize) -> Vec<String> {
+        use alacritty_terminal::term::cell::Flags;
+
+        let term = self.term.lock();
+        let grid = term.grid();
+        let top = grid.topmost_line().0;
+        let bottom = grid.bottommost_line().0;
+        let mut line = grid.cursor.point.line.0.min(bottom);
+        let mut blanks = grid.screen_lines();
+        let mut rows = Vec::new();
+        while line >= top && rows.len() < max {
+            let row = &grid[Line(line)];
+            let mut text = String::new();
+            for col in 0..grid.columns() {
+                let cell = &row[Column(col)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let hidden = cell.flags.contains(Flags::HIDDEN) || crate::search::under_image(cell);
+                text.push(if hidden || cell.c == '\0' {
+                    ' '
+                } else {
+                    cell.c
+                });
+            }
+            let text = text.trim_end();
+            line -= 1;
+            if rows.is_empty() && text.is_empty() {
+                if blanks == 0 {
+                    break;
+                }
+                blanks -= 1;
+                continue;
+            }
+            rows.push(text.to_owned());
+        }
+        rows.reverse();
+        rows
+    }
+
     /// Visible content as text (one line per grid row, without trailing whitespace).
     #[cfg(test)]
     pub fn visible_text(&self) -> String {

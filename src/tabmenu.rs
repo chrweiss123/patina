@@ -14,6 +14,7 @@ use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
 
 use crate::focus::{self, Scope, Spec};
 use crate::fonts;
+use crate::group::GroupAction;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::{Action, Keymap};
@@ -48,6 +49,10 @@ pub enum Choice {
     Duplicate,
     /// Copy the host names of the tab's group (extra "copy_group_hosts").
     CopyHosts,
+    /// Reconnect, disconnect or reconnect the ended host panes of the tab or its group.
+    Group(GroupAction),
+    /// The overview of failed connections (those of the tab's group, if it has one).
+    Failures,
     /// Move the tab into a window of its own.
     MoveToNewWindow,
     /// Move the tab into another window: an index into the move targets (`State::targets`).
@@ -82,6 +87,12 @@ pub struct State {
     pub new_window: bool,
     /// "Copy host names" is offered (the extra is on and the tab belongs to a group).
     pub group_hosts: bool,
+    /// The group actions are offered: the tab (or its group, in any window) has host panes.
+    pub hosts: bool,
+    /// One of those host panes runs (disconnecting does something) ...
+    pub hosts_running: bool,
+    /// ... or one has ended or is disconnected (reconnecting the ended ones does something).
+    pub hosts_stopped: bool,
     /// The number of other windows the tab can move into (at most `MAX_TARGETS`).
     pub targets: u8,
     /// The stop the keyboard is on (an index into [`choices`]).
@@ -117,6 +128,11 @@ pub fn choices(state: &State) -> Vec<Option<Choice>> {
     if state.group_hosts {
         list.push(Some(Choice::CopyHosts));
     }
+    list.extend(
+        group_rows(state)
+            .into_iter()
+            .map(|(choice, enabled)| enabled.then_some(choice)),
+    );
     list.push(state.new_window.then_some(Choice::MoveToNewWindow));
     list.extend((0..state.targets.min(MAX_TARGETS)).map(|index| Some(Choice::MoveToWindow(index))));
     list.extend([
@@ -171,15 +187,38 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
     Step::Moved
 }
 
+/// The rows of the group actions and the failed connections with whether each is enabled, in
+/// display order (none when the tab has no host panes).
+fn group_rows(state: &State) -> Vec<(Choice, bool)> {
+    if !state.hosts {
+        return Vec::new();
+    }
+    vec![
+        (Choice::Group(GroupAction::ReconnectAll), true),
+        (
+            Choice::Group(GroupAction::ReconnectEnded),
+            state.hosts_stopped,
+        ),
+        (
+            Choice::Group(GroupAction::DisconnectAll),
+            state.hosts_running,
+        ),
+        (Choice::Failures, true),
+    ]
+}
+
 fn width() -> f32 {
     dim::menu_width().max(dim::scaled(240.0))
 }
 
 /// Height of the card: nine rows (the colour row counts as one), a row per window to move to,
-/// one for "Copy host names" when shown, three separators.
-fn height(targets: usize, group_hosts: bool) -> f32 {
-    let rows = 9 + targets + usize::from(group_hosts);
-    rows as f32 * dim::menu_row_height() + 3.0 * separator_height() + 2.0 * padding()
+/// one for "Copy host names" when shown, three separators; the group actions with a separator
+/// of their own when shown.
+fn height(targets: usize, state: &State) -> f32 {
+    let group = group_rows(state).len();
+    let rows = 9 + targets + usize::from(state.group_hosts) + group;
+    let separators = 3 + usize::from(group > 0);
+    rows as f32 * dim::menu_row_height() + separators as f32 * separator_height() + 2.0 * padding()
 }
 
 /// The menu as a layer over the whole window; a click outside closes it. `targets`: the other
@@ -195,7 +234,7 @@ pub fn overlay<'a>(
     let mut targets = targets;
     targets.truncate(usize::from(state.targets.min(MAX_TARGETS)));
     responsive(move |window: Size| {
-        let size = Size::new(width(), height(targets.len(), state.group_hosts));
+        let size = Size::new(width(), height(targets.len(), &state));
         let x = state.position.x.min(window.width - size.width).max(0.0);
         let y = state.position.y.min(window.height - size.height).max(0.0);
         let card = overlay::card(
@@ -272,6 +311,22 @@ fn menu_rows<'a>(
         )
     });
     let moves = column(moves).spacing(0);
+    let group_rows = group_rows(state);
+    let group = (!group_rows.is_empty()).then(|| {
+        column![separator()]
+            .extend(group_rows.into_iter().map(|(choice, enabled)| {
+                let (glyph, label) = match choice {
+                    Choice::Group(GroupAction::ReconnectAll) => (Glyph::Server, "Reconnect all"),
+                    Choice::Group(GroupAction::ReconnectEnded) => {
+                        (Glyph::Restore, "Reconnect ended connections")
+                    }
+                    Choice::Group(GroupAction::DisconnectAll) => (Glyph::Close, "Disconnect all"),
+                    _ => (Glyph::Warning, "Failed connections…"),
+                };
+                entry(glyph, label, "", choice, enabled)
+            }))
+            .spacing(0)
+    });
     column![
         entry(
             Glyph::Pencil,
@@ -308,6 +363,7 @@ fn menu_rows<'a>(
             Choice::CopyHosts,
             true
         ))),
+        column(group.map(Element::from)),
         separator(),
         entry(
             Glyph::Restore,
@@ -669,6 +725,9 @@ mod tests {
             right: false,
             new_window: false,
             group_hosts: false,
+            hosts: false,
+            hosts_running: false,
+            hosts_stopped: false,
             targets: 0,
             highlight: None,
         }
@@ -727,6 +786,40 @@ mod tests {
     }
 
     #[test]
+    fn the_group_actions_have_rows_of_their_own() {
+        let mut state = state();
+        state.hosts = true;
+        state.hosts_running = true;
+        let list = choices(&state);
+        assert_eq!(list.len(), 1 + 5 + 8 + 3);
+        assert_eq!(list[9], Some(Choice::Group(GroupAction::ReconnectAll)));
+        assert_eq!(list[10], None, "nothing ended: disabled");
+        assert_eq!(list[11], Some(Choice::Group(GroupAction::DisconnectAll)));
+        assert_eq!(list[12], Some(Choice::Failures));
+        // Down from "Duplicate tab" reaches the group rows, the disabled one is skipped.
+        state.highlight = Some(8);
+        assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::Choose(Choice::Group(GroupAction::ReconnectAll))
+        );
+        assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
+        assert_eq!(
+            press(&mut state, Named::Enter),
+            Step::Choose(Choice::Group(GroupAction::DisconnectAll))
+        );
+        state.hosts_running = false;
+        state.hosts_stopped = true;
+        let list = choices(&state);
+        assert_eq!(list[10], Some(Choice::Group(GroupAction::ReconnectEnded)));
+        assert_eq!(list[11], None, "nothing runs: disabled");
+        // The card is taller by the rows and their separator.
+        let plain = height(0, &self::state());
+        let rows = 4.0 * dim::menu_row_height() + separator_height();
+        assert!((height(0, &state) - plain - rows).abs() < 0.01);
+    }
+
+    #[test]
     fn questions_name_what_closes() {
         assert!(question(&CloseWhy::Tab("Logs".into())).contains("Logs"));
         assert!(question(&CloseWhy::Tabs { protected: 3 }).contains('3'));
@@ -759,6 +852,9 @@ mod tests {
                             title: "vim".into(),
                         };
                         let _ = overlay(state, &keymap, 1.0, vec![target(1), target(3)]);
+                        state.hosts = true;
+                        state.hosts_running = true;
+                        let _ = overlay(state, &keymap, 1.0, Vec::new());
                     }
                     for why in [
                         CloseWhy::Tab("a".into()),
