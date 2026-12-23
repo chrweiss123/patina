@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The group actions in the app (see `group::GroupAction`): which host panes they work on,
-//! the question before running connections end, and disconnecting a pane.
+//! the question before running connections end, and disconnecting a pane. Also the overview of
+//! failed connections (`failures.rs`), whose buttons reconnect and show panes the same way.
 //!
 //! A group action works on the host panes (panes with a `launch`) of a tab, or of every tab of
 //! its host group in every window. Reconnecting goes through `App::connect_pane`, which builds
@@ -10,7 +11,8 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
-use crate::group::{GroupAction, PendingGroup};
+use crate::failures::{self, PaneState};
+use crate::group::{GroupAction, GroupId, PendingGroup};
 use crate::session::{PaneId, Session};
 use crate::tabmenu::CloseMsg;
 use crate::{cell_pixels, connection, focus, grid_size_of, guard, session_state, App, Message};
@@ -213,6 +215,112 @@ impl App {
         pane.progress = None;
         pane.cache.clear();
         stopped
+    }
+}
+
+/// The overview of failed connections.
+impl App {
+    /// Opens the overview: from the tab menu of a group's tab (`tab`) with that group's
+    /// failures, otherwise with all of them. Menus and the cards that take typing close.
+    pub(crate) fn open_failures(&mut self, tab: Option<usize>) -> Task<Message> {
+        let group = tab
+            .and_then(|index| self.w.tabs.get(index))
+            .and_then(|tab| tab.group.as_ref())
+            .map(|tag| (tag.id, tag.name.clone()));
+        self.w.menu = None;
+        self.w.profile_menu = None;
+        self.w.tab_menu = None;
+        self.w.tab_drag = None;
+        self.finish_tab_rename(true);
+        self.w.palette = None;
+        self.w.all_search = None;
+        self.w.picker = None;
+        self.w.input_line_focused = false;
+        focus::clear(focus::Scope::Failures);
+        self.w.failures = Some(failures::State::new(group));
+        if self.takes_text_focus() {
+            focus::release_text()
+        } else {
+            Task::none()
+        }
+    }
+
+    /// The listed failures (of `group`, or all), newest first, with what their panes do now.
+    pub(crate) fn failure_rows(&self, group: Option<GroupId>) -> Vec<failures::Row<'_>> {
+        self.failures
+            .newest_first(group)
+            .map(|failure| {
+                let pane = match self.any_pane(failure.pane) {
+                    None => PaneState::Gone,
+                    Some(pane) if pane.status.is_running() => PaneState::Running,
+                    Some(_) => PaneState::Stopped,
+                };
+                (failure, pane)
+            })
+            .collect()
+    }
+
+    fn close_failures(&mut self) -> Task<Message> {
+        self.w.failures = None;
+        focus::clear(focus::Scope::Failures);
+        self.refocus_open_field().unwrap_or_else(Task::none)
+    }
+
+    pub(crate) fn failures_message(&mut self, message: failures::Msg) -> Task<Message> {
+        let Some(state) = self.w.failures.as_mut() else {
+            return Task::none();
+        };
+        let filter = state.filter();
+        match message {
+            failures::Msg::Close => self.close_failures(),
+            failures::Msg::ShowAll => {
+                state.group = None;
+                state.focus = focus::Ring::default();
+                focus::clear(focus::Scope::Failures);
+                Task::none()
+            }
+            failures::Msg::Clear => {
+                self.failures.clear(filter);
+                state.focus = focus::Ring::default();
+                focus::clear(focus::Scope::Failures);
+                Task::none()
+            }
+            // The pane, wherever it is now, with the focus; the overview closes.
+            failures::Msg::GoTo(id) => {
+                if self.owner_of(id).is_none() {
+                    return Task::none();
+                }
+                let close = self.close_failures();
+                match self.reveal_pane(id) {
+                    Some(revealed) => Task::batch([close, self.finish_reveal(revealed)]),
+                    None => close,
+                }
+            }
+            // Nothing that runs is touched, so nothing asks first.
+            failures::Msg::Reconnect(id) => {
+                self.run_group_action(GroupAction::ReconnectEnded, &[id])
+            }
+            failures::Msg::ReconnectEnded => {
+                let mut ids: Vec<PaneId> = Vec::new();
+                for (failure, pane) in self.failure_rows(filter) {
+                    if pane == PaneState::Stopped && !ids.contains(&failure.pane) {
+                        ids.push(failure.pane);
+                    }
+                }
+                self.run_group_action(GroupAction::ReconnectEnded, &ids)
+            }
+        }
+    }
+
+    /// Keys while the overview is open; none of them reaches a shell.
+    pub(crate) fn failures_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        let Some(state) = self.w.failures.as_mut() else {
+            return Task::none();
+        };
+        match failures::key(state, key, modifiers) {
+            Some(message) => self.failures_message(message),
+            None => Task::none(),
+        }
     }
 }
 
@@ -509,12 +617,117 @@ mod tests {
         assert!(!snapshot.tab.hosts_stopped);
     }
 
+    fn gone_failure(pane: PaneId) -> failures::Failure {
+        failures::Failure {
+            at: 0,
+            pane,
+            target: "gone".to_owned(),
+            end: failures::End::Signal,
+            tail: Vec::new(),
+            group: None,
+        }
+    }
+
+    fn rows(app: &App, group: Option<GroupId>) -> Vec<(PaneId, PaneState)> {
+        app.failure_rows(group)
+            .into_iter()
+            .map(|(failure, pane)| (failure.pane, pane))
+            .collect()
+    }
+
+    #[test]
+    fn the_overview_lists_the_failures_and_reconnects_them() {
+        let mut app = app();
+        launch_script(&mut app, "read line; exit 3");
+        let index = open_group(&mut app, &["f1", "f2"]);
+        let group = app.w.tabs[index].group.clone().unwrap().id;
+        let ids = app.group_action_panes(index);
+        for id in &ids {
+            end(&mut app, *id);
+        }
+        app.failures.record(gone_failure(999));
+        // From the tab menu of the group's tab: the failures of that group.
+        let tab = app.w.tabs[index].id;
+        let _ = app.update(Message::TabMenu(tabmenu::Message::Choose(
+            tab,
+            tabmenu::Choice::Failures,
+        )));
+        let filter = app.w.failures.as_ref().expect("open").filter();
+        assert_eq!(filter, Some(group));
+        assert_eq!(
+            rows(&app, filter),
+            [(ids[1], PaneState::Stopped), (ids[0], PaneState::Stopped)]
+        );
+        let _ = app.view();
+        // All of them: the pane of the other one is closed.
+        let _ = app.update(Message::Failures(failures::Msg::ShowAll));
+        let filter = app.w.failures.as_ref().unwrap().filter();
+        assert_eq!(filter, None);
+        assert_eq!(rows(&app, filter)[0], (999, PaneState::Gone));
+        let _ = app.view();
+        // One reconnects, then the other ended ones.
+        let _ = app.update(Message::Failures(failures::Msg::Reconnect(ids[0])));
+        assert_eq!(status(&app, ids[0]), connection::Status::Running);
+        assert_eq!(
+            status(&app, ids[1]),
+            connection::Status::Ended { code: Some(3) }
+        );
+        assert!(rows(&app, None).contains(&(ids[0], PaneState::Running)));
+        let _ = app.update(Message::Failures(failures::Msg::ReconnectEnded));
+        assert_eq!(status(&app, ids[1]), connection::Status::Running);
+        let _ = app.view();
+        // "Clear the list" forgets what is listed; the card stays until Escape.
+        let _ = app.update(Message::Failures(failures::Msg::Clear));
+        assert!(app.failures.is_empty());
+        assert!(app.w.failures.is_some());
+        let _ = app.view();
+        let _ = app.update(press(Named::Escape));
+        assert!(app.w.failures.is_none());
+        // The palette's entry lists all of them; Enter closes it.
+        let _ = app.run_command(crate::palette_entries::Command::Failures);
+        assert_eq!(
+            app.w.failures.as_ref().map(failures::State::filter),
+            Some(None)
+        );
+        let _ = app.update(press(Named::Enter));
+        assert!(app.w.failures.is_none());
+    }
+
+    #[test]
+    fn go_to_pane_shows_the_pane_in_its_tab_and_window() {
+        let mut app = app();
+        launch_script(&mut app, "read line; exit 3");
+        let index = open_group(&mut app, &["g1", "g2"]);
+        let ids = app.group_action_panes(index);
+        end(&mut app, ids[1]);
+        let first = app.w.key;
+        let group_tab = app.w.tabs[index].id;
+        app.new_tab();
+        assert_ne!(app.tab().id, group_tab);
+        // The overview of a second window shows the pane in the first.
+        let second = app.open_window_for_test();
+        let _ = app.run_command(crate::palette_entries::Command::Failures);
+        assert!(app.w.failures.is_some());
+        let _ = app.update(Message::Failures(failures::Msg::GoTo(ids[1])));
+        assert!(app.win(second).unwrap().failures.is_none(), "closed");
+        let win = app.win(first).unwrap();
+        assert_eq!(win.tab().id, group_tab);
+        assert_eq!(win.focused().id, ids[1]);
+        assert_eq!(app.w.key, second, "the update ends where it began");
+        // A pane that is gone: nothing happens.
+        app.failures.record(gone_failure(999));
+        let _ = app.run_command(crate::palette_entries::Command::Failures);
+        let _ = app.update(Message::Failures(failures::Msg::GoTo(999)));
+        assert!(app.w.failures.is_some());
+    }
+
     #[test]
     fn group_texts_have_german_translations() {
         use crate::i18n::tests::{has_german, join_call_lines};
         for source in [
             include_str!("group.rs"),
             include_str!("group_app.rs"),
+            include_str!("failures.rs"),
             include_str!("tabmenu.rs"),
         ] {
             let source = join_call_lines(source);
@@ -527,6 +740,7 @@ mod tests {
             "Reconnect all",
             "Reconnect ended connections",
             "Disconnect all",
+            "Failed connections…",
         ] {
             assert!(has_german(key), "missing German text: {key}");
         }

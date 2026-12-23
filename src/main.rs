@@ -620,6 +620,8 @@ struct Win {
     all_search: Option<allsearch::State>,
     /// The open "What's new" card, otherwise `None`.
     whats_new: Option<whatsnew::State>,
+    /// The open overview of failed connections, otherwise `None`.
+    failures: Option<failures::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -685,6 +687,7 @@ impl Win {
             palette: None,
             all_search: None,
             whats_new: None,
+            failures: None,
             anims: anim::Anims::new(false),
             anim_seen: AnimSeen::default(),
             focused: true,
@@ -1000,6 +1003,8 @@ enum Message {
     SnippetScope(snippet_scope::Msg),
     /// Message from the "What's new" card.
     WhatsNew(whatsnew::Msg),
+    /// Message from the overview of failed connections.
+    Failures(failures::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
     /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
@@ -2739,6 +2744,7 @@ impl App {
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
+            Message::Failures(message) => return self.failures_message(message),
             Message::Guard(message) => return self.guard_message(message),
             Message::Plugin(message) => return self.plugin_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
@@ -3045,6 +3051,9 @@ impl App {
                 if self.w.whats_new.is_some() {
                     return self.whats_new_key(&key, modifiers);
                 }
+                if self.w.failures.is_some() {
+                    return self.failures_key(&key, modifiers);
+                }
                 // The "Open hosts" dialog: its fields take the keys; Escape (which a text
                 // field captures) still cancels the dialog.
                 if self.w.host_dialog.is_some() {
@@ -3139,6 +3148,7 @@ impl App {
                     || self.w.palette.is_some()
                     || self.w.all_search.is_some()
                     || self.w.whats_new.is_some()
+                    || self.w.failures.is_some()
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
                     || self.w.tab_rename.is_some()
@@ -3629,6 +3639,7 @@ impl App {
             || self.w.host_dialog.is_some()
             || self.w.snippet_card.is_some()
             || self.w.whats_new.is_some()
+            || self.w.failures.is_some()
             || self.w.link_confirm.is_some()
             || self.w.snippet_scope_confirm.is_some()
             || self.w.pending_paste.is_some()
@@ -3857,6 +3868,10 @@ impl App {
         // The "What's new" card is modal too: Esc and Enter close it, the arrow keys scroll it.
         if self.w.whats_new.is_some() {
             return self.whats_new_key(key, modifiers);
+        }
+        // So is the overview of failed connections: Esc closes it.
+        if self.w.failures.is_some() {
+            return self.failures_key(key, modifiers);
         }
         if self.w.host_dialog.is_some() {
             return self.host_dialog_key(key, modifiers);
@@ -5219,6 +5234,17 @@ impl App {
                     .map(Message::WhatsNew),
             );
         }
+        if let Some(card) = &win.failures {
+            layers.push(
+                failures::view(
+                    self.failure_rows(card.filter()),
+                    card,
+                    appear(anim::Key::Failures),
+                    card.focus.shown(),
+                )
+                .map(Message::Failures),
+            );
+        }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = self
             .settings_dialog
@@ -5918,6 +5944,7 @@ impl App {
             Choice::Duplicate => self.duplicate_tab(index),
             Choice::CopyHosts => return self.copy_group_hosts(index),
             Choice::Group(action) => return self.group_action(index, action),
+            Choice::Failures => return self.open_failures(Some(index)),
             Choice::MoveToNewWindow => return self.move_tab_to(id, None, None),
             Choice::MoveToWindow(target) => {
                 let key = self.move_targets().get(usize::from(target)).copied();
@@ -7756,6 +7783,7 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            Command::Failures => self.open_failures(None),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
             Command::InsertPluginSnippet { plugin, name } => {
                 let snippet = self.plugin_snippet(&plugin, &name);
@@ -8623,6 +8651,7 @@ impl App {
             (self.w.palette.is_some(), Key::Palette),
             (self.w.all_search.is_some(), Key::AllSearch),
             (self.w.whats_new.is_some(), Key::WhatsNew),
+            (self.w.failures.is_some(), Key::Failures),
             (self.settings_here(), Key::Settings),
         ];
         keys.extend(

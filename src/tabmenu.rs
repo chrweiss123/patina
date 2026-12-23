@@ -51,6 +51,8 @@ pub enum Choice {
     CopyHosts,
     /// Reconnect, disconnect or reconnect the ended host panes of the tab or its group.
     Group(GroupAction),
+    /// The overview of failed connections (those of the tab's group, if it has one).
+    Failures,
     /// Move the tab into a window of its own.
     MoveToNewWindow,
     /// Move the tab into another window: an index into the move targets (`State::targets`).
@@ -185,8 +187,8 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
     Step::Moved
 }
 
-/// The rows of the group actions with whether each is enabled, in display order (none when
-/// the tab has no host panes).
+/// The rows of the group actions and the failed connections with whether each is enabled, in
+/// display order (none when the tab has no host panes).
 fn group_rows(state: &State) -> Vec<(Choice, bool)> {
     if !state.hosts {
         return Vec::new();
@@ -201,6 +203,7 @@ fn group_rows(state: &State) -> Vec<(Choice, bool)> {
             Choice::Group(GroupAction::DisconnectAll),
             state.hosts_running,
         ),
+        (Choice::Failures, true),
     ]
 }
 
@@ -317,7 +320,8 @@ fn menu_rows<'a>(
                     Choice::Group(GroupAction::ReconnectEnded) => {
                         (Glyph::Restore, "Reconnect ended connections")
                     }
-                    _ => (Glyph::Close, "Disconnect all"),
+                    Choice::Group(GroupAction::DisconnectAll) => (Glyph::Close, "Disconnect all"),
+                    _ => (Glyph::Warning, "Failed connections…"),
                 };
                 entry(glyph, label, "", choice, enabled)
             }))
@@ -787,10 +791,11 @@ mod tests {
         state.hosts = true;
         state.hosts_running = true;
         let list = choices(&state);
-        assert_eq!(list.len(), 1 + 5 + 7 + 3);
+        assert_eq!(list.len(), 1 + 5 + 8 + 3);
         assert_eq!(list[9], Some(Choice::Group(GroupAction::ReconnectAll)));
         assert_eq!(list[10], None, "nothing ended: disabled");
         assert_eq!(list[11], Some(Choice::Group(GroupAction::DisconnectAll)));
+        assert_eq!(list[12], Some(Choice::Failures));
         // Down from "Duplicate tab" reaches the group rows, the disabled one is skipped.
         state.highlight = Some(8);
         assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
@@ -810,7 +815,7 @@ mod tests {
         assert_eq!(list[11], None, "nothing runs: disabled");
         // The card is taller by the rows and their separator.
         let plain = height(0, &self::state());
-        let rows = 3.0 * dim::menu_row_height() + separator_height();
+        let rows = 4.0 * dim::menu_row_height() + separator_height();
         assert!((height(0, &state) - plain - rows).abs() < 0.01);
     }
 

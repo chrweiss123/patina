@@ -2,7 +2,8 @@
 //! German translations (group actions, failed connections, host notes). Key = English text
 //! exactly as passed to `tr()`.
 //!
-//! Not listed here because other catalogs translate them already: "Cancel" (de_broadcast).
+//! Not listed here because other catalogs translate them already: "Cancel" (de_broadcast),
+//! "Close" (de_core), "close" (de_palette).
 
 pub const ENTRIES: &[(&str, &str)] = &[
     // Group actions (tab menu, palette).
@@ -41,4 +42,28 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Disconnect", "Trennen"),
     ("Reconnect", "Neu verbinden"),
+    // The overview of failed connections.
+    ("Failed connections…", "Fehlgeschlagene Verbindungen …"),
+    ("Failed connections", "Fehlgeschlagene Verbindungen"),
+    (
+        "Failed connections – {group}",
+        "Fehlgeschlagene Verbindungen – {group}",
+    ),
+    ("Show all groups", "Alle Gruppen zeigen"),
+    (
+        "Kept while Patina runs, never saved.",
+        "Bleibt, solange Patina läuft, und wird nie gespeichert.",
+    ),
+    (
+        "No failed connections.",
+        "Keine fehlgeschlagenen Verbindungen.",
+    ),
+    ("exit code {code}", "Exit-Code {code}"),
+    ("ended by a signal", "durch ein Signal beendet"),
+    ("could not start: {error}", "konnte nicht starten: {error}"),
+    ("Go to pane", "Zum Pane"),
+    ("Connected again", "Wieder verbunden"),
+    ("Pane closed", "Pane geschlossen"),
+    ("Reconnect all ended", "Alle beendeten neu verbinden"),
+    ("Clear the list", "Liste leeren"),
 ];

@@ -824,6 +824,33 @@ back disconnected ("Disconnected – host"): nothing connects by itself.
 "Connect" (Enter) connects one pane, "Connect all" every pane of the group
 across all its tabs. Broadcast starts off.
 
+### Group actions and failed connections
+
+The tab menu of a tab with host panes (and the command palette) has:
+
+- **Reconnect all**: every host pane of the tab, or of all tabs of its group
+  in every window, connects again; running connections end first.
+- **Reconnect ended connections**: only the ended and disconnected ones
+  connect again; running ones are left alone.
+- **Disconnect all**: every running connection ends. The panes stay where they
+  are, with their names and live marks, and show "Disconnected – host" with
+  "Connect".
+
+Before a running connection ends, Patina asks ("Disconnect 4 running
+connections?", naming live hosts among them); Cancel is the default, Enter and
+Esc keep everything. Reconnecting builds and checks the ssh/tsh command again,
+as when the host was opened.
+
+**Failed connections…** (tab menu, or "Failed connections" in the palette)
+lists the connections that ended with an exit code other than 0, by a signal,
+or could not start: host, how it ended, the time, the group and the last lines
+the pane showed. From a group's tab it shows that group ("Show all groups"
+lifts the filter). "Go to pane" shows the pane in its tab and window,
+"Reconnect" connects an ended one again, "Reconnect all ended" all listed ones,
+"Clear the list" forgets them. The list is kept in memory only (at most 50
+entries) and never saved; a normal logout (exit code 0) and "Disconnect all"
+are not failures.
+
 ### Host quick picker
 
 Ctrl+Shift+H opens a search over all hosts Patina knows: `~/.ssh/config`,

@@ -251,6 +251,7 @@ impl App {
         win.palette = None;
         win.all_search = None;
         win.whats_new = None;
+        win.failures = None;
         win.bar_focus = None;
         self.finish_tab_rename(true);
         if self

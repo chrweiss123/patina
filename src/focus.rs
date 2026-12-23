@@ -279,6 +279,8 @@ pub enum Scope {
     CloseConfirm,
     /// The question before a group action ends running connections.
     GroupConfirm,
+    /// The overview of failed connections.
+    Failures,
 }
 
 /// What a control sends when it is activated or adjusted.

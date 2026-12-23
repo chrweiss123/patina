@@ -99,6 +99,8 @@ pub enum Command {
     SwitchTab(TabId),
     /// The "What's new" card (the latest releases).
     WhatsNew,
+    /// The overview of failed host connections (all of them).
+    Failures,
     /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
     ToggleRecording,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
@@ -861,7 +863,7 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-/// "What's new": always offered.
+/// "What's new" and the failed connections: always offered.
 fn info(out: &mut Vec<PaletteEntry>) {
     out.push(PaletteEntry {
         dimmed: false,
@@ -872,6 +874,16 @@ fn info(out: &mut Vec<PaletteEntry>) {
         hint: None,
         shortcut: None,
         command: Command::WhatsNew,
+    });
+    out.push(PaletteEntry {
+        dimmed: false,
+        id: "info:failed_connections".to_owned(),
+        kind: Kind::Info,
+        title: tr("Failed connections").to_owned(),
+        alt_title: Some(tr_in(i18n::other_language(), "Failed connections").to_owned()),
+        hint: None,
+        shortcut: None,
+        command: Command::Failures,
     });
 }
 
