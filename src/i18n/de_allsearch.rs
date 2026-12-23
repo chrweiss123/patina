@@ -19,7 +19,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} Treffer in {panes} Panes",
     ),
     ("more are not listed", "weitere sind nicht aufgeführt"),
-    ("go to", "hingehen"),
+    ("go to", "springen"),
     ("Dropdown", "Dropdown"),
     ("Window {number}", "Fenster {number}"),
     (

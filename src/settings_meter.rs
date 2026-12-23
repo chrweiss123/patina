@@ -346,7 +346,7 @@ fn general_section(meter: &MeterSettings) -> Element<'_, Message> {
     );
     let to_msg = |s: f32| msg(Msg::IntervalMs((s * 1000.0).round() as u32));
     let interval = stepper(
-        container(text(format!("{seconds:.1}")).size(dim::font_ui()))
+        container(text(crate::i18n::decimal(format!("{seconds:.1}"))).size(dim::font_ui()))
             .center_x(Length::Fixed(dim::scaled(40.0)))
             .into(),
         Some("s"),
@@ -530,7 +530,7 @@ fn thresholds_section(meter: &MeterSettings) -> Element<'_, Message> {
             let (down, up) = step_targets(value, step, 0.0, max);
             stepper(
                 container(
-                    text(format!("{value:.decimals$}")).size(dim::font_ui()),
+                    text(crate::i18n::decimal(format!("{value:.decimals$}"))).size(dim::font_ui()),
                 )
                 .center_x(Length::Fixed(dim::scaled(48.0)))
                 .into(),

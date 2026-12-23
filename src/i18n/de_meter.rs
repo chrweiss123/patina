@@ -29,8 +29,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Patina memory", "Patina Speicher"),
     ("ssh connections", "ssh-Verbindungen"),
     ("Click for details", "Klick für Details"),
-    ("Top CPU", "Meiste CPU"),
-    ("Top memory", "Meister Speicher"),
+    ("Top CPU", "Höchste CPU-Last"),
+    ("Top memory", "Höchster Speicherbedarf"),
     (
         "The last 5 minutes, every {seconds} s. Only this computer is measured.",
         "Die letzten 5 Minuten, alle {seconds} s. Gemessen wird nur dieser Rechner.",

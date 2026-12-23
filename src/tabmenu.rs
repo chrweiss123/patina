@@ -479,17 +479,25 @@ const MAX_PROGRAMS_SHOWN: usize = 5;
 
 /// "Still running: vim, top and 3 more".
 pub fn running_hint(programs: &[String]) -> String {
-    let mut names: Vec<String> = programs.iter().take(MAX_PROGRAMS_SHOWN).cloned().collect();
-    if programs.len() > MAX_PROGRAMS_SHOWN {
-        names.push(fill(
-            tr("and {count} more"),
-            &[("count", &(programs.len() - MAX_PROGRAMS_SHOWN).to_string())],
-        ));
-    }
-    fill(
-        tr("Still running: {programs}"),
-        &[("programs", &names.join(", "))],
-    )
+    let names: Vec<&str> = programs
+        .iter()
+        .take(MAX_PROGRAMS_SHOWN)
+        .map(String::as_str)
+        .collect();
+    let names = names.join(", ");
+    // One template for the end, so that a language can put it without a comma.
+    let list = if programs.len() > MAX_PROGRAMS_SHOWN {
+        fill(
+            tr("{names} and {count} more"),
+            &[
+                ("names", &names),
+                ("count", &(programs.len() - MAX_PROGRAMS_SHOWN).to_string()),
+            ],
+        )
+    } else {
+        names
+    };
+    fill(tr("Still running: {programs}"), &[("programs", &list)])
 }
 
 /// What asked to close.
@@ -555,6 +563,9 @@ pub fn question(why: &CloseWhy) -> String {
             tr("Programs are still running in the tab “{name}”. Close it anyway?"),
             &[("name", name)],
         ),
+        CloseWhy::Running(RunScope::Tabs(1)) => {
+            tr("Programs are still running in one of these tabs. Close them anyway?").to_owned()
+        }
         CloseWhy::Running(RunScope::Tabs(count)) => fill(
             tr("Programs are still running in {n} tabs. Close them anyway?"),
             &[("n", &count.to_string())],
@@ -794,7 +805,23 @@ mod tests {
         assert_eq!(running_hint(&names[..2]), "Still running: a, b");
         assert_eq!(
             running_hint(&names),
-            "Still running: a, b, c, d, e, and 2 more"
+            "Still running: a, b, c, d, e and 2 more"
+        );
+        // One tab of several, in either language.
+        let one = CloseWhy::Running(RunScope::Tabs(1));
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+            crate::i18n::set_language(lang);
+            let text = question(&one);
+            assert!(
+                !text.contains("1 tabs") && !text.contains("1 Tabs"),
+                "{text}"
+            );
+            assert!(!running_hint(&names).contains(", und"));
+        }
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(
+            question(&one),
+            "Programs are still running in one of these tabs. Close them anyway?"
         );
         let pending = PendingClose::new(vec![1], tab).running(names);
         let _ = confirm_dialog(&pending, 1.0, None);

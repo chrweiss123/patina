@@ -12756,7 +12756,7 @@ mod tests {
         tab_choice(&mut app, tab, tabmenu::Choice::CopyHosts);
         assert_eq!(
             app.w.toast.as_ref().map(|toast| toast.text.as_str()),
-            Some("Host names copied: 1")
+            Some("Host name copied")
         );
         for (_, pane) in app.w.tabs[first].panes.iter_mut() {
             pane.broadcast_excluded = true;

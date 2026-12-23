@@ -168,6 +168,15 @@ pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
         })
 }
 
+/// A number as text in the user's language: German uses a decimal comma ("14,5").
+pub fn decimal(text: String) -> String {
+    if language() == Lang::De {
+        text.replace('.', ",")
+    } else {
+        text
+    }
+}
+
 /// German names of the modifier and key words in a chord label.
 const GERMAN_KEYS: &[(&str, &str)] = &[
     ("Ctrl", "Strg"),
@@ -210,6 +219,15 @@ pub fn tr_chord(label: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn decimals_follow_the_language() {
+        set_language(Lang::De);
+        assert_eq!(decimal(format!("{:.1}", 2.0)), "2,0");
+        assert_eq!(decimal("14.5".into()), "14,5");
+        set_language(Lang::En);
+        assert_eq!(decimal("14.5".into()), "14.5");
+    }
 
     fn placeholders(text: &str) -> Vec<&str> {
         let mut found: Vec<&str> = text

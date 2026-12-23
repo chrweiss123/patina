@@ -39,6 +39,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Copy host names", "Hostnamen kopieren"),
     ("Host names copied: {n}", "{n} Hostnamen kopiert"),
+    ("Host name copied", "1 Hostname kopiert"),
     ("No host names to copy", "Keine Hostnamen zum Kopieren"),
     ("Ctrl+click on host names", "Strg+Klick auf Hostnamen"),
     (
@@ -130,6 +131,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Programs are still running in {n} tabs. Close them anyway?",
         "In {n} Tabs laufen noch Programme. Trotzdem schließen?",
     ),
+    (
+        "Programs are still running in one of these tabs. Close them anyway?",
+        "In einem dieser Tabs laufen noch Programme. Trotzdem schließen?",
+    ),
+    ("{names} and {count} more", "{names} und {count} weitere"),
     (
         "Programs are still running in this window. Close it anyway?",
         "In diesem Fenster laufen noch Programme. Trotzdem schließen?",

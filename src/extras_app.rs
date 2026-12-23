@@ -158,10 +158,14 @@ impl App {
             self.show_toast(tr("No host names to copy").to_owned());
             return Task::none();
         }
-        self.show_toast(fill(
-            tr("Host names copied: {n}"),
-            &[("n", &names.len().to_string())],
-        ));
+        self.show_toast(if names.len() == 1 {
+            tr("Host name copied").to_owned()
+        } else {
+            fill(
+                tr("Host names copied: {n}"),
+                &[("n", &names.len().to_string())],
+            )
+        });
         iced::clipboard::write(names.join("\n"))
     }
 
@@ -376,7 +380,10 @@ impl App {
         let size = global.font_size + f32::from(zoom);
         self.show_toast(fill(
             tr("Pane zoom: {size} pt"),
-            &[("size", &format!("{}", (size * 10.0).round() / 10.0))],
+            &[(
+                "size",
+                &crate::i18n::decimal(format!("{}", (size * 10.0).round() / 10.0)),
+            )],
         ));
     }
 
