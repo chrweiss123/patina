@@ -2530,7 +2530,7 @@ impl App {
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
                     let old = std::mem::replace(&mut self.settings, settings);
-                    self.follow_profile_renames(&old.profiles.list);
+                    let _ = self.follow_profile_renames(&old.profiles.list);
                     if snippets_changed {
                         self.save_snippets();
                     }
@@ -4025,10 +4025,16 @@ impl App {
     /// Open panes of a profile that was renamed (`old`: the list before) take the new name, so
     /// its scheme stays on them and a split starts the same profile. Shell, arguments, start
     /// directory and variables only apply to panes started afterwards.
-    fn follow_profile_renames(&mut self, old: &[profiles::Profile]) {
+    fn follow_profile_renames(&mut self, old: &[profiles::Profile]) -> bool {
         let renames = profiles::renames(old, &self.settings.profiles.list);
         if renames.is_empty() {
-            return;
+            return false;
+        }
+        // Saved layouts too (the settings dialog renamed them already; a hand edit did not).
+        let mut layouts_changed = false;
+        for (before, after) in &renames {
+            layouts_changed |=
+                layouts::rename_profile(&mut self.settings.layouts.list, before, after);
         }
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (_, pane) in tab.panes.iter_mut() {
@@ -4040,6 +4046,7 @@ impl App {
                 }
             }
         }
+        layouts_changed
     }
 
     fn clear_profile_pane_caches(&self) {
@@ -4218,7 +4225,9 @@ impl App {
                 let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
                 self.settings.layouts.list = layouts;
-                self.follow_profile_renames(&old.profiles.list);
+                if self.follow_profile_renames(&old.profiles.list) {
+                    let _ = self.save_layouts();
+                }
                 self.apply_settings();
                 self.apply_extras(&old.extras, old.meter.clock);
                 if let Some(dialog) = &mut self.settings_dialog {

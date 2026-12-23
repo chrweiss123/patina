@@ -151,6 +151,34 @@ pub fn keep_ids(old: &[SavedLayout], fresh: &mut [SavedLayout]) {
     }
 }
 
+/// Panes of the layouts started with profile `old` take its new name `new` (a renamed profile;
+/// names compare as profile names do, ignoring case). Whether anything changed.
+pub fn rename_profile(list: &mut [SavedLayout], old: &str, new: &str) -> bool {
+    let mut changed = false;
+    for layout in list {
+        for tab in &mut layout.tabs {
+            let mut stack = vec![&mut tab.tree];
+            while let Some(node) = stack.pop() {
+                match node {
+                    Tree::Split { a, b, .. } => {
+                        stack.push(b);
+                        stack.push(a);
+                    }
+                    Tree::Pane { profile, .. } => {
+                        if let Some(name) = profile {
+                            if name.to_lowercase() == old.to_lowercase() && name != new {
+                                new.clone_into(name);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    changed
+}
+
 /// All layouts, in the order the user keeps them, and the one used at start.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layouts {
