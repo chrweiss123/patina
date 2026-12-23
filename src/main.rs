@@ -17,6 +17,7 @@ mod dropdown;
 mod envpath;
 mod focus;
 mod fonts;
+mod graphics;
 mod group;
 mod guard;
 mod hostdialog;
@@ -2600,6 +2601,9 @@ impl App {
                         if pane.session.take_dead_loop() {
                             return self.end_dead_loop(index, handle);
                         }
+                        // A pane of a host shows images only with the setting for ssh panes
+                        // (ssh or tsh in the foreground is also checked when an image starts).
+                        pane.session.set_remote(pane.launch.is_some());
                         // The prompt's user@host: it only colours and fills the header row.
                         // A hidden tab's panes catch up when it is shown (`tab_shown`).
                         if show_user_host {
@@ -4410,6 +4414,7 @@ impl App {
                 excluded: tab.broadcast && pane.broadcast_excluded,
                 running: pane.status.is_running(),
                 blocks: pane.session.blocks(),
+                images: pane.session.images(),
                 palette: scheme.map_or_else(colors::palette, colors::palette_of),
                 prompt: show_user_host.then_some(&pane.prompt),
                 live_pattern: &self.settings.broadcast.live_pattern,

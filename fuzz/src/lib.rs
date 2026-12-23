@@ -39,6 +39,7 @@ mod patina {
     pub mod envpath;
     pub mod focus;
     pub mod fonts;
+    pub mod graphics;
     pub mod group;
     pub mod guard;
     pub mod hostdialog;
@@ -105,9 +106,11 @@ mod patina {
 pub(crate) use patina::*;
 
 mod files;
+mod images;
 mod input;
 mod stream;
 
 pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
 pub use input::{chord, host_list, instance_request, link_guard, prompt};
+pub use images::{kitty_graphics, sixel};
 pub use stream::terminal;

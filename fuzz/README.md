@@ -7,7 +7,7 @@ and manual run, fifteen minutes per target in the weekly scheduled run.
 
 Targets:
 
-- `terminal`: Program output through the PTY tap and OSC 133 scanner into the terminal (OSC 52 off), then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
+- `terminal`: Program output through the PTY tap and OSC 133 scanner into the terminal (OSC 52 off), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `config`: `config.toml`; what Patina writes must read back to the same settings; the `[keys]` table as keymap
 - `session`: `session.json`: validation, restoring the pane layouts, saving again
 - `hosts`: `hosts.toml` (host lists); write and read back
@@ -19,6 +19,8 @@ Targets:
 - `chord`: Shortcut texts and the keymap built from them
 - `prompt`: The `user@host` of shell prompts (one text left of the cursor per line): only exact, valid names, only prompts that end at the cursor
 - `instance`: Requests of a later start on the single-instance socket: only the two commands with an absolute folder and a plain token; what is accepted reads back the same
+- `kitty_graphics`: kitty graphics commands (one APC body per line, split in two pieces): control keys, chunks, base64, zlib, PNG and raw pixels within small limits, carried out on a small terminal; replies have the fixed form
+- `sixel`: Sixel image data: colours, repeats, raster size, bands; the image stays inside the limits and the work is bounded
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no

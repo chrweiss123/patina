@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use crate::blocks::{self, BlockId};
 use crate::boxdraw;
 use crate::colors::{self, dimmed, rgb_for_index_in, to_iced};
+use crate::graphics;
 use crate::hyperlinks;
 use crate::i18n::tr;
 use crate::links;
@@ -222,6 +223,8 @@ pub struct TerminalView<'a> {
     pub running: bool,
     /// Command blocks from the shell integration (empty without it).
     pub blocks: &'a blocks::Shared,
+    /// The images programs showed in the pane (see `graphics/`).
+    pub images: &'a graphics::Shared,
     /// The colours of the text area: the window's scheme, or the scheme of the pane's profile.
     pub palette: &'static colors::Palette,
     /// The `user@host` of the pane's prompts, drawn in bold colours (`None`: switched off).
@@ -509,6 +512,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 &plan,
                 &tints,
                 self.palette,
+                self.images,
             );
         });
         let mut geometries = vec![geometry];
@@ -1188,6 +1192,7 @@ fn paint(
     plan: &blocks::Plan,
     tints: &[userhost::Tint],
     palette: &colors::Palette,
+    images: &graphics::Shared,
 ) {
     let content = term.renderable_content();
     let overrides = content.colors;
@@ -1224,6 +1229,7 @@ fn paint(
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
     let mut painter = RowPainter::new(metrics, default_bg);
     let mut link_runs = LinkRuns::default();
+    let mut image_runs = graphics::paint::Runs::default();
     for indexed in content.display_iter {
         let row = indexed.point.line.0 + offset;
         if row < 0 {
@@ -1236,6 +1242,7 @@ fn paint(
         let cell = &indexed.cell;
         let col = indexed.point.column.0;
         let flags = cell.flags;
+        image_runs.cell(row, col, cell);
 
         let mut fg = colors::resolve_in(palette, cell.fg, overrides);
         let mut bg = colors::resolve_in(palette, cell.bg, overrides);
@@ -1303,6 +1310,11 @@ fn paint(
         }
     }
     painter.finish_row(frame);
+    // Images over their cells (lock order: the terminal is held, then the images).
+    if !image_runs.is_empty() {
+        let cell = Size::new(metrics.width, metrics.height);
+        graphics::paint::draw(frame, &image_runs, &mut images.store(), cell, excluded);
+    }
     if !link_runs.runs.is_empty() {
         let t = theme::tokens();
         let color = iced::Color { a: 0.7, ..t.link };
@@ -1764,6 +1776,7 @@ mod tests {
             excluded: false,
             running,
             blocks: session.blocks(),
+            images: session.images(),
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
@@ -1988,6 +2001,7 @@ mod tests {
             excluded: false,
             running: true,
             blocks: session.blocks(),
+            images: session.images(),
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
@@ -2069,6 +2083,7 @@ mod tests {
             excluded: false,
             running,
             blocks: session.blocks(),
+            images: session.images(),
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",

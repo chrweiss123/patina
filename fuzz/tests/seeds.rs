@@ -165,3 +165,13 @@ fn prompt() {
 fn instance() {
     run("instance", patina_fuzz::instance_request);
 }
+
+#[test]
+fn kitty_graphics() {
+    run("kitty_graphics", patina_fuzz::kitty_graphics);
+}
+
+#[test]
+fn sixel() {
+    run("sixel", patina_fuzz::sixel);
+}

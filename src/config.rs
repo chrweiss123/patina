@@ -258,6 +258,10 @@ pub struct Terminal {
     /// The prompt's `user@host` in bold colour in the terminal and in the pane's header row
     /// (see `userhost.rs`).
     pub highlight_user_host: bool,
+    /// Programs may show images (kitty graphics, Sixel) in local panes (see `graphics/`).
+    pub images: bool,
+    /// ... and in panes of a host or with ssh/tsh in the foreground (only with `images`).
+    pub images_ssh: bool,
 }
 
 /// Host sources for the quick picker and how opened groups are laid out.
@@ -458,6 +462,8 @@ impl Default for Terminal {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             copy_on_select: false,
             highlight_user_host: true,
+            images: true,
+            images_ssh: false,
         }
     }
 }
@@ -1347,6 +1353,15 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.terminal.copy_on_select);
                 true
             }
+            ("terminal", "images") => {
+                self.out.terminal.images = self.boolean(&name, &value, base.terminal.images);
+                true
+            }
+            ("terminal", "images_ssh") => {
+                self.out.terminal.images_ssh =
+                    self.boolean(&name, &value, base.terminal.images_ssh);
+                true
+            }
             ("terminal", "highlight_user_host") => {
                 self.out.terminal.highlight_user_host =
                     self.boolean(&name, &value, base.terminal.highlight_user_host);
@@ -1906,8 +1921,13 @@ pub fn serialize(settings: &Settings) -> String {
         settings.terminal.copy_on_select
     ));
     out.push_str(&format!(
-        "highlight_user_host = {}\n\n",
+        "highlight_user_host = {}\n",
         settings.terminal.highlight_user_host
+    ));
+    out.push_str(&format!("images = {}\n", settings.terminal.images));
+    out.push_str(&format!(
+        "images_ssh = {}\n\n",
+        settings.terminal.images_ssh
     ));
 
     out.push_str("[shell]\n");
@@ -2438,6 +2458,8 @@ mod tests {
         settings.terminal.scrollback_lines = 123;
         settings.terminal.copy_on_select = true;
         settings.terminal.highlight_user_host = false;
+        settings.terminal.images = false;
+        settings.terminal.images_ssh = true;
         settings.notifications = Notifications {
             enabled: false,
             finished_after_secs: 75,
@@ -2498,6 +2520,8 @@ mod tests {
         assert_eq!(settings.terminal.cursor_shape, CursorShapeSetting::Block);
         assert!(!settings.terminal.cursor_blink && !settings.terminal.copy_on_select);
         assert!(settings.terminal.highlight_user_host);
+        // Images locally, not in ssh panes.
+        assert!(settings.terminal.images && !settings.terminal.images_ssh);
         assert!(settings.keys.is_empty());
         let hosts = &settings.hosts;
         assert!(hosts.ssh_config && hosts.lists && hosts.history && hosts.teleport);

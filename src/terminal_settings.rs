@@ -115,6 +115,11 @@ pub fn term_options(settings: &Settings) -> TermOptions {
             CursorShapeSetting::Beam => CursorShape::Beam,
             CursorShapeSetting::Underline => CursorShape::Underline,
         },
+        images: crate::graphics::PolicySetting {
+            local: settings.terminal.images,
+            // Only together with images at all.
+            ssh: settings.terminal.images && settings.terminal.images_ssh,
+        },
     }
 }
 

@@ -19,6 +19,7 @@ use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use iced::futures::channel::mpsc::UnboundedSender;
 
 use crate::blocks::{self, BlockId, FinishedBlock};
+use crate::graphics;
 use crate::recorder;
 use crate::tap::{LoopEnd, TapPty};
 
@@ -43,6 +44,8 @@ pub struct TermOptions {
     /// a requested shape wins while it is active, and resetting it (`CSI 0 q`)
     /// returns to this default.
     pub default_cursor_shape: CursorShape,
+    /// Whether programs may show images (kitty graphics, Sixel), locally and over ssh.
+    pub images: graphics::PolicySetting,
 }
 
 impl Default for TermOptions {
@@ -50,6 +53,7 @@ impl Default for TermOptions {
         Self {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             default_cursor_shape: CursorShape::Block,
+            images: graphics::PolicySetting::default(),
         }
     }
 }
@@ -80,6 +84,8 @@ pub struct Listener {
     wakeup_pending: Arc<AtomicBool>,
     /// How the child ended, once it has (see `Session::exit`).
     exit: Arc<Mutex<Option<Option<i32>>>>,
+    /// The pane's images (whether Sixel is offered in the answer to DA1).
+    images: graphics::Shared,
 }
 
 impl Listener {
@@ -109,6 +115,13 @@ impl EventListener for Listener {
                     let _ = self.tx.unbounded_send((self.id, Event::Wakeup));
                 }
             }
+            // The core's answer to "which features?" (DA1): Sixel is announced (feature 4)
+            // where the pane shows images, as programs such as lsix look for it.
+            Event::PtyWrite(text) if text == DA1 && self.images.allowed_now() => {
+                let _ = self
+                    .tx
+                    .unbounded_send((self.id, Event::PtyWrite(DA1_SIXEL.to_owned())));
+            }
             other => {
                 // Only fails if the GUI has already shut down.
                 let _ = self.tx.unbounded_send((self.id, other));
@@ -116,6 +129,10 @@ impl EventListener for Listener {
         }
     }
 }
+
+/// The terminal core's answer to DA1, and the same with Sixel.
+const DA1: &str = "\x1b[?6c";
+const DA1_SIXEL: &str = "\x1b[?6;4c";
 
 /// Size of the grid in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +164,8 @@ pub struct Session {
     exit: Arc<Mutex<Option<Option<i32>>>>,
     /// The command blocks the shell integration reports (see `blocks.rs`).
     blocks: blocks::Shared,
+    /// The images programs showed (see `graphics/`).
+    images: graphics::Shared,
     /// Where the PTY reader hands its bytes while the output is recorded (see `recorder.rs`).
     recorder_slot: Arc<recorder::Slot>,
     /// The recording of this session's output, while one runs (or has ended by itself).
@@ -192,7 +211,7 @@ impl Session {
         options: TermOptions,
         extra_env: &[(String, String)],
     ) -> io::Result<Self> {
-        let (term, listener, wakeup_pending, exit) = new_term(id, size, tx, options);
+        let (term, listener, wakeup_pending, exit, images) = new_term(id, size, tx, options);
         let mut env = HashMap::from([
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
@@ -219,6 +238,8 @@ impl Session {
         let window_size = window_size(size, cell);
         let pty = tty::new(&pty_options, window_size, id)?;
         let child_pid = pty.child().id();
+        images.set_child(child_pid);
+        images.set_cell(cell.0, cell.1);
 
         let blocks = blocks::shared();
         blocks::lock(&blocks).set_scrollback(options.scrollback_lines);
@@ -231,6 +252,7 @@ impl Session {
             pty,
             term.clone(),
             blocks.clone(),
+            images.clone(),
             listener.clone(),
             recorder_slot.clone(),
             end,
@@ -254,6 +276,7 @@ impl Session {
             window_size,
             exit,
             blocks,
+            images,
             recorder_slot,
             recording: None,
             loop_ended: Some(loop_ended),
@@ -270,7 +293,7 @@ impl Session {
         tx: UnboundedSender<(PaneId, Event)>,
         options: TermOptions,
     ) -> Self {
-        let (term, _listener, wakeup_pending, exit) = new_term(id, size, tx, options);
+        let (term, _listener, wakeup_pending, exit, images) = new_term(id, size, tx, options);
         Self {
             term,
             io: None,
@@ -278,6 +301,7 @@ impl Session {
             window_size: window_size(size, cell),
             exit,
             blocks: blocks::shared(),
+            images,
             recorder_slot: recorder::Slot::new(|| {}),
             recording: None,
             loop_ended: None,
@@ -327,6 +351,18 @@ impl Session {
         let mut term = self.term.lock();
         term.set_options(options.config());
         blocks::lock(&self.blocks).set_scrollback(options.scrollback_lines);
+        drop(term);
+        self.images.set_policy(options.images);
+    }
+
+    /// The pane was opened for a host: its images follow the setting for ssh panes.
+    pub fn set_remote(&self, remote: bool) {
+        self.images.set_remote(remote);
+    }
+
+    /// The images of this session (lock order: the terminal first).
+    pub fn images(&self) -> &graphics::Shared {
+        &self.images
     }
 
     /// Whether this session's output can be recorded (it has a process).
@@ -476,15 +512,7 @@ impl Session {
     /// Reads `tpgid` from `/proc/<shell>/stat`, then `/proc/<tpgid>/cmdline`.
     /// `None` if the processes are gone or the files cannot be read.
     pub fn foreground_command(&self) -> Option<Vec<String>> {
-        let stat =
-            std::fs::read_to_string(format!("/proc/{}/stat", self.io.as_ref()?.child_pid)).ok()?;
-        let pgid = foreground_pgid(&stat)?;
-        let file = std::fs::File::open(format!("/proc/{pgid}/cmdline")).ok()?;
-        let mut raw = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CMDLINE_BYTES), &mut raw)
-            .ok()?;
-        let argv = split_cmdline(&raw);
-        (!argv.is_empty()).then_some(argv)
+        foreground_argv(self.io.as_ref()?.child_pid)
     }
 
     /// Current size in cells and pixels.
@@ -635,6 +663,7 @@ type NewTerm = (
     Listener,
     Arc<AtomicBool>,
     Arc<Mutex<Option<Option<i32>>>>,
+    graphics::Shared,
 );
 
 /// The terminal state with its listener, shared by running and idle sessions.
@@ -646,18 +675,20 @@ fn new_term(
 ) -> NewTerm {
     let wakeup_pending = Arc::new(AtomicBool::new(false));
     let exit = Arc::new(Mutex::new(None));
+    let images = graphics::Shared::new(options.images);
     let listener = Listener {
         id,
         tx,
         wakeup_pending: wakeup_pending.clone(),
         exit: exit.clone(),
+        images: images.clone(),
     };
     let term = Arc::new(FairMutex::new(Term::new(
         options.config(),
         &size,
         listener.clone(),
     )));
-    (term, listener, wakeup_pending, exit)
+    (term, listener, wakeup_pending, exit, images)
 }
 
 /// Environment variables of the startup notification (X11 or Wayland, xdg-activation).
@@ -682,6 +713,18 @@ pub fn clear_startup_env() {
 
 /// Upper bound for a foreground command line read from `/proc`.
 const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
+
+/// Command line of the foreground process group of the terminal whose shell is `child_pid`
+/// (see [`Session::foreground_command`]).
+pub fn foreground_argv(child_pid: u32) -> Option<Vec<String>> {
+    let stat = std::fs::read_to_string(format!("/proc/{child_pid}/stat")).ok()?;
+    let pgid = foreground_pgid(&stat)?;
+    let file = std::fs::File::open(format!("/proc/{pgid}/cmdline")).ok()?;
+    let mut raw = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CMDLINE_BYTES), &mut raw).ok()?;
+    let argv = split_cmdline(&raw);
+    (!argv.is_empty()).then_some(argv)
+}
 
 /// The `tpgid` field (foreground process group of the controlling terminal) of a
 /// `/proc/<pid>/stat` line. The command name in parentheses may contain spaces
@@ -1074,6 +1117,45 @@ mod tests {
 
         session.scroll(-1000);
         assert!(session.visible_text().contains("done"));
+    }
+
+    #[test]
+    fn sixel_is_announced_only_where_images_are_shown() {
+        let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 20,
+            lines: 5,
+        };
+        let session = Session::idle(1, size, (8, 16), tx, TermOptions::default());
+        let mut answer = |session: &Session| {
+            crate::blocks::tests::feed_session(session, "\x1b[c");
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .find_map(|(_, event)| match event {
+                    Event::PtyWrite(text) => Some(text),
+                    _ => None,
+                })
+                .expect("an answer")
+        };
+        assert_eq!(answer(&session), "\x1b[?6;4c");
+        // A pane of a host shows no images by default.
+        session.set_remote(true);
+        assert_eq!(answer(&session), "\x1b[?6c");
+        session.set_options(TermOptions {
+            images: graphics::PolicySetting {
+                local: true,
+                ssh: true,
+            },
+            ..TermOptions::default()
+        });
+        assert_eq!(answer(&session), "\x1b[?6;4c");
+        session.set_options(TermOptions {
+            images: graphics::PolicySetting {
+                local: false,
+                ssh: false,
+            },
+            ..TermOptions::default()
+        });
+        assert_eq!(answer(&session), "\x1b[?6c");
     }
 
     #[test]

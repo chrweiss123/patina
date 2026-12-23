@@ -403,6 +403,34 @@ is a hint, not a proof; the header row keeps its colours. Red after a typed
 `ssh` is a colour only: the confirmation before dangerous commands applies
 only to panes opened as live hosts (from the host list).
 
+## Images
+
+Programs can show pictures in a pane with the kitty graphics protocol or
+Sixel, for example `chafa -f kitty photo.png`, `img2sixel photo.png`,
+`timg -pk photo.png` or the previews of yazi. An image stands in the cells it
+covers: it scrolls with the text, goes into the history, and disappears where
+text overwrites it or the screen is cleared. Images are scaled with the font
+size; a window resize can cut them.
+
+**Settings, Terminal, Images** turns them off (`[terminal] images`). In panes
+of a host and in panes running `ssh` or `tsh` in the foreground they are off
+unless you turn on **Also in ssh panes** (`images_ssh`); mosh, docker or
+kubectl count as local.
+
+What is supported: kitty's direct transfer (`t=d`) of PNG, RGB and RGBA data,
+also zlib-compressed and in chunks, with display (`a=T`, `a=p` with `c`/`r`
+and `C=1`), query and delete. Files, temporary files and shared memory are
+refused (`t=f`, `t=t`, `t=s`), so a program can never make Patina read a
+file. Not supported: animation, Unicode placeholders, relative placements,
+source rectangles, iTerm2 images. Sixel: colours (RGB and HLS), repeats,
+raster size; unpainted pixels stay transparent, and the cursor ends up on the
+image's last row at its first column.
+
+Limits: images up to 4096 × 4096 pixels (16 MP, sides up to 10 000 px), 64 MiB
+of data per transfer, 128 MiB of images per pane and 320 MiB in total (the
+oldest images go first). Images are not kept in the session or in
+recordings.
+
 ## Recording output
 
 Right-click a pane and choose **Record output** (or run "Record output" from
@@ -1032,6 +1060,8 @@ cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
 highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
+images = true              # kitty graphics and Sixel images (see Images)
+images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
@@ -1229,6 +1259,10 @@ overridden under Settings, General, Language.
   question, live host guard, bracketed paste), a typed value can never add a
   line break or control character, they are stored in plain text (keep
   secrets out) and never logged (see [Snippets](#snippets)).
+- Images (kitty graphics, Sixel; see [Images](#images)) are decoded within
+  fixed limits on size and memory, only from data sent in the output (never
+  from a file or shared memory), and are off for ssh panes unless you turn
+  them on. Answers to programs are fixed texts with numbers.
 - The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
   is read from the screen text only; it colours the text and the header label and
   never triggers anything.

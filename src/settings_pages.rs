@@ -1168,6 +1168,23 @@ pub(crate) fn range_hint(min: u32, max: u32, whole: bool) -> String {
 // Terminal
 // ---------------------------------------------------------------------------
 
+/// Images in the terminal: on or off, and for ssh panes (only offered while images are on).
+fn image_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
+    let mut rows = vec![setting(
+        tr("Show images in the terminal (kitty graphics, Sixel)").to_owned(),
+        Some(tr("Only direct transfer; files and shared memory are refused. Limits: 4096×4096-pixel images (16 MP), 128 MiB per pane.").to_owned()),
+        switch(settings.terminal.images, Change::Images),
+    )];
+    if settings.terminal.images {
+        rows.push(setting(
+            tr("Also in ssh panes").to_owned(),
+            Some(tr("Panes of a host and panes with ssh or tsh in the foreground. Output from other machines is trusted less, so this is off unless you turn it on.").to_owned()),
+            switch(settings.terminal.images_ssh, Change::ImagesSsh),
+        ));
+    }
+    rows
+}
+
 pub fn terminal<'a>(
     settings: &'a Settings,
     edits: &'a Edits,
@@ -1213,6 +1230,7 @@ pub fn terminal<'a>(
             ],
         ),
         section(Some(tr("Scrollback and selection")), history),
+        section(Some(tr("Images")), image_rows(settings)),
         section(
             Some(tr("Shell")),
             vec![

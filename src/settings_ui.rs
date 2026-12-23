@@ -136,6 +136,10 @@ pub enum Change {
     CursorBlink(bool),
     ScrollbackLines(u32),
     CopyOnSelect(bool),
+    /// Programs may show images (kitty graphics, Sixel) ...
+    Images(bool),
+    /// ... also in ssh panes.
+    ImagesSsh(bool),
     /// The prompt's `user@host` in bold colour and in the pane's header row.
     HighlightUserHost(bool),
     ShellIntegration(bool),
@@ -192,6 +196,8 @@ impl Change {
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
+            Change::Images(value) => settings.terminal.images = value,
+            Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
@@ -949,6 +955,14 @@ mod tests {
             (
                 Change::CopyOnSelect(true),
                 Box::new(|s| s.terminal.copy_on_select = true),
+            ),
+            (
+                Change::Images(false),
+                Box::new(|s| s.terminal.images = false),
+            ),
+            (
+                Change::ImagesSsh(true),
+                Box::new(|s| s.terminal.images_ssh = true),
             ),
             (
                 Change::HighlightUserHost(false),

@@ -15,6 +15,11 @@
 //! The scanner also follows synchronized updates (DEC mode 2026, exactly `CSI ? 2026 h` and
 //! `CSI ? 2026 l`, the forms the terminal core's parser acts on inside an update): while one is
 //! open, the core holds the bytes back, so the tap must not record a mark there (see `tap.rs`).
+//!
+//! It is the one scanner of the PTY tap: it also finds image commands (kitty graphics in
+//! `ESC _ G … ESC \`, Sixel in `ESC P … q … ESC \`) and hands their bodies to the pane's
+//! `graphics::Receiver`; a finished command is a cut like a mark ([`Found::Graphics`]). The
+//! boundaries follow the terminal core's parser (vte), so both agree where a sequence ends.
 
 /// Longest sequence body (after `ESC ] 133 ;`) that is looked at; longer ones are ignored.
 pub const MAX_BODY: usize = 96;
@@ -35,6 +40,13 @@ pub enum Mark {
     Finished(Option<i32>),
 }
 
+/// What the scanner found: a mark, or a finished image command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    Mark(Mark),
+    Graphics(crate::graphics::Cut),
+}
+
 /// What has been seen of a sequence so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -50,6 +62,18 @@ enum State {
     BodyEsc,
     /// After `ESC [`: this many bytes of `?2026` matched.
     Sync(u8),
+    /// After `ESC _` (an APC string; `G` makes it a kitty graphics command).
+    ApcFirst,
+    /// Inside the body of a kitty graphics command.
+    Apc,
+    /// After an ESC inside it.
+    ApcEsc,
+    /// After `ESC P`: the parameters of a DCS string (`q` makes it Sixel).
+    DcsParams,
+    /// Inside the data of a Sixel image.
+    Sixel,
+    /// After an ESC inside it.
+    SixelEsc,
 }
 
 /// The bytes after `ESC ]` that make an OSC 133 sequence.
@@ -63,6 +87,8 @@ const SYNC_PREFIX: &[u8; 5] = b"?2026";
 pub struct Scanner {
     state: State,
     body: Vec<u8>,
+    /// Where image commands go (images are never accepted without a pane's settings).
+    images: crate::graphics::Receiver,
     /// Inside a synchronized update, as far as the bytes scanned tell.
     sync: bool,
     /// A `CSI ? 2026 h` was scanned since `take_sync_begun` was last called.
@@ -74,6 +100,7 @@ impl Default for Scanner {
         Self {
             state: State::Ground,
             body: Vec::with_capacity(MAX_BODY),
+            images: crate::graphics::Receiver::new(None),
             sync: false,
             sync_begun: false,
         }
@@ -83,6 +110,20 @@ impl Default for Scanner {
 impl Scanner {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A scanner that also finds image commands for the pane `images` belongs to.
+    pub fn with_images(images: crate::graphics::Shared) -> Self {
+        Self {
+            images: crate::graphics::Receiver::new(Some(images)),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(any(test, fuzzing))]
+    /// Bytes held for image commands in progress (for tests and measurements).
+    pub fn pending_image_bytes(&self) -> usize {
+        self.images.pending_bytes()
     }
 
     /// Whether a synchronized update is open after the bytes scanned so far (for a mark: right
@@ -105,25 +146,133 @@ impl Scanner {
     /// valid mark. Returns the offset just after its terminator and the mark;
     /// the rest of `bytes` has not been looked at, call again with it. `None`:
     /// no complete mark in `bytes` (an unfinished sequence is remembered).
+    /// Image commands are passed over (a scanner made by `new` never finds any).
+    #[cfg(test)]
     pub fn scan(&mut self, bytes: &[u8]) -> Option<(usize, Mark)> {
+        let mut offset = 0;
+        loop {
+            let (end, found) = self.scan_found(&bytes[offset..])?;
+            offset += end;
+            if let Found::Mark(mark) = found {
+                return Some((offset, mark));
+            }
+        }
+    }
+
+    /// Like `scan`, for marks and finished image commands.
+    pub fn scan_found(&mut self, bytes: &[u8]) -> Option<(usize, Found)> {
         let mut i = 0;
         while i < bytes.len() {
-            if self.state == State::Ground {
-                // The common case: skip to the next ESC.
-                i += memchr::memchr(0x1b, &bytes[i..])? + 1;
-                self.state = State::Esc;
-                continue;
+            match self.state {
+                State::Ground => {
+                    // The common case: skip to the next ESC.
+                    i += memchr::memchr(0x1b, &bytes[i..])? + 1;
+                    self.state = State::Esc;
+                    continue;
+                }
+                State::Apc => {
+                    let rest = &bytes[i..];
+                    let end = memchr::memchr3(0x1b, 0x18, 0x1a, rest).unwrap_or(rest.len());
+                    self.images.apc_data(&rest[..end]);
+                    i += end;
+                    let &byte = bytes.get(i)?;
+                    i += 1;
+                    if byte == 0x1b {
+                        self.state = State::ApcEsc;
+                    } else {
+                        // CAN or SUB: the command is cancelled.
+                        self.images.apc_abort();
+                        self.state = State::Ground;
+                    }
+                    continue;
+                }
+                State::Sixel => {
+                    let rest = &bytes[i..];
+                    let end = rest
+                        .iter()
+                        .position(|&b| matches!(b, 0x18 | 0x1a | 0x1b | 0x9c))
+                        .unwrap_or(rest.len());
+                    self.images.sixel_data(&rest[..end]);
+                    i += end;
+                    let &byte = bytes.get(i)?;
+                    i += 1;
+                    match byte {
+                        0x1b => self.state = State::SixelEsc,
+                        0x9c => {
+                            self.state = State::Ground;
+                            if let Some(cut) = self.images.sixel_end() {
+                                return Some((i, Found::Graphics(cut)));
+                            }
+                        }
+                        _ => {
+                            self.images.sixel_abort();
+                            self.state = State::Ground;
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
             }
             let byte = bytes[i];
             i += 1;
             match self.state {
-                State::Ground => unreachable!("handled above"),
+                State::Ground | State::Apc | State::Sixel => unreachable!("handled above"),
                 State::Esc => {
                     self.state = match byte {
                         b']' => State::Prefix(0),
                         b'[' => State::Sync(0),
-                        0x1b => State::Esc,
+                        b'_' => State::ApcFirst,
+                        b'P' => State::DcsParams,
+                        // The core's parser stays in the escape for these (and executes the
+                        // control characters).
+                        0x1b | 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => State::Esc,
                         _ => State::Ground,
+                    }
+                }
+                State::ApcFirst => {
+                    self.state = match byte {
+                        b'G' if self.images.apc_start() => State::Apc,
+                        0x1b => State::Esc,
+                        // Any other APC string is skipped by the core up to the next ESC.
+                        _ => State::Ground,
+                    }
+                }
+                State::ApcEsc => {
+                    if byte == b'\\' {
+                        self.state = State::Ground;
+                        if let Some(cut) = self.images.apc_end() {
+                            return Some((i, Found::Graphics(cut)));
+                        }
+                    } else {
+                        // No string terminator: the core takes it as a new escape sequence.
+                        self.images.apc_abort();
+                        self.state = State::Esc;
+                        i -= 1;
+                    }
+                }
+                State::DcsParams => {
+                    self.state = match byte {
+                        b'0'..=b'9' | b';' => State::DcsParams,
+                        b'q' if self.images.sixel_start() => State::Sixel,
+                        // Ignored by the core's parser here.
+                        0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => State::DcsParams,
+                        0x1b => State::Esc,
+                        // Another DCS string (with intermediates, such as DECRQSS and
+                        // XTGETTCAP), or Sixel while images are off: skipped up to the next ESC.
+                        _ => State::Ground,
+                    }
+                }
+                State::SixelEsc => {
+                    // The core ends the string at the ESC whatever follows.
+                    let cut = self.images.sixel_end();
+                    if byte == b'\\' {
+                        self.state = State::Ground;
+                    } else {
+                        self.state = State::Esc;
+                        i -= 1;
+                    }
+                    if let Some(cut) = cut {
+                        return Some((i, Found::Graphics(cut)));
                     }
                 }
                 State::Sync(matched) if usize::from(matched) == SYNC_PREFIX.len() => {
@@ -168,7 +317,7 @@ impl Scanner {
                     0x07 => {
                         self.state = State::Ground;
                         if let Some(mark) = parse(&self.body) {
-                            return Some((i, mark));
+                            return Some((i, Found::Mark(mark)));
                         }
                     }
                     0x1b => self.state = State::BodyEsc,
@@ -176,18 +325,18 @@ impl Scanner {
                     0x20..=0x7e if self.body.len() < MAX_BODY => self.body.push(byte),
                     _ => self.state = State::Ground,
                 },
-                State::BodyEsc => match byte {
-                    b'\\' => {
+                State::BodyEsc => {
+                    if byte == b'\\' {
                         self.state = State::Ground;
                         if let Some(mark) = parse(&self.body) {
-                            return Some((i, mark));
+                            return Some((i, Found::Mark(mark)));
                         }
+                    } else {
+                        // An ESC that ends the body starts the next escape sequence.
+                        self.state = State::Esc;
+                        i -= 1;
                     }
-                    0x1b => self.state = State::Esc,
-                    // An ESC that ends the body may start a CSI sequence.
-                    b'[' => self.state = State::Sync(0),
-                    _ => self.state = State::Ground,
-                },
+                }
             }
         }
         None
