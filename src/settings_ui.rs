@@ -2119,7 +2119,8 @@ mod tests {
                 "Hosts & Broadcast",
                 "Extras",
                 "Keyboard shortcuts",
-                "Plugins"
+                "Plugins",
+                "Export & Import"
             ]
         );
     }
