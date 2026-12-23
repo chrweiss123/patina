@@ -17,8 +17,9 @@ pub mod trust;
 pub mod fixtures;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use crate::i18n::tr;
+use crate::i18n::{fill, tr};
 
 /// At most this many plugins are installed (and listed).
 pub const MAX_INSTALLED: usize = 32;
@@ -150,6 +151,66 @@ pub fn plugins_dir(data_dir: &Path) -> PathBuf {
 /// The remembered signing keys (trust on first use).
 pub fn keys_path(data_dir: &Path) -> PathBuf {
     data_dir.join("plugin-keys.toml")
+}
+
+/// Why a call into a plugin gave no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallError {
+    /// Too many calls are waiting; this one was not queued.
+    Busy,
+    /// The plugin runtime is not running (any more).
+    Stopped,
+    /// No answer in time (the call may still finish; its answer is dropped).
+    Timeout,
+    /// The plugin is not loaded.
+    NotLoaded,
+    /// The call used up its computing budget.
+    OutOfFuel,
+    /// The plugin stopped with an error (a WebAssembly trap or a failed instantiation).
+    Trap(String),
+    /// The plugin answered something that breaks the rules (size, place, format).
+    BadOutput(String),
+    /// The runtime itself failed during the call (an internal error, not the plugin's).
+    Crashed,
+}
+
+impl CallError {
+    /// Whether the plugin is to blame: these count towards suspending it.
+    pub fn is_plugin_failure(&self) -> bool {
+        matches!(
+            self,
+            CallError::Timeout
+                | CallError::OutOfFuel
+                | CallError::Trap(_)
+                | CallError::BadOutput(_)
+        )
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            CallError::Busy => tr("The plugin is busy.").to_owned(),
+            CallError::Stopped => tr("The plugin runtime is not running.").to_owned(),
+            CallError::Timeout => tr("The plugin did not answer in time.").to_owned(),
+            CallError::NotLoaded => tr("The plugin is not loaded.").to_owned(),
+            CallError::OutOfFuel => tr("The plugin worked too long and was stopped.").to_owned(),
+            CallError::Trap(detail) => fill(
+                tr("The plugin failed: {error}"),
+                &[("error", &shown(detail, 120))],
+            ),
+            CallError::BadOutput(detail) => fill(
+                tr("The plugin gave an invalid answer: {error}"),
+                &[("error", &shown(detail, 120))],
+            ),
+            CallError::Crashed => tr("The plugin runtime hit an internal error.").to_owned(),
+        }
+    }
+}
+
+/// Calls into plugins (the runtime in `plugin_rt.rs`; tests use fakes). Blocking: never called
+/// on the UI thread.
+pub trait Caller: Send + Sync {
+    /// Calls `plugin` with the request `input` (JSON) and waits at most `timeout` for its answer.
+    fn call(&self, plugin: &str, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>, CallError>;
 }
 
 /// A one-line text from a plugin for the UI: hidden characters removed, at most `max` characters.

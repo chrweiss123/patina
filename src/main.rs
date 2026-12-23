@@ -58,6 +58,8 @@ mod picker;
     reason = "wired into the app step by step (plugin runtime, then the app glue)"
 )]
 mod plugin;
+#[allow(dead_code, reason = "used by the app glue (next step)")]
+mod plugin_rt;
 mod portal;
 mod profile_menu;
 mod profiles;

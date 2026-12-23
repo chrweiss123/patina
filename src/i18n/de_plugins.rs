@@ -103,4 +103,62 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("not a folder", "kein Ordner"),
     ("{file} is missing", "{file} fehlt"),
     ("{name}: not a plugin folder", "{name}: kein Plugin-Ordner"),
+    // The runtime
+    ("The plugin is busy.", "Das Plugin ist beschäftigt."),
+    (
+        "The plugin runtime is not running.",
+        "Die Plugin-Laufzeit läuft nicht.",
+    ),
+    (
+        "The plugin did not answer in time.",
+        "Das Plugin hat nicht rechtzeitig geantwortet.",
+    ),
+    ("The plugin is not loaded.", "Das Plugin ist nicht geladen."),
+    (
+        "The plugin worked too long and was stopped.",
+        "Das Plugin hat zu lange gerechnet und wurde gestoppt.",
+    ),
+    (
+        "The plugin failed: {error}",
+        "Das Plugin ist gescheitert: {error}",
+    ),
+    (
+        "The plugin gave an invalid answer: {error}",
+        "Das Plugin hat ungültig geantwortet: {error}",
+    ),
+    (
+        "The plugin runtime hit an internal error.",
+        "Die Plugin-Laufzeit hatte einen internen Fehler.",
+    ),
+    (
+        "The plugin cannot be compiled: {error}",
+        "Das Plugin lässt sich nicht übersetzen: {error}",
+    ),
+    (
+        "The plugin has no function “{name}” of the right kind.",
+        "Dem Plugin fehlt eine passende Funktion „{name}“.",
+    ),
+    (
+        "The plugin has no memory of the right kind.",
+        "Dem Plugin fehlt ein passender Speicher.",
+    ),
+    (
+        "The plugin imports functions from the host, which plugins may not.",
+        "Das Plugin importiert Funktionen vom Host, das dürfen Plugins nicht.",
+    ),
+    ("no memory", "kein Speicher"),
+    ("the request is too large", "die Anfrage ist zu groß"),
+    (
+        "patina_alloc gave no memory",
+        "patina_alloc hat keinen Speicher geliefert",
+    ),
+    (
+        "patina_alloc gave memory outside the module",
+        "patina_alloc hat Speicher außerhalb des Moduls geliefert",
+    ),
+    ("the answer is too large", "die Antwort ist zu groß"),
+    (
+        "the answer lies outside the module's memory",
+        "die Antwort liegt außerhalb des Modulspeichers",
+    ),
 ];

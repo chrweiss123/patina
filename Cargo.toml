@@ -7,6 +7,8 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/chrweiss123/patina"
 readme = "README.md"
 publish = false
+# examples/plugins is a workspace of its own (plugins built for WebAssembly), not examples of Patina.
+autoexamples = false
 
 [dependencies]
 # Default features off: no D-Bus theme detection, only what is needed
@@ -50,6 +52,16 @@ x11rb = { version = "=0.13.2", default-features = false, features = ["randr"] }
 # Already in the tree through wgpu; loads NVIDIA's NVML on demand for the GPU values of the
 # performance meter (meter/nvml.rs).
 libloading = "0.8.9"
+# The sandbox for plugins (plugin_rt.rs only; not in the fuzz crate). Wasmtime directly rather
+# than Extism: no WASI, no host functions, fuel and memory limits from wasmtime itself, fewer
+# crates. Version 36 is a long-term support release (security fixes until 2027) whose minimum
+# Rust version (1.86) suits the pinned toolchain. Only the Cranelift compiler and the runtime: no
+# WAT text format, cache, async, GC, threads, component model or profiling.
+wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "runtime", "std"] }
+
+[dev-dependencies]
+# Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.
+wat = "~1.236.1"
 
 # Lint level, the same for local runs and CI (where warnings are errors): clippy's default
 # groups plus a few cheap extra checks. Exceptions only on the smallest item, with a reason.

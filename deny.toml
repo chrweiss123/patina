@@ -35,6 +35,9 @@ ignore = [
 # listed. GPL-3.0-or-later is Patina's own licence.
 allow = [
     "Apache-2.0",
+    # Wasmtime, Cranelift and wasm-tools (the plugin sandbox). Apache-2.0 is compatible with
+    # GPL-3.0; the LLVM exception only removes conditions (for code compiled from it).
+    "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "CC0-1.0",

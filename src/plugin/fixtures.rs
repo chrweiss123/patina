@@ -68,3 +68,48 @@ pub fn manifest(name: &str, rights: &[&str], commands: &[&str]) -> String {
     }
     text
 }
+
+/// A WebAssembly string literal of `bytes` (every byte escaped).
+fn wat_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("\\{b:02x}")).collect()
+}
+
+/// A plugin module that answers every call with `answer` (a test plugin for any right: the
+/// answer decides what it does). Memory: 4 pages; requests are written from offset 64 KiB.
+pub fn answer_wasm(answer: &str) -> Vec<u8> {
+    wat::parse_str(format!(
+        r#"(module
+            (memory (export "memory") 4)
+            (global $next (mut i32) (i32.const 65536))
+            (data (i32.const 16) "{data}")
+            (func (export "patina_alloc") (param $len i32) (result i32)
+                (local $p i32)
+                (local.set $p (global.get $next))
+                (global.set $next (i32.add (global.get $next) (local.get $len)))
+                (local.get $p))
+            (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
+                (i64.or (i64.shl (i64.const 16) (i64.const 32)) (i64.const {len}))))"#,
+        data = wat_bytes(answer.as_bytes()),
+        len = answer.len()
+    ))
+    .expect("valid test module")
+}
+
+/// A plugin module that answers with the request itself.
+pub fn echo_wasm() -> Vec<u8> {
+    wat::parse_str(
+        r#"(module
+            (memory (export "memory") 4)
+            (global $next (mut i32) (i32.const 1024))
+            (func (export "patina_alloc") (param $len i32) (result i32)
+                (local $p i32)
+                (local.set $p (global.get $next))
+                (global.set $next (i32.add (global.get $next) (local.get $len)))
+                (local.get $p))
+            (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
+                (i64.or
+                    (i64.shl (i64.extend_i32_u (local.get $ptr)) (i64.const 32))
+                    (i64.extend_i32_u (local.get $len)))))"#,
+    )
+    .expect("valid test module")
+}
