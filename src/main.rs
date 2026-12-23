@@ -102,6 +102,8 @@ mod ticker;
 mod tip;
 mod titlebar;
 mod toast;
+#[allow(dead_code, reason = "wired into the settings by the next steps")]
+mod transfer;
 mod updater;
 mod urlhost;
 mod userhost;

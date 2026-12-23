@@ -200,3 +200,8 @@ fn plugin_manifest() {
 fn plugin_output() {
     run("plugin_output", patina_fuzz::plugin_output);
 }
+
+#[test]
+fn export_file() {
+    run("export_file", patina_fuzz::export_file);
+}

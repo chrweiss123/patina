@@ -108,6 +108,7 @@ mod patina {
     pub mod tip;
     pub mod titlebar;
     pub mod toast;
+    pub mod transfer;
     pub mod updater;
     pub mod urlhost;
     pub mod userhost;
@@ -118,6 +119,7 @@ mod patina {
 
 pub(crate) use patina::*;
 
+mod export;
 mod files;
 mod images;
 mod input;
@@ -125,6 +127,7 @@ mod plugin_files;
 mod readings;
 mod stream;
 
+pub use export::export_file;
 pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};

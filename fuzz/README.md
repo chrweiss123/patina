@@ -24,6 +24,7 @@ Targets:
 - `plugin_archive`: `.patina-plugin` files (the ustar subset) and the manifest inside: only the allowed member names, sizes within the limits, signature files all or none
 - `plugin_manifest`: `manifest.toml` of a plugin: accepted manifests have a safe name, unique command ids, one-line texts without hidden characters and known rights
 - `plugin_output`: The JSON answers of plugins for every kind of call: hosts are valid ssh targets, snippets never press Enter and keep the snippet limits, few actions, text to send has no control characters, a status call never sends
+- `export_file`: `.patina-export` files (Settings → Export & Import): only the allowed member names, sizes and counts, a description that matches the content, written back to the same content
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no

@@ -44,7 +44,7 @@ use crate::i18n::{fill, tr};
 const FILE_NAME: &str = "hosts.toml";
 /// The first line of the file as Patina writes it.
 const HEADER: &str = "# Patina host lists. Written by Patina; comments are not kept.";
-const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Longest list name, in characters.
 pub const MAX_NAME_CHARS: usize = 100;
 /// Most hosts in one list.
