@@ -24,6 +24,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod hidden;
+use hidden::hidden;
+
 /// The plugin API version this crate speaks (`api` in the manifest and in every request).
 pub const API: u32 = 1;
 /// The most actions one answer may hold.
@@ -257,18 +260,6 @@ pub fn sendable(text: &str) -> Option<String> {
     (!out.trim().is_empty()).then_some(out)
 }
 
-/// Characters that change the order or the visibility of text (bidi controls, zero-width marks).
-fn hidden(c: char) -> bool {
-    matches!(
-        c,
-        '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{FEFF}'
-    )
-}
-
 /// Runs `handler` on the request JSON `input` and returns the answer JSON. A request that cannot
 /// be read gets an error answer; an answer that would be too large becomes one, too.
 pub fn handle(input: &[u8], handler: fn(&Request) -> Response) -> Vec<u8> {
@@ -418,6 +409,11 @@ mod tests {
             Some("a[31mb\tcd")
         );
         assert_eq!(sendable("\u{1b}\u{7}  "), None);
+        // Every character Patina refuses goes, also the rarer ones.
+        assert_eq!(
+            sendable("a\u{61C}b\u{180E}c\u{206A}d\u{2065}e").as_deref(),
+            Some("abcde")
+        );
         let long = "ä".repeat(MAX_SEND);
         let cut = sendable(&long).unwrap();
         assert!(cut.len() <= MAX_SEND && cut.chars().all(|c| c == 'ä'));

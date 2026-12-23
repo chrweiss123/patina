@@ -422,9 +422,28 @@ fn snippets_of(raw: Vec<serde_json::Value>) -> Output {
     }
 }
 
+/// The SDK's copy of the characters a send may not hold (examples/plugins/sdk), checked below.
+#[cfg(test)]
+#[path = "../../examples/plugins/sdk/src/hidden.rs"]
+mod sdk_hidden;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plugin built with the SDK cleans its text with the SDK's set; if that set missed a
+    /// character Patina refuses, the whole answer would be refused and the plugin suspended.
+    #[test]
+    fn the_sdk_removes_exactly_the_characters_a_send_may_not_hold() {
+        for c in (0..=0x10_FFFF).filter_map(char::from_u32) {
+            assert_eq!(
+                sdk_hidden::hidden(c),
+                crate::cleantext::is_invisible_format(c),
+                "U+{:04X}",
+                c as u32
+            );
+        }
+    }
 
     fn parse(call: &Call, json: &str) -> Result<Output, OutputError> {
         parse_output(call, json.as_bytes(), "demo", "Demo")
