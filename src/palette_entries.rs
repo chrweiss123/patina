@@ -265,7 +265,23 @@ pub struct Snapshot<'a> {
     pub broadcast: BroadcastState,
     /// The saved broadcast selections, in the user's order.
     pub saved_selections: Vec<SelectionInfo>,
+    /// The broadcast history, newest first.
+    pub broadcast_history: Vec<HistoryInfo>,
 }
+
+/// A command of the broadcast history as its palette entry shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryInfo {
+    /// The entry's number (see `broadcast_history::Entry::seq`).
+    pub seq: u64,
+    pub command: String,
+    /// "19:49 · 6 hosts".
+    pub detail: String,
+}
+
+/// The ID prefix of the broadcast history's entries: they are left out of the "recently
+/// used" order (the history has its own).
+pub const HISTORY_ID_PREFIX: &str = "broadcast:history:";
 
 /// A saved broadcast selection as its palette entry shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -597,6 +613,25 @@ fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             hint: Some(selection.summary.clone()),
             shortcut: None,
             command: Command::BroadcastSelection(selection.name.clone()),
+        });
+    }
+    for entry in &snapshot.broadcast_history {
+        let command = plain(&entry.command);
+        let title = |language| {
+            i18n::fill(
+                tr_in(language, "Broadcast history: {command}"),
+                &[("command", &command)],
+            )
+        };
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: format!("{HISTORY_ID_PREFIX}{}", entry.seq),
+            kind: Kind::Broadcast,
+            title: title(i18n::language()),
+            alt_title: Some(title(other)),
+            hint: Some(entry.detail.clone()),
+            shortcut: None,
+            command: Command::Broadcast(crate::broadcast_menu::Choice::Recall(entry.seq)),
         });
     }
 }
@@ -1024,6 +1059,7 @@ mod tests {
             tab: TabState::default(),
             broadcast: BroadcastState::default(),
             saved_selections: Vec::new(),
+            broadcast_history: Vec::new(),
         }
     }
 
@@ -1386,6 +1422,23 @@ mod tests {
             entry.command,
             Command::BroadcastSelection("DNS live".into())
         );
+        // One entry per command of the broadcast history: it fills the input line again.
+        let entries = build(&Snapshot {
+            broadcast_history: vec![HistoryInfo {
+                seq: 7,
+                command: "systemctl status\nnginx".into(),
+                detail: "19:49 · 6 hosts".into(),
+            }],
+            ..snapshot(&keymap)
+        });
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == "broadcast:history:7")
+            .expect("the history's entry");
+        assert!(entry.id.starts_with(HISTORY_ID_PREFIX));
+        assert_eq!(entry.title, "Broadcast history: systemctl status nginx");
+        assert_eq!(entry.hint.as_deref(), Some("19:49 · 6 hosts"));
+        assert_eq!(entry.command, Command::Broadcast(Choice::Recall(7)));
     }
 
     #[test]

@@ -46,6 +46,9 @@ pub enum Choice {
     Save,
     /// The saved selections in the settings.
     Manage,
+    /// Put the command of the broadcast history entry with this number into the input line
+    /// (never sends it).
+    Recall(u64),
 }
 
 /// Most saved selections the menu lists (the palette has them all).
@@ -59,6 +62,19 @@ pub struct Saved {
     pub detail: String,
     /// One of them is live.
     pub live: bool,
+}
+
+/// Most commands of the broadcast history the menu lists (the palette has them all).
+pub const MAX_RECENT_ROWS: usize = 5;
+
+/// A command of the broadcast history, as its row shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recent {
+    pub label: String,
+    /// When, and to how many hosts.
+    pub detail: String,
+    /// The entry's number (see `broadcast_history::Entry::seq`).
+    pub seq: u64,
 }
 
 /// A member of the running broadcast, as its row shows it.
@@ -84,6 +100,8 @@ pub struct Context {
     pub members: Option<Vec<Member>>,
     /// The saved selections (offered while the tab has no broadcast).
     pub saved: Vec<Saved>,
+    /// The newest commands of the broadcast history.
+    pub recent: Vec<Recent>,
 }
 
 /// A row of the menu: a heading (no choice) or something to choose.
@@ -157,6 +175,7 @@ pub fn rows(context: &Context) -> Vec<Row> {
             Choice::Click,
         ));
         saved_rows(&context.saved, &mut rows);
+        recent_rows(&context.recent, &mut rows);
         return rows;
     };
     let receiving = members.iter().filter(|member| !member.excluded).count();
@@ -189,6 +208,7 @@ pub fn rows(context: &Context) -> Vec<Row> {
         String::new(),
         Choice::Save,
     ));
+    recent_rows(&context.recent, &mut rows);
     rows.push(Row::choice(
         tr("Stop broadcast"),
         String::new(),
@@ -228,6 +248,20 @@ fn saved_rows(saved: &[Saved], rows: &mut Vec<Row>) {
         String::new(),
         Choice::Manage,
     ));
+}
+
+fn recent_rows(recent: &[Recent], rows: &mut Vec<Row>) {
+    if recent.is_empty() {
+        return;
+    }
+    rows.push(Row::heading(tr("Recent commands").to_owned()));
+    rows.extend(recent.iter().take(MAX_RECENT_ROWS).map(|recent| Row {
+        label: recent.label.clone(),
+        detail: recent.detail.clone(),
+        live: false,
+        checked: None,
+        choice: Some(Choice::Recall(recent.seq)),
+    }));
 }
 
 /// The row the menu opens on: what the button did before it opened a menu. Without a
@@ -569,7 +603,7 @@ mod tests {
             tab_panes: 1,
             group_panes: Some(13),
             members: None,
-            saved: Vec::new(),
+            ..Context::default()
         };
         let built = rows(&grouped);
         assert_eq!(
@@ -598,7 +632,7 @@ mod tests {
             tab_panes: 2,
             group_panes: None,
             members: Some(vec![member(1, false), member(2, true), member(3, false)]),
-            saved: Vec::new(),
+            ..Context::default()
         };
         let built = rows(&context);
         assert_eq!(
@@ -670,7 +704,7 @@ mod tests {
             tab_panes: 12,
             group_panes: Some(40),
             members: Some(members),
-            saved: Vec::new(),
+            ..Context::default()
         };
         let mut state = State::new(Point::new(500.0, 40.0), &context, Some(RingId(1)));
         assert_eq!(state.rows.len(), 45);
@@ -737,6 +771,45 @@ mod tests {
     }
 
     #[test]
+    fn recent_commands_are_offered_with_and_without_a_broadcast() {
+        let recent: Vec<Recent> = (0..7)
+            .map(|seq| Recent {
+                label: format!("cmd{seq}"),
+                detail: "19:49 · 6 hosts".into(),
+                seq,
+            })
+            .collect();
+        let off = Context {
+            tab_panes: 2,
+            recent: recent.clone(),
+            ..Context::default()
+        };
+        let built = rows(&off);
+        assert_eq!(built.len(), 3 + 1 + MAX_RECENT_ROWS);
+        assert_eq!(built[3].label, "Recent commands");
+        assert_eq!(built[3].choice, None);
+        assert_eq!(built[4].choice, Some(Choice::Recall(0)));
+        assert_eq!(built[4].detail, "19:49 · 6 hosts");
+        assert_eq!(built[8].choice, Some(Choice::Recall(4)));
+        assert_eq!(default_row(&built), Some(0));
+        // With a broadcast they come before "Stop broadcast", which stays the default.
+        let on = Context {
+            members: Some(vec![member(1, false)]),
+            ..off
+        };
+        let built = rows(&on);
+        let stop = built.len() - 1;
+        assert_eq!(built[stop].choice, Some(Choice::Stop));
+        assert_eq!(built[stop - 1].choice, Some(Choice::Recall(4)));
+        assert_eq!(built[stop - 6].label, "Recent commands");
+        assert_eq!(default_row(&built), Some(stop));
+        // An empty history: no heading.
+        assert!(!rows(&Context::default())
+            .iter()
+            .any(|row| row.label == "Recent commands"));
+    }
+
+    #[test]
     fn its_texts_have_german_translations() {
         for source in [
             include_str!("broadcast_menu.rs"),
@@ -746,6 +819,7 @@ mod tests {
             include_str!("broadcast_saved.rs"),
             include_str!("broadcast_save.rs"),
             include_str!("settings_selections.rs"),
+            include_str!("broadcast_history.rs"),
         ] {
             let source = crate::i18n::tests::join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {

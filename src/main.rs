@@ -8,6 +8,7 @@ mod boxdraw;
 mod broadcast;
 mod broadcast_app;
 mod broadcast_filter;
+mod broadcast_history;
 mod broadcast_menu;
 mod broadcast_pick;
 mod broadcast_save;
@@ -856,6 +857,8 @@ struct App {
     selections: broadcast_saved::Store,
     /// The patterns typed for a broadcast in its selection, to prefill "Save selection…".
     ring_patterns: HashMap<broadcast::RingId, Vec<String>>,
+    /// The commands sent with the broadcast input line (see `broadcast_history.rs`).
+    broadcast_history: broadcast_history::History,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -1398,6 +1401,12 @@ impl App {
         let (selections, selection_notices) =
             broadcast_saved::Store::open(broadcast_saved::default_path());
         notices.extend(selection_notices);
+        // The broadcast history: in memory, from its file only if the setting asks for one.
+        let (broadcast_history, history_notices) = broadcast_history::History::open(
+            broadcast_history::default_path(),
+            settings.broadcast.history_file,
+        );
+        notices.extend(history_notices);
         notices.truncate(MAX_NOTICES);
         apply_language(settings.general.language);
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
@@ -1470,6 +1479,7 @@ impl App {
             pick_click: None,
             selections,
             ring_patterns: HashMap::new(),
+            broadcast_history,
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
@@ -4110,6 +4120,7 @@ impl App {
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
         self.sync_meter();
+        self.sync_history_file();
         logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
         let size = self.settings.appearance.font_size;
@@ -6664,6 +6675,8 @@ impl App {
     /// Writes input to the given panes (in any window), without any checks. Each pane's line
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
+        let input_line = matches!(origin, Origin::InputLine(_));
+        let mut reached = Vec::new();
         for id in targets {
             let Some(pane) = self
                 .any_pane_mut(*id)
@@ -6671,6 +6684,9 @@ impl App {
             else {
                 continue;
             };
+            if input_line {
+                reached.push(*id);
+            }
             let data = match origin {
                 Origin::Paste(_) => {
                     keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode())
@@ -6704,6 +6720,10 @@ impl App {
             pane.session.scroll_to_bottom();
             pane.session.write(data);
             pane.cache.clear();
+        }
+        // The input line's commands go into the broadcast history once they really went out.
+        if input_line {
+            self.remember_command(&reached, bytes);
         }
     }
 
@@ -7666,6 +7686,7 @@ impl App {
                     summary: selection.summary(),
                 })
                 .collect(),
+            broadcast_history: self.palette_history(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -7818,7 +7839,10 @@ impl App {
             self.w.palette = Some(state);
             return Task::batch([focus, top]);
         }
-        self.palette_mru.touch(&id);
+        // The broadcast history has its own order (newest first).
+        if !id.starts_with(palette_entries::HISTORY_ID_PREFIX) {
+            self.palette_mru.touch(&id);
+        }
         self.run_command(command)
     }
 

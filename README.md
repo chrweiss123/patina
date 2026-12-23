@@ -811,11 +811,13 @@ Enter chooses, Esc closes it:
   panes…" and "Click panes in the window…" (see
   [Choosing panes for a broadcast](#choosing-panes-for-a-broadcast)).
   Enter right away starts the group's broadcast in a group tab and the tab's
-  otherwise.
+  otherwise. Below come your saved selections and the recent commands of the
+  input line (see
+  [Saved selections and the broadcast history](#saved-selections-and-the-broadcast-history)).
 - While a broadcast is on, it shows "Broadcast to 3 of 4 panes", one check
   box per pane (Space or Enter leaves a pane out or takes it back in; the menu
-  stays open), "Add more panes…", "Click panes…" and "Stop broadcast", where
-  Enter lands.
+  stays open), "Add more panes…", "Click panes…", "Save selection…", the
+  recent commands and "Stop broadcast", where Enter lands.
 - Several broadcasts can run side by side, for example one per tab; a pane
   takes part in one at most. A pane split off a participating pane joins its
   broadcast.
@@ -877,6 +879,36 @@ Enter (or "Apply") makes them the broadcast, Esc (or "Cancel") leaves
 everything as it was. Meanwhile no key, paste or click reaches a pane; the
 tabs can still be switched (also with Ctrl+PageUp / Ctrl+PageDown) to choose
 panes in other tabs.
+
+### Saved selections and the broadcast history
+
+"Save selection…" in the broadcast menu saves the running broadcast under a
+name, as host names and patterns (never as panes): the hosts of the panes
+that receive input, and the patterns typed in "Choose panes…". Without a
+broadcast the menu lists the saved selections (up to eight; the palette has
+them all as "Broadcast selection: name") with the number of open panes each
+takes in and a LIVE mark. Choosing one starts a broadcast over the panes open
+right now whose host is in it or whose host or pane name matches one of its
+patterns. Nothing is connected: hosts without an open pane are only counted
+("2 hosts of “DNS live” are not open."). Settings → Hosts & Broadcast →
+"Saved broadcast selections" adds, edits and deletes them. They live in
+`~/.config/patina/broadcast-selections.json` (readable only by you); a file
+Patina cannot read is never overwritten.
+
+The broadcast history keeps the commands you send with the input line, with
+their time and the hosts they went to, never their output. Keystrokes typed
+into panes, pastes and snippets are not kept, and neither is a command that
+starts with a space (as with bash's `ignorespace`) or one that the live host
+question cancelled. "Recent commands" in the broadcast menu shows the five
+newest ("uptime · 19:49 · 6 hosts"), the palette all of them ("Broadcast
+history: uptime"). Choosing one puts it into the input line of the tab
+(opening it, and with it a broadcast over the tab, if needed); it is never
+sent until you press Enter there. The history stays in memory (the 100
+newest) unless "Keep the broadcast history after a restart" (Settings →
+Hosts & Broadcast → "Broadcast history") is on: then the 200 newest are also
+kept in `~/.local/state/patina/broadcast-history.json`, readable only by you.
+Switching the setting off deletes that file; "Clear broadcast history"
+forgets everything.
 
 ### Host quick picker
 
@@ -1428,6 +1460,7 @@ confirm_commands = [
     "reboot",
     # ...
 ]
+history_file = false       # keep the broadcast history across restarts
 
 [extras]                   # all off by default; see Extras
 clean_paste = false        # typographic quotes, dashes and odd spaces become plain ones when pasting
@@ -1450,6 +1483,7 @@ confirm_close_running = false # closing asks while a program other than the shel
 | `broadcast.groups_default`   | `true`          | Broadcast is on for a freshly opened group           |
 | `broadcast.live_pattern`     | `"-live-"`      | Which hosts are live, see [Live hosts](#live-hosts); `""` = none |
 | `broadcast.confirm_commands` | built-in list   | Commands that ask before they run on a live host; `[]` = none |
+| `broadcast.history_file`     | `false`         | Also keep the broadcast history in a file, so it survives a restart |
 
 - `version` is the schema version (currently `1`).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord

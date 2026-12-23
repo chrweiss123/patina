@@ -413,6 +413,9 @@ pub struct Broadcast {
     /// Command prefixes that need a confirmation on live hosts (see `guard::dangerous`).
     /// Empty: no confirmation.
     pub confirm_commands: Vec<String>,
+    /// The commands of the broadcast input line are also kept in a file (see
+    /// `broadcast_history`), so the history survives a restart. Off: memory only.
+    pub history_file: bool,
 }
 
 /// How the panes of an opened group are arranged.
@@ -609,6 +612,7 @@ impl Default for Broadcast {
             groups_default: true,
             live_pattern: DEFAULT_LIVE_PATTERN.to_owned(),
             confirm_commands: default_confirm_commands(),
+            history_file: false,
         }
     }
 }
@@ -1663,6 +1667,11 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.broadcast.groups_default);
                 true
             }
+            ("broadcast", "history_file") => {
+                self.out.broadcast.history_file =
+                    self.boolean(&name, &value, base.broadcast.history_file);
+                true
+            }
             ("broadcast", "live_pattern") => {
                 self.out.broadcast.live_pattern = match &value {
                     Value::Str(pattern) if usable_text(pattern) => pattern.trim().to_owned(),
@@ -2432,6 +2441,7 @@ pub fn serialize(settings: &Settings) -> String {
     let commands =
         &broadcast.confirm_commands[..broadcast.confirm_commands.len().min(MAX_CONFIRM_COMMANDS)];
     out.push_str(&format!("confirm_commands = {}\n", array(commands)));
+    out.push_str(&format!("history_file = {}\n", broadcast.history_file));
 
     let extras = &settings.extras;
     out.push_str("\n[extras]\n");
@@ -2988,6 +2998,7 @@ mod tests {
                 "say \"hi\" # not a comment".to_owned(),
                 "a, b ] c".to_owned(),
             ],
+            history_file: true,
         };
         settings
     }
@@ -3128,6 +3139,15 @@ mod tests {
         settings.broadcast.confirm_commands.clear();
         assert_eq!(parse(&serialize(&settings)).settings, settings);
         assert!(serialize(&settings).contains("confirm_commands = []\n"));
+        // The broadcast history stays in memory unless asked otherwise.
+        assert!(!Settings::default().broadcast.history_file);
+        assert!(serialize(&Settings::default()).contains("history_file = false\n"));
+        let report = parse("[broadcast]\nhistory_file = true\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert!(report.settings.broadcast.history_file);
+        let report = parse("[broadcast]\nhistory_file = \"yes\"\n");
+        assert_eq!(report.notices.len(), 1);
+        assert!(!report.settings.broadcast.history_file);
     }
 
     #[test]

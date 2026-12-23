@@ -142,4 +142,31 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Globs on host and pane names, e.g. *-live-*, dns-*",
         "Globs auf Host- und Pane-Namen, z. B. *-live-*, dns-*",
     ),
+    // Stage 5: the broadcast history.
+    ("Recent commands", "Letzte Befehle"),
+    ("{time} · {count} hosts", "{time} · {count} Hosts"),
+    ("{time} · 1 host", "{time} · 1 Host"),
+    ("Broadcast history: {command}", "Broadcast-Verlauf: {command}"),
+    ("Broadcast history", "Broadcast-Verlauf"),
+    (
+        "Keep the broadcast history after a restart",
+        "Broadcast-Verlauf nach einem Neustart behalten",
+    ),
+    (
+        "Only the commands of the input line with time and hosts, never their output. Stored in a file only you can read.",
+        "Nur die Befehle der Eingabezeile mit Zeit und Hosts, nie ihre Ausgabe. In einer Datei, die nur du lesen kannst.",
+    ),
+    ("Clear broadcast history", "Broadcast-Verlauf löschen"),
+    (
+        "The broadcast history could not be read; it starts empty: {error}",
+        "Der Broadcast-Verlauf konnte nicht gelesen werden; er beginnt leer: {error}",
+    ),
+    (
+        "The broadcast history could not be saved: {error}",
+        "Der Broadcast-Verlauf konnte nicht gespeichert werden: {error}",
+    ),
+    (
+        "The broadcast history file could not be deleted: {error}",
+        "Die Datei des Broadcast-Verlaufs konnte nicht gelöscht werden: {error}",
+    ),
 ];

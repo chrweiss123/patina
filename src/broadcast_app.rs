@@ -14,6 +14,7 @@ use iced::{Element, Task};
 
 use crate::broadcast::{self, Origin, Ring, RingId};
 use crate::broadcast_filter::{self, Facts};
+use crate::broadcast_history;
 use crate::broadcast_menu::{self, Choice};
 use crate::broadcast_pick::{self, Clicks, Outcome, PickRow};
 use crate::broadcast_save::{self, SaveCard};
@@ -22,7 +23,7 @@ use crate::i18n::{fill, tr};
 use crate::keymap::Action;
 use crate::session::PaneId;
 use crate::view::CellMetrics;
-use crate::{cleantext, guard, session_state, settings_selections, settings_ui, titlebar};
+use crate::{cleantext, clock, guard, session_state, settings_selections, settings_ui, titlebar};
 use crate::{urlhost, windows::WinKey};
 use crate::{App, Message, Pane, Tab};
 
@@ -30,6 +31,8 @@ use crate::{App, Message, Pane, Tab};
 const LABEL_CHARS: usize = 40;
 /// Longest tab title beside it, in characters.
 const TAB_CHARS: usize = 28;
+/// Longest command a row of the broadcast menu shows, in characters.
+const COMMAND_CHARS: usize = 48;
 
 /// A card of the broadcast over the window (one at a time).
 pub(crate) enum Card {
@@ -801,8 +804,115 @@ impl App {
                 }
                 self.selections_changed();
             }
+            settings_selections::Request::ClearHistory => {
+                if let Some(error) = self.broadcast_history.clear() {
+                    self.add_notice(error);
+                }
+                for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+                    win.broadcast_menu = None;
+                }
+            }
         }
         Task::none()
+    }
+
+    /// Keeps a command of the input line in the broadcast history, once it reached `reached`
+    /// (see `deliver`; `bytes` are what the panes got, Enter at the end).
+    pub(crate) fn remember_command(&mut self, reached: &[PaneId], bytes: &[u8]) {
+        if reached.is_empty() {
+            return;
+        }
+        let command = String::from_utf8_lossy(bytes.strip_suffix(b"\r").unwrap_or(bytes));
+        let hosts = reached
+            .iter()
+            .take(broadcast_history::MAX_HOSTS)
+            .filter_map(|id| self.any_pane(*id))
+            .map(Self::pane_label)
+            .collect();
+        let (_, error) =
+            self.broadcast_history
+                .record(clock::now_secs(), &command, hosts, reached.len());
+        if let Some(error) = error {
+            self.add_notice(error);
+        }
+    }
+
+    /// Follows the setting "Keep the broadcast history after a restart": writes the file when
+    /// it is switched on, deletes it when it is switched off.
+    pub(crate) fn sync_history_file(&mut self) {
+        let on = self.settings.broadcast.history_file;
+        if let Some(error) = self.broadcast_history.set_file(on) {
+            self.add_notice(error);
+        }
+    }
+
+    /// "19:49 · 6 hosts": when a command of the history was sent (local time), and to how
+    /// many panes.
+    fn history_detail(entry: &broadcast_history::Entry) -> String {
+        let time = clock::fmt_hm(entry.at, clock::local_offset(entry.at));
+        let template = if entry.panes == 1 {
+            tr("{time} · 1 host")
+        } else {
+            tr("{time} · {count} hosts")
+        };
+        fill(
+            template,
+            &[("time", &time), ("count", &entry.panes.to_string())],
+        )
+    }
+
+    /// The newest commands of the broadcast history as the broadcast menu lists them.
+    fn menu_recent(&self) -> Vec<broadcast_menu::Recent> {
+        self.broadcast_history
+            .entries()
+            .take(broadcast_menu::MAX_RECENT_ROWS)
+            .map(|entry| {
+                let line = cleantext::one_line(&entry.command);
+                let mut label: String = line.chars().take(COMMAND_CHARS).collect();
+                if line.chars().count() > COMMAND_CHARS {
+                    label.push('…');
+                }
+                broadcast_menu::Recent {
+                    label,
+                    detail: Self::history_detail(entry),
+                    seq: entry.seq,
+                }
+            })
+            .collect()
+    }
+
+    /// The broadcast history for the command palette (all of it, newest first).
+    pub(crate) fn palette_history(&self) -> Vec<crate::palette_entries::HistoryInfo> {
+        self.broadcast_history
+            .entries()
+            .map(|entry| crate::palette_entries::HistoryInfo {
+                seq: entry.seq,
+                command: entry.command.clone(),
+                detail: Self::history_detail(entry),
+            })
+            .collect()
+    }
+
+    /// Puts a command of the broadcast history into the visible tab's input line, opening it
+    /// if needed (like Ctrl+Shift+I: a tab without a broadcast gets one over all its panes,
+    /// which the bar shows). Never sends: Enter in the field does.
+    pub(crate) fn recall_into_input_line(&mut self, command: String) -> Task<Message> {
+        if self.w.pending_run.is_some() || self.w.pending_close.is_some() {
+            return Task::none();
+        }
+        if self.tab().input_line.is_none() {
+            let _ = self.toggle_input_line();
+        }
+        let Some(line) = self.tab_mut().input_line.as_mut() else {
+            return Task::none();
+        };
+        line.value = command;
+        let id = line.id.clone();
+        self.w.input_line_focused = true;
+        Task::batch([
+            iced::widget::operation::focus(id.clone()),
+            iced::widget::operation::move_cursor_to_end(id),
+        ])
     }
 
     /// Where a pane is, for a row of the broadcast menu or the selection: its tab's title, with
@@ -877,6 +987,7 @@ impl App {
             } else {
                 Vec::new()
             },
+            recent: self.menu_recent(),
         };
         (context, ring)
     }
@@ -955,6 +1066,12 @@ impl App {
                 self.open_settings();
                 return self
                     .settings_message(settings_ui::Message::Select(settings_ui::Category::Hosts));
+            }
+            Choice::Recall(seq) => {
+                if let Some(entry) = self.broadcast_history.find(seq) {
+                    let command = entry.command.clone();
+                    return self.recall_into_input_line(command);
+                }
             }
             Choice::Toggle(_) => {}
         }
@@ -1764,5 +1881,164 @@ mod tests {
         assert!(app.tab().input_line.is_none());
         assert!(!app.w.input_line_focused);
         assert!(app.input_targets(Origin::InputLine(tab)).is_empty());
+    }
+
+    fn submit(app: &mut App, line: &str) {
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(line.to_owned())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+    }
+
+    fn history(app: &App) -> Vec<String> {
+        app.broadcast_history
+            .entries()
+            .map(|entry| entry.command.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_history_keeps_only_input_line_commands_that_were_delivered() {
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        let _ = app.toggle_input_line();
+        submit(&mut app, "echo one");
+        // A leading space keeps a command out (bash's ignorespace); an empty line too.
+        submit(&mut app, " echo secret");
+        submit(&mut app, "");
+        assert_eq!(history(&app), ["echo one"]);
+        let entry = app.broadcast_history.entries().next().unwrap();
+        assert_eq!(entry.panes, 2);
+        assert_eq!(
+            entry.hosts,
+            ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>()
+        );
+        // Held back by the live host guard: a cancelled command is not kept, a run one is.
+        let pane = app.any_pane_mut(ids[0]).unwrap();
+        pane.live = true;
+        pane.host = Some("dns-live-01".into());
+        submit(&mut app, "rm -rf /tmp/patina-history-none");
+        assert!(app.w.pending_run.is_some());
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        assert_eq!(history(&app), ["echo one"]);
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(app.w.pending_run.is_some());
+        let _ = app.update(Message::Guard(guard::Msg::Run));
+        assert_eq!(
+            history(&app),
+            ["rm -rf /tmp/patina-history-none", "echo one"]
+        );
+        assert_eq!(
+            app.broadcast_history.entries().next().unwrap().hosts[0],
+            "dns-live-01"
+        );
+        // Typed keys, pastes and snippets are not kept.
+        let _ = app.broadcast_send(b"echo typed\r".to_vec(), Origin::Typed(ids[1]));
+        let _ = app.broadcast_send(b"echo pasted\n".to_vec(), Origin::Paste(ids[1]));
+        assert_eq!(history(&app).len(), 2);
+    }
+
+    #[test]
+    fn a_command_of_the_history_fills_the_input_line_and_is_never_sent() {
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        let _ = app.toggle_input_line();
+        submit(&mut app, "echo rc-$((40+2))");
+        assert!(wait_for(&app, &ids[..1], "rc-42"));
+        // Without a broadcast and an input line: the menu offers it.
+        let ring = app.tab().ring().unwrap();
+        app.stop_ring(ring);
+        assert!(app.tab().input_line.is_none());
+        let lines: Vec<String> = ids
+            .iter()
+            .map(|id| app.any_pane(*id).unwrap().line.line().to_owned())
+            .collect();
+        shortcut(&mut app);
+        let row = {
+            let menu = app.w.broadcast_menu.as_ref().expect("menu open");
+            assert!(menu.rows.iter().any(|row| row.label == "Recent commands"));
+            menu.rows
+                .iter()
+                .find(|row| matches!(row.choice, Some(Choice::Recall(_))))
+                .cloned()
+                .expect("a recent command")
+        };
+        assert_eq!(row.label, "echo rc-$((40+2))");
+        assert!(row.detail.ends_with(" · 2 hosts"), "{}", row.detail);
+        choose(&mut app, row.choice.unwrap());
+        // The line is open again (over the whole tab), filled and focused; nothing was sent.
+        assert!(app.tab().broadcasting());
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some("echo rc-$((40+2))")
+        );
+        assert!(app.w.input_line_focused);
+        let after: Vec<String> = ids
+            .iter()
+            .map(|id| app.any_pane(*id).unwrap().line.line().to_owned())
+            .collect();
+        assert_eq!(after, lines, "no pane got a key");
+        assert_eq!(history(&app).len(), 1);
+        // The palette has it too, outside of the "recently used" order.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(String::new())));
+        let _ = app.open_palette(None);
+        let _ = app.update(Message::Palette(crate::palette::Msg::Query(
+            "Broadcast history".into(),
+        )));
+        let _ = app.palette_run(0);
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some("echo rc-$((40+2))")
+        );
+        assert!(!app
+            .palette_mru
+            .ids()
+            .iter()
+            .any(|id| id.starts_with(crate::palette_entries::HISTORY_ID_PREFIX)));
+        assert_eq!(history(&app).len(), 1);
+    }
+
+    #[test]
+    fn the_history_file_follows_the_setting() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_dir::TempDir::new();
+        let path = dir.path().join("state").join(broadcast_history::FILE_NAME);
+        let mut app = app();
+        app.broadcast_history = broadcast_history::History::open(Some(path.clone()), false).0;
+        let id = app.focused().id;
+        let _ = app.toggle_input_line();
+        // Off (the default): no file.
+        assert!(!app.settings.broadcast.history_file);
+        submit(&mut app, "echo hf-$((6*7))");
+        assert!(wait_for(&app, &[id], "hf-42"));
+        assert!(!path.exists());
+        // On: the history so far is written, readable only by the user, without any output.
+        let mut settings = app.settings.clone();
+        settings.broadcast.history_file = true;
+        let _ = app.update(Message::SettingsChanged(Box::new(settings.clone())));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("echo hf-$((6*7))"));
+        assert!(!text.contains("hf-42"));
+        submit(&mut app, "uptime");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("uptime"));
+        // "Clear broadcast history" empties memory and file.
+        let _ = app.broadcast_settings_request(settings_selections::Request::ClearHistory);
+        assert!(app.broadcast_history.is_empty());
+        assert!(!path.exists());
+        // Off again deletes the file.
+        submit(&mut app, "w");
+        assert!(path.exists());
+        settings.broadcast.history_file = false;
+        let _ = app.update(Message::SettingsChanged(Box::new(settings)));
+        assert!(!path.exists());
+        assert_eq!(history(&app), ["w"]);
     }
 }

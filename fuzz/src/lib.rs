@@ -30,6 +30,7 @@ mod patina {
     pub mod boxdraw;
     pub mod broadcast;
     pub mod broadcast_filter;
+    pub mod broadcast_history;
     pub mod broadcast_menu;
     pub mod broadcast_saved;
     pub mod changelog;

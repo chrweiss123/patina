@@ -182,6 +182,8 @@ pub enum Change {
     BroadcastGroupsDefault(bool),
     LivePattern(String),
     ConfirmCommands(Vec<String>),
+    /// Keep the broadcast history in a file too.
+    BroadcastHistoryFile(bool),
     /// Replaces all shortcut overrides (action ID → chord).
     Keys(std::collections::BTreeMap<String, String>),
     /// The colour scheme of the profile at this index of the list (`None`: the global one).
@@ -242,6 +244,7 @@ impl Change {
             Change::BroadcastGroupsDefault(value) => settings.broadcast.groups_default = value,
             Change::LivePattern(value) => settings.broadcast.live_pattern = value,
             Change::ConfirmCommands(value) => settings.broadcast.confirm_commands = value,
+            Change::BroadcastHistoryFile(value) => settings.broadcast.history_file = value,
             Change::Keys(value) => settings.keys = value,
             Change::ProfileScheme(index, value) => {
                 if let Some(profile) = settings.profiles.list.get_mut(index) {
@@ -761,7 +764,7 @@ impl State {
                 Category::Layouts => settings_layouts::view(&self.layouts, settings),
                 Category::Hosts => column![
                     settings_hosts::view(&self.hosts, settings),
-                    settings_selections::view(&self.selections),
+                    settings_selections::view(&self.selections, settings),
                 ]
                 .spacing(dim::space_xxl())
                 .width(Length::Fill)
@@ -1214,6 +1217,10 @@ mod tests {
             (
                 Change::ConfirmCommands(vec!["dd".into()]),
                 Box::new(|s| s.broadcast.confirm_commands = vec!["dd".into()]),
+            ),
+            (
+                Change::BroadcastHistoryFile(true),
+                Box::new(|s| s.broadcast.history_file = true),
             ),
             (
                 Change::Extras(crate::extras::Extras {

@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The section "Saved broadcast selections" on the "Hosts & Broadcast" page.
+//! The sections "Saved broadcast selections" and "Broadcast history" on the "Hosts &
+//! Broadcast" page.
 //!
 //! The selections are the application's (`broadcast_saved::Store`, its own file): the page
 //! shows a copy and hands every change to the application as the whole new list
 //! ([`Request::Selections`]); the application writes the file and gives the page the list
-//! back (an error too, see [`State::saved`]).
+//! back (an error too, see [`State::saved`]). The history's file is a setting
+//! (`broadcast.history_file`); clearing it is a [`Request::ClearHistory`].
 
 use iced::widget::{column, container, row, space, text};
 use iced::{Element, Length};
 
 use crate::broadcast_saved::{self, Selection};
+use crate::config::Settings;
 use crate::i18n::tr;
 use crate::overlay;
-use crate::settings_pages::{button_of, error_hint, field, muted, section, setting};
-use crate::settings_ui::Message;
+use crate::settings_pages::{button_of, error_hint, field, muted, section, setting, switch};
+use crate::settings_ui::{Change, Message};
 use crate::theme::{dim, ButtonKind};
 
 const TEXT_FIELD_WIDTH: f32 = 260.0;
@@ -23,6 +26,8 @@ const TEXT_FIELD_WIDTH: f32 = 260.0;
 pub enum Request {
     /// The selections are now these: write them.
     Selections(Vec<Selection>),
+    /// Forget the broadcast history (memory and file).
+    ClearHistory,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +42,7 @@ pub enum Msg {
     EditorPatterns(String),
     EditorSave,
     EditorCancel,
+    ClearHistory,
 }
 
 /// The form of one selection.
@@ -58,6 +64,8 @@ pub struct State {
     pub confirm_delete: Option<String>,
     /// Why the last change could not be saved.
     pub error: Option<String>,
+    /// The broadcast history was just cleared (says so next to the button).
+    pub history_cleared: bool,
 }
 
 impl State {
@@ -135,6 +143,10 @@ impl State {
             Msg::EditorPatterns(patterns) => self.edit(|editor| editor.patterns = patterns),
             Msg::EditorCancel => self.editor = None,
             Msg::EditorSave => return self.save_editor(),
+            Msg::ClearHistory => {
+                self.history_cleared = true;
+                return Some(Request::ClearHistory);
+            }
         }
         None
     }
@@ -186,8 +198,45 @@ fn msg(msg: Msg) -> Message {
     Message::Selections(msg)
 }
 
+/// The sections "Saved broadcast selections" and "Broadcast history".
+pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    column![selections_view(state), history_view(state, settings)]
+        .spacing(dim::space_xxl())
+        .width(Length::Fill)
+        .into()
+}
+
+/// The section "Broadcast history": keep it after a restart, clear it.
+fn history_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let mut clear = row![]
+        .spacing(dim::space_m())
+        .align_y(iced::Alignment::Center);
+    if state.history_cleared {
+        clear = clear.push(muted(tr("History cleared.").to_owned()));
+    }
+    clear = clear.push(button_of(
+        tr("Clear broadcast history"),
+        ButtonKind::Secondary,
+        Some(msg(Msg::ClearHistory)),
+    ));
+    section(
+        Some(tr("Broadcast history")),
+        vec![
+            setting(
+                tr("Keep the broadcast history after a restart").to_owned(),
+                Some(
+                    tr("Only the commands of the input line with time and hosts, never their output. Stored in a file only you can read.")
+                        .to_owned(),
+                ),
+                switch(settings.broadcast.history_file, Change::BroadcastHistoryFile),
+            ),
+            row![space::horizontal(), clear].into(),
+        ],
+    )
+}
+
 /// The section "Saved broadcast selections".
-pub fn view(state: &State) -> Element<'_, Message> {
+fn selections_view(state: &State) -> Element<'_, Message> {
     let mut rows: Vec<Element<'_, Message>> = Vec::new();
     if let Some(err) = &state.error {
         rows.push(error_hint(err.clone()));
@@ -390,21 +439,34 @@ mod tests {
     }
 
     #[test]
+    fn clearing_the_history_is_handed_to_the_application_and_said() {
+        let mut state = State::default();
+        assert!(!state.history_cleared);
+        assert_eq!(state.update(Msg::ClearHistory), Some(Request::ClearHistory));
+        assert!(state.history_cleared);
+        // Shown again: the message is gone.
+        state.reopen();
+        assert!(!state.history_cleared);
+    }
+
+    #[test]
     fn the_section_builds_in_both_languages() {
         let _ = crate::view::measure_cell(14.0);
         for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             crate::i18n::set_language(language);
+            let settings = Settings::default();
             let mut state = State::default();
-            let _ = view(&state);
+            let _ = view(&state, &settings);
             state.open(&[selection("DNS", &["dns01"])]);
             state.update(Msg::Add);
             state.error = Some("x".into());
-            let _ = view(&state);
+            let _ = view(&state, &settings);
             state.update(Msg::EditorCancel);
             state.update(Msg::Edit("DNS".into()));
-            let _ = view(&state);
+            let _ = view(&state, &settings);
             state.update(Msg::Delete("DNS".into()));
-            let _ = view(&state);
+            state.update(Msg::ClearHistory);
+            let _ = view(&state, &settings);
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
     }
