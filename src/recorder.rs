@@ -960,12 +960,15 @@ struct Feed {
 }
 
 /// Where the PTY reader hands its bytes: shared between the reader (in the event loop's
-/// thread) and the pane. Without a recording `feed` costs one atomic load.
+/// thread) and the pane. Without a recording and a capture `feed` costs two atomic loads.
 pub struct Slot {
     active: AtomicBool,
     feed: Mutex<Option<Feed>>,
     /// Asks the GUI to look at the pane (a recording failed).
     wake: Box<dyn Fn() + Send + Sync>,
+    /// The output capture of the broadcast comparison (see `capture.rs`): fed with the same
+    /// bytes, with or without a recording.
+    pub capture: crate::capture::Tap,
 }
 
 impl Slot {
@@ -974,11 +977,13 @@ impl Slot {
             active: AtomicBool::new(false),
             feed: Mutex::new(None),
             wake: Box::new(wake),
+            capture: crate::capture::Tap::default(),
         })
     }
 
     /// The bytes the PTY delivered, in order. Called by the reader for every read.
     pub fn feed(&self, bytes: &[u8]) {
+        self.capture.feed(bytes);
         if bytes.is_empty() || !self.active.load(Ordering::Relaxed) {
             return;
         }
@@ -1916,6 +1921,27 @@ mod tests {
 
     fn feed(slot: &Slot, bytes: &[u8]) {
         slot.feed(bytes);
+    }
+
+    #[test]
+    fn the_capture_gets_the_bytes_with_and_without_a_recording() {
+        let (slot, _) = no_wake();
+        let now = std::time::Instant::now();
+        // Without a recording.
+        slot.capture.arm(1, 1024, now);
+        feed(&slot, b"\x1b[1mup\x1b[0m\r\n");
+        assert_eq!(slot.capture.take(1).unwrap().bytes, b"\x1b[1mup\x1b[0m\r\n");
+        // With one: both get the same bytes.
+        let sink = Memory::default();
+        let recording = start(&slot, Box::new(sink.clone()), String::new(), false).unwrap();
+        slot.capture.arm(2, 1024, now);
+        feed(&slot, b"load 0.1\r\n");
+        assert_eq!(slot.capture.take(2).unwrap().bytes, b"load 0.1\r\n");
+        assert_eq!(recording.stop(), None);
+        assert!(sink.text().starts_with("load 0.1\n"));
+        // Unarmed it keeps nothing.
+        feed(&slot, b"later");
+        assert_eq!(slot.capture.take(2), None);
     }
 
     #[test]

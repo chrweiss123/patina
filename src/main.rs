@@ -13,6 +13,7 @@ mod broadcast_menu;
 mod broadcast_pick;
 mod broadcast_save;
 mod broadcast_saved;
+mod capture;
 mod changelog;
 mod cleantext;
 mod clock;

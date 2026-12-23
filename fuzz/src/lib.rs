@@ -33,6 +33,7 @@ mod patina {
     pub mod broadcast_history;
     pub mod broadcast_menu;
     pub mod broadcast_saved;
+    pub mod capture;
     pub mod changelog;
     pub mod cleantext;
     pub mod clock;

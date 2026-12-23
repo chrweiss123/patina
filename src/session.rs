@@ -449,6 +449,12 @@ impl Session {
         Ok(())
     }
 
+    /// The output capture of the broadcast comparison (see `capture.rs`).
+    #[allow(dead_code, reason = "used by the comparison run (stage 6c)")]
+    pub fn capture(&self) -> &crate::capture::Tap {
+        &self.recorder_slot.capture
+    }
+
     /// The recording ended by itself (disk full, output too fast): why. The recording is still to be stopped.
     pub fn recording_failure(&self) -> Option<String> {
         self.recording
