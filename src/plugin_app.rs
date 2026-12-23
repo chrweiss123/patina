@@ -90,8 +90,9 @@ pub(crate) enum Msg {
     },
     /// Hints expire, status calls are due.
     Tick,
-    /// A plugin file was read and checked for the install review.
-    Reviewed(Arc<Result<Review, String>>),
+    /// A plugin file was read and checked for the install review started as number `u64`
+    /// (`Plugins::review_generation`).
+    Reviewed(u64, Arc<Result<Review, String>>),
     /// A plugin was installed or removed (its name, or why it failed).
     Changed(Arc<Result<String, String>>),
     /// A file was dropped on the window: a plugin file opens the install review.
@@ -211,6 +212,9 @@ pub(crate) struct Plugins {
     pub(crate) inspecting: bool,
     /// The reviewed plugin comes from an export file.
     pub(crate) imported: Option<FromImport>,
+    /// Counts the reviews started: the result of one that a newer review replaced while it was
+    /// read (a plugin file opened during the review of an imported plugin) is dropped.
+    pub(crate) review_generation: u64,
 }
 
 impl Plugins {
@@ -415,7 +419,11 @@ impl App {
                 result,
             } => self.plugin_reply(&plugin, kind, pane, result),
             Msg::Tick => self.plugin_tick(Instant::now()),
-            Msg::Reviewed(result) => {
+            Msg::Reviewed(generation, result) => {
+                // A review replaced while it was read: the newer one decides what is shown.
+                if generation != self.plugins.review_generation {
+                    return Task::none();
+                }
                 self.plugins.inspecting = false;
                 match &*result {
                     Ok(review) => {
@@ -1109,6 +1117,14 @@ impl App {
                 }
             })
             .collect();
+        let imported = self
+            .plugins
+            .imported
+            .as_ref()
+            .map(|from| settings_plugins::ImportInfo {
+                waiting: from.waiting,
+                granted: from.granted.clone(),
+            });
         let review = self.plugins.review.as_ref().map(|review| {
             let manifest = &review.manifest;
             settings_plugins::ReviewInfo {
@@ -1125,7 +1141,7 @@ impl App {
                 installed_version: review.installed_version.clone(),
                 rights: manifest.rights.clone(),
                 defaults: self.plugin_review_defaults(),
-                imported: self.plugins.imported.as_ref().map(|from| from.waiting),
+                imported,
             }
         });
         let mut log = self.plugin_log();
@@ -1182,6 +1198,8 @@ impl App {
         self.plugins.review_error = None;
         self.plugins.imported = imported;
         self.plugins.inspecting = true;
+        self.plugins.review_generation += 1;
+        let generation = self.plugins.review_generation;
         Task::perform(
             updater::blocking(move || {
                 let review = read(&dir)?;
@@ -1189,10 +1207,11 @@ impl App {
                 runtime.validate(review.archive.wasm.clone(), LOAD_TIMEOUT)?;
                 Ok(review)
             }),
-            |result| {
-                Message::Plugin(Msg::Reviewed(Arc::new(
-                    result.and_then(std::convert::identity),
-                )))
+            move |result| {
+                Message::Plugin(Msg::Reviewed(
+                    generation,
+                    Arc::new(result.and_then(std::convert::identity)),
+                ))
             },
         )
     }
@@ -2011,7 +2030,11 @@ mod tests {
         )
         .unwrap();
         assert!(review.trust.is_danger());
-        let _ = app.update(Message::Plugin(Msg::Reviewed(Arc::new(Ok(review)))));
+        let generation = app.plugins.review_generation;
+        let _ = app.update(Message::Plugin(Msg::Reviewed(
+            generation,
+            Arc::new(Ok(review)),
+        )));
         assert!(app.plugins.review.is_some());
         assert_eq!(app.plugin_review_defaults(), [Right::Palette].into());
         let snapshot = app.plugin_snapshot();

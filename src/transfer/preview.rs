@@ -13,7 +13,8 @@ use crate::i18n::{fill, tr};
 use crate::layouts::SavedLayout;
 use crate::snippets::Snippet;
 
-/// Most changes listed per area (the rest is counted).
+/// Most changes listed per area (the rest is counted). Changes marked "Check" are always
+/// listed, first, on top of these.
 pub const MAX_LISTED: usize = 100;
 const MAX_LABEL: usize = 80;
 const MAX_VALUE: usize = 60;
@@ -51,13 +52,16 @@ pub struct AreaPreview {
     /// The area cannot be imported (translated reason).
     pub problem: Option<String>,
     pub notices: Vec<String>,
-    /// At most `MAX_LISTED`; `more` counts the rest.
+    /// The sensitive changes first, all of them; then at most `MAX_LISTED` others, and `more`
+    /// counts the rest.
     pub changes: Vec<Change>,
     pub more: usize,
     pub added: usize,
     pub changed: usize,
     pub removed: usize,
     pub unchanged: usize,
+    /// How many changes are marked "Check" (all of them are in `changes`).
+    pub sensitive: usize,
 }
 
 /// "{added} new · {changed} changed · {removed} removed · {unchanged} unchanged".
@@ -85,6 +89,7 @@ impl AreaPreview {
             changed: 0,
             removed: 0,
             unchanged: 0,
+            sensitive: 0,
         }
     }
 
@@ -94,11 +99,20 @@ impl AreaPreview {
             ChangeKind::Changed => self.changed += 1,
             ChangeKind::Removed => self.removed += 1,
         }
-        if self.changes.len() < MAX_LISTED {
+        // A change worth a second look is never hidden behind "and n more".
+        if change.sensitive {
+            self.sensitive += 1;
+            self.changes.push(change);
+        } else if self.changes.len() - self.sensitive < MAX_LISTED {
             self.changes.push(change);
         } else {
             self.more += 1;
         }
+    }
+
+    /// The changes marked "Check" first (otherwise in their order).
+    fn sensitive_first(&mut self) {
+        self.changes.sort_by_key(|change| !change.sensitive);
     }
 
     fn change(&mut self, kind: ChangeKind, label: &str, detail: Option<String>, sensitive: bool) {
@@ -149,6 +163,7 @@ pub fn preview(
                 preview.notices.extend(notices.iter().cloned());
             }
             fill_area(&mut preview, imported, current, &merged);
+            preview.sensitive_first();
             preview
         })
         .collect()
@@ -158,10 +173,19 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
     let settings = merged.settings.as_ref();
     match preview.area {
         Area::Settings => {
-            preview.notices.push(
+            // "Replace" removes the local profiles the file does not have, with their
+            // environment variables (the full config.toml is kept with the backup).
+            let lost =
+                settings.map_or(0, |settings| lost_environments(&current.settings, settings));
+            preview.notices.push(if lost > 0 {
+                fill(
+                    tr("{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml."),
+                    &[("count", &lost.to_string())],
+                )
+            } else {
                 tr("Profile environment variables are not exported; local ones are kept.")
-                    .to_owned(),
-            );
+                    .to_owned()
+            });
             if let Some(settings) = settings {
                 diff_settings(&current.settings, settings, preview);
             }
@@ -334,6 +358,17 @@ fn sensitive_setting(name: &str, kind: ChangeKind) -> bool {
             && (name.ends_with(".shell")
                 || name.ends_with(".args")
                 || (kind == ChangeKind::Added && name.ends_with(".name"))))
+}
+
+/// How many local profiles with environment variables the merged settings no longer have (by
+/// exact name, as `config::with_device_values` carries the variables over).
+fn lost_environments(current: &Settings, merged: &Settings) -> usize {
+    current
+        .profiles
+        .list
+        .iter()
+        .filter(|profile| !profile.env.is_empty() && merged.profiles.get(&profile.name).is_none())
+        .count()
 }
 
 fn diff_settings(current: &Settings, merged: &Settings, preview: &mut AreaPreview) {
@@ -517,11 +552,68 @@ mod tests {
         }));
         assert_eq!(settings.removed, 0);
         assert!(settings.unchanged > 10);
-        assert!(!settings.notices.is_empty());
+        // The changes to check come first, and are counted.
+        let marked = settings.sensitive;
+        assert!(marked >= 2, "{marked}");
+        assert!(settings.changes[..marked]
+            .iter()
+            .all(|change| change.sensitive));
+        assert!(settings.changes[marked..]
+            .iter()
+            .all(|change| !change.sensitive));
+        // Merge keeps every local profile, with its environment.
+        let kept = tr("Profile environment variables are not exported; local ones are kept.");
+        assert!(settings.notices.iter().any(|notice| notice == kept));
         // Replace removes the local shortcut that the file does not have.
         let previews = preview(&imported(), &current(), &modes(Mode::Replace));
         let settings = area(&previews, Area::Settings);
         assert!(labels(settings, ChangeKind::Removed).contains(&"keys.close_tab"));
+        // ... and "Work" (the file has "work"): its environment variables go with it.
+        let lost = fill(
+            tr("{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml."),
+            &[("count", "1")],
+        );
+        assert!(settings.notices.contains(&lost), "{:?}", settings.notices);
+        assert!(!settings.notices.iter().any(|notice| notice == kept));
+    }
+
+    #[test]
+    fn changes_to_check_are_never_hidden_behind_the_limit() {
+        // Many shortcuts (any action name is read, up to 256) come before the profiles.
+        let mut text = String::from("[keys]\n");
+        for n in 0..120 {
+            text.push_str(&format!("custom_{n:03} = \"ctrl+alt+{n}\"\n"));
+        }
+        text.push_str(
+            "\n[[profile]]\nname = \"Work\"\nshell = \"/bin/sh\"\nargs = [\"-c\", \"exec bash\"]\n",
+        );
+        let mut imported = imported();
+        imported.settings = Some(text);
+        let previews = preview(&imported, &current(), &modes(Mode::Merge));
+        let settings = area(&previews, Area::Settings);
+        assert!(settings.more > 0, "more than the limit changes");
+        let shell = settings
+            .changes
+            .iter()
+            .position(|change| change.label == "profile “Work”.shell")
+            .expect("the shell change is listed");
+        assert!(settings.changes[shell].sensitive);
+        assert!(settings.sensitive >= 1);
+        assert!(settings.changes[..settings.sensitive]
+            .iter()
+            .all(|change| change.sensitive));
+        assert_eq!(
+            settings
+                .changes
+                .iter()
+                .filter(|change| !change.sensitive)
+                .count(),
+            MAX_LISTED
+        );
+        assert_eq!(
+            settings.added + settings.changed + settings.removed,
+            settings.changes.len() + settings.more
+        );
     }
 
     #[test]

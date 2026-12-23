@@ -138,7 +138,15 @@ fn import(read: Bundle) {
         }
         for area in preview::preview(&imported, &current, &choices) {
             assert!(areas.contains(&area.area));
-            assert!(area.changes.len() <= MAX_LISTED);
+            // Every change to check is listed, first; of the others at most MAX_LISTED.
+            let marked = area
+                .changes
+                .iter()
+                .filter(|change| change.sensitive)
+                .count();
+            assert_eq!(marked, area.sensitive);
+            assert!(area.changes[..marked].iter().all(|change| change.sensitive));
+            assert!(area.changes.len() - marked <= MAX_LISTED);
             assert_eq!(
                 area.added + area.changed + area.removed,
                 area.changes.len() + area.more

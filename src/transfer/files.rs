@@ -5,7 +5,7 @@
 //! an existing file or through a link, it gets mode 600 (it holds host names and settings), and
 //! the folder is neither created nor changed. Everything runs on a background thread.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -40,6 +40,17 @@ pub struct Collected {
     pub bundle: Bundle,
     /// What was left out (translated).
     pub notices: Vec<String>,
+    /// The color scheme files the bundle holds, by their names in the folder.
+    pub held_themes: Vec<String>,
+}
+
+/// What the areas are gathered for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    /// An export, for another computer: nothing that belongs to this one.
+    Export,
+    /// The backup before an import, kept on this computer: what the import can change.
+    Backup,
 }
 
 /// A path for a message: printable, not too long.
@@ -47,13 +58,23 @@ pub fn shown(path: &Path) -> String {
     crate::hosts::printable_max(&path.display().to_string(), 200)
 }
 
-/// Gathers the chosen areas. A host list file that cannot be read stops the export (no export
-/// that silently lacks an area); color scheme files and plugins that cannot be used are left out
-/// with a notice.
+/// Gathers the chosen areas for an export. A host list file that cannot be read stops the
+/// export (no export that silently lacks an area, or lets a host of a list marked "Only on this
+/// device" through a layout or a snippet); color scheme files and plugins that cannot be used
+/// are left out with a notice.
 pub fn collect(
     areas: &BTreeSet<Area>,
     sources: &Sources,
     created: u64,
+) -> Result<Collected, String> {
+    gather(areas, sources, created, Purpose::Export)
+}
+
+fn gather(
+    areas: &BTreeSet<Area>,
+    sources: &Sources,
+    created: u64,
+    purpose: Purpose,
 ) -> Result<Collected, String> {
     let mut bundle = Bundle {
         meta: Meta {
@@ -67,7 +88,23 @@ pub fn collect(
         plugins: Vec::new(),
     };
     let mut notices = Vec::new();
+    let mut held_themes = Vec::new();
     let settings = &sources.settings;
+    let export = purpose == Purpose::Export;
+    // The host lists; for an export also what keeps the private hosts out of layouts and
+    // snippets.
+    let wanted = areas.contains(&Area::Hosts)
+        || (export && (areas.contains(&Area::Layouts) || areas.contains(&Area::Snippets)));
+    let hosts = match &sources.hosts {
+        Some(path) if wanted => lists::load_file(path)?,
+        _ => HostsFile::default(),
+    };
+    // "{count} …" when something was left out.
+    let counted = |template: &str, count: usize, notices: &mut Vec<String>| {
+        if count > 0 {
+            notices.push(fill(template, &[("count", &count.to_string())]));
+        }
+    };
     for area in areas {
         match area {
             Area::Settings => {
@@ -76,37 +113,61 @@ pub fn collect(
                     .insert(*area, crate::config::serialize_portable(settings));
             }
             Area::Snippets => {
-                let (text, left_out) = crate::snippets::serialize_capped(&settings.snippets);
-                bundle.texts.insert(*area, text);
-                if left_out > 0 {
-                    notices.push(fill(
-                        tr("{count} snippets do not fit and are left out."),
-                        &[("count", &left_out.to_string())],
-                    ));
+                let mut snippets = settings.snippets.clone();
+                if export {
+                    let (list, changed, private) = merge::exported_snippets(&snippets.list, &hosts);
+                    snippets.list = list;
+                    counted(
+                        tr("{count} snippets are offered only for host lists marked “Only on this device” or their hosts and are left out."),
+                        private,
+                        &mut notices,
+                    );
+                    counted(
+                        tr("{count} snippets name host lists marked “Only on this device” or their hosts; the export leaves those names out."),
+                        changed,
+                        &mut notices,
+                    );
                 }
+                let (text, left_out) = crate::snippets::serialize_capped(&snippets);
+                bundle.texts.insert(*area, text);
+                counted(
+                    tr("{count} snippets do not fit and are left out."),
+                    left_out,
+                    &mut notices,
+                );
             }
             Area::Layouts => {
-                let (text, left_out) = crate::layouts::serialize_capped(&settings.layouts);
-                bundle.texts.insert(*area, text);
-                if left_out > 0 {
-                    notices.push(fill(
-                        tr("{count} layouts do not fit and are left out."),
-                        &[("count", &left_out.to_string())],
-                    ));
+                let mut layouts = settings.layouts.clone();
+                if export {
+                    let (list, private) = merge::exported_layouts(&layouts.list, &hosts);
+                    layouts.list = list;
+                    counted(
+                        tr("{count} layouts hold hosts of lists marked “Only on this device” and are left out."),
+                        private,
+                        &mut notices,
+                    );
                 }
+                let (text, left_out) = crate::layouts::serialize_capped(&layouts);
+                bundle.texts.insert(*area, text);
+                counted(
+                    tr("{count} layouts do not fit and are left out."),
+                    left_out,
+                    &mut notices,
+                );
             }
             Area::Hosts => {
-                let file = match &sources.hosts {
-                    Some(path) => lists::load_file(path)?,
-                    None => HostsFile::default(),
+                let file = match purpose {
+                    Purpose::Export => merge::exported_hosts(&hosts),
+                    Purpose::Backup => merge::backed_up_hosts(&hosts),
                 };
-                bundle
-                    .texts
-                    .insert(*area, lists::serialize(&merge::exported_hosts(&file)));
+                bundle.texts.insert(*area, lists::serialize(&file));
             }
             Area::Themes => {
                 if let Some(dir) = &sources.themes {
-                    bundle.themes = themes(dir, &mut notices);
+                    for theme in themes(dir, &mut notices) {
+                        held_themes.push(theme.file);
+                        bundle.themes.push((theme.stem, theme.text));
+                    }
                 }
             }
             Area::Plugins => {
@@ -116,7 +177,11 @@ pub fn collect(
             }
         }
     }
-    Ok(Collected { bundle, notices })
+    Ok(Collected {
+        bundle,
+        notices,
+        held_themes,
+    })
 }
 
 /// The color scheme files of `dir` that Patina can use (regular files named `<stem>.toml` in any
@@ -172,15 +237,15 @@ pub fn theme_files(dir: &Path) -> (Vec<LocalTheme>, usize) {
     (themes, unusable)
 }
 
-/// The color scheme files to export: one per stem.
-fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<(String, String)> {
+/// The color scheme files to export: one per stem (the first by name).
+fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
     let (files, unusable) = theme_files(dir);
     let mut stems: BTreeSet<String> = BTreeSet::new();
     let mut themes = Vec::new();
     let mut twice = 0;
     for theme in files {
         if stems.insert(theme.stem.clone()) {
-            themes.push((theme.stem, theme.text));
+            themes.push(theme);
         } else {
             twice += 1;
         }
@@ -406,7 +471,9 @@ pub fn export(
 
 /// The start of the names of the backups written before an import.
 pub const BACKUP_PREFIX: &str = "before-import-";
-/// Backups kept (the newest).
+/// The ending of the full copy of `config.toml` next to a backup (`before-import-….config.toml`).
+const CONFIG_COPY: &str = "config.toml";
+/// Backups kept (the newest), and as many copies of `config.toml`.
 const KEEP_BACKUPS: usize = 5;
 
 /// An export file read for the import, with the state of this device it is compared with.
@@ -435,6 +502,9 @@ pub struct Applied {
     pub areas: Vec<Area>,
     /// The backup of what the import changed.
     pub backup: PathBuf,
+    /// The full copy of `config.toml` next to it (with the settings of this device and the
+    /// environment variables of the profiles), when the settings were imported.
+    pub config_copy: Option<PathBuf>,
     /// What went wrong on the way, and what the saves said (translated).
     pub notices: Vec<String>,
 }
@@ -543,27 +613,48 @@ pub fn write_backup(dir: &Path, bytes: &[u8], now: u64) -> io::Result<PathBuf> {
         bundle::EXTENSION
     ));
     crate::logging::write_state_file(&path, true, |file| file.write_all(bytes))?;
-    let suffix = format!(".{}", bundle::EXTENSION);
-    if let Ok(entries) = fs::read_dir(dir) {
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| name.starts_with(BACKUP_PREFIX) && name.ends_with(&suffix))
-            .collect();
-        names.sort();
-        let extra = names.len().saturating_sub(KEEP_BACKUPS);
-        for name in &names[..extra] {
-            let _ = fs::remove_file(dir.join(name));
-        }
+    prune(dir, bundle::EXTENSION);
+    Ok(path)
+}
+
+/// Writes the full `config.toml` (`text`: with the settings of this device and the profiles'
+/// environment variables, which an export file never holds) next to `backup`, as
+/// `before-import-….config.toml`, and keeps the newest `KEEP_BACKUPS` of these copies.
+pub fn write_config_copy(backup: &Path, text: &str) -> io::Result<PathBuf> {
+    let path = backup.with_extension(CONFIG_COPY);
+    crate::logging::write_state_file(&path, true, |file| file.write_all(text.as_bytes()))?;
+    if let Some(dir) = path.parent() {
+        prune(dir, CONFIG_COPY);
     }
     Ok(path)
 }
 
+/// Removes all but the newest `KEEP_BACKUPS` regular files named `before-import-….<ending>`
+/// in `dir` (removing never follows a link; other files stay).
+fn prune(dir: &Path, ending: &str) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let suffix = format!(".{ending}");
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with(BACKUP_PREFIX) && name.ends_with(&suffix))
+        .collect();
+    names.sort();
+    let extra = names.len().saturating_sub(KEEP_BACKUPS);
+    for name in &names[..extra] {
+        let _ = fs::remove_file(dir.join(name));
+    }
+}
+
 /// Imports the chosen areas: first a backup of what they change (into `backups`; without it
-/// nothing is changed), then the merge against the state as it is now, then the color scheme
-/// files and the host lists are written. The settings are returned for the application to take
-/// over; the plugins go to the install review.
+/// nothing is changed), with a full copy of `config.toml` when the settings are imported (the
+/// backup, an export file, never holds the settings of this device and the profiles'
+/// environment variables). Then the merge against the state as it is now, then the color
+/// scheme files and the host lists are written: only over files the backup holds. The settings
+/// are returned for the application to take over; the plugins go to the install review.
 pub fn apply(
     imported: &Imported,
     choices: &BTreeMap<Area, Mode>,
@@ -590,10 +681,19 @@ pub fn apply(
         .filter(|area| *area != Area::Plugins)
         .collect();
     let backups = backups.ok_or_else(|| stopped(tr("there is no folder for it")))?;
-    let collected = collect(&saved, sources, now).map_err(|error| stopped(&error))?;
+    let collected =
+        gather(&saved, sources, now, Purpose::Backup).map_err(|error| stopped(&error))?;
     let bytes =
         encode(&collected.bundle, bundle::MAX_EXPORT_BYTES).map_err(|error| stopped(&error))?;
     let backup = write_backup(backups, &bytes, now).map_err(|error| stopped(&error.to_string()))?;
+    let config_copy = if saved.contains(&Area::Settings) {
+        let text = crate::config::serialize(&sources.settings);
+        let copy =
+            write_config_copy(&backup, &text).map_err(|error| stopped(&error.to_string()))?;
+        Some(copy)
+    } else {
+        None
+    };
     // The state as it is now: the files may have changed while the preview was shown.
     let (current, problems) = current(sources);
     let choices: BTreeMap<Area, Mode> = choices
@@ -604,9 +704,26 @@ pub fn apply(
     let mut notices = Vec::new();
     let mut themes = false;
     if let (Some(changes), Some(dir)) = (&merged.themes, &sources.themes) {
+        // Only files the backup holds are written over or removed. A file of the folder that
+        // Patina cannot use as a color scheme (a typo in a hand edit, a link, past the first
+        // 32, a second file of a stem) stays as it is.
+        let held: HashSet<&str> = collected.held_themes.iter().map(String::as_str).collect();
+        let not_held = |file: &str| {
+            fill(
+                tr("{file} was not changed: the backup before the import does not hold it."),
+                &[("file", &shown(&dir.join(file)))],
+            )
+        };
+        let mut kept_stems: HashSet<&str> = HashSet::new();
         for (stem, text) in &changes.write {
-            let path = dir.join(format!("{stem}.toml"));
-            match crate::config::write_atomic(&path, |file| file.write_all(text.as_bytes())) {
+            let file = format!("{stem}.toml");
+            let path = dir.join(&file);
+            if fs::symlink_metadata(&path).is_ok() && !held.contains(file.as_str()) {
+                notices.push(not_held(file.as_str()));
+                kept_stems.insert(stem.as_str());
+                continue;
+            }
+            match crate::config::write_atomic(&path, |out| out.write_all(text.as_bytes())) {
                 Ok(()) => themes = true,
                 Err(error) => notices.push(fill(
                     tr("Could not write {file}: {error}"),
@@ -615,6 +732,15 @@ pub fn apply(
             }
         }
         for file in &changes.remove {
+            if !held.contains(file.as_str()) {
+                notices.push(not_held(file.as_str()));
+                continue;
+            }
+            // The other ending of a stem whose file was not written stays too.
+            let stem = file.get(..file.len().saturating_sub(".toml".len()));
+            if stem.is_some_and(|stem| kept_stems.contains(stem)) {
+                continue;
+            }
             // A file of the folder as it was just read; a link is removed, never followed.
             let path = dir.join(file);
             match fs::remove_file(&path) {
@@ -651,6 +777,7 @@ pub fn apply(
         plugins: merged.plugins,
         areas: choices.keys().copied().collect(),
         backup,
+        config_copy,
         notices,
     })
 }
@@ -786,6 +913,233 @@ mod tests {
         // A host list file that cannot be read stops the export.
         fs::write(&hosts, "[[list]]\nname = \"open\n").unwrap();
         assert!(collect(&[Area::Hosts].into_iter().collect(), &sources, 1).is_err());
+    }
+
+    #[test]
+    fn layouts_and_snippets_do_not_carry_private_hosts() {
+        use crate::layouts::{SavedLayout, SavedTab};
+        use crate::session_state::{LaunchSnap, Layout, TabOptions};
+        use crate::snippet_scope::Scope;
+        let dir = TempDir::new();
+        let hosts = dir.0.join("hosts.toml");
+        fs::write(
+            &hosts,
+            "[[list]]\nname = \"home\"\ndevice_only = true\nhosts = [\"nas\"]\n",
+        )
+        .unwrap();
+        let mut sources = sources();
+        sources.hosts = Some(hosts.clone());
+        let pane = Layout::Pane {
+            cwd: None,
+            name: None,
+            launch: LaunchSnap::new("nas", Some("root"), crate::hosts::Connect::Ssh),
+            excluded: false,
+            profile: None,
+        };
+        sources.settings.layouts.list.push(SavedLayout::new(
+            "Morning".into(),
+            0,
+            vec![SavedTab {
+                options: TabOptions::default(),
+                focus: 0,
+                tree: pane,
+            }],
+        ));
+        sources
+            .settings
+            .snippets
+            .list
+            .push(crate::snippets::Snippet {
+                name: "Backup".into(),
+                text: "rsync -a /srv /backup".into(),
+                scope: Scope {
+                    host_lists: vec!["home".into()],
+                    ..Scope::default()
+                },
+                ..crate::snippets::Snippet::default()
+            });
+        // The host lists are not exported, and still keep their hosts out of the other areas.
+        let areas: BTreeSet<Area> = [Area::Snippets, Area::Layouts].into_iter().collect();
+        let collected = collect(&areas, &sources, 1).unwrap();
+        let layouts = crate::layouts::parse(&collected.bundle.texts[&Area::Layouts]);
+        assert!(layouts.layouts.list.is_empty());
+        let snippets = crate::snippets::parse(&collected.bundle.texts[&Area::Snippets]);
+        let names: Vec<&str> = snippets
+            .snippets
+            .list
+            .iter()
+            .map(|snippet| snippet.name.as_str())
+            .collect();
+        assert_eq!(names, ["Disk"]);
+        assert_eq!(collected.notices.len(), 2, "{:?}", collected.notices);
+        // The backup before an import stays on this device: it keeps them.
+        let backup = gather(&areas, &sources, 1, Purpose::Backup).unwrap();
+        let layouts = crate::layouts::parse(&backup.bundle.texts[&Area::Layouts]);
+        assert_eq!(layouts.layouts.list.len(), 1);
+        assert!(backup.bundle.texts[&Area::Snippets].contains("Backup"));
+        // A host list file that cannot be read stops such an export, not one without them.
+        fs::write(&hosts, "[[list]]\nname = \"open\n").unwrap();
+        assert!(collect(&areas, &sources, 1).is_err());
+        assert!(collect(&[Area::Settings].into_iter().collect(), &sources, 1).is_ok());
+    }
+
+    /// An import of these color schemes (stem, scheme name).
+    fn theme_import(themes: &[(&str, &str)]) -> Imported {
+        Imported::from_bundle(Bundle {
+            meta: Meta {
+                format: bundle::FORMAT,
+                patina: "0.9.0".into(),
+                created: 1,
+                areas: [Area::Themes].into_iter().collect(),
+            },
+            texts: Default::default(),
+            themes: themes
+                .iter()
+                .map(|(stem, name)| ((*stem).to_owned(), format!("name = \"{name}\"\n")))
+                .collect(),
+            plugins: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn color_schemes_are_written_only_over_files_the_backup_holds() {
+        for how in [Mode::Merge, Mode::Replace] {
+            let dir = TempDir::new();
+            let themes = dir.0.join("themes");
+            fs::create_dir(&themes).unwrap();
+            fs::write(themes.join("good.toml"), "name = \"Good\"\n").unwrap();
+            fs::write(themes.join("other.TOML"), "name = \"Other\"\n").unwrap();
+            fs::write(themes.join("broken.toml"), "no scheme\n").unwrap();
+            fs::write(themes.join("notes.txt"), "name = \"Text\"\n").unwrap();
+            let outside = dir.0.join("outside.toml");
+            fs::write(&outside, "name = \"Outside\"\n").unwrap();
+            std::os::unix::fs::symlink(&outside, themes.join("link.toml")).unwrap();
+            let mut sources = sources();
+            sources.themes = Some(themes.clone());
+            let imported = theme_import(&[
+                ("fresh", "Fresh"),
+                ("other", "Other 2"),
+                ("broken", "Fixed"),
+                ("link", "Link"),
+            ]);
+            let choices = [(Area::Themes, how)].into_iter().collect();
+            let backups = dir.0.join("backups");
+            let applied = apply(&imported, &choices, &sources, Some(&backups), 1_766_500_000);
+            let applied = applied.unwrap();
+            assert!(applied.themes, "{how:?}");
+            let read = |name: &str| fs::read_to_string(themes.join(name)).unwrap();
+            // New files are written with mode 600; "other.toml" takes the place of "other.TOML".
+            assert_eq!(read("fresh.toml"), "name = \"Fresh\"\n");
+            assert_eq!(mode(&themes.join("fresh.toml")), 0o600);
+            assert_eq!(read("other.toml"), "name = \"Other 2\"\n");
+            assert!(!themes.join("other.TOML").exists());
+            // What the backup does not hold stays, with a notice each: a file Patina cannot
+            // use and a link (never followed); other files are not looked at.
+            assert_eq!(read("broken.toml"), "no scheme\n");
+            let link = fs::symlink_metadata(themes.join("link.toml")).unwrap();
+            assert!(link.file_type().is_symlink());
+            assert_eq!(
+                fs::read_to_string(&outside).unwrap(),
+                "name = \"Outside\"\n"
+            );
+            assert_eq!(read("notes.txt"), "name = \"Text\"\n");
+            assert_eq!(applied.notices.len(), 2, "{how:?}: {:?}", applied.notices);
+            // Replace also removes the usable local files the export does not have.
+            assert_eq!(themes.join("good.toml").exists(), how == Mode::Merge);
+            // The backup holds what was replaced or removed.
+            let backup = bundle::read(&fs::read(&applied.backup).unwrap()).unwrap();
+            let mut stems: Vec<&str> = backup
+                .themes
+                .iter()
+                .map(|(stem, _)| stem.as_str())
+                .collect();
+            stems.sort_unstable();
+            assert_eq!(stems, ["good", "other"]);
+            assert!(applied.config_copy.is_none());
+        }
+    }
+
+    #[test]
+    fn the_backup_keeps_what_an_export_leaves_out() {
+        let dir = TempDir::new();
+        let hosts = dir.0.join("hosts.toml");
+        fs::write(
+            &hosts,
+            "[[list]]\nname = \"home\"\ndevice_only = true\nhosts = [\"nas\"]\n\n\
+             [[note]]\nhost = \"nas\"\ntext = \"my storage\"\n",
+        )
+        .unwrap();
+        let mut sources = sources();
+        sources.hosts = Some(hosts.clone());
+        sources
+            .settings
+            .profiles
+            .list
+            .push(crate::profiles::Profile {
+                name: "Work".into(),
+                env: vec![("TOKEN".into(), "abc".into())],
+                ..crate::profiles::Profile::default()
+            });
+        // Another device's settings without "Work", and a shared list that holds "nas".
+        let imported = Imported::from_bundle(Bundle {
+            meta: Meta {
+                format: bundle::FORMAT,
+                patina: "0.9.0".into(),
+                created: 1,
+                areas: [Area::Settings, Area::Hosts].into_iter().collect(),
+            },
+            texts: [
+                (Area::Settings, "[general]\nlanguage = \"de\"\n".to_owned()),
+                (
+                    Area::Hosts,
+                    "[[list]]\nname = \"share\"\nhosts = [\"nas\"]\n".to_owned(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            themes: Vec::new(),
+            plugins: Vec::new(),
+        });
+        let choices = [(Area::Settings, Mode::Replace), (Area::Hosts, Mode::Merge)]
+            .into_iter()
+            .collect();
+        let backups = dir.0.join("backups");
+        let applied = apply(&imported, &choices, &sources, Some(&backups), 1_766_500_000);
+        let applied = applied.unwrap();
+        // Replace removed "Work"; the full copy of config.toml keeps it, with its variables.
+        let settings = applied.settings.clone().unwrap();
+        assert!(settings.profiles.get("Work").is_none());
+        let copy = applied.config_copy.clone().expect("a copy of config.toml");
+        assert!(copy.starts_with(&backups));
+        assert_eq!(mode(&copy), 0o600);
+        let text = fs::read_to_string(&copy).unwrap();
+        let read = crate::config::parse(&text).settings;
+        let work = read.profiles.get("Work").expect("Work in the copy");
+        assert_eq!(work.env, [("TOKEN".to_owned(), "abc".to_owned())]);
+        assert_eq!(read.appearance.font_size, 21.0);
+        // "nas" is in a shared list now; the backup still has its note, so "Replace" with it
+        // brings the note back.
+        let backup = bundle::read(&fs::read(&applied.backup).unwrap()).unwrap();
+        let backup = Imported::from_bundle(backup);
+        let held = backup.hosts.expect("the host lists");
+        assert!(held.lists.is_empty());
+        assert!(held.notes.iter().any(|note| note.text == "my storage"));
+        // Only the newest copies are kept, like the backups.
+        for n in 1..=7 {
+            let backup = write_backup(&backups, b"x", 1_766_500_000 + n).unwrap();
+            write_config_copy(&backup, "x").unwrap();
+        }
+        let copies = fs::read_dir(&backups)
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".config.toml")
+            })
+            .count();
+        assert_eq!(copies, KEEP_BACKUPS);
     }
 
     #[test]

@@ -256,11 +256,17 @@ impl App {
                 ("path", &files::shown(&applied.backup)),
             ],
         );
-        let mut lines = vec![summary.clone()];
+        let mut lines = vec![summary];
+        // The backup never holds what belongs to this device; the copy of config.toml does.
+        if let Some(copy) = &applied.config_copy {
+            lines.push(fill(
+                tr("The whole config.toml, with the settings of this device and the environment variables of the profiles, was saved as {path}."),
+                &[("path", &files::shown(copy))],
+            ));
+        }
         lines.extend(applied.notices.iter().cloned());
-        self.add_notice(summary);
-        for notice in &applied.notices {
-            self.add_notice(notice.clone());
+        for line in &lines {
+            self.add_notice(line.clone());
         }
         self.transfer.imported = Some(lines);
         if applied.plugins.is_empty() {
@@ -314,7 +320,7 @@ impl App {
     /// The install review may have ended: the plugin was installed (or could not be), the review
     /// was put aside, or the plugin could not be read (`error`). While imported plugins wait, the
     /// next one goes to the review. (A plugin file opened meanwhile took the place of the
-    /// imported plugin under review: that one is left out.)
+    /// imported plugin under review: that one is left out, with a notice.)
     pub(crate) fn transfer_review_ended(&mut self, error: Option<&str>) -> Task<Message> {
         if self.plugins.review.is_some() || self.plugins.inspecting {
             return Task::none();
@@ -322,9 +328,14 @@ impl App {
         let Some(name) = self.transfer.reviewing.take() else {
             return Task::none();
         };
-        // The error is the imported plugin's only if its review was not replaced.
-        let error = error.filter(|_| self.plugins.imported.is_some());
-        if let Some(error) = error {
+        if self.plugins.imported.is_none() {
+            // The error, if any, is that of the plugin file that replaced the review.
+            log::info!("import: plugin {name} left out, a plugin file was opened instead");
+            self.add_notice(fill(
+                tr("The plugin {name} from the import was left out: another plugin file was opened for review."),
+                &[("name", &name)],
+            ));
+        } else if let Some(error) = error {
             log::warn!("import: plugin {name} not installed: {error}");
             self.add_notice(fill(
                 tr("The plugin {name} cannot be imported: {error}"),
@@ -581,6 +592,7 @@ mod tests {
             plugins,
             areas: vec![Area::Plugins],
             backup: file.with_file_name("before-import-1.patina-export"),
+            config_copy: None,
             notices: Vec::new(),
         };
         let _ = app.update(Message::Transfer(Msg::Imported(Arc::new(Ok(applied)))));
@@ -591,7 +603,16 @@ mod tests {
         let data = app.plugins.data_dir.clone().expect("a data folder");
         let review = install::inspect_bytes(&plugin.archive, file, &data);
         assert!(review.is_ok(), "{review:?}");
-        let _ = app.update(Message::Plugin(plugin_app::Msg::Reviewed(Arc::new(review))));
+        answer(app, review);
+    }
+
+    /// The answer of the review started last.
+    fn answer(app: &mut App, review: Result<install::Review, String>) {
+        let generation = app.plugins.review_generation;
+        let _ = app.update(Message::Plugin(plugin_app::Msg::Reviewed(
+            generation,
+            Arc::new(review),
+        )));
     }
 
     fn plugin_page(app: &App) -> &settings_plugins::State {
@@ -631,7 +652,10 @@ mod tests {
         // is on by default anyway is on; reading the screen is not.
         assert_eq!(app.plugin_review_defaults(), rights(&[Right::Palette]));
         let info = plugin_page(&app).data.review.clone().expect("the review");
-        assert_eq!(info.imported, Some(1));
+        let from = info.imported.clone().expect("from the import");
+        assert_eq!(from.waiting, 1);
+        // The page names what the other device allowed, reading the screen included.
+        assert_eq!(from.granted, rights(&[Right::Palette, Right::ScreenRead]));
         assert!(info.source.contains("other.patina-export"), "{info:?}");
         assert_eq!(plugin_page(&app).review_rights(), rights(&[Right::Palette]));
         let _ = settings_plugins::view(plugin_page(&app), &app.settings);
@@ -645,8 +669,11 @@ mod tests {
         reviewed(&mut app, &beta, &file);
         assert_eq!(app.plugin_review_defaults(), rights(&[Right::Snippets]));
         assert_eq!(
-            app.plugin_snapshot().review.map(|info| info.imported),
-            Some(Some(0))
+            app.plugin_snapshot()
+                .review
+                .and_then(|info| info.imported)
+                .map(|from| from.waiting),
+            Some(0)
         );
         // Unsigned: nothing is installed before the box is ticked and "Install" pressed.
         assert!(!plugin_page(&app).may_install());
@@ -683,9 +710,7 @@ mod tests {
             plugin_import("gamma", &["palette"], &[]),
         ];
         imported_plugins(&mut app, &file, plugins.clone());
-        let _ = app.update(Message::Plugin(plugin_app::Msg::Reviewed(Arc::new(Err(
-            "broken module".into(),
-        )))));
+        answer(&mut app, Err("broken module".into()));
         assert!(app
             .notices
             .iter()
@@ -723,16 +748,65 @@ mod tests {
             dir.0.join("mine.patina-plugin"),
         ));
         assert!(app.plugins.inspecting && app.plugins.imported.is_none());
-        // Its error is not reported as the imported plugin's; the next imported plugin follows.
-        let _ = app.update(Message::Plugin(plugin_app::Msg::Reviewed(Arc::new(Err(
-            "not a plugin file".into(),
-        )))));
+        // Its error is not reported as the imported plugin's; the next imported plugin follows,
+        // and a notice says that the imported one was left out.
+        answer(&mut app, Err("not a plugin file".into()));
         assert!(!app
             .notices
             .iter()
             .any(|notice| notice.contains("not a plugin file")));
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.contains("alpha") && notice.contains("left out")));
         assert_eq!(app.transfer.reviewing.as_deref(), Some("beta"));
         assert!(app.plugins.inspecting && app.plugins.imported.is_some());
+    }
+
+    #[test]
+    fn the_answer_of_a_replaced_review_is_dropped() {
+        let dir = TempDir::new();
+        let file = dir.0.join("other.patina-export");
+        let mut app = app();
+        let data = dir.0.join("plugins");
+        app.plugins.data_dir = Some(data.clone());
+        let alpha = plugin_import("alpha", &["palette", "hosts"], &[Right::Palette]);
+        imported_plugins(&mut app, &file, vec![alpha.clone()]);
+        let first = app.plugins.review_generation;
+        assert!(app.plugins.inspecting && app.plugins.imported.is_some());
+        // While the imported plugin is still read, a plugin file is opened.
+        let _ = app.plugin_request(settings_plugins::Request::Inspect(
+            dir.0.join("mine.patina-plugin"),
+        ));
+        assert_ne!(app.plugins.review_generation, first);
+        // The imported plugin's answer comes first: it is not shown as a plain review.
+        let review = install::inspect_bytes(&alpha.archive, &file, &data);
+        assert!(review.is_ok(), "{review:?}");
+        let _ = app.update(Message::Plugin(plugin_app::Msg::Reviewed(
+            first,
+            Arc::new(review),
+        )));
+        assert!(app.plugins.review.is_none() && app.plugins.inspecting);
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("alpha"));
+        // The plugin file's answer decides; once it is put aside, the import goes on (nothing
+        // waits any more) and says that alpha was left out.
+        let mine = plugin_import("mine", &["palette"], &[]);
+        let review =
+            install::inspect_bytes(&mine.archive, &dir.0.join("mine.patina-plugin"), &data);
+        answer(&mut app, review);
+        let shown = app
+            .plugins
+            .review
+            .as_ref()
+            .expect("the plugin file's review");
+        assert_eq!(shown.manifest.name, "mine");
+        assert!(app.plugins.imported.is_none());
+        let _ = app.plugin_request(settings_plugins::Request::CancelReview);
+        assert!(app.transfer.reviewing.is_none());
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.contains("alpha") && notice.contains("left out")));
     }
 
     #[test]

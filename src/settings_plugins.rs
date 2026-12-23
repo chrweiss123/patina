@@ -133,9 +133,17 @@ pub struct ReviewInfo {
     pub rights: Vec<Right>,
     /// The rights that are on before the user changes anything.
     pub defaults: BTreeSet<Right>,
-    /// From an export file: how many plugins of it wait for the review after this one (`None`:
-    /// a plugin file).
-    pub imported: Option<usize>,
+    /// From an export file (`None`: a plugin file).
+    pub imported: Option<ImportInfo>,
+}
+
+/// A plugin of an export file under review.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImportInfo {
+    /// How many plugins of the import wait for the review after this one.
+    pub waiting: usize,
+    /// The rights the other device allowed (none of them is granted from this).
+    pub granted: BTreeSet<Right>,
 }
 
 /// Why no plugin runs at all.
@@ -461,6 +469,23 @@ fn right_hint(right: Right) -> Option<String> {
     }
 }
 
+/// "Allowed on the other device: …" for a plugin of an import: the rights of its manifest (in
+/// that order) the other device had granted; `None` if it granted none of them. Shown so the
+/// user knows what the plugin used there; nothing is switched on from it.
+pub fn allowed_there(rights: &[Right], granted: &BTreeSet<Right>) -> Option<String> {
+    let names: Vec<&str> = rights
+        .iter()
+        .filter(|right| granted.contains(right))
+        .map(|right| right.label())
+        .collect();
+    (!names.is_empty()).then(|| {
+        fill(
+            tr("Allowed on the other device: {rights}"),
+            &[("rights", &names.join(", "))],
+        )
+    })
+}
+
 /// One row per right: a switch for the ones this version can grant, a note for the others.
 fn right_rows<'a>(
     rights: &[Right],
@@ -634,15 +659,18 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         )));
     }
     rows.push(muted(fill(tr("File: {path}"), &[("path", &review.source)])));
-    if let Some(waiting) = review.imported {
+    if let Some(imported) = &review.imported {
         rows.push(muted(
             tr("From the import: its rights are asked for again. Only those on by default that the other device allowed are on.")
                 .to_owned(),
         ));
-        if waiting > 0 {
+        if let Some(allowed) = allowed_there(&review.rights, &imported.granted) {
+            rows.push(muted(allowed));
+        }
+        if imported.waiting > 0 {
             rows.push(muted(fill(
                 tr("More plugins from the import wait for your review: {count}"),
-                &[("count", &waiting.to_string())],
+                &[("count", &imported.waiting.to_string())],
             )));
         }
     }
@@ -948,6 +976,39 @@ mod tests {
             })
         );
         assert_eq!(state.selected.as_deref(), Some("demo"));
+    }
+
+    #[test]
+    fn an_imported_plugin_names_what_the_other_device_allowed() {
+        let rights = [Right::Palette, Right::ScreenRead, Right::PaneSend];
+        assert_eq!(allowed_there(&rights, &BTreeSet::new()), None);
+        assert_eq!(
+            allowed_there(&rights, &[Right::Hosts].into()),
+            None,
+            "not asked for"
+        );
+        let text = allowed_there(&rights, &[Right::PaneSend, Right::ScreenRead].into())
+            .expect("two of them");
+        // In the order of the manifest.
+        let screen = text.find(Right::ScreenRead.label()).expect("screen");
+        let send = text.find(Right::PaneSend.label()).expect("send");
+        assert!(screen < send, "{text}");
+        assert!(!text.contains(Right::Palette.label()), "{text}");
+        // The review shows it; nothing is switched on from it.
+        let mut info = review(Trust::Unsigned { was_signed: false });
+        info.imported = Some(ImportInfo {
+            waiting: 2,
+            granted: [Right::ScreenRead, Right::PaneSend].into(),
+        });
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            available: true,
+            review: Some(info),
+            ..Snapshot::default()
+        });
+        state.review_opened();
+        let _ = view(&state, &Settings::default());
+        assert_eq!(state.review_rights(), [Right::Palette].into());
     }
 
     #[test]

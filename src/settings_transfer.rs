@@ -520,6 +520,14 @@ fn area_rows<'a>(state: &'a State, preview: &'a AreaPreview) -> Element<'a, Mess
     let Some(problem) = &preview.problem else {
         let on = !state.import_off.contains(&area);
         let mut controls: Vec<Element<'a, Message>> = Vec::new();
+        // Visible without "Show changes": how many changes are worth a second look.
+        if preview.sensitive > 0 {
+            let label = fill(
+                tr("{count} to check"),
+                &[("count", &preview.sensitive.to_string())],
+            );
+            controls.push(pill(&label, PillKind::Live));
+        }
         if area.replace_allowed() {
             let mode = state.modes.get(&area).copied().unwrap_or_default();
             for (value, label) in [(Mode::Merge, tr("Merge")), (Mode::Replace, tr("Replace"))] {

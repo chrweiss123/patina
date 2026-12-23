@@ -78,7 +78,24 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "“{name}” is marked “Only on this device” here; the list of that name in the file is left out.",
         "„{name}“ ist hier als „Nur auf diesem Gerät“ markiert; die gleichnamige Liste aus der Datei wird ausgelassen.",
     ),
+    (
+        "{count} snippets are offered only for host lists marked “Only on this device” or their hosts and are left out.",
+        "{count} Snippets werden nur für als „Nur auf diesem Gerät“ markierte Hostlisten oder deren Hosts angeboten und werden ausgelassen.",
+    ),
+    (
+        "{count} snippets name host lists marked “Only on this device” or their hosts; the export leaves those names out.",
+        "{count} Snippets nennen als „Nur auf diesem Gerät“ markierte Hostlisten oder deren Hosts; der Export lässt diese Namen weg.",
+    ),
+    (
+        "{count} layouts hold hosts of lists marked “Only on this device” and are left out.",
+        "{count} Layouts enthalten Hosts von als „Nur auf diesem Gerät“ markierten Listen und werden ausgelassen.",
+    ),
     // The preview.
+    (
+        "{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml.",
+        "{count} Profile mit Umgebungsvariablen werden entfernt, ihre Variablen mit ihnen; die Sicherung behält eine vollständige Kopie der config.toml.",
+    ),
+    ("{count} to check", "{count} zu prüfen"),
     (
         "{added} new · {changed} changed · {removed} removed · {unchanged} unchanged",
         "{added} neu · {changed} geändert · {removed} entfernt · {unchanged} unverändert",
@@ -195,6 +212,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{file} would be larger than allowed; it was not changed.",
         "{file} wäre größer als erlaubt; die Datei wurde nicht geändert.",
     ),
+    (
+        "{file} was not changed: the backup before the import does not hold it.",
+        "{file} wurde nicht geändert: Die Sicherung vor dem Import enthält die Datei nicht.",
+    ),
+    (
+        "The whole config.toml, with the settings of this device and the environment variables of the profiles, was saved as {path}.",
+        "Die ganze config.toml, mit den Einstellungen dieses Geräts und den Umgebungsvariablen der Profile, wurde als {path} gesichert.",
+    ),
+    (
+        "The plugin {name} from the import was left out: another plugin file was opened for review.",
+        "Das Plugin {name} aus dem Import wurde ausgelassen: Eine andere Plugin-Datei wurde zur Prüfung geöffnet.",
+    ),
     // Imported plugins in the install review
     (
         "From the import: its rights are asked for again. Only those on by default that the other device allowed are on.",
@@ -203,5 +232,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "More plugins from the import wait for your review: {count}",
         "Weitere Plugins aus dem Import warten auf deine Prüfung: {count}",
+    ),
+    (
+        "Allowed on the other device: {rights}",
+        "Auf dem anderen Gerät erlaubt: {rights}",
     ),
 ];

@@ -20,6 +20,9 @@ use super::{Area, Mode};
 use crate::config::{self, Settings};
 use crate::hosts::lists::{self, HostList, HostNote, HostsFile};
 use crate::i18n::{fill, tr};
+use crate::layouts::SavedLayout;
+use crate::session_state::{LaunchSnap, Layout as Tree};
+use crate::snippets::Snippet;
 
 /// A valid color scheme file of this device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +135,128 @@ pub fn exported_hosts(file: &HostsFile) -> HostsFile {
             .cloned()
             .collect(),
     }
+}
+
+/// What the backup before an import holds of `hosts.toml` (it stays on this device): the lists
+/// an import can change (never those marked "Only on this device") and every note. An import
+/// can put a private host into a shared list; going back then has to bring its note back too.
+pub fn backed_up_hosts(file: &HostsFile) -> HostsFile {
+    HostsFile {
+        lists: file
+            .lists
+            .iter()
+            .filter(|list| !list.device_only)
+            .cloned()
+            .collect(),
+        notes: file.notes.clone(),
+    }
+}
+
+/// The names (in lower case) of the lists marked "Only on this device".
+fn device_only_names(file: &HostsFile) -> HashSet<String> {
+    file.lists
+        .iter()
+        .filter(|list| list.device_only)
+        .map(|list| list.name.to_lowercase())
+        .collect()
+}
+
+/// The hosts the panes of a layout connect to.
+fn layout_hosts(layout: &SavedLayout) -> Vec<&str> {
+    let mut hosts = Vec::new();
+    for tab in &layout.tabs {
+        let mut stack = vec![&tab.tree];
+        while let Some(node) = stack.pop() {
+            match node {
+                Tree::Split { a, b, .. } => {
+                    stack.push(b);
+                    stack.push(a);
+                }
+                Tree::Pane { launch, .. } => hosts.extend(launch.as_ref().map(LaunchSnap::host)),
+            }
+        }
+    }
+    hosts
+}
+
+/// A tab name as a host group gives it ("name (1/2)", or just "name"), without the numbers.
+fn group_name(tab: &str) -> &str {
+    let numbered = |numbers: &str| {
+        numbers.split_once('/').is_some_and(|(index, total)| {
+            !index.is_empty()
+                && !total.is_empty()
+                && index
+                    .chars()
+                    .chain(total.chars())
+                    .all(|c| c.is_ascii_digit())
+        })
+    };
+    tab.strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .filter(|(_, numbers)| numbered(numbers))
+        .map_or(tab, |(name, _)| name)
+}
+
+/// The layouts an export holds: none with a pane of a host that only lists marked "Only on
+/// this device" hold, nor with a tab named after such a list (a host group's tab keeps the
+/// list's name). Also how many are left out.
+pub fn exported_layouts(list: &[SavedLayout], hosts: &HostsFile) -> (Vec<SavedLayout>, usize) {
+    let private = private_hosts(hosts);
+    let names = device_only_names(hosts);
+    let mut kept = Vec::new();
+    let mut left_out = 0;
+    for layout in list {
+        let private_host = layout_hosts(layout)
+            .iter()
+            .any(|host| private.contains(&lists::note_key(host)));
+        let private_group = layout.tabs.iter().any(|tab| {
+            tab.options
+                .name
+                .as_deref()
+                .is_some_and(|name| names.contains(&group_name(name).to_lowercase()))
+        });
+        if private_host || private_group {
+            left_out += 1;
+        } else {
+            kept.push(layout.clone());
+        }
+    }
+    (kept, left_out)
+}
+
+/// The snippets an export holds. Their scopes lose the names of lists marked "Only on this
+/// device" and the host patterns that name a host only such lists hold. A snippet offered only
+/// there is left out (its scope would offer it everywhere otherwise). Also how many scopes
+/// were changed and how many snippets are left out.
+pub fn exported_snippets(list: &[Snippet], hosts: &HostsFile) -> (Vec<Snippet>, usize, usize) {
+    let private = private_hosts(hosts);
+    let names = device_only_names(hosts);
+    let mut kept = Vec::new();
+    let (mut changed, mut left_out) = (0, 0);
+    for snippet in list {
+        let mut scope = snippet.scope.clone();
+        scope
+            .host_lists
+            .retain(|name| !names.contains(&name.to_lowercase()));
+        scope.hosts.retain(|pattern| {
+            let pattern = pattern.trim();
+            !private.contains(&lists::note_key(
+                pattern.strip_suffix('.').unwrap_or(pattern),
+            ))
+        });
+        if scope == snippet.scope {
+            kept.push(snippet.clone());
+        } else if scope.is_everywhere() {
+            left_out += 1;
+        } else {
+            changed += 1;
+            kept.push(Snippet {
+                scope,
+                ..snippet.clone()
+            });
+        }
+    }
+    (kept, changed, left_out)
 }
 
 /// Merges the chosen areas (`choices`) of `imported` into `current`. Areas the file does not
@@ -395,8 +520,10 @@ fn merge_themes(file: &[ThemeImport], current: &[LocalTheme], mode: Mode) -> The
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::layouts::SavedTab;
     use crate::profiles::Profile;
-    use crate::snippets::Snippet;
+    use crate::session_state::{SplitAxis, TabOptions};
+    use crate::snippet_scope::Scope;
     use crate::transfer::bundle::{Bundle, Meta, PluginEntry, FORMAT};
 
     pub(crate) fn list(name: &str, hosts: &[&str], device_only: bool) -> HostList {
@@ -717,6 +844,123 @@ pub(crate) mod tests {
         current.plugins.clear();
         let merged = merge(&imported, &current, &only(Area::Plugins, Mode::Merge));
         assert_eq!(merged.plugins.len(), 1, "a new plugin");
+    }
+
+    #[test]
+    fn the_backup_keeps_every_note() {
+        let current = current();
+        let backed = backed_up_hosts(&current.hosts);
+        assert_eq!(backed.lists, [current.hosts.lists[0].clone()]);
+        assert_eq!(backed.notes, current.hosts.notes);
+    }
+
+    fn host_pane(host: &str) -> Tree {
+        Tree::Pane {
+            cwd: None,
+            name: None,
+            launch: LaunchSnap::new(host, Some("root"), crate::hosts::Connect::Ssh),
+            excluded: false,
+            profile: None,
+        }
+    }
+
+    fn saved_layout(name: &str, tab: Option<&str>, tree: Tree) -> SavedLayout {
+        SavedLayout::new(
+            name.into(),
+            0,
+            vec![SavedTab {
+                options: TabOptions {
+                    name: tab.map(str::to_owned),
+                    ..TabOptions::default()
+                },
+                focus: 0,
+                tree,
+            }],
+        )
+    }
+
+    #[test]
+    fn group_tab_names_lose_their_numbers() {
+        assert_eq!(group_name("lab (2/3)"), "lab");
+        assert_eq!(group_name("lab"), "lab");
+        assert_eq!(group_name("a (b) (1/12)"), "a (b)");
+        assert_eq!(group_name("lab (x/3)"), "lab (x/3)");
+        assert_eq!(group_name("lab (/3)"), "lab (/3)");
+        assert_eq!(group_name("(1/2)"), "(1/2)");
+    }
+
+    #[test]
+    fn layouts_with_private_hosts_are_not_exported() {
+        // "lab1" is only in the device-only list "lab"; "web1" is in a shared list too.
+        let hosts = current().hosts;
+        let split = Tree::Split {
+            axis: SplitAxis::Vertical,
+            ratio: 0.5,
+            a: Box::new(host_pane("web2")),
+            b: Box::new(host_pane("LAB1")),
+        };
+        let list = vec![
+            saved_layout("Web", None, host_pane("web1")),
+            saved_layout("Lab", None, split),
+            saved_layout("Group", Some("lab (2/3)"), host_pane("web1")),
+            saved_layout("Other", Some("laboratory"), host_pane("web2")),
+        ];
+        let (kept, left_out) = exported_layouts(&list, &hosts);
+        let names: Vec<&str> = kept.iter().map(|layout| layout.name.as_str()).collect();
+        assert_eq!(names, ["Web", "Other"]);
+        assert_eq!(left_out, 2);
+        // Without private lists every layout goes.
+        let (kept, left_out) = exported_layouts(&list, &HostsFile::default());
+        assert_eq!((kept.len(), left_out), (4, 0));
+    }
+
+    #[test]
+    fn snippet_scopes_lose_private_names() {
+        let hosts = current().hosts;
+        let scoped = |name: &str, scope: Scope| Snippet {
+            name: name.into(),
+            text: "x".into(),
+            scope,
+            ..Snippet::default()
+        };
+        let list = vec![
+            scoped("Anywhere", Scope::default()),
+            scoped(
+                "Lab only",
+                Scope {
+                    host_lists: vec!["LAB".into()],
+                    ..Scope::default()
+                },
+            ),
+            scoped(
+                "Lab and web",
+                Scope {
+                    host_lists: vec!["lab".into(), "web".into()],
+                    ..Scope::default()
+                },
+            ),
+            scoped(
+                "Lab host",
+                Scope {
+                    hosts: vec!["lab1.".into(), "db*".into()],
+                    ..Scope::default()
+                },
+            ),
+            scoped(
+                "Web host",
+                Scope {
+                    hosts: vec!["web1".into()],
+                    ..Scope::default()
+                },
+            ),
+        ];
+        let (kept, changed, left_out) = exported_snippets(&list, &hosts);
+        let names: Vec<&str> = kept.iter().map(|snippet| snippet.name.as_str()).collect();
+        assert_eq!(names, ["Anywhere", "Lab and web", "Lab host", "Web host"]);
+        assert_eq!((changed, left_out), (2, 1));
+        assert_eq!(kept[1].scope.host_lists, ["web"]);
+        assert_eq!(kept[2].scope.hosts, ["db*"]);
+        assert_eq!(kept[3], list[4]);
     }
 
     #[test]
