@@ -18,6 +18,7 @@ mod changelog;
 mod cleantext;
 mod clock;
 mod colors;
+mod compare;
 mod config;
 mod connection;
 mod copyfmt;

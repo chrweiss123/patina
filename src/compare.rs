@@ -1,0 +1,1294 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Comparing the outputs of a broadcast input-line command: what each pane printed (captured
+//! by `capture.rs`) is cut down to the command's output, normalised and grouped, so panes
+//! whose output differs stand out. Pure functions only: the application collects, this module
+//! decides. Nothing here writes to a pane, starts a process or looks anything up.
+//!
+//! - [`extract`]: the output between the echo of the command and the next prompt. With
+//!   Patina's shell integration the OSC 133 marks say exactly where it is (from `C` to the
+//!   next `D` or `A`); otherwise the echo line is dropped (if found among the first three
+//!   lines) and the unfinished last line, the new prompt, is never part of the text.
+//! - [`normalise`]: what naturally differs between hosts becomes a placeholder (`‹host›`,
+//!   `‹ip›`, `‹date›`, `‹time›`, `‹pid›`, `‹n›`): the pane's own host names and addresses,
+//!   dates, times and process ids always, other addresses and numbers on request. No regular
+//!   expressions: a small scanner, and running it twice changes nothing.
+//! - [`evaluate`]: equal normalised texts form a group; the largest group is the reference.
+//!   Panes that did not answer properly go to special groups that are never the reference.
+
+#![allow(
+    dead_code,
+    reason = "used by the comparison run of the broadcast input line (stage 6c)"
+)]
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv6Addr};
+use std::sync::Arc;
+
+use crate::recorder::{Stripper, ALT_SCREEN_MARKER};
+use crate::session::PaneId;
+
+/// Most lines of a pane's text that are compared.
+pub const MAX_LINES: usize = 2000;
+/// Longest line compared, in characters.
+pub const MAX_LINE_CHARS: usize = 4096;
+/// Lines of a group's excerpt.
+pub const EXCERPT_LINES: usize = 12;
+/// Longest excerpt line, in characters.
+pub const EXCERPT_CHARS: usize = 160;
+
+const OSC_C: &[u8] = b"\x1b]133;C";
+const OSC_D: &[u8] = b"\x1b]133;D";
+const OSC_A: &[u8] = b"\x1b]133;A";
+
+const OPEN: char = '\u{2039}';
+const CLOSE: char = '\u{203a}';
+const HOST: &str = "\u{2039}host\u{203a}";
+const IP: &str = "\u{2039}ip\u{203a}";
+const DATE: &str = "\u{2039}date\u{203a}";
+const TIME: &str = "\u{2039}time\u{203a}";
+const PID: &str = "\u{2039}pid\u{203a}";
+const NUMBER: &str = "\u{2039}n\u{203a}";
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// The comparison's switches (in the result card; memory only).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Options {
+    /// Every number becomes `‹n›`.
+    pub numbers: bool,
+    /// Every IPv4 and IPv6 address becomes `‹ip›`.
+    pub ips: bool,
+}
+
+/// A pane's own names and addresses, which become `‹host›` and `‹ip›` in its output.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Own {
+    /// Lowercase, at least two characters, longest first.
+    names: Vec<Vec<char>>,
+    /// Lowercase address literals.
+    ips: Vec<Vec<char>>,
+}
+
+impl Own {
+    /// From the pane's host candidates (`host`, `user@host`, an address): the full names,
+    /// their first labels, the `user@host` forms; address literals go to the addresses.
+    pub fn new<'a>(candidates: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut names: Vec<String> = Vec::new();
+        let mut ips: Vec<String> = Vec::new();
+        for raw in candidates {
+            let lower = raw.trim().to_lowercase();
+            if lower.is_empty() || lower.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                continue;
+            }
+            let host = match lower.rsplit_once('@') {
+                Some((_, host)) => {
+                    names.push(lower.clone());
+                    host
+                }
+                None => lower.as_str(),
+            };
+            let host = host
+                .strip_prefix('[')
+                .and_then(|inner| inner.strip_suffix(']'))
+                .unwrap_or(host);
+            let host = host.strip_suffix('.').unwrap_or(host);
+            if host.parse::<IpAddr>().is_ok() {
+                ips.push(host.to_owned());
+                continue;
+            }
+            names.push(host.to_owned());
+            if let Some((first, _)) = host.split_once('.') {
+                names.push(first.to_owned());
+            }
+        }
+        names.retain(|name| name.chars().count() >= 2);
+        names.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()).then(a.cmp(b)));
+        names.dedup();
+        ips.sort();
+        ips.dedup();
+        Self {
+            names: names.iter().map(|name| name.chars().collect()).collect(),
+            ips: ips.iter().map(|ip| ip.chars().collect()).collect(),
+        }
+    }
+
+    /// The names, longest first (for tests and the report).
+    pub fn names(&self) -> Vec<String> {
+        self.names
+            .iter()
+            .map(|name| name.iter().collect())
+            .collect()
+    }
+}
+
+/// What [`extract`] found in a pane's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Extracted {
+    /// The command's output, line by line, plain text.
+    pub text: String,
+    /// A prompt came after it (or the shell integration marked its end).
+    pub prompt_seen: bool,
+    /// A full-screen program took over the screen (the text is what came before).
+    pub full_screen: bool,
+}
+
+/// The output of `command` in `raw` (see the module comment). `prompt_row` is the text of
+/// the row above the cursor when the command was sent (the first line of a two-line prompt).
+pub fn extract(raw: &[u8], command: &str, prompt_row: Option<&str>) -> Extracted {
+    let marked = marked_output(raw);
+    let mut stripper = Stripper::new(false);
+    let mut out = String::new();
+    let prompt_seen = match marked {
+        Some((body, ended)) => {
+            stripper.feed(body, &mut out);
+            // The end is marked: the last line belongs to the output even without its end.
+            if ended {
+                stripper.finish(&mut out);
+            }
+            ended
+        }
+        None => {
+            stripper.feed(raw, &mut out);
+            !stripper.pending_is_blank() || has_end_mark(raw)
+        }
+    };
+    let (out, full_screen) = match out.find(ALT_SCREEN_MARKER) {
+        Some(at) => (&out[..at], true),
+        None => (out.as_str(), false),
+    };
+    let mut lines: Vec<String> = out.lines().take(MAX_LINES + 3).map(clean_line).collect();
+    if marked.is_none() {
+        let command = command.trim();
+        if !command.is_empty() {
+            if let Some(echo) = lines
+                .iter()
+                .take(3)
+                .position(|line| line.trim_end().ends_with(command))
+            {
+                lines.drain(..=echo);
+            }
+        }
+        let row = prompt_row.map(str::trim_end).unwrap_or_default();
+        if !row.is_empty()
+            && lines.last().is_some_and(|last| {
+                last.trim_end() == row
+                    && crate::userhost::parse_prompt(&last.chars().collect::<Vec<_>>()).is_some()
+            })
+        {
+            lines.pop();
+        }
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.truncate(MAX_LINES);
+    Extracted {
+        text: lines.join("\n"),
+        prompt_seen,
+        full_screen,
+    }
+}
+
+/// With shell integration marks: the bytes from after `OSC 133 ; C` to the next `D` or `A`
+/// mark, and whether that end came.
+fn marked_output(raw: &[u8]) -> Option<(&[u8], bool)> {
+    let at = memchr::memmem::find(raw, OSC_C)?;
+    let rest = &raw[at + OSC_C.len()..];
+    let start = match (
+        memchr::memchr(0x07, rest),
+        memchr::memmem::find(rest, b"\x1b\\"),
+    ) {
+        (Some(bel), Some(st)) if st < bel => st + 2,
+        (Some(bel), _) => bel + 1,
+        (None, Some(st)) => st + 2,
+        (None, None) => return Some((&[], false)),
+    };
+    let body = &rest[start..];
+    let end = [OSC_D, OSC_A]
+        .iter()
+        .filter_map(|mark| memchr::memmem::find(body, mark))
+        .min();
+    Some(match end {
+        Some(end) => (&body[..end], true),
+        None => (body, false),
+    })
+}
+
+fn has_end_mark(bytes: &[u8]) -> bool {
+    memchr::memmem::find(bytes, OSC_D).is_some() || memchr::memmem::find(bytes, OSC_A).is_some()
+}
+
+/// Whether the end of a pane's output shows a prompt (or anything else waiting at the end
+/// of an unfinished line), or the shell integration marked the command's end.
+pub fn prompt_seen(tail: &[u8]) -> bool {
+    if has_end_mark(tail) {
+        return true;
+    }
+    let mut stripper = Stripper::new(false);
+    stripper.feed(tail, &mut String::new());
+    !stripper.pending_is_blank()
+}
+
+/// A line as it is compared and shown: hidden and reordering characters removed, tabs as
+/// blanks to the next column of eight, no blanks at the end, at most `MAX_LINE_CHARS`.
+fn clean_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut column = 0;
+    for c in line.chars() {
+        if column >= MAX_LINE_CHARS {
+            break;
+        }
+        if c == '\t' {
+            let next = (column / 8 + 1) * 8;
+            while column < next {
+                out.push(' ');
+                column += 1;
+            }
+        } else if !crate::cleantext::is_hidden(c) {
+            out.push(c);
+            column += 1;
+        }
+    }
+    out.truncate(out.trim_end().len());
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Normalisation
+// ---------------------------------------------------------------------------
+
+/// The text with what naturally differs between hosts replaced (see the module comment).
+/// The number of lines stays the same.
+pub fn normalise(text: &str, own: &Own, options: Options) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let chars: Vec<char> = line.chars().collect();
+        let named = replace_own(&chars, own);
+        let scanned = scan(&named, options);
+        collapse_blanks(&scanned, &mut out);
+    }
+    out
+}
+
+/// The end of a placeholder starting at `at` (`‹` + lowercase letters + `›`): placeholders
+/// are copied as they are, so normalising twice changes nothing.
+fn placeholder_end(line: &[char], at: usize) -> Option<usize> {
+    if line.get(at) != Some(&OPEN) {
+        return None;
+    }
+    let inner = line[at + 1..]
+        .iter()
+        .take(7)
+        .take_while(|c| c.is_ascii_lowercase())
+        .count();
+    (inner > 0 && line.get(at + 1 + inner) == Some(&CLOSE)).then_some(at + inner + 2)
+}
+
+/// The characters of host and user names, for the boundaries of a name.
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// Whether `word` (lowercase) is at `at`, ignoring case.
+fn word_at(line: &[char], at: usize, word: &[char]) -> bool {
+    line.len() >= at + word.len()
+        && line[at..at + word.len()]
+            .iter()
+            .zip(word)
+            .all(|(c, w)| c.to_ascii_lowercase() == *w)
+}
+
+fn push_str(out: &mut Vec<char>, text: &str) {
+    out.extend(text.chars());
+}
+
+/// Step 1: the pane's own names (at name boundaries) and addresses (whole tokens).
+fn replace_own(line: &[char], own: &Own) -> Vec<char> {
+    let mut out = Vec::with_capacity(line.len());
+    let mut i = 0;
+    while i < line.len() {
+        if let Some(end) = placeholder_end(line, i) {
+            out.extend_from_slice(&line[i..end]);
+            i = end;
+            continue;
+        }
+        let prev = i.checked_sub(1).map(|p| line[p]);
+        if !prev.is_some_and(is_name_char) {
+            let name = own.names.iter().find(|name| {
+                word_at(line, i, name)
+                    && !line.get(i + name.len()).is_some_and(|c| is_name_char(*c))
+            });
+            if let Some(name) = name {
+                push_str(&mut out, HOST);
+                i += name.len();
+                continue;
+            }
+        }
+        if !prev.is_some_and(|p| p.is_ascii_alphanumeric() || p == '.' || p == ':') {
+            let ip = own
+                .ips
+                .iter()
+                .find(|ip| word_at(line, i, ip) && token_ends(line, i + ip.len()));
+            if let Some(ip) = ip {
+                push_str(&mut out, IP);
+                i += ip.len();
+                continue;
+            }
+        }
+        out.push(line[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Whether an address ends at `at`: no letter or digit follows, nor a `.` or `:` that
+/// continues it.
+fn token_ends(line: &[char], at: usize) -> bool {
+    match line.get(at) {
+        None => true,
+        Some(c) if c.is_ascii_alphanumeric() => false,
+        Some('.' | ':') => !line.get(at + 1).is_some_and(|c| c.is_ascii_alphanumeric()),
+        Some(_) => true,
+    }
+}
+
+fn digit(line: &[char], at: usize) -> bool {
+    line.get(at).is_some_and(char::is_ascii_digit)
+}
+
+/// The number of digits at `at` (at most `max`, then no further digit may follow).
+fn digits(line: &[char], at: usize, min: usize, max: usize) -> Option<usize> {
+    let count = line[at.min(line.len())..]
+        .iter()
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    (min..=max).contains(&count).then_some(count)
+}
+
+/// Step 2: dates, times, process ids, and with the options addresses and numbers.
+fn scan(line: &[char], options: Options) -> Vec<char> {
+    let mut out = Vec::with_capacity(line.len());
+    let mut i = 0;
+    while i < line.len() {
+        if let Some(end) = placeholder_end(line, i) {
+            out.extend_from_slice(&line[i..end]);
+            i = end;
+            continue;
+        }
+        let c = line[i];
+        let prev = i.checked_sub(1).map(|p| line[p]);
+        let after_digit = prev.is_some_and(|p| p.is_ascii_digit());
+        if c.is_ascii_digit() && !after_digit {
+            if let Some(len) = iso_date(line, i) {
+                push_str(&mut out, DATE);
+                i += len;
+                continue;
+            }
+        }
+        if c.is_ascii_alphabetic() && !prev.is_some_and(|p| p.is_ascii_alphanumeric()) {
+            if let Some(len) = weekday_date(line, i).or_else(|| month_date(line, i)) {
+                push_str(&mut out, DATE);
+                i += len;
+                continue;
+            }
+            if let Some((keep, len)) = pid_word(line, i) {
+                out.extend_from_slice(&line[i..i + keep]);
+                push_str(&mut out, PID);
+                i += len;
+                continue;
+            }
+        }
+        if c == '[' && prev.is_some_and(is_name_char) {
+            if let Some(len) =
+                digits(line, i + 1, 1, 10).filter(|n| line.get(i + 1 + n) == Some(&']'))
+            {
+                push_str(&mut out, "[");
+                push_str(&mut out, PID);
+                push_str(&mut out, "]");
+                i += len + 2;
+                continue;
+            }
+        }
+        if options.ips
+            && (c.is_ascii_hexdigit() || c == ':')
+            && !prev.is_some_and(|p| p.is_ascii_alphanumeric() || p == '.' || p == ':')
+        {
+            if let Some(len) = ipv4(line, i).or_else(|| ipv6(line, i)) {
+                push_str(&mut out, IP);
+                i += len;
+                continue;
+            }
+        }
+        if c.is_ascii_digit() && !after_digit && prev != Some(':') && prev != Some('.') {
+            if let Some(len) = time(line, i) {
+                push_str(&mut out, TIME);
+                i += len + year_after_time(line, i + len);
+                continue;
+            }
+        }
+        if options.numbers
+            && c.is_ascii_digit()
+            && !prev.is_some_and(|p| p.is_ascii_alphanumeric() || p == '_')
+        {
+            let mut len = digits(line, i, 1, usize::MAX).unwrap_or(1);
+            if line.get(i + len) == Some(&'.') && digit(line, i + len + 1) {
+                len += 1 + digits(line, i + len + 1, 1, usize::MAX).unwrap_or(0);
+            }
+            push_str(&mut out, NUMBER);
+            i += len;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// `2026-12-23`, with a time after `T` or a blank taken in: its length.
+fn iso_date(line: &[char], at: usize) -> Option<usize> {
+    digits(line, at, 4, 4)?;
+    let shape = [(4, '-'), (7, '-')];
+    if !shape
+        .iter()
+        .all(|(offset, c)| line.get(at + offset) == Some(c))
+    {
+        return None;
+    }
+    digits(line, at + 5, 2, 2)?;
+    digits(line, at + 8, 2, 2)?;
+    let len = 10;
+    if matches!(line.get(at + len), Some('T' | ' ')) {
+        if let Some(time) = time(line, at + len + 1) {
+            return Some(len + 1 + time);
+        }
+    }
+    Some(len)
+}
+
+/// `19:49`, `19:49:00`, `3:05`, `19:49:00.123`, with `Z` or `+01:00` / `-0500` after it.
+fn time(line: &[char], at: usize) -> Option<usize> {
+    let mut len = digits(line, at, 1, 2)?;
+    let mut parts = 0;
+    while line.get(at + len) == Some(&':') && parts < 2 {
+        len += 1 + digits(line, at + len + 1, 2, 2)?;
+        parts += 1;
+    }
+    if parts == 0 {
+        return None;
+    }
+    if line.get(at + len) == Some(&'.') && digit(line, at + len + 1) {
+        len += 1 + digits(line, at + len + 1, 1, 9)?;
+    }
+    if matches!(line.get(at + len), Some(':')) || digit(line, at + len) {
+        return None;
+    }
+    match line.get(at + len) {
+        Some('Z')
+            if !line
+                .get(at + len + 1)
+                .is_some_and(|c| c.is_ascii_alphanumeric()) =>
+        {
+            len += 1;
+        }
+        Some('+' | '-') => {
+            let zone = at + len + 1;
+            let zone_len = if digits(line, zone, 2, 2).is_some() && line.get(zone + 2) == Some(&':')
+            {
+                digits(line, zone + 3, 2, 2).map(|_| 5)
+            } else {
+                digits(line, zone, 4, 4)
+            };
+            if let Some(zone_len) = zone_len {
+                len += 1 + zone_len;
+            }
+        }
+        _ => {}
+    }
+    Some(len)
+}
+
+/// After a time: ` UTC 2026` or ` 2026` (the end of `date` output), as its length.
+fn year_after_time(line: &[char], at: usize) -> usize {
+    let mut i = at;
+    if line.get(i) != Some(&' ') {
+        return 0;
+    }
+    i += 1;
+    let zone = line[i.min(line.len())..]
+        .iter()
+        .take_while(|c| c.is_ascii_uppercase())
+        .count();
+    if (2..=5).contains(&zone) && line.get(i + zone) == Some(&' ') {
+        i += zone + 1;
+    }
+    match digits(line, i, 4, 4) {
+        Some(_) => i + 4 - at,
+        None => 0,
+    }
+}
+
+/// `Dec 23` (a month, blanks, a day): its length.
+fn month_date(line: &[char], at: usize) -> Option<usize> {
+    let word: String = line.get(at..at + 3)?.iter().collect();
+    if !MONTHS.contains(&word.as_str()) || line.get(at + 3).is_some_and(|c| c.is_alphabetic()) {
+        return None;
+    }
+    let blanks = line[at + 3..].iter().take_while(|c| **c == ' ').count();
+    if blanks == 0 {
+        return None;
+    }
+    let day = digits(line, at + 3 + blanks, 1, 2)?;
+    Some(3 + blanks + day)
+}
+
+/// `Wed Dec 23` (a weekday before a month and a day): its length.
+fn weekday_date(line: &[char], at: usize) -> Option<usize> {
+    let word: String = line.get(at..at + 3)?.iter().collect();
+    if !WEEKDAYS.contains(&word.as_str()) || line.get(at + 3).is_some_and(|c| c.is_alphabetic()) {
+        return None;
+    }
+    let blanks = line[at + 3..].iter().take_while(|c| **c == ' ').count();
+    if blanks == 0 {
+        return None;
+    }
+    month_date(line, at + 3 + blanks).map(|len| 3 + blanks + len)
+}
+
+/// `pid=42`, `PID: 7`, `pid 9`: the length to keep (the word and its separator) and the
+/// whole length.
+fn pid_word(line: &[char], at: usize) -> Option<(usize, usize)> {
+    if !word_at(line, at, &['p', 'i', 'd']) || line.get(at + 3).is_some_and(|c| c.is_alphanumeric())
+    {
+        return None;
+    }
+    let mut keep = 3;
+    match line.get(at + keep) {
+        Some('=') => keep += 1,
+        Some(':') => {
+            keep += 1;
+            if line.get(at + keep) == Some(&' ') {
+                keep += 1;
+            }
+        }
+        Some(' ') => keep += 1,
+        _ => return None,
+    }
+    let number = digits(line, at + keep, 1, 10)?;
+    Some((keep, keep + number))
+}
+
+/// A dotted IPv4 address (each part at most 255) that is not part of a longer dotted number.
+fn ipv4(line: &[char], at: usize) -> Option<usize> {
+    let mut len = 0;
+    for part in 0..4 {
+        if part > 0 {
+            if line.get(at + len) != Some(&'.') {
+                return None;
+            }
+            len += 1;
+        }
+        let count = digits(line, at + len, 1, 3)?;
+        let value: u32 = line[at + len..at + len + count]
+            .iter()
+            .collect::<String>()
+            .parse()
+            .ok()?;
+        if value > 255 {
+            return None;
+        }
+        len += count;
+    }
+    let continues = line.get(at + len) == Some(&'.') && digit(line, at + len + 1);
+    (!continues
+        && !line
+            .get(at + len)
+            .is_some_and(|c| c.is_ascii_alphanumeric()))
+    .then_some(len)
+}
+
+/// An IPv6 address: hexadecimal digits and at least two colons that make a valid address.
+fn ipv6(line: &[char], at: usize) -> Option<usize> {
+    let run = line[at..]
+        .iter()
+        .take_while(|c| c.is_ascii_hexdigit() || **c == ':')
+        .count();
+    if line
+        .get(at + run)
+        .is_some_and(|c| c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    let mut len = run;
+    // A colon right after the address (`fe80::1: up`) is not part of it.
+    if len > 0 && line[at + len - 1] == ':' && (len < 2 || line[at + len - 2] != ':') {
+        len -= 1;
+    }
+    let token: String = line[at..at + len].iter().collect();
+    let valid = token.matches(':').count() >= 2
+        && token.chars().any(|c| c.is_ascii_hexdigit())
+        && token.parse::<Ipv6Addr>().is_ok();
+    valid.then_some(len)
+}
+
+/// Step 3: runs of blanks become one, none at either end.
+fn collapse_blanks(line: &[char], out: &mut String) {
+    let start = out.len();
+    let mut blank = false;
+    for &c in line {
+        if c == ' ' || c == '\t' {
+            blank = out.len() > start;
+        } else {
+            if blank {
+                out.push(' ');
+                blank = false;
+            }
+            out.push(c);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Grouping
+// ---------------------------------------------------------------------------
+
+/// How a pane's capture ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// Quiet after a prompt.
+    Done,
+    /// The time ran out; whether a prompt was seen at the end.
+    Timeout { prompt_seen: bool },
+    /// The pane's program ended.
+    Ended,
+    /// The pane was closed.
+    Closed,
+}
+
+/// Panes that did not answer properly; never the reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Special {
+    /// Still running when the time ran out.
+    Running,
+    /// The pane ended or was closed.
+    NoAnswer,
+    /// A full-screen program had the screen.
+    FullScreen,
+}
+
+/// A pane of the run, with what its capture collected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub pane: PaneId,
+    pub label: String,
+    pub own: Own,
+    pub end: End,
+    pub bytes: Vec<u8>,
+    pub truncated: bool,
+    /// A full-screen program had the screen when the command was sent.
+    pub full_screen: bool,
+    /// The row above the cursor when the command was sent.
+    pub prompt_row: Option<String>,
+}
+
+/// A pane's output, extracted (kept for grouping again with other options).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prepared {
+    pub pane: PaneId,
+    pub label: String,
+    pub own: Own,
+    pub text: Arc<str>,
+    pub truncated: bool,
+    pub special: Option<Special>,
+}
+
+/// A pane as a group lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub pane: PaneId,
+    pub label: String,
+}
+
+/// Panes with the same output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    /// `A`, `B`, …, `Z`, `AA`, …; `A` is the reference.
+    pub letter: String,
+    pub members: Vec<Member>,
+    /// The first lines of the first member's output (not normalised).
+    pub excerpt: Vec<String>,
+    /// Lines of the first member's output.
+    pub lines: usize,
+    /// The first line (from 1) where it differs from the reference; `None` for the reference.
+    pub first_diff: Option<usize>,
+    /// A member's output was cut at the capture's limit.
+    pub truncated: bool,
+}
+
+/// The result of a run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub run: u64,
+    pub command: String,
+    /// When the command was sent: seconds since 1970, UTC.
+    pub at_unix: u64,
+    pub options: Options,
+    /// Every pane, in the order of the targets.
+    pub panes: Vec<Prepared>,
+    /// Largest first (ties: the earliest pane); `groups[0]` is the reference.
+    pub groups: Vec<Group>,
+    /// The panes that did not answer properly, by kind, in a fixed order.
+    pub special: Vec<(Special, Vec<Member>)>,
+}
+
+impl Outcome {
+    /// The group of a pane (`None`: a special one, or not in the run).
+    pub fn group_of(&self, pane: PaneId) -> Option<&Group> {
+        self.groups
+            .iter()
+            .find(|group| group.members.iter().any(|member| member.pane == pane))
+    }
+
+    /// The special group of a pane.
+    pub fn special_of(&self, pane: PaneId) -> Option<Special> {
+        self.special
+            .iter()
+            .find(|(_, members)| members.iter().any(|member| member.pane == pane))
+            .map(|(special, _)| *special)
+    }
+
+    /// How many panes took part.
+    pub fn pane_count(&self) -> usize {
+        self.panes.len()
+    }
+
+    /// The same panes grouped with other options.
+    pub fn regrouped(&self, options: Options) -> Self {
+        let (groups, special) = group(&self.panes, options);
+        Self {
+            options,
+            groups,
+            special,
+            ..self.clone()
+        }
+    }
+}
+
+/// `A` … `Z`, `AA`, `AB`, … for the group at `index`.
+pub fn letter(index: usize) -> String {
+    let mut n = index + 1;
+    let mut out = Vec::new();
+    while n > 0 {
+        n -= 1;
+        out.push(char::from(b'A' + (n % 26) as u8));
+        n /= 26;
+    }
+    out.iter().rev().collect()
+}
+
+/// A pane's capture as it is compared.
+pub fn prepare(input: Input, command: &str) -> Prepared {
+    let extracted = extract(&input.bytes, command, input.prompt_row.as_deref());
+    let special = match input.end {
+        End::Ended | End::Closed => Some(Special::NoAnswer),
+        _ if input.full_screen || extracted.full_screen => Some(Special::FullScreen),
+        End::Timeout { prompt_seen: false } => Some(Special::Running),
+        _ => None,
+    };
+    Prepared {
+        pane: input.pane,
+        label: input.label,
+        own: input.own,
+        text: Arc::from(extracted.text),
+        truncated: input.truncated,
+        special,
+    }
+}
+
+/// Groups equal normalised outputs (see [`Outcome::groups`]).
+pub fn group(panes: &[Prepared], options: Options) -> (Vec<Group>, Vec<(Special, Vec<Member>)>) {
+    let mut keys: Vec<String> = Vec::new();
+    let mut members: Vec<Vec<usize>> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut special: Vec<(Special, Vec<Member>)> = Vec::new();
+    for (position, pane) in panes.iter().enumerate() {
+        if let Some(kind) = pane.special {
+            let member = Member {
+                pane: pane.pane,
+                label: pane.label.clone(),
+            };
+            match special.iter_mut().find(|(known, _)| *known == kind) {
+                Some((_, list)) => list.push(member),
+                None => special.push((kind, vec![member])),
+            }
+            continue;
+        }
+        let key = normalise(&pane.text, &pane.own, options);
+        match index.get(&key) {
+            Some(&group) => members[group].push(position),
+            None => {
+                index.insert(key.clone(), keys.len());
+                keys.push(key);
+                members.push(vec![position]);
+            }
+        }
+    }
+    special.sort_by_key(|(kind, _)| *kind);
+    // Largest first; ties keep the order of their first pane.
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_by(|a, b| {
+        members[*b]
+            .len()
+            .cmp(&members[*a].len())
+            .then(members[*a][0].cmp(&members[*b][0]))
+    });
+    let reference: Vec<&str> = order
+        .first()
+        .map(|first| keys[*first].split('\n').collect())
+        .unwrap_or_default();
+    let groups = order
+        .iter()
+        .enumerate()
+        .map(|(rank, &at)| {
+            let first = &panes[members[at][0]];
+            let text_lines: Vec<&str> = if first.text.is_empty() {
+                Vec::new()
+            } else {
+                first.text.split('\n').collect()
+            };
+            Group {
+                letter: letter(rank),
+                members: members[at]
+                    .iter()
+                    .map(|&position| Member {
+                        pane: panes[position].pane,
+                        label: panes[position].label.clone(),
+                    })
+                    .collect(),
+                excerpt: text_lines
+                    .iter()
+                    .take(EXCERPT_LINES)
+                    .map(|line| excerpt_line(line))
+                    .collect(),
+                lines: text_lines.len(),
+                first_diff: (rank > 0).then(|| first_difference(&reference, &keys[at])),
+                truncated: members[at]
+                    .iter()
+                    .any(|&position| panes[position].truncated),
+            }
+        })
+        .collect();
+    (groups, special)
+}
+
+fn excerpt_line(line: &str) -> String {
+    let mut shown: String = line.chars().take(EXCERPT_CHARS).collect();
+    if line.chars().count() > EXCERPT_CHARS {
+        shown.push('…');
+    }
+    shown
+}
+
+/// The first line (from 1) where `text` differs from `reference`.
+fn first_difference(reference: &[&str], text: &str) -> usize {
+    let lines: Vec<&str> = text.split('\n').collect();
+    lines
+        .iter()
+        .zip(reference)
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| lines.len().min(reference.len()))
+        + 1
+}
+
+/// Extracts and groups the panes of a run (the work of the background task).
+pub fn evaluate(
+    run: u64,
+    command: &str,
+    at_unix: u64,
+    inputs: Vec<Input>,
+    options: Options,
+) -> Outcome {
+    let panes: Vec<Prepared> = inputs
+        .into_iter()
+        .map(|input| prepare(input, command))
+        .collect();
+    let (groups, special) = group(&panes, options);
+    Outcome {
+        run,
+        command: command.to_owned(),
+        at_unix,
+        options,
+        panes,
+        groups,
+        special,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn own(candidates: &[&str]) -> Own {
+        Own::new(candidates.iter().copied())
+    }
+
+    fn norm(text: &str) -> String {
+        normalise(text, &Own::default(), Options::default())
+    }
+
+    fn norm_with(text: &str, options: Options) -> String {
+        normalise(text, &Own::default(), options)
+    }
+
+    // ---- extract ----
+
+    #[test]
+    fn the_echo_and_the_new_prompt_are_not_output() {
+        let raw = b"uptime\r\n 19:49:00 up 3 days\r\n$ ";
+        let found = extract(raw, "uptime", None);
+        assert_eq!(found.text, " 19:49:00 up 3 days".trim_end());
+        assert!(found.prompt_seen);
+        assert!(!found.full_screen);
+        // Still running: no prompt yet.
+        let found = extract(b"sleep 3; echo x\r\n", "sleep 3; echo x", None);
+        assert_eq!(found.text, "");
+        assert!(!found.prompt_seen);
+        // The echo redrawn after a carriage return, with the prompt in front.
+        let raw = b"\r$ uptime\r\nload 0.1\r\n$ ";
+        assert_eq!(extract(raw, "uptime", None).text, "load 0.1");
+        // Colours are stripped, tabs become blanks.
+        let raw = b"ls\r\n\x1b[01;34mbin\x1b[0m\tetc\r\n$ ";
+        assert_eq!(extract(raw, "ls", None).text, "bin     etc");
+    }
+
+    #[test]
+    fn without_an_echo_nothing_is_dropped() {
+        let raw = b"first\r\nsecond\r\nthird\r\nfourth\r\n$ ";
+        assert_eq!(
+            extract(raw, "cat x", None).text,
+            "first\nsecond\nthird\nfourth"
+        );
+        // The echo is looked for in the first three lines only.
+        let raw = b"a\r\nb\r\nc\r\nls\r\nd\r\n$ ";
+        assert_eq!(extract(raw, "ls", None).text, "a\nb\nc\nls\nd");
+    }
+
+    #[test]
+    fn a_two_line_prompt_is_left_out() {
+        let raw = b"df\r\n/dev/sda1 50%\r\nalice@web01:~$\r\n> ";
+        let found = extract(raw, "df", Some("alice@web01:~$"));
+        assert_eq!(found.text, "/dev/sda1 50%");
+        // A last line that only looks like the old row stays when it is no prompt.
+        let raw = b"echo done\r\ndone\r\n$ ";
+        assert_eq!(extract(raw, "echo done", Some("done")).text, "done");
+    }
+
+    #[test]
+    fn shell_integration_marks_say_where_the_output_is() {
+        let raw = b"uptime\r\n\x1b]133;C\x07up 3 days\r\nusers 2\x1b]133;D;0\x07\x1b]133;A\x07$ ";
+        let found = extract(raw, "uptime", None);
+        assert_eq!(found.text, "up 3 days\nusers 2");
+        assert!(found.prompt_seen);
+        // With ST as terminator, and still running.
+        let raw = b"x\r\n\x1b]133;C\x1b\\line\r\n";
+        let found = extract(raw, "x", None);
+        assert_eq!(found.text, "line");
+        assert!(!found.prompt_seen);
+    }
+
+    #[test]
+    fn a_full_screen_program_is_noticed() {
+        let raw = b"top\r\nbefore\r\n\x1b[?1049h\x1b[Hlots of screen";
+        let found = extract(raw, "top", None);
+        assert!(found.full_screen);
+        assert_eq!(found.text, "before");
+    }
+
+    #[test]
+    fn hidden_characters_never_reach_the_text() {
+        let raw = b"cat x\r\nsafe\xe2\x80\xae evil\xe2\x80\x8b\r\n$ ";
+        assert_eq!(extract(raw, "cat x", None).text, "safe evil");
+    }
+
+    #[test]
+    fn a_prompt_at_the_end_of_the_tail() {
+        assert!(!prompt_seen(b""));
+        assert!(!prompt_seen(b"uptime\r\n"));
+        assert!(prompt_seen(b"out\r\n$ "));
+        assert!(!prompt_seen(b"working 50%\r"));
+        assert!(prompt_seen(b"\x1b]133;D;0\x07"));
+        assert!(prompt_seen(b"\x1b]133;A\x07"));
+    }
+
+    // ---- normalise ----
+
+    #[test]
+    fn own_names_become_host_only_at_name_boundaries() {
+        let mine = own(&["alice@web01.example.com", "web01"]);
+        assert_eq!(
+            mine.names(),
+            ["alice@web01.example.com", "web01.example.com", "web01"]
+        );
+        let options = Options::default();
+        assert_eq!(
+            normalise("Welcome to web01.example.com", &mine, options),
+            "Welcome to ‹host›"
+        );
+        assert_eq!(normalise("WEB01 up", &mine, options), "‹host› up");
+        assert_eq!(
+            normalise("web010 web01-x", &mine, options),
+            "web010 web01-x"
+        );
+        assert_eq!(
+            normalise("alice@web01.example.com:~", &mine, options),
+            "‹host›:~"
+        );
+        let short = own(&["web01"]);
+        assert_eq!(
+            normalise("web01.example.com", &short, options),
+            "‹host›.example.com"
+        );
+        // Own addresses as whole tokens only.
+        let ip = own(&["10.0.0.1"]);
+        assert_eq!(normalise("inet 10.0.0.1/24", &ip, options), "inet ‹ip›/24");
+        assert_eq!(normalise("10.0.0.12", &ip, options), "10.0.0.12");
+        // A name that is a placeholder's word never touches the placeholder.
+        let host = own(&["host"]);
+        assert_eq!(normalise("host ‹host›", &host, options), "‹host› ‹host›");
+        // Too short to be safe: one character.
+        assert!(own(&["a"]).names().is_empty());
+    }
+
+    #[test]
+    fn dates_and_times_always_become_placeholders() {
+        assert_eq!(norm("at 2026-12-23T19:49:00Z ok"), "at ‹date› ok");
+        assert_eq!(norm("2026-12-23 19:49:00.123+01:00"), "‹date›");
+        assert_eq!(
+            norm("Dec 23 19:49:00 web01 sshd"),
+            "‹date› ‹time› web01 sshd"
+        );
+        assert_eq!(norm("Wed Dec 23 19:49:00 UTC 2026"), "‹date› ‹time›");
+        assert_eq!(norm("Wed Dec 23 19:49:00 2026"), "‹date› ‹time›");
+        assert_eq!(
+            norm(" 19:49:00 up 3:05, 2 users"),
+            "‹time› up ‹time›, 2 users"
+        );
+        assert_eq!(norm("Dec  3 build"), "‹date› build");
+        // Not times: MAC addresses, ratios of long numbers, version numbers.
+        assert_eq!(norm("00:11:22:33:44:55"), "00:11:22:33:44:55");
+        assert_eq!(norm("123:45 1.2.3"), "123:45 1.2.3");
+        assert_eq!(norm("Decimal 23"), "Decimal 23");
+    }
+
+    #[test]
+    fn process_ids_always_become_placeholders() {
+        assert_eq!(norm("sshd[1234]: Accepted"), "sshd[‹pid›]: Accepted");
+        assert_eq!(
+            norm("pid=42 PID: 7 pid 9"),
+            "pid=‹pid› PID: ‹pid› pid ‹pid›"
+        );
+        assert_eq!(norm("PID TTY"), "PID TTY");
+        assert_eq!(norm("rapid 5 [12]"), "rapid 5 [12]");
+    }
+
+    #[test]
+    fn addresses_and_numbers_only_with_their_option() {
+        let text = "from 192.168.1.20 and fe80::1 port 22, 0.5 load";
+        assert_eq!(norm(text), text);
+        let ips = Options {
+            ips: true,
+            ..Options::default()
+        };
+        assert_eq!(norm_with(text, ips), "from ‹ip› and ‹ip› port 22, 0.5 load");
+        assert_eq!(norm_with("2001:db8::1: up", ips), "‹ip›: up");
+        assert_eq!(norm_with("1.2.3.4.5 300.1.1.1", ips), "1.2.3.4.5 300.1.1.1");
+        assert_eq!(norm_with("std::vector", ips), "std::vector");
+        let numbers = Options {
+            numbers: true,
+            ..Options::default()
+        };
+        assert_eq!(
+            norm_with(text, numbers),
+            "from ‹n›.‹n› and fe80::‹n› port ‹n›, ‹n› load"
+        );
+        assert_eq!(norm_with("sda1 -5 x_2", numbers), "sda1 -‹n› x_2");
+    }
+
+    #[test]
+    fn blanks_collapse_and_normalising_twice_changes_nothing() {
+        assert_eq!(norm("  a \t  b   "), "a b");
+        assert_eq!(norm("one\n\ntwo"), "one\n\ntwo", "lines stay");
+        let mine = own(&["web01", "10.1.1.1"]);
+        let all = Options {
+            numbers: true,
+            ips: true,
+        };
+        for text in [
+            "web01 2026-12-23T19:49:00Z sshd[12]: from 10.1.1.1 port 22",
+            "Wed Dec 23 19:49:00 UTC 2026 pid=4 ::1 3.14",
+            "‹weird› ‹ ›‹host› text",
+        ] {
+            for options in [Options::default(), all] {
+                let once = normalise(text, &mine, options);
+                assert_eq!(normalise(&once, &mine, options), once, "{text}");
+            }
+        }
+    }
+
+    // ---- group ----
+
+    fn input(pane: PaneId, host: &str, text: &str, end: End) -> Input {
+        Input {
+            pane,
+            label: host.to_owned(),
+            own: own(&[host]),
+            end,
+            bytes: format!("cmd\r\n{text}\r\n$ ").into_bytes(),
+            truncated: false,
+            full_screen: false,
+            prompt_row: None,
+        }
+    }
+
+    #[test]
+    fn the_largest_group_is_the_reference() {
+        let inputs = vec![
+            input(1, "web01", "version 1.2\nweb01 ok", End::Done),
+            input(2, "web02", "version 1.3\nweb02 ok", End::Done),
+            input(3, "web03", "version 1.3\nweb03 ok", End::Done),
+            input(4, "web04", "version 1.3\nextra", End::Done),
+        ];
+        let outcome = evaluate(9, "cmd", 100, inputs, Options::default());
+        assert_eq!(outcome.groups.len(), 3);
+        let reference = &outcome.groups[0];
+        assert_eq!(reference.letter, "A");
+        assert_eq!(
+            reference.members.iter().map(|m| m.pane).collect::<Vec<_>>(),
+            [2, 3]
+        );
+        assert_eq!(reference.first_diff, None);
+        assert_eq!(reference.excerpt, ["version 1.3", "web02 ok"]);
+        assert_eq!(reference.lines, 2);
+        // Ties: the earlier pane first.
+        assert_eq!(outcome.groups[1].members[0].pane, 1);
+        assert_eq!(outcome.groups[1].letter, "B");
+        assert_eq!(outcome.groups[1].first_diff, Some(1));
+        assert_eq!(outcome.groups[2].first_diff, Some(2));
+        assert_eq!(outcome.group_of(4).unwrap().letter, "C");
+        assert!(outcome.special.is_empty());
+        // With numbers ignored, 1.2 and 1.3 are the same.
+        let regrouped = outcome.regrouped(Options {
+            numbers: true,
+            ..Options::default()
+        });
+        assert_eq!(regrouped.groups.len(), 2);
+        assert_eq!(regrouped.groups[0].members.len(), 3);
+        assert_eq!(regrouped.run, 9);
+    }
+
+    #[test]
+    fn panes_without_a_proper_answer_are_never_the_reference() {
+        let mut full = input(5, "web05", "x", End::Done);
+        full.full_screen = true;
+        let inputs = vec![
+            input(1, "web01", "same", End::Done),
+            input(2, "web02", "", End::Timeout { prompt_seen: false }),
+            input(3, "web03", "", End::Ended),
+            input(4, "web04", "", End::Closed),
+            full,
+            input(6, "web06", "late", End::Timeout { prompt_seen: true }),
+        ];
+        let outcome = evaluate(1, "cmd", 0, inputs, Options::default());
+        assert_eq!(outcome.groups.len(), 2);
+        assert_eq!(outcome.groups[0].members[0].pane, 1);
+        assert_eq!(
+            outcome.special,
+            [
+                (
+                    Special::Running,
+                    vec![Member {
+                        pane: 2,
+                        label: "web02".into()
+                    }]
+                ),
+                (
+                    Special::NoAnswer,
+                    vec![
+                        Member {
+                            pane: 3,
+                            label: "web03".into()
+                        },
+                        Member {
+                            pane: 4,
+                            label: "web04".into()
+                        }
+                    ]
+                ),
+                (
+                    Special::FullScreen,
+                    vec![Member {
+                        pane: 5,
+                        label: "web05".into()
+                    }]
+                ),
+            ]
+        );
+        assert_eq!(outcome.special_of(4), Some(Special::NoAnswer));
+        assert_eq!(outcome.special_of(1), None);
+        assert_eq!(outcome.pane_count(), 6);
+        // Only special panes: no groups at all.
+        let outcome = evaluate(
+            2,
+            "cmd",
+            0,
+            vec![input(1, "a1", "", End::Closed)],
+            Options::default(),
+        );
+        assert!(outcome.groups.is_empty());
+    }
+
+    #[test]
+    fn own_host_names_make_outputs_equal() {
+        let inputs = vec![
+            input(1, "web01", "Welcome to web01", End::Done),
+            input(2, "web02", "Welcome to web02", End::Done),
+        ];
+        let outcome = evaluate(1, "cmd", 0, inputs, Options::default());
+        assert_eq!(outcome.groups.len(), 1);
+        assert_eq!(outcome.groups[0].excerpt, ["Welcome to web01"]);
+    }
+
+    #[test]
+    fn letters_go_on_after_z() {
+        assert_eq!(letter(0), "A");
+        assert_eq!(letter(25), "Z");
+        assert_eq!(letter(26), "AA");
+        assert_eq!(letter(27), "AB");
+        assert_eq!(letter(26 * 27), "AAA");
+    }
+
+    #[test]
+    fn excerpts_and_differences_are_bounded() {
+        let long = "x".repeat(500);
+        let text = (0..30)
+            .map(|n| format!("{n} {long}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut cut = input(1, "a1", &text, End::Done);
+        cut.truncated = true;
+        let outcome = evaluate(1, "cmd", 0, vec![cut], Options::default());
+        let group = &outcome.groups[0];
+        assert_eq!(group.excerpt.len(), EXCERPT_LINES);
+        assert_eq!(group.excerpt[0].chars().count(), EXCERPT_CHARS + 1);
+        assert_eq!(group.lines, 30);
+        assert!(group.truncated);
+        assert_eq!(first_difference(&["a", "b"], "a\nb\nc"), 3);
+        assert_eq!(first_difference(&["a", "b", "c"], "a\nb"), 3);
+        assert_eq!(first_difference(&["a"], "b"), 1);
+    }
+}

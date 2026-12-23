@@ -38,6 +38,7 @@ mod patina {
     pub mod cleantext;
     pub mod clock;
     pub mod colors;
+    pub mod compare;
     pub mod config;
     pub mod connection;
     pub mod copyfmt;

@@ -111,6 +111,12 @@ impl Stripper {
         }
     }
 
+    /// Whether the unfinished last line is empty (or only blanks), or is about to be written
+    /// over after a carriage return: then no prompt (or other text waiting for input) is shown.
+    pub fn pending_is_blank(&self) -> bool {
+        self.cr || self.line.trim().is_empty()
+    }
+
     /// The stream ends: the unfinished last line is written out.
     pub fn finish(&mut self, out: &mut String) {
         self.announce(out);
@@ -1253,6 +1259,24 @@ mod tests {
 
     fn strip(bytes: &[u8]) -> String {
         strip_all(&[bytes])
+    }
+
+    #[test]
+    fn the_unfinished_line_tells_whether_a_prompt_waits() {
+        let pending = |bytes: &[u8]| {
+            let mut stripper = Stripper::new(false);
+            stripper.feed(bytes, &mut String::new());
+            stripper.pending_is_blank()
+        };
+        assert!(pending(b""));
+        assert!(pending(b"uptime\r\n"));
+        assert!(!pending(b"out\r\n\x1b[32m$\x1b[0m "));
+        assert!(pending(b"out\r\n   "));
+        // A carriage return at the end: the line is about to be written over.
+        assert!(pending(b"50%\r"));
+        assert!(!pending(b"50%\r$ "));
+        // Inside a full-screen program nothing is pending.
+        assert!(pending(b"\x1b[?1049htop"));
     }
 
     #[test]
