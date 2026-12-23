@@ -105,6 +105,7 @@ mod toast;
 mod updater;
 mod urlhost;
 mod userhost;
+mod ustar;
 mod view;
 mod whatsnew;
 mod windows;

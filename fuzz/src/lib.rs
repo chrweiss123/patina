@@ -111,6 +111,7 @@ mod patina {
     pub mod updater;
     pub mod urlhost;
     pub mod userhost;
+    pub mod ustar;
     pub mod view;
     pub mod whatsnew;
 }

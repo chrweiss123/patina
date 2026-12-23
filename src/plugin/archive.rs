@@ -8,6 +8,7 @@
 //! choose where something lands.
 
 use crate::i18n::{fill, tr};
+use crate::ustar::{self, TarError};
 
 /// The largest archive that is read at all.
 pub const MAX_ARCHIVE: u64 = 8 << 20;
@@ -24,8 +25,6 @@ pub const WASM_SIG: &str = "plugin.wasm.minisig";
 
 /// The start of a WebAssembly core module, version 1 (a component has another version).
 pub const WASM_MAGIC: &[u8; 8] = b"\0asm\x01\0\0\0";
-
-const BLOCK: usize = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Archive {
@@ -89,123 +88,37 @@ impl ArchiveError {
 }
 
 /// The allowed member names, with their size limits.
-fn allowed(name: &[u8]) -> Option<(&'static str, usize)> {
-    [
-        (MANIFEST, MAX_MANIFEST),
-        (WASM, MAX_WASM),
-        (PUBLIC_KEY, MAX_SMALL),
-        (MANIFEST_SIG, MAX_SMALL),
-        (WASM_SIG, MAX_SMALL),
-    ]
-    .into_iter()
-    .find(|(known, _)| known.as_bytes() == name)
+const MEMBERS: [(&str, usize); 5] = [
+    (MANIFEST, MAX_MANIFEST),
+    (WASM, MAX_WASM),
+    (PUBLIC_KEY, MAX_SMALL),
+    (MANIFEST_SIG, MAX_SMALL),
+    (WASM_SIG, MAX_SMALL),
+];
+
+fn allowed(name: &str) -> Option<usize> {
+    MEMBERS
+        .into_iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, limit)| limit)
 }
 
-/// The text of a NUL-padded field.
-fn field(bytes: &[u8]) -> &[u8] {
-    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    &bytes[..end]
-}
-
-/// An octal number field: digits, then only NUL or space. Base-256 and empty fields are refused.
-fn octal(bytes: &[u8]) -> Option<u64> {
-    let digits = bytes
-        .iter()
-        .position(|&b| b == 0 || b == b' ')
-        .unwrap_or(bytes.len());
-    if digits == 0 || bytes[digits..].iter().any(|&b| b != 0 && b != b' ') {
-        return None;
-    }
-    let mut value: u64 = 0;
-    for &b in &bytes[..digits] {
-        if !(b'0'..=b'7').contains(&b) {
-            return None;
+impl From<TarError> for ArchiveError {
+    fn from(error: TarError) -> Self {
+        match error {
+            TarError::NotTar => ArchiveError::NotTar,
+            TarError::BadHeader => ArchiveError::BadHeader,
+            TarError::Checksum => ArchiveError::Checksum,
+            TarError::Member(name) => ArchiveError::Member(name),
+            TarError::Duplicate(name) => ArchiveError::Duplicate(name),
+            TarError::TooLarge | TarError::TooMany => ArchiveError::TooLarge,
         }
-        value = value.checked_mul(8)?.checked_add(u64::from(b - b'0'))?;
     }
-    Some(value)
-}
-
-/// The header checksum: the sum of all bytes with the checksum field read as spaces.
-fn checksum(header: &[u8]) -> u64 {
-    header
-        .iter()
-        .enumerate()
-        .map(|(i, &b)| {
-            if (148..156).contains(&i) {
-                32
-            } else {
-                u64::from(b)
-            }
-        })
-        .sum()
 }
 
 /// Reads a plugin archive.
 pub fn parse(bytes: &[u8]) -> Result<Archive, ArchiveError> {
-    if bytes.len() as u64 > MAX_ARCHIVE {
-        return Err(ArchiveError::TooLarge);
-    }
-    let mut members: Vec<(&'static str, &[u8])> = Vec::new();
-    let mut pos = 0usize;
-    loop {
-        let Some(header) = pos.checked_add(BLOCK).and_then(|end| bytes.get(pos..end)) else {
-            // The end of the data right after a member counts as the end of the archive.
-            if pos == bytes.len() && !members.is_empty() {
-                break;
-            }
-            return Err(if members.is_empty() {
-                ArchiveError::NotTar
-            } else {
-                ArchiveError::BadHeader
-            });
-        };
-        if header.iter().all(|&b| b == 0) {
-            if members.is_empty() {
-                return Err(ArchiveError::NotTar);
-            }
-            break;
-        }
-        let magic = &header[257..265];
-        if magic != b"ustar\x0000" && magic != b"ustar  \0" {
-            return Err(if members.is_empty() {
-                ArchiveError::NotTar
-            } else {
-                ArchiveError::BadHeader
-            });
-        }
-        if octal(&header[148..156]) != Some(checksum(header)) {
-            return Err(ArchiveError::Checksum);
-        }
-        let raw_name = field(&header[0..100]);
-        let shown = || crate::hosts::printable(&String::from_utf8_lossy(raw_name));
-        let typeflag = header[156];
-        if !(typeflag == b'0' || typeflag == 0) || header[345..500].iter().any(|&b| b != 0) {
-            return Err(ArchiveError::Member(shown()));
-        }
-        let Some((name, limit)) = allowed(raw_name) else {
-            return Err(ArchiveError::Member(shown()));
-        };
-        let size = octal(&header[124..136]).ok_or(ArchiveError::BadHeader)?;
-        let size = usize::try_from(size).map_err(|_| ArchiveError::TooLarge)?;
-        if size > limit {
-            return Err(ArchiveError::TooLarge);
-        }
-        if members.iter().any(|(known, _)| *known == name) {
-            return Err(ArchiveError::Duplicate(name.to_owned()));
-        }
-        let start = pos + BLOCK;
-        let data = start
-            .checked_add(size)
-            .and_then(|end| bytes.get(start..end))
-            .ok_or(ArchiveError::BadHeader)?;
-        members.push((name, data));
-        let padded = size.div_ceil(BLOCK) * BLOCK;
-        pos = start.checked_add(padded).ok_or(ArchiveError::BadHeader)?;
-        if pos > bytes.len() {
-            return Err(ArchiveError::BadHeader);
-        }
-    }
+    let members = ustar::read(bytes, MAX_ARCHIVE, MEMBERS.len(), allowed)?;
     let get = |name: &str| {
         members
             .iter()
@@ -240,33 +153,16 @@ pub fn parse(bytes: &[u8]) -> Result<Archive, ArchiveError> {
 }
 
 /// Writes a ustar archive like `tar --format=ustar` (tests, fuzz seeds and the test fixtures).
+/// The member names used with it are the fixed ones above, which always fit.
 #[cfg(any(test, fuzzing))]
 pub fn write(members: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for (name, data) in members {
-        let mut header = [0u8; BLOCK];
-        let name = name.as_bytes();
-        header[..name.len().min(100)].copy_from_slice(&name[..name.len().min(100)]);
-        header[100..108].copy_from_slice(b"0000600\0");
-        header[108..116].copy_from_slice(b"0000000\0");
-        header[116..124].copy_from_slice(b"0000000\0");
-        header[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
-        header[136..148].copy_from_slice(b"00000000000\0");
-        header[156] = b'0';
-        header[257..265].copy_from_slice(b"ustar\x0000");
-        let sum = checksum(&header);
-        header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
-        out.extend_from_slice(&header);
-        out.extend_from_slice(data);
-        out.resize(out.len().div_ceil(BLOCK) * BLOCK, 0);
-    }
-    out.resize(out.len() + 2 * BLOCK, 0);
-    out
+    ustar::write(members).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ustar::{checksum, BLOCK};
 
     const MANIFEST_TEXT: &[u8] = b"api = 1\n";
 
@@ -393,16 +289,5 @@ mod tests {
         let oversized = vec![0u8; MAX_ARCHIVE as usize + 1];
         assert_eq!(parse(&oversized), Err(ArchiveError::TooLarge));
         assert!(ArchiveError::Member("x".into()).message().contains('x'));
-    }
-
-    #[test]
-    fn octal_fields_are_strict() {
-        assert_eq!(octal(b"00000000017\0"), Some(15));
-        assert_eq!(octal(b"17 \0"), Some(15));
-        assert_eq!(octal(b"\0\0\0"), None);
-        assert_eq!(octal(b" 17"), None);
-        assert_eq!(octal(b"18\0"), None);
-        assert_eq!(octal(b"1 7"), None);
-        assert_eq!(octal(&[b'7'; 30]), None, "overflow");
     }
 }
