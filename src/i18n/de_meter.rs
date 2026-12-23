@@ -70,8 +70,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Found: {list}", "Gefunden: {list}"),
     ("VPN interfaces", "VPN-Schnittstellen"),
     (
-        "Patterns with * and ?, separated by commas. The VPN counts as connected while one of them is up.",
-        "Muster mit * und ?, durch Kommas getrennt. Das VPN gilt als verbunden, solange eine davon aktiv ist.",
+        "Patterns with * and ?, separated by commas, e.g. vpn* for NetworkManager VPNs (openconnect, AnyConnect). The VPN counts as connected while one of them is up.",
+        "Muster mit * und ?, durch Kommas getrennt, z. B. vpn* für VPNs über NetworkManager (openconnect, AnyConnect). Das VPN gilt als verbunden, solange eine davon aktiv ist.",
     ),
     ("Network interfaces", "Netzwerk-Schnittstellen"),
     (

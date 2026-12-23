@@ -1029,8 +1029,9 @@ rate and fill of a mount, temperature, fans, GPU load and temperature (AMD and
 Intel from `/sys`, NVIDIA through the driver's `libnvidia-ml.so.1`, loaded
 only when a GPU value is on), battery, uptime, a second clock, Patina's own
 CPU and memory, and the number of open `ssh`/`tsh` connections started in
-Patina. VPN is "on" when an interface matching `cscotun*`, `tun*` or `wg*` (or
-your own patterns) is up. When the window is narrow, values are left out from
+Patina. VPN is "on" when an interface matching `cscotun*`, `tun*`, `vpn*`
+(NetworkManager VPNs such as openconnect/AnyConnect) or `wg*` (or your own
+patterns) is up. When the window is narrow, values are left out from
 the end; the tab strip always ends left of the meter and scrolls (mouse wheel)
 with faded edges.
 
@@ -1345,7 +1346,7 @@ items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
 # more: cpu_cores cpu_freq load5 load15 swap psi_cpu psi_mem psi_io "net:<interface>"
 #       disk disk_fill temp fan gpu gpu_temp battery uptime clock_other self_cpu self_ram ssh
 clock = "utc"              # "utc" or "local"; clock_other shows the other one
-vpn_interfaces = ["cscotun*", "tun*", "wg*"]
+vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]
 net_interfaces = []        # for "net"; empty = the physical interfaces
 mount = "/"                # for disk_fill
 thresholds = ["cpu=70,90"] # "<item>=<warn>,<critical>"; only the ones you change

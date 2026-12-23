@@ -240,6 +240,28 @@ pub struct MeterSettings {
     pub thresholds: Vec<(String, f32, f32)>,
 }
 
+/// The VPN interfaces the meter looks for unless the user set others: Cisco AnyConnect
+/// (`cscotun*`), OpenVPN and other tunnels (`tun*`), NetworkManager VPNs such as openconnect
+/// (`vpn0`, a tun device) and WireGuard (`wg*`).
+pub const DEFAULT_VPN_INTERFACES: [&str; 4] = ["cscotun*", "tun*", "vpn*", "wg*"];
+
+/// The default list up to 0.8.0. A config that has exactly this list was written with the old
+/// default, so it is read as the new one; any other list is the user's own and stays.
+const OLD_DEFAULT_VPN_INTERFACES: [&str; 3] = ["cscotun*", "tun*", "wg*"];
+
+/// `list` as the meter uses it: the list of 0.8.0's default becomes today's default.
+fn current_vpn_default(list: Vec<String>) -> Vec<String> {
+    if list
+        .iter()
+        .map(String::as_str)
+        .eq(OLD_DEFAULT_VPN_INTERFACES)
+    {
+        DEFAULT_VPN_INTERFACES.map(String::from).to_vec()
+    } else {
+        list
+    }
+}
+
 impl Default for MeterSettings {
     fn default() -> Self {
         Self {
@@ -247,7 +269,7 @@ impl Default for MeterSettings {
             interval_ms: crate::meter::INTERVAL_MS.0,
             items: crate::meter::DEFAULT_ITEMS.map(String::from).to_vec(),
             clock: crate::clock::ClockZone::Utc,
-            vpn_interfaces: ["cscotun*", "tun*", "wg*"].map(String::from).to_vec(),
+            vpn_interfaces: DEFAULT_VPN_INTERFACES.map(String::from).to_vec(),
             net_interfaces: Vec::new(),
             disk_device: String::new(),
             mount: "/".to_owned(),
@@ -1803,7 +1825,7 @@ impl Reader<'_> {
                     .meter_list(name, value, MAX_METER_PATTERNS)
                     .unwrap_or(fallback);
                 if key == "vpn_interfaces" {
-                    self.out.meter.vpn_interfaces = list;
+                    self.out.meter.vpn_interfaces = current_vpn_default(list);
                 } else {
                     self.out.meter.net_interfaces = list;
                 }
@@ -3312,6 +3334,47 @@ mod tests {
     }
 
     #[test]
+    fn the_old_default_vpn_list_becomes_the_new_one_and_own_lists_stay() {
+        // Exactly the default of 0.8.0: read as today's default (with vpn* for NetworkManager).
+        let report = parse("[meter]\nvpn_interfaces = [\"cscotun*\", \"tun*\", \"wg*\"]\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.meter.vpn_interfaces, DEFAULT_VPN_INTERFACES);
+        // Written back with the new list.
+        let written = serialize(&report.settings);
+        assert!(written.contains("    \"vpn*\",\n"), "{written}");
+        assert_eq!(
+            parse(&written).settings.meter.vpn_interfaces,
+            DEFAULT_VPN_INTERFACES
+        );
+        // Own lists stay as they are, also ones that only reorder or extend the old default.
+        for own in [
+            "[\"wg*\"]",
+            "[\"tun*\", \"cscotun*\", \"wg*\"]",
+            "[\"cscotun*\", \"tun*\", \"wg*\", \"ppp0\"]",
+            "[\"cscotun*\", \"tun*\"]",
+        ] {
+            let report = parse(&format!("[meter]\nvpn_interfaces = {own}\n"));
+            let written = format!(
+                "[{}]",
+                report
+                    .settings
+                    .meter
+                    .vpn_interfaces
+                    .iter()
+                    .map(|p| format!("\"{p}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            assert_eq!(written, own);
+        }
+        // Without the key the default applies.
+        assert_eq!(
+            parse("[meter]\n").settings.meter.vpn_interfaces,
+            DEFAULT_VPN_INTERFACES
+        );
+    }
+
+    #[test]
     fn meter_settings_are_read_checked_and_written() {
         let defaults = MeterSettings::default();
         assert!(!defaults.enabled);
@@ -3320,7 +3383,7 @@ mod tests {
             defaults.items,
             ["cpu", "load1", "ram", "net", "vpn", "clock"]
         );
-        assert_eq!(defaults.vpn_interfaces, ["cscotun*", "tun*", "wg*"]);
+        assert_eq!(defaults.vpn_interfaces, ["cscotun*", "tun*", "vpn*", "wg*"]);
         assert_eq!(defaults.clock, crate::clock::ClockZone::Utc);
         assert_eq!(defaults.mount, "/");
         assert_eq!(parse("").settings.meter, defaults);

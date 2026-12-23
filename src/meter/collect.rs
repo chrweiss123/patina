@@ -1337,6 +1337,22 @@ mod tests {
     const STALE: Duration = Duration::from_secs(10);
 
     #[test]
+    fn a_networkmanager_vpn_counts_as_connected_with_the_defaults() {
+        // AnyConnect through NetworkManager (openconnect) creates vpn0, a tun device: up,
+        // operational state unknown. The default patterns must find it.
+        let fs = FakeFs::with(&[
+            ("/sys/class/net/eth0/flags", "0x1003"),
+            ("/sys/class/net/vpn0/flags", "0x1091"),
+            ("/sys/class/net/vpn0/operstate", "unknown"),
+        ]);
+        let mut sampler = Sampler::new();
+        let sample = sampler.sample(&fs, &plan(&["vpn"]), Instant::now(), 0, STALE);
+        let vpn = sample.get(Item::Vpn).unwrap();
+        assert_eq!((vpn.text.as_str(), vpn.on), ("vpn0", Some(true)));
+        assert_eq!(vpn.detail, "vpn0 ✓");
+    }
+
+    #[test]
     fn only_what_is_shown_is_read() {
         let fs = machine();
         let mut sampler = Sampler::new();
