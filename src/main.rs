@@ -81,6 +81,8 @@ mod snippet_card;
 mod snippet_scope;
 mod snippets;
 mod startup;
+#[cfg(test)]
+mod stress;
 mod subprocess;
 mod tabdrag;
 mod tabmenu;
@@ -1226,6 +1228,42 @@ impl App {
         state_file: Option<PathBuf>,
         restore: bool,
     ) -> (Self, Task<Message>) {
+        let (app, rx, windows) = Self::build_parts(shell, config_path, report, state_file, restore);
+        let events = rx.filter_map(|(id, event): (PaneId, Event)| async move {
+            term_event(event).map(|event| Message::Term(id, event))
+        });
+        (app, Task::batch([Task::stream(events), windows]))
+    }
+
+    /// Like `with_settings`, and the receiver of the terminal events is handed out instead of
+    /// being turned into a task (the stress tests feed them to `update` themselves).
+    #[cfg(test)]
+    fn with_events(
+        shell: Option<Shell>,
+        settings: config::Settings,
+    ) -> (Self, mpsc::UnboundedReceiver<(PaneId, Event)>) {
+        let restore = settings.general.restore_session;
+        let report = config::LoadReport {
+            settings,
+            notices: Vec::new(),
+        };
+        let (app, rx, _) = Self::build_parts(shell, None, report, None, restore);
+        (app, rx)
+    }
+
+    /// The app, the receiver of its terminal events and the task that opens the windows of
+    /// the start layout and the restored session (see `build`).
+    fn build_parts(
+        shell: Option<Shell>,
+        config_path: Option<PathBuf>,
+        report: config::LoadReport,
+        state_file: Option<PathBuf>,
+        restore: bool,
+    ) -> (
+        Self,
+        mpsc::UnboundedReceiver<(PaneId, Event)>,
+        Task<Message>,
+    ) {
         // Whether Patina has run before (a config or session file exists): decides the "What's new" card.
         let used_before = state_file.as_deref().is_some_and(Path::exists)
             || config_path.as_deref().is_some_and(Path::exists);
@@ -1270,21 +1308,6 @@ impl App {
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
         let metrics = measure_cell(settings.appearance.font_size);
         let (tx, rx) = mpsc::unbounded();
-        let events = rx.filter_map(|(id, event): (PaneId, Event)| async move {
-            let event = match event {
-                Event::Wakeup => TermEvent::Wakeup,
-                Event::Title(title) => TermEvent::Title(title),
-                Event::ResetTitle => TermEvent::ResetTitle,
-                Event::PtyWrite(text) => TermEvent::PtyWrite(text),
-                Event::ColorRequest(index, format) => TermEvent::ColorRequest(index, format),
-                Event::TextAreaSizeRequest(format) => TermEvent::TextAreaSizeRequest(format),
-                Event::ChildExit(status) => TermEvent::Exit(status.code()),
-                Event::Bell => TermEvent::Bell,
-                Event::Exit => TermEvent::Exit(None),
-                _ => return None,
-            };
-            Some(Message::Term(id, event))
-        });
         let mut app = Self {
             w: Win::new(WinKey(1)),
             parked: Vec::new(),
@@ -1427,10 +1450,7 @@ impl App {
         // Programs are told about focus changes from now on, not about the start.
         app.focus_reported = app.focus_holder();
         app.booted = true;
-        (
-            app,
-            Task::batch([Task::stream(events), start_windows, windows]),
-        )
+        (app, rx, Task::batch([start_windows, windows]))
     }
 
     /// Rebuilds the remembered tabs, split layouts and panes. A plain pane gets a
@@ -8806,6 +8826,22 @@ impl Pane {
             search.reflowed(&self.session.term.lock());
         }
     }
+}
+
+/// What the app hears of an event of a terminal; `None` for those it ignores.
+fn term_event(event: Event) -> Option<TermEvent> {
+    Some(match event {
+        Event::Wakeup => TermEvent::Wakeup,
+        Event::Title(title) => TermEvent::Title(title),
+        Event::ResetTitle => TermEvent::ResetTitle,
+        Event::PtyWrite(text) => TermEvent::PtyWrite(text),
+        Event::ColorRequest(index, format) => TermEvent::ColorRequest(index, format),
+        Event::TextAreaSizeRequest(format) => TermEvent::TextAreaSizeRequest(format),
+        Event::ChildExit(status) => TermEvent::Exit(status.code()),
+        Event::Bell => TermEvent::Bell,
+        Event::Exit => TermEvent::Exit(None),
+        _ => return None,
+    })
 }
 
 /// `Auto` follows the system language.
@@ -19317,5 +19353,51 @@ mod tests {
         assert_eq!(app.w.tabs.len(), 2);
         assert!(app.w.tabs[1].group.is_none());
         assert!(app.w.tabs[1].title.is_none());
+    }
+
+    #[test]
+    fn terminal_events_reach_the_app_except_the_clipboard() {
+        use std::os::unix::process::ExitStatusExt;
+
+        use alacritty_terminal::term::ClipboardType;
+
+        let event = |event| super::term_event(event);
+        assert!(matches!(event(Event::Wakeup), Some(TermEvent::Wakeup)));
+        assert!(matches!(event(Event::Title("t".into())), Some(TermEvent::Title(t)) if t == "t"));
+        assert!(matches!(
+            event(Event::ResetTitle),
+            Some(TermEvent::ResetTitle)
+        ));
+        assert!(
+            matches!(event(Event::PtyWrite("x".into())), Some(TermEvent::PtyWrite(x)) if x == "x")
+        );
+        assert!(matches!(event(Event::Bell), Some(TermEvent::Bell)));
+        assert!(matches!(
+            event(Event::ChildExit(std::process::ExitStatus::from_raw(3 << 8))),
+            Some(TermEvent::Exit(Some(3)))
+        ));
+        // Killed by a signal: no exit code.
+        assert!(matches!(
+            event(Event::ChildExit(std::process::ExitStatus::from_raw(9))),
+            Some(TermEvent::Exit(None))
+        ));
+        assert!(matches!(event(Event::Exit), Some(TermEvent::Exit(None))));
+        let colour = event(Event::ColorRequest(1, Arc::new(|_| "c".to_owned())));
+        assert!(matches!(colour, Some(TermEvent::ColorRequest(1, _))));
+        let size = event(Event::TextAreaSizeRequest(Arc::new(|_| "s".to_owned())));
+        assert!(matches!(size, Some(TermEvent::TextAreaSizeRequest(_))));
+        // OSC 52 never gets anywhere: the clipboard stays untouched.
+        assert!(event(Event::ClipboardStore(
+            ClipboardType::Clipboard,
+            "secret".into()
+        ))
+        .is_none());
+        assert!(event(Event::ClipboardLoad(
+            ClipboardType::Clipboard,
+            Arc::new(|_| String::new())
+        ))
+        .is_none());
+        assert!(event(Event::MouseCursorDirty).is_none());
+        assert!(event(Event::CursorBlinkingChange).is_none());
     }
 }

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Large, broken and hostile output: millions of lines, random bytes, escape-sequence
+//! soup and lines of many mebibytes.
+
+use std::time::Duration;
+
+use super::{payload, settings, Harness, Spec};
+
+const MIB: usize = 1 << 20;
+
+/// `seq` of two million lines, then 64 MiB of coloured text with wide characters.
+pub(crate) const SPEC: Spec = Spec {
+    name: "large_output",
+    rounds: 4,
+    budget: Duration::from_secs(120),
+    hwm_cap_mib: 1024,
+    settings,
+};
+
+pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
+    let pane = h.focused();
+    let last = h.n(2_000_000);
+    h.run_with(pane, &format!("seq 1 {last}"), false)?;
+    let shown = h
+        .pane(pane)
+        .ok_or("the pane is gone")?
+        .session
+        .visible_text();
+    if !shown.lines().any(|line| line.trim() == last.to_string()) {
+        return Err(format!(
+            "the last line {last} is not on the screen:\n{shown}"
+        ));
+    }
+    let size = h.n(64 * MIB);
+    let path = h.payload("text", || payload::text(size));
+    h.run_with(pane, &format!("cat '{}'", path.display()), false)
+}
+
+/// 16 MiB of random bytes per round (a new seed each round): the parser recovers.
+pub(crate) mod binary {
+    use super::*;
+
+    pub(crate) const SPEC: Spec = Spec {
+        name: "binary_garbage",
+        rounds: 4,
+        budget: Duration::from_secs(120),
+        hwm_cap_mib: 1024,
+        settings,
+    };
+
+    pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
+        let pane = h.focused();
+        let bytes = payload::garbage(index as u64 + 1, h.n(16 * MIB));
+        h.cat(pane, "garbage", &bytes)?;
+        h.check_title(pane)
+    }
+}
+
+/// 16 MiB per round made of the parts of escape sequences: every parser state, huge
+/// parameters, strings that never end. OSC 52 never reaches the clipboard (the event is
+/// dropped, see `term_event`), and titles stay sanitised.
+pub(crate) mod structured {
+    use super::*;
+
+    pub(crate) const SPEC: Spec = Spec {
+        name: "structured_garbage",
+        rounds: 4,
+        budget: Duration::from_secs(120),
+        hwm_cap_mib: 1024,
+        settings,
+    };
+
+    pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
+        let pane = h.focused();
+        let mut bytes = payload::structured(index as u64 + 100, h.n(16 * MIB));
+        // A clipboard write and a title with control characters in between.
+        bytes.extend_from_slice(b"\x1b]52;c;c2VjcmV0\x07\x1b]2;bad\x01\x7ftitle\x07");
+        bytes.extend(payload::structured(index as u64 + 200, h.n(MIB)));
+        h.cat(pane, "structured", &bytes)?;
+        h.check_title(pane)
+    }
+}
+
+/// 32 lines of 4 MiB and one of 64 MiB without a newline; the pane is resized while they
+/// come in, and the grid ends with the last size.
+pub(crate) mod long {
+    use iced::Size;
+
+    use super::*;
+
+    pub(crate) const SPEC: Spec = Spec {
+        name: "long_lines",
+        rounds: 4,
+        budget: Duration::from_secs(120),
+        hwm_cap_mib: 1024,
+        settings,
+    };
+
+    pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
+        let pane = h.focused();
+        let (count, len, huge) = (h.n(32), h.n(4 * MIB), h.n(64 * MIB));
+        let path = h.payload("long", || {
+            let mut bytes = payload::long_lines(count, len);
+            bytes.extend(std::iter::repeat_n(b'z', huge));
+            bytes.push(b'\n');
+            bytes
+        });
+        let sizes = [
+            Size::new(300.0, 200.0),
+            Size::new(1180.0, 700.0),
+            Size::new(90.0, 40.0),
+            Size::new(2400.0, 1500.0),
+        ];
+        let mut last = sizes[index % sizes.len()];
+        h.resize(pane, last);
+        let marker = h.start(pane, &format!("cat '{}'", path.display()), true)?;
+        for step in 0.. {
+            if h.wait_for(pane, &marker, Duration::from_millis(30))? {
+                break;
+            }
+            last = sizes[(index + step) % sizes.len()];
+            h.resize(pane, last);
+        }
+        h.idle(Duration::from_millis(50))?;
+        let metrics = h.app.metrics;
+        let pane = h.pane(pane).ok_or("the pane is gone")?;
+        let want = crate::grid_size(last, pane.metrics(metrics));
+        let have = pane.session.window_size();
+        if (want.columns, want.lines) != (usize::from(have.num_cols), usize::from(have.num_lines)) {
+            return Err(format!(
+                "the grid is {}×{}, the last resize wants {}×{}",
+                have.num_cols, have.num_lines, want.columns, want.lines
+            ));
+        }
+        Ok(())
+    }
+}
