@@ -40,6 +40,9 @@ AlmaLinux 9+, Arch and CachyOS.
 | Arch, CachyOS (AUR)       | `yay -S patina-bin`                                        |
 | Anywhere (AppImage)       | `chmod +x Patina-<version>-x86_64.AppImage`, then run it   |
 
+Or set up the [package repositories](#package-repositories): apt, dnf or pacman
+then install and update Patina with the rest of the system.
+
 After installation, start Patina from the application menu or with `patina`.
 A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
 
@@ -60,10 +63,74 @@ release, verify it (below), then run
 itself: after checking the signature it runs `pkexec pacman -U` (system
 password prompt). CachyOS uses the same package. The package is signed with
 minisign, not with a pacman key: if you set `LocalFileSigLevel = Required` in
-`/etc/pacman.conf`, pacman refuses it; use the AUR package then.
+`/etc/pacman.conf`, pacman refuses it; use the AUR package or the
+[repository](#package-repositories) (signed for pacman) then.
 
 Alternatively install `patina-bin` from the AUR; your AUR helper updates it,
 Patina only shows a notice. The two packages conflict: use one of them.
+
+### Package repositories
+
+Repositories for apt, dnf and pacman on GitHub Pages hold the packages of the
+last three releases (pacman's lists the newest). They are signed with a key of
+their own, [`packaging/repo/patina-repo.asc`](packaging/repo/patina-repo.asc),
+also at <https://chrweiss123.github.io/patina/patina-repo.asc>, fingerprint:
+
+```
+D884 3B9E 5895 67E2 3020  68E2 AE6B 3F46 16BB 163A
+```
+
+Ubuntu 22.04+, Debian 12+ (`curl` may need installing first):
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://chrweiss123.github.io/patina/patina-repo.asc | sudo tee /etc/apt/keyrings/patina.asc >/dev/null
+sudo tee /etc/apt/sources.list.d/patina.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://chrweiss123.github.io/patina/apt
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/patina.asc
+EOF
+sudo apt update && sudo apt install patina
+```
+
+`gpg --show-keys /etc/apt/keyrings/patina.asc` shows the fingerprint; apt trusts
+the key for this source only.
+
+Fedora, AlmaLinux 9+, RHEL (dnf asks to import the key and shows its
+fingerprint: compare it):
+
+```bash
+sudo tee /etc/yum.repos.d/patina.repo >/dev/null <<'EOF'
+[patina]
+name=Patina
+baseurl=https://chrweiss123.github.io/patina/rpm
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://chrweiss123.github.io/patina/patina-repo.asc
+metadata_expire=1d
+EOF
+sudo dnf install patina
+```
+
+Arch Linux, CachyOS (pacman trusts a locally signed key for every repository):
+
+```bash
+curl -fsSLO https://chrweiss123.github.io/patina/patina-repo.asc
+sudo pacman-key --add patina-repo.asc
+sudo pacman-key --lsign-key D8843B9E589567E2302068E2AE6B3F4616BB163A
+printf '\n[patina]\nSigLevel = Required\nServer = https://chrweiss123.github.io/patina/arch/$arch\n' \
+  | sudo tee -a /etc/pacman.conf >/dev/null
+sudo pacman -Syu patina
+```
+
+The package `patina` conflicts with the AUR's `patina-bin`: pacman offers to
+remove it. Installed from a repository, Patina only shows a notice when a new
+version is out (see [Updates](#updates)). The rpm packages there are signed with
+the repository key, so they differ from the release files and their `.minisig`.
 
 ### Verifying signatures
 
@@ -88,9 +155,14 @@ after a restart.
 | AppImage     | The file is replaced                                          |
 | .pkg.tar.zst (Arch, CachyOS) | `pkexec pacman -U`                            |
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
+| From the [Patina repository](#package-repositories) (apt, dnf, pacman) | Notice only, update with your package manager |
 
-Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. Besides requests of plugins to servers you
-approved (see [Plugins](#plugins)), this is Patina's only network connection; there is no telemetry.
+Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`.
+"Check for updates now" (Settings, General) checks once at any time, also with
+the setting off (not with `PATINA_NO_UPDATE=1`), and shows the result right
+there. Besides requests of plugins to servers you approved (see
+[Plugins](#plugins)), this is Patina's only network connection; there is no
+telemetry.
 
 ### What's new
 
@@ -1438,6 +1510,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 |--------------------|------------------------|-----------------------------------------------------|
 | General            | Language               | Automatic, English, Deutsch                         |
 | General            | Check for updates      | on / off                                            |
+| General            | Check for updates now  | button: one check at once, the result shows below it (also with the automatic check off) |
 | General            | Restore session        | on / off                                            |
 | General            | One Patina for all windows | on / off (see [One Patina, dropdown window](#one-patina-dropdown-window)) |
 | General            | Dropdown window        | height, width, screen, always on top, hide when another app gets the focus |

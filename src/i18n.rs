@@ -45,10 +45,11 @@ mod de_tabs;
 mod de_terminal;
 mod de_tips;
 mod de_transfer;
+mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 37] = [
+const TABLES: [&[(&str, &str)]; 38] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -77,6 +78,7 @@ const TABLES: [&[(&str, &str)]; 37] = [
     de_schemes::ENTRIES,
     de_tabs::ENTRIES,
     de_tips::ENTRIES,
+    de_updates::ENTRIES,
     de_windows::ENTRIES,
     de_images::ENTRIES,
     de_dropdown::ENTRIES,
@@ -355,6 +357,7 @@ pub(crate) mod tests {
         // Texts passed to `tr()` as literals in these files.
         for source in [
             include_str!("updater.rs"),
+            include_str!("update_check.rs"),
             include_str!("search.rs"),
             include_str!("settings_ui.rs"),
             include_str!("settings_pages.rs"),

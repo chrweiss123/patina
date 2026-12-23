@@ -292,6 +292,8 @@ pub enum Message {
     FieldBlurred,
     /// A control changed a setting.
     Set(Change),
+    /// "Check for updates now" on the General page.
+    CheckUpdatesNow,
     /// Text typed into the font size field.
     FontSizeInput(String),
     /// Text typed into the scrollback field.
@@ -333,6 +335,8 @@ pub enum Outcome {
     Close,
     /// Feed these settings into `Message::SettingsChanged`.
     Apply(Settings),
+    /// "Check for updates now": the application runs one check and shows its result here.
+    CheckUpdates,
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
     /// application's.
     Plugins(settings_plugins::Request),
@@ -383,6 +387,8 @@ pub struct State {
     pub selections: settings_selections::State,
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
+    /// "Check for updates now" on the General page, as the application reports it.
+    pub update_check: crate::update_check::ManualCheck,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
 }
@@ -410,6 +416,7 @@ impl State {
             plugins: settings_plugins::State::default(),
             selections: settings_selections::State::default(),
             transfer: settings_transfer::State::default(),
+            update_check: crate::update_check::ManualCheck::Idle,
             reveal: None,
         }
     }
@@ -458,6 +465,7 @@ impl State {
         match message {
             Message::Close => Outcome::Close,
             Message::FieldSubmitted => Outcome::Nothing,
+            Message::CheckUpdatesNow => Outcome::CheckUpdates,
             Message::FieldFocused(id) => {
                 let slots = focus::slots(Scope::Settings);
                 if let Some(index) = slots
@@ -775,7 +783,7 @@ impl State {
         focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
             let page: Element<'a, Message> = match self.category {
-                Category::General => settings_pages::general(settings),
+                Category::General => settings_pages::general(settings, &self.update_check),
                 Category::Appearance => {
                     settings_pages::appearance(settings, &self.edits, &self.fonts)
                 }
@@ -1454,6 +1462,30 @@ mod tests {
     }
 
     #[test]
+    fn the_update_check_button_asks_the_application() {
+        let mut state = State::new();
+        assert_eq!(
+            state.update(
+                Message::CheckUpdatesNow,
+                &Settings::default(),
+                &Keymap::default()
+            ),
+            Outcome::CheckUpdates
+        );
+        // The page shows what the application reports, built in every state.
+        let settings = Settings::default();
+        for check in [
+            crate::update_check::ManualCheck::Checking,
+            crate::update_check::ManualCheck::UpToDate,
+            crate::update_check::ManualCheck::Failed("offline".into()),
+        ] {
+            state.update_check = check;
+            state.rebuild(&settings, &Keymap::default());
+        }
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
     fn close_and_select() {
         let mut state = State::new();
         assert_eq!(
@@ -1873,8 +1905,8 @@ mod tests {
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            6 + 1,
-            "six switches and the close button"
+            6 + 1 + 1,
+            "six switches, \"Check for updates now\" and the close button"
         );
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(

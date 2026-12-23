@@ -121,6 +121,7 @@ mod titlebar;
 mod toast;
 mod transfer;
 mod transfer_app;
+mod update_check;
 mod updater;
 mod urlhost;
 mod userhost;
@@ -792,6 +793,8 @@ struct App {
     /// Version installed by this instance. The running binary still reports the
     /// old version, so offers not newer than this one are not shown again.
     update_installed: Option<String>,
+    /// "Check for updates now" in the settings (survives closing the dialog during a check).
+    update_check: update_check::ManualCheck,
     /// The desktop's scheme as last asked, for panes whose profile says "follow the system"
     /// while the window itself does not (`None`: not asked yet).
     system_scheme: Option<colors::Scheme>,
@@ -951,6 +954,8 @@ enum Message {
     UpdateDismiss,
     /// Result of the installation (version or error text).
     UpdateFinished(Result<String, String>),
+    /// Result of "Check for updates now" in the settings.
+    UpdateCheckDone(Result<Option<updater::Available>, String>),
     /// Event from a session.
     Term(PaneId, TermEvent),
     /// Message from a view.
@@ -1475,6 +1480,7 @@ impl App {
             update: UpdateState::Idle,
             update_dismissed: None,
             update_installed: None,
+            update_check: update_check::ManualCheck::Idle,
             system_scheme: None,
             // Tests must never write into the real documents folder: they set their own.
             recording_env: if cfg!(test) {
@@ -2913,6 +2919,7 @@ impl App {
                     && !installed
                 {
                     self.update = UpdateState::Available(available);
+                    self.update_check_follow_banner();
                 }
                 return Task::none();
             }
@@ -2924,6 +2931,7 @@ impl App {
                     return Task::none();
                 }
                 self.update = UpdateState::Installing(available.clone());
+                self.update_check_follow_banner();
                 return Task::perform(
                     async move {
                         let version = available.version.clone();
@@ -2945,6 +2953,7 @@ impl App {
                     }
                     _ => self.update = UpdateState::Idle,
                 }
+                self.update_check_follow_banner();
                 return Task::none();
             }
             Message::UpdateFinished(result) => {
@@ -2955,6 +2964,11 @@ impl App {
                     }
                     Err(error) => UpdateState::Failed(error),
                 };
+                self.update_check_follow_banner();
+                return Task::none();
+            }
+            Message::UpdateCheckDone(result) => {
+                self.update_check_done(result);
                 return Task::none();
             }
             Message::Term(id, event) => {
@@ -3817,12 +3831,75 @@ impl App {
             let mut dialog = settings_ui::State::new();
             dialog.selections.open(&self.selections.list);
             self.settings_dialog = Some(dialog);
+            self.update_check = self.update_check.reopened();
         }
         let context = self.snippet_context();
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.snippets.context = Some(context);
+            dialog.update_check = self.update_check.clone();
         }
         self.plugin_page_refresh();
+    }
+
+    /// "Check for updates now": one check, also with the automatic check switched off.
+    /// `allowed` is `updater::enabled()` (off in debug builds and with `PATINA_NO_UPDATE=1`).
+    /// The task only reaches the network when it runs.
+    fn start_update_check(&mut self, allowed: bool) -> Task<Message> {
+        if !allowed || self.update_check == update_check::ManualCheck::Checking {
+            return Task::none();
+        }
+        self.set_update_check(update_check::ManualCheck::Checking);
+        Task::perform(
+            async {
+                updater::blocking(updater::check)
+                    .await
+                    .and_then(|result| result)
+            },
+            Message::UpdateCheckDone,
+        )
+    }
+
+    /// The manual check is done: its result on the General page. A newer version also opens
+    /// the banner (the check was asked for): even after "Later" for it, and in place of a
+    /// failed update or an installed older version, but not while an update is being installed.
+    fn update_check_done(&mut self, result: Result<Option<updater::Available>, String>) {
+        let check = update_check::finished(result, self.update_installed.as_deref());
+        if let update_check::ManualCheck::Found(available) = &check {
+            let replace = match &self.update {
+                UpdateState::Installing(_) => false,
+                UpdateState::Installed(version) => updater::is_newer(&available.version, version),
+                UpdateState::Idle | UpdateState::Available(_) | UpdateState::Failed(_) => true,
+            };
+            if replace {
+                self.update_dismissed = None;
+                self.update = UpdateState::Available(available.clone());
+            }
+        }
+        self.set_update_check(check);
+        self.update_check_follow_banner();
+    }
+
+    /// The banner changed: the result line of the manual check points to "Update now" only
+    /// while the banner offers that version.
+    fn update_check_follow_banner(&mut self) {
+        let offered = match &self.update {
+            UpdateState::Available(available) => Some(available),
+            _ => None,
+        };
+        let check = self
+            .update_check
+            .follow_banner(offered, self.update_installed.as_deref());
+        if check != self.update_check {
+            self.set_update_check(check);
+        }
+    }
+
+    /// The state of the manual check, also in the open settings dialog.
+    fn set_update_check(&mut self, check: update_check::ManualCheck) {
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.update_check = check.clone();
+        }
+        self.update_check = check;
     }
 
     /// The focused pane for the preview "Matches the current pane" on the snippets page.
@@ -3874,6 +3951,7 @@ impl App {
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
+            settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
         };
         // The Plugins page asks the keyring where the tokens stand when it shows up.
         let tokens = self.plugin_token_check();
@@ -9491,6 +9569,16 @@ mod tests {
         assert_eq!(app.update, UpdateState::Available(arch));
         let _ = app.update(Message::UpdateDismiss);
 
+        // Installed from the Patina repository: the notice names the package manager.
+        let repo = offer(updater::InstallKind::Repo(updater::RepoTool::Apt), false);
+        app.update_dismissed = None;
+        let _ = app.update(Message::UpdateFound(repo.clone()));
+        let _ = app.update(Message::UpdateAccept);
+        assert_eq!(app.update, UpdateState::Available(repo.clone()));
+        assert!(repo.manual_hint().contains("apt"));
+        assert!(app.update_banner().is_some());
+        let _ = app.update(Message::UpdateDismiss);
+
         // The Arch package of the release offers "Update now" like a .deb.
         let pacman = offer(updater::InstallKind::Pacman, true);
         assert!(pacman.installable());
@@ -9534,6 +9622,112 @@ mod tests {
         newer.version = "9.10.0".into();
         let _ = app.update(Message::UpdateFound(newer.clone()));
         assert_eq!(app.update, UpdateState::Available(newer));
+    }
+
+    #[test]
+    fn manual_update_check_reports_inline_and_opens_the_banner() {
+        use update_check::ManualCheck;
+        let mut app = app();
+        // Not allowed (debug builds, PATINA_NO_UPDATE=1): nothing happens. The tasks below
+        // are never run: no network in tests.
+        let _ = app.start_update_check(false);
+        assert_eq!(app.update_check, ManualCheck::Idle);
+        let _ = app.start_update_check(true);
+        assert_eq!(app.update_check, ManualCheck::Checking);
+        let _ = app.start_update_check(true);
+        assert_eq!(app.update_check, ManualCheck::Checking, "one at a time");
+        let _ = app.update(Message::UpdateCheckDone(Ok(None)));
+        assert_eq!(app.update_check, ManualCheck::UpToDate);
+        assert_eq!(app.update, UpdateState::Idle);
+
+        // "Later" was chosen for a version: asking again shows it in the banner.
+        let deb = offer(updater::InstallKind::Deb, true);
+        let _ = app.update(Message::UpdateFound(deb.clone()));
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(app.update, UpdateState::Idle);
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update, UpdateState::Available(deb.clone()));
+        assert_eq!(app.update_check, ManualCheck::Found(deb.clone()));
+        // "Later" closes the banner: the line no longer points to it.
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(app.update, UpdateState::Idle);
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update_check, ManualCheck::Found(deb.clone()));
+        // "Update now" (its task is never run): the banner shows the progress, the line no
+        // pointer. A failed update is replaced by the next offer the user asks for.
+        let _ = app.update(Message::UpdateAccept);
+        assert_eq!(app.update, UpdateState::Installing(deb.clone()));
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let _ = app.update(Message::UpdateFinished(Err("broken".into())));
+        assert_eq!(app.update, UpdateState::Failed("broken".into()));
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update, UpdateState::Available(deb.clone()));
+        assert_eq!(app.update_check, ManualCheck::Found(deb.clone()));
+        // While installing, the banner stays as it is and the line does not point to it.
+        app.update = UpdateState::Installing(deb.clone());
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert!(matches!(app.update, UpdateState::Installing(_)));
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let status = app.update_check.status().unwrap_or_default();
+        assert!(!status.contains("Update now"), "{status}");
+        let _ = app.update(Message::UpdateCheckDone(Err("offline".into())));
+        assert_eq!(app.update_check, ManualCheck::Failed("offline".into()));
+        assert!(matches!(app.update, UpdateState::Installing(_)));
+        // The install finishes; a check for an even newer version replaces "Restart".
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        let _ = app.update(Message::UpdateFinished(Ok("9.9.9".into())));
+        assert_eq!(app.update_check, ManualCheck::Installed("9.9.9".into()));
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update, UpdateState::Installed("9.9.9".into()));
+        assert_eq!(app.update_check, ManualCheck::Installed("9.9.9".into()));
+        let mut newer = deb;
+        newer.version = "9.10.0".into();
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(newer.clone()))));
+        assert_eq!(app.update, UpdateState::Available(newer.clone()));
+        assert_eq!(app.update_check, ManualCheck::Found(newer));
+        let _ = app.update(Message::UpdateDismiss);
+
+        // The dialog shows the state; opening it forgets a finished check.
+        let shown = |app: &App| {
+            app.settings_dialog
+                .as_ref()
+                .map(|dialog| dialog.update_check.clone())
+        };
+        let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
+        assert_eq!(app.update_check, ManualCheck::Idle);
+        assert_eq!(shown(&app), Some(ManualCheck::Idle));
+        // The button of a debug build does nothing.
+        let _ = app.update(Message::Settings(settings_ui::Message::CheckUpdatesNow));
+        assert_eq!(shown(&app), Some(ManualCheck::Idle));
+        let _ = app.start_update_check(true);
+        assert_eq!(shown(&app), Some(ManualCheck::Checking));
+        // A running check survives closing and opening the dialog.
+        let _ = app.update(Message::Settings(settings_ui::Message::Close));
+        let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
+        assert_eq!(shown(&app), Some(ManualCheck::Checking));
+        let _ = app.update(Message::UpdateCheckDone(Ok(None)));
+        assert_eq!(shown(&app), Some(ManualCheck::UpToDate));
+        // The line in the open dialog follows the banner too (9.9.9 is installed above).
+        let mut later = offer(updater::InstallKind::Deb, true);
+        later.version = "9.11.0".into();
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(later.clone()))));
+        assert_eq!(shown(&app), Some(ManualCheck::Found(later.clone())));
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(shown(&app), Some(ManualCheck::FoundWithoutBanner(later)));
     }
 
     #[test]
