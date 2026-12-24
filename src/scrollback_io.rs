@@ -10,13 +10,16 @@
 //!   user: `$XDG_RUNTIME_DIR/patina/scrollback`, else `<state folder>/scrollback`. The viewer
 //!   is started directly with the file as its last argument, never through a shell: `$EDITOR`
 //!   is split into words like the arguments of a profile (quotes understood, nothing
-//!   expanded). The file is deleted when the viewer's pane goes (at the earliest a minute
-//!   after it was written, for editors that return at once); leftovers of a crash are swept
-//!   after a day.
+//!   expanded). The file is deleted when the viewer's pane goes; only a viewer that ended by
+//!   itself within a few seconds (a GUI editor that hands the file to its own window and
+//!   returns at once) leaves it for a minute after it was written. At quit (also on SIGTERM
+//!   and SIGHUP) every file still there is deleted; at the start, leftovers of a Patina that
+//!   no longer runs (crashed, killed) and files older than a day are swept.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::grid::Dimensions;
@@ -28,13 +31,13 @@ use crate::hosts::teleport::find_in_path;
 /// The most text saved or opened; beyond it the oldest lines are left out.
 pub const MAX_TEXT_BYTES: usize = 64 << 20;
 
-/// A temporary file is kept at least this long after it was written (an editor such as
-/// `code` without `--wait` returns at once and reads the file later).
-const MIN_KEEP: Duration = if cfg!(test) {
-    Duration::ZERO
-} else {
-    Duration::from_secs(60)
-};
+/// A temporary file whose viewer ended at once is kept this long after it was written (an
+/// editor such as `code` without `--wait` returns at once and reads the file later).
+const MIN_KEEP: Duration = Duration::from_secs(60);
+
+/// A viewer that ends by itself sooner than this after the file was written has most likely
+/// handed it to a window of its own; one that ran longer (less, vim in the pane) is done.
+const QUICK_EXIT: Duration = Duration::from_secs(5);
 
 /// Temporary files older than this are leftovers (of a crash or a quit within `MIN_KEEP`).
 pub const SWEEP_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -166,6 +169,39 @@ pub fn viewer_argv(
 /// Deletes the temporary files in `dir` older than `older_than` (regular files with the
 /// viewer's names only; links and other entries stay). Errors are ignored.
 pub fn sweep(dir: &Path, older_than: Duration) {
+    sweep_where(dir, |_, age| age >= older_than);
+}
+
+/// The sweep at the start: besides the files older than [`SWEEP_AGE`], the leftovers of a
+/// Patina that no longer runs (it crashed or was killed) and of an earlier one with this
+/// process id. The files of another Patina that runs stay.
+pub fn sweep_at_start(dir: &Path) {
+    // Without `/proc` nothing can be told about other processes: they count as running.
+    let proc_mounted = Path::new("/proc/self").exists();
+    sweep_at_start_with(dir, std::process::id(), |pid| {
+        !proc_mounted || Path::new("/proc").join(pid.to_string()).exists()
+    });
+}
+
+fn sweep_at_start_with(dir: &Path, own: u32, running: impl Fn(u32) -> bool) {
+    sweep_where(dir, |name, age| {
+        age >= SWEEP_AGE || owner_pid(name).is_some_and(|pid| pid == own || !running(pid))
+    });
+}
+
+/// The process id in a temporary file's name (`scrollback-<pid>-<stamp>.txt`).
+fn owner_pid(name: &str) -> Option<u32> {
+    name.strip_prefix(VIEW_PREFIX)?
+        .split('-')
+        .next()?
+        .parse::<u32>()
+        .ok()
+        .filter(|pid| *pid > 0)
+}
+
+/// Deletes the regular files in `dir` with the viewer's names for which `old(name, age)`
+/// holds (a file whose age cannot be told counts as new). Errors are ignored.
+fn sweep_where(dir: &Path, old: impl Fn(&str, Duration) -> bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -181,12 +217,12 @@ pub fn sweep(dir: &Path, older_than: Duration) {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        let old = meta
+        let age = meta
             .modified()
             .ok()
             .and_then(|at| at.elapsed().ok())
-            .is_some_and(|age| age >= older_than);
-        if meta.file_type().is_file() && old {
+            .unwrap_or(Duration::ZERO);
+        if meta.file_type().is_file() && old(name, age) {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -199,6 +235,8 @@ pub struct ViewEnv {
     pub path: Option<OsString>,
     pub runtime: Option<OsString>,
     pub state: Option<PathBuf>,
+    /// The temporary files not deleted yet (deleted at quit).
+    pub pending: Pending,
 }
 
 impl ViewEnv {
@@ -210,7 +248,18 @@ impl ViewEnv {
             path: std::env::var_os("PATH"),
             runtime: std::env::var_os("XDG_RUNTIME_DIR"),
             state: crate::logging::state_dir(),
+            pending: Pending::default(),
         }
+    }
+
+    /// The process environment, with the leftovers of earlier viewers swept
+    /// ([`sweep_at_start`]); once, when Patina starts.
+    pub fn at_start() -> Self {
+        let env = Self::from_process();
+        if let Some(dir) = env.temp_dir() {
+            sweep_at_start(&dir);
+        }
+        env
     }
 
     /// The folder for temporary files (see `temp_dir_from`).
@@ -225,44 +274,115 @@ impl ViewEnv {
     }
 }
 
-/// A temporary file that is deleted when it is dropped (with the viewer's pane), but not
-/// before `MIN_KEEP` after it was written.
+/// The temporary files of this Patina that are not deleted yet: those of open viewers and
+/// those kept a little longer for an editor that returned at once. [`Pending::delete_all`]
+/// removes them at quit: the panes are not dropped when the app ends, and the threads that
+/// wait end with the process.
+#[derive(Clone, Debug, Default)]
+pub struct Pending(Arc<Mutex<Vec<PathBuf>>>);
+
+impl Pending {
+    fn list(&self) -> MutexGuard<'_, Vec<PathBuf>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(&self, path: &Path) {
+        self.list().push(path.to_path_buf());
+    }
+
+    fn delete(&self, path: &Path) {
+        let _ = std::fs::remove_file(path);
+        self.list().retain(|other| other != path);
+    }
+
+    /// Deletes every temporary file not deleted yet (at quit).
+    pub fn delete_all(&self) {
+        let paths = std::mem::take(&mut *self.list());
+        for path in paths {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.list().len()
+    }
+}
+
+/// A temporary file that is deleted when it is dropped (with the viewer's pane). Only after
+/// [`TempFile::viewer_ended`] said the viewer ended at once does it stay until `MIN_KEEP`
+/// after it was written.
 #[derive(Debug)]
 pub struct TempFile {
     path: PathBuf,
     created: Instant,
+    keep: Duration,
+    ended_at_once: bool,
+    pending: Pending,
 }
 
 impl TempFile {
-    pub fn new(path: PathBuf) -> Self {
+    /// Takes care of `path` (listed in `pending` until it is deleted).
+    pub fn new(path: PathBuf, pending: &Pending) -> Self {
+        pending.add(&path);
         Self {
             path,
             created: Instant::now(),
+            keep: MIN_KEEP,
+            ended_at_once: false,
+            pending: pending.clone(),
         }
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// The viewer's process ended by itself (it was not closed with its pane). Within
+    /// `QUICK_EXIT` after the file was written it most likely handed the file to a window of
+    /// its own, which reads it later; a viewer that ran longer is done with it.
+    pub fn viewer_ended(&mut self) {
+        self.ended_at_once = self.created.elapsed() < QUICK_EXIT;
+    }
+
+    /// The file as if it had been written `ago` earlier.
+    #[cfg(test)]
+    fn written_ago(mut self, ago: Duration) -> Self {
+        if let Some(at) = Instant::now().checked_sub(ago) {
+            self.created = at;
+        }
+        self
+    }
+
+    #[cfg(test)]
+    fn kept_for(mut self, keep: Duration) -> Self {
+        self.keep = keep;
+        self
+    }
 }
 
 impl Drop for TempFile {
     fn drop(&mut self) {
         let path = std::mem::take(&mut self.path);
-        let wait = MIN_KEEP.saturating_sub(self.created.elapsed());
+        let wait = if self.ended_at_once {
+            self.keep.saturating_sub(self.created.elapsed())
+        } else {
+            Duration::ZERO
+        };
         if wait.is_zero() {
-            let _ = std::fs::remove_file(&path);
+            self.pending.delete(&path);
             return;
         }
+        let pending = self.pending.clone();
         let later = path.clone();
         let spawned = std::thread::Builder::new()
             .name("scrollback-cleanup".to_owned())
             .spawn(move || {
                 std::thread::sleep(wait);
-                let _ = std::fs::remove_file(&later);
+                pending.delete(&later);
             });
         if spawned.is_err() {
-            let _ = std::fs::remove_file(&path);
+            self.pending.delete(&path);
         }
     }
 }
@@ -417,10 +537,13 @@ mod tests {
         let dir = TempDir::sub("temp");
         let file = dir.join(view_name(0));
         std::fs::write(&file, "text").unwrap();
-        let temp = TempFile::new(file.clone());
+        let pending = Pending::default();
+        let temp = TempFile::new(file.clone(), &pending);
         assert_eq!(temp.path(), file.as_path());
+        assert_eq!(pending.len(), 1);
         drop(temp);
         assert!(!file.exists());
+        assert_eq!(pending.len(), 0);
         // The sweep: old viewer files go; new ones, other names and links stay.
         let old = dir.join("scrollback-1-old.txt");
         let other = dir.join("notes.txt");
@@ -439,5 +562,81 @@ mod tests {
         assert!(target.exists());
         // A missing folder is no error.
         sweep(&dir.join("missing"), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_viewer_that_ended_at_once_keeps_the_file_a_while_but_never_past_quit() {
+        let dir = TempDir::sub("temp-keep");
+        let pending = Pending::default();
+        let file = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "text").unwrap();
+            path
+        };
+        // Closed with its pane while the viewer ran: deleted at once.
+        let closed = file("scrollback-1-closed.txt");
+        drop(TempFile::new(closed.clone(), &pending).kept_for(Duration::from_secs(600)));
+        assert!(!closed.exists());
+        // The viewer ran for a while (less, vim) and ended: deleted at once too.
+        let used = file("scrollback-1-used.txt");
+        let mut temp = TempFile::new(used.clone(), &pending)
+            .kept_for(Duration::from_secs(600))
+            .written_ago(QUICK_EXIT + Duration::from_secs(1));
+        temp.viewer_ended();
+        drop(temp);
+        assert!(!used.exists());
+        // It ended at once (a GUI editor that forked): kept, but deleted at quit.
+        let forked = file("scrollback-1-forked.txt");
+        let mut temp = TempFile::new(forked.clone(), &pending).kept_for(Duration::from_secs(600));
+        temp.viewer_ended();
+        drop(temp);
+        assert!(forked.exists(), "an editor of its own reads it later");
+        assert_eq!(pending.len(), 1);
+        // An open viewer's file goes at quit as well.
+        let open = file("scrollback-1-open.txt");
+        let still_open = TempFile::new(open.clone(), &pending);
+        assert_eq!(pending.len(), 2);
+        pending.delete_all();
+        assert!(!forked.exists() && !open.exists());
+        assert_eq!(pending.len(), 0);
+        drop(still_open);
+        // Ended at once, but its time is up already: deleted at once.
+        let late = file("scrollback-1-late.txt");
+        let mut temp = TempFile::new(late.clone(), &pending).kept_for(Duration::ZERO);
+        temp.viewer_ended();
+        drop(temp);
+        assert!(!late.exists());
+        assert_eq!(pending.len(), 0);
+    }
+
+    #[test]
+    fn the_sweep_at_the_start_takes_the_files_of_patinas_that_no_longer_run() {
+        let dir = TempDir::sub("temp-start");
+        let own = 4242;
+        let running_pid = 77;
+        let write = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "text").unwrap();
+            path
+        };
+        let mine = write("scrollback-4242-20240102-030405.txt");
+        let dead = write("scrollback-99-20240102-030405.txt");
+        let alive = write("scrollback-77-20240102-030405.txt");
+        let odd = write("scrollback-x-20240102-030405.txt");
+        let other = write("notes-99.txt");
+        sweep_at_start_with(&dir, own, |pid| pid == running_pid);
+        assert!(!mine.exists(), "an earlier Patina with this process id");
+        assert!(!dead.exists(), "its Patina no longer runs");
+        assert!(alive.exists(), "another Patina still uses it");
+        assert!(odd.exists(), "no process id: only the age counts");
+        assert!(other.exists());
+        assert_eq!(owner_pid("scrollback-123-20240102-030405.txt"), Some(123));
+        assert_eq!(owner_pid("scrollback-0-x.txt"), None);
+        assert_eq!(owner_pid("notes.txt"), None);
+        // The real check: this process runs, so its files would go only as leftovers of an
+        // earlier one with the same id; a file of process 1 (always running) stays.
+        let init = write("scrollback-1-20240102-030405.txt");
+        sweep_at_start(&dir);
+        assert!(init.exists() || !Path::new("/proc/1").exists());
     }
 }

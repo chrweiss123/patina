@@ -590,6 +590,11 @@ impl App {
         if self.parked.is_empty() || (nothing_shown && !self.serving) {
             return self.quit();
         }
+        // Its tabs can be opened again, the first one first (the history keeps the ten newest:
+        // with more tabs, the first ten).
+        for index in (0..self.w.tabs.len()).rev() {
+            self.remember_tab(index);
+        }
         // All writers are told first, so the waiting for them overlaps.
         for tab in &self.w.tabs {
             tab.panes
@@ -616,6 +621,7 @@ impl App {
             .max_by_key(|(_, win)| (!win.hidden(), win.serial))
             .map(|(index, _)| index)
         else {
+            self.view_env.pending.delete_all();
             return iced::exit();
         };
         let next = self.parked.swap_remove(next);
@@ -1111,6 +1117,47 @@ mod tests {
         let first = app.w.key;
         let second = app.open_window_for_test();
         (app, first, second)
+    }
+
+    #[test]
+    fn closing_a_window_remembers_its_tabs_to_reopen_them_in_order() {
+        let (mut app, first, second) = two_windows();
+        for _ in 0..2 {
+            let _ = app.run_action(crate::keymap::Action::NewTab);
+        }
+        assert_eq!(app.w.key, second);
+        for (index, name) in ["a", "b", "c"].into_iter().enumerate() {
+            app.w.tabs[index].name = Some(name.into());
+        }
+        let _ = app.close_window();
+        assert_eq!((app.window_count(), app.w.key), (1, first));
+        let titles = |app: &App| -> Vec<String> {
+            app.closed
+                .infos()
+                .into_iter()
+                .map(|info| info.title)
+                .collect()
+        };
+        // The first tab is the newest: reopened one by one they come back in their order.
+        assert_eq!(titles(&app), ["a", "b", "c"]);
+        for _ in 0..3 {
+            let _ = app.run_action(crate::keymap::Action::ReopenClosed);
+        }
+        let names: Vec<Option<&str>> = app.w.tabs.iter().map(|tab| tab.name.as_deref()).collect();
+        assert_eq!(names, [None, Some("a"), Some("b"), Some("c")]);
+        // A window with twelve tabs: the history keeps ten, the first ten.
+        let third = app.open_window_for_test();
+        for _ in 0..11 {
+            let _ = app.run_action(crate::keymap::Action::NewTab);
+        }
+        assert_eq!((app.w.key, app.w.tabs.len()), (third, 12));
+        for (index, tab) in app.w.tabs.iter_mut().enumerate() {
+            tab.name = Some(format!("t{index}"));
+        }
+        let _ = app.close_window();
+        let titles = titles(&app);
+        assert_eq!(titles.len(), crate::reopen::MAX_CLOSED);
+        assert_eq!((titles[0].as_str(), titles[9].as_str()), ("t0", "t9"));
     }
 
     #[test]

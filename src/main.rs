@@ -1530,7 +1530,7 @@ impl App {
             view_env: if cfg!(test) {
                 scrollback_io::ViewEnv::default()
             } else {
-                scrollback_io::ViewEnv::from_process()
+                scrollback_io::ViewEnv::at_start()
             },
             view_swept: false,
             logo: titlebar::Logo::new(),
@@ -1898,6 +1898,8 @@ impl App {
         let _ = self.close_settings();
         self.save_session();
         self.stop_all_recordings();
+        // The panes are not dropped at the end: their temporary files are deleted now.
+        self.view_env.pending.delete_all();
         iced::exit()
     }
 
@@ -7740,6 +7742,7 @@ impl App {
         pane.done_watch = None;
         pane.clear_block_selection();
         pane.blocks = blocks_app::PaneBlocks::default();
+        pane.bookmarks.get_mut().clear();
         pane.title.clear();
         pane.connection = None;
         pane.cache.clear();

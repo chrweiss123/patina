@@ -591,8 +591,23 @@ fn icon_button(
     tip::tip(button, help, tip::Position::Bottom)
 }
 
+/// The pill's text: "Broadcast · 5" when every member receives, else "Broadcast · 3 of 4"
+/// (as the input bar's "Send to 5 panes" and "3 of 4 panes").
+fn broadcast_label(info: BroadcastInfo) -> String {
+    let n = info.targets.to_string();
+    if info.targets >= info.total {
+        fill(tr("Broadcast · {n}"), &[("n", &n)])
+    } else {
+        fill(
+            tr("Broadcast · {n} of {total}"),
+            &[("n", &n), ("total", &info.total.to_string())],
+        )
+    }
+}
+
 /// The broadcast button (it opens the broadcast menu). Off: a plain icon button. On: a wide
-/// copper pill "Broadcast · 3 of 4" (receiving panes of the members of the broadcast).
+/// copper pill "Broadcast · 3 of 4" (receiving panes of the members of the broadcast), or
+/// "Broadcast · 4" when all of them receive.
 fn broadcast_button(info: Option<BroadcastInfo>, keymap: &Keymap) -> Element<'static, Event> {
     let t = theme::tokens();
     let radius = dim::radius_button_large();
@@ -607,13 +622,7 @@ fn broadcast_button(info: Option<BroadcastInfo>, keymap: &Keymap) -> Element<'st
             tip::for_action("Broadcast menu", keymap, Action::ToggleBroadcast),
         );
     };
-    let label = fill(
-        tr("Broadcast · {n} of {total}"),
-        &[
-            ("n", &info.targets.to_string()),
-            ("total", &info.total.to_string()),
-        ],
-    );
+    let label = broadcast_label(info);
     let room = dim::broadcast_wide()
         - 2.0 * dim::broadcast_padding()
         - dim::broadcast_icon()
@@ -1710,6 +1719,16 @@ mod tests {
         // Logo, "+", all controls with the wide broadcast button and room for one tab.
         let needed = chrome_width() + dim::tab_min_width();
         assert!(needed <= 640.0, "{needed}");
+    }
+
+    #[test]
+    fn the_broadcast_pill_counts_like_the_input_bar() {
+        let label = |targets, total| broadcast_label(BroadcastInfo { targets, total });
+        assert_eq!(label(5, 5), "Broadcast · 5");
+        assert_eq!(label(3, 4), "Broadcast · 3 of 4");
+        for key in ["Broadcast · {n}", "Broadcast · {n} of {total}"] {
+            assert!(crate::i18n::tests::has_german(key), "{key}");
+        }
     }
 
     #[test]

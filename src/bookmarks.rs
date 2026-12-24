@@ -59,6 +59,8 @@ pub struct Bookmarks {
     next_id: u64,
     /// The most history the terminal keeps (0: no scrollback, no bookmarks).
     cap: usize,
+    /// The history's size when the tracker's snapshot was last taken by `resnap`.
+    snapped_history: usize,
 }
 
 fn alt_screen<T>(term: &Term<T>) -> bool {
@@ -108,9 +110,42 @@ impl Bookmarks {
                 self.list.retain(|mark| mark.line >= first_kept);
                 if self.list.is_empty() {
                     self.tracker.reset();
+                } else if self.tracker.scrolled() != 0
+                    || term.history_size() != self.snapped_history
+                {
+                    // The tracker took a new snapshot of the history only: add the screen rows.
+                    self.resnap(term);
                 }
             }
         }
+    }
+
+    /// Whether a bookmark is left once the lines are up to date (one that has left the
+    /// history does not count: its key goes to the program then).
+    pub fn any_left<T>(&mut self, term: &Term<T>) -> bool {
+        self.sync(term);
+        !self.list.is_empty()
+    }
+
+    /// Takes a new snapshot that also remembers rows of the screen, so that a cleared screen
+    /// or a reset is noticed while there is no history yet (`clear`, `reset` in a new pane).
+    /// Only rows above the cursor and down to the newest bookmark are remembered: the line
+    /// being typed, and what a program redraws below the newest bookmark, may change without
+    /// the bookmarks being dropped. The lines are rebased so that the tracker starts at 0.
+    fn resnap<T>(&mut self, term: &Term<T>) {
+        let scrolled = self.tracker.scrolled();
+        for mark in &mut self.list {
+            mark.line -= scrolled;
+        }
+        self.tracker.reset();
+        let cursor = i64::from(term.grid().cursor.point.line.0);
+        let ceiling = self
+            .list
+            .last()
+            .map_or(cursor, |newest| (newest.line + 1).min(cursor));
+        // With the tracker at 0 the absolute line is the grid line.
+        self.tracker.ensure(term, Some(ceiling));
+        self.snapped_history = term.history_size();
     }
 
     /// Sets a bookmark on grid line `grid_line`, or removes the one there.
@@ -119,12 +154,14 @@ impl Bookmarks {
             return Toggled::Off;
         }
         self.sync(term);
-        self.tracker.ensure(term, None);
+        // Without a bookmark the tracker is at 0 (no snapshot yet).
         let line = self.tracker.scrolled() + i64::from(grid_line);
         if let Some(index) = self.list.iter().position(|mark| mark.line == line) {
             self.list.remove(index);
             if self.list.is_empty() {
                 self.tracker.reset();
+            } else {
+                self.resnap(term);
             }
             return Toggled::Removed;
         }
@@ -141,6 +178,7 @@ impl Bookmarks {
         };
         let index = self.list.partition_point(|other| other.line < line);
         self.list.insert(index, mark);
+        self.resnap(term);
         Toggled::Added
     }
 
@@ -260,7 +298,9 @@ pub fn line_to_mark<T>(term: &Term<T>) -> i32 {
     term.grid().cursor.point.line.0
 }
 
-/// The plain text of grid line `line`, as one shortened line.
+/// The plain text of grid line `line`, as one shortened line. Hidden cells (SGR 8) are
+/// blanks, as in a copy (`blocks::text_between`): a password typed at a prompt that hides it
+/// never shows up in the palette.
 fn row_text<T>(term: &Term<T>, line: i32) -> String {
     let grid = term.grid();
     if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
@@ -274,7 +314,13 @@ fn row_text<T>(term: &Term<T>, line: i32) -> String {
                 .flags
                 .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
         })
-        .map(|cell| if cell.c == '\0' { ' ' } else { cell.c })
+        .map(|cell| {
+            if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) {
+                ' '
+            } else {
+                cell.c
+            }
+        })
         .collect();
     cleantext::one_line_max(&text, LABEL_CHARS)
 }
@@ -496,5 +542,62 @@ mod tests {
         let infos = marks.infos(&term);
         assert_eq!(infos[0].label, "(empty line)");
         assert_eq!(infos[1].label, "ab c");
+    }
+
+    #[test]
+    fn a_clear_or_a_reset_drops_them_also_without_any_history() {
+        for clear in ["\x1b[H\x1b[2J\x1b[3J", "\x1bc"] {
+            let mut term = term_with_history(5, 20, 1000, "first\r\nsecond\r\n$ ");
+            assert_eq!(term.history_size(), 0);
+            let mut marks = marks();
+            assert_eq!(marks.toggle(&term, 1), Toggled::Added);
+            // Typing at the prompt below changes nothing.
+            feed(&mut term, "echo hi");
+            assert_eq!(marks.rows_in_view(&term), vec![1], "{clear:?}");
+            feed(&mut term, clear);
+            assert!(marks.rows_in_view(&term).is_empty(), "{clear:?}");
+            assert!(marks.is_empty(), "{clear:?}");
+        }
+    }
+
+    #[test]
+    fn the_marked_prompt_line_may_change_and_a_cleared_screen_keeps_its_text() {
+        // Marked on the cursor's row (the prompt being typed): typing keeps it.
+        let mut term = term_with_history(5, 20, 1000, "first\r\n$ ");
+        let mut marks = marks();
+        assert_eq!(marks.toggle(&term, line_to_mark(&term)), Toggled::Added);
+        feed(&mut term, "make");
+        assert_eq!(marks.rows_in_view(&term), vec![1]);
+        // A clear without `3J` moves the screen into the history: the bookmark goes along.
+        feed(&mut term, "\r\nbuilt\r\n\x1b[H\x1b[2J");
+        assert!(term.history_size() > 0);
+        assert!(marks.rows_in_view(&term).is_empty());
+        assert!(marks.jump(&mut term, false));
+        assert_eq!(view_row(&term, 0), "$ make");
+    }
+
+    #[test]
+    fn hidden_text_is_left_out_of_the_label() {
+        let term = term_with_history(5, 40, 1000, "pin: \x1b[8mhunter2\x1b[0m ok\r\n");
+        let mut marks = marks();
+        assert_eq!(marks.toggle(&term, 0), Toggled::Added);
+        let infos = marks.infos(&term);
+        let label = &infos[0].label;
+        assert!(!label.contains("hunter2"), "{label}");
+        assert!(
+            label.starts_with("pin:") && label.ends_with("ok"),
+            "{label}"
+        );
+    }
+
+    #[test]
+    fn any_left_follows_the_history() {
+        let mut term = term_with_history(5, 20, 1000, &numbered(0, 30));
+        let mut marks = marks();
+        assert!(!marks.any_left(&term));
+        assert_eq!(marks.toggle(&term, -3), Toggled::Added);
+        assert!(marks.any_left(&term));
+        feed(&mut term, "\x1b[3J");
+        assert!(!marks.any_left(&term), "it left with the history");
     }
 }

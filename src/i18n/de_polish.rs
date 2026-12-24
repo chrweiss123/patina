@@ -6,6 +6,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("{n} of {total} panes", "{n} von {total} Panes"),
     ("Send to {panes}", "An {panes} senden"),
     ("Broadcast to {panes}", "Broadcast an {panes}"),
+    ("Broadcast · {n}", "Broadcast · {n}"),
     (
         "Answer the open question first.",
         "Beantworte zuerst die offene Frage.",

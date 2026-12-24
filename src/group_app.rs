@@ -212,6 +212,10 @@ impl App {
         pane.prompt.forget_session();
         pane.prompt_due = false;
         pane.done_watch = None;
+        // The blocks, their selection and the bookmarks were on the old session's lines.
+        pane.clear_block_selection();
+        pane.blocks = crate::blocks_app::PaneBlocks::default();
+        pane.bookmarks.get_mut().clear();
         pane.title.clear();
         pane.connection = None;
         pane.progress = None;
@@ -624,6 +628,34 @@ mod tests {
         let snapshot = app.palette_snapshot();
         assert!(snapshot.tab.hosts.group && snapshot.tab.hosts.running);
         assert!(!snapshot.tab.hosts.stopped);
+    }
+
+    #[test]
+    fn a_new_session_starts_without_the_old_blocks_and_bookmarks() {
+        let mut app = app();
+        launch_script(&mut app, "read line");
+        let _ = app.open_hosts(String::new(), vec![host("web01")], None);
+        let id = app.group_action_panes(app.w.active)[0];
+        let mark = |app: &mut App| {
+            let pane = app.pane_mut(id).expect("pane exists");
+            pane.blocks.selected = Some(7);
+            let term = pane.session.term.lock();
+            let mut marks = pane.bookmarks.borrow_mut();
+            marks.set_scrollback(1000);
+            assert_eq!(marks.toggle(&term, 0), crate::bookmarks::Toggled::Added);
+        };
+        let clean = |app: &App| {
+            let pane = app.any_pane(id).expect("pane exists");
+            pane.bookmarks.borrow().is_empty() && pane.blocks.selected.is_none()
+        };
+        mark(&mut app);
+        let _ = app.disconnect_pane(id);
+        assert_eq!(status(&app, id), connection::Status::Disconnected);
+        assert!(clean(&app), "disconnected");
+        mark(&mut app);
+        let _ = app.connect_pane(id);
+        assert_eq!(status(&app, id), connection::Status::Running);
+        assert!(clean(&app), "connected again");
     }
 
     fn gone_failure(pane: PaneId) -> failures::Failure {

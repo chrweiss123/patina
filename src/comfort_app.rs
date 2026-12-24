@@ -35,9 +35,9 @@ impl App {
         match action {
             Action::ShowShortcuts | Action::ReopenClosed => Some(true),
             Action::ToggleBookmark => Some(!self.focused_in_full_screen()),
-            Action::PrevBookmark | Action::NextBookmark => Some(
-                !self.focused_in_full_screen() && !self.focused().bookmarks.borrow().is_empty(),
-            ),
+            Action::PrevBookmark | Action::NextBookmark => {
+                Some(!self.focused_in_full_screen() && self.focused_has_bookmarks())
+            }
             _ => None,
         }
     }
@@ -53,6 +53,17 @@ impl App {
     /// A full-screen program (vim, less, mc) has the focused pane's screen.
     fn focused_in_full_screen(&self) -> bool {
         in_full_screen(self.focused())
+    }
+
+    /// Whether the focused pane has a bookmark left in its scrollback (brought up to date
+    /// first: when the last one has left the history, the key goes to the program).
+    fn focused_has_bookmarks(&self) -> bool {
+        let pane = self.focused();
+        let term = pane.session.term.lock();
+        let Ok(mut marks) = pane.bookmarks.try_borrow_mut() else {
+            return false;
+        };
+        marks.any_left(&term)
     }
 
     /// The comfort actions, from a shortcut, the palette or the overview.
@@ -198,12 +209,22 @@ impl App {
         self.closed.push(reopen::What::Tab(snap), label);
     }
 
-    /// Closes a pane whose process ended by itself: it is not offered to be reopened.
+    /// Closes a pane whose process ended by itself: it is not offered to be reopened. A
+    /// scrollback viewer's temporary file goes with it (see `TempFile::viewer_ended`).
     pub(crate) fn close_ended_pane(
         &mut self,
         index: usize,
         handle: pane_grid::Pane,
     ) -> Task<Message> {
+        if let Some(file) = self
+            .w
+            .tabs
+            .get_mut(index)
+            .and_then(|tab| tab.panes.get_mut(handle))
+            .and_then(|pane| pane.view_file.as_mut())
+        {
+            file.viewer_ended();
+        }
         self.closed.muted = true;
         let task = self.close_pane_at(index, handle);
         self.closed.muted = false;
@@ -409,7 +430,7 @@ impl App {
                 }
             };
         // From here on the file goes with `temp` (also on every way out below).
-        let temp = scrollback_io::TempFile::new(path);
+        let temp = scrollback_io::TempFile::new(path, &self.view_env.pending);
         if let Err(err) = file.write_all(text.as_bytes()) {
             self.scrollback_failed(&err, false);
             return Task::none();
@@ -864,6 +885,45 @@ mod tests {
     }
 
     #[test]
+    fn a_viewer_that_returned_at_once_leaves_its_file_until_quit() {
+        let dir = crate::test_dir::TempDir::sub("view-scrollback-ended");
+        let mut app = quiet_app(&dir);
+        let tail =
+            crate::hosts::teleport::find_in_path("tail", std::env::var_os("PATH").as_deref())
+                .expect("tail in PATH");
+        app.view_env.editor = Some(format!("{} -f", tail.display()));
+        crate::blocks::tests::feed_session(&app.focused().session, "visible text\r\n");
+        let _ = app.run_comfort_command(Command::ViewScrollback);
+        assert_eq!(app.tab().panes.len(), 2, "{:?}", app.notices);
+        let viewer = app.focused().id;
+        let file = app
+            .focused()
+            .view_file
+            .as_ref()
+            .expect("temporary file")
+            .path()
+            .to_path_buf();
+        // Its process ended by itself right away (a GUI editor with a window of its own):
+        // the pane closes, the file stays for that window to read.
+        let _ = app.update(Message::Term(viewer, crate::TermEvent::Exit(Some(0))));
+        assert_eq!(app.tab().panes.len(), 1);
+        assert!(file.exists());
+        // Quitting (also on SIGTERM or SIGHUP) deletes it, and the file of an open viewer.
+        let _ = app.run_comfort_command(Command::ViewScrollback);
+        assert_eq!(app.tab().panes.len(), 2, "{:?}", app.notices);
+        let open = app
+            .focused()
+            .view_file
+            .as_ref()
+            .expect("temporary file")
+            .path()
+            .to_path_buf();
+        assert!(open.exists() && open != file);
+        let _ = app.quit();
+        assert!(!file.exists() && !open.exists());
+    }
+
+    #[test]
     fn without_a_viewer_the_scrollback_is_not_opened_and_no_file_stays() {
         let dir = crate::test_dir::TempDir::sub("view-scrollback-none");
         let mut app = quiet_app(&dir);
@@ -967,5 +1027,21 @@ mod tests {
         assert!(!app.shortcut_applies(Action::ToggleBookmark));
         assert!(!app.shortcut_applies(Action::PrevBookmark));
         assert!(app.comfort_info().bookmarks.is_empty());
+    }
+
+    #[test]
+    fn the_bookmark_keys_go_to_the_program_once_the_last_bookmark_left_the_history() {
+        let dir = crate::test_dir::TempDir::sub("bookmarks-left");
+        let mut app = quiet_app(&dir);
+        let lines = |word: &str| -> String { (0..50).map(|n| format!("{word} {n}\r\n")).collect() };
+        crate::blocks::tests::feed_session(&app.focused().session, &lines("before"));
+        let _ = app.run_action(Action::ToggleBookmark);
+        crate::blocks::tests::feed_session(&app.focused().session, &lines("after"));
+        assert!(app.shortcut_applies(Action::PrevBookmark));
+        // The history is cleared (`clear`): no bookmark is left, the keys are the program's.
+        crate::blocks::tests::feed_session(&app.focused().session, "\x1b[3J");
+        assert!(!app.shortcut_applies(Action::PrevBookmark));
+        assert!(!app.shortcut_applies(Action::NextBookmark));
+        assert!(app.focused().bookmarks.borrow().is_empty());
     }
 }
