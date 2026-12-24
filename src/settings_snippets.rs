@@ -887,17 +887,25 @@ mod tests {
         // Meanwhile the snippet's text was changed elsewhere (the file was edited by hand).
         let mut changed = settings.clone();
         changed.snippets.list[0].text = "echo from the file".into();
-        changed.snippets.list[0].name = "Renamed outside".into();
+        changed.snippets.list[0].enter = true;
         let flushed = state.flush(&changed).unwrap();
         assert_eq!(flushed.snippets.list[0].description, "typed");
         assert_eq!(
             flushed.snippets.list[0].text, "echo from the file",
             "the text was not edited: not touched"
         );
-        assert_eq!(
-            flushed.snippets.list[0].name, "Renamed outside",
-            "the name was not edited: not touched"
+        assert_eq!(flushed.snippets.list[0].name, "Work");
+        assert!(
+            flushed.snippets.list[0].enter,
+            "the switch was not edited: not touched"
         );
+        // Renamed outside meanwhile: the edit can no longer be told to belong to it (the
+        // entry at the old place may be another snippet now), so it is dropped, never
+        // written over another snippet.
+        let _ = state.update(Msg::Description("typed again".into()), &flushed);
+        let mut renamed = flushed.clone();
+        renamed.snippets.list[0].name = "Renamed outside".into();
+        assert_eq!(state.flush(&renamed), None);
     }
 
     #[test]
