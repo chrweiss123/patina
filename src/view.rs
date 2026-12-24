@@ -473,7 +473,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     Some(position) => match self.term.try_lock_unfair() {
                         Some(term) => (
                             self.hyperlink_cell_in(&term, position),
-                            self.block_at_position(&term, position),
+                            self.block_at_position(&term, position, state.shift),
                         ),
                         None => return state.ctrl.then(Action::request_redraw),
                     },
@@ -912,6 +912,13 @@ impl TerminalView<'_> {
                 );
                 Some(report.map(|bytes| Action::publish(ViewEvent::Write(bytes)).and_capture()))
             }
+            mouse::Event::CursorMoved { .. } if owns && state.hover_block.is_some() => {
+                // The program took the mouse while a block's header showed: it goes (the
+                // next motion is reported).
+                state.hover_block = None;
+                state.report_cell = None;
+                Some(Some(Action::publish(ViewEvent::BlockHover(None))))
+            }
             mouse::Event::CursorMoved { .. } if owns => {
                 // Motion is only reported inside the grid, once per cell.
                 let cell = cursor
@@ -958,8 +965,21 @@ impl TerminalView<'_> {
     }
 
     /// The command block (running or finished) whose lines contain a position in the canvas.
-    fn block_at_position(&self, term: &Term<Listener>, position: Point) -> Option<BlockId> {
-        if position.y < 0.0 || term.mode().contains(TermMode::ALT_SCREEN) {
+    /// None while a program owns the mouse (`shift`: Shift is held): its header would cover
+    /// what the program drew and take its clicks.
+    fn block_at_position(
+        &self,
+        term: &Term<Listener>,
+        position: Point,
+        shift: bool,
+    ) -> Option<BlockId> {
+        let owned = mouse_report::program_owns_mouse(
+            *term.mode(),
+            shift,
+            term.grid().display_offset(),
+            self.running,
+        );
+        if position.y < 0.0 || owned || term.mode().contains(TermMode::ALT_SCREEN) {
             return None;
         }
         let row = (position.y / self.metrics.height).floor() as usize;
@@ -2920,6 +2940,39 @@ mod tests {
                 "({x}, {y}): {result:?}"
             );
         }
+    }
+
+    #[test]
+    fn no_block_hover_while_a_program_owns_the_mouse() {
+        let pane = pane_with_block();
+        let id = first_block(&pane);
+        let mut state = state();
+        let row = at(200.0, 30.0);
+        assert!(matches!(
+            mouse_event(&pane, &mut state, true, moved(row), row),
+            Some((Some(ViewEvent::BlockHover(Some(block))), false)) if block == id
+        ));
+        // A program in the main screen asks for mouse reports (fzf): the hover goes once,
+        // then the motion is the program's and no block is hovered.
+        blocks::tests::feed_session(&pane, "\x1b[?1003h\x1b[?1006h");
+        assert!(matches!(
+            mouse_event(&pane, &mut state, true, moved(row), row),
+            Some((Some(ViewEvent::BlockHover(None)), false))
+        ));
+        let other = at(250.0, 45.0);
+        assert!(matches!(
+            mouse_event(&pane, &mut state, true, moved(other), other),
+            Some((Some(ViewEvent::Write(_)), false))
+        ));
+        assert_eq!(state.hover_block, None);
+        // Nor does the header show for the selected block.
+        assert_eq!(pane.block_header(id), Some(None));
+        // With Shift the terminal's own handling is back, the block's hover too.
+        state.shift = true;
+        assert!(matches!(
+            mouse_event(&pane, &mut state, true, moved(row), row),
+            Some((Some(ViewEvent::BlockHover(Some(block))), false)) if block == id
+        ));
     }
 
     #[test]
