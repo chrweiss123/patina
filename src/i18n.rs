@@ -379,6 +379,11 @@ pub(crate) mod tests {
             include_str!("settings_extras.rs"),
             include_str!("settings_plugins.rs"),
             include_str!("plugin_app.rs"),
+            include_str!("hostcopy.rs"),
+            include_str!("broadcast_menu.rs"),
+            include_str!("compare_card.rs"),
+            include_str!("compare_app.rs"),
+            include_str!("panename.rs"),
         ] {
             let source = join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {

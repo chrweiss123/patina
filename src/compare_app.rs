@@ -9,6 +9,7 @@
 //! Everything stays in memory and goes with the next command, "Clear marks" (the marks) or
 //! the end of the broadcast. Nothing here writes to a pane.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,18 @@ use crate::session::PaneId;
 use crate::theme::PillKind;
 use crate::{capture, clock, ticker, updater};
 use crate::{App, Message};
+
+/// The selection card's note after "Select only outliers".
+fn outliers_note(count: usize) -> String {
+    if count == 1 {
+        tr("Checked: the pane outside the reference group. Applying makes it the broadcast; nothing is sent.").to_owned()
+    } else {
+        fill(
+            tr("Checked: the {n} panes outside the reference group. Applying makes them the broadcast; nothing is sent."),
+            &[("n", &count.to_string())],
+        )
+    }
+}
 
 /// How often a collecting run looks at its panes.
 pub const TICK: Duration = Duration::from_millis(250);
@@ -517,6 +530,7 @@ impl App {
                 self.show_toast(tr("Result copied.").to_owned());
                 return iced::clipboard::write(report);
             }
+            compare_card::Msg::SelectOutliers => return self.select_outliers(),
             compare_card::Msg::Jump(pane) => {
                 self.w.broadcast_card = None;
                 let Some(revealed) = self.reveal_pane(pane) else {
@@ -527,6 +541,38 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// "Select only outliers": the selection card opens with exactly the outliers that are
+    /// still open and running checked (and a note saying so). It changes no broadcast and
+    /// sends nothing; the card's Apply makes them the broadcast (the result's one while it has
+    /// members, else a new one).
+    fn select_outliers(&mut self) -> Task<Message> {
+        let Some(outcome) = self.compare.outcome.clone() else {
+            return Task::none();
+        };
+        let open: BTreeSet<PaneId> = compare::outliers(&outcome)
+            .into_iter()
+            .filter(|id| {
+                self.any_pane(*id)
+                    .is_some_and(|pane| pane.status.is_running())
+            })
+            .collect();
+        if open.is_empty() {
+            self.show_toast(tr("No outlier is open any more.").to_owned());
+            return Task::none();
+        }
+        self.w.broadcast_card = None;
+        let editing = self
+            .compare
+            .ring
+            .filter(|ring| !self.ring_scope(*ring).is_empty());
+        let task = self.open_broadcast_pick(editing);
+        if let Some(state) = &mut self.w.broadcast_pick {
+            state.check_only(&open);
+            state.note = Some(outliers_note(open.len()));
+        }
+        task
     }
 
     /// The result as a report for the clipboard (text or Markdown, with or without the
@@ -839,6 +885,7 @@ mod tests {
             compare_card::Msg::CopyText,
             compare_card::Msg::Jump(ids[2]),
             compare_card::Msg::Jump(9_999),
+            compare_card::Msg::SelectOutliers,
             compare_card::Msg::Close,
         ] {
             let _ = app.show_result(None);
@@ -872,6 +919,81 @@ mod tests {
             .any(|text| text == "This pane is closed."));
         // The jump went to its pane.
         assert_eq!(app.focused().id, ids[2]);
+    }
+
+    /// Waits until every pane in `ids` shows `text`.
+    fn shows(app: &App, ids: &[PaneId], text: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if ids.iter().all(|id| screen(app, *id).contains(text)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        false
+    }
+
+    #[test]
+    fn select_only_outliers_checks_them_and_sends_nothing_until_applied() {
+        let mut app = app();
+        let ids = panes(&mut app, 3);
+        // Every shell has its own process id: three groups, the first pane is the reference.
+        submit(&mut app, "echo $$");
+        settle(&mut app);
+        std::thread::sleep(Duration::from_millis(200));
+        let result = outcome(&app);
+        assert_eq!(result.groups.len(), 3);
+        assert_eq!(result.groups[0].members[0].pane, ids[0]);
+        assert_eq!(compare::outliers(&result), [ids[1], ids[2]]);
+        let ring = app.compare.ring.expect("the result's broadcast");
+        let before = lines(&app, &ids);
+        let _ = app.show_result(None);
+        let _ = app.update(Message::BroadcastCard(
+            crate::broadcast_app::CardMsg::Result(compare_card::Msg::SelectOutliers),
+        ));
+        assert!(app.w.broadcast_card.is_none(), "the result card closes");
+        let pick = app.w.broadcast_pick.as_ref().expect("the selection card");
+        assert_eq!(pick.checked(), [ids[1], ids[2]]);
+        assert_eq!(pick.editing, Some(ring));
+        assert_eq!(
+            pick.note.as_deref(),
+            Some("Checked: the 2 panes outside the reference group. Applying makes them the broadcast; nothing is sent.")
+        );
+        // Nothing changed yet: the broadcast and the panes are as they were.
+        assert_eq!(app.ring_scope(ring).len(), 3);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(lines(&app, &ids), before, "no pane got anything");
+        // Apply: the broadcast is the outliers; the next command reaches only them.
+        let _ = app.update(Message::BroadcastPick(crate::broadcast_pick::Msg::Apply));
+        assert!(app.w.broadcast_pick.is_none());
+        assert_eq!(app.ring_scope(ring), [(ids[1], false), (ids[2], false)]);
+        submit(&mut app, "echo out-$((6*7))");
+        assert!(shows(&app, &ids[1..], "out-42"), "{}", screen(&app, ids[1]));
+        assert!(!screen(&app, ids[0]).contains("out-42"));
+    }
+
+    #[test]
+    fn select_only_outliers_without_an_open_outlier_says_so() {
+        let mut app = app();
+        let ids = panes(&mut app, 2);
+        submit(&mut app, "echo $$");
+        settle(&mut app);
+        let _ = app.show_result(None);
+        let outliers = compare::outliers(&outcome(&app));
+        assert_eq!(outliers, [ids[1]]);
+        app.any_pane_mut(ids[1]).unwrap().status = crate::connection::Status::Disconnected;
+        let _ = app.compare_card_message(compare_card::Msg::SelectOutliers);
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("No outlier is open any more.")
+        );
+        assert!(matches!(app.w.broadcast_card, Some(Card::Result(_))));
+        assert!(app.w.broadcast_pick.is_none());
+        // The note names a single pane.
+        assert_eq!(
+            outliers_note(1),
+            "Checked: the pane outside the reference group. Applying makes it the broadcast; nothing is sent."
+        );
     }
 
     #[test]

@@ -62,12 +62,13 @@ pub fn parse_list(text: &str) -> ParsedList {
     parsed
 }
 
-/// Removes surrounding quotes and list brackets.
+/// Removes surrounding white space, quotes and list brackets (also white space that only
+/// shows once a bracket is gone, so a cleaned token comes out the same when cleaned again).
 fn clean(token: &str) -> &str {
-    let mut token = token.trim();
+    let mut token = token;
     loop {
         let before = token;
-        token = token.trim_matches(['"', '\'']);
+        token = token.trim().trim_matches(['"', '\'']);
         // `[::1]` is an address, not a list.
         let bracketed_ipv6 = token.starts_with('[') && token.ends_with(']') && token.contains(':');
         if !bracketed_ipv6 {
@@ -171,6 +172,16 @@ mod tests {
         assert_eq!(parsed.valid.len(), 10_000);
         assert_eq!(parsed.duplicates, 0);
         assert_eq!(parsed.valid[9_999].host, "host-9999");
+    }
+
+    #[test]
+    fn white_space_inside_brackets_is_removed_so_a_token_reads_the_same_again() {
+        let parsed = parse_list("[\u{b}\u{b}bad\u{1}x] ( web01 ) \"\u{b}db1\"");
+        assert_eq!(hosts(&parsed), ["web01", "db1"]);
+        assert_eq!(parsed.invalid, ["bad\u{1}x"]);
+        // An invalid token written out one per line comes back unchanged.
+        let again = parse_list(&parsed.invalid.join("\n"));
+        assert_eq!(again.invalid, parsed.invalid);
     }
 
     #[test]

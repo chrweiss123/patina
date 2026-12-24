@@ -47,7 +47,7 @@ pub enum Choice {
     /// Protect or stop protecting.
     ToggleProtect,
     Duplicate,
-    /// Copy the host names of the tab's group (extra "copy_group_hosts").
+    /// Copy the host names of the tab's panes (of its whole group, if it has one).
     CopyHosts,
     /// Reconnect, disconnect or reconnect the ended host panes of the tab or its group.
     Group(GroupAction),
@@ -85,8 +85,8 @@ pub struct State {
     pub right: bool,
     /// The tab can move into a new window (its window has other tabs).
     pub new_window: bool,
-    /// "Copy host names" is offered (the extra is on and the tab belongs to a group).
-    pub group_hosts: bool,
+    /// "Copy host names" is offered: a pane of the tab (or of its group) has a host.
+    pub copy_hosts: bool,
     /// The group actions are offered: the tab (or its group, in any window) has host panes.
     pub hosts: bool,
     /// One of those host panes runs (disconnecting does something) ...
@@ -125,7 +125,7 @@ pub fn choices(state: &State) -> Vec<Option<Choice>> {
         Some(Choice::ToggleProtect),
         Some(Choice::Duplicate),
     ]);
-    if state.group_hosts {
+    if state.copy_hosts {
         list.push(Some(Choice::CopyHosts));
     }
     list.extend(
@@ -216,7 +216,7 @@ fn width() -> f32 {
 /// of their own when shown.
 fn height(targets: usize, state: &State) -> f32 {
     let group = group_rows(state).len();
-    let rows = 9 + targets + usize::from(state.group_hosts) + group;
+    let rows = 9 + targets + usize::from(state.copy_hosts) + group;
     let separators = 3 + usize::from(group > 0);
     rows as f32 * dim::menu_row_height() + separators as f32 * separator_height() + 2.0 * padding()
 }
@@ -356,7 +356,7 @@ fn menu_rows<'a>(
             true
         ),
         entry(Glyph::Copy, "Duplicate tab", "", Choice::Duplicate, true),
-        column(state.group_hosts.then(|| entry(
+        column(state.copy_hosts.then(|| entry(
             Glyph::Copy,
             "Copy host names",
             "",
@@ -724,7 +724,7 @@ mod tests {
             others: true,
             right: false,
             new_window: false,
-            group_hosts: false,
+            copy_hosts: false,
             hosts: false,
             hosts_running: false,
             hosts_stopped: false,
@@ -783,6 +783,19 @@ mod tests {
             key(&mut state, &Key::Named(Named::ArrowDown), Modifiers::CTRL),
             Step::Other
         );
+    }
+
+    #[test]
+    fn copy_host_names_has_a_row_after_duplicate_when_offered() {
+        let mut state = state();
+        assert!(!choices(&state).contains(&Some(Choice::CopyHosts)));
+        let without = height(0, &state);
+        state.copy_hosts = true;
+        let list = choices(&state);
+        assert_eq!(list[8], Some(Choice::Duplicate));
+        assert_eq!(list[9], Some(Choice::CopyHosts));
+        assert_eq!(list.len(), 1 + 5 + 8);
+        assert!((height(0, &state) - without - dim::menu_row_height()).abs() < 0.01);
     }
 
     #[test]

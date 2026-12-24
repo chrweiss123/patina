@@ -58,24 +58,6 @@ pub enum Layout {
     SingleTab,
 }
 
-/// The host names of a group's panes as "Copy host names" lists them: `(pane, host, excluded)`
-/// for each pane; panes left out of the broadcast are skipped, the rest come in pane order (the
-/// order the members were opened in), each name once.
-pub fn host_list(items: &[(crate::session::PaneId, &str, bool)]) -> Vec<String> {
-    let mut kept: Vec<_> = items
-        .iter()
-        .filter(|(_, host, excluded)| !excluded && !host.is_empty())
-        .collect();
-    kept.sort_by_key(|(pane, _, _)| *pane);
-    let mut names: Vec<String> = Vec::with_capacity(kept.len());
-    for (_, host, _) in kept {
-        if !names.iter().any(|name| name == host) {
-            names.push((*host).to_owned());
-        }
-    }
-    names
-}
-
 /// The group a tab belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupTag {
@@ -437,21 +419,6 @@ mod tests {
         // Balanced splits: shallow even for many panes; ratios stay within what a restore accepts.
         let config = grid_configuration((0..200).collect::<Vec<usize>>()).unwrap();
         assert!(depth(&config) <= 10, "{}", depth(&config));
-    }
-
-    #[test]
-    fn host_list_skips_excluded_panes_keeps_pane_order_and_names_each_host_once() {
-        let items = [
-            (7, "db01", false),
-            (3, "web02", false),
-            (5, "web01", true),
-            (9, "web02", false),
-            (4, "", false),
-            (2, "lb01", false),
-        ];
-        assert_eq!(host_list(&items), ["lb01", "web02", "db01"]);
-        assert!(host_list(&[]).is_empty());
-        assert!(host_list(&[(1, "web01", true)]).is_empty());
     }
 
     #[test]

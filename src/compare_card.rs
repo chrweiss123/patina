@@ -4,7 +4,9 @@
 //! group again ("Ignore numbers", "Ignore IP addresses") and copies the result as a report
 //! (text or Markdown, see `compare::report_text`). It only shows and copies: none of its
 //! messages writes to a pane, starts a process or changes a broadcast. A pane's chip shows the
-//! pane (its window, tab and focus), nothing more.
+//! pane (its window, tab and focus), nothing more. "Select only outliers" opens the selection
+//! card with the panes outside the reference group checked; it never changes a broadcast
+//! itself (the selection card's Apply does).
 
 use iced::widget::{button, column, container, responsive, row, scrollable, space, text};
 use iced::{Color, Element, Length, Padding, Size};
@@ -40,6 +42,8 @@ pub enum Msg {
     CopyMarkdown,
     /// "Host names only": the copied report leaves out the outputs.
     HostNamesOnly(bool),
+    /// "Select only outliers": the selection card with the outliers checked.
+    SelectOutliers,
     Close,
 }
 
@@ -292,7 +296,23 @@ fn result_body<'a>(state: &'a State, outcome: &'a Outcome, height: f32) -> Eleme
             Msg::Ips(!outcome.options.ips)
         ),
     ]
-    .spacing(dim::space_m());
+    .spacing(dim::space_m())
+    .align_y(iced::Alignment::Center);
+    let outliers = crate::compare::outliers(outcome).len();
+    let options = if outliers > 0 {
+        options
+            .push(space::horizontal())
+            .push(overlay::compact_action(
+                fill(
+                    tr("Select only outliers ({n})"),
+                    &[("n", &outliers.to_string())],
+                ),
+                ButtonKind::Secondary,
+                Some(Msg::SelectOutliers),
+            ))
+    } else {
+        options
+    };
     let mut body = column![overlay::hint(summary), options].spacing(dim::space_m());
     if outcome.groups.len() == 1 && outcome.special.is_empty() {
         body = body.push(
@@ -516,5 +536,21 @@ mod tests {
             }
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+
+    #[test]
+    fn the_outliers_button_counts_the_panes_outside_the_reference() {
+        let outcome = outcome();
+        // Pane 3 differs, pane 4 was closed (no answer): one outlier.
+        assert_eq!(crate::compare::outliers(&outcome), [3]);
+        assert_eq!(
+            fill(tr("Select only outliers ({n})"), &[("n", "1")]),
+            "Select only outliers (1)"
+        );
+        let mut single = outcome.clone();
+        single.groups.truncate(1);
+        single.special.clear();
+        assert!(crate::compare::outliers(&single).is_empty());
+        let _ = result_body(&State::default(), &single, 300.0);
     }
 }

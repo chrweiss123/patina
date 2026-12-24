@@ -15,7 +15,7 @@
 //! - [`evaluate`]: equal normalised texts form a group; the largest group is the reference.
 //!   Panes that did not answer properly go to special groups that are never the reference.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
 
@@ -771,6 +771,40 @@ impl Outcome {
             ..self.clone()
         }
     }
+}
+
+/// The panes outside the reference group that can still take input, for "Select only
+/// outliers": the members of every other group plus the panes still running or showing a
+/// full-screen program, never those that ended or were closed. In target order, each once.
+pub fn outliers(outcome: &Outcome) -> Vec<PaneId> {
+    let panes_of = |members: &[Member]| members.iter().map(|member| member.pane).collect();
+    let reference: HashSet<PaneId> = outcome
+        .groups
+        .first()
+        .map(|group| panes_of(&group.members))
+        .unwrap_or_default();
+    let mut others: HashSet<PaneId> = HashSet::new();
+    let mut gone: HashSet<PaneId> = HashSet::new();
+    for group in outcome.groups.iter().skip(1) {
+        others.extend(group.members.iter().map(|member| member.pane));
+    }
+    for (kind, members) in &outcome.special {
+        let set = if *kind == Special::NoAnswer {
+            &mut gone
+        } else {
+            &mut others
+        };
+        set.extend(members.iter().map(|member| member.pane));
+    }
+    let mut seen = HashSet::new();
+    outcome
+        .panes
+        .iter()
+        .map(|pane| pane.pane)
+        .filter(|id| {
+            others.contains(id) && !reference.contains(id) && !gone.contains(id) && seen.insert(*id)
+        })
+        .collect()
 }
 
 /// `A` … `Z`, `AA`, `AB`, … for the group at `index`.
@@ -1561,6 +1595,50 @@ mod tests {
             Options::default(),
         );
         assert!(outcome.groups.is_empty());
+    }
+
+    #[test]
+    fn outliers_are_the_panes_outside_the_reference_that_can_still_take_input() {
+        let mut full = input(7, "web07", "x", End::Done);
+        full.full_screen = true;
+        let inputs = vec![
+            input(1, "web01", "one", End::Done),
+            input(2, "web02", "same", End::Done),
+            input(3, "web03", "", End::Timeout { prompt_seen: false }),
+            input(4, "web04", "same", End::Done),
+            input(5, "web05", "", End::Closed),
+            input(6, "web06", "two", End::Done),
+            full,
+            input(8, "web08", "same", End::Done),
+            input(9, "web09", "one", End::Done),
+            input(10, "web10", "", End::Ended),
+        ];
+        let outcome = evaluate(1, "cmd", 0, inputs, Options::default());
+        assert_eq!(outcome.groups.len(), 3);
+        // Group A = 2, 4, 8; B = 1, 9; C = 6; running 3, full screen 7; 5 and 10 gone.
+        assert_eq!(outliers(&outcome), [1, 3, 6, 7, 9]);
+        // All alike: no outliers.
+        let alike = evaluate(
+            2,
+            "cmd",
+            0,
+            vec![input(1, "a", "x", End::Done), input(2, "b", "x", End::Done)],
+            Options::default(),
+        );
+        assert!(outliers(&alike).is_empty());
+        // Without any group the panes still running are the outliers, never the closed ones.
+        let specials = evaluate(
+            3,
+            "cmd",
+            0,
+            vec![
+                input(1, "a", "", End::Closed),
+                input(2, "b", "", End::Timeout { prompt_seen: false }),
+            ],
+            Options::default(),
+        );
+        assert!(specials.groups.is_empty());
+        assert_eq!(outliers(&specials), [2]);
     }
 
     #[test]

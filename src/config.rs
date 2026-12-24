@@ -1820,6 +1820,10 @@ impl Reader<'_> {
                 }
             };
             true
+        } else if key == "copy_group_hosts" {
+            // Retired in 0.9.0: the tab menu always offers "Copy host names". Accepted and
+            // ignored, so an older file or export gives no notice and no backup.
+            true
         } else if key == "word_separators" {
             self.out.extras.word_separators = match &value {
                 Value::Str(text) if valid_separators(text) => text.clone(),
@@ -2363,7 +2367,6 @@ fn extras_flag<'a>(extras: &'a mut crate::extras::Extras, key: &str) -> Option<&
         "copy_without_prompt" => &mut extras.copy_without_prompt,
         "clean_paste" => &mut extras.clean_paste,
         "putty_mode" => &mut extras.putty_mode,
-        "copy_group_hosts" => &mut extras.copy_group_hosts,
         "ctrl_click_hosts" => &mut extras.ctrl_click_hosts,
         "tab_name_from_host" => &mut extras.tab_name_from_host,
         "dim_inactive_panes" => &mut extras.dim_inactive_panes,
@@ -2580,7 +2583,6 @@ pub fn serialize(settings: &Settings) -> String {
         ("copy_without_prompt", extras.copy_without_prompt),
         ("clean_paste", extras.clean_paste),
         ("putty_mode", extras.putty_mode),
-        ("copy_group_hosts", extras.copy_group_hosts),
         ("ctrl_click_hosts", extras.ctrl_click_hosts),
     ] {
         out.push_str(&format!("{key} = {on}\n"));
@@ -3848,7 +3850,7 @@ mod tests {
         assert_eq!(parse("").settings.extras, Extras::default());
         let report = parse(
             "[extras]\ncopy_markdown = true\ncopy_without_prompt = true\nclean_paste = true\n\
-             putty_mode = true\ncopy_group_hosts = true\nctrl_click_hosts = true\n\
+             putty_mode = true\nctrl_click_hosts = true\n\
              word_boundaries = \"custom\"\nword_separators = \",;\\\"\\\\@\"\ntab_name_from_host = true\n\
              dim_inactive_panes = true\ndim_strength = 50\nblock_timestamps = true\ntab_progress = true\n\
              visual_bell = true\nfocus_follows_mouse = true\npane_zoom = true\nconfirm_close_running = true\n",
@@ -3862,7 +3864,6 @@ mod tests {
                 copy_without_prompt: true,
                 clean_paste: true,
                 putty_mode: true,
-                copy_group_hosts: true,
                 ctrl_click_hosts: true,
                 word_boundaries: WordBoundaries::Custom,
                 word_separators: ",;\"\\@".into(),
@@ -3882,6 +3883,19 @@ mod tests {
         let again = parse(&text);
         assert!(again.notices.is_empty(), "{:?}", again.notices);
         assert_eq!(again.settings.extras, *extras, "{text}");
+        // The retired switch of 0.8 is accepted silently, without a backup, and never written.
+        let old = "[extras]\ncopy_group_hosts = true\nclean_paste = true\n";
+        let parsed = parse_onto(old, &Settings::default());
+        assert!(
+            parsed.report.notices.is_empty(),
+            "{:?}",
+            parsed.report.notices
+        );
+        assert_eq!(parsed.dropped, 0);
+        assert!(parsed.report.settings.extras.clean_paste);
+        assert!(!serialize(&parsed.report.settings).contains("copy_group_hosts"));
+        let imported = parse_over(old, &Settings::default());
+        assert!(imported.notices.is_empty(), "{:?}", imported.notices);
         // Wrong values keep the default, one notice each; unknown keys are reported.
         let long = "x".repeat(crate::extras::MAX_SEPARATORS + 1);
         let report = parse(

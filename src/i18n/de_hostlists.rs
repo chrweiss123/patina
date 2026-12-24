@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! German translations (host lists: the user of a list, find and replace in the "Open hosts"
-//! dialog). Key = English text exactly as passed to `tr()`.
+//! dialog, copying host names). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("{unique} of {total} unique", "{unique} von {total} eindeutig"),
@@ -42,4 +42,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "One per line, or separated by spaces or commas; user@host gives a host its own user",
         "Einer pro Zeile oder getrennt durch Leerzeichen oder Kommas; user@host gibt einem Host einen eigenen Benutzer",
     ),
+    // Copy host names (tab menu, broadcast menu, palette)
+    ("Copy host names", "Hostnamen kopieren"),
+    ("Host names copied: {n}", "{n} Hostnamen kopiert"),
+    ("Host name copied", "Hostname kopiert"),
+    ("No host names to copy", "Keine Hostnamen zum Kopieren"),
 ];

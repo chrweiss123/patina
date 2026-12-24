@@ -344,8 +344,8 @@ pub struct TabState {
     pub color: Option<TabColor>,
     /// There are tabs to the right of it.
     pub right: bool,
-    /// "Copy host names" is offered (the extra is on and the tab belongs to a group).
-    pub group_hosts: bool,
+    /// "Copy host names" is offered: a pane of the tab (or of its group) has a host.
+    pub copy_hosts: bool,
     /// The tab (or its group, in any window) has host panes: the group actions are offered.
     pub hosts: bool,
     /// One of them runs ("Disconnect all").
@@ -526,7 +526,7 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         None,
         Choice::Duplicate,
     );
-    if state.group_hosts {
+    if state.copy_hosts {
         push(
             "tab-option:copy-hosts".into(),
             "Copy host names",
@@ -654,6 +654,13 @@ fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "broadcast:result",
             "Broadcast: show last result",
             Choice::ShowResult,
+        ));
+    }
+    if state.on {
+        offered.push((
+            "broadcast:copy-hosts",
+            "Broadcast: copy host names",
+            Choice::CopyHosts,
         ));
     }
     let other = i18n::other_language();
@@ -1170,7 +1177,10 @@ mod tests {
         }
         assert!(!has(&entries, "tab-option:close-right"));
         assert!(!has(&entries, "tab-option:color:none"));
-        assert!(!has(&entries, "tab-option:copy-hosts"), "not a group tab");
+        assert!(
+            !has(&entries, "tab-option:copy-hosts"),
+            "no pane with a host"
+        );
         let pin = entries
             .iter()
             .find(|entry| entry.id == "tab-option:pin")
@@ -1183,7 +1193,7 @@ mod tests {
             protected: true,
             color: Some(TabColor::Copper),
             right: true,
-            group_hosts: true,
+            copy_hosts: true,
             ..TabState::default()
         };
         state.tabs.truncate(1);
@@ -1521,7 +1531,12 @@ mod tests {
                     Command::Broadcast(Choice::Stop)
                 ),
                 pick,
-                click
+                click,
+                (
+                    "broadcast:copy-hosts".to_owned(),
+                    "Broadcast: copy host names".to_owned(),
+                    Command::Broadcast(Choice::CopyHosts)
+                ),
             ]
         );
         assert_eq!(Kind::Broadcast.tag(), Some("Broadcast"));

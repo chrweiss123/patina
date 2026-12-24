@@ -15,7 +15,9 @@ use crate::failures::{self, PaneState};
 use crate::group::{GroupAction, GroupId, PendingGroup};
 use crate::session::{PaneId, Session};
 use crate::tabmenu::CloseMsg;
-use crate::{cell_pixels, connection, focus, grid_size_of, guard, session_state, App, Message};
+use crate::{
+    cell_pixels, connection, focus, grid_size_of, guard, session_state, App, Message, Pane,
+};
 
 /// How many of some host panes run, and what the others are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,10 +31,21 @@ pub(crate) struct HostCounts {
 }
 
 impl App {
-    /// The host panes a group action of tab `index` (of the acting window) works on: those of
-    /// every tab of the tab's host group in every window, else of the tab alone. Windows in the
-    /// order they were opened, their tabs in strip order, the panes in layout order.
+    /// The panes of tab `index` (of the acting window) and, when it belongs to a host group,
+    /// of every tab of that group in every window. Windows in the order they were opened, their
+    /// tabs in strip order, the panes in layout order.
+    pub(crate) fn tab_scope_panes(&self, index: usize) -> Vec<PaneId> {
+        self.tab_scope(index, |_| true)
+    }
+
+    /// The host panes a group action of tab `index` works on: the panes with a `launch` among
+    /// [`App::tab_scope_panes`].
     pub(crate) fn group_action_panes(&self, index: usize) -> Vec<PaneId> {
+        self.tab_scope(index, |pane| pane.launch.is_some())
+    }
+
+    /// The panes of [`App::tab_scope_panes`] that `keep` keeps.
+    fn tab_scope(&self, index: usize, keep: impl Fn(&Pane) -> bool) -> Vec<PaneId> {
         let Some(tab) = self.w.tabs.get(index) else {
             return Vec::new();
         };
@@ -56,7 +69,7 @@ impl App {
                     session_state::leaf_handles(panes.layout())
                         .into_iter()
                         .filter_map(|handle| panes.get(handle))
-                        .filter(|pane| pane.launch.is_some())
+                        .filter(|pane| keep(pane))
                         .map(|pane| pane.id),
                 );
             }
