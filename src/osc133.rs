@@ -59,10 +59,8 @@ enum State {
     Ground,
     /// After ESC.
     Esc,
-    /// After `ESC ]`: this many bytes of `133;` matched.
-    Prefix(u8),
-    /// After `ESC ]`: this many bytes of `9;4;` matched.
-    ProgressPrefix(u8),
+    /// After `ESC ]`: this many bytes of `133;` (or, with `progress`, of `9;4;`) matched.
+    Prefix { matched: u8, progress: bool },
     /// Inside the body of an OSC 133 sequence.
     Body,
     /// After an ESC inside the body (a string terminator `ESC \` may follow).
@@ -91,6 +89,13 @@ const PROGRESS_PREFIX: &[u8; 4] = b"9;4;";
 
 /// The bytes after `ESC [` that make a synchronized update's begin (`h`) or end (`l`).
 const SYNC_PREFIX: &[u8; 5] = b"?2026";
+
+/// Control characters the core's parser carries out (or ignores, for DEL and bytes past
+/// ASCII) without leaving the sequence it is in: everything below 0x20 except CAN, SUB and
+/// ESC, plus 0x7f..=0xff.
+const fn is_executed_or_ignored(byte: u8) -> bool {
+    matches!(byte, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff)
+}
 
 /// What the bytes of a control sequence so far say about a synchronized update, read the
 /// way the core's parser (vte) reads them.
@@ -136,7 +141,7 @@ impl Csi {
             0x18 | 0x1a => return Err(CsiEnd::Cancelled),
             // Control characters are carried out without ending the sequence; DEL and bytes
             // past ASCII are ignored.
-            0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => {}
+            _ if is_executed_or_ignored(byte) => {}
             b'0'..=b'9' => {
                 self.value = self
                     .value
@@ -160,7 +165,7 @@ impl Csi {
             // Intermediates, or a private marker after the start: not a plain private mode.
             _ => self.private = false,
         }
-        if !matches!(byte, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff) {
+        if !is_executed_or_ignored(byte) {
             self.started = true;
         }
         self.exact = exact;
@@ -351,13 +356,17 @@ impl Scanner {
                 State::Ground | State::Apc | State::Sixel => unreachable!("handled above"),
                 State::Esc => {
                     self.state = match byte {
-                        b']' => State::Prefix(0),
+                        b']' => State::Prefix {
+                            matched: 0,
+                            progress: false,
+                        },
                         b'[' => State::Csi(Csi::new()),
                         b'_' => State::ApcFirst,
                         b'P' => State::DcsParams,
                         // The core's parser stays in the escape for these (and executes the
                         // control characters).
-                        0x1b | 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => State::Esc,
+                        0x1b => State::Esc,
+                        _ if is_executed_or_ignored(byte) => State::Esc,
                         _ => State::Ground,
                     }
                 }
@@ -387,7 +396,7 @@ impl Scanner {
                         b'0'..=b'9' | b';' => State::DcsParams,
                         b'q' if self.images.sixel_start() => State::Sixel,
                         // Ignored by the core's parser here.
-                        0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => State::DcsParams,
+                        _ if is_executed_or_ignored(byte) => State::DcsParams,
                         0x1b => State::Esc,
                         // Another DCS string (with intermediates, such as DECRQSS and
                         // XTGETTCAP), or Sixel while images are off: skipped up to the next ESC.
@@ -432,31 +441,23 @@ impl Scanner {
                         }
                     }
                 }
-                State::Prefix(matched) => {
-                    self.state = if byte == PREFIX[usize::from(matched)] {
-                        if usize::from(matched) + 1 == PREFIX.len() {
+                State::Prefix { matched, progress } => {
+                    let pattern = if progress { PROGRESS_PREFIX } else { PREFIX };
+                    self.state = if byte == pattern[usize::from(matched)] {
+                        if usize::from(matched) + 1 == pattern.len() {
                             self.body.clear();
-                            self.body_progress = false;
+                            self.body_progress = progress;
                             State::Body
                         } else {
-                            State::Prefix(matched + 1)
+                            State::Prefix {
+                                matched: matched + 1,
+                                progress,
+                            }
                         }
-                    } else if matched == 0 && byte == PROGRESS_PREFIX[0] {
-                        State::ProgressPrefix(1)
-                    } else if byte == 0x1b {
-                        State::Esc
-                    } else {
-                        State::Ground
-                    }
-                }
-                State::ProgressPrefix(matched) => {
-                    self.state = if byte == PROGRESS_PREFIX[usize::from(matched)] {
-                        if usize::from(matched) + 1 == PROGRESS_PREFIX.len() {
-                            self.body.clear();
-                            self.body_progress = true;
-                            State::Body
-                        } else {
-                            State::ProgressPrefix(matched + 1)
+                    } else if !progress && matched == 0 && byte == PROGRESS_PREFIX[0] {
+                        State::Prefix {
+                            matched: 1,
+                            progress: true,
                         }
                     } else if byte == 0x1b {
                         State::Esc
