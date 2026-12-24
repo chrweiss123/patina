@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::config::MeterSettings;
+use crate::config::{MeterSettings, VpnName};
 use crate::meter::collect::{self, Sampler};
 use crate::meter::fs::Fs;
 use crate::meter::{sample, view, vpn, Item, Plan};
@@ -127,6 +127,12 @@ pub fn meter(data: &[u8]) {
                     .filter(|i| **i != Item::Gpu && **i != Item::GpuTemp)
                     .map(Item::id)
                     .collect(),
+                vpn_by_type: true,
+                // A display name longer than the header slot (a pattern matching every word).
+                vpn_names: vec![VpnName {
+                    pattern: "*".to_owned(),
+                    name: "Firmennetz Nord".to_owned(),
+                }],
                 ..MeterSettings::default()
             };
             let plan = Plan::new(&settings, which % 2 == 0);

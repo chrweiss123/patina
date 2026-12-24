@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The "Performance meter" page of the settings dialog: the switch, the interval and the zone
 //! of the clock; which values are shown and in which order; their thresholds; and where the
-//! values come from (VPN and network interfaces, disk, mount point, sensor, graphics card).
+//! values come from (VPN and network interfaces, disk, mount point, sensor, graphics card); and
+//! display names of the VPN tunnels found on this computer.
 //!
 //! Switches, order and thresholds apply at once; the text fields after a pause in typing,
 //! when the page is left and when the dialog closes, like the other pages.
@@ -12,12 +13,16 @@ use iced::widget::{button, container, row, text};
 use iced::{Alignment, Element, Length, Subscription};
 
 use crate::clock::ClockZone;
-use crate::config::{meter_name_ok, MeterSettings, Settings, MAX_METER_PATTERNS};
+use crate::config::{
+    meter_name_ok, vpn_name_ok, MeterSettings, Settings, VpnName, MAX_METER_PATTERNS,
+    MAX_VPN_NAMES, MAX_VPN_NAME_CHARS,
+};
 use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::meter::collect::{gpu_cards, temp_sensors, VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA};
 use crate::meter::fs::{Fs, RealFs};
+use crate::meter::vpn::{self, Kind, Tunnel};
 use crate::meter::{self, view as meter_view, Item, INTERVAL_MS, MAX_ITEMS};
 use crate::settings_pages::{
     button_of, muted, page, section, setting, step_targets, stepper, switch_with, SaveTimer,
@@ -26,6 +31,39 @@ use crate::settings_ui::Message;
 use crate::theme::{self, dim, ButtonKind};
 
 const FIELD_WIDTH: f32 = 260.0;
+const NAME_WIDTH: f32 = 180.0;
+
+/// The focus ids of the fields of "VPN names", one per row.
+const NAME_IDS: [&str; MAX_VPN_NAMES] = [
+    "meter-vpn-name-0",
+    "meter-vpn-name-1",
+    "meter-vpn-name-2",
+    "meter-vpn-name-3",
+    "meter-vpn-name-4",
+    "meter-vpn-name-5",
+    "meter-vpn-name-6",
+    "meter-vpn-name-7",
+    "meter-vpn-name-8",
+    "meter-vpn-name-9",
+    "meter-vpn-name-10",
+    "meter-vpn-name-11",
+    "meter-vpn-name-12",
+    "meter-vpn-name-13",
+    "meter-vpn-name-14",
+    "meter-vpn-name-15",
+];
+
+/// A row of "VPN names": a tunnel found on this computer, or a configured name whose
+/// interface is not there now.
+#[derive(Clone, Debug, PartialEq)]
+struct NameRow {
+    /// The interface, or the configured pattern.
+    pattern: String,
+    /// Type and state of the tunnel found; `None` for a configured name without one.
+    tunnel: Option<(Kind, bool)>,
+    /// The typed display name.
+    text: String,
+}
 
 /// The text fields of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +124,10 @@ pub enum Msg {
     Text(Field, String),
     /// Count tun/tap and WireGuard interfaces as VPN whatever their name.
     VpnByType(bool),
+    /// The display name typed for an interface (or pattern) of "VPN names".
+    Name(String, String),
+    /// "Look again": read the tunnels anew.
+    Rescan,
     /// Timer while a text edit waits to be applied.
     Tick(Instant),
 }
@@ -98,6 +140,8 @@ pub struct State {
     interfaces: Vec<String>,
     sensors: Vec<String>,
     cards: Vec<(String, u16)>,
+    tunnels: Vec<Tunnel>,
+    names: Vec<NameRow>,
 }
 
 impl Default for State {
@@ -115,6 +159,8 @@ impl State {
             interfaces: Vec::new(),
             sensors: Vec::new(),
             cards: Vec::new(),
+            tunnels: Vec::new(),
+            names: Vec::new(),
         }
     }
 
@@ -132,13 +178,21 @@ impl State {
         self.interfaces = interfaces;
         self.sensors = temp_sensors(fs);
         self.cards = gpu_cards(fs);
+        self.tunnels = detect_tunnels(fs, &settings.meter);
         self.load(settings);
+    }
+
+    /// "Look again": the tunnels of this computer anew (a VPN connected since the page opened).
+    fn rescan_with(&mut self, settings: &Settings, fs: &dyn Fs) {
+        self.tunnels = detect_tunnels(fs, &settings.meter);
+        self.names = name_rows(&self.tunnels, &settings.meter.vpn_names);
     }
 
     fn load(&mut self, settings: &Settings) {
         for (slot, field) in self.texts.iter_mut().zip(Field::ALL) {
             *slot = field.text_of(&settings.meter);
         }
+        self.names = name_rows(&self.tunnels, &settings.meter.vpn_names);
         self.edited = false;
         self.save.clear();
     }
@@ -188,6 +242,7 @@ impl State {
                 }
             }
         }
+        apply_names(&mut meter.vpn_names, &self.names);
         (settings != *current).then_some(settings)
     }
 
@@ -214,6 +269,19 @@ impl State {
             Msg::Move(id, up) => change(&|m| move_item(m, &id, up), self),
             Msg::Threshold(id, warn, crit) => change(&|m| set_threshold(m, &id, warn, crit), self),
             Msg::VpnByType(on) => change(&|m| m.vpn_by_type = on, self),
+            Msg::Name(pattern, text) => {
+                if let Some(row) = self.names.iter_mut().find(|row| row.pattern == pattern) {
+                    row.text = text;
+                }
+                self.edited = true;
+                self.save.touch();
+                None
+            }
+            Msg::Rescan => {
+                let flushed = self.flush(current);
+                self.rescan_with(flushed.as_ref().unwrap_or(current), &RealFs);
+                flushed
+            }
             Msg::Text(field, text) => {
                 if let Some(slot) = Field::ALL
                     .iter()
@@ -228,6 +296,65 @@ impl State {
             }
             Msg::Tick(now) if self.save.due(now) => self.flush(current),
             Msg::Tick(_) => None,
+        }
+    }
+}
+
+/// The tunnels as the meter finds them with `settings`.
+fn detect_tunnels(fs: &dyn Fs, settings: &MeterSettings) -> Vec<Tunnel> {
+    vpn::detect(fs, &settings.vpn_interfaces, settings.vpn_by_type)
+}
+
+/// The rows of "VPN names": the tunnels found, then the configured names of interfaces (or
+/// patterns) not among them; at most one per field id.
+fn name_rows(tunnels: &[Tunnel], names: &[VpnName]) -> Vec<NameRow> {
+    let typed = |pattern: &str| {
+        names
+            .iter()
+            .find(|entry| entry.pattern == pattern)
+            .map(|entry| entry.name.clone())
+            .unwrap_or_default()
+    };
+    let mut rows: Vec<NameRow> = tunnels
+        .iter()
+        .map(|tunnel| NameRow {
+            pattern: tunnel.name.clone(),
+            tunnel: Some((tunnel.kind, tunnel.up)),
+            text: typed(&tunnel.name),
+        })
+        .collect();
+    for entry in names {
+        if !rows.iter().any(|row| row.pattern == entry.pattern) {
+            rows.push(NameRow {
+                pattern: entry.pattern.clone(),
+                tunnel: None,
+                text: entry.name.clone(),
+            });
+        }
+    }
+    rows.truncate(NAME_IDS.len());
+    rows
+}
+
+/// `names` with the typed names of `rows`: an empty field removes the entry, a name that cannot
+/// be used keeps the old one, a new one goes to the end (while there is room).
+fn apply_names(names: &mut Vec<VpnName>, rows: &[NameRow]) {
+    for row in rows {
+        let text = row.text.trim();
+        let at = names.iter().position(|entry| entry.pattern == row.pattern);
+        if text.is_empty() {
+            if let Some(at) = at {
+                names.remove(at);
+            }
+        } else if vpn_name_ok(text) {
+            match at {
+                Some(at) => names[at].name = text.to_owned(),
+                None if names.len() < MAX_VPN_NAMES => names.push(VpnName {
+                    pattern: row.pattern.clone(),
+                    name: text.to_owned(),
+                }),
+                None => {}
+            }
         }
     }
 }
@@ -332,6 +459,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
         sections.push(thresholds_section(meter));
     }
     sections.push(sources_section(state, meter));
+    sections.push(names_section(state, meter));
     sections.push(muted(
         tr("Only this computer is measured: Patina reads /proc and /sys and starts no programs. The meter pauses while Patina is minimised and samples every 5 s at most while no Patina window has the focus. On Wayland, minimising from the desktop is not reported; there the meter keeps the 5 s pace.")
             .to_owned(),
@@ -662,6 +790,61 @@ fn sources_section<'a>(state: &'a State, meter: &MeterSettings) -> Element<'a, M
     )
 }
 
+fn names_section<'a>(state: &'a State, meter: &'a MeterSettings) -> Element<'a, Message> {
+    let intro = row![
+        container(muted(
+            tr("Shown in the meter instead of the interface name. The names belong to this computer and are not exported.")
+                .to_owned()
+        ))
+        .width(Length::Fill),
+        button_of(tr("Look again"), ButtonKind::Secondary, Some(msg(Msg::Rescan))),
+    ]
+    .spacing(dim::space_xl())
+    .align_y(Alignment::Center);
+    let mut rows: Vec<Element<'a, Message>> = vec![intro.into()];
+    if state.names.is_empty() {
+        rows.push(muted(tr("No tunnel found on this computer.").to_owned()));
+    }
+    for (row, id) in state.names.iter().zip(NAME_IDS) {
+        let about = match row.tunnel {
+            Some((kind, up)) => fill(
+                if up {
+                    tr("{kind} · connected")
+                } else {
+                    tr("{kind} · not connected")
+                },
+                &[("kind", kind.name().unwrap_or(tr("matches a pattern")))],
+            ),
+            None if row.pattern.contains(['*', '?']) => {
+                tr("Pattern for several interfaces").to_owned()
+            }
+            None => tr("not present").to_owned(),
+        };
+        let typed = row.text.trim();
+        let hint = if typed.is_empty() || vpn_name_ok(typed) {
+            about
+        } else {
+            fill(
+                tr("At most {count} characters, no control characters."),
+                &[("count", &MAX_VPN_NAME_CHARS.to_string())],
+            )
+        };
+        // A name a pattern gives the interface shows through an empty field.
+        let placeholder =
+            vpn::display_name(&meter.vpn_names, &row.pattern).unwrap_or(tr("Display name"));
+        let pattern = row.pattern.clone();
+        let field = crate::settings_pages::field(
+            id,
+            placeholder,
+            &row.text,
+            move |text| msg(Msg::Name(pattern.clone(), text)),
+            Length::Fixed(dim::scaled(NAME_WIDTH)),
+        );
+        rows.push(setting(row.pattern.clone(), Some(hint), field));
+    }
+    section(Some(tr("VPN names")), rows)
+}
+
 fn field_of<'a>(field: Field, placeholder: &str, value: &str) -> Element<'a, Message> {
     crate::settings_pages::field(
         field.id(),
@@ -769,6 +952,94 @@ mod tests {
         outside.meter.mount = "/home".into();
         state.settings_reloaded(&outside);
         assert_eq!(state.texts[3], "/home");
+    }
+
+    fn named(pattern: &str, name: &str) -> VpnName {
+        VpnName {
+            pattern: pattern.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    #[test]
+    fn vpn_names_list_the_tunnels_and_apply_after_typing() {
+        let mut fs = FakeFs::with(&[
+            ("/sys/class/net/eth0/flags", "0x1003"),
+            ("/sys/class/net/tun0/flags", "0x1090"),
+            ("/sys/class/net/tun0/operstate", "down"),
+            (
+                "/sys/class/net/wg0/uevent",
+                "DEVTYPE=wireguard\nINTERFACE=wg0\n",
+            ),
+            ("/sys/class/net/wg0/flags", "0x1091"),
+            ("/sys/class/net/wg0/operstate", "unknown"),
+        ]);
+        let mut settings = Settings::default();
+        settings.meter.vpn_names = vec![named("wg0", "Firma"), named("ppp9", "Alt")];
+        let mut state = State::new();
+        state.open_with(&settings, &fs);
+        let rows = |state: &State| -> Vec<(String, Option<(Kind, bool)>, String)> {
+            state
+                .names
+                .iter()
+                .map(|row| (row.pattern.clone(), row.tunnel, row.text.clone()))
+                .collect()
+        };
+        assert_eq!(
+            rows(&state),
+            vec![
+                (
+                    "tun0".to_owned(),
+                    Some((Kind::Pattern, false)),
+                    String::new()
+                ),
+                (
+                    "wg0".to_owned(),
+                    Some((Kind::WireGuard, true)),
+                    "Firma".to_owned()
+                ),
+                ("ppp9".to_owned(), None, "Alt".to_owned()),
+            ]
+        );
+        // Typing applies after the pause; empty removes, too long keeps the old name.
+        assert_eq!(
+            state.update(Msg::Name("tun0".into(), " Privat ".into()), &settings),
+            None
+        );
+        let _ = state.update(Msg::Name("wg0".into(), String::new()), &settings);
+        let _ = state.update(Msg::Name("ppp9".into(), "x".repeat(17)), &settings);
+        let _ = view(&state, &settings);
+        let later = Instant::now() + std::time::Duration::from_secs(60);
+        let applied = state.update(Msg::Tick(later), &settings).expect("applied");
+        assert_eq!(
+            applied.meter.vpn_names,
+            vec![named("ppp9", "Alt"), named("tun0", "Privat")]
+        );
+        assert_eq!(state.flush(&applied), None, "nothing waits any more");
+        // "Look again" finds a tunnel connected since.
+        fs.set("/sys/class/net/proton0/tun_flags", "0x1001");
+        fs.set("/sys/class/net/proton0/flags", "0x1091");
+        state.rescan_with(&applied, &fs);
+        let found = rows(&state);
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert_eq!(
+            found[0],
+            ("proton0".to_owned(), Some((Kind::Tun, true)), String::new())
+        );
+        assert_eq!(found[3], ("ppp9".to_owned(), None, "Alt".to_owned()));
+        // A full list takes no new name; the rows stop at the number of fields.
+        let mut names: Vec<VpnName> = (0..MAX_VPN_NAMES)
+            .map(|i| named(&format!("x{i}"), "X"))
+            .collect();
+        let row = NameRow {
+            pattern: "new0".to_owned(),
+            tunnel: None,
+            text: "New".to_owned(),
+        };
+        apply_names(&mut names, std::slice::from_ref(&row));
+        assert_eq!(names.len(), MAX_VPN_NAMES);
+        assert!(!names.iter().any(|entry| entry.pattern == "new0"));
+        assert_eq!(name_rows(&[], &names).len(), NAME_IDS.len());
     }
 
     #[test]

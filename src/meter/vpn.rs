@@ -9,9 +9,13 @@
 //!
 //! Only `/sys/class/net/<interface>/{uevent,tun_flags,flags,operstate}` are read (bounded),
 //! and whether `master` exists is checked. Nothing is started.
+//!
+//! The user may give tunnels display names (`meter.vpn_names`, `wg0=Firma`): the header shows
+//! the name instead of the interface, the tooltip both (`Firma (wg0)`).
 
 use super::fs::Fs;
 use super::{sample, view, IfName, Item, Shown};
+use crate::config::VpnName;
 
 /// Where the interfaces are.
 const NET: &str = "/sys/class/net";
@@ -139,19 +143,44 @@ pub fn header_text(text: &str) -> String {
     cut
 }
 
-/// The VPN item: the first connected tunnel's name (or `off`); the detail lists the tunnels,
-/// connected ones first with a ✓.
-pub fn shown(tunnels: &[Tunnel]) -> Shown {
+/// The display name of the interface `iface`: the entry naming it exactly, else the first
+/// whose pattern matches it.
+pub fn display_name<'a>(names: &'a [VpnName], iface: &str) -> Option<&'a str> {
+    names
+        .iter()
+        .find(|entry| entry.pattern.eq_ignore_ascii_case(iface))
+        .or_else(|| {
+            names
+                .iter()
+                .find(|entry| crate::guard::glob_match(&entry.pattern, iface))
+        })
+        .map(|entry| entry.name.as_str())
+}
+
+/// `Firma (wg0)` for a named interface, else `wg0`.
+pub fn label(names: &[VpnName], iface: &str) -> String {
+    match display_name(names, iface) {
+        Some(name) => format!("{name} ({iface})"),
+        None => iface.to_owned(),
+    }
+}
+
+/// The VPN item: the first connected tunnel's display name or interface (or `off`); the detail
+/// lists the tunnels, connected ones first with a ✓.
+pub fn shown(tunnels: &[Tunnel], names: &[VpnName]) -> Shown {
     let (up, down): (Vec<&Tunnel>, Vec<&Tunnel>) = tunnels.iter().partition(|t| t.up);
     let mut shown = match up.first() {
-        Some(tunnel) => Shown::new(Item::Vpn, header_text(&tunnel.name)),
+        Some(tunnel) => Shown::new(
+            Item::Vpn,
+            header_text(display_name(names, &tunnel.name).unwrap_or(tunnel.name.as_str())),
+        ),
         None => Shown::new(Item::Vpn, "off"),
     };
     shown.on = Some(!up.is_empty());
     shown.detail = up
         .iter()
-        .map(|tunnel| format!("{} ✓", tunnel.name))
-        .chain(down.iter().map(|tunnel| tunnel.name.clone()))
+        .map(|tunnel| format!("{} ✓", label(names, &tunnel.name)))
+        .chain(down.iter().map(|tunnel| label(names, &tunnel.name)))
         .collect::<Vec<_>>()
         .join(", ");
     shown
@@ -286,19 +315,65 @@ mod tests {
             kind,
             up,
         };
-        let on = shown(&[
-            tunnel("tun0", Kind::Tun, false),
-            tunnel("cscotun0", Kind::Pattern, true),
-        ]);
+        let on = shown(
+            &[
+                tunnel("tun0", Kind::Tun, false),
+                tunnel("cscotun0", Kind::Pattern, true),
+            ],
+            &[],
+        );
         assert_eq!((on.text.as_str(), on.on), ("cscotun0", Some(true)));
         assert_eq!(on.detail, "cscotun0 ✓, tun0");
-        let off = shown(&[tunnel("tun0", Kind::Tun, false)]);
+        let off = shown(&[tunnel("tun0", Kind::Tun, false)], &[]);
         assert_eq!((off.text.as_str(), off.on), ("off", Some(false)));
         assert_eq!(off.detail, "tun0");
-        let none = shown(&[]);
+        let none = shown(&[], &[]);
         assert_eq!((none.text.as_str(), none.detail.as_str()), ("off", ""));
         assert_eq!(header_text("cscotun0"), "cscotun0");
         assert_eq!(header_text("verylongname"), "verylon…");
         assert_eq!(header_text("verylongname").chars().count(), 8);
+    }
+
+    #[test]
+    fn display_names_replace_the_interface_in_the_header() {
+        let named = |pattern: &str, name: &str| VpnName {
+            pattern: pattern.to_owned(),
+            name: name.to_owned(),
+        };
+        let names = vec![
+            named("tun*", "Privat"),
+            named("wg0", "Firma"),
+            named("tun0", "Lab"),
+            named("tun*", "Never"),
+        ];
+        assert_eq!(display_name(&names, "wg0"), Some("Firma"));
+        assert_eq!(display_name(&names, "tun0"), Some("Lab"), "exact wins");
+        assert_eq!(
+            display_name(&names, "tun7"),
+            Some("Privat"),
+            "first pattern"
+        );
+        assert_eq!(display_name(&names, "eth0"), None);
+        assert_eq!(label(&names, "wg0"), "Firma (wg0)");
+        assert_eq!(label(&names, "ppp0"), "ppp0");
+        let tunnels = [
+            Tunnel {
+                name: "wg0".to_owned(),
+                kind: Kind::WireGuard,
+                up: true,
+            },
+            Tunnel {
+                name: "zt0".to_owned(),
+                kind: Kind::Tap,
+                up: false,
+            },
+        ];
+        let on = shown(&tunnels, &names);
+        assert_eq!((on.text.as_str(), on.on), ("Firma", Some(true)));
+        assert_eq!(on.detail, "Firma (wg0) ✓, zt0");
+        // A long name is cut to the slot.
+        let on = shown(&tunnels, &[named("wg0", "Firmennetz Nord")]);
+        assert_eq!(on.text, "Firmenn…");
+        assert_eq!(on.detail, "Firmennetz Nord (wg0) ✓, zt0");
     }
 }

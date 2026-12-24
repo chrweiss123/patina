@@ -262,6 +262,8 @@ pub struct Plan {
     pub vpn_globs: Vec<String>,
     /// Tunnels count by their type too (WireGuard, tun, tap), whatever their name.
     pub vpn_by_type: bool,
+    /// Display names of tunnels (`wg0=Firma`).
+    pub vpn_names: Vec<crate::config::VpnName>,
     pub net_globs: Vec<String>,
     /// Empty: all physical disks.
     pub disk: String,
@@ -281,6 +283,7 @@ impl Plan {
             items: items(settings),
             vpn_globs: settings.vpn_interfaces.clone(),
             vpn_by_type: settings.vpn_by_type,
+            vpn_names: settings.vpn_names.clone(),
             net_globs: settings.net_interfaces.clone(),
             disk: settings.disk_device.clone(),
             mount: settings.mount.clone(),

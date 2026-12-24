@@ -451,7 +451,10 @@ impl Sampler {
                 shown.second = Some(sample::fmt_bytes(tx));
                 shown
             }
-            Item::Vpn => vpn::shown(&vpn::detect(fs, &plan.vpn_globs, plan.vpn_by_type)),
+            Item::Vpn => vpn::shown(
+                &vpn::detect(fs, &plan.vpn_globs, plan.vpn_by_type),
+                &plan.vpn_names,
+            ),
             Item::Disk => self.disk_rate(fs, raw),
             Item::DiskFill => {
                 let due = self
@@ -1315,6 +1318,26 @@ mod tests {
         let vpn = sample.get(Item::Vpn).unwrap();
         assert_eq!((vpn.text.as_str(), vpn.on), ("vpn0", Some(true)));
         assert_eq!(vpn.detail, "vpn0 ✓");
+    }
+
+    #[test]
+    fn a_named_tunnel_shows_its_name_and_the_tooltip_its_interface() {
+        let fs = machine();
+        let named = Plan {
+            vpn_names: vec![crate::config::VpnName {
+                pattern: "wg0".to_owned(),
+                name: "Firma".to_owned(),
+            }],
+            ..plan(&["vpn"])
+        };
+        let readings = Sampler::new().sample(&fs, &named, Instant::now(), 0, STALE);
+        let vpn = readings.get(Item::Vpn).unwrap();
+        assert_eq!(
+            (vpn.text.as_str(), vpn.detail.as_str()),
+            ("Firma", "Firma (wg0) ✓, tun0")
+        );
+        let tip = super::super::view::tooltip(&readings, &[Item::Vpn]);
+        assert!(tip.starts_with("VPN: Firma (wg0) ✓, tun0\n"), "{tip}");
     }
 
     #[test]
