@@ -838,23 +838,49 @@ impl Session {
         out
     }
 
-    /// The last rows of output as text, top to bottom: at most `max` rows up to the text cursor
-    /// (rows below it are empty after a program ended), from the scrollback too, whatever is
-    /// scrolled into view. Blank rows just above the cursor are skipped (at most a screen of
-    /// them); trailing blanks are trimmed, hidden text (SGR 8) and image cells read as blanks.
-    /// The rows are not cleaned (see `failures::clean_tail`).
+    /// The last lines of output as text, top to bottom: at most `max` lines up to the text
+    /// cursor (rows below it are empty after a program ended), from the scrollback too, whatever
+    /// is scrolled into view. Rows the terminal wrapped are joined into one line. Blank lines
+    /// just above the cursor are skipped (at most a screen of them); trailing blanks are trimmed,
+    /// hidden text (SGR 8) and image cells read as blanks. The lines are not cleaned (see
+    /// `failures::clean_tail`).
     pub fn tail_lines(&self, max: usize) -> Vec<String> {
+        use alacritty_terminal::term::cell::Flags;
+        // Bounds the walk up a wrapped line; the failures card shows 200 characters anyway.
+        const MAX_ROWS_PER_LINE: i32 = 64;
+
         let term = self.term.lock();
         let grid = term.grid();
         let top = grid.topmost_line().0;
         let bottom = grid.bottommost_line().0;
+        let columns = grid.columns();
+        let last_cell_has = |line: i32, flag: Flags| {
+            columns > 0 && grid[Line(line)][Column(columns - 1)].flags.contains(flag)
+        };
         let mut line = grid.cursor.point.line.0.min(bottom);
         let mut blanks = grid.screen_lines();
         let mut rows = Vec::new();
         while line >= top && rows.len() < max {
-            let text = row_text(&grid[Line(line)], grid.columns(), true);
-            let text = text.trim_end();
-            line -= 1;
+            // The first row of the logical line that ends at `line`.
+            let mut start = line;
+            while start > top
+                && line - start + 1 < MAX_ROWS_PER_LINE
+                && last_cell_has(start - 1, Flags::WRAPLINE)
+            {
+                start -= 1;
+            }
+            let mut joined = String::new();
+            for row in start..=line {
+                let mut part = row_text(&grid[Line(row)], columns, true);
+                // A wide character that did not fit left a blank spacer at the end of the row.
+                if row < line && last_cell_has(row, Flags::LEADING_WIDE_CHAR_SPACER) {
+                    part.pop();
+                }
+                joined.push_str(&part);
+            }
+            // Only the whole line is trimmed: a blank at a wrap point stays.
+            let text = joined.trim_end();
+            line = start - 1;
             if rows.is_empty() && text.is_empty() {
                 if blanks == 0 {
                     break;

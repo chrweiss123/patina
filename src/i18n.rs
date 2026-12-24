@@ -39,6 +39,7 @@ mod de_panes;
 mod de_picker;
 mod de_plugin_net;
 mod de_plugins;
+mod de_polish;
 mod de_profiles;
 mod de_recording;
 mod de_schemes;
@@ -52,7 +53,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 41] = [
+const TABLES: [&[(&str, &str)]; 42] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -94,6 +95,7 @@ const TABLES: [&[(&str, &str)]; 41] = [
     de_transfer::ENTRIES,
     de_plugin_net::ENTRIES,
     de_display::ENTRIES,
+    de_polish::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

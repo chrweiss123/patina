@@ -5154,10 +5154,12 @@ impl App {
                 canvas
             };
             // An ended or disconnected connection: its bar below the terminal.
-            let bar = pane
-                .launch
-                .as_ref()
-                .and_then(|launch| connection::bar(id, pane.status, &launch.title(), connect_all));
+            // The bar sits in the canvas's padded container: as wide as the grid.
+            let size = pane.session.window_size();
+            let bar_width = f32::from(size.num_cols) * f32::from(size.cell_width);
+            let bar = pane.launch.as_ref().and_then(|launch| {
+                connection::bar(id, pane.status, &launch.title(), connect_all, bar_width)
+            });
             let canvas: Element<'_, Message> = match bar {
                 Some(bar) => column![canvas, bar.map(Message::Connection)]
                     .spacing(theme::dim::space_s())
@@ -15285,6 +15287,33 @@ mod tests {
             "{:?}",
             listed[0].tail
         );
+    }
+
+    #[test]
+    fn a_failure_keeps_a_line_the_terminal_wrapped_in_one_piece() {
+        let mut app = app();
+        // One line of 240 characters: wider than the test terminal, so it wraps on screen.
+        launch_script(
+            &mut app,
+            "i=1; while [ $i -le 40 ]; do printf 'ab%03d ' $i; i=$((i+1)); done; echo; \
+             echo end-$((40+2)); exit 255",
+        );
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        // A marker on its own row ("ab040" itself may be split across rows on screen).
+        assert!(wait_for_text(&app, id, "end-42"), "{}", screen(&app));
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        let tail = &listed[0].tail;
+        assert_eq!(tail.len(), 2, "{tail:?}");
+        assert_eq!(tail[1], "end-42");
+        let joined = &tail[0];
+        assert!(joined.starts_with("ab001 ab002"), "{joined}");
+        // At 80 columns the terminal breaks the line inside "ab014".
+        assert!(joined.contains("ab013 ab014 ab015"), "{joined}");
+        // The card keeps 200 characters of a line.
+        assert!(!joined.contains("ab035"), "{joined}");
     }
 
     #[test]

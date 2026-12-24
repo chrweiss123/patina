@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! German translations (0.10 polish: broadcast counts, notices). Key = English text exactly as
+//! passed to `tr()`.
+
+pub const ENTRIES: &[(&str, &str)] = &[
+    ("{n} of {total} panes", "{n} von {total} Panes"),
+    ("Send to {panes}", "An {panes} senden"),
+    ("Broadcast to {panes}", "Broadcast an {panes}"),
+    (
+        "Answer the open question first.",
+        "Beantworte zuerst die offene Frage.",
+    ),
+];

@@ -6,7 +6,7 @@
 //! vector: every (re)connect builds the command again through
 //! [`crate::hosts::command`], which validates host and user again.
 
-use iced::widget::text;
+use iced::widget::{container, text};
 use iced::{Element, Length};
 
 use crate::hosts::{self, Connect, Host, SourceId};
@@ -14,6 +14,7 @@ use crate::i18n::{fill, tr};
 use crate::overlay::{self, BarKind};
 use crate::session::PaneId;
 use crate::theme::{self, ButtonKind};
+use crate::titlebar;
 
 /// What a pane connects to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,36 +138,52 @@ pub fn disconnected_text(target: &str) -> String {
 /// The bar at the bottom of a pane that is not running, `None` while it runs.
 /// `target` is the launch title; `connect_all` offers "Connect all" (the pane
 /// belongs to a group, or its tab has several such panes). The terminal above
-/// it shrinks by the bar's height.
+/// it shrinks by the bar's height. `width` is the bar's width in px: the message
+/// stays on one line ("…" when cut), and when even a short message has no room
+/// only the primary button is shown (its key keeps working, see [`key_command`]).
 pub fn bar<'a>(
     id: PaneId,
     status: Status,
     target: &str,
     connect_all: bool,
+    width: f32,
 ) -> Option<Element<'a, Msg>> {
     let t = theme::tokens();
-    let (message, buttons): (String, Vec<Element<'a, Msg>>) = match status {
+    let (message, mut actions): (String, Vec<(&'static str, Msg, bool)>) = match status {
         Status::Running => return None,
         Status::Ended { code } => (
             ended_text(code),
             vec![
-                action(tr("Reconnect (R)"), Msg::Reconnect(id), true),
-                action(tr("Close (Enter)"), Msg::Close(id), false),
+                (tr("Reconnect (R)"), Msg::Reconnect(id), true),
+                (tr("Close (Enter)"), Msg::Close(id), false),
             ],
         ),
         Status::Disconnected => {
-            let mut buttons = vec![action(tr("Connect"), Msg::Connect(id), true)];
+            let mut actions = vec![(tr("Connect"), Msg::Connect(id), true)];
             if connect_all {
-                buttons.push(action(tr("Connect all"), Msg::ConnectAll(id), false));
+                actions.push((tr("Connect all"), Msg::ConnectAll(id), false));
             }
-            (disconnected_text(target), buttons)
+            (disconnected_text(target), actions)
         }
     };
+    let labels = |actions: &[(&'static str, Msg, bool)]| -> Vec<&'static str> {
+        actions.iter().map(|(label, _, _)| *label).collect()
+    };
+    if actions.len() > 1 && message_room(&labels(&actions), width) < theme::dim::scaled(60.0) {
+        actions.retain(|(_, _, primary)| *primary);
+    }
+    let shown = fitted(&message, &labels(&actions), width);
     let ended = matches!(status, Status::Ended { .. });
-    let label = text(message)
+    let label = text(shown)
         .size(theme::dim::font_ui())
-        .color(if ended { t.text } else { t.text_secondary })
-        .width(Length::Fill);
+        .wrapping(text::Wrapping::None)
+        .color(if ended { t.text } else { t.text_secondary });
+    // Clipped as well, in case the estimate is a few px short.
+    let label = container(label).width(Length::Fill).clip(true);
+    let buttons = actions
+        .into_iter()
+        .map(|(label, message, primary)| action(label, message, primary))
+        .collect();
     let kind = if ended {
         BarKind::Accent
     } else {
@@ -175,10 +192,32 @@ pub fn bar<'a>(
     Some(overlay::bar(overlay::bar_row(label.into(), buttons), kind).into())
 }
 
+/// The px left for the message beside the buttons `labels` in a bar `width` px wide.
+fn message_room(labels: &[&str], width: f32) -> f32 {
+    use theme::dim;
+    let size = dim::font_ui();
+    // Semibold labels are a little wider than the estimate; each button has its
+    // padding, the row its gaps.
+    let buttons: f32 = labels
+        .iter()
+        .map(|label| {
+            titlebar::text_width(label, size) * 1.05 + 2.0 * dim::space_l() + dim::space_m()
+        })
+        .sum();
+    width - 2.0 * dim::space_l() - 2.0 * dim::border_width() - buttons
+}
+
+/// The message as it fits beside the buttons `labels` in a bar `width` px wide
+/// (one line, "…" when cut).
+fn fitted(message: &str, labels: &[&str], width: f32) -> String {
+    let room = message_room(labels, width).max(0.0);
+    titlebar::fit_title(message, room, theme::dim::font_ui())
+}
+
 /// A bar button: the primary one filled with the accent.
 fn action<'a>(label: &'static str, message: Msg, primary: bool) -> Element<'a, Msg> {
     overlay::compact_action(
-        tr(label),
+        label,
         if primary {
             ButtonKind::Primary
         } else {
@@ -235,9 +274,25 @@ mod tests {
         assert_eq!(ended_text(Some(255)), "Connection ended (exit code 255)");
         assert_eq!(ended_text(None), "Connection ended");
         assert_eq!(disconnected_text("root@db1"), "Disconnected – root@db1");
-        assert!(bar(1, Status::Running, "x", true).is_none());
-        assert!(bar(1, Status::Ended { code: Some(1) }, "x", false).is_some());
-        assert!(bar(1, Status::Disconnected, "x", true).is_some());
+        assert!(bar(1, Status::Running, "x", true, 400.0).is_none());
+        assert!(bar(1, Status::Ended { code: Some(1) }, "x", false, 400.0).is_some());
+        assert!(bar(1, Status::Disconnected, "x", true, 400.0).is_some());
+        // Even a pane too narrow for anything gets its bar.
+        assert!(bar(1, Status::Ended { code: None }, "x", false, 10.0).is_some());
+    }
+
+    #[test]
+    fn the_message_fits_on_one_line() {
+        let labels = ["Reconnect (R)", "Close (Enter)"];
+        let long = "Connection ended (exit code 255)";
+        assert_eq!(fitted(long, &labels, 2000.0), long);
+        let cut = fitted(long, &labels, 360.0);
+        assert!(cut.ends_with('…'), "{cut}");
+        assert!(cut.chars().count() < long.chars().count());
+        // No room at all: at most the ellipsis, never a panic.
+        let none = fitted(long, &labels, 120.0);
+        assert!(none.chars().count() <= 2, "{none}");
+        assert!(message_room(&labels, 120.0) < message_room(&labels[..1], 120.0));
     }
 
     #[test]

@@ -256,9 +256,11 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Option<Msg> {
     )
 }
 
-/// A line of what the pane showed last (plain text, see `clean_tail`).
+/// A line of what the pane showed last (plain text, see `clean_tail`). It wraps at word
+/// boundaries; only a single word longer than the card (a path) breaks inside.
 fn tail_line<'a>(line: &str) -> Element<'a, Msg> {
     text(line.to_owned())
+        .wrapping(text::Wrapping::WordOrGlyph)
         .size(dim::font_small())
         .font(fonts::TERMINAL_FONT)
         .color(theme::tokens().text_tertiary)
