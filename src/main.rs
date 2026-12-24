@@ -13815,36 +13815,114 @@ mod tests {
     /// one (rows as `prompt_at_cursor` counts them). Keys must wait for that: a shell that is
     /// still starting or handling an interrupt can lose them. bash as `sh` even dies of a
     /// Ctrl+C that comes before it has set up its signal handlers, and one that comes while it
-    /// starts eats the first key of the next line.
-    fn wait_for_prompts(app: &App, panes: &[(PaneId, Option<usize>)]) -> bool {
+    /// starts eats the first key of the next line. Returns a pane that still has no such
+    /// prompt after 5 s.
+    fn wait_for_prompts(app: &App, panes: &[(PaneId, Option<usize>)]) -> Option<PaneId> {
+        let fresh = |(id, below): &(PaneId, Option<usize>)| {
+            let (row, bare) = prompt_at_cursor(app, *id);
+            bare && below.is_none_or(|below| row > below)
+        };
         let end = Instant::now() + Duration::from_secs(5);
         while Instant::now() < end {
-            if panes.iter().all(|(id, below)| {
-                let (row, bare) = prompt_at_cursor(app, *id);
-                bare && below.is_none_or(|below| row > below)
-            }) {
-                return true;
+            if panes.iter().all(fresh) {
+                return None;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        false
+        panes.iter().find(|&pane| !fresh(pane)).map(|(id, _)| *id)
     }
 
     /// Waits until the shells of `ids` have started and show their first prompt.
     fn wait_until_started(app: &App, ids: &[PaneId]) {
         let panes: Vec<(PaneId, Option<usize>)> = ids.iter().map(|id| (*id, None)).collect();
-        assert!(
-            wait_for_prompts(app, &panes),
-            "no prompt:\n{}",
-            pane_screen(app, ids[0])
-        );
+        if let Some(id) = wait_for_prompts(app, &panes) {
+            panic!("no prompt:\n{}", pane_screen(app, id));
+        }
     }
 
-    /// Ctrl+C, then waits until every pane it went to shows a fresh prompt (keys typed
-    /// before that may be discarded along with the interrupted line).
+    /// The shell's line in pane `id` up to the cursor, with the rows before it that it
+    /// continues (a long line wraps).
+    fn text_before_cursor(app: &App, id: PaneId) -> String {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::term::cell::Flags;
+        let term = app.pane_by_id(id).expect("pane exists").session.term.lock();
+        let grid = term.grid();
+        let row_text = |line: Line, end: usize| -> String {
+            let row = &grid[line];
+            (0..end.min(grid.columns()))
+                .map(|column| &row[Column(column)])
+                .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
+                .map(|cell| cell.c)
+                .collect()
+        };
+        let cursor = &grid.cursor;
+        // At the end of a full row the cursor stays on its last character.
+        let end = cursor.point.column.0 + usize::from(cursor.input_needs_wrap);
+        let mut line = cursor.point.line;
+        let mut text = row_text(line, end);
+        while line > grid.topmost_line()
+            && grid[Line(line.0 - 1)][Column(grid.columns() - 1)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        {
+            line.0 -= 1;
+            text.insert_str(0, &row_text(line, grid.columns()));
+        }
+        text
+    }
+
+    /// Waits until the shells of `ids` have taken in the keys sent so far: the screen shows
+    /// the prompt and the line Patina knows a shell has (when it knows it) and has not changed
+    /// for a moment, or has not changed for a longer moment. A Ctrl+C must wait for that:
+    /// bash (5.3) loses an interrupt that comes while readline is still busy with earlier
+    /// keys (it echoes `^C` but keeps the line and prints no new prompt). The prompt belongs
+    /// to the check because keys that come before it are echoed twice, by the terminal at
+    /// once and by readline after the prompt.
+    fn wait_for_echo(app: &App, ids: &[PaneId]) {
+        let snapshot = |id: PaneId| {
+            let cursor = app
+                .pane_by_id(id)
+                .expect("pane exists")
+                .session
+                .term
+                .lock()
+                .grid()
+                .cursor
+                .point;
+            (pane_screen(app, id), cursor)
+        };
+        let mut last: Vec<_> = ids
+            .iter()
+            .map(|id| (snapshot(*id), Instant::now()))
+            .collect();
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            let mut ready = true;
+            for (id, (seen, since)) in ids.iter().zip(last.iter_mut()) {
+                let now = snapshot(*id);
+                if now != *seen {
+                    (*seen, *since) = (now, Instant::now());
+                }
+                let line = &app.pane_by_id(*id).expect("pane exists").line;
+                let echoed = !line.uncertain()
+                    && text_before_cursor(app, *id).ends_with(&format!("$ {}", line.line()));
+                let quiet = since.elapsed();
+                ready &= quiet >= Duration::from_millis(if echoed { 40 } else { 300 });
+            }
+            if ready {
+                return;
+            }
+        }
+    }
+
+    /// Ctrl+C once the shells have taken in the keys before it, then waits until every pane
+    /// it went to shows a fresh prompt (keys typed before that may be discarded along with
+    /// the interrupted line).
     fn ctrl_c(app: &mut App) {
-        let panes: Vec<(PaneId, Option<usize>)> = app
-            .input_targets(Origin::Typed(app.focused().id))
+        let targets = app.input_targets(Origin::Typed(app.focused().id));
+        wait_for_echo(app, &targets);
+        let panes: Vec<(PaneId, Option<usize>)> = targets
             .into_iter()
             .map(|id| (id, Some(prompt_at_cursor(app, id).0)))
             .collect();
@@ -13853,11 +13931,9 @@ mod tests {
             Modifiers::CTRL,
             Some("\u{3}"),
         ));
-        assert!(
-            wait_for_prompts(app, &panes),
-            "no fresh prompt after Ctrl+C:\n{}",
-            pane_screen(app, panes[0].0)
-        );
+        if let Some(id) = wait_for_prompts(app, &panes) {
+            panic!("no fresh prompt after Ctrl+C:\n{}", pane_screen(app, id));
+        }
     }
 
     /// Nothing shows up in `ids` for a moment.
