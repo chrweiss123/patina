@@ -172,6 +172,11 @@ fn rounds(
             return Err(CallError::Cancelled);
         }
         let answer = caller.call(&job.plugin, request, job.timeout)?;
+        // Cancelled while the plugin was busy: its answer (which may hold what a revoked server
+        // sent) is dropped.
+        if job.cancel.load(Ordering::Relaxed) {
+            return Err(CallError::Cancelled);
+        }
         let fetch = match api::parse_fetch(&answer) {
             Ok(Some(fetch)) => fetch,
             Ok(None) => return Ok(answer),
@@ -811,6 +816,58 @@ mod tests {
             1,
             "no fetched call after the cancel"
         );
+    }
+
+    /// Calls `script`, and is cancelled while it gives its answer number `at` (from 1).
+    struct CancelledDuring {
+        script: Script,
+        cancel: Arc<AtomicBool>,
+        at: usize,
+    }
+
+    impl Caller for CancelledDuring {
+        fn call(
+            &self,
+            plugin: &str,
+            input: Vec<u8>,
+            timeout: Duration,
+        ) -> Result<Vec<u8>, CallError> {
+            let answer = self.script.call(plugin, input, timeout);
+            if self.script.requests().len() == self.at {
+                self.cancel.store(true, Ordering::Relaxed);
+            }
+            answer
+        }
+    }
+
+    #[test]
+    fn an_answer_given_while_the_exchange_is_cancelled_is_dropped() {
+        let ask = fetch(&["https://alarms.example.com/a"], None);
+        let server = Server::new(|_| ok(BODY));
+        // Cancelled while the plugin works on the fetched data: its last answer is dropped.
+        let first = job(&["alarms.example.com"]);
+        let plugin = CancelledDuring {
+            script: Script::new(&[&ask, DONE]),
+            cancel: first.cancel.clone(),
+            at: 2,
+        };
+        assert_eq!(
+            run(first, &plugin, Some(&server), None),
+            Err(CallError::Cancelled)
+        );
+        assert_eq!(plugin.script.requests().len(), 2);
+        // Cancelled during the first call: no request is made.
+        let second = job(&["alarms.example.com"]);
+        let plugin = CancelledDuring {
+            script: Script::new(&[&ask, DONE]),
+            cancel: second.cancel.clone(),
+            at: 1,
+        };
+        assert_eq!(
+            run(second, &plugin, Some(&server), None),
+            Err(CallError::Cancelled)
+        );
+        assert_eq!(server.paths(), ["/a"], "only the request of the first case");
     }
 
     #[test]

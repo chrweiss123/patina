@@ -1472,7 +1472,9 @@ and a plugin makes at most 10 requests a minute. Every request is logged with
 server, status and size, never its content. A plugin with a `refresh_interval`
 is called on its own every 30 seconds to 24 hours (for example to fetch a
 status). Revoking a server, switching the plugin off or removing it ends its
-running requests at once.
+running exchanges: no further request is made, and nothing that comes back
+afterwards (the response to a request already on its way, or the plugin's
+answer) is used.
 
 **Tokens.** A plugin that needs an API token says so in its manifest
 (`[secret]`: a label, the header and the servers it is meant for). You type the

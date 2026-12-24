@@ -12,7 +12,8 @@
 //! A plugin of API 2 may answer with requests to the servers the user approved (the network
 //! right): the call then runs as a fetch exchange (`plugin::exchange`) on its background thread,
 //! through the HTTPS client (`plugin_net.rs`), until the plugin gives its answer. Turning a
-//! plugin off, removing it or revoking a server ends its running exchanges at once. A request
+//! plugin off, removing it or revoking a server ends its running exchanges (a request on its way
+//! finishes, but nothing that comes back is used). A request
 //! that is to carry the plugin's token gets it from the system keyring (`keyring.rs`) on that
 //! thread; the token is never kept anywhere else, and removing the plugin removes it.
 //!
