@@ -17,14 +17,15 @@ use std::time::Instant;
 
 /// Most bytes kept per pane.
 pub const PANE_CAP: usize = 64 * 1024;
-/// Most bytes kept for one run, over all its panes.
+/// Most memory for one run, over all its panes (the bytes kept and the tails).
 pub const RUN_CAP: usize = 16 * 1024 * 1024;
 /// The end of the output `progress` shows (to see whether a prompt came).
 pub const TAIL_BYTES: usize = 4096;
 
-/// The cap per pane for a run over `targets` panes.
+/// The cap per pane for a run over `targets` panes: its share of the run's memory, less its
+/// tail.
 pub fn cap_for(targets: usize) -> usize {
-    PANE_CAP.min(RUN_CAP / targets.max(1))
+    PANE_CAP.min((RUN_CAP / targets.max(1)).saturating_sub(2 * TAIL_BYTES))
 }
 
 /// How far a pane's capture got.
@@ -57,7 +58,8 @@ struct Buf {
     truncated: bool,
     started: Instant,
     last: Instant,
-    /// The newest bytes; between `TAIL_BYTES` and twice that once enough came.
+    /// The newest bytes; between `TAIL_BYTES` and twice that once enough came (never more:
+    /// its memory is reserved once).
     tail: Vec<u8>,
 }
 
@@ -105,13 +107,23 @@ impl Tap {
         if bytes.len() > room {
             buf.truncated = true;
         }
-        buf.bytes.extend_from_slice(&bytes[..bytes.len().min(room)]);
+        let kept = &bytes[..bytes.len().min(room)];
+        // Grown by hand: the usual doubling could take almost twice the cap.
+        let needed = buf.bytes.len() + kept.len();
+        if needed > buf.bytes.capacity() {
+            let target = (2 * buf.bytes.len()).max(needed).min(buf.cap);
+            buf.bytes.reserve_exact(target - buf.bytes.len());
+        }
+        buf.bytes.extend_from_slice(kept);
         let keep = &bytes[bytes.len().saturating_sub(TAIL_BYTES)..];
-        buf.tail.extend_from_slice(keep);
-        if buf.tail.len() > 2 * TAIL_BYTES {
-            let cut = buf.tail.len() - TAIL_BYTES;
+        if buf.tail.capacity() == 0 {
+            buf.tail.reserve_exact(2 * TAIL_BYTES);
+        }
+        if buf.tail.len() + keep.len() > 2 * TAIL_BYTES {
+            let cut = (buf.tail.len() + keep.len() - TAIL_BYTES).min(buf.tail.len());
             buf.tail.drain(..cut);
         }
+        buf.tail.extend_from_slice(keep);
         buf.last = Instant::now();
     }
 
@@ -153,6 +165,14 @@ impl Tap {
     #[cfg(test)]
     pub fn armed(&self) -> bool {
         self.armed.load(Ordering::Acquire)
+    }
+
+    /// The memory the collected bytes and the tail hold (for tests).
+    #[cfg(test)]
+    fn capacity(&self) -> usize {
+        self.lock()
+            .as_ref()
+            .map_or(0, |buf| buf.bytes.capacity() + buf.tail.capacity())
     }
 }
 
@@ -240,9 +260,29 @@ mod tests {
     fn the_cap_per_pane_shares_the_run_cap() {
         assert_eq!(cap_for(0), PANE_CAP);
         assert_eq!(cap_for(2), PANE_CAP);
-        assert_eq!(cap_for(256), PANE_CAP);
-        assert_eq!(cap_for(1000), RUN_CAP / 1000);
-        assert!(cap_for(1000) * 1000 <= RUN_CAP);
+        assert_eq!(cap_for(200), PANE_CAP);
+        assert_eq!(cap_for(1000), RUN_CAP / 1000 - 2 * TAIL_BYTES);
+        assert!((cap_for(1000) + 2 * TAIL_BYTES) * 1000 <= RUN_CAP);
+        assert_eq!(cap_for(10_000), 0);
+    }
+
+    #[test]
+    fn the_memory_never_grows_past_the_cap_and_the_tail() {
+        for cap in [1, 1000, 16_777, PANE_CAP] {
+            let tap = Tap::default();
+            tap.arm(1, cap, Instant::now());
+            // Chunks of every size, as the reader delivers them.
+            for size in [1, 7, 100, 999, 4096, 5000, 65_536, 3, 17_000] {
+                tap.feed(&vec![b'x'; size]);
+                assert!(
+                    tap.capacity() <= cap + 2 * TAIL_BYTES,
+                    "cap {cap}, chunk {size}: {}",
+                    tap.capacity()
+                );
+            }
+            assert_eq!(tap.progress(1).unwrap().len, cap);
+            assert_eq!(tap.progress(1).unwrap().tail.len(), TAIL_BYTES);
+        }
     }
 
     #[test]
