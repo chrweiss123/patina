@@ -6,6 +6,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("{unique} of {total} unique", "{unique} von {total} eindeutig"),
     ("No user", "Keiner"),
     ("Own user", "Eigener"),
+    ("Own login name", "Eigener Anmeldename"),
     ("Other user", "Anderer"),
     (
         "Hosts without their own user@host use the ssh default.",

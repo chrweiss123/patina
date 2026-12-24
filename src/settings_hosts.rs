@@ -1197,7 +1197,8 @@ fn list_details(list: &HostList) -> String {
     );
     match &list.user {
         ListUser::Other(user) => format!("{} · {hosts}", hosts::printable(user)),
-        ListUser::Own => format!("{} · {hosts}", tr("Own user")),
+        // On its own in the row: "Own user" fits only beside the label of the control.
+        ListUser::Own => format!("{} · {hosts}", tr("Own login name")),
         ListUser::Unset => hosts,
     }
 }
@@ -1690,7 +1691,7 @@ mod tests {
             list.user = user;
             list_details(&list)
         };
-        assert_eq!(details(ListUser::Own), "Own user · Hosts: 3");
+        assert_eq!(details(ListUser::Own), "Own login name · Hosts: 3");
         assert_eq!(details(ListUser::Other("root".into())), "root · Hosts: 3");
         assert_eq!(details(ListUser::Unset), "Hosts: 3");
     }
