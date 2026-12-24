@@ -163,4 +163,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Not installed: the token saved for this plugin could not be removed from the system keyring: {error}",
         "Nicht installiert: Der für dieses Plugin gespeicherte Token konnte nicht aus dem System-Schlüsselbund entfernt werden: {error}",
     ),
+    (
+        "Keeps the saved token (“{label}”) and sends it only to: {hosts}.",
+        "Behält den gespeicherten Token („{label}“) und schickt ihn nur an: {hosts}.",
+    ),
 ];

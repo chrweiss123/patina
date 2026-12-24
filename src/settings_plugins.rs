@@ -222,6 +222,9 @@ pub struct ReviewInfo {
     pub default_hosts: BTreeSet<String>,
     /// The token it asks for: its label and the servers it goes to.
     pub secret: Option<(String, Vec<String>)>,
+    /// The token saved for the installed version stays (an update signed with the same key that
+    /// sends it the same way to the same servers); otherwise it is removed and entered anew.
+    pub token_kept: bool,
     /// The channels it publishes: full name and description.
     pub publishes: Vec<(String, String)>,
     /// The channels of other plugins it reads.
@@ -1018,6 +1021,17 @@ fn trust_rows<'a>(state: &'a State, trust: &'a Trust) -> Vec<Element<'a, Message
     }
 }
 
+/// What the review says about the token labelled `label` that goes to `hosts`: that the saved
+/// one stays (`kept`), or that it is entered after installing.
+fn token_text(label: &str, hosts: &[String], kept: bool) -> String {
+    let text = if kept {
+        tr("Keeps the saved token (“{label}”) and sends it only to: {hosts}.")
+    } else {
+        tr("Asks for a token (“{label}”). You enter it after installing; Patina keeps it in the system keyring and sends it only to: {hosts}.")
+    };
+    fill(text, &[("label", label), ("hosts", &hosts.join(", "))])
+}
+
 fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, Message> {
     let granted = state.review_effective();
     let mut head = row![text(format!("{} {}", review.title, review.version))
@@ -1093,10 +1107,7 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         |host, on| msg(Msg::ReviewHost(host, on)),
     ));
     if let Some((label, hosts)) = &review.secret {
-        rows.push(muted(fill(
-            tr("Asks for a token (“{label}”). You enter it after installing; Patina keeps it in the system keyring and sends it only to: {hosts}."),
-            &[("label", label), ("hosts", &hosts.join(", "))],
-        )));
+        rows.push(muted(token_text(label, hosts, review.token_kept)));
     }
     rows.extend(publish_rows(&review.publishes));
     rows.extend(read_rows(
@@ -1484,6 +1495,18 @@ mod tests {
     use crate::plugin::actlog::Outcome;
 
     #[test]
+    fn the_review_says_whether_the_saved_token_stays() {
+        let hosts = ["alarms.example.com".to_owned(), "x.test:8443".to_owned()];
+        assert_eq!(
+            token_text("API token", &hosts, true),
+            "Keeps the saved token (“API token”) and sends it only to: alarms.example.com, x.test:8443."
+        );
+        let new = token_text("API token", &hosts, false);
+        assert!(new.contains("You enter it after installing"), "{new}");
+        assert!(new.ends_with("alarms.example.com, x.test:8443."), "{new}");
+    }
+
+    #[test]
     fn the_path_field_is_as_high_as_the_load_button() {
         let field = dim::font_ui() * INPUT_LINE_HEIGHT + 2.0 * path_field_padding_y();
         assert!((field - dim::control_height()).abs() < 0.01, "{field}");
@@ -1509,6 +1532,7 @@ mod tests {
             hosts: Vec::new(),
             default_hosts: BTreeSet::new(),
             secret: None,
+            token_kept: false,
             publishes: Vec::new(),
             reads: Vec::new(),
             default_reads: BTreeSet::new(),

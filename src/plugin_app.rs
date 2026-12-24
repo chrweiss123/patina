@@ -1634,6 +1634,12 @@ impl App {
                         spec.hosts.iter().map(HostEntry::id).collect(),
                     )
                 }),
+                token_kept: token_stays(
+                    review,
+                    self.plugins
+                        .find(&manifest.name)
+                        .map(|plugin| &plugin.installed),
+                ),
                 publishes: self.plugin_publish_rows(manifest),
                 reads: self.plugin_read_rows(manifest),
                 default_reads: self.plugin_review_default_reads(),
@@ -2173,17 +2179,25 @@ pub(crate) fn check_plugin(file: &Path) -> i32 {
 }
 
 /// Whether the token saved for `installed` stays with the reviewed version: only when both ask
-/// for one and the new one is signed with the installed version's key (an unsigned file or a
-/// changed key may come from anyone).
+/// for one, the new one is signed with the installed version's key (an unsigned file or a
+/// changed key may come from anyone) and it sends the token the same way (header and prefix) to
+/// the same servers. A changed `[secret]` is a new token.
 pub(crate) fn token_stays(review: &Review, installed: Option<&Installed>) -> bool {
     let Some(installed) = installed else {
         return false;
     };
-    review.manifest.secret.is_some()
-        && installed.manifest.secret.is_some()
-        && !review.trust.is_danger()
+    let (Some(new), Some(old)) = (&review.manifest.secret, &installed.manifest.secret) else {
+        return false;
+    };
+    let servers = |spec: &plugin::manifest::SecretSpec| -> BTreeSet<HostEntry> {
+        spec.hosts.iter().cloned().collect()
+    };
+    !review.trust.is_danger()
         && review.trust.key().is_some()
         && review.trust.key() == installed.key.as_deref()
+        && new.header.eq_ignore_ascii_case(&old.header)
+        && new.prefix == old.prefix
+        && servers(new) == servers(old)
 }
 
 /// The background half of `plugin_install`. With `forget`, every token of the plugin is removed
@@ -3873,6 +3887,43 @@ mod tests {
             install(&mut app, signed(Trust::Known { key: "K1".into() })),
             None
         );
+        // The same key, but the token goes in another header, after another prefix or to other
+        // servers: a new token. Another label or the header in other case keep it. The review
+        // says which.
+        let changed = |from: &str, to: &str| {
+            let manifest = format!("{NET}{TOKEN}").replace(from, to);
+            let file = fixtures::unsigned(&manifest, &fixtures::echo_wasm());
+            Review {
+                trust: Trust::Known { key: "K1".into() },
+                ..crate::plugin::install::inspect_bytes(
+                    &file,
+                    std::path::Path::new("/x/plugin.patina-plugin"),
+                    dir.path(),
+                )
+                .unwrap()
+            }
+        };
+        for (from, to, kept) in [
+            ("label = \"API token\"", "label = \"Key\"", true),
+            (
+                "header = \"Authorization\"",
+                "header = \"authorization\"",
+                true,
+            ),
+            (
+                "header = \"Authorization\"",
+                "header = \"X-Api-Key\"",
+                false,
+            ),
+            ("prefix = \"Bearer \"", "prefix = \"Token \"", false),
+            ("hosts = [\"alarms.example.com\"]\n", "", false),
+        ] {
+            let review = changed(from, to);
+            app.plugins.review = Some(review.clone());
+            let shown = app.plugin_snapshot().review.expect("the review");
+            assert_eq!(shown.token_kept, kept, "{to}");
+            assert_eq!(install(&mut app, review).is_none(), kept, "{to}");
+        }
         // Another key or no signature: a new token.
         for trust in [
             Trust::Changed {

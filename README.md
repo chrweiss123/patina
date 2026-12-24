@@ -1484,9 +1484,11 @@ it. Without a keyring nothing can be stored and the plugin runs without the
 token. A locked keyring asks to be unlocked only when you act (saving or removing
 the token, removing the plugin, "Unlock"), never for a request in the background.
 Removing the plugin removes its token (Patina tells you if it could not). The
-saved token stays with an update only if the update is signed with the same key;
-installing an unsigned file or one signed with another key removes it first (if
-the keyring cannot remove it, nothing is installed), and you enter a new one.
+saved token stays with an update only if the update is signed with the same key
+and sends the token the same way (header, prefix) to the same servers; the review
+says so. Any other install (an unsigned file, another key, a changed `[secret]`)
+removes it first (if the keyring cannot remove it, nothing is installed), and you
+enter a new one.
 
 **Channels.** A plugin of API 2 can share small data with other plugins: one
 that declares channels in its manifest (`[[channel]]`, at most 4) publishes
