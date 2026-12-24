@@ -1400,9 +1400,11 @@ mod tests {
                 None,
                 "{letter}"
             );
+            // Ctrl+Shift+Alt+T reopens a closed tab or pane (0.10.0).
+            let with_alt = (letter == "t").then_some(Action::ReopenClosed);
             assert_eq!(
                 pressed(&keymap, character(letter), CS | Modifiers::ALT),
-                None,
+                with_alt,
                 "{letter}"
             );
             assert_eq!(
