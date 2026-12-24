@@ -291,7 +291,7 @@ mod tests {
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line, Point, Side};
     use alacritty_terminal::selection::SelectionType;
-    use iced::keyboard::{self, key::Named, Key, Modifiers};
+    use iced::keyboard::{key::Named, Key, Modifiers};
     use iced::Size;
 
     use crate::menu;
@@ -318,18 +318,7 @@ mod tests {
     }
 
     fn key(named: Named) -> Message {
-        let key = Key::Named(named);
-        Message::Key(keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: keyboard::key::Physical::Unidentified(
-                keyboard::key::NativeCode::Unidentified,
-            ),
-            location: keyboard::Location::Standard,
-            modifiers: Modifiers::empty(),
-            text: None,
-            repeat: false,
-        })
+        crate::test_env::key_press(Key::Named(named), Modifiers::empty(), None)
     }
 
     fn wait_until(mut condition: impl FnMut() -> bool) -> bool {

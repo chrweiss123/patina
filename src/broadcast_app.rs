@@ -1193,10 +1193,7 @@ mod tests {
     use crate::windows::WinKey;
     use iced::widget::pane_grid::Axis;
 
-    fn app() -> App {
-        let shell = crate::test_env::shell();
-        App::with_shell(Some(shell)).0
-    }
+    use crate::test_env::app;
 
     /// The app with a second window (the current one now); returns both keys.
     fn two_windows() -> (App, WinKey, WinKey) {
@@ -1231,17 +1228,7 @@ mod tests {
     }
 
     fn press(app: &mut App, key: Key, modifiers: Modifiers) {
-        let _ = app.update(Message::Key(iced::keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: iced::keyboard::key::Physical::Unidentified(
-                iced::keyboard::key::NativeCode::Unidentified,
-            ),
-            location: iced::keyboard::Location::Standard,
-            modifiers,
-            text: None,
-            repeat: false,
-        }));
+        let _ = app.update(crate::test_env::key_press(key, modifiers, None));
     }
 
     fn shortcut(app: &mut App) {
@@ -1404,17 +1391,11 @@ mod tests {
     fn type_into(app: &mut App, text: &str) {
         for c in text.chars() {
             let s = c.to_string();
-            let _ = app.update(Message::Key(iced::keyboard::Event::KeyPressed {
-                key: Key::Character(s.as_str().into()),
-                modified_key: Key::Character(s.as_str().into()),
-                physical_key: iced::keyboard::key::Physical::Unidentified(
-                    iced::keyboard::key::NativeCode::Unidentified,
-                ),
-                location: iced::keyboard::Location::Standard,
-                modifiers: Modifiers::empty(),
-                text: Some(s.as_str().into()),
-                repeat: false,
-            }));
+            let _ = app.update(crate::test_env::key_press(
+                Key::Character(s.as_str().into()),
+                Modifiers::empty(),
+                Some(&s),
+            ));
         }
     }
 

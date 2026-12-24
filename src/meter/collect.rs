@@ -91,6 +91,8 @@ pub struct Sampler {
     history: BTreeMap<Item, Ring>,
     sources: Sources,
     discovered: Option<(Instant, Plan)>,
+    /// The tunnel types looked up, forgotten at every rediscovery.
+    vpn_kinds: vpn::Kinds,
     fill: Option<(Instant, Option<f32>)>,
     battery: Option<(Instant, Option<sample::Battery>)>,
     /// Sources that were slow once, and those no longer read.
@@ -138,6 +140,7 @@ impl Sampler {
             history: BTreeMap::new(),
             sources: Sources::default(),
             discovered: None,
+            vpn_kinds: vpn::Kinds::new(),
             fill: None,
             battery: None,
             slow: HashSet::new(),
@@ -182,6 +185,7 @@ impl Sampler {
         if rediscover {
             self.sources = discover(fs, plan);
             self.discovered = Some((now, plan.clone()));
+            self.vpn_kinds.clear();
         }
         let mut raw = Raw {
             seconds: self
@@ -452,7 +456,7 @@ impl Sampler {
                 shown
             }
             Item::Vpn => vpn::shown(
-                &vpn::detect(fs, &plan.vpn_globs, plan.vpn_by_type),
+                &vpn::detect_cached(fs, &plan.vpn_globs, plan.vpn_by_type, &mut self.vpn_kinds),
                 &plan.vpn_names,
             ),
             Item::Disk => self.disk_rate(fs, raw),
@@ -1303,6 +1307,23 @@ mod tests {
     }
 
     const STALE: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn tunnel_types_are_read_again_only_at_rediscovery() {
+        let fs = machine();
+        let plan = plan(&["vpn"]);
+        assert!(plan.vpn_by_type);
+        let base = Instant::now();
+        let mut sampler = Sampler::new();
+        let types_read = |fs: &FakeFs| fs.take().iter().any(|p| p.ends_with("/uevent"));
+        let first = sampler.sample(&fs, &plan, base, 0, STALE);
+        assert!(types_read(&fs));
+        let second = sampler.sample(&fs, &plan, at(base, 1), 0, STALE);
+        assert_eq!(first, second);
+        assert!(!types_read(&fs), "known types are kept");
+        sampler.sample(&fs, &plan, at(base, 61), 0, STALE);
+        assert!(types_read(&fs), "looked up again after a rediscovery");
+    }
 
     #[test]
     fn a_networkmanager_vpn_counts_as_connected_with_the_defaults() {

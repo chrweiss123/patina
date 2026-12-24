@@ -14,7 +14,7 @@ use iced::Task;
 use crate::failures::{self, PaneState};
 use crate::group::{GroupAction, GroupId, PendingGroup};
 use crate::session::{PaneId, Session};
-use crate::tabmenu::CloseMsg;
+use crate::tabmenu::{CloseMsg, HostActions};
 use crate::{cell_pixels, connection, focus, grid_size_of, guard, App, Message, Pane};
 
 /// How many of some host panes run, and what the others are.
@@ -75,6 +75,17 @@ impl App {
             }
         }
         counts
+    }
+
+    /// The host actions tab `index` (of the acting window) offers, in its menu and the palette.
+    pub(crate) fn host_actions(&self, index: usize) -> HostActions {
+        let hosts = self.host_counts(&self.group_action_panes(index));
+        HostActions {
+            copy: self.has_cheap_host(&self.tab_scope_panes(index)),
+            group: hosts.total > 0,
+            running: hosts.running > 0,
+            stopped: hosts.stopped > 0,
+        }
     }
 
     /// Carries out `action` for tab `index`; asks first when it would end running connections.
@@ -309,29 +320,16 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use alacritty_terminal::tty::Shell;
-    use iced::keyboard;
-    use iced::keyboard::key::{NativeCode, Physical};
     use iced::widget::pane_grid;
 
     use super::*;
     use crate::session::GridSize;
     use crate::{group, hosts, session_state, tabmenu, Tab, TermEvent};
 
-    fn app() -> App {
-        App::with_shell(Some(crate::test_env::shell())).0
-    }
+    use crate::test_env::app;
 
     fn press(named: Named) -> Message {
-        let key = Key::Named(named);
-        Message::Key(keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: Physical::Unidentified(NativeCode::Unidentified),
-            location: keyboard::Location::Standard,
-            modifiers: Modifiers::empty(),
-            text: None,
-            repeat: false,
-        })
+        crate::test_env::key_press(Key::Named(named), Modifiers::empty(), None)
     }
 
     /// Host launches start `sh -c script` instead of ssh (after the usual validation).
@@ -574,7 +572,7 @@ mod tests {
         let tab_id = app.w.tabs[index].id;
         app.open_tab_menu(tab_id);
         let menu = app.w.tab_menu.expect("open");
-        assert!(menu.hosts && menu.hosts_running && menu.hosts_stopped);
+        assert!(menu.hosts.group && menu.hosts.running && menu.hosts.stopped);
         app.w.tab_menu = None;
         // Reconnecting the ended ones from the first window connects the pane in the second.
         let for_first = |message| Message::For(first, Box::new(message));
@@ -611,9 +609,9 @@ mod tests {
         let tab_id = app.tab().id;
         app.open_tab_menu(tab_id);
         let menu = app.w.tab_menu.expect("open");
-        assert!(!menu.hosts && !menu.hosts_running && !menu.hosts_stopped);
+        assert!(!menu.hosts.group && !menu.hosts.running && !menu.hosts.stopped);
         let snapshot = app.palette_snapshot();
-        assert!(!snapshot.tab.hosts);
+        assert!(!snapshot.tab.hosts.group);
         // A shell pane is never disconnected.
         let id = app.focused().id;
         let _ = app.disconnect_pane(id);
@@ -624,8 +622,8 @@ mod tests {
         let ids = app.group_action_panes(app.w.active);
         assert_eq!(ids.len(), 1);
         let snapshot = app.palette_snapshot();
-        assert!(snapshot.tab.hosts && snapshot.tab.hosts_running);
-        assert!(!snapshot.tab.hosts_stopped);
+        assert!(snapshot.tab.hosts.group && snapshot.tab.hosts.running);
+        assert!(!snapshot.tab.hosts.stopped);
     }
 
     fn gone_failure(pane: PaneId) -> failures::Failure {
@@ -734,18 +732,14 @@ mod tests {
 
     #[test]
     fn group_texts_have_german_translations() {
-        use crate::i18n::tests::{has_german, join_call_lines};
+        use crate::i18n::tests::{assert_translated, has_german};
         for source in [
             include_str!("group.rs"),
             include_str!("group_app.rs"),
             include_str!("failures.rs"),
             include_str!("tabmenu.rs"),
         ] {
-            let source = join_call_lines(source);
-            for part in source.split("tr(\"").skip(1) {
-                let key = &part[..part.find('"').expect("closing quote")];
-                assert!(has_german(key), "missing German text: {key}");
-            }
+            assert_translated(source);
         }
         for key in [
             "Reconnect all",

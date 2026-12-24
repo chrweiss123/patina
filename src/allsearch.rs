@@ -983,8 +983,7 @@ mod tests {
         use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 
         fn app() -> App {
-            let shell = crate::test_env::shell();
-            let mut app = App::with_shell(Some(shell)).0;
+            let mut app = crate::test_env::app();
             app.w.window = Some(iced::window::Id::unique());
             app
         }

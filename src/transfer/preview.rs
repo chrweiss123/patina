@@ -819,7 +819,7 @@ mod tests {
         assert!(!find("broadcast.compare_outputs").sensitive);
         // Neither is a setting of this device.
         for key in ["broadcast.history_file", "broadcast.compare_outputs"] {
-            assert!(!config::DEVICE_KEYS.contains(&key));
+            assert!(!config::is_device_key(key));
         }
         current.settings = other;
         let previews = preview(&imported, &current, &modes(Mode::Merge));
@@ -848,7 +848,7 @@ mod tests {
         };
         assert!(find("notifications.desktop").sensitive);
         assert!(!find("notifications.enabled").sensitive);
-        assert!(!config::DEVICE_KEYS.contains(&"notifications.desktop"));
+        assert!(!config::is_device_key("notifications.desktop"));
     }
 
     #[test]
@@ -877,17 +877,13 @@ mod tests {
 
     #[test]
     fn every_text_is_translated() {
-        use crate::i18n::tests::{has_german, join_call_lines};
+        use crate::i18n::tests::assert_translated;
         for source in [
             include_str!("preview.rs"),
             include_str!("merge.rs"),
             include_str!("imported.rs"),
         ] {
-            let source = join_call_lines(source);
-            for part in source.split("tr(\"").skip(1) {
-                let key = &part[..part.find('"').expect("closing quote")];
-                assert!(has_german(key), "missing German text: {key}");
-            }
+            assert_translated(source);
         }
     }
 }

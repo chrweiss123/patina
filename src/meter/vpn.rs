@@ -13,6 +13,8 @@
 //! The user may give tunnels display names (`meter.vpn_names`, `wg0=Firma`): the header shows
 //! the name instead of the interface, the tooltip both (`Firma (wg0)`).
 
+use std::collections::HashMap;
+
 use super::fs::Fs;
 use super::{sample, view, IfName, Item, Shown};
 use crate::config::VpnName;
@@ -102,6 +104,21 @@ pub fn kind_of(fs: &dyn Fs, name: &str) -> Option<Kind> {
 /// are matched against all names, and the type is looked up for at most [`MAX_INTERFACES`]
 /// of them, the names a pattern matches first.
 pub fn detect(fs: &dyn Fs, globs: &[String], by_type: bool) -> Vec<Tunnel> {
+    detect_cached(fs, globs, by_type, &mut Kinds::new())
+}
+
+/// The tunnel types looked up so far, by interface name: an interface's type does not change
+/// while it exists. [`detect_cached`] drops the names no longer listed.
+pub type Kinds = HashMap<String, Option<Kind>>;
+
+/// [`detect`], looking up only the types of interfaces not in `kinds` (and keeping them
+/// there). Whether a tap has a `master`, `flags` and `operstate` are still read every time.
+pub fn detect_cached(
+    fs: &dyn Fs,
+    globs: &[String],
+    by_type: bool,
+    kinds: &mut Kinds,
+) -> Vec<Tunnel> {
     let mut names: Vec<String> = fs
         .list(NET)
         .into_iter()
@@ -109,6 +126,7 @@ pub fn detect(fs: &dyn Fs, globs: &[String], by_type: bool) -> Vec<Tunnel> {
         .collect();
     names.sort();
     names.dedup();
+    kinds.retain(|name, _| names.binary_search(name).is_ok());
     let (named, others): (Vec<String>, Vec<String>) = names
         .into_iter()
         .partition(|name| globs.iter().any(|g| crate::guard::glob_match(g, name)));
@@ -125,7 +143,14 @@ pub fn detect(fs: &dyn Fs, globs: &[String], by_type: bool) -> Vec<Tunnel> {
         }
         let kind = if lookups > 0 {
             lookups -= 1;
-            kind_of(fs, &name)
+            match kinds.get(&name) {
+                Some(kind) => *kind,
+                None => {
+                    let kind = kind_of(fs, &name);
+                    kinds.insert(name.clone(), kind);
+                    kind
+                }
+            }
         } else {
             None
         };
@@ -389,6 +414,42 @@ pub(crate) mod tests {
             found(&tunnels),
             vec![("office", Kind::Tun, true), ("wg0", Kind::WireGuard, true)]
         );
+    }
+
+    #[test]
+    fn known_types_are_not_read_again() {
+        let mut fs = machine();
+        let mut kinds = Kinds::new();
+        let first = detect_cached(&fs, &globs(&[]), true, &mut kinds);
+        assert_eq!(first, detect(&fs, &globs(&[]), true));
+        fs.take();
+        let again = detect_cached(&fs, &globs(&[]), true, &mut kinds);
+        assert_eq!(again, first);
+        let touched = fs.take();
+        assert!(
+            !touched
+                .iter()
+                .any(|p| p.ends_with("/uevent") || p.ends_with("/tun_flags")),
+            "{touched:?}"
+        );
+        for path in [
+            "?/sys/class/net/vnet0/master",
+            "/sys/class/net/proton0/flags",
+            "/sys/class/net/proton0/operstate",
+        ] {
+            assert!(touched.contains(&path.to_owned()), "{path} read every time");
+        }
+        // A new interface is looked up; one that is gone is forgotten.
+        fs.set("/sys/class/net/wg1/uevent", "DEVTYPE=wireguard\n");
+        fs.files
+            .retain(|path, _| !path.starts_with("/sys/class/net/zt0/"));
+        let tunnels = detect_cached(&fs, &globs(&[]), true, &mut kinds);
+        assert!(tunnels
+            .iter()
+            .any(|t| t.name == "wg1" && t.kind == Kind::WireGuard));
+        assert!(fs.take().contains(&"/sys/class/net/wg1/uevent".to_owned()));
+        assert!(kinds.contains_key("wg1"));
+        assert!(!kinds.contains_key("zt0"));
     }
 
     #[test]

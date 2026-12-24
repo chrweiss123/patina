@@ -3844,7 +3844,6 @@ impl App {
         let context = self.snippet_context();
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.snippets.context = Some(context);
-            dialog.update_check = self.update_check.clone();
         }
         self.plugin_page_refresh();
     }
@@ -3856,7 +3855,7 @@ impl App {
         if !allowed || self.update_check == update_check::ManualCheck::Checking {
             return Task::none();
         }
-        self.set_update_check(update_check::ManualCheck::Checking);
+        self.update_check = update_check::ManualCheck::Checking;
         Task::perform(
             async {
                 updater::blocking(updater::check)
@@ -3883,7 +3882,7 @@ impl App {
                 self.update = UpdateState::Available(available.clone());
             }
         }
-        self.set_update_check(check);
+        self.update_check = check;
         self.update_check_follow_banner();
     }
 
@@ -3894,20 +3893,9 @@ impl App {
             UpdateState::Available(available) => Some(available),
             _ => None,
         };
-        let check = self
+        self.update_check = self
             .update_check
             .follow_banner(offered, self.update_installed.as_deref());
-        if check != self.update_check {
-            self.set_update_check(check);
-        }
-    }
-
-    /// The state of the manual check, also in the open settings dialog.
-    fn set_update_check(&mut self, check: update_check::ManualCheck) {
-        if let Some(dialog) = &mut self.settings_dialog {
-            dialog.update_check = check.clone();
-        }
-        self.update_check = check;
     }
 
     /// The focused pane for the preview "Matches the current pane" on the snippets page.
@@ -5581,7 +5569,12 @@ impl App {
         {
             layers.push(
                 dialog
-                    .view(&self.settings, &self.keymap, appear(anim::Key::Settings))
+                    .view(
+                        &self.settings,
+                        &self.keymap,
+                        &self.update_check,
+                        appear(anim::Key::Settings),
+                    )
                     .map(Message::Settings),
             );
         }
@@ -6251,8 +6244,7 @@ impl App {
         self.w.tab_drag = None;
         let layout = self.strip();
         let x = layout.slot_left(index) - self.w.tab_scroll - titlebar::strip_x(0.0, 0.0);
-        let hosts = self.host_counts(&self.group_action_panes(index));
-        let copy_hosts = self.has_cheap_host(&self.tab_scope_panes(index));
+        let hosts = self.host_actions(index);
         let tab = &self.w.tabs[index];
         self.w.tab_menu = Some(tabmenu::State {
             tab: id,
@@ -6266,10 +6258,7 @@ impl App {
             others: self.w.tabs.len() > 1,
             right: index + 1 < self.w.tabs.len(),
             new_window: self.w.tabs.len() > 1,
-            copy_hosts,
-            hosts: hosts.total > 0,
-            hosts_running: hosts.running > 0,
-            hosts_stopped: hosts.stopped > 0,
+            hosts,
             targets: self.move_targets().len() as u8,
             highlight: None,
         });
@@ -7959,7 +7948,6 @@ impl App {
                 name: list.name,
             })
             .collect();
-        let hosts = self.host_counts(&self.group_action_panes(self.w.active));
         let ring = self.tab().ring();
         palette_entries::Snapshot {
             keymap: &self.keymap,
@@ -8010,10 +7998,7 @@ impl App {
                 protected: self.tab().protected,
                 color: self.tab().color,
                 right: self.w.active + 1 < self.w.tabs.len(),
-                copy_hosts: self.has_cheap_host(&self.tab_scope_panes(self.w.active)),
-                hosts: hosts.total > 0,
-                hosts_running: hosts.running > 0,
-                hosts_stopped: hosts.stopped > 0,
+                hosts: self.host_actions(self.w.active),
             },
         }
     }
@@ -9524,22 +9509,9 @@ mod tests {
     use super::*;
     use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
 
-    fn app() -> App {
-        let shell = crate::test_env::shell();
-        App::with_shell(Some(shell)).0
-    }
+    use crate::test_env::app;
 
-    fn press(key: Key, modifiers: Modifiers, text: Option<&str>) -> Message {
-        Message::Key(keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: Physical::Unidentified(NativeCode::Unidentified),
-            location: Location::Standard,
-            modifiers,
-            text: text.map(Into::into),
-            repeat: false,
-        })
-    }
+    use crate::test_env::key_press as press;
 
     fn type_text(app: &mut App, text: &str) {
         for c in text.chars() {
@@ -9797,7 +9769,7 @@ mod tests {
         let shown = |app: &App| {
             app.settings_dialog
                 .as_ref()
-                .map(|dialog| dialog.update_check.clone())
+                .map(|_| app.update_check.clone())
         };
         let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
         assert_eq!(app.update_check, ManualCheck::Idle);
@@ -9984,7 +9956,7 @@ mod tests {
 
     #[test]
     fn hosts_with_invalid_names_are_never_started() {
-        let (mut app, _) = App::with_shell(sh());
+        let mut app = app();
         let host = |name: &str| hosts::Host {
             name: name.to_owned(),
             user: None,
@@ -18685,7 +18657,7 @@ mod tests {
             assert_eq!(colors::palette().background, scheme.palette().background);
             assert_eq!(app.theme().to_string(), scheme.name());
             // The same change through the settings page gives the same result.
-            let mut other = App::with_shell(sh()).0;
+            let mut other = crate::test_env::app();
             ctrl_comma(&mut other);
             let _ = other.update(Message::Settings(settings_ui::Message::Set(
                 settings_ui::Change::Scheme(setting),

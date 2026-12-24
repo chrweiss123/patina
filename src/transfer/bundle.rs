@@ -714,12 +714,8 @@ pub(crate) mod tests {
 
     #[test]
     fn every_message_is_translated() {
-        use crate::i18n::tests::{has_german, join_call_lines};
-        let source = join_call_lines(include_str!("bundle.rs"));
-        for part in source.split("tr(\"").skip(1) {
-            let key = &part[..part.find('"').expect("closing quote")];
-            assert!(has_german(key), "missing German text: {key}");
-        }
+        use crate::i18n::tests::{assert_translated, has_german};
+        assert_translated(include_str!("bundle.rs"));
         for what in [
             BAD_DESCRIPTION,
             AREAS_DIFFER,

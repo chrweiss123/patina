@@ -78,9 +78,7 @@ mod tests {
     use crate::session::{GridSize, PaneId};
     use crate::{connection, grid_size, panename, settings_hosts, settings_ui, ViewEvent};
 
-    fn app() -> App {
-        App::with_shell(Some(crate::test_env::shell())).0
-    }
+    use crate::test_env::app;
 
     fn notes(entries: &[(&str, &str)]) -> Notes {
         let notes: Vec<HostNote> = entries

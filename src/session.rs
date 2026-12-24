@@ -777,7 +777,11 @@ impl Session {
         if line < grid.topmost_line() {
             return None;
         }
-        Some(row_text(&grid[line], grid.columns()).trim_end().to_owned())
+        Some(
+            row_text(&grid[line], grid.columns(), false)
+                .trim_end()
+                .to_owned(),
+        )
     }
 
     /// The text of the cursor's row up to the cursor, without blanks at either end; hidden
@@ -787,7 +791,9 @@ impl Session {
         let grid = term.grid();
         let point = grid.cursor.point;
         let columns = point.column.0.min(grid.columns());
-        row_text(&grid[point.line], columns).trim().to_owned()
+        row_text(&grid[point.line], columns, false)
+            .trim()
+            .to_owned()
     }
 
     /// Selected text, `None` if the selection is empty. Hidden cells (SGR 8) are copied as
@@ -813,27 +819,12 @@ impl Session {
     /// (without trailing blanks), hidden text (SGR 8) and image cells as blanks, at most `max`
     /// bytes (cut at a line end; a line that alone is longer is cut at a character).
     pub fn screen_text(&self, max: usize) -> String {
-        use alacritty_terminal::term::cell::Flags;
-
         let term = self.term.lock();
         let grid = term.grid();
         let mut out = String::new();
         let offset = grid.display_offset() as i32;
         for line in 0..grid.screen_lines() {
-            let row = &grid[Line(line as i32 - offset)];
-            let mut text = String::new();
-            for col in 0..grid.columns() {
-                let cell = &row[Column(col)];
-                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    continue;
-                }
-                let hidden = cell.flags.contains(Flags::HIDDEN) || crate::search::under_image(cell);
-                text.push(if hidden || cell.c == '\0' {
-                    ' '
-                } else {
-                    cell.c
-                });
-            }
+            let text = row_text(&grid[Line(line as i32 - offset)], grid.columns(), true);
             let text = text.trim_end();
             if out.len() + text.len() + 1 > max {
                 if out.is_empty() {
@@ -853,8 +844,6 @@ impl Session {
     /// them); trailing blanks are trimmed, hidden text (SGR 8) and image cells read as blanks.
     /// The rows are not cleaned (see `failures::clean_tail`).
     pub fn tail_lines(&self, max: usize) -> Vec<String> {
-        use alacritty_terminal::term::cell::Flags;
-
         let term = self.term.lock();
         let grid = term.grid();
         let top = grid.topmost_line().0;
@@ -863,20 +852,7 @@ impl Session {
         let mut blanks = grid.screen_lines();
         let mut rows = Vec::new();
         while line >= top && rows.len() < max {
-            let row = &grid[Line(line)];
-            let mut text = String::new();
-            for col in 0..grid.columns() {
-                let cell = &row[Column(col)];
-                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    continue;
-                }
-                let hidden = cell.flags.contains(Flags::HIDDEN) || crate::search::under_image(cell);
-                text.push(if hidden || cell.c == '\0' {
-                    ' '
-                } else {
-                    cell.c
-                });
-            }
+            let text = row_text(&grid[Line(line)], grid.columns(), true);
             let text = text.trim_end();
             line -= 1;
             if rows.is_empty() && text.is_empty() {
@@ -918,10 +894,11 @@ impl Session {
 }
 
 /// The first `columns` cells of `row` as text (the halves of wide characters once, hidden and
-/// empty cells as blanks).
+/// empty cells as blanks; with `blank_images` also the cells an image covers).
 fn row_text(
     row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell>,
     columns: usize,
+    blank_images: bool,
 ) -> String {
     use alacritty_terminal::term::cell::Flags;
 
@@ -929,7 +906,9 @@ fn row_text(
         .map(|column| &row[Column(column)])
         .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
         .map(|cell| {
-            if cell.flags.contains(Flags::HIDDEN) || cell.c == '\0' {
+            let hidden = cell.flags.contains(Flags::HIDDEN)
+                || (blank_images && crate::search::under_image(cell));
+            if hidden || cell.c == '\0' {
                 ' '
             } else {
                 cell.c

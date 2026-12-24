@@ -378,6 +378,26 @@ pub(crate) mod tests {
         joined
     }
 
+    /// Asserts that every text `source` passes to `tr()` as a literal has a German entry.
+    pub(crate) fn assert_translated(source: &str) {
+        let source = join_call_lines(source);
+        for part in source.split("tr(\"").skip(1) {
+            let key = &part[..part.find('"').expect("closing quote")];
+            assert!(has_german(key), "missing German text: {key}");
+        }
+    }
+
+    #[test]
+    fn the_source_scan_reads_calls_broken_after_the_parenthesis() {
+        assert_translated("let a = tr(\"Close tab\");\nlet b = tr(\n    \"Close tab\",\n);");
+    }
+
+    #[test]
+    #[should_panic(expected = "missing German text: No such text")]
+    fn the_source_scan_reports_a_missing_text() {
+        assert_translated("let a = tr(\"Close tab\");\nlet b = tr(\n    \"No such text\",\n);");
+    }
+
     #[test]
     fn core_ui_texts_have_german_translations() {
         // Texts passed to `tr()` as literals in these files.
@@ -409,11 +429,7 @@ pub(crate) mod tests {
             include_str!("done_notice.rs"),
             include_str!("toast.rs"),
         ] {
-            let source = join_call_lines(source);
-            for part in source.split("tr(\"").skip(1) {
-                let key = &part[..part.find('"').expect("closing quote")];
-                assert!(has_german(key), "missing German text: {key}");
-            }
+            assert_translated(source);
         }
         // Texts that reach `tr()` through variables.
         for entry in crate::menu::items(true, &crate::keymap::Keymap::default()) {

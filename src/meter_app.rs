@@ -105,7 +105,7 @@ impl App {
 mod tests {
     use std::time::Duration;
 
-    use iced::keyboard::{self, key::Named, Key, Modifiers};
+    use iced::keyboard::{key::Named, Key, Modifiers};
 
     use crate::test_dir::TempDir;
     use crate::{config, meter, App, Message};
@@ -123,18 +123,11 @@ mod tests {
     }
 
     fn press_escape(app: &mut App) {
-        let key = Key::Named(Named::Escape);
-        let _ = app.update(Message::Key(keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: keyboard::key::Physical::Unidentified(
-                keyboard::key::NativeCode::Unidentified,
-            ),
-            location: keyboard::Location::Standard,
-            modifiers: Modifiers::empty(),
-            text: None,
-            repeat: false,
-        }));
+        let _ = app.update(crate::test_env::key_press(
+            Key::Named(Named::Escape),
+            Modifiers::empty(),
+            None,
+        ));
     }
 
     fn enable(app: &mut App, enabled: bool) {

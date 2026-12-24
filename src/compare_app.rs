@@ -662,8 +662,7 @@ mod tests {
     use iced::widget::pane_grid::Axis;
 
     fn app() -> App {
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         app.compare.timing = Timing {
             quiet: Duration::from_millis(150),
             max: Duration::from_secs(5),

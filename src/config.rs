@@ -2713,23 +2713,70 @@ pub(crate) fn quote(text: &str) -> String {
 
 /// Keys of config.toml that belong to this machine or its desktop: never exported, never
 /// imported. `"profile.env"` stands for the `env` key of every `[[profile]]` (it may hold
-/// tokens). A new key is portable unless it is listed here.
-pub const DEVICE_KEYS: &[&str] = &[
-    "general.log_level",
-    "appearance.font_size",
-    "appearance.ui_scale",
-    "appearance.blur",
-    "recording.folder",
-    "dropdown.screen",
-    "meter.vpn_interfaces",
-    "meter.vpn_names",
-    "meter.net_interfaces",
-    "meter.disk_device",
-    "meter.mount",
-    "meter.temp_sensor",
-    "meter.gpu_card",
-    "profile.env",
+/// tokens). A new key is portable unless it is listed here. Each comes with how its value is
+/// copied from one `Settings` (the second) to another (see [`with_device_values`]).
+pub const DEVICE_KEYS: &[(&str, CopyValue)] = &[
+    ("general.log_level", |to, from| {
+        to.general.log_level = from.general.log_level;
+    }),
+    ("appearance.font_size", |to, from| {
+        to.appearance.font_size = from.appearance.font_size;
+    }),
+    ("appearance.ui_scale", |to, from| {
+        to.appearance.ui_scale = from.appearance.ui_scale;
+    }),
+    ("appearance.blur", |to, from| {
+        to.appearance.blur = from.appearance.blur;
+    }),
+    ("recording.folder", |to, from| {
+        to.recording.folder.clone_from(&from.recording.folder);
+    }),
+    ("dropdown.screen", |to, from| {
+        to.dropdown.screen = from.dropdown.screen;
+    }),
+    ("meter.vpn_interfaces", |to, from| {
+        to.meter
+            .vpn_interfaces
+            .clone_from(&from.meter.vpn_interfaces);
+    }),
+    ("meter.vpn_names", |to, from| {
+        to.meter.vpn_names.clone_from(&from.meter.vpn_names);
+    }),
+    ("meter.net_interfaces", |to, from| {
+        to.meter
+            .net_interfaces
+            .clone_from(&from.meter.net_interfaces);
+    }),
+    ("meter.disk_device", |to, from| {
+        to.meter.disk_device.clone_from(&from.meter.disk_device);
+    }),
+    ("meter.mount", |to, from| {
+        to.meter.mount.clone_from(&from.meter.mount);
+    }),
+    ("meter.temp_sensor", |to, from| {
+        to.meter.temp_sensor.clone_from(&from.meter.temp_sensor);
+    }),
+    ("meter.gpu_card", |to, from| {
+        to.meter.gpu_card.clone_from(&from.meter.gpu_card);
+    }),
+    ("profile.env", |to, from| {
+        for profile in &mut to.profiles.list {
+            profile.env = from
+                .profiles
+                .get(&profile.name)
+                .map(|known| known.env.clone())
+                .unwrap_or_default();
+        }
+    }),
 ];
+
+/// Copies the value of one setting from the second `Settings` to the first.
+pub type CopyValue = fn(&mut Settings, &Settings);
+
+/// Whether `name` (as in [`DEVICE_KEYS`]) is a setting of this device.
+pub fn is_device_key(name: &str) -> bool {
+    DEVICE_KEYS.iter().any(|(key, _)| *key == name)
+}
 
 /// Walks the lines of a config text and calls `visit(setting, lines)` for each line or array:
 /// `setting` is `Some((name, value))` for a setting, with `name` as in [`DEVICE_KEYS`]
@@ -2802,7 +2849,7 @@ pub(crate) fn entries(text: &str) -> Vec<(String, Value)> {
 pub fn strip_device_keys(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     walk(text, |setting, lines| {
-        if setting.is_some_and(|(name, _)| DEVICE_KEYS.contains(&name)) {
+        if setting.is_some_and(|(name, _)| is_device_key(name)) {
             return;
         }
         for line in lines {
@@ -2838,42 +2885,10 @@ pub fn parse_over(text: &str, base: &Settings) -> LoadReport {
 /// the environment of the profile of `from` with the same name (none if `from` has no such
 /// profile).
 pub fn with_device_values(mut target: Settings, from: &Settings) -> Settings {
-    for key in DEVICE_KEYS {
-        copy_device_value(key, &mut target, from);
+    for (_, copy) in DEVICE_KEYS {
+        copy(&mut target, from);
     }
     target
-}
-
-/// Copies the value of the device key `key` from `from` to `target`; `false` for a key that is
-/// not handled (a test makes sure every entry of [`DEVICE_KEYS`] is).
-fn copy_device_value(key: &str, target: &mut Settings, from: &Settings) -> bool {
-    let (meter, source) = (&mut target.meter, &from.meter);
-    match key {
-        "general.log_level" => target.general.log_level = from.general.log_level,
-        "appearance.font_size" => target.appearance.font_size = from.appearance.font_size,
-        "appearance.ui_scale" => target.appearance.ui_scale = from.appearance.ui_scale,
-        "appearance.blur" => target.appearance.blur = from.appearance.blur,
-        "recording.folder" => target.recording.folder.clone_from(&from.recording.folder),
-        "dropdown.screen" => target.dropdown.screen = from.dropdown.screen,
-        "meter.vpn_interfaces" => meter.vpn_interfaces.clone_from(&source.vpn_interfaces),
-        "meter.vpn_names" => meter.vpn_names.clone_from(&source.vpn_names),
-        "meter.net_interfaces" => meter.net_interfaces.clone_from(&source.net_interfaces),
-        "meter.disk_device" => meter.disk_device.clone_from(&source.disk_device),
-        "meter.mount" => meter.mount.clone_from(&source.mount),
-        "meter.temp_sensor" => meter.temp_sensor.clone_from(&source.temp_sensor),
-        "meter.gpu_card" => meter.gpu_card.clone_from(&source.gpu_card),
-        "profile.env" => {
-            for profile in &mut target.profiles.list {
-                profile.env = from
-                    .profiles
-                    .get(&profile.name)
-                    .map(|known| known.env.clone())
-                    .unwrap_or_default();
-            }
-        }
-        _ => return false,
-    }
-    true
 }
 
 // Protecting a file Patina did not fully understand
@@ -5698,24 +5713,15 @@ env = [
     }
 
     #[test]
-    fn every_device_key_is_written_and_handled() {
+    fn every_device_key_is_written() {
         let names: Vec<String> = entries(&serialize(&portable_full()))
             .into_iter()
             .map(|(name, _)| name)
             .collect();
-        for key in DEVICE_KEYS {
+        for (key, _) in DEVICE_KEYS {
             assert!(names.iter().any(|name| name == key), "{key} not written");
-            let mut target = Settings::default();
-            assert!(
-                copy_device_value(key, &mut target, &other_device()),
-                "{key} not handled"
-            );
         }
-        assert!(!copy_device_value(
-            "general.language",
-            &mut Settings::default(),
-            &other_device()
-        ));
+        assert!(is_device_key("meter.mount") && !is_device_key("general.language"));
     }
 
     #[test]
@@ -5725,7 +5731,7 @@ env = [
         let portable = entries(&serialize_portable(&full));
         let expected: Vec<_> = all
             .into_iter()
-            .filter(|(name, _)| !DEVICE_KEYS.contains(&name.as_str()))
+            .filter(|(name, _)| !is_device_key(name))
             .collect();
         assert_eq!(portable, expected);
         let text = serialize_portable(&full);

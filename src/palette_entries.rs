@@ -17,7 +17,7 @@ use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
 use crate::session_state::TabColor;
 use crate::settings_ui::Category;
-use crate::tabmenu::Choice;
+use crate::tabmenu::{Choice, HostActions};
 use crate::titlebar::TabId;
 
 /// Longest title, hint or list name shown, in characters.
@@ -344,14 +344,8 @@ pub struct TabState {
     pub color: Option<TabColor>,
     /// There are tabs to the right of it.
     pub right: bool,
-    /// "Copy host names" is offered: a pane of the tab (or of its group) has a host.
-    pub copy_hosts: bool,
-    /// The tab (or its group, in any window) has host panes: the group actions are offered.
-    pub hosts: bool,
-    /// One of them runs ("Disconnect all").
-    pub hosts_running: bool,
-    /// One of them has ended or is disconnected ("Reconnect ended connections").
-    pub hosts_stopped: bool,
+    /// The host actions offered ("Copy host names", the group actions).
+    pub hosts: HostActions,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
@@ -521,7 +515,7 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         None,
         Choice::Duplicate,
     );
-    if state.copy_hosts {
+    if state.hosts.copy {
         push(
             "tab-option:copy-hosts".into(),
             "Copy host names",
@@ -529,29 +523,24 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             Choice::CopyHosts,
         );
     }
-    if state.hosts {
-        push(
-            "tab-option:reconnect-all".into(),
-            "Reconnect all",
-            None,
-            Choice::Group(GroupAction::ReconnectAll),
-        );
-    }
-    if state.hosts_stopped {
-        push(
-            "tab-option:reconnect-ended".into(),
-            "Reconnect ended connections",
-            None,
-            Choice::Group(GroupAction::ReconnectEnded),
-        );
-    }
-    if state.hosts_running {
-        push(
-            "tab-option:disconnect-all".into(),
-            "Disconnect all",
-            None,
-            Choice::Group(GroupAction::DisconnectAll),
-        );
+    // The tab menu's enabled group actions; the failed connections have an entry elsewhere.
+    for (choice, _) in crate::tabmenu::group_rows(&state.hosts)
+        .into_iter()
+        .filter(|(_, enabled)| *enabled)
+    {
+        let (id, label) = match choice {
+            Choice::Group(GroupAction::ReconnectAll) => {
+                ("tab-option:reconnect-all", "Reconnect all")
+            }
+            Choice::Group(GroupAction::ReconnectEnded) => {
+                ("tab-option:reconnect-ended", "Reconnect ended connections")
+            }
+            Choice::Group(GroupAction::DisconnectAll) => {
+                ("tab-option:disconnect-all", "Disconnect all")
+            }
+            _ => continue,
+        };
+        push(id.into(), label, None, choice);
     }
     for color in TabColor::ALL
         .into_iter()
@@ -1185,8 +1174,10 @@ mod tests {
             protected: true,
             color: Some(TabColor::Copper),
             right: true,
-            copy_hosts: true,
-            ..TabState::default()
+            hosts: HostActions {
+                copy: true,
+                ..HostActions::default()
+            },
         };
         state.tabs.truncate(1);
         let entries = build(&state);
@@ -1211,8 +1202,8 @@ mod tests {
         assert_eq!(title("tab-option:copy-hosts"), "Copy host names");
         assert!(!has(&entries, "tab-option:reconnect-all"));
         // A tab with host panes offers the group actions that do something now.
-        state.tab.hosts = true;
-        state.tab.hosts_running = true;
+        state.tab.hosts.group = true;
+        state.tab.hosts.running = true;
         let entries = build(&state);
         let command = |id: &str| {
             entries
@@ -1231,8 +1222,8 @@ mod tests {
             )))
         );
         assert_eq!(command("tab-option:reconnect-ended"), None, "nothing ended");
-        state.tab.hosts_running = false;
-        state.tab.hosts_stopped = true;
+        state.tab.hosts.running = false;
+        state.tab.hosts.stopped = true;
         let entries = build(&state);
         assert!(has(&entries, "tab-option:reconnect-ended"));
         assert!(!has(&entries, "tab-option:disconnect-all"), "nothing runs");

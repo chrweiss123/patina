@@ -113,9 +113,7 @@ mod tests {
         broadcast_menu, connection, group, hosts, palette_entries, session_state, tabmenu, Tab,
     };
 
-    fn app() -> App {
-        App::with_shell(Some(crate::test_env::shell())).0
-    }
+    use crate::test_env::app;
 
     fn set_host(app: &mut App, id: PaneId, host: &str) {
         app.any_pane_mut(id).expect("pane").host = Some(host.to_owned());
@@ -132,8 +130,8 @@ mod tests {
         // A local shell only: nothing offered, the action only says so.
         let tab = app.tab().id;
         app.open_tab_menu(tab);
-        assert!(!app.w.tab_menu.expect("open").copy_hosts);
-        assert!(!app.palette_snapshot().tab.copy_hosts);
+        assert!(!app.w.tab_menu.expect("open").hosts.copy);
+        assert!(!app.palette_snapshot().tab.hosts.copy);
         let _ = app.update(Message::TabMenu(tabmenu::Message::Choose(
             tab,
             tabmenu::Choice::CopyHosts,
@@ -152,8 +150,8 @@ mod tests {
         assert_eq!(app.host_names_of(&ids), ["web-01", "db-01"]);
         app.open_tab_menu(tab);
         let menu = app.w.tab_menu.take().expect("open");
-        assert!(menu.copy_hosts, "no extra and no group needed");
-        assert!(app.palette_snapshot().tab.copy_hosts);
+        assert!(menu.hosts.copy, "no extra and no group needed");
+        assert!(app.palette_snapshot().tab.hosts.copy);
         let _ = app.update(Message::TabMenu(tabmenu::Message::Choose(
             tab,
             tabmenu::Choice::CopyHosts,
