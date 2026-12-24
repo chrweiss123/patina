@@ -409,6 +409,7 @@ pub(crate) mod tests {
             include_str!("reopen.rs"),
             include_str!("comfort_app.rs"),
             include_str!("scrollback_io.rs"),
+            include_str!("bookmarks.rs"),
             include_str!("update_check.rs"),
             include_str!("search.rs"),
             include_str!("settings_ui.rs"),

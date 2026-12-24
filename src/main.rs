@@ -4,6 +4,7 @@
 mod allsearch;
 mod anim;
 mod blocks;
+mod bookmarks;
 mod boxdraw;
 mod broadcast;
 mod broadcast_app;
@@ -475,6 +476,9 @@ struct Pane {
     recording: Option<RecordingInfo>,
     /// The temporary file a scrollback viewer shows (deleted with the pane).
     view_file: Option<scrollback_io::TempFile>,
+    /// Lines marked in the scrollback (see `bookmarks.rs`). A `RefCell` because the canvas,
+    /// which draws from `&Pane`, follows them; only the GUI thread touches it.
+    bookmarks: std::cell::RefCell<bookmarks::Bookmarks>,
     /// Name of the profile the shell was started with (`None`: a host pane or another program).
     profile: Option<String>,
     /// The `user@host` its prompts showed (see `userhost.rs`): only colours and the header row.
@@ -5140,6 +5144,7 @@ impl App {
                 running: pane.status.is_running(),
                 blocks: pane.session.blocks(),
                 images: pane.session.images(),
+                bookmarks: Some(&pane.bookmarks),
                 palette: scheme.map_or_else(colors::palette, colors::palette_of),
                 prompt: show_user_host.then_some(&pane.prompt),
                 live_pattern: &self.settings.broadcast.live_pattern,
@@ -9341,6 +9346,7 @@ impl Pane {
             connection: None,
             recording: None,
             view_file: None,
+            bookmarks: Default::default(),
             profile: None,
             prompt: userhost::Tracker::default(),
             prompt_due: false,

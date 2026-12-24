@@ -248,6 +248,8 @@ pub struct TerminalView<'a> {
     pub blocks: &'a blocks::Shared,
     /// The images programs showed in the pane (see `graphics/`).
     pub images: &'a graphics::Shared,
+    /// The lines marked in the scrollback, drawn as bars at the right edge.
+    pub bookmarks: Option<&'a std::cell::RefCell<crate::bookmarks::Bookmarks>>,
     /// The colours of the text area: the window's scheme, or the scheme of the pane's profile.
     pub palette: &'static colors::Palette,
     /// The `user@host` of the pane's prompts, drawn in bold colours (`None`: switched off).
@@ -608,6 +610,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.images,
                 self.dim,
             );
+            if let Some(Ok(mut marks)) = self.bookmarks.map(std::cell::RefCell::try_borrow_mut) {
+                let rows = marks.rows_in_view(&term);
+                crate::bookmarks::paint(frame, &rows, self.metrics, term.columns());
+            }
         });
         let mut geometries = vec![geometry];
         // The visual bell: a short wash over the whole pane, outside the cache.
@@ -2044,6 +2050,7 @@ mod tests {
             running,
             blocks: session.blocks(),
             images: session.images(),
+            bookmarks: None,
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
@@ -2276,6 +2283,7 @@ mod tests {
             running: true,
             blocks: session.blocks(),
             images: session.images(),
+            bookmarks: None,
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
@@ -2365,6 +2373,7 @@ mod tests {
             running,
             blocks: session.blocks(),
             images: session.images(),
+            bookmarks: None,
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",

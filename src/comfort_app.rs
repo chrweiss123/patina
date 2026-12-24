@@ -12,6 +12,7 @@ use iced::keyboard::Modifiers;
 use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
 
+use crate::bookmarks::{self, Toggled};
 use crate::i18n::{fill, tr};
 use crate::keymap::Action;
 use crate::palette_entries::{self, Command, Kind};
@@ -33,7 +34,10 @@ impl App {
     pub(crate) fn comfort_applies(&self, action: Action) -> Option<bool> {
         match action {
             Action::ShowShortcuts | Action::ReopenClosed => Some(true),
-            Action::ToggleBookmark | Action::PrevBookmark | Action::NextBookmark => Some(false),
+            Action::ToggleBookmark => Some(!self.focused_in_full_screen()),
+            Action::PrevBookmark | Action::NextBookmark => Some(
+                !self.focused_in_full_screen() && !self.focused().bookmarks.borrow().is_empty(),
+            ),
             _ => None,
         }
     }
@@ -56,6 +60,9 @@ impl App {
         match action {
             Action::ShowShortcuts => self.toggle_shortcuts(),
             Action::ReopenClosed => self.reopen(None),
+            Action::ToggleBookmark => self.toggle_bookmark(),
+            Action::PrevBookmark => self.jump_bookmark(false),
+            Action::NextBookmark => self.jump_bookmark(true),
             _ => Task::none(),
         }
     }
@@ -66,6 +73,14 @@ impl App {
             Command::Reopen(seq) => self.reopen(Some(seq)),
             Command::SaveScrollback => self.save_scrollback(self.focused().id),
             Command::ViewScrollback => self.view_scrollback(self.focused().id),
+            Command::JumpBookmark(id) => self.jump_to_bookmark(id),
+            Command::ClearBookmarks => {
+                let pane = self.focused();
+                pane.bookmarks.borrow_mut().clear();
+                pane.cache.clear();
+                Task::none()
+            }
+            Command::ShowBookmarks => self.open_palette(Some(Kind::Bookmark)),
             _ => Task::none(),
         }
     }
@@ -73,11 +88,16 @@ impl App {
     /// What the palette offers of the comfort features.
     pub(crate) fn comfort_info(&self) -> palette_entries::ComfortInfo {
         let scrollback = !self.focused_in_full_screen();
+        let pane = self.focused();
+        let bookmarks = {
+            let term = pane.session.term.lock();
+            pane.bookmarks.borrow_mut().infos(&term)
+        };
         palette_entries::ComfortInfo {
             closed: self.closed.infos(),
+            bookmarks,
             scrollback,
             viewer: scrollback.then(|| self.view_env.viewer_name()).flatten(),
-            ..palette_entries::ComfortInfo::default()
         }
     }
 
@@ -414,6 +434,67 @@ impl App {
         viewer.view_file = Some(temp);
         self.split_in(Axis::Vertical, viewer);
         log::info!("scrollback opened in a new pane");
+        Task::none()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Bookmarks
+    // ---------------------------------------------------------------------------------------
+
+    /// Sets a bookmark on the line of the focused pane where the selection starts (else the
+    /// first visible row when scrolled back, else the cursor's row), or removes the one there.
+    fn toggle_bookmark(&mut self) -> Task<Message> {
+        let cap = self.fx.options.scrollback_lines;
+        let pane = self.focused();
+        if in_full_screen(pane) {
+            return Task::none();
+        }
+        let toggled = {
+            let term = pane.session.term.lock();
+            let mut marks = pane.bookmarks.borrow_mut();
+            marks.set_scrollback(cap);
+            marks.toggle(&term, bookmarks::line_to_mark(&term))
+        };
+        pane.cache.clear();
+        match toggled {
+            Toggled::Added => self.show_toast(tr("Bookmark set.").to_owned()),
+            Toggled::Removed => self.show_toast(tr("Bookmark removed.").to_owned()),
+            Toggled::Full => {
+                self.add_notice(tr("A pane keeps at most 100 bookmarks.").to_owned());
+            }
+            Toggled::Off => {
+                self.add_notice(
+                    tr("Bookmarks need a scrollback (Settings → Terminal).").to_owned(),
+                );
+            }
+        }
+        Task::none()
+    }
+
+    /// Scrolls the focused pane to its previous or next bookmark.
+    fn jump_bookmark(&mut self, forward: bool) -> Task<Message> {
+        let pane = self.focused();
+        let moved = {
+            let mut term = pane.session.term.lock();
+            pane.bookmarks.borrow_mut().jump(&mut term, forward)
+        };
+        if moved {
+            pane.cache.clear();
+        }
+        Task::none()
+    }
+
+    /// Scrolls the focused pane to bookmark `id` (picked in the palette).
+    fn jump_to_bookmark(&mut self, id: u64) -> Task<Message> {
+        let pane = self.focused();
+        let found = {
+            let mut term = pane.session.term.lock();
+            pane.bookmarks.borrow_mut().jump_to(&mut term, id)
+        };
+        pane.cache.clear();
+        if !found {
+            self.show_toast(tr("The bookmark has left the scrollback.").to_owned());
+        }
         Task::none()
     }
 }
@@ -796,5 +877,95 @@ mod tests {
             .iter()
             .any(|notice| notice == "Neither $EDITOR nor less could be found."));
         assert!(files_named(&dir, "scrollback-").is_empty());
+    }
+
+    /// The text of the pane's first visible row.
+    fn top_row(app: &App) -> String {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::index::{Column, Line};
+        let term = app.focused().session.term.lock();
+        let grid = term.grid();
+        let line = Line(-(grid.display_offset() as i32));
+        (0..grid.columns())
+            .map(|col| grid[line][Column(col)].c)
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
+    }
+
+    fn display_offset(app: &App) -> usize {
+        app.focused().session.term.lock().grid().display_offset()
+    }
+
+    #[test]
+    fn bookmarks_are_set_by_key_and_jumped_to_by_key_and_from_the_palette() {
+        let dir = crate::test_dir::TempDir::sub("bookmarks");
+        let mut app = quiet_app(&dir);
+        crate::blocks::tests::feed_session(&app.focused().session, "first\r\nmarked line");
+        // Without bookmarks Alt+PageUp/PageDown stay with the program.
+        assert!(!app.shortcut_applies(Action::PrevBookmark));
+        assert!(!app.shortcut_applies(Action::NextBookmark));
+        assert!(app.shortcut_applies(Action::ToggleBookmark));
+        press(
+            &mut app,
+            Key::Character("k".into()),
+            Key::Character("K".into()),
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+        assert_eq!(app.focused().bookmarks.borrow().len(), 1);
+        let output: String = (0..200).map(|n| format!("\r\noutput {n}")).collect();
+        crate::blocks::tests::feed_session(&app.focused().session, &output);
+        assert!(app.shortcut_applies(Action::PrevBookmark));
+        press(
+            &mut app,
+            Key::Named(Named::PageUp),
+            Key::Named(Named::PageUp),
+            Modifiers::ALT,
+        );
+        assert_eq!(top_row(&app), "marked line");
+        press(
+            &mut app,
+            Key::Named(Named::PageDown),
+            Key::Named(Named::PageDown),
+            Modifiers::ALT,
+        );
+        assert_eq!(display_offset(&app), 0);
+        // The palette lists it with its text and jumps to it.
+        let infos = app.comfort_info().bookmarks;
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].label, "marked line");
+        let _ = app.run_comfort_command(Command::JumpBookmark(infos[0].id));
+        assert_eq!(top_row(&app), "marked line");
+        // Toggled again on the same row (the first visible one now): gone.
+        let _ = app.run_action(Action::ToggleBookmark);
+        assert!(app.focused().bookmarks.borrow().is_empty());
+        assert!(!app.shortcut_applies(Action::PrevBookmark));
+        // Set again, then all removed from the palette.
+        let _ = app.run_action(Action::ToggleBookmark);
+        assert_eq!(app.comfort_info().bookmarks.len(), 1);
+        let _ = app.run_comfort_command(Command::ClearBookmarks);
+        assert!(app.comfort_info().bookmarks.is_empty());
+    }
+
+    #[test]
+    fn bookmarks_need_a_scrollback_and_the_main_screen() {
+        let dir = crate::test_dir::TempDir::sub("bookmarks-off");
+        let mut app = quiet_app(&dir);
+        crate::blocks::tests::feed_session(&app.focused().session, "text");
+        app.fx.options.scrollback_lines = 0;
+        let _ = app.run_action(Action::ToggleBookmark);
+        assert!(app.focused().bookmarks.borrow().is_empty());
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice == "Bookmarks need a scrollback (Settings → Terminal)."));
+        // A full-screen program: the keys are its own.
+        app.fx.options.scrollback_lines = 1000;
+        let _ = app.run_action(Action::ToggleBookmark);
+        assert_eq!(app.focused().bookmarks.borrow().len(), 1);
+        crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1049h");
+        assert!(!app.shortcut_applies(Action::ToggleBookmark));
+        assert!(!app.shortcut_applies(Action::PrevBookmark));
+        assert!(app.comfort_info().bookmarks.is_empty());
     }
 }

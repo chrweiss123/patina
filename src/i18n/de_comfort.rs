@@ -87,4 +87,21 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Bookmark: {name}", "Lesezeichen: {name}"),
     ("Show bookmarks", "Lesezeichen anzeigen"),
     ("Remove all bookmarks", "Alle Lesezeichen entfernen"),
+    ("Bookmark set.", "Lesezeichen gesetzt."),
+    ("Bookmark removed.", "Lesezeichen entfernt."),
+    (
+        "A pane keeps at most 100 bookmarks.",
+        "Ein Pane behält höchstens 100 Lesezeichen.",
+    ),
+    (
+        "Bookmarks need a scrollback (Settings → Terminal).",
+        "Lesezeichen brauchen einen Verlauf (Einstellungen → Terminal).",
+    ),
+    (
+        "The bookmark has left the scrollback.",
+        "Das Lesezeichen ist nicht mehr im Verlauf.",
+    ),
+    ("1 line up", "1 Zeile weiter oben"),
+    ("{count} lines up", "{count} Zeilen weiter oben"),
+    ("(empty line)", "(leere Zeile)"),
 ];
