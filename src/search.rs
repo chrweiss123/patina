@@ -570,10 +570,52 @@ impl Pacer {
 /// it from the top of the history, which tells how far the content has moved) and a
 /// hash of its content (to notice storage that was reused).
 #[derive(Clone, Copy, Debug)]
-struct Probe {
-    line: i32,
+pub(crate) struct Probe {
+    pub(crate) line: i32,
     id: usize,
     hash: u64,
+}
+
+impl Probe {
+    /// The row at grid line `line` as it is now.
+    pub(crate) fn at(grid: &Grid<Cell>, line: i32) -> Self {
+        Self {
+            line,
+            id: row_id(grid, line),
+            hash: row_hash(grid, line),
+        }
+    }
+
+    /// Whether the row at grid line `line` is this one: the same storage, the same content.
+    pub(crate) fn matches(&self, grid: &Grid<Cell>, line: i32) -> bool {
+        row_id(grid, line) == self.id && row_hash(grid, line) == self.hash
+    }
+}
+
+/// Probes of a few rows spread over the history (`history` rows), the newest (line -1)
+/// first; none without history.
+pub(crate) fn history_probes(grid: &Grid<Cell>, history: usize) -> Vec<Probe> {
+    if history == 0 {
+        return Vec::new();
+    }
+    let mut backs: Vec<usize> = (0..PROBES)
+        .map(|i| (history * i).div_ceil(PROBES - 1).max(1))
+        .collect();
+    backs.dedup();
+    backs
+        .into_iter()
+        .filter(|&back| back <= history)
+        .map(|back| Probe::at(grid, -(back as i32)))
+        .collect()
+}
+
+/// The first of `lines` that holds the row of `probe` now.
+pub(crate) fn find_moved(
+    grid: &Grid<Cell>,
+    probe: &Probe,
+    mut lines: impl Iterator<Item = i32>,
+) -> Option<i32> {
+    lines.find(|&line| probe.matches(grid, line))
 }
 
 /// The identity of a row's storage.
@@ -583,9 +625,14 @@ pub(crate) fn row_id(grid: &Grid<Cell>, line: i32) -> usize {
 
 /// FNV-1a over characters and attributes of a row.
 pub(crate) fn row_hash(grid: &Grid<Cell>, line: i32) -> u64 {
+    prefix_hash(grid, line, grid.columns())
+}
+
+/// FNV-1a over characters and attributes of the first `cells` cells of a row.
+pub(crate) fn prefix_hash(grid: &Grid<Cell>, line: i32, cells: usize) -> u64 {
     let row = &grid[Line(line)];
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for col in 0..grid.columns() {
+    for col in 0..cells.min(grid.columns()) {
         let cell = &row[Column(col)];
         for part in [u64::from(cell.c), u64::from(cell.flags.bits())] {
             hash = (hash ^ part).wrapping_mul(0x0100_0000_01b3);
@@ -629,26 +676,7 @@ impl Mark {
     fn take<T>(term: &Term<T>) -> Self {
         let grid = term.grid();
         let history = term.history_size();
-        let mut lines: Vec<usize> = (0..PROBES)
-            .map(|i| (history * i).div_ceil(PROBES - 1).max(1))
-            .collect();
-        lines.dedup();
-        let probes = if history == 0 {
-            Vec::new()
-        } else {
-            lines
-                .into_iter()
-                .filter(|&back| back <= history)
-                .map(|back| {
-                    let line = -(back as i32);
-                    Probe {
-                        line,
-                        id: row_id(grid, line),
-                        hash: row_hash(grid, line),
-                    }
-                })
-                .collect()
-        };
+        let probes = history_probes(grid, history);
         Self {
             columns: grid.columns(),
             screen_lines: term.screen_lines(),
@@ -674,19 +702,16 @@ impl Mark {
         debug_assert_eq!(newest.line, -1);
         // At least as many rows moved into the history as it has grown by.
         let growth = history - self.history;
-        let Some(shift) = (growth..history).find(|&k| {
-            let line = -1 - k as i32;
-            row_id(grid, line) == newest.id && row_hash(grid, line) == newest.hash
-        }) else {
+        let Some(found) = find_moved(grid, &newest, (growth..history).map(|k| -1 - k as i32))
+        else {
             return Plan::Full;
         };
-        let shift = shift as i32;
+        let shift = newest.line - found;
         let top = grid.topmost_line().0;
         for probe in &self.probes {
             let line = probe.line - shift;
             // Probes at the top may have left the history in the meantime.
-            if line >= top && (row_id(grid, line) != probe.id || row_hash(grid, line) != probe.hash)
-            {
+            if line >= top && !probe.matches(grid, line) {
                 return Plan::Full;
             }
         }

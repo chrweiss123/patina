@@ -49,6 +49,14 @@ impl ClockZone {
             ClockZone::Local => local_offset(unix),
         }
     }
+
+    /// A wall-clock time as "12:03:04" in this zone (a time before 1970 counts as 1970).
+    pub fn fmt_hms_at(self, at: std::time::SystemTime) -> String {
+        let unix = at
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        fmt_hms(unix, self.offset(unix))
+    }
 }
 
 /// Date and time (UTC) of seconds since the epoch: year, month, day, hour, minute, second.

@@ -11,8 +11,7 @@
 
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::index::Line;
 use alacritty_terminal::term::{Term, TermMode};
 use iced::widget::canvas::Frame;
 use iced::{Point, Size};
@@ -300,29 +299,14 @@ pub fn line_to_mark<T>(term: &Term<T>) -> i32 {
 }
 
 /// The plain text of grid line `line`, as one shortened line. Hidden cells (SGR 8) are
-/// blanks, as in a copy (`blocks::text_between`): a password typed at a prompt that hides it
+/// blanks, as in a copy (`session::row_text`): a password typed at a prompt that hides it
 /// never shows up in the palette.
 fn row_text<T>(term: &Term<T>, line: i32) -> String {
     let grid = term.grid();
     if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
         return String::new();
     }
-    let row = &grid[Line(line)];
-    let text: String = (0..grid.columns())
-        .map(|col| &row[Column(col)])
-        .filter(|cell| {
-            !cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-        })
-        .map(|cell| {
-            if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) {
-                ' '
-            } else {
-                cell.c
-            }
-        })
-        .collect();
+    let text = crate::session::row_text(&grid[Line(line)], grid.columns(), false);
     cleantext::one_line_max(&text, LABEL_CHARS)
 }
 
@@ -354,7 +338,7 @@ pub(crate) fn bar_span(grid_width: f32) -> (f32, f32) {
 mod tests {
     use super::*;
     use crate::search::tests::{feed, term_with_history, Quiet};
-    use alacritty_terminal::index::{Point as GridPoint, Side};
+    use alacritty_terminal::index::{Column, Point as GridPoint, Side};
     use alacritty_terminal::selection::{Selection, SelectionType};
 
     fn numbered(from: usize, to: usize) -> String {

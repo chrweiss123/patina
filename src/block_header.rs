@@ -5,13 +5,11 @@
 //! block under the pointer and for the selected block (see `blocks_app.rs`). It is an
 //! iced layer stacked over the terminal's canvas, so its buttons are real buttons.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use iced::widget::{button, container, mouse_area, row, space, text};
 use iced::{mouse, Alignment, Element, Length, Padding};
 
 use crate::blocks::{format_duration, HeaderInfo, State};
-use crate::clock::{fmt_hms, ClockZone};
+use crate::clock::ClockZone;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::menu::BlockOp;
@@ -33,7 +31,7 @@ pub enum Op {
 /// never reported its end) "12:03:04 · 3.4 s"; while it runs "running since 12:03:04". A
 /// start the wall clock never saw is left out.
 pub fn summary(info: &HeaderInfo, zone: ClockZone) -> String {
-    let time = info.started_wall.map(|at| clock_text(at, zone));
+    let time = info.started_wall.map(|at| zone.fmt_hms_at(at));
     if info.state == State::Running {
         return match time {
             Some(time) => fill(tr("running since {time}"), &[("time", &time)]),
@@ -48,12 +46,6 @@ pub fn summary(info: &HeaderInfo, zone: ClockZone) -> String {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ")
-}
-
-/// A wall-clock time as "12:03:04" in `zone`.
-fn clock_text(at: SystemTime, zone: ClockZone) -> String {
-    let unix = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    fmt_hms(unix, zone.offset(unix))
 }
 
 /// Side of the header's icon buttons.
@@ -178,7 +170,7 @@ pub fn layer<'a>(
 mod tests {
     use super::*;
     use crate::i18n::{set_language, Lang};
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     fn info(state: State, exit: Option<i32>, started: Option<u64>) -> HeaderInfo {
         HeaderInfo {

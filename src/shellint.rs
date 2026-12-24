@@ -219,14 +219,9 @@ pub fn plan(kind: Kind, program: &str, files: &Files, user_zdotdir: Option<&str>
 /// Where the generated files can go, best first: the runtime directory, then the state
 /// directory. Relative or missing values are not used.
 pub fn bases(runtime: Option<&str>, state: Option<&str>, home: Option<&str>) -> Vec<Base> {
-    let absolute = |value: Option<&str>| {
-        value
-            .filter(|v| Path::new(v).is_absolute())
-            .map(PathBuf::from)
-    };
-    let state =
-        absolute(state).or_else(|| absolute(home).map(|home| home.join(".local").join("state")));
-    let runtime = absolute(runtime).map(|path| Base {
+    let os = |value: Option<&str>| value.map(std::ffi::OsString::from);
+    let state = crate::session_state::state_home_from(os(state), os(home));
+    let runtime = crate::envpath::absolute(os(runtime)).map(|path| Base {
         path,
         runtime: true,
     });

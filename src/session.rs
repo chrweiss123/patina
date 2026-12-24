@@ -105,15 +105,23 @@ pub struct Signals {
     progress: Mutex<(Option<crate::progress::Progress>, bool)>,
 }
 
+impl Signals {
+    /// The progress and whether it changed (a panic elsewhere while it was held loses nothing
+    /// that matters here).
+    fn progress_slot(
+        &self,
+    ) -> std::sync::MutexGuard<'_, (Option<crate::progress::Progress>, bool)> {
+        self.progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
 impl Listener {
     /// A program reported its progress: kept for the GUI, which is woken if it changed.
     pub fn report_progress(&self, update: crate::progress::Update) {
         let changed = {
-            let mut slot = self
-                .signals
-                .progress
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut slot = self.signals.progress_slot();
             let next = update.apply(slot.0);
             let changed = next != slot.0;
             if changed {
@@ -527,13 +535,23 @@ impl Session {
     /// Whether any block of this session failed and no full-screen program has the screen
     /// (the keys that jump to failed commands apply).
     pub fn has_failed_blocks(&self) -> bool {
+        self.with_main_blocks(|_, blocks| blocks.has_failed())
+            .unwrap_or(false)
+    }
+
+    /// `ask` with the blocks brought up to date with the terminal; `None` while a full-screen
+    /// program has the screen.
+    fn with_main_blocks<R>(
+        &self,
+        ask: impl FnOnce(&Term<Listener>, &mut blocks::Blocks) -> R,
+    ) -> Option<R> {
         let term = self.term.lock();
         if term.mode().contains(TermMode::ALT_SCREEN) {
-            return false;
+            return None;
         }
         let mut blocks = blocks::lock(&self.blocks);
         blocks.sync(&term);
-        blocks.has_failed()
+        Some(ask(&term, &mut blocks))
     }
 
     /// Scrolls so that the previous or next prompt (relative to the first visible line)
@@ -587,23 +605,14 @@ impl Session {
 
     /// The newest block whose command finished, if no full-screen program has the screen.
     pub fn newest_finished_block(&self) -> Option<BlockId> {
-        let term = self.term.lock();
-        if term.mode().contains(TermMode::ALT_SCREEN) {
-            return None;
-        }
-        let mut blocks = blocks::lock(&self.blocks);
-        blocks.sync(&term);
-        blocks.newest_finished()
+        self.with_main_blocks(|_, blocks| blocks.newest_finished())
+            .flatten()
     }
 
     /// Whether the shell can take a command now as far as the screen shows: `None` while a
     /// full-screen program has it, else whether a prompt the shell integration marked waits.
     pub fn marked_prompt_waits(&self) -> Option<bool> {
-        let term = self.term.lock();
-        if term.mode().contains(TermMode::ALT_SCREEN) {
-            return None;
-        }
-        Some(blocks::lock(&self.blocks).open_prompt(&term).is_some())
+        self.with_main_blocks(|term, blocks| blocks.open_prompt(term).is_some())
     }
 
     /// The command of a block as typed (read from the grid).
@@ -744,22 +753,13 @@ impl Session {
     /// The progress a program reported, if it changed since the last call (`Some(None)`: it
     /// was cleared).
     pub fn take_progress(&self) -> Option<Option<crate::progress::Progress>> {
-        let mut slot = self
-            .signals
-            .progress
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut slot = self.signals.progress_slot();
         std::mem::take(&mut slot.1).then_some(slot.0)
     }
 
     /// Forgets the progress (the command ended, or the extra was switched off).
     pub fn clear_progress(&self) {
-        let mut slot = self
-            .signals
-            .progress
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *slot = (None, false);
+        *self.signals.progress_slot() = (None, false);
     }
 
     /// The name of the program in the foreground of the PTY when it is not the session's own
@@ -944,7 +944,6 @@ impl Session {
     /// hidden text (SGR 8) and image cells read as blanks. The lines are not cleaned (see
     /// `failures::clean_tail`).
     pub fn tail_lines(&self, max: usize) -> Vec<String> {
-        use alacritty_terminal::term::cell::Flags;
         // Bounds the walk up a wrapped line; the failures card shows 200 characters anyway.
         const MAX_ROWS_PER_LINE: i32 = 64;
 
@@ -953,9 +952,6 @@ impl Session {
         let top = grid.topmost_line().0;
         let bottom = grid.bottommost_line().0;
         let columns = grid.columns();
-        let last_cell_has = |line: i32, flag: Flags| {
-            columns > 0 && grid[Line(line)][Column(columns - 1)].flags.contains(flag)
-        };
         let mut line = grid.cursor.point.line.0.min(bottom);
         let mut blanks = grid.screen_lines();
         let mut rows = Vec::new();
@@ -964,18 +960,13 @@ impl Session {
             let mut start = line;
             while start > top
                 && line - start + 1 < MAX_ROWS_PER_LINE
-                && last_cell_has(start - 1, Flags::WRAPLINE)
+                && crate::search::wraps(grid, start - 1)
             {
                 start -= 1;
             }
             let mut joined = String::new();
             for row in start..=line {
-                let mut part = row_text(&grid[Line(row)], columns, true);
-                // A wide character that did not fit left a blank spacer at the end of the row.
-                if row < line && last_cell_has(row, Flags::LEADING_WIDE_CHAR_SPACER) {
-                    part.pop();
-                }
-                joined.push_str(&part);
+                joined.push_str(&row_text(&grid[Line(row)], columns, true));
             }
             // Only the whole line is trimmed: a blank at a wrap point stays.
             let text = joined.trim_end();
@@ -1018,9 +1009,10 @@ impl Session {
     }
 }
 
-/// The first `columns` cells of `row` as text (the halves of wide characters once, hidden and
-/// empty cells as blanks; with `blank_images` also the cells an image covers).
-fn row_text(
+/// The first `columns` cells of `row` as text (the halves of wide characters once, without the
+/// blank a wide character that did not fit leaves at the end of the row; hidden and empty cells
+/// as blanks; with `blank_images` also the cells an image covers).
+pub(crate) fn row_text(
     row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell>,
     columns: usize,
     blank_images: bool,
@@ -1029,7 +1021,11 @@ fn row_text(
 
     (0..columns)
         .map(|column| &row[Column(column)])
-        .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
+        .filter(|cell| {
+            !cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        })
         .map(|cell| {
             let hidden = cell.flags.contains(Flags::HIDDEN)
                 || (blank_images && crate::search::under_image(cell));
