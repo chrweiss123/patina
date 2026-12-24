@@ -14,7 +14,8 @@
 //! ```
 //!
 //! Like bash's `ignorespace`, a command that starts with a space is never kept; nor is an
-//! empty one or one longer than 4096 characters. A command sent to the same panes again
+//! empty one or one longer than 4096 characters, nor a line sent while one of its panes waits
+//! for a password (it is the password: see [`asks_secret`] and `Session::echo_hidden`). A command sent to the same panes again
 //! right after itself replaces its older entry. Turning the setting off deletes the file.
 //! The file holds only as many of the newest entries as fit into its size limit (the
 //! memory may keep more), so it can always be read again.
@@ -75,6 +76,38 @@ pub fn keepable(command: &str) -> bool {
         && !command.starts_with(' ')
         && command.chars().count() <= MAX_COMMAND_CHARS
         && !command.chars().any(|c| c.is_control() && c != '\t')
+}
+
+/// Longest prompt row [`asks_secret`] looks at, in characters.
+const MAX_PROMPT_CHARS: usize = 200;
+
+/// Whether `row`, the text of a pane's cursor row up to the cursor (see
+/// `Session::cursor_row_text`), is a prompt for a password: it ends with `:` and names a
+/// password, passphrase, passcode, PIN or secret, as `[sudo] password for chris:`,
+/// `chris@web01's password:`, `Enter passphrase for key '…':` or `[sudo] Passwort für chris:`
+/// do. A line sent there is the secret itself, so it is neither kept in the history nor
+/// compared. Best effort, for prompts on the far side of ssh, where the local terminal modes
+/// say nothing; a false match only leaves a command out of the history.
+pub fn asks_secret(row: &str) -> bool {
+    const WORDS: [&str; 7] = [
+        "password",
+        "passphrase",
+        "passcode",
+        "passwort",
+        "kennwort",
+        "pin",
+        "secret",
+    ];
+    let row = row.trim();
+    if !row.ends_with(':') || row.chars().count() > MAX_PROMPT_CHARS {
+        return false;
+    }
+    let lower = row.to_lowercase();
+    lower.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        WORDS
+            .iter()
+            .any(|known| word.starts_with(known) && (*known != "pin" || word == "pin"))
+    })
 }
 
 /// The pane labels as an entry keeps them: one line each, at most `MAX_HOSTS`.
@@ -316,9 +349,11 @@ impl History {
         }
     }
 
-    /// Switches the file on (it gets the entries kept now) or off (it is deleted, and the
-    /// memory keeps the 100 newest).
-    pub fn set_file(&mut self, on: bool) -> Option<String> {
+    /// Switches the file on (it gets the entries kept now) or off (the memory keeps the 100
+    /// newest, and the file is deleted when `tidy`). Like [`History::open`]: off without
+    /// `tidy` comes from a changed config file with problems, whose default "off" must not cost
+    /// a history the user chose to keep; it only stops writing.
+    pub fn set_file(&mut self, on: bool, tidy: bool) -> Option<String> {
         if on == self.file {
             return None;
         }
@@ -328,6 +363,9 @@ impl History {
             return self.save();
         }
         self.entries.truncate(self.cap());
+        if !tidy {
+            return None;
+        }
         let path = self.path.clone()?;
         remove(&path).err().map(|err| {
             log::warn!("could not delete the broadcast history file: {err}");
@@ -384,6 +422,44 @@ mod tests {
         assert!(!keepable("a\u{1b}[31m"));
         assert!(!keepable(&"x".repeat(MAX_COMMAND_CHARS + 1)));
         assert!(keepable(&"ä".repeat(MAX_COMMAND_CHARS)));
+    }
+
+    #[test]
+    fn password_prompts_are_recognised() {
+        for row in [
+            "[sudo] password for chris:",
+            "[sudo] password for chris: ",
+            "chris@web01's password:",
+            "Password for chris@laptop:",
+            "Password:",
+            "Enter passphrase for key '/home/c/.ssh/id_ed25519':",
+            "[sudo] Passwort für chris:",
+            "Enter PIN for 'PIV Card':",
+            "(current) UNIX password:",
+            "Retype new password:",
+            "Vault passwords:",
+            "Kennwort:",
+        ] {
+            assert!(asks_secret(row), "{row}");
+        }
+        for row in [
+            "",
+            "$",
+            "chris@laptop:~$",
+            "root@db-live-01:~#",
+            "password: $",
+            "Username:",
+            "Pinned:",
+            "Spinning up:",
+            "Login incorrect",
+            "Password changed.",
+        ] {
+            assert!(!asks_secret(row), "{row}");
+        }
+        assert!(!asks_secret(&format!(
+            "{} password:",
+            "x".repeat(MAX_PROMPT_CHARS)
+        )));
 
         let mut history = History::default();
         assert_eq!(history.record(1, " ls", hosts(&["a"]), 1), (false, None));
@@ -477,7 +553,7 @@ mod tests {
         history.record(1, "uptime", hosts(&["web01"]), 1);
         assert!(!path.exists());
         // On: the entries kept now are written, readable only by the user.
-        assert_eq!(history.set_file(true), None);
+        assert_eq!(history.set_file(true, true), None);
         assert!(path.exists());
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(path.parent().unwrap()), 0o700);
@@ -489,7 +565,7 @@ mod tests {
         assert!(notices.is_empty());
         assert_eq!(commands(&again), ["df -h", "uptime"]);
         // Off deletes the file; the memory stays.
-        assert_eq!(history.set_file(false), None);
+        assert_eq!(history.set_file(false, true), None);
         assert!(!path.exists());
         assert_eq!(history.len(), 2);
         // A file left from before is deleted when the setting is off at start, but not
@@ -560,7 +636,7 @@ mod tests {
             history.record(n as u64, &format!("c{n}"), Vec::new(), 1);
         }
         assert_eq!(history.len(), FILE_ENTRIES);
-        history.set_file(false);
+        history.set_file(false, true);
         assert_eq!(history.len(), MEMORY_ENTRIES);
     }
 }

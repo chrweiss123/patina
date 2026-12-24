@@ -291,22 +291,47 @@ impl App {
     /// every frame, so it does not look at the panes' processes: opened for a live host, or
     /// its host or the host its prompt shows matches the live pattern.
     pub(crate) fn live_targets(&self, targets: &[PaneId]) -> usize {
-        let pattern = &self.settings.broadcast.live_pattern;
         targets
             .iter()
             .filter_map(|id| self.any_pane(*id))
-            .filter(|pane| {
-                pane.live
-                    || pane
-                        .host
-                        .as_deref()
-                        .is_some_and(|host| guard::is_live(host, pattern))
-                    || pane
-                        .prompt
-                        .current()
-                        .is_some_and(|identity| guard::is_live(&identity.host, pattern))
-            })
+            .filter(|pane| self.looks_live(pane))
             .count()
+    }
+
+    /// Whether `pane` looks live without asking its processes: it was opened for a live host,
+    /// or its host or the host its prompt shows matches the live pattern.
+    fn looks_live(&self, pane: &Pane) -> bool {
+        let pattern = &self.settings.broadcast.live_pattern;
+        pane.live
+            || pane
+                .host
+                .as_deref()
+                .is_some_and(|host| guard::is_live(host, pattern))
+            || pane
+                .prompt
+                .current()
+                .is_some_and(|identity| guard::is_live(&identity.host, pattern))
+    }
+
+    /// Whether the live host guard asks before a dangerous command reaches `pane`: whenever
+    /// Patina shows it as live (the red count of the input line, the LIVE mark of the menu and
+    /// the selection), so what `looks_live` says, or the ssh/tsh started in its shell goes to a
+    /// live host.
+    pub(crate) fn guard_live(&self, pane: &Pane) -> bool {
+        self.looks_live(pane) || self.runs_live_connection(pane)
+    }
+
+    /// Whether the ssh/tsh in the foreground of a shell pane (one not opened for a host) goes to
+    /// a live host. Reads `/proc`: asked only when a dangerous command was found.
+    fn runs_live_connection(&self, pane: &Pane) -> bool {
+        pane.host.is_none()
+            && pane
+                .session
+                .foreground_command()
+                .and_then(|argv| crate::picker::seen_connection(&argv))
+                .is_some_and(|seen| {
+                    guard::is_live(&seen.host, &self.settings.broadcast.live_pattern)
+                })
     }
 
     /// What the pattern filter of the selection knows about `pane` (of `tab`).
@@ -802,11 +827,12 @@ impl App {
             broadcast_save::Outcome::Cancel => self.w.broadcast_card = None,
             broadcast_save::Outcome::Save(selection) => {
                 let name = crate::hosts::printable(&selection.name);
-                match self.selections.upsert(selection) {
+                let result = self.selections.upsert(selection);
+                self.selection_notices();
+                match result {
                     Ok(()) => {
                         self.w.broadcast_card = None;
                         self.show_toast(fill(tr("Saved “{name}”."), &[("name", &name)]));
-                        self.selections_changed();
                     }
                     Err(err) => {
                         if let Some(Card::Save(card)) = &mut self.w.broadcast_card {
@@ -814,6 +840,8 @@ impl App {
                         }
                     }
                 }
+                // Saved, or the file was read again.
+                self.selections_changed();
             }
         }
     }
@@ -826,6 +854,14 @@ impl App {
         }
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.selections.show(&self.selections.list);
+        }
+    }
+
+    /// Shows what the store has to say about the last change (a backup it made, the file it
+    /// read again).
+    fn selection_notices(&mut self) {
+        for notice in self.selections.take_notices() {
+            self.add_notice(notice);
         }
     }
 
@@ -848,6 +884,7 @@ impl App {
         match request {
             settings_selections::Request::Selections(list) => {
                 let result = self.selections.put(list);
+                self.selection_notices();
                 if let Some(dialog) = &mut self.settings_dialog {
                     dialog.selections.saved(result, &self.selections.list);
                 }
@@ -863,6 +900,19 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Whether one of `targets` (in any window) waits for a password: its terminal modes say so
+    /// (`Session::echo_hidden`, a local `sudo` or ssh's own prompt), or its cursor row is a
+    /// password prompt (`broadcast_history::asks_secret`, also `sudo` on the far side of ssh).
+    pub(crate) fn waits_for_secret(&self, targets: &[PaneId]) -> bool {
+        targets
+            .iter()
+            .filter_map(|id| self.any_pane(*id))
+            .any(|pane| {
+                pane.session.echo_hidden()
+                    || broadcast_history::asks_secret(&pane.session.cursor_row_text())
+            })
     }
 
     /// Keeps a command of the input line in the broadcast history, once it reached `reached`
@@ -887,10 +937,11 @@ impl App {
     }
 
     /// Follows the setting "Keep the broadcast history after a restart": writes the file when
-    /// it is switched on, deletes it when it is switched off.
-    pub(crate) fn sync_history_file(&mut self) {
+    /// it is switched on, deletes it when it is switched off (only stops writing it without
+    /// `tidy`: see `broadcast_history::History::set_file`).
+    pub(crate) fn sync_history_file(&mut self, tidy: bool) {
         let on = self.settings.broadcast.history_file;
-        if let Some(error) = self.broadcast_history.set_file(on) {
+        if let Some(error) = self.broadcast_history.set_file(on, tidy) {
             self.add_notice(error);
         }
     }
@@ -1682,6 +1733,43 @@ mod tests {
     }
 
     #[test]
+    fn the_guard_asks_for_a_shell_pane_whose_prompt_shows_a_live_host() {
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        let _ = app.toggle_input_line();
+        assert!(wait_for_row(&app, &ids, "$"), "{}", screen(&app, ids[0]));
+        // `ssh db-live-01` typed in a plain shell: its prompt is all Patina knows.
+        {
+            let pane = app.any_pane_mut(ids[0]).unwrap();
+            crate::blocks::tests::feed_session(&pane.session, "\r\nroot@db-live-01:~# ");
+            let term = pane.session.term.lock();
+            pane.prompt.refresh(&term, pane.session.blocks());
+        }
+        let pane = app.any_pane(ids[0]).unwrap();
+        assert!(!pane.live && pane.host.is_none());
+        assert!(app.guard_live(pane));
+        assert!(!app.guard_live(app.any_pane(ids[1]).unwrap()));
+        let tab = app.tab().id;
+        let targets = app.input_targets(Origin::InputLine(tab));
+        assert_eq!(app.live_targets(&targets), 1, "the input bar says 1 live");
+        // The guard agrees with the red count: the input line asks.
+        submit(&mut app, "rm -rf /tmp/patina-guard-prompt");
+        let pending = app.w.pending_run.clone().expect("asks first");
+        assert_eq!(pending.warning.hosts, [format!("#{}", ids[0])]);
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        // Typed keys ask too; a harmless command does not.
+        let _ = app.broadcast_send(
+            b"rm -rf /tmp/patina-guard-typed\r".to_vec(),
+            Origin::Typed(ids[0]),
+        );
+        assert!(app.w.pending_run.is_some());
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        submit(&mut app, "uptime");
+        assert!(app.w.pending_run.is_none());
+    }
+
+    #[test]
     fn the_live_confirmation_names_a_live_pane_of_another_window() {
         use iced::keyboard::key::Named;
         let (mut app, first, second, [a, b, _], _) = ring_over_two_windows();
@@ -1906,6 +1994,80 @@ mod tests {
         type_into(&mut app, "echo again-$((3+3))");
         named(&mut app, Named::Enter);
         assert!(wait_for(&app, &[a, b], "again-6"), "{}", screen(&app, a));
+    }
+
+    #[test]
+    fn the_input_line_keeps_a_command_that_a_question_in_another_window_holds() {
+        use iced::keyboard::key::Named;
+        let (mut app, first, second, [a, b, _], _) = ring_over_two_windows();
+        let live = app.any_pane_mut(b).unwrap();
+        live.live = true;
+        live.host = Some("dns-live-02".into());
+        let _ = app.toggle_input_line();
+        send_line(&mut app, "rm -rf /tmp/patina-held-none");
+        assert!(app.w.pending_run.is_some(), "asks in the first window");
+        // The second window's input line over the same broadcast: Enter sends nothing and the
+        // command stays in the field.
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let _ = app.toggle_input_line();
+        let typed = "echo kept-$((4+5))";
+        send_line(&mut app, typed);
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("A question about these panes is open in another window.")
+        );
+        let value = |app: &App| app.tab().input_line.as_ref().map(|line| line.value.clone());
+        assert_eq!(value(&app).as_deref(), Some(typed));
+        assert!(history(&app).is_empty());
+        // Once the question is answered, Enter sends it and empties the field.
+        app.make_current(first);
+        assert!(app.make_acting(first));
+        named(&mut app, Named::Escape);
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(wait_for(&app, &[a, b], "kept-9"), "{}", screen(&app, a));
+        assert_eq!(value(&app).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn run_sends_nothing_when_a_pane_left_the_broadcast_while_the_question_was_open() {
+        let (mut app, first, second, [a, b, _], _) = ring_over_two_windows();
+        let live = app.any_pane_mut(b).unwrap();
+        live.live = true;
+        live.host = Some("dns-live-02".into());
+        let _ = app.toggle_input_line();
+        let line = "echo gone-$((2*4)); rm -rf /tmp/patina-left-none";
+        send_line(&mut app, line);
+        assert!(app.w.pending_run.is_some(), "asks in the first window");
+        // In the second window the live pane is taken out of the broadcast.
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(b)));
+        app.make_current(first);
+        assert!(app.make_acting(first));
+        let _ = app.update(Message::Guard(guard::Msg::Run));
+        assert!(app.w.pending_run.is_none());
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("The broadcast changed while the question was open; nothing was sent.")
+        );
+        assert!(silent(&app, &[a, b], "gone-8"));
+        assert!(history(&app).is_empty());
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some(line),
+            "the line keeps the command"
+        );
+        // Sent again it goes to the panes that receive now: no live one, no question.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(app.w.pending_run.is_none());
+        assert!(wait_for(&app, &[a], "gone-8"), "{}", screen(&app, a));
+        assert!(silent(&app, &[b], "gone-8"));
     }
 
     #[test]
@@ -2160,7 +2322,7 @@ mod tests {
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice == "1 saved broadcast selection could not be read."));
+            .any(|notice| notice.starts_with("1 saved broadcast selection could not be read.")));
     }
 
     #[test]
@@ -2246,6 +2408,89 @@ mod tests {
         let _ = app.broadcast_send(b"echo typed\r".to_vec(), Origin::Typed(ids[1]));
         let _ = app.broadcast_send(b"echo pasted\n".to_vec(), Origin::Paste(ids[1]));
         assert_eq!(history(&app).len(), 2);
+    }
+
+    /// Waits until the cursor row of every pane of `ids` reads `row`.
+    fn wait_for_row(app: &App, ids: &[PaneId], row: &str) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            if ids
+                .iter()
+                .all(|id| app.any_pane(*id).unwrap().session.cursor_row_text() == row)
+            {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn a_line_for_a_password_prompt_is_neither_kept_nor_compared() {
+        let mut app = app();
+        app.settings.broadcast.compare_outputs = true;
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        let _ = app.toggle_input_line();
+        assert!(wait_for_row(&app, &ids, "$"), "{}", screen(&app, ids[1]));
+        // One pane shows sudo's prompt on the far side of ssh: only its text tells.
+        let session = &app.any_pane(ids[0]).unwrap().session;
+        crate::blocks::tests::feed_session(session, "\r\n[sudo] password for chris: ");
+        assert!(app.waits_for_secret(&ids));
+        assert!(!app.waits_for_secret(&ids[1..]));
+        submit(&mut app, "S3cret-pw");
+        assert!(history(&app).is_empty());
+        assert!(app.compare.run.is_none());
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some(""),
+            "it was sent"
+        );
+        // Back at the prompt the next command is kept again.
+        assert!(wait_for_row(&app, &ids, "$"), "{}", screen(&app, ids[0]));
+        submit(&mut app, "echo pw-$((6*7))");
+        assert_eq!(history(&app), ["echo pw-$((6*7))"]);
+    }
+
+    #[test]
+    fn a_program_that_reads_without_echo_counts_as_a_password_prompt() {
+        let mut app = app();
+        let members = vec![crate::group::Member {
+            title: "sudo".to_owned(),
+            program: crate::test_env::sh(),
+            args: vec![
+                "-c".to_owned(),
+                "stty -echo; echo ready-pw; sleep 30".to_owned(),
+            ],
+            live: false,
+            host: None,
+            launch: None,
+        }];
+        let _ = app.open_group(
+            "PW".to_owned(),
+            members,
+            crate::group::DEFAULT_PER_TAB,
+            crate::group::Layout::Distributed,
+            false,
+        );
+        let ids = tab_pane_ids(app.tab());
+        assert_eq!(ids.len(), 1);
+        assert!(wait_for(&app, &ids, "ready-pw"), "{}", screen(&app, ids[0]));
+        let session = &app.any_pane(ids[0]).unwrap().session;
+        // The text says nothing; the terminal modes do (echo off, line editing on).
+        assert!(!broadcast_history::asks_secret(&session.cursor_row_text()));
+        assert!(session.echo_hidden());
+        let _ = app.toggle_input_line();
+        submit(&mut app, "S3cret-pw");
+        assert!(history(&app).is_empty());
+        // A shell at its prompt does not hide what is typed.
+        let plain = self::app();
+        let id = plain.focused().id;
+        assert!(wait_for_row(&plain, &[id], "$"));
+        assert!(!plain.any_pane(id).unwrap().session.echo_hidden());
     }
 
     #[test]

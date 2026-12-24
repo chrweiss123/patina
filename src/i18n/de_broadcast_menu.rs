@@ -251,4 +251,25 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Copy as text", "Als Text kopieren"),
     ("Host names only", "Nur Hostnamen"),
     ("Result copied.", "Ergebnis kopiert."),
+    // Bughunt: the live host question and the saved selections.
+    (
+        "The broadcast changed while the question was open; nothing was sent.",
+        "Der Broadcast hat sich geändert, während die Frage offen war; nichts wurde gesendet.",
+    ),
+    (
+        "Before the selections are saved again, the file is copied to {path}.",
+        "Bevor die Auswahlen wieder gespeichert werden, wird die Datei nach {path} kopiert.",
+    ),
+    (
+        "The broadcast selections file had entries Patina could not read; the previous version was saved as {path}.",
+        "Die Datei der Broadcast-Auswahlen hatte Einträge, die Patina nicht lesen konnte; die vorherige Fassung wurde als {path} gesichert.",
+    ),
+    (
+        "the file has entries Patina could not read, and {path} already holds an earlier backup; correct the file or move the backup away",
+        "die Datei hat Einträge, die Patina nicht lesen konnte, und {path} enthält schon eine frühere Sicherung; korrigiere die Datei oder verschiebe die Sicherung",
+    ),
+    (
+        "the file was changed on disk and has been read again; repeat your change",
+        "die Datei wurde auf der Platte geändert und neu eingelesen; wiederhole deine Änderung",
+    ),
 ];

@@ -4286,7 +4286,7 @@ impl App {
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
         self.sync_meter();
-        self.sync_history_file();
+        self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
         let size = self.settings.appearance.font_size;
@@ -4552,6 +4552,11 @@ impl App {
                 let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
                 self.settings.layouts.list = layouts;
+                // A value the file lost to a problem falls back to its default: the history
+                // file then only stops being written (`apply_settings` changes nothing more).
+                if !self.config_notices.is_empty() {
+                    self.sync_history_file(false);
+                }
                 if self.follow_profile_renames(&old.profiles.list) {
                     let _ = self.save_layouts();
                 }
@@ -6906,15 +6911,21 @@ impl App {
     /// arrives while the confirmation is open is dropped, also from another window
     /// for the panes it holds back.
     fn broadcast_send(&mut self, bytes: Vec<u8>, origin: Origin) -> Task<Message> {
+        self.send_input(&bytes, origin);
+        Task::none()
+    }
+
+    /// [`App::broadcast_send`]; whether the input went out (it was not held back or dropped).
+    fn send_input(&mut self, bytes: &[u8], origin: Origin) -> bool {
         if self.w.pending_run.is_some() {
-            return Task::none();
+            return false;
         }
         let targets = self.input_targets(origin);
-        if self.held_elsewhere(&targets) || self.guard_hold(&targets, &bytes, origin) {
-            return Task::none();
+        if self.held_elsewhere(&targets) || self.guard_hold(&targets, bytes, origin) {
+            return false;
         }
-        self.deliver(&targets, &bytes, origin);
-        Task::none()
+        self.deliver(&targets, bytes, origin);
+        true
     }
 
     /// Writes input to the given panes (in any window), without any checks. Each pane's line
@@ -6925,8 +6936,10 @@ impl App {
         let watch_prompts =
             self.settings.notifications.enabled && self.settings.terminal.highlight_user_host;
         let now = Instant::now();
+        // A line for a password prompt is the password: it is neither compared nor kept.
+        let secret = input_line && self.waits_for_secret(targets);
         // The comparison of the outputs starts before anything is written.
-        if input_line {
+        if input_line && !secret {
             self.start_compare(targets, bytes, origin);
         }
         let mut reached = Vec::new();
@@ -6986,7 +6999,7 @@ impl App {
             pane.cache.clear();
         }
         // The input line's commands go into the broadcast history once they really went out.
-        if input_line {
+        if input_line && !secret {
             self.remember_command(&reached, bytes);
         }
     }
@@ -7015,8 +7028,8 @@ impl App {
     /// - a paste: the pane's line followed by the pasted lines up to the last
     ///   line break (text after it does not run until Enter, which is checked then).
     ///
-    /// Panes that are not live, and panes showing a full-screen program, are
-    /// never checked.
+    /// Panes the guard does not count as live (see `guard_live`: the same panes Patina shows
+    /// as live), and panes showing a full-screen program, never ask.
     fn live_warning(
         &self,
         targets: &[PaneId],
@@ -7035,11 +7048,10 @@ impl App {
             let Some(pane) = self.any_pane(*id) else {
                 continue;
             };
-            if !pane.live
-                || pane
-                    .session
-                    .mode()
-                    .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+            if pane
+                .session
+                .mode()
+                .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
             {
                 continue;
             }
@@ -7076,6 +7088,10 @@ impl App {
             else {
                 continue;
             };
+            // Checked after the command: it may read the pane's processes.
+            if !self.guard_live(pane) {
+                continue;
+            }
             found.get_or_insert(hit);
             uncertain |= pane.line.uncertain() && !matches!(origin, Origin::InputLine(_));
             hosts.push(Self::pane_label(pane));
@@ -7197,14 +7213,26 @@ impl App {
     /// panes it was going to; "Cancel" drops all of it. For typing that is the
     /// key with the Enter, so the command stays unsent on the shell's line; the
     /// input line keeps its text.
+    ///
+    /// Other windows stay usable while the question is open: if one of its panes has left the
+    /// broadcast meanwhile (taken out, the broadcast stopped), the question no longer says
+    /// where the input would go, and "Run" cancels with a hint instead.
     fn guard_message(&mut self, message: guard::Msg) -> Task<Message> {
         let Some(pending) = self.w.pending_run.take() else {
             return Task::none();
         };
-        if message == guard::Msg::Run {
+        let mut run = message == guard::Msg::Run;
+        if run && self.targets_left(&pending) {
+            run = false;
+            self.show_toast(
+                tr("The broadcast changed while the question was open; nothing was sent.")
+                    .to_owned(),
+            );
+        }
+        if run {
             self.deliver(&pending.targets, &pending.bytes, pending.origin);
         }
-        self.plugin_answered(&pending, message == guard::Msg::Run);
+        self.plugin_answered(&pending, run);
         let Origin::InputLine(tab) = pending.origin else {
             return Task::none();
         };
@@ -7214,7 +7242,7 @@ impl App {
         else {
             return Task::none();
         };
-        if message == guard::Msg::Run {
+        if run {
             line.value.clear();
         }
         let id = line.id.clone();
@@ -7223,6 +7251,19 @@ impl App {
         }
         self.w.input_line_focused = true;
         iced::widget::operation::focus(id)
+    }
+
+    /// Whether a running pane the held input was going to would no longer get input from its
+    /// origin now (see `guard_message`). Panes that ended meanwhile do not count: nothing is
+    /// written to them anyway.
+    fn targets_left(&self, pending: &guard::PendingRun) -> bool {
+        let now = self.input_targets(pending.origin);
+        pending.targets.iter().any(|id| {
+            !now.contains(id)
+                && self
+                    .any_pane(*id)
+                    .is_some_and(|pane| pane.status.is_running())
+        })
     }
 
     /// Evaluates `live` again for every pane with a host, after the live
@@ -7392,14 +7433,14 @@ impl App {
                     return Task::none();
                 };
                 let bytes = broadcast::input_line_bytes(&line.value);
-                let task = self.broadcast_send(bytes, Origin::InputLine(id));
-                // Held back for confirmation: the text stays until "Run".
-                if self.w.pending_run.is_none() {
+                // Held back for confirmation (the text stays until "Run") or by a question in
+                // another window (it stays to be sent again): only sent text leaves the line.
+                if self.send_input(&bytes, Origin::InputLine(id)) {
                     if let Some(line) = self.tab_mut().input_line.as_mut() {
                         line.value.clear();
                     }
                 }
-                return task;
+                return Task::none();
             }
             broadcast::Msg::ConfirmPaste => {
                 if let Some(pending) = self.w.pending_paste.take() {
@@ -12316,6 +12357,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_reload_with_problems_never_deletes_the_broadcast_history_file() {
+        let dir = temp_dir("historyreload");
+        let path = dir.join("patina").join("config.toml");
+        let history = dir.join("state").join(broadcast_history::FILE_NAME);
+        let mut app = app_with_config(&dir);
+        app.broadcast_history =
+            broadcast_history::History::open(Some(history.clone()), false, true).0;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "[broadcast]\nhistory_file = true\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(app.settings.broadcast.history_file);
+        let _ = app.toggle_input_line();
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("uptime".into())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(history.exists());
+        // A broken section header: the key is lost, the setting falls back to "off", and the
+        // file the user chose to keep stays (it is no longer written).
+        std::fs::write(
+            &path,
+            "[broadcst]\nhistory_file = true\n[appearance]\nfont_size = 15\n",
+        )
+        .unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(!app.settings.broadcast.history_file);
+        assert!(!app.notices.is_empty());
+        assert!(history.exists(), "the history file is kept");
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("w".into())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(!std::fs::read_to_string(&history).unwrap().contains("\"w\""));
+        // Fixed: written again; switched off on purpose: deleted.
+        std::fs::write(&path, "[broadcast]\nhistory_file = true\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(std::fs::read_to_string(&history).unwrap().contains("\"w\""));
+        std::fs::write(&path, "[broadcast]\nhistory_file = false\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(!history.exists());
+    }
+
     /// A save never overwrites a hand edit that the poll has not seen yet: the file is loaded instead and
     /// the user is asked to repeat the change.
     #[test]
@@ -13998,8 +14078,11 @@ mod tests {
         let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
         assert!(app.w.pending_run.is_none());
         assert!(wait_for_all(&app, &ids, "ok-5"));
-        // Without live panes a dangerous line never asks.
-        app.pane_mut(ids[0]).unwrap().live = false;
+        // Without live panes a dangerous line never asks (a host that matches the live
+        // pattern counts as live).
+        let pane = app.pane_mut(ids[0]).unwrap();
+        pane.live = false;
+        pane.host = Some("dns-01".to_owned());
         let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
             "echo nl-$((3+4)); rm -rf /tmp/patina-guard-none".to_owned(),
         )));
@@ -14094,6 +14177,7 @@ mod tests {
         ctrl_c(&mut app);
         // A pane that is not live never asks.
         app.focused_mut().live = false;
+        app.focused_mut().host = None;
         type_text(
             &mut app,
             "echo nolive-$((6+6)); rm -rf /tmp/patina-guard-none",
@@ -18989,6 +19073,7 @@ mod tests {
         assert!(app.w.pending_run.is_none());
         assert!(wait_for(&app, "fine-16"), "{}", screen(&app));
         app.focused_mut().live = false;
+        app.focused_mut().host = None;
         let _ = insert(&mut app, "Danger");
         assert!(app.w.pending_run.is_none());
         assert!(wait_for(&app, "lv-27"));

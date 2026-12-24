@@ -528,9 +528,11 @@ nothing connects.
 User and host must pass the same checks as hosts Patina connects to, and are
 length-limited. A program can print something that looks like a prompt, or
 set a mid-grey terminal background on which the colours fade, so the label
-is a hint, not a proof; the header row keeps its colours. Red after a typed
-`ssh` is a colour only: the confirmation before dangerous commands applies
-only to panes opened as live hosts (from the host list).
+is a hint, not a proof; the header row keeps its colours. The confirmation
+before dangerous commands follows what Patina shows as live: after a typed
+`ssh db-live-01` the red prompt host (or the ssh in the shell) makes the pane
+ask like one opened as a live host, the same panes the input line counts as
+live in red.
 
 ## Images
 
@@ -991,13 +993,21 @@ patterns. Nothing is connected: hosts without an open pane are only counted
 "Saved broadcast selections" adds, edits and deletes them. They live in
 `~/.config/patina/broadcast-selections.json` (readable only by you, at most
 1 MiB: a change that would make it larger is refused); a file Patina cannot
-read is never overwritten.
+read is never overwritten. A file with entries Patina had to leave out is
+copied to `broadcast-selections.json.bak` before the next save rewrites it,
+and a hand edit Patina has not read yet is read instead of overwritten
+(repeat your change then).
 
 The broadcast history keeps the commands you send with the input line, with
 their time and the hosts they went to, never their output. Keystrokes typed
 into panes, pastes and snippets are not kept, and neither is a command that
 starts with a space (as with bash's `ignorespace`) or one that the live host
-question cancelled. "Recent commands" in the broadcast menu shows the five
+question cancelled. A line sent while one of its panes waits for a password
+is the password: it is never kept and its outputs are not compared. Patina
+sees that when the pane's program reads without echo (a local `sudo`, `su`,
+ssh's own prompt) or when the line the cursor stands on asks for one
+(`[sudo] password for chris:`, `web01's password:`, `Enter passphrase…:`,
+also on the far side of ssh, where only that text tells). "Recent commands" in the broadcast menu shows the five
 newest ("uptime · 19:49 · 6 hosts"), the palette all of them ("Broadcast
 history: uptime"). Choosing one puts it into the input line of the tab
 (opening it, and with it a broadcast over the tab, if needed); it is never
@@ -1908,8 +1918,11 @@ the terminal, and a red dot in front of the tab title. When
 Before a command from `confirm_commands` runs on a live host, Patina asks:
 "Run “rm -rf /tmp/x” on 2 live hosts?", with up to five host names. This
 also applies with broadcast off (a single live pane), and when a broadcast
-mixes live and other panes (one question for all). Panes that are not live
-never ask. Rules are compared word by word after stripping `sudo`, `env`,
+mixes live and other panes (one question for all). A pane counts as live
+when Patina shows it as live: opened as a live host, or its host, the
+ssh/tsh started in its shell or the host its prompt shows matches the
+pattern (the red label, the LIVE mark, the red count of the input line).
+Other panes never ask. Rules are compared word by word after stripping `sudo`, `env`,
 `nohup` and similar; options may come in any order or bundled (`rm -rf` also
 catches `rm -fr`, `rm -r -f`, `rm --recursive --force`), and every command of
 a line joined with `;`, `&&`, `|` and so on is checked.

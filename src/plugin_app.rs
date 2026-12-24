@@ -1346,7 +1346,7 @@ impl App {
         // The targets can be in any window: the question names all of them.
         let live = targets
             .iter()
-            .any(|id| self.any_pane(*id).is_some_and(|pane| pane.live));
+            .any(|id| self.any_pane(*id).is_some_and(|pane| self.guard_live(pane)));
         if live || targets.len() > 1 {
             let hosts = targets
                 .iter()
