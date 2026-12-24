@@ -23,11 +23,12 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::plugin::actlog::Entry;
-use crate::plugin::secret::SecretText;
+use crate::plugin::secret::{SecretError, SecretText};
 use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
 use crate::settings_pages::{
-    button_of, error_hint, muted, page, section, setting, switch, switch_with,
+    button_of, error_hint, field_button, muted, page, path_field_padding_y, path_row, section,
+    setting, switch, switch_with,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
@@ -301,6 +302,10 @@ pub struct State {
     pub data: Snapshot,
 }
 
+/// The review's choices when there is no review.
+static NO_RIGHTS: BTreeSet<Right> = BTreeSet::new();
+static NO_NAMES: BTreeSet<String> = BTreeSet::new();
+
 impl State {
     /// A new review arrived: its defaults apply, nothing is acknowledged.
     pub fn review_opened(&mut self) {
@@ -334,36 +339,36 @@ impl State {
     }
 
     /// The rights switched on in the review.
-    pub fn review_rights(&self) -> BTreeSet<Right> {
+    pub fn review_rights(&self) -> &BTreeSet<Right> {
         match (&self.granted, &self.data.review) {
-            (Some(granted), _) => granted.clone(),
-            (None, Some(review)) => review.defaults.clone(),
-            (None, None) => BTreeSet::new(),
+            (Some(granted), _) => granted,
+            (None, Some(review)) => &review.defaults,
+            (None, None) => &NO_RIGHTS,
         }
     }
 
     /// The servers approved in the review.
-    pub fn review_hosts(&self) -> BTreeSet<String> {
+    pub fn review_hosts(&self) -> &BTreeSet<String> {
         match (&self.granted_hosts, &self.data.review) {
-            (Some(hosts), _) => hosts.clone(),
-            (None, Some(review)) => review.default_hosts.clone(),
-            (None, None) => BTreeSet::new(),
+            (Some(hosts), _) => hosts,
+            (None, Some(review)) => &review.default_hosts,
+            (None, None) => &NO_NAMES,
         }
     }
 
     /// The channels to read approved in the review.
-    pub fn review_reads(&self) -> BTreeSet<String> {
+    pub fn review_reads(&self) -> &BTreeSet<String> {
         match (&self.granted_reads, &self.data.review) {
-            (Some(reads), _) => reads.clone(),
-            (None, Some(review)) => review.default_reads.clone(),
-            (None, None) => BTreeSet::new(),
+            (Some(reads), _) => reads,
+            (None, Some(review)) => &review.default_reads,
+            (None, None) => &NO_NAMES,
         }
     }
 
     /// What the plugin of the review could do with the choices so far (the network right with
     /// any approved server, the right to read channels with any approved channel).
     fn review_effective(&self) -> BTreeSet<Right> {
-        let mut rights = self.review_rights();
+        let mut rights = self.review_rights().clone();
         rights.remove(&Right::Network);
         rights.remove(&Right::ChannelRead);
         if !self.review_hosts().is_empty() {
@@ -411,7 +416,7 @@ impl State {
             }
             Msg::Load => {
                 let home = std::env::var_os("HOME").map(PathBuf::from);
-                match file_path(&self.path, home.as_deref()) {
+                match crate::profiles::typed_path(&self.path, home.as_deref()) {
                     Some(path) => {
                         self.path_error = None;
                         Some(Request::Inspect(path))
@@ -428,13 +433,7 @@ impl State {
                 if on && !(switchable(right) && review.rights.contains(&right)) {
                     return None;
                 }
-                let mut granted = self.review_rights();
-                if on {
-                    granted.insert(right);
-                } else {
-                    granted.remove(&right);
-                }
-                self.granted = Some(granted);
+                self.granted = Some(toggled(self.review_rights(), right, on));
                 None
             }
             Msg::ReviewHost(host, on) => {
@@ -442,13 +441,7 @@ impl State {
                 if on && !review.hosts.contains(&host) {
                     return None;
                 }
-                let mut hosts = self.review_hosts();
-                if on {
-                    hosts.insert(host);
-                } else {
-                    hosts.remove(&host);
-                }
-                self.granted_hosts = Some(hosts);
+                self.granted_hosts = Some(toggled(self.review_hosts(), host, on));
                 None
             }
             Msg::ReviewRead(channel, on) => {
@@ -456,13 +449,7 @@ impl State {
                 if on && !review.reads.iter().any(|read| read.channel == channel) {
                     return None;
                 }
-                let mut reads = self.review_reads();
-                if on {
-                    reads.insert(channel);
-                } else {
-                    reads.remove(&channel);
-                }
-                self.granted_reads = Some(reads);
+                self.granted_reads = Some(toggled(self.review_reads(), channel, on));
                 None
             }
             Msg::ReviewTrust(on) => {
@@ -475,9 +462,9 @@ impl State {
                 }
                 let name = self.data.review.as_ref().map(|review| review.name.clone());
                 let request = Request::Install {
-                    rights: self.review_rights(),
-                    hosts: self.review_hosts(),
-                    reads: self.review_reads(),
+                    rights: self.review_rights().clone(),
+                    hosts: self.review_hosts().clone(),
+                    reads: self.review_reads().clone(),
                     acknowledged: self.acknowledged,
                 };
                 self.review_opened();
@@ -594,14 +581,15 @@ impl State {
     }
 }
 
-/// The plugin file the path field names: `~/` is the home folder, other relative paths are
-/// refused (the working folder of a terminal emulator means nothing to the user).
-pub fn file_path(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
-    let typed = typed.trim();
-    if typed.is_empty() {
-        return None;
+/// `set` with `item` switched on or off.
+fn toggled<T: Ord + Clone>(set: &BTreeSet<T>, item: T, on: bool) -> BTreeSet<T> {
+    let mut set = set.clone();
+    if on {
+        set.insert(item);
+    } else {
+        set.remove(&item);
     }
-    crate::profiles::expand_home(typed, home)
+    set
 }
 
 /// Whether a dropped file is a plugin file (by its name).
@@ -630,40 +618,9 @@ fn action_button<'a>(label: &str, on_press: Option<Msg>, kind: ButtonKind) -> El
     button_of(label, kind, on_press.map(msg))
 }
 
-/// Line height of a text input as a multiple of its font size (iced's default).
-const INPUT_LINE_HEIGHT: f32 = 1.3;
-
-/// Vertical padding of the path field, so that it is exactly as high as the button next to it
-/// (`dim::control_height()`).
-fn path_field_padding_y() -> f32 {
-    ((dim::control_height() - dim::font_ui() * INPUT_LINE_HEIGHT) / 2.0).max(0.0)
-}
-
-/// The button next to the path field: as high as the field and with its corner radius.
-fn field_button<'a>(label: &str, on_press: Option<Msg>) -> Element<'a, Message> {
-    let on_press = on_press.map(msg);
-    focus::control(
-        overlay::action(label.to_owned(), ButtonKind::Secondary, on_press.clone()),
-        Spec::press(on_press),
-        dim::radius_button_large(),
-    )
-}
-
-/// A small round label.
-fn pill<'a>(label: &str, kind: PillKind) -> Element<'a, Message> {
-    container(
-        text(label.to_owned())
-            .size(dim::font_caption())
-            .font(fonts::UI_SEMIBOLD),
-    )
-    .padding(theme::pill_padding())
-    .style(theme::pill_style(kind))
-    .into()
-}
-
 /// The "Powerful plugin" mark: reads the screen and types into panes or uses the network.
 fn powerful_pill<'a>() -> Element<'a, Message> {
-    pill(tr("Powerful plugin"), PillKind::Live)
+    overlay::pill(tr("Powerful plugin"), PillKind::Live)
 }
 
 /// A key line in the terminal font (it is compared character by character).
@@ -760,15 +717,15 @@ pub fn allowed_there(rights: &[Right], granted: &BTreeSet<Right>) -> Option<Stri
 /// import: the entries of its manifest (`listed`, in that order) the other device approved;
 /// `None` if it approved none of them. A hint only: nothing is switched on from it.
 pub fn approved_there(
-    listed: &[String],
+    listed: impl IntoIterator<Item = impl AsRef<str>>,
     approved: &BTreeSet<String>,
     template: &str,
 ) -> Option<String> {
-    let names: Vec<&str> = listed
-        .iter()
-        .filter(|name| approved.contains(*name))
-        .map(String::as_str)
+    let listed: Vec<_> = listed
+        .into_iter()
+        .filter(|name| approved.contains(AsRef::<str>::as_ref(name)))
         .collect();
+    let names: Vec<&str> = listed.iter().map(AsRef::<str>::as_ref).collect();
     (!names.is_empty()).then(|| fill(template, &[("names", &names.join(", "))]))
 }
 
@@ -793,7 +750,7 @@ fn right_rows<'a>(
                 let message = message.clone();
                 switch_with(granted.contains(&right), move |on| message(right, on))
             } else {
-                pill(tr("Refused"), PillKind::Neutral)
+                overlay::pill(tr("Refused"), PillKind::Neutral)
             };
             setting(right.label().to_owned(), right_hint(right), control)
         })
@@ -930,30 +887,19 @@ fn install_section(state: &State) -> Element<'_, Message> {
         ));
         return section(Some(tr("Install from file")), rows);
     }
-    let input = text_input(tr("/path/to/plugin.patina-plugin"), &state.path)
-        .id(PATH_FIELD)
-        .on_input(|text| msg(Msg::Path(text)))
-        .on_submit(msg(Msg::Load))
-        .size(dim::font_ui())
-        .padding([path_field_padding_y(), dim::space_l()])
-        .width(Length::Fill)
-        .style(overlay::input_style(dim::radius_button_large()));
-    let input = focus::control(
-        input,
-        Spec::text(PATH_FIELD.into()),
-        dim::radius_button_large(),
-    );
     let load = if state.data.inspecting {
-        field_button(tr("Checking…"), None)
+        field_button(tr("Checking…"), ButtonKind::Secondary, None)
     } else {
-        field_button(tr("Load"), Some(Msg::Load))
+        field_button(tr("Load"), ButtonKind::Secondary, Some(msg(Msg::Load)))
     };
-    rows.push(
-        row![input, load]
-            .spacing(dim::space_m())
-            .align_y(Alignment::Center)
-            .into(),
-    );
+    rows.push(path_row(
+        PATH_FIELD,
+        tr("/path/to/plugin.patina-plugin"),
+        &state.path,
+        |text| msg(Msg::Path(text)),
+        Some(msg(Msg::Load)),
+        load,
+    ));
     rows.push(muted(
         tr("Or drop the file on the window (X11 only). Nothing is installed before you confirm.")
             .to_owned(),
@@ -1071,10 +1017,9 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
             )
             .map(muted),
         );
-        let reads: Vec<String> = review.reads.iter().map(|row| row.channel.clone()).collect();
         rows.extend(
             approved_there(
-                &reads,
+                review.reads.iter().map(|row| row.channel.as_str()),
                 &imported.reads,
                 tr("Channels approved on the other device: {names}"),
             )
@@ -1102,7 +1047,7 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         .map_or(&[][..], |(_, hosts)| hosts.as_slice());
     rows.extend(host_rows(
         &review.hosts,
-        &state.review_hosts(),
+        state.review_hosts(),
         token_hosts,
         |host, on| msg(Msg::ReviewHost(host, on)),
     ));
@@ -1112,7 +1057,7 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
     rows.extend(publish_rows(&review.publishes));
     rows.extend(read_rows(
         &review.reads,
-        &state.review_reads(),
+        state.review_reads(),
         |channel, on| msg(Msg::ReviewRead(channel, on)),
     ));
     rows.extend(powerful_hints(&granted));
@@ -1146,10 +1091,10 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
 /// The state of a plugin as a pill.
 fn state_pill<'a>(row: &Row) -> Element<'a, Message> {
     match &row.state {
-        RowState::Running => pill(tr("Running"), PillKind::Verdigris),
-        RowState::Off => pill(tr("Off"), PillKind::Neutral),
-        RowState::Failed(_) => pill(tr("Failed"), PillKind::Live),
-        RowState::Suspended => pill(tr("Suspended"), PillKind::Copper),
+        RowState::Running => overlay::pill(tr("Running"), PillKind::Verdigris),
+        RowState::Off => overlay::pill(tr("Off"), PillKind::Neutral),
+        RowState::Failed(_) => overlay::pill(tr("Failed"), PillKind::Live),
+        RowState::Suspended => overlay::pill(tr("Suspended"), PillKind::Copper),
     }
 }
 
@@ -1180,7 +1125,7 @@ fn list_section(state: &State) -> Element<'_, Message> {
             line = line.push(powerful_pill());
         }
         if row.key.is_none() {
-            line = line.push(pill(tr("Unsigned"), PillKind::Copper));
+            line = line.push(overlay::pill(tr("Unsigned"), PillKind::Copper));
         }
         line = line.push(state_pill(row));
         let select = msg(Msg::Select(row.name.clone()));
@@ -1315,7 +1260,7 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
     };
     let mut head = row![
         text(secret.label.clone()).size(dim::font_ui()),
-        pill(status, kind),
+        overlay::pill(status, kind),
         space::horizontal()
     ]
     .spacing(dim::space_m())
@@ -1333,14 +1278,11 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
     let mut rows: Vec<Element<'a, Message>> =
         vec![overlay::section_label(tr("Token")), head.into()];
     match &secret.status {
-        TokenStatus::NoKeyring => rows.push(error_hint(
-            tr("No system keyring (Secret Service) found. Patina does not save the token anywhere else.")
-                .to_owned(),
-        )),
+        TokenStatus::NoKeyring => rows.push(error_hint(SecretError::Unavailable.message())),
         TokenStatus::Failed(error) => rows.push(error_hint(error.clone())),
         TokenStatus::Locked => rows.push(
             row![
-                muted(tr("The keyring is locked.").to_owned()),
+                muted(SecretError::Locked.message()),
                 space::horizontal(),
                 action_button(tr("Unlock"), Some(Msg::TokenUnlock), ButtonKind::Secondary)
             ]
@@ -1506,12 +1448,6 @@ mod tests {
         assert!(new.ends_with("alarms.example.com, x.test:8443."), "{new}");
     }
 
-    #[test]
-    fn the_path_field_is_as_high_as_the_load_button() {
-        let field = dim::font_ui() * INPUT_LINE_HEIGHT + 2.0 * path_field_padding_y();
-        assert!((field - dim::control_height()).abs() < 0.01, "{field}");
-    }
-
     fn review(trust: Trust) -> ReviewInfo {
         ReviewInfo {
             name: "demo".into(),
@@ -1576,10 +1512,10 @@ mod tests {
     #[test]
     fn the_review_starts_with_the_low_risk_rights_and_never_grants_refused_ones() {
         let mut state = with_review(Trust::NewKey { key: "K".into() });
-        assert_eq!(state.review_rights(), [Right::Palette].into());
+        assert_eq!(*state.review_rights(), [Right::Palette].into());
         assert_eq!(state.update(Msg::ReviewRight(Right::Network, true)), None);
         assert_eq!(state.update(Msg::ReviewRight(Right::Hosts, true)), None);
-        assert_eq!(state.review_rights(), [Right::Palette].into());
+        assert_eq!(*state.review_rights(), [Right::Palette].into());
         let _ = state.update(Msg::ReviewRight(Right::ScreenRead, true));
         let _ = state.update(Msg::ReviewRight(Right::Palette, false));
         assert_eq!(
@@ -1612,6 +1548,15 @@ mod tests {
     }
 
     #[test]
+    fn toggled_switches_one_item_and_keeps_the_rest() {
+        let set: BTreeSet<u8> = [1, 2].into();
+        assert_eq!(toggled(&set, 3, true), [1, 2, 3].into());
+        assert_eq!(toggled(&set, 1, false), [2].into());
+        assert_eq!(toggled(&set, 2, true), set);
+        assert_eq!(toggled(&set, 4, false), set);
+    }
+
+    #[test]
     fn servers_are_approved_one_by_one_and_off_at_first() {
         let mut state = network_review(&[]);
         assert!(state.review_hosts().is_empty());
@@ -1639,7 +1584,7 @@ mod tests {
         // An update keeps what was approved for the installed version; it can be revoked.
         let mut state = network_review(&["alarms.example.com"]);
         assert_eq!(
-            state.review_hosts(),
+            *state.review_hosts(),
             ["alarms.example.com".to_owned()].into()
         );
         let _ = state.update(Msg::ReviewHost("alarms.example.com".into(), false));
@@ -1778,7 +1723,7 @@ mod tests {
         });
         state.review_opened();
         let _ = view(&state, &Settings::default());
-        assert_eq!(state.review_rights(), [Right::Palette].into());
+        assert_eq!(*state.review_rights(), [Right::Palette].into());
     }
 
     #[test]
@@ -1832,11 +1777,6 @@ mod tests {
             state.update(Msg::Load),
             Some(Request::Inspect("/tmp/x.patina-plugin".into()))
         );
-        assert_eq!(
-            file_path("~/p/x.patina-plugin", Some(Path::new("/home/a"))),
-            Some(PathBuf::from("/home/a/p/x.patina-plugin"))
-        );
-        assert_eq!(file_path("~/x", None), None);
     }
 
     #[test]

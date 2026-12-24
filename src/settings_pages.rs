@@ -403,6 +403,55 @@ pub(crate) fn muted<'a>(content: String) -> Element<'a, Message> {
     overlay::hint(content)
 }
 
+/// Line height of a text input as a multiple of its font size (iced's default).
+const INPUT_LINE_HEIGHT: f32 = 1.3;
+
+/// Vertical padding of a path field, so that it is exactly as high as the button next to it
+/// (`dim::control_height()`).
+pub(crate) fn path_field_padding_y() -> f32 {
+    ((dim::control_height() - dim::font_ui() * INPUT_LINE_HEIGHT) / 2.0).max(0.0)
+}
+
+/// The button next to a path field: as high as the field and with its corner radius.
+pub(crate) fn field_button<'a>(
+    label: &str,
+    kind: ButtonKind,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    focus::control(
+        overlay::action(label.to_owned(), kind, on_press.clone()),
+        Spec::press(on_press),
+        dim::radius_button_large(),
+    )
+}
+
+/// A path field (a keyboard stop `id`; Enter sends `on_submit`, if any) with `button`
+/// (`field_button`) next to it.
+pub(crate) fn path_row<'a>(
+    id: &'static str,
+    placeholder: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Option<Message>,
+    button: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let mut input = text_input(placeholder, value)
+        .id(id)
+        .on_input(on_input)
+        .size(dim::font_ui())
+        .padding([path_field_padding_y(), dim::space_l()])
+        .width(Length::Fill)
+        .style(overlay::input_style(dim::radius_button_large()));
+    if let Some(submit) = on_submit {
+        input = input.on_submit(submit);
+    }
+    let input = focus::control(input, Spec::text(id.into()), dim::radius_button_large());
+    row![input, button]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center)
+        .into()
+}
+
 /// A row of a list on a settings page (snippets, layouts): the name, a hint at the right in
 /// the weak colour. A keyboard stop of `group`; pressing it sends `message`.
 pub(crate) fn list_row<'a>(
@@ -1441,6 +1490,12 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
 mod tests {
     use super::*;
     use crate::config::GroupLayout;
+
+    #[test]
+    fn the_path_field_is_as_high_as_the_button_next_to_it() {
+        let field = dim::font_ui() * INPUT_LINE_HEIGHT + 2.0 * path_field_padding_y();
+        assert!((field - dim::control_height()).abs() < 0.01, "{field}");
+    }
 
     #[test]
     fn the_save_timer_is_due_after_the_pause_and_only_while_an_edit_waits() {

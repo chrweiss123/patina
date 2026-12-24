@@ -255,6 +255,18 @@ pub fn chip<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<
         .into()
 }
 
+/// A small round label in the caption size ("Running", "Powerful plugin", "Check").
+pub fn pill<'a, M: 'a>(label: &str, kind: PillKind) -> Element<'a, M> {
+    container(
+        text(label.to_owned())
+            .size(dim::font_caption())
+            .font(fonts::UI_SEMIBOLD),
+    )
+    .padding(theme::pill_padding())
+    .style(theme::pill_style(kind))
+    .into()
+}
+
 /// A square-ish source tag at the end of a list row ("List", "History").
 pub fn tag<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<'a, M> {
     container(text(label).size(dim::font_caption()))

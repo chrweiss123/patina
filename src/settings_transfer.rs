@@ -13,17 +13,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use iced::widget::{column, container, row, text, text_input};
+use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Length};
 
-use crate::focus::{self, Spec};
-use crate::fonts;
 use crate::hosts::lists;
 use crate::i18n::{fill, tr};
 use crate::overlay;
-use crate::settings_pages::{button_of, error_hint, muted, page, section, setting, switch_with};
+use crate::settings_pages::{
+    button_of, error_hint, field_button, muted, page, path_row, section, setting, switch_with,
+};
 use crate::settings_ui::Message;
-use crate::theme::{self, dim, ButtonKind, PillKind};
+use crate::theme::{dim, ButtonKind, PillKind};
 use crate::transfer::bundle::EXTENSION;
 use crate::transfer::files::{self, Loaded};
 use crate::transfer::preview::{self, AreaPreview, ChangeKind};
@@ -275,10 +275,7 @@ impl State {
                     return None;
                 }
                 let home = std::env::var_os("HOME").map(PathBuf::from);
-                let typed = self.import_path.trim();
-                match crate::profiles::expand_home(typed, home.as_deref())
-                    .filter(|_| !typed.is_empty())
-                {
+                match crate::profiles::typed_path(&self.import_path, home.as_deref()) {
                     Some(path) => {
                         self.import_error = None;
                         Some(Request::Load(path))
@@ -329,16 +326,11 @@ fn msg(msg: Msg) -> Message {
     Message::Transfer(msg)
 }
 
-/// Line height of a text input as a multiple of its font size (iced's default).
-const INPUT_LINE_HEIGHT: f32 = 1.3;
+/// The placeholder of both path fields.
+const PATH_PLACEHOLDER: &str = "~/patina-export.patina-export";
 
-/// Vertical padding of a path field, so that it is exactly as high as the button next to it.
-fn path_field_padding_y() -> f32 {
-    ((dim::control_height() - dim::font_ui() * INPUT_LINE_HEIGHT) / 2.0).max(0.0)
-}
-
-/// A path field with its button, as on the Plugins page.
-fn path_row<'a>(
+/// A path field with its button; Enter does what the button does (`submit`; `None`: off).
+fn file_row<'a>(
     id: &'static str,
     value: &str,
     on_input: impl Fn(String) -> Msg + 'a,
@@ -346,39 +338,15 @@ fn path_row<'a>(
     label: &str,
     kind: ButtonKind,
 ) -> Element<'a, Message> {
-    let mut input = text_input("~/patina-export.patina-export", value)
-        .id(id)
-        .on_input(move |text| msg(on_input(text)))
-        .size(dim::font_ui())
-        .padding([path_field_padding_y(), dim::space_l()])
-        .width(Length::Fill)
-        .style(overlay::input_style(dim::radius_button_large()));
-    if let Some(submit) = submit.clone() {
-        input = input.on_submit(msg(submit));
-    }
-    let input = focus::control(input, Spec::text(id.into()), dim::radius_button_large());
-    let on_press = submit.map(msg);
-    let button = focus::control(
-        overlay::action(label.to_owned(), kind, on_press.clone()),
-        Spec::press(on_press),
-        dim::radius_button_large(),
-    );
-    row![input, button]
-        .spacing(dim::space_m())
-        .align_y(Alignment::Center)
-        .into()
-}
-
-/// A small round label.
-fn pill<'a>(label: &str, kind: PillKind) -> Element<'a, Message> {
-    container(
-        text(label.to_owned())
-            .size(dim::font_caption())
-            .font(fonts::UI_SEMIBOLD),
+    let submit = submit.map(msg);
+    path_row(
+        id,
+        PATH_PLACEHOLDER,
+        value,
+        move |text| msg(on_input(text)),
+        submit.clone(),
+        field_button(label, kind, submit),
     )
-    .padding(theme::pill_padding())
-    .style(theme::pill_style(kind))
-    .into()
 }
 
 pub fn view(state: &State) -> Element<'_, Message> {
@@ -413,7 +381,7 @@ fn export_section(state: &State) -> Element<'_, Message> {
     } else {
         (tr("Export"), state.may_export().then_some(Msg::Export))
     };
-    file.push(path_row(
+    file.push(file_row(
         EXPORT_FIELD,
         &state.export_path,
         Msg::ExportPath,
@@ -454,7 +422,7 @@ fn import_section(state: &State) -> Element<'_, Message> {
     } else {
         (tr("Load"), (!state.data.importing).then_some(Msg::Load))
     };
-    let mut file: Vec<Element<'_, Message>> = vec![path_row(
+    let mut file: Vec<Element<'_, Message>> = vec![file_row(
         IMPORT_FIELD,
         &state.import_path,
         Msg::ImportPath,
@@ -526,7 +494,7 @@ fn area_rows<'a>(state: &'a State, preview: &'a AreaPreview) -> Element<'a, Mess
                 tr("{count} to check"),
                 &[("count", &preview.sensitive.to_string())],
             );
-            controls.push(pill(&label, PillKind::Live));
+            controls.push(overlay::pill(&label, PillKind::Live));
         }
         if area.replace_allowed() {
             let mode = state.modes.get(&area).copied().unwrap_or_default();
@@ -573,7 +541,7 @@ fn area_rows<'a>(state: &'a State, preview: &'a AreaPreview) -> Element<'a, Mess
         setting(
             area.label().to_owned(),
             None,
-            pill(tr("Unusable"), PillKind::Neutral)
+            overlay::pill(tr("Unusable"), PillKind::Neutral)
         ),
         error_hint(fill(
             tr("Cannot be imported: {reason}"),
@@ -604,7 +572,7 @@ fn changes(preview: &AreaPreview) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .into()];
             if change.sensitive {
-                parts.push(pill(tr("Check"), PillKind::Live));
+                parts.push(overlay::pill(tr("Check"), PillKind::Live));
             }
             row(parts)
                 .spacing(dim::space_s())
