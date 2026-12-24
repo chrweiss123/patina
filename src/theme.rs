@@ -918,7 +918,10 @@ pub fn button_style_with_radius(
         let t = tokens();
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let (background, text) = match (kind, status) {
-            (_, button::Status::Disabled) => (Color::TRANSPARENT, t.text_weak),
+            // A ghost button has no box; disabled it stays a weak label.
+            (ButtonKind::Ghost, button::Status::Disabled) => (Color::TRANSPARENT, t.text_weak),
+            // Any other disabled button keeps a faint box, so it still reads as a button.
+            (_, button::Status::Disabled) => (over_alpha(t.fill_button, 0.5), t.text_weak),
             (ButtonKind::Primary, _) => (
                 if hovered {
                     t.verdigris_hover
@@ -1414,7 +1417,15 @@ mod tests {
         let primary = button_style(ButtonKind::Primary)(&theme, button::Status::Active);
         assert_eq!(primary.background, Some(Background::Color(DARK.verdigris)));
         let disabled = button_style(ButtonKind::Primary)(&theme, button::Status::Disabled);
-        assert!(disabled.background.is_none());
+        assert_eq!(
+            disabled.background,
+            Some(Background::Color(over_alpha(DARK.fill_button, 0.5)))
+        );
+        assert!(
+            button_style(ButtonKind::Ghost)(&theme, button::Status::Disabled)
+                .background
+                .is_none()
+        );
         let (bg, fg) = pill_colors(PillKind::Live);
         assert_eq!((bg, fg), (DARK.live_soft, DARK.live_text));
     }

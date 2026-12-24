@@ -768,7 +768,7 @@ fn host_rows<'a>(
     if hosts.is_empty() {
         return Vec::new();
     }
-    let mut rows = vec![overlay::section_label(tr("Servers it may contact"))];
+    let mut rows = vec![sub_heading(tr("Servers it may contact"))];
     for host in hosts {
         let message = message.clone();
         let id = host.clone();
@@ -787,12 +787,23 @@ fn host_rows<'a>(
     rows
 }
 
+/// A heading inside a plugin's details: the section label with room above it, so it starts a
+/// group whatever the row above is (the page's sections have 22 px above their label).
+fn sub_heading<'a>(label: &str) -> Element<'a, Message> {
+    container(overlay::section_label(label))
+        .padding(iced::Padding {
+            top: dim::space_l(),
+            ..iced::Padding::ZERO
+        })
+        .into()
+}
+
 /// The channels a plugin publishes: full name and description.
 fn publish_rows<'a>(publishes: &[(String, String)]) -> Vec<Element<'a, Message>> {
     if publishes.is_empty() {
         return Vec::new();
     }
-    let mut rows = vec![overlay::section_label(tr("Publishes for other plugins"))];
+    let mut rows = vec![sub_heading(tr("Publishes for other plugins"))];
     for (channel, description) in publishes {
         rows.push(muted(format!("{channel} – {description}")));
     }
@@ -809,7 +820,7 @@ fn read_rows<'a>(
     if reads.is_empty() {
         return Vec::new();
     }
-    let mut rows = vec![overlay::section_label(tr("Reads from other plugins"))];
+    let mut rows = vec![sub_heading(tr("Reads from other plugins"))];
     for read in reads {
         let message = message.clone();
         let id = read.channel.clone();
@@ -1033,7 +1044,7 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         }
     }
     rows.extend(trust_rows(state, &review.trust));
-    rows.push(overlay::section_label(tr("What it may do")));
+    rows.push(sub_heading(tr("What it may do")));
     let servers = !review.hosts.is_empty();
     rows.extend(right_rows(
         &review.rights,
@@ -1183,7 +1194,7 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
         None => rows.push(error_hint(tr("Not signed.").to_owned())),
     }
     rows.push(muted(fill(tr("Folder: {path}"), &[("path", &row.folder)])));
-    rows.push(overlay::section_label(tr("What it may do")));
+    rows.push(sub_heading(tr("What it may do")));
     let name = row.name.clone();
     rows.extend(right_rows(
         &row.requested,
@@ -1275,8 +1286,7 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
     if let Some((label, on_press)) = edit {
         head = head.push(action_button(label, on_press, ButtonKind::Secondary));
     }
-    let mut rows: Vec<Element<'a, Message>> =
-        vec![overlay::section_label(tr("Token")), head.into()];
+    let mut rows: Vec<Element<'a, Message>> = vec![sub_heading(tr("Token")), head.into()];
     match &secret.status {
         TokenStatus::NoKeyring => rows.push(error_hint(SecretError::Unavailable.message())),
         TokenStatus::Failed(error) => rows.push(error_hint(error.clone())),
