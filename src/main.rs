@@ -474,6 +474,10 @@ struct Pane {
     /// terminal was busy, or the grid was resized): looked at when the tab is shown, and in
     /// the visible tab by a short timer that only runs while a pane is due (`PromptTick`).
     prompt_due: bool,
+    /// A command started with Enter at a prompt without the shell integration's marks: its
+    /// end is the next prompt (see `done_notice.rs`). Such a pane's prompt is followed in a
+    /// hidden tab too.
+    done_watch: Option<done_notice::Watch>,
     /// Window position of the drawing area's top-left corner, set when it is drawn (`None`:
     /// not drawn yet). The keyboard opens the context menu at the text cursor from it.
     origin: std::cell::Cell<Option<iced::Point>>,
@@ -3008,13 +3012,16 @@ impl App {
                         pane.session.set_remote(pane.launch.is_some());
                         // The prompt's user@host: it only colours and fills the header row.
                         // A hidden tab's panes catch up when it is shown (`tab_shown`).
+                        // (A pane that waits for a command's end follows it in a hidden tab
+                        // too, see `done_notice.rs`.)
                         if show_user_host {
-                            if index == self.w.active {
+                            if index == self.w.active || pane.done_watch.is_some() {
                                 pane.follow_prompt(pills, metrics);
                             } else {
                                 pane.prompt_due = true;
                             }
                         }
+                        let prompt_back = pane.prompt_back(Instant::now());
                         // A pane in a tab that is not shown is neither drawn nor searched now;
                         // `tab_shown` catches up when its tab comes back.
                         if index == self.w.active {
@@ -3042,6 +3049,14 @@ impl App {
                                 })
                             })
                             .collect();
+                        if let Some(duration) = prompt_back {
+                            let ended = done_notice::Ended {
+                                exit: None,
+                                duration,
+                                source: done_notice::Source::Prompt,
+                            };
+                            self.long_command_ended(pane_id, ended, None);
+                        }
                         if !finished.is_empty() {
                             return Task::batch(finished);
                         }
@@ -5871,13 +5886,17 @@ impl App {
         Subscription::batch(subscriptions)
     }
 
-    /// Does a pane of the visible tab wait for a look at its prompt (see `Message::PromptTick`)?
+    /// Does a pane of the visible tab, or one that waits for a command's end, wait for a look
+    /// at its prompt (see `Message::PromptTick`)?
     fn prompt_retry_wanted(&self) -> bool {
         self.settings.terminal.highlight_user_host
-            && self
-                .windows()
-                .map(Win::tab)
-                .any(|tab| tab.panes.iter().any(|(_, pane)| pane.prompt_due))
+            && self.windows().any(|win| {
+                win.tabs.iter().enumerate().any(|(index, tab)| {
+                    tab.panes.iter().any(|(_, pane)| {
+                        pane.prompt_due && (index == win.active || pane.done_watch.is_some())
+                    })
+                })
+            })
     }
 
     /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
@@ -6021,25 +6040,37 @@ impl App {
         }
     }
 
-    /// Looks at the prompts of the visible tab's panes that had output nobody has looked at
-    /// yet (see `Pane::follow_prompt`).
+    /// Looks at the prompts of the visible tab's panes (and of panes that wait for a command's
+    /// end, in any tab) that had output nobody has looked at yet (see `Pane::follow_prompt`).
     fn catch_up_prompts(&mut self) {
         if !self.settings.terminal.highlight_user_host {
             return;
         }
         let metrics = self.metrics;
-        // The shown tab of every window.
+        let now = Instant::now();
+        let mut ended = Vec::new();
         for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
-            let Some(tab) = win.tabs.get_mut(win.active) else {
-                continue;
-            };
-            let maximised = tab.panes.maximized();
-            for (handle, pane) in tab.panes.iter_mut() {
-                if pane.prompt_due {
-                    let pills = pane.ring.is_some() || maximised == Some(*handle);
-                    pane.follow_prompt(pills, metrics);
+            let active = win.active;
+            for (index, tab) in win.tabs.iter_mut().enumerate() {
+                let maximised = tab.panes.maximized();
+                for (handle, pane) in tab.panes.iter_mut() {
+                    if pane.prompt_due && (index == active || pane.done_watch.is_some()) {
+                        let pills = pane.ring.is_some() || maximised == Some(*handle);
+                        pane.follow_prompt(pills, metrics);
+                        if let Some(duration) = pane.prompt_back(now) {
+                            ended.push((pane.id, duration));
+                        }
+                    }
                 }
             }
+        }
+        for (pane, duration) in ended {
+            let ended = done_notice::Ended {
+                exit: None,
+                duration,
+                source: done_notice::Source::Prompt,
+            };
+            self.long_command_ended(pane, ended, None);
         }
     }
 
@@ -6881,6 +6912,10 @@ impl App {
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
         let input_line = matches!(origin, Origin::InputLine(_));
+        // Enter at a prompt without marks starts watching for the command's end.
+        let watch_prompts =
+            self.settings.notifications.enabled && self.settings.terminal.highlight_user_host;
+        let now = Instant::now();
         // The comparison of the outputs starts before anything is written.
         if input_line {
             self.start_compare(targets, bytes, origin);
@@ -6925,6 +6960,14 @@ impl App {
                 pane.line.reset();
             } else {
                 pane.line.feed(&data);
+                // (At a prompt that waits: a watch left from an earlier command is replaced.)
+                if watch_prompts && data.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+                    if let Some(watch) =
+                        done_notice::Watch::start(pane.prompt.unmarked_prompt(), now)
+                    {
+                        pane.done_watch = Some(watch);
+                    }
+                }
             }
             pane.session.scroll_to_bottom();
             pane.session.write(data);
@@ -7211,6 +7254,7 @@ impl App {
                 } else {
                     let had_strip = pane.has_strip(broadcasting);
                     pane.prompt.clear();
+                    pane.done_watch = None;
                     if had_strip != pane.has_strip(broadcasting) {
                         pane.strip_changed(had_strip, broadcasting, metrics);
                     }
@@ -7561,6 +7605,7 @@ impl App {
         // The old session's prompts say nothing about the new one; the header row stays.
         pane.prompt.forget_session();
         pane.prompt_due = false;
+        pane.done_watch = None;
         pane.title.clear();
         pane.connection = None;
         pane.cache.clear();
@@ -9194,6 +9239,7 @@ impl Pane {
             profile: None,
             prompt: userhost::Tracker::default(),
             prompt_due: false,
+            done_watch: None,
             origin: std::cell::Cell::new(None),
             bell_at: None,
             progress: None,
@@ -9240,6 +9286,16 @@ impl Pane {
                 self.look_at_prompt();
             }
         }
+    }
+
+    /// The command of `done_watch` ended (its prompt came back): how long it ran. Ends the
+    /// watch.
+    fn prompt_back(&mut self, now: Instant) -> Option<Duration> {
+        let duration =
+            self.done_watch?
+                .ended(self.prompt.fresh(), self.prompt.prompt_count(), now)?;
+        self.done_watch = None;
+        Some(duration)
     }
 
     /// One look at the prompt (see `follow_prompt`): whether anything changed. A busy

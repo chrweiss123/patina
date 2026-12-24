@@ -40,6 +40,8 @@ const MAX_PANE_CHARS: usize = 40;
 pub(crate) enum Source {
     /// The shell integration's marks (OSC 133).
     Marks,
+    /// A `user@host` prompt came back after Enter.
+    Prompt,
 }
 
 /// A command that ended.
@@ -96,7 +98,7 @@ pub(crate) fn decide(settings: &Notifications, ended: &Ended, seen: &Seen) -> Te
         notice: !(visible && seen.window_current),
         mark: (!seen.tab_active).then(|| mark_for(ended.exit)),
         // A remote program can make up a command's end (and its program name): it never
-        // reaches the desktop.
+        // reaches the desktop. Nor does a prompt coming back (no exit code, often remote).
         desktop: settings.desktop
             && !seen.remote
             && ended.source == Source::Marks
@@ -134,6 +136,31 @@ pub(crate) fn notice_text(pane: &str, ended: &Ended) -> String {
             tr("Command finished in {pane} · {duration}"),
             &[("pane", pane), ("duration", &duration)],
         ),
+    }
+}
+
+/// A command started with Enter at a `user@host` prompt the shell integration did not mark:
+/// it ended when the next such prompt shows (`userhost::Tracker::prompt_count`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Watch {
+    started: Instant,
+    prompts: u64,
+}
+
+impl Watch {
+    /// The watch for Enter at `now`, while `prompt` (`Tracker::unmarked_prompt`) says that such
+    /// a prompt waits; `None` otherwise.
+    pub(crate) fn start(prompt: Option<u64>, now: Instant) -> Option<Watch> {
+        prompt.map(|prompts| Watch {
+            started: now,
+            prompts,
+        })
+    }
+
+    /// How long the command ran, once a new prompt came (`fresh`: the label is not stale;
+    /// `count`: the prompts so far); `None` while it runs.
+    pub(crate) fn ended(&self, fresh: bool, count: u64, now: Instant) -> Option<Duration> {
+        (fresh && count != self.prompts).then(|| now.saturating_duration_since(self.started))
     }
 }
 
@@ -366,6 +393,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::broadcast::Origin;
     use crate::i18n::{set_language, Lang};
     use crate::notify::tests::Recorder;
     use alacritty_terminal::tty::Shell;
@@ -496,6 +524,11 @@ mod tests {
         let tell = decide(&s, &ended(None, 99, Source::Marks), &away);
         assert!(tell.notice && tell.desktop);
         assert_eq!(tell.mark, Some(TabMark::Ended));
+        // A prompt coming back: notice and mark, never the desktop.
+        let tell = decide(&s, &ended(None, 99, Source::Prompt), &away);
+        assert!(tell.notice);
+        assert_eq!(tell.mark, Some(TabMark::Ended));
+        assert!(!tell.desktop);
         // Off by default.
         let tell = decide(
             &Notifications::default(),
@@ -577,6 +610,22 @@ mod tests {
         assert_eq!(
             notice_text("build", &unknown),
             "Befehl in build beendet · 2 m 05 s"
+        );
+    }
+
+    #[test]
+    fn a_watch_starts_at_an_unmarked_prompt_and_ends_with_the_next() {
+        let t0 = Instant::now();
+        assert_eq!(Watch::start(None, t0), None, "no unmarked prompt waits");
+        let watch = Watch::start(Some(4), t0).expect("a watch");
+        let later = t0 + Duration::from_secs(12);
+        assert_eq!(watch.ended(true, 4, later), None, "the same prompt");
+        assert_eq!(watch.ended(false, 5, later), None, "the label is stale");
+        assert_eq!(watch.ended(true, 5, later), Some(Duration::from_secs(12)));
+        assert_eq!(
+            watch.ended(true, 9, t0),
+            Some(Duration::ZERO),
+            "never negative"
         );
     }
 
@@ -829,5 +878,166 @@ mod tests {
         assert!(app.w.toast.is_none());
         assert!(app.done_batch.is_none());
         assert_eq!(app.w.tabs[0].finished, Some(TabMark::Success));
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Without the shell integration: the prompt comes back
+    // -----------------------------------------------------------------------------------
+
+    /// Output as the pane's program would print it, then the wake-up.
+    fn feed(app: &mut App, pane: PaneId, text: &str) {
+        let session = &app.any_pane(pane).expect("pane").session;
+        crate::blocks::tests::feed_session(session, text);
+        let _ = app.update(Message::Term(pane, crate::TermEvent::Wakeup));
+    }
+
+    /// Waits until the terminal echoed what was typed (the pane's program is `sleep`; the
+    /// terminal itself echoes), so that output fed afterwards lands after it.
+    fn wait_for_echo(app: &App, pane: PaneId, text: &str) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            let shown = app.any_pane(pane).expect("pane").session.visible_text();
+            if shown.contains(text) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("no echo of {text:?}");
+    }
+
+    fn watch(app: &App, pane: PaneId) -> Option<Watch> {
+        app.any_pane(pane).expect("pane").done_watch
+    }
+
+    /// A watch that started `secs` ago at the prompt counted `prompts`.
+    fn watch_since(prompts: u64, secs: u64) -> Option<Watch> {
+        let started = Instant::now()
+            .checked_sub(Duration::from_secs(secs))
+            .expect("the clock runs long enough");
+        Watch::start(Some(prompts), started)
+    }
+
+    #[test]
+    fn enter_at_a_prompt_without_marks_starts_a_watch() {
+        let (mut app, _) = app();
+        let pane = app.focused().id;
+        // No prompt with user@host: nothing to watch.
+        app.deliver(&[pane], b"ls\r", Origin::Typed(pane));
+        assert_eq!(watch(&app, pane), None);
+        wait_for_echo(&app, pane, "ls");
+        feed(&mut app, pane, "\r\nadmin@web-01:~$ ");
+        let count = app.focused().prompt.prompt_count();
+        assert_eq!(app.focused().prompt.unmarked_prompt(), Some(count));
+        // Typing without Enter starts nothing.
+        app.deliver(&[pane], b"sleep 5", Origin::Typed(pane));
+        assert_eq!(watch(&app, pane), None);
+        app.deliver(&[pane], b"\r", Origin::Typed(pane));
+        let started = watch(&app, pane).expect("a watch");
+        assert_eq!(started.prompts, count);
+        // Switched off (either setting): no watch.
+        let switches: [fn(&mut App); 2] = [
+            |app| app.settings.notifications.enabled = false,
+            |app| app.settings.terminal.highlight_user_host = false,
+        ];
+        for off in switches {
+            let (mut app, _) = self::app();
+            let pane = app.focused().id;
+            feed(&mut app, pane, "admin@web-01:~$ ");
+            off(&mut app);
+            app.deliver(&[pane], b"\r", Origin::Typed(pane));
+            assert_eq!(watch(&app, pane), None);
+        }
+        // A prompt the shell integration marked reports the end itself.
+        let (mut app, _) = self::app();
+        let pane = app.focused().id;
+        feed(
+            &mut app,
+            pane,
+            "\x1b]133;A\x07admin@web-01:~$ \x1b]133;B\x07",
+        );
+        assert!(app.focused().prompt.fresh());
+        app.deliver(&[pane], b"\r", Origin::Typed(pane));
+        assert_eq!(watch(&app, pane), None);
+    }
+
+    #[test]
+    fn a_prompt_coming_back_in_a_hidden_tab_shows_a_notice_without_exit_code() {
+        let (mut app, recorder) = app();
+        app.settings.notifications.desktop = true;
+        let pane = app.focused().id;
+        feed(&mut app, pane, "admin@web-01:~$ ");
+        let count = app.focused().prompt.prompt_count();
+        // A command started 5 s ago; its tab went to the background meanwhile.
+        app.pane_mut(pane).expect("pane").done_watch = watch_since(count, 5);
+        app.new_tab();
+        // Its output in the hidden tab is no new prompt.
+        feed(&mut app, pane, "sleep 5\r\nstill running\r\n");
+        assert!(watch(&app, pane).is_some());
+        assert!(app.w.toast.is_none());
+        // The prompt comes back: the hidden tab's pane is looked at at once.
+        feed(&mut app, pane, "admin@web-01:~$ ");
+        assert_eq!(watch(&app, pane), None, "the watch ended");
+        let (text, action) = notice(&app).expect("a notice");
+        assert!(
+            text.starts_with("Command finished in admin@web-01 · 5.") && text.ends_with(" s"),
+            "{text}"
+        );
+        assert!(!text.contains("exit"));
+        assert_eq!(action, Some(pane));
+        assert_eq!(app.w.tabs[0].finished, Some(TabMark::Ended));
+        assert!(recorder.sent().is_empty(), "never a desktop notification");
+    }
+
+    #[test]
+    fn a_busy_terminal_ends_the_watch_with_the_retry_timer() {
+        let (mut app, _) = app();
+        let pane = app.focused().id;
+        feed(&mut app, pane, "admin@web-01:~$ ");
+        let count = app.focused().prompt.prompt_count();
+        app.pane_mut(pane).expect("pane").done_watch = watch_since(count, 30);
+        app.new_tab();
+        // The prompt came, but the wake-up found the terminal busy.
+        crate::blocks::tests::feed_session(
+            &app.any_pane(pane).expect("pane").session,
+            "make\r\nadmin@web-01:~$ ",
+        );
+        app.any_pane_mut(pane).expect("pane").prompt_due = true;
+        assert!(
+            app.prompt_retry_wanted(),
+            "a hidden pane with a watch is retried"
+        );
+        let _ = app.update(Message::PromptTick);
+        assert_eq!(watch(&app, pane), None);
+        assert_eq!(app.w.tabs[0].finished, Some(TabMark::Ended));
+        assert!(notice(&app).is_some());
+        // A hidden pane without a watch is left for its tab to be shown.
+        app.any_pane_mut(pane).expect("pane").prompt_due = true;
+        assert!(!app.prompt_retry_wanted());
+    }
+
+    #[test]
+    fn short_commands_and_the_shown_pane_end_their_watch_quietly() {
+        let (mut app, _) = app();
+        let pane = app.focused().id;
+        feed(&mut app, pane, "admin@web-01:~$ ");
+        // A quick command: the prompt is back at once.
+        app.deliver(&[pane], b"true\r", Origin::Typed(pane));
+        assert!(watch(&app, pane).is_some());
+        wait_for_echo(&app, pane, "true");
+        app.new_tab();
+        feed(&mut app, pane, "\r\nadmin@web-01:~$ ");
+        assert_eq!(watch(&app, pane), None);
+        assert!(app.w.toast.is_none());
+        assert_eq!(app.w.tabs[0].finished, None);
+        // A long command in the pane on the screen: nothing either.
+        let (mut app, _) = self::app();
+        let pane = app.focused().id;
+        feed(&mut app, pane, "admin@web-01:~$ ");
+        let count = app.focused().prompt.prompt_count();
+        app.pane_mut(pane).expect("pane").done_watch = watch_since(count, 60);
+        feed(&mut app, pane, "make\r\nadmin@web-01:~$ ");
+        assert_eq!(watch(&app, pane), None);
+        assert!(app.w.toast.is_none());
+        assert_eq!(app.w.tabs[0].finished, None);
     }
 }
