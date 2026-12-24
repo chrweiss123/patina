@@ -702,11 +702,11 @@ mod tests {
         set_language(Lang::De);
         assert_eq!(
             notice_text("web-01", &ok),
-            "Befehl in web-01 beendet (Exit 0) · 42.0 s"
+            "Befehl in web-01 beendet (Exit 0) · 42,0 s"
         );
         assert_eq!(
             notice_text("web-01", &bad),
-            "Befehl in web-01 fehlgeschlagen (Exit 3) · 42.0 s"
+            "Befehl in web-01 fehlgeschlagen (Exit 3) · 42,0 s"
         );
         assert_eq!(
             notice_text("build", &unknown),

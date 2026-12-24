@@ -310,12 +310,18 @@ pub fn size(state: &State, keymap: &Keymap) -> Size {
     size
 }
 
-/// Top-left corner of the menu: at the mouse position, but shifted so it lies
-/// fully inside the window (if the window is too small: 0 at the edge).
+/// Top-left corner of the menu: at the mouse position, but shifted so it lies fully inside
+/// the window with a small gap to its edges (if the window is too small: 0 at the edge).
 pub fn place(position: Point, menu: Size, window: Size) -> Point {
-    let x = position.x.min(window.width - menu.width).max(0.0);
-    let y = position.y.min(window.height - menu.height).max(0.0);
+    let gap = edge_gap();
+    let x = position.x.min(window.width - menu.width - gap).max(0.0);
+    let y = position.y.min(window.height - menu.height - gap).max(0.0);
     Point::new(x, y)
+}
+
+/// Gap between a shifted menu and the window's right or bottom edge.
+fn edge_gap() -> f32 {
+    dim::space_s()
 }
 
 /// What each selectable row sends, in display order (separators do not count); `None` for a
@@ -988,18 +994,20 @@ mod tests {
             place(Point::new(100.0, 50.0), menu, window),
             Point::new(100.0, 50.0)
         );
-        // Too close to the right or bottom: shifted left or up.
+        // Too close to the right or bottom: shifted left or up, a small gap to the edge.
+        let gap = edge_gap();
+        assert!(gap > 0.0);
         assert_eq!(
             place(Point::new(900.0, 50.0), menu, window),
-            Point::new(680.0, 50.0)
+            Point::new(680.0 - gap, 50.0)
         );
         assert_eq!(
             place(Point::new(100.0, 550.0), menu, window),
-            Point::new(100.0, 400.0)
+            Point::new(100.0, 400.0 - gap)
         );
         assert_eq!(
             place(Point::new(959.0, 599.0), menu, window),
-            Point::new(680.0, 400.0)
+            Point::new(680.0 - gap, 400.0 - gap)
         );
         // Window too small: never negative coordinates.
         assert_eq!(
