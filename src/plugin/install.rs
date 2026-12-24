@@ -10,14 +10,14 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use super::archive::{self, Archive, SignatureFiles};
 use super::manifest::{self, Manifest};
 use super::trust::{self, KeyStore, Trust};
 use super::{keys_path, plugins_dir, valid_name, Right, MAX_INSTALLED};
-use crate::config::{parse_line, scan_array, Line, Value};
+use crate::config::{parse_line, scan_array, write_new, Line, Value};
 use crate::i18n::{fill, tr};
 
 pub const GRANTS: &str = "grants.toml";
@@ -214,9 +214,6 @@ pub fn inspect(file: &Path, data_dir: &Path) -> Result<Review, String> {
             ],
         )
     })?;
-    if bytes.len() as u64 > archive::MAX_ARCHIVE {
-        return Err(archive::ArchiveError::TooLarge.message());
-    }
     inspect_bytes(&bytes, file, data_dir)
 }
 
@@ -248,18 +245,6 @@ pub fn inspect_bytes(bytes: &[u8], source: &Path, data_dir: &Path) -> Result<Rev
         manifest,
         trust,
     })
-}
-
-/// Creates a new file (mode 600, never through a link) with `data`, flushed to the disk.
-fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(crate::logging::no_follow())
-        .open(path)?;
-    file.write_all(data)?;
-    file.sync_all()
 }
 
 fn sync_dir(dir: &Path) {

@@ -415,21 +415,7 @@ impl Plugins {
         outcome: Outcome,
         count: Option<usize>,
     ) {
-        let Some(log) = &self.log else {
-            return;
-        };
-        actlog::record(
-            log,
-            Entry {
-                time: crate::clock::now_secs(),
-                plugin: plugin.to_owned(),
-                right,
-                pane,
-                outcome,
-                count: count.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
-                net: None,
-            },
-        );
+        actlog::record_now(self.log.as_ref(), plugin, right, pane, outcome, count);
     }
 
     /// Tests: these plugins run, answering through `caller`.
@@ -630,11 +616,7 @@ impl App {
     /// Asks the keyring in the background where the tokens stand, once each time the Plugins
     /// page shows up (and after every change of a token or the list).
     pub(crate) fn plugin_token_check(&mut self) -> Task<Message> {
-        let shown = self
-            .settings_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.category == settings_ui::Category::Plugins);
-        if !shown {
+        if !self.plugin_page_shown() {
             self.plugins.tokens_checked = false;
             return Task::none();
         }
@@ -1536,13 +1518,16 @@ impl App {
         Task::batch([shown, self.plugin_inspect(file)])
     }
 
-    /// What the Plugins page shows, if the settings dialog is open on it.
-    pub(crate) fn plugin_page_refresh(&mut self) {
-        if !self
-            .settings_dialog
+    /// Whether the settings dialog is open on the Plugins page.
+    fn plugin_page_shown(&self) -> bool {
+        self.settings_dialog
             .as_ref()
             .is_some_and(|dialog| dialog.category == settings_ui::Category::Plugins)
-        {
+    }
+
+    /// What the Plugins page shows, if the settings dialog is open on it.
+    pub(crate) fn plugin_page_refresh(&mut self) {
+        if !self.plugin_page_shown() {
             // Asked again when the page shows up next time.
             self.plugins.tokens_checked = false;
             return;
@@ -1650,8 +1635,7 @@ impl App {
                 default_reads: self.plugin_review_default_reads(),
             }
         });
-        let mut log = self.plugin_log();
-        log.truncate(settings_plugins::LOG_SHOWN);
+        let log = self.plugin_log_newest(settings_plugins::LOG_SHOWN);
         Snapshot {
             available: self.plugins.data_dir.is_some(),
             off: self.plugins.off,
@@ -2138,12 +2122,19 @@ impl App {
     }
 
     /// The action log, newest first.
+    #[cfg(test)]
     pub(crate) fn plugin_log(&self) -> Vec<Entry> {
+        self.plugin_log_newest(usize::MAX)
+    }
+
+    /// The newest `max` entries of the action log, newest first.
+    fn plugin_log_newest(&self, max: usize) -> Vec<Entry> {
         self.plugins.log.as_ref().map_or_else(Vec::new, |log| {
             log.lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .entries()
                 .rev()
+                .take(max)
                 .cloned()
                 .collect()
         })
@@ -2267,13 +2258,7 @@ fn remove_plugin(
 /// The report of `check_plugin`: whether the plugin passed, and the lines to print.
 fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
     let mut lines = Vec::new();
-    if bytes.len() as u64 > plugin::archive::MAX_ARCHIVE {
-        lines.push(format!(
-            "error: {}",
-            plugin::archive::ArchiveError::TooLarge.message()
-        ));
-        return (false, lines);
-    }
+    // `parse` refuses a file over the size limit first.
     let archive = match plugin::archive::parse(bytes) {
         Ok(archive) => archive,
         Err(error) => {

@@ -119,16 +119,12 @@ pub fn strip_home(text: &str, home: Option<&str>) -> String {
 /// directory becomes `~`, and the result has at most `MAX_MESSAGE_CHARS` characters.
 pub fn clean_message(message: &str, home: Option<&str>) -> String {
     let stripped = strip_home(message, home);
-    let mut out: String = stripped
+    let mapped: String = stripped
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(MAX_MESSAGE_CHARS + 1)
         .collect();
-    if out.chars().count() > MAX_MESSAGE_CHARS {
-        out = out.chars().take(MAX_MESSAGE_CHARS).collect();
-        out.push('…');
-    }
-    out
+    crate::cleantext::ellipsize_after(&mapped, MAX_MESSAGE_CHARS)
 }
 
 /// `2026-12-22T03:15:00Z WARN  config: message` (UTC; our own modules by their short name).

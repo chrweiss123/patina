@@ -183,7 +183,7 @@ async fn sleep(duration: Duration) {
 
 /// Asks GitHub for the latest release. `Ok(None)`: nothing new.
 pub fn check() -> Result<Option<Available>, String> {
-    let agent = agent(true, QUERY_TIMEOUTS)?;
+    let agent = agent(true, QUERY_TIMEOUTS);
     let json = get(&agent, API_URL, MAX_JSON_BYTES, true)?;
     let json = String::from_utf8(json).map_err(|_| tr("Response is not text").to_owned())?;
     parse_release(&json, env!("CARGO_PKG_VERSION"), detect_kind())
@@ -224,11 +224,8 @@ fn parse_release(
     let Some(version) = release.tag_name.strip_prefix('v') else {
         return Ok(None);
     };
-    let (Some(offered), Some(running)) = (parse_version(version), parse_version(current)) else {
-        return Ok(None);
-    };
     // Only newer versions, never a downgrade.
-    if offered <= running {
+    if !is_newer(version, current) {
         return Ok(None);
     }
 
@@ -633,6 +630,21 @@ pub struct Timeouts {
     pub total: Duration,
 }
 
+impl Timeouts {
+    /// Sets these timeouts on the configuration of an agent.
+    pub fn apply(
+        self,
+        builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
+    ) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+        builder
+            .timeout_resolve(Some(self.connect))
+            .timeout_connect(Some(self.connect))
+            .timeout_recv_response(Some(self.read))
+            .timeout_per_read(Some(self.read))
+            .timeout_global(Some(self.total))
+    }
+}
+
 /// The TLS settings of every HTTPS client in Patina (the updater and `plugin_net`): rustls with
 /// ring, certificates checked against `roots`.
 pub fn tls_config(roots: RootCerts) -> TlsConfig {
@@ -649,18 +661,15 @@ pub fn tls_config(roots: RootCerts) -> TlsConfig {
         .build()
 }
 
-fn agent(https_only: bool, timeouts: Timeouts) -> Result<ureq::Agent, String> {
-    Ok(ureq::Agent::config_builder()
+fn agent(https_only: bool, timeouts: Timeouts) -> ureq::Agent {
+    let builder = ureq::Agent::config_builder()
         .tls_config(tls_config(RootCerts::WebPki))
-        .https_only(https_only)
-        .timeout_resolve(Some(timeouts.connect))
-        .timeout_connect(Some(timeouts.connect))
-        .timeout_recv_response(Some(timeouts.read))
-        .timeout_per_read(Some(timeouts.read))
-        .timeout_global(Some(timeouts.total))
+        .https_only(https_only);
+    timeouts
+        .apply(builder)
         .user_agent(format!("patina/{}", env!("CARGO_PKG_VERSION")))
         .build()
-        .new_agent())
+        .new_agent()
 }
 
 fn get(agent: &ureq::Agent, url: &str, limit: u64, json: bool) -> Result<Vec<u8>, String> {
@@ -759,8 +768,8 @@ pub fn install(available: &Available) -> Result<(), String> {
         .as_ref()
         .ok_or(tr("This installation kind has no self-update"))?;
     let data = download_verified(
-        &agent(true, QUERY_TIMEOUTS)?,
-        &agent(true, DOWNLOAD_TIMEOUTS)?,
+        &agent(true, QUERY_TIMEOUTS),
+        &agent(true, DOWNLOAD_TIMEOUTS),
         asset,
         &available.tag,
     )?;
@@ -858,16 +867,7 @@ fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> R
     }
     let dir = private_cache_dir()?;
     let path = dir.join(file_name);
-    let write = || -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
-        file.write_all(data)?;
-        file.sync_all()
-    };
-    write().map_err(|e| {
+    crate::config::write_new(&path, data).map_err(|e| {
         fill(
             tr("{path} not writable: {error}"),
             &[
@@ -1684,7 +1684,7 @@ mod tests {
             ("/p", DATA.to_vec()),
             ("/p.minisig", TEST_SIGNATURE.as_bytes().to_vec()),
         ]);
-        let agent = agent(false, QUERY_TIMEOUTS).unwrap();
+        let agent = agent(false, QUERY_TIMEOUTS);
         let signature = get(
             &agent,
             &format!("{base}/p.minisig"),
@@ -1720,14 +1720,14 @@ mod tests {
     fn production_agent_refuses_plain_http() {
         let base = serve(vec![("/p", DATA.to_vec())]);
         assert!(get(
-            &agent(true, QUERY_TIMEOUTS).unwrap(),
+            &agent(true, QUERY_TIMEOUTS),
             &format!("{base}/p"),
             1024,
             false
         )
         .is_err());
         assert!(get(
-            &agent(true, DOWNLOAD_TIMEOUTS).unwrap(),
+            &agent(true, DOWNLOAD_TIMEOUTS),
             &format!("{base}/p"),
             1024,
             false
@@ -1775,32 +1775,15 @@ mod tests {
         };
         // Every read arrives in time, the whole body takes longer than `short`.
         let base = serve_slowly(8, Duration::from_millis(100));
-        assert!(get(
-            &agent(false, query).unwrap(),
-            &format!("{base}/p"),
-            1024,
-            false
-        )
-        .is_err());
+        assert!(get(&agent(false, query), &format!("{base}/p"), 1024, false).is_err());
         let base = serve_slowly(8, Duration::from_millis(100));
         assert_eq!(
-            get(
-                &agent(false, download).unwrap(),
-                &format!("{base}/p"),
-                1024,
-                false
-            ),
+            get(&agent(false, download), &format!("{base}/p"), 1024, false),
             Ok(b"xxxxxxxx".to_vec())
         );
         // A stalled connection still ends after the per-read limit.
         let base = serve_slowly(2, Duration::from_secs(2));
-        assert!(get(
-            &agent(false, download).unwrap(),
-            &format!("{base}/p"),
-            1024,
-            false
-        )
-        .is_err());
+        assert!(get(&agent(false, download), &format!("{base}/p"), 1024, false).is_err());
         // The real limits: the package download gets far more time than the query.
         assert!(DOWNLOAD_TIMEOUTS.total >= Duration::from_secs(10 * 60));
         assert!(DOWNLOAD_TIMEOUTS.read <= Duration::from_secs(60));

@@ -73,6 +73,30 @@ pub fn civil(unix_secs: u64) -> (u64, u64, u64, u64, u64, u64) {
     (year, month, day, rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
+/// Seconds since the epoch of a date and time (UTC): the inverse of [`civil`]. `None` before the
+/// epoch. The fields are not checked against their ranges (the caller does that).
+pub fn unix_from_civil(
+    year: u64,
+    month: u64,
+    day: u64,
+    hour: u64,
+    minute: u64,
+    second: u64,
+) -> Option<u64> {
+    // Days from the civil date (Howard Hinnant's algorithm), the year shifted to March.
+    let (y, m) = if month <= 2 {
+        (year.checked_sub(1)?, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = (era * 146_097 + doe).checked_sub(719_468)?;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
 /// Date and time of `unix` shifted by `offset` seconds (see [`civil`]); a shift before the epoch
 /// gives the epoch.
 pub fn civil_at(unix: u64, offset: i32) -> (u64, u64, u64, u64, u64, u64) {
@@ -164,6 +188,19 @@ mod tests {
             (2026, 12, 23, 23, 15, 0)
         );
         assert_eq!(civil_at(10, -3600), (1970, 1, 1, 0, 0, 0));
+    }
+
+    #[test]
+    fn civil_dates_go_back_to_seconds() {
+        for unix in [0, 951_782_400, 1_798_082_100, 4_102_444_799] {
+            let (year, month, day, hour, minute, second) = civil(unix);
+            assert_eq!(
+                unix_from_civil(year, month, day, hour, minute, second),
+                Some(unix)
+            );
+        }
+        // Before the epoch.
+        assert_eq!(unix_from_civil(1969, 12, 31, 23, 59, 59), None);
     }
 
     #[test]

@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -452,7 +451,7 @@ pub fn write_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    if write_new(&temp, bytes).is_ok() {
+    if crate::config::write_new(&temp, bytes).is_ok() {
         let linked = fs::hard_link(&temp, path);
         let _ = fs::remove_file(&temp);
         match linked {
@@ -462,32 +461,11 @@ pub fn write_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
             Err(_) => {}
         }
     }
-    match write_new(path, bytes) {
+    match crate::config::write_new(path, bytes) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(exists()),
         Err(error) => Err(failed(error)),
     }
-}
-
-/// A new file with `bytes`: never an existing file or a link, mode 600, flushed to the disk.
-/// Removed again when writing fails.
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(crate::logging::no_follow())
-        .open(path)?;
-    let written = (|| {
-        // Exactly 600 whatever the umask; a file system without modes (FAT) refuses, which is fine.
-        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
-        file.write_all(bytes)?;
-        file.sync_all()
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(path);
-    }
-    written
 }
 
 /// Gathers the chosen areas and writes them to `path`; what was left out (translated).
@@ -899,6 +877,8 @@ pub fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
     use crate::hosts::lists::{HostList, HostNote};
     use crate::plugin::{fixtures, Right};
     use crate::test_dir::TempDir;

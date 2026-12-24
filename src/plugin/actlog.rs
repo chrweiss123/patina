@@ -240,18 +240,7 @@ fn parse_iso(text: &str) -> Option<u64> {
     {
         return None;
     }
-    // Days from the civil date (Howard Hinnant's algorithm).
-    let (y, m) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
-    let era = y / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * m + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = (era * 146_097 + doe).checked_sub(719_468)?;
-    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+    crate::clock::unix_from_civil(year, month, day, hour, minute, second)
 }
 
 /// The log: file (if there is a state folder) and the newest entries in memory.
@@ -315,6 +304,31 @@ pub fn record(log: &Shared, entry: Entry) {
     log.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .push(entry);
+}
+
+/// Records an entry stamped now, without a network part; nothing without a log.
+pub fn record_now(
+    log: Option<&Shared>,
+    plugin: &str,
+    right: Right,
+    pane: Option<u64>,
+    outcome: Outcome,
+    count: Option<usize>,
+) {
+    if let Some(log) = log {
+        record(
+            log,
+            Entry {
+                time: crate::clock::now_secs(),
+                plugin: plugin.to_owned(),
+                right,
+                pane,
+                outcome,
+                count: count.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+                net: None,
+            },
+        );
+    }
 }
 
 #[cfg(test)]
