@@ -304,19 +304,67 @@ pub fn menu_size(items: &[Item]) -> Size {
 
 /// Size of the menu for `state`: its entries and the extra entries after them.
 pub fn size(state: &State, keymap: &Keymap) -> Size {
-    let items = state_items(state, keymap);
-    let mut size = menu_size(&items);
-    size.height += extras_height(&extras(state), !items.is_empty());
+    size_of(&state_items(state, keymap), &extras(state))
+}
+
+/// The size of a card with `items` and `extras`.
+fn size_of(items: &[Item], extras: &[Extra]) -> Size {
+    let mut size = menu_size(items);
+    size.height += extras_height(extras, !items.is_empty());
     size
 }
 
 /// Top-left corner of the menu: at the mouse position, but shifted so it lies fully inside
 /// the window with a small gap to its edges (if the window is too small: 0 at the edge).
 pub fn place(position: Point, menu: Size, window: Size) -> Point {
-    let gap = edge_gap();
+    place_with_gap(position, menu, window, edge_gap())
+}
+
+/// `place` with `gap` to the right and bottom edge of the window.
+fn place_with_gap(position: Point, menu: Size, window: Size, gap: f32) -> Point {
     let x = position.x.min(window.width - menu.width - gap).max(0.0);
     let y = position.y.min(window.height - menu.height - gap).max(0.0);
     Point::new(x, y)
+}
+
+/// A menu `card` of `size` as a layer over the whole window, at `position` but shifted to lie
+/// inside the window (`gap` to its right and bottom edge, see `place`); a click outside the
+/// card sends `close`.
+pub(crate) fn anchored<'a, M: Clone + 'a>(
+    position: Point,
+    size: Size,
+    gap: f32,
+    close: M,
+    card: impl Fn() -> Element<'a, M> + 'a,
+) -> Element<'a, M> {
+    responsive(move |window| {
+        let origin = place_with_gap(position, size, window, gap);
+        let positioned = container(opaque(card()))
+            .padding(Padding {
+                top: origin.y,
+                left: origin.x,
+                right: 0.0,
+                bottom: 0.0,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill);
+        // Not `None` outside the card: the window below sees no pointer, so no tooltip of
+        // its buttons opens over the menu.
+        mouse_area(positioned)
+            .on_press(close.clone())
+            .on_right_press(close.clone())
+            .interaction(iced::mouse::Interaction::Idle)
+            .into()
+    })
+    .into()
+}
+
+/// The thin line between groups of menu rows.
+pub(crate) fn separator<'a, M: 'a>() -> Element<'a, M> {
+    container(overlay::divider())
+        .padding([dim::space_xs(), dim::space_s()])
+        .height(Length::Fixed(separator_height()))
+        .into()
 }
 
 /// Gap between a shifted menu and the window's right or bottom edge.
@@ -380,41 +428,24 @@ pub fn overlay<'a>(
 ) -> Element<'a, Message> {
     let items = state_items(&state, keymap);
     let extras = extras(&state);
-    let size = size(&state, keymap);
-    responsive(move |window| {
-        let origin = place(state.position, size, window);
-        let positioned = container(opaque(menu_widget(&items, &extras, anim, highlight)))
-            .padding(Padding {
-                top: origin.y,
-                left: origin.x,
-                right: 0.0,
-                bottom: 0.0,
-            })
-            .width(Length::Fill)
-            .height(Length::Fill);
-        // Not `None` outside the card: the window below sees no pointer, so no tooltip of
-        // its buttons opens over the menu.
-        mouse_area(positioned)
-            .on_press(Message::Close)
-            .on_right_press(Message::Close)
-            .interaction(iced::mouse::Interaction::Idle)
-            .into()
-    })
-    .into()
+    let size = size_of(&items, &extras);
+    anchored(
+        state.position,
+        size,
+        edge_gap(),
+        Message::Close,
+        move || menu_widget(&items, &extras, size, anim, highlight),
+    )
 }
 
+/// The card of `items` and `extras`; `size` is `size_of` them.
 fn menu_widget<'a>(
     items: &[Item],
     extras: &[Extra],
+    size: Size,
     anim: f32,
     highlight: Option<usize>,
 ) -> Element<'a, Message> {
-    let separator = || -> Element<'a, Message> {
-        container(overlay::divider())
-            .padding([dim::space_xs(), dim::space_s()])
-            .height(Length::Fixed(separator_height()))
-            .into()
-    };
     let mut row_index = 0;
     let mut rows: Vec<Element<'a, Message>> = items
         .iter()
@@ -435,8 +466,6 @@ fn menu_widget<'a>(
             rows.push(extra_widget(extra, highlight == Some(row_index - 1)));
         }
     }
-    let mut size = menu_size(items);
-    size.height += extras_height(extras, !items.is_empty());
     overlay::card(column(rows).spacing(0), CardKind::Menu, anim)
         .padding(menu_padding())
         .width(Length::Fixed(size.width))
@@ -462,8 +491,6 @@ fn glyph(action: Action) -> Glyph {
     }
 }
 
-/// One row: icon, label, the shortcut at the right in the weak colour. "Close pane"
-/// is drawn in the warning colour; a disabled entry is muted and inert.
 /// One row of a menu (also of the tab menu): icon, label, the shortcut at the right in the
 /// weak colour. A dangerous one is drawn in the warning colour; a disabled one is muted.
 pub(crate) fn row_widget<'a, M: Clone + 'a>(

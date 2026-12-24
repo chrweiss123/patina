@@ -9,8 +9,8 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, text, Space};
-use iced::{Background, Border, Color, Element, Length, Padding, Point, Size};
+use iced::widget::{button, column, container, row, text, Space};
+use iced::{Background, Border, Color, Element, Length, Point, Size};
 
 use crate::focus::{self, Scope, Spec};
 use crate::fonts;
@@ -18,7 +18,7 @@ use crate::group::GroupAction;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::{Action, Keymap};
-use crate::menu::{menu_padding as padding, separator_height};
+use crate::menu::{menu_padding as padding, separator, separator_height};
 use crate::overlay::{self, CardKind, Place};
 use crate::session_state::TabColor;
 use crate::theme::{self, dim, ButtonKind, PillKind};
@@ -234,35 +234,18 @@ pub fn overlay<'a>(
     let close_key = keymap.shortcut_label(Action::CloseTab);
     let mut targets = targets;
     targets.truncate(usize::from(state.targets.min(MAX_TARGETS)));
-    responsive(move |window: Size| {
-        let size = Size::new(width(), height(targets.len(), &state));
-        let x = state.position.x.min(window.width - size.width).max(0.0);
-        let y = state.position.y.min(window.height - size.height).max(0.0);
-        let card = overlay::card(
+    let size = Size::new(width(), height(targets.len(), &state));
+    crate::menu::anchored(state.position, size, 0.0, Message::Dismiss, move || {
+        overlay::card(
             menu_rows(&state, &rename_key, &close_key, &targets),
             CardKind::Menu,
             anim,
         )
         .padding(padding())
         .width(Length::Fixed(size.width))
-        .height(Length::Fixed(size.height));
-        let positioned = container(opaque(card))
-            .padding(Padding {
-                top: y,
-                left: x,
-                right: 0.0,
-                bottom: 0.0,
-            })
-            .width(Length::Fill)
-            .height(Length::Fill);
-        // Not `None` outside the card: no tooltip of the window below opens over the menu.
-        mouse_area(positioned)
-            .on_press(Message::Dismiss)
-            .on_right_press(Message::Dismiss)
-            .interaction(iced::mouse::Interaction::Idle)
-            .into()
+        .height(Length::Fixed(size.height))
+        .into()
     })
-    .into()
 }
 
 fn menu_rows<'a>(
@@ -272,12 +255,10 @@ fn menu_rows<'a>(
     targets: &[Target],
 ) -> Element<'a, Message> {
     let tab = state.tab;
-    let lit = |choice: Choice| {
-        state
-            .highlight
-            .and_then(|index| choices(state).get(index).copied().flatten())
-            == Some(choice)
-    };
+    let lit_choice = state
+        .highlight
+        .and_then(|index| choices(state).get(index).copied().flatten());
+    let lit = |choice: Choice| lit_choice == Some(choice);
     let entry = |glyph, label: &'static str, shortcut: &str, choice: Choice, enabled: bool| {
         crate::menu::row_widget(
             glyph,
@@ -288,12 +269,6 @@ fn menu_rows<'a>(
             lit(choice),
             enabled.then_some(Message::Choose(tab, choice)),
         )
-    };
-    let separator = || -> Element<'a, Message> {
-        container(overlay::divider())
-            .padding([dim::space_xs(), dim::space_s()])
-            .height(Length::Fixed(separator_height()))
-            .into()
     };
     // "Move to window 2", with the title of that window's visible tab where a shortcut would be.
     let moves = targets.iter().enumerate().map(|(index, target)| {
