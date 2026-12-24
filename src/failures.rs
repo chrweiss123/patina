@@ -114,16 +114,15 @@ impl Failures {
 
     /// The failures, newest first; only those of the group `group` when one is given.
     pub fn newest_first(&self, group: Option<GroupId>) -> impl Iterator<Item = &Failure> {
-        self.entries.iter().rev().filter(move |entry| {
-            group.is_none_or(|group| entry.group.as_ref().is_some_and(|(id, _)| *id == group))
-        })
+        self.entries
+            .iter()
+            .rev()
+            .filter(move |entry| listed(entry, group))
     }
 
     /// Forgets the failures `newest_first(group)` lists.
     pub fn clear(&mut self, group: Option<GroupId>) {
-        self.entries.retain(|entry| {
-            group.is_some_and(|group| entry.group.as_ref().is_none_or(|(id, _)| *id != group))
-        });
+        self.entries.retain(|entry| !listed(entry, group));
     }
 
     #[cfg(test)]
@@ -441,6 +440,12 @@ pub fn view<'a>(
         )
     })
     .into()
+}
+
+/// Whether `newest_first(group)` lists `entry`: every failure for `None`, else only those of
+/// that group.
+fn listed(entry: &Failure, group: Option<GroupId>) -> bool {
+    group.is_none_or(|group| entry.group.as_ref().is_some_and(|(id, _)| *id == group))
 }
 
 #[cfg(test)]

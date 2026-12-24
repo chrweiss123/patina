@@ -169,6 +169,25 @@ pub fn cut_bytes(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
+/// The first free name of `base`, `base 2`, `base 3`, ... that `taken` does not refuse; `base`
+/// is cut so that every name has at most `max` characters.
+pub fn free_name(base: &str, max: usize, taken: impl Fn(&str) -> bool) -> String {
+    let fits = |number: usize| -> String {
+        let suffix = if number == 1 {
+            String::new()
+        } else {
+            format!(" {number}")
+        };
+        let room = max.saturating_sub(suffix.chars().count());
+        let head: String = base.chars().take(room).collect();
+        format!("{}{suffix}", head.trim_end())
+    };
+    (1..)
+        .map(fits)
+        .find(|name| !taken(name))
+        .expect("a number is free")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

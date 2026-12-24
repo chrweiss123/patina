@@ -9,7 +9,6 @@
 //! from the environment is used as for the updater. Tests talk only to `test_https.rs` with a CA
 //! made in the test and never use a proxy.
 
-use std::io::Read;
 use std::time::Duration;
 
 use ureq::tls::{Certificate, PemItem, RootCerts};
@@ -67,7 +66,7 @@ impl Net {
         family: ureq::config::IpFamily,
         timeouts: Timeouts,
     ) -> Net {
-        let agent = ureq::Agent::config_builder()
+        let builder = ureq::Agent::config_builder()
             .tls_config(tls_config(roots))
             .https_only(true)
             .ip_family(family)
@@ -75,12 +74,9 @@ impl Net {
             .max_redirects(0)
             .save_redirect_history(false)
             .http_status_as_error(false)
-            .max_response_header_size(net::MAX_RESPONSE_HEADER)
-            .timeout_resolve(Some(timeouts.connect))
-            .timeout_connect(Some(timeouts.connect))
-            .timeout_recv_response(Some(timeouts.read))
-            .timeout_per_read(Some(timeouts.read))
-            .timeout_global(Some(timeouts.total))
+            .max_response_header_size(net::MAX_RESPONSE_HEADER);
+        let agent = timeouts
+            .apply(builder)
             .user_agent(format!("patina/{} plugin", env!("CARGO_PKG_VERSION")))
             .build()
             .new_agent();
@@ -105,10 +101,9 @@ fn system_roots() -> Option<RootCerts> {
     })
 }
 
+/// A CA bundle: a regular file of at most `MAX_BUNDLE` bytes (a link to one is followed).
 fn read_bundle(path: &str) -> Option<Vec<u8>> {
-    let file = std::fs::File::open(path).ok()?;
-    let mut pem = Vec::new();
-    file.take(MAX_BUNDLE + 1).read_to_end(&mut pem).ok()?;
+    let pem = crate::config::read_capped_to(std::path::Path::new(path), MAX_BUNDLE).ok()?;
     (pem.len() as u64 <= MAX_BUNDLE).then_some(pem)
 }
 

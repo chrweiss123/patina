@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::actlog::{self, Entry, Outcome};
+use super::actlog::{self, Outcome};
 use super::api::{self, Call, Output};
 use super::channels::{self, Channels, SharedBoard};
 use super::{Caller, Right};
@@ -74,20 +74,7 @@ impl PluginSource {
     }
 
     fn record_right(&self, right: Right, outcome: Outcome, count: Option<usize>) {
-        if let Some(log) = &self.log {
-            actlog::record(
-                log,
-                Entry {
-                    time: crate::clock::now_secs(),
-                    plugin: self.plugin.clone(),
-                    right,
-                    pane: None,
-                    outcome,
-                    count: count.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
-                    net: None,
-                },
-            );
-        }
+        actlog::record_now(self.log.as_ref(), &self.plugin, right, None, outcome, count);
     }
 }
 

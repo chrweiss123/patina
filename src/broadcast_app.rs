@@ -96,15 +96,25 @@ fn running_targets<'a>(
         .collect()
 }
 
+impl Tab {
+    /// The panes of the tab, each with whether it is the maximised one (what `change_strip`
+    /// needs to know).
+    pub(crate) fn panes_mut_flagged(&mut self) -> impl Iterator<Item = (bool, &mut Pane)> {
+        let maximised = self.panes.maximized();
+        self.panes
+            .iter_mut()
+            .map(move |(handle, pane)| (maximised == Some(*handle), pane))
+    }
+}
+
 /// The panes of a tab that is taken out of its window (moved to another one) leave their
 /// broadcasts.
 pub(crate) fn leave_rings(tab: &mut Tab, metrics: CellMetrics) {
-    let maximised = tab.panes.maximized();
-    for (handle, pane) in tab.panes.iter_mut() {
+    for (maximised, pane) in tab.panes_mut_flagged() {
         if pane.ring.is_none() {
             continue;
         }
-        pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.ring = None);
+        pane.change_strip(maximised, metrics, |pane| pane.ring = None);
     }
 }
 
@@ -223,12 +233,11 @@ impl App {
         let wanted: HashSet<PaneId> = ids.iter().copied().collect();
         let metrics = self.metrics;
         for tab in windows::all_tabs_mut(&mut self.w, &mut self.parked) {
-            let maximised = tab.panes.maximized();
-            for (handle, pane) in tab.panes.iter_mut() {
+            for (maximised, pane) in tab.panes_mut_flagged() {
                 if !wanted.contains(&pane.id) || pane.ring == ring {
                     continue;
                 }
-                pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.ring = ring);
+                pane.change_strip(maximised, metrics, |pane| pane.ring = ring);
             }
         }
         self.prune_input_lines();
@@ -246,11 +255,7 @@ impl App {
     /// Ends the broadcast `ring` in every window. Exclusions are kept (they show again when
     /// the pane takes part in a broadcast once more).
     pub(crate) fn stop_ring(&mut self, ring: RingId) {
-        let ids: Vec<PaneId> = self
-            .ring_scope(ring)
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
+        let ids: Vec<PaneId> = self.ring_members(ring).map(|pane| pane.id).collect();
         self.set_ring(&ids, None);
     }
 

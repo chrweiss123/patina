@@ -78,8 +78,16 @@ pub(crate) struct Seen {
     /// Its window has the keyboard focus.
     pub(crate) window_focused: bool,
     /// It shows a remote host (opened through the host picker or a group). A local pane with
-    /// ssh or tsh in its foreground is checked after the decision (`ssh_in_foreground`).
+    /// ssh or tsh in its foreground is checked after the decision (`long_command_ended`).
     pub(crate) remote: bool,
+}
+
+impl Seen {
+    /// The pane is on the screen: its tab is shown, no other pane is maximised over it and its
+    /// window is not hidden.
+    fn visible(&self) -> bool {
+        self.tab_active && self.shown_in_tab && !self.window_hidden
+    }
 }
 
 /// What to do about an ended command.
@@ -99,7 +107,7 @@ pub(crate) fn decide(settings: &Notifications, ended: &Ended, seen: &Seen) -> Te
     if !settings.enabled || ended.duration < threshold {
         return Tell::default();
     }
-    let visible = seen.tab_active && seen.shown_in_tab && !seen.window_hidden;
+    let visible = seen.visible();
     Tell {
         notice: !(visible && seen.window_current),
         mark: (!seen.tab_active).then(|| mark_for(ended.exit)),
@@ -287,12 +295,6 @@ impl Batch {
     }
 }
 
-/// Whether ssh or tsh runs in the foreground of `pane` (the rule of images and of copying
-/// host names).
-fn ssh_in_foreground(pane: &crate::Pane) -> bool {
-    pane.foreground_connection().is_some()
-}
-
 impl App {
     /// A long command may have ended in pane `id` (`info`: what the shell integration saw;
     /// `None` for a prompt coming back): marks its tab, shows the notice and sends the desktop
@@ -347,8 +349,9 @@ impl App {
         let name = pane.name.clone();
         let mut tell = decide(&self.settings.notifications, ended, &seen);
         // ssh or tsh typed into a local pane: the marks may come from the other host. Looked
-        // up (two small /proc reads) only when a notification would go out.
-        if tell.desktop && ssh_in_foreground(pane) {
+        // up (two small /proc reads) only when a notification would go out; the rule of images
+        // and of copying host names.
+        if tell.desktop && pane.foreground_connection().is_some() {
             tell.desktop = false;
         }
         if let Some(mark) = tell.mark {
@@ -359,7 +362,7 @@ impl App {
             let ctx = notify::Context {
                 pane: id,
                 pane_name: name.as_deref(),
-                pane_visible: seen.tab_active && seen.shown_in_tab && !seen.window_hidden,
+                pane_visible: seen.visible(),
                 window_focused: seen.window_focused,
                 now: Instant::now(),
             };
@@ -401,12 +404,16 @@ impl App {
         let Some((index, handle)) = win.locate(id) else {
             return String::new();
         };
-        let pane = win.tabs[index].panes.get(handle);
-        let label = pane
-            .and_then(|pane| pane.name.clone())
-            .filter(|name| !name.trim().is_empty())
-            .or_else(|| pane.and_then(|pane| pane.launch.as_ref().map(|l| l.host.clone())))
-            .or_else(|| pane.and_then(|pane| pane.prompt.current().map(|i| i.label())))
+        let label = win.tabs[index]
+            .panes
+            .get(handle)
+            .and_then(|pane| {
+                pane.name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .or_else(|| pane.launch.as_ref().map(|l| l.host.clone()))
+                    .or_else(|| pane.prompt.current().map(|i| i.label()))
+            })
             .unwrap_or_else(|| fill(tr("tab {number}"), &[("number", &(index + 1).to_string())]));
         let label = notify::clean(&label, MAX_PANE_CHARS);
         if notice.is_none_or(|key| key == owner) {

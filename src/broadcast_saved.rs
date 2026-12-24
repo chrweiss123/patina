@@ -72,24 +72,9 @@ struct FileOut<'a> {
 /// A host name as selections keep it: without `user@`, IPv6 brackets and a trailing dot,
 /// lowercase; `None` if it is no valid host name.
 pub fn clean_host(raw: &str) -> Option<String> {
-    let host = raw.trim();
-    let mut host = host.rsplit('@').next().unwrap_or(host);
-    // Brackets and a trailing dot in any order (`[fe00::1].`), until none is left: a cleaned
+    // The same form the open panes' hosts are compared in (`snippet_scope::Target`); a cleaned
     // host stays the same when it is cleaned again (the file reads back the same).
-    loop {
-        let next = host
-            .strip_suffix('.')
-            .or_else(|| {
-                host.strip_prefix('[')
-                    .and_then(|inner| inner.strip_suffix(']'))
-            })
-            .unwrap_or(host);
-        if next == host {
-            break;
-        }
-        host = next;
-    }
-    let host = host.to_lowercase();
+    let host = crate::hosts::comparable_host(raw);
     crate::hosts::validate_host(&host).then_some(host)
 }
 
@@ -191,7 +176,7 @@ pub fn from_texts(name: &str, hosts: &str, patterns: &str) -> Result<Selection, 
         return Err(tr("A selection needs a name.").to_owned());
     };
     let mut cleaned: Vec<String> = Vec::new();
-    for item in split(hosts) {
+    for item in broadcast_filter::split_items(hosts) {
         let Some(host) = clean_host(item) else {
             return Err(fill(
                 tr("Invalid host name: {host}"),
@@ -220,12 +205,6 @@ pub fn from_texts(name: &str, hosts: &str, patterns: &str) -> Result<Selection, 
         hosts: cleaned,
         patterns,
     })
-}
-
-/// The items of a typed list: separated by commas or white space.
-fn split(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|item| !item.is_empty())
 }
 
 /// What a selection finds among the open panes.

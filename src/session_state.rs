@@ -204,6 +204,21 @@ impl TabColor {
             TabColor::Red => "Red",
         }
     }
+
+    /// The id in the files (session, layouts): the serde name.
+    pub fn id(self) -> &'static str {
+        match self {
+            TabColor::Verdigris => "verdigris",
+            TabColor::Copper => "copper",
+            TabColor::Blue => "blue",
+            TabColor::Red => "red",
+        }
+    }
+
+    /// The colour of an [`id`](Self::id) (exact, lowercase).
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|color| color.id() == id)
+    }
 }
 
 /// Membership of a tab in a host group.
