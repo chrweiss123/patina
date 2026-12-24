@@ -1133,7 +1133,7 @@ pub fn report_text(outcome: &Outcome, hosts_only: bool) -> String {
             continue;
         }
         let indent = |out: &mut String, line: &str| {
-            out.push_str("    ");
+            *out += "    ";
             out.push_str(line);
             out.push('\n');
         };

@@ -806,6 +806,7 @@ impl Parsed {
     }
 
     /// How many layouts were left out.
+    #[cfg(test)]
     pub fn dropped(&self) -> usize {
         self.report.dropped()
     }

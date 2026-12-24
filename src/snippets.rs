@@ -483,6 +483,7 @@ impl Parsed {
     }
 
     /// How many entries were dropped.
+    #[cfg(test)]
     pub fn dropped(&self) -> usize {
         self.report.dropped()
     }
