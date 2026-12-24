@@ -4,6 +4,7 @@
 mod allsearch;
 mod anim;
 mod blocks;
+mod bookmarks;
 mod boxdraw;
 mod broadcast;
 mod broadcast_app;
@@ -18,6 +19,7 @@ mod changelog;
 mod cleantext;
 mod clock;
 mod colors;
+mod comfort_app;
 mod compare;
 mod compare_app;
 mod compare_card;
@@ -48,6 +50,7 @@ mod hyperlinks;
 mod i18n;
 mod icons;
 mod instance;
+mod keyhelp;
 mod keymap;
 mod keyring;
 mod keys;
@@ -82,7 +85,9 @@ mod profiles;
 mod progress;
 mod quit_signal;
 mod recorder;
+mod reopen;
 mod schemes;
+mod scrollback_io;
 mod search;
 mod selection_text;
 mod session;
@@ -469,6 +474,11 @@ struct Pane {
     /// The file and the start hint of the recording of this pane's output, while one runs
     /// (the recording itself lives in the session).
     recording: Option<RecordingInfo>,
+    /// The temporary file a scrollback viewer shows (deleted with the pane).
+    view_file: Option<scrollback_io::TempFile>,
+    /// Lines marked in the scrollback (see `bookmarks.rs`). A `RefCell` because the canvas,
+    /// which draws from `&Pane`, follows them; only the GUI thread touches it.
+    bookmarks: std::cell::RefCell<bookmarks::Bookmarks>,
     /// Name of the profile the shell was started with (`None`: a host pane or another program).
     profile: Option<String>,
     /// The `user@host` its prompts showed (see `userhost.rs`): only colours and the header row.
@@ -804,6 +814,12 @@ struct App {
     recording_env: recorder::Env,
     /// When old recordings are cleaned up (see `sweep_recordings_if_due`).
     recording_sweep: recorder::SweepPlan,
+    /// The closed tabs and panes that can be opened again (see `comfort_app.rs`).
+    closed: reopen::History,
+    /// What the scrollback viewer is found with (the process environment; tests: their own).
+    view_env: scrollback_io::ViewEnv,
+    /// Old temporary files of the scrollback viewer were swept in this run.
+    view_swept: bool,
     logo: titlebar::Logo,
     /// The performance meter while it is switched on (see `meter_app.rs`).
     meter: Option<meter::Meter>,
@@ -1497,6 +1513,14 @@ impl App {
                 recorder::Env::from_process()
             },
             recording_sweep: recorder::SweepPlan::default(),
+            closed: reopen::History::default(),
+            // Tests never look at the real $EDITOR, PATH or runtime folder: they set their own.
+            view_env: if cfg!(test) {
+                scrollback_io::ViewEnv::default()
+            } else {
+                scrollback_io::ViewEnv::from_process()
+            },
+            view_swept: false,
             logo: titlebar::Logo::new(),
             meter: None,
             plugins: plugin_app::Plugins::none(),
@@ -1662,27 +1686,7 @@ impl App {
             let config = saved.layout.to_configuration(&mut |leaf| {
                 let origin = leaf_index;
                 leaf_index += 1;
-                let mut pane = match leaf.valid_launch() {
-                    Some(launch) => {
-                        let launch = connection::Launch {
-                            host: launch.host().to_owned(),
-                            user: launch.user().map(str::to_owned),
-                            connect: launch.connect(),
-                        };
-                        self.spawn_disconnected(size, launch, leaf.name)?
-                    }
-                    None => {
-                        let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home.clone());
-                        // A profile that still exists starts as before; a missing one (or a
-                        // file without profiles) gives the default profile. Quietly: a hint
-                        // for every pane would be noise.
-                        let mut pane =
-                            self.spawn_profile(size, cwd, leaf.profile.as_deref(), false, true)?;
-                        pane.name = leaf.name;
-                        pane
-                    }
-                };
-                pane.broadcast_excluded = leaf.excluded;
+                let pane = self.spawn_from_snap(size, leaf, home.clone())?;
                 origins.push(origin);
                 Some(pane)
             });
@@ -1711,6 +1715,38 @@ impl App {
             restored.push(index);
         }
         restored
+    }
+
+    /// A pane as the session kept it: a host pane comes back disconnected, a shell starts in its
+    /// folder (`home` when that is gone) with its profile. `None` if it cannot start.
+    fn spawn_from_snap(
+        &mut self,
+        size: GridSize,
+        leaf: session_state::PaneSnap,
+        home: Option<std::path::PathBuf>,
+    ) -> Option<Pane> {
+        let mut pane = match leaf.valid_launch() {
+            Some(launch) => {
+                let launch = connection::Launch {
+                    host: launch.host().to_owned(),
+                    user: launch.user().map(str::to_owned),
+                    connect: launch.connect(),
+                };
+                self.spawn_disconnected(size, launch, leaf.name)?
+            }
+            None => {
+                let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home);
+                // A profile that still exists starts as before; a missing one (or a
+                // file without profiles) gives the default profile. Quietly: a hint
+                // for every pane would be noise.
+                let mut pane =
+                    self.spawn_profile(size, cwd, leaf.profile.as_deref(), false, true)?;
+                pane.name = leaf.name;
+                pane
+            }
+        };
+        pane.broadcast_excluded = leaf.excluded;
+        Some(pane)
     }
 
     /// The current layout, ready to be written. A host pane keeps its connection
@@ -1746,34 +1782,11 @@ impl App {
 
     /// What the session keeps of `tab`.
     fn tab_snap(tab: &Tab) -> session_state::TabSnap {
-        use session_state::{GroupSnap, LaunchSnap, Layout, PaneSnap, TabSnap};
+        use session_state::{GroupSnap, Layout, PaneSnap, TabSnap};
         let layout = Layout::from_node(tab.panes.layout(), &|handle| {
-            let Some(pane) = tab.panes.get(handle) else {
-                return PaneSnap::default();
-            };
-            let launch = pane.launch.as_ref().and_then(|launch| {
-                LaunchSnap::new(&launch.host, launch.user.as_deref(), launch.connect)
-            });
-            PaneSnap {
-                // The directory of a host pane is that of ssh/tsh; it comes back without one.
-                cwd: if launch.is_some() {
-                    None
-                } else {
-                    pane.session
-                        .working_directory()
-                        .and_then(|p| p.to_str().map(str::to_owned))
-                },
-                // A pane started with another program (no host launch) comes back as a
-                // plain shell: the program's name would mislead.
-                name: if pane.launched && launch.is_none() {
-                    None
-                } else {
-                    pane.name.clone()
-                },
-                launch,
-                excluded: pane.broadcast_excluded,
-                profile: pane.profile.clone(),
-            }
+            tab.panes
+                .get(handle)
+                .map_or_else(PaneSnap::default, Self::pane_snap)
         });
         let focus = session_state::leaf_handles(tab.panes.layout())
             .iter()
@@ -1788,6 +1801,33 @@ impl App {
             layout,
             group,
             options: tab.options(),
+        }
+    }
+
+    /// What the session keeps of `pane`.
+    fn pane_snap(pane: &Pane) -> session_state::PaneSnap {
+        let launch = pane.launch.as_ref().and_then(|launch| {
+            session_state::LaunchSnap::new(&launch.host, launch.user.as_deref(), launch.connect)
+        });
+        session_state::PaneSnap {
+            // The directory of a host pane is that of ssh/tsh; it comes back without one.
+            cwd: if launch.is_some() {
+                None
+            } else {
+                pane.session
+                    .working_directory()
+                    .and_then(|p| p.to_str().map(str::to_owned))
+            },
+            // A pane started with another program (no host launch) comes back as a
+            // plain shell: the program's name would mislead.
+            name: if pane.launched && launch.is_none() {
+                None
+            } else {
+                pane.name.clone()
+            },
+            launch,
+            excluded: pane.broadcast_excluded,
+            profile: pane.profile.clone(),
         }
     }
 
@@ -2175,6 +2215,7 @@ impl App {
         {
             let _ = self.stop_recording(id);
         }
+        self.remember_pane(index, handle);
         let tab = &mut self.w.tabs[index];
         if let Some((_closed, sibling)) = tab.panes.close(handle) {
             if handle == tab.focus {
@@ -2398,6 +2439,7 @@ impl App {
     /// Closes a tab together with its shells; closing the last tab closes the window (the last
     /// window ends Patina without writing the session: the previous snapshot stays).
     fn close_tab(&mut self, index: usize) -> Task<Message> {
+        self.remember_tab(index);
         self.stop_recordings_in_tab(index);
         if self.w.tabs.len() <= 1 {
             return self.drop_acting_window();
@@ -3113,7 +3155,9 @@ impl App {
             }) => {
                 self.modifiers = modifiers;
                 self.restart_blink();
+                let help = keyhelp::is_help_chord(&modified_key, modifiers);
                 let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
+                let key = if help { Key::Named(Named::Help) } else { key };
                 // A held Enter or Space never presses the buttons of a dialog again and again
                 // (a confirmation that appeared under the finger would be answered at once).
                 if repeat
@@ -3155,7 +3199,9 @@ impl App {
                 ..
             }) => {
                 self.modifiers = modifiers;
+                let help = keyhelp::is_help_chord(&modified_key, modifiers);
                 let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
+                let key = if help { Key::Named(Named::Help) } else { key };
                 // Escape drops a pane that is being moved or a dragged tab (nothing changes).
                 if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
                     return Task::none();
@@ -3543,6 +3589,11 @@ impl App {
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
+            Action::ShowShortcuts
+            | Action::ReopenClosed
+            | Action::ToggleBookmark
+            | Action::PrevBookmark
+            | Action::NextBookmark => return self.run_comfort_action(action),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_prompt(false),
             Action::NextPrompt => self.jump_prompt(true),
@@ -3634,7 +3685,13 @@ impl App {
         if matches!(key, Key::Named(Named::ContextMenu)) {
             return Some(Action::ContextMenu);
         }
-        self.keymap.action_for(key, modifiers, text)
+        // Ctrl+Shift+? arrives as the Help key (see `keyhelp::is_help_chord`).
+        if matches!(key, Key::Named(Named::Help)) {
+            return Some(Action::ShowShortcuts);
+        }
+        self.keymap
+            .action_for(key, modifiers, text)
+            .filter(|action| self.comfort_key_applies(*action, modifiers))
     }
 
     /// While an input field is open (the name field of a tab or of the focused pane, its
@@ -3684,6 +3741,9 @@ impl App {
     /// Jumping between prompts needs marks from the shell integration and a pane that
     /// is not in a full-screen program; otherwise the keys go to the program as usual.
     fn shortcut_applies(&self, action: Action) -> bool {
+        if let Some(applies) = self.comfort_applies(action) {
+            return applies;
+        }
         match action {
             Action::PrevPrompt | Action::NextPrompt => self.focused().session.can_jump_prompts(),
             _ => {
@@ -5084,6 +5144,7 @@ impl App {
                 running: pane.status.is_running(),
                 blocks: pane.session.blocks(),
                 images: pane.session.images(),
+                bookmarks: Some(&pane.bookmarks),
                 palette: scheme.map_or_else(colors::palette, colors::palette_of),
                 prompt: show_user_host.then_some(&pane.prompt),
                 live_pattern: &self.settings.broadcast.live_pattern,
@@ -7528,7 +7589,7 @@ impl App {
             pending.ended = vec![tab_id];
             return self.ask_close(pending);
         }
-        self.close_pane_at(index, handle)
+        self.close_ended_pane(index, handle)
     }
 
     /// Keys of the focused pane while it is not running (see `connection::key_command`).
@@ -7955,6 +8016,7 @@ impl App {
         let ring = self.tab().ring();
         palette_entries::Snapshot {
             keymap: &self.keymap,
+            comfort: self.comfort_info(),
             tabs,
             lists,
             can_jump_prompts: self.focused().session.can_jump_prompts(),
@@ -8056,7 +8118,11 @@ impl App {
         text: Option<&str>,
         captured: bool,
     ) -> Task<Message> {
-        let action = self.keymap.action_for(key, modifiers, text);
+        let action = if matches!(key, Key::Named(Named::Help)) {
+            Some(Action::ShowShortcuts)
+        } else {
+            self.keymap.action_for(key, modifiers, text)
+        };
         let Some(state) = self.w.palette.as_mut() else {
             return Task::none();
         };
@@ -8079,6 +8145,7 @@ impl App {
                 self.w.palette = None;
                 Task::none()
             }
+            Some(Action::ShowShortcuts) => self.run_comfort_action(Action::ShowShortcuts),
             Some(action @ (Action::ZoomIn | Action::ZoomOut | Action::ZoomReset)) => {
                 self.run_action(action)
             }
@@ -8136,6 +8203,11 @@ impl App {
             return Task::none();
         };
         let (id, command) = (entry.id.clone(), entry.command.clone());
+        // A row that does nothing (a fixed key in the shortcut overview): the palette stays open.
+        if command == palette_entries::Command::Noop {
+            self.w.palette = Some(state);
+            return Task::none();
+        }
         // "Show hidden snippets" changes the list in place: the palette stays open.
         if let palette_entries::Command::ShowHiddenSnippets(on) = command {
             let mut state = state;
@@ -8149,8 +8221,9 @@ impl App {
             self.w.palette = Some(state);
             return Task::batch([focus, top]);
         }
-        // The broadcast history has its own order (newest first).
-        if !id.starts_with(palette_entries::HISTORY_ID_PREFIX) {
+        // The broadcast history has its own order (newest first); closed tabs, bookmarks and the
+        // shortcut overview's rows are no commands to repeat.
+        if !palette_entries::skips_recent(&id) {
             self.palette_mru.touch(&id);
         }
         self.run_command(command)
@@ -8162,6 +8235,13 @@ impl App {
         use palette_entries::Command;
         match command {
             Command::Action(action) => self.run_action(action),
+            command @ (Command::Noop
+            | Command::Reopen(_)
+            | Command::SaveScrollback
+            | Command::ViewScrollback
+            | Command::JumpBookmark(_)
+            | Command::ClearBookmarks
+            | Command::ShowBookmarks) => self.run_comfort_command(command),
             Command::SettingsPage(category) => {
                 self.open_settings();
                 self.settings_message(settings_ui::Message::Select(category))
@@ -9269,6 +9349,8 @@ impl Pane {
             broadcast_excluded: false,
             connection: None,
             recording: None,
+            view_file: None,
+            bookmarks: Default::default(),
             profile: None,
             prompt: userhost::Tracker::default(),
             prompt_due: false,

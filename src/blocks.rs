@@ -775,7 +775,7 @@ impl Snapshot {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Advance {
+pub(crate) enum Advance {
     /// The positions are still valid (and brought up to date).
     Kept,
     /// The content cannot be followed any more: the blocks must go.
@@ -783,20 +783,25 @@ enum Advance {
 }
 
 #[derive(Debug, Default)]
-struct Tracker {
+pub(crate) struct Tracker {
     /// `abs = scrolled + grid line`.
     scrolled: i64,
     snapshot: Option<Snapshot>,
 }
 
 impl Tracker {
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.scrolled = 0;
         self.snapshot = None;
     }
 
+    /// The lines that have moved away since the tracking began (`abs = scrolled + line`).
+    pub(crate) fn scrolled(&self) -> i64 {
+        self.scrolled
+    }
+
     /// Takes the first snapshot if there is none. `newest`: absolute line of the newest prompt.
-    fn ensure<T>(&mut self, term: &Term<T>, newest: Option<i64>) {
+    pub(crate) fn ensure<T>(&mut self, term: &Term<T>, newest: Option<i64>) {
         if self.snapshot.is_none() {
             self.snapshot = Some(Snapshot::take(term, self.grid_line(newest)));
         }
@@ -806,7 +811,12 @@ impl Tracker {
         newest.map_or(0, |abs| abs - self.scrolled)
     }
 
-    fn advance<T>(&mut self, term: &Term<T>, newest: Option<i64>, cap: usize) -> Advance {
+    pub(crate) fn advance<T>(
+        &mut self,
+        term: &Term<T>,
+        newest: Option<i64>,
+        cap: usize,
+    ) -> Advance {
         let Some(snapshot) = &self.snapshot else {
             self.snapshot = Some(Snapshot::take(term, self.grid_line(newest)));
             return Advance::Kept;

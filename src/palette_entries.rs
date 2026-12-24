@@ -50,12 +50,18 @@ pub enum Kind {
     /// Open a saved layout, or save the tab or the window as one.
     Layout,
     Tab,
+    /// Open a closed tab or pane again (the last ten, newest first).
+    Reopen,
+    /// Jump to a bookmark in the focused pane's scrollback.
+    Bookmark,
     Settings,
     /// Switch the colour scheme.
     Scheme,
     HostList,
     /// Information about Patina itself ("What's new").
     Info,
+    /// A row of the shortcut overview (F1); only listed there, never in the full palette.
+    Shortcut,
 }
 
 impl Kind {
@@ -68,9 +74,11 @@ impl Kind {
             Kind::Plugin => Some(tr("Plugin")),
             Kind::Layout => Some(tr("Saved layout")),
             Kind::Tab => Some(tr("Tab")),
+            Kind::Reopen => Some(tr("Closed")),
+            Kind::Bookmark => Some(tr("Bookmark")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
-            Kind::Info => None,
+            Kind::Info | Kind::Shortcut => None,
         }
     }
 
@@ -83,9 +91,11 @@ impl Kind {
             Kind::Plugin => Some("Plugin"),
             Kind::Layout => Some("Saved layout"),
             Kind::Tab => Some("Tab"),
+            Kind::Reopen => Some("Closed"),
+            Kind::Bookmark => Some("Bookmark"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
-            Kind::Info => None,
+            Kind::Info | Kind::Shortcut => None,
         }
     }
 }
@@ -95,6 +105,20 @@ impl Kind {
 pub enum Command {
     /// Anything the keyboard shortcuts can do.
     Action(Action),
+    /// Nothing (a fixed key in the shortcut overview): the palette stays open.
+    Noop,
+    /// Open the closed tab or pane with this number again (see `reopen::History`).
+    Reopen(u64),
+    /// Save the focused pane's scrollback to a text file in the recording folder.
+    SaveScrollback,
+    /// Open the focused pane's scrollback in a new pane with `$EDITOR` (or `less`).
+    ViewScrollback,
+    /// Scroll the focused pane to its bookmark with this number.
+    JumpBookmark(u64),
+    /// Remove all bookmarks of the focused pane.
+    ClearBookmarks,
+    /// The palette with only the focused pane's bookmarks.
+    ShowBookmarks,
     /// The settings dialog on one page.
     SettingsPage(Category),
     /// The "Open hosts" dialog, filled with a saved host list (the user still presses "Open").
@@ -261,6 +285,8 @@ pub struct ListInfo {
 #[derive(Clone, Debug)]
 pub struct Snapshot<'a> {
     pub keymap: &'a Keymap,
+    /// Reopen closed, scrollback and bookmarks (see `ComfortInfo`).
+    pub comfort: ComfortInfo,
     pub tabs: Vec<TabInfo>,
     pub lists: Vec<ListInfo>,
     /// The focused pane has command marks to jump between.
@@ -301,6 +327,49 @@ pub struct Snapshot<'a> {
     pub saved_selections: Vec<SelectionInfo>,
     /// The broadcast history, newest first.
     pub broadcast_history: Vec<HistoryInfo>,
+}
+
+/// What the comfort features offer (see `comfort_app.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ComfortInfo {
+    /// The closed tabs and panes that can be opened again, newest first.
+    pub closed: Vec<ClosedInfo>,
+    /// The focused pane's bookmarks, top to bottom.
+    pub bookmarks: Vec<BookmarkInfo>,
+    /// The focused pane's scrollback can be saved or opened (no full-screen program has it).
+    pub scrollback: bool,
+    /// The program that opens the scrollback (`$EDITOR` or `less`), if one was found.
+    pub viewer: Option<String>,
+}
+
+/// A closed tab or pane as its palette entry shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedInfo {
+    /// Its number (see `reopen::Closed::seq`).
+    pub seq: u64,
+    pub title: String,
+    /// "Tab · 3 panes", "Pane · web01".
+    pub hint: String,
+}
+
+/// A bookmark as its palette entry shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BookmarkInfo {
+    pub id: u64,
+    /// The text of the marked line.
+    pub label: String,
+    /// "120 lines up · 14:03".
+    pub hint: String,
+}
+
+/// ID prefixes of entries left out of the "recently used" order: they come and go (the
+/// broadcast history has its own order; closed tabs, bookmarks and the shortcut overview's
+/// rows are no commands to repeat).
+const NOT_RECENT: [&str; 4] = [HISTORY_ID_PREFIX, "reopen:", "bookmark:", "shortcut:"];
+
+/// Whether running the entry `id` leaves the "recently used" order alone.
+pub fn skips_recent(id: &str) -> bool {
+    NOT_RECENT.iter().any(|prefix| id.starts_with(prefix))
 }
 
 /// A command of the broadcast history as its palette entry shows it.
@@ -391,6 +460,9 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
         | Action::MovePaneUp
         | Action::MovePaneDown => snapshot.several_panes && !snapshot.maximised,
         Action::FocusBars => snapshot.bars,
+        Action::ReopenClosed => !snapshot.comfort.closed.is_empty(),
+        Action::PrevBookmark | Action::NextBookmark => !snapshot.comfort.bookmarks.is_empty(),
+        Action::ToggleBookmark => snapshot.comfort.scrollback,
         _ => true,
     }
 }
@@ -402,6 +474,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     copy_markdown(snapshot, &mut entries);
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
+    scrollback(snapshot, &mut entries);
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
@@ -409,6 +482,8 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     plugin_commands(snapshot, &mut entries);
     layouts(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
+    reopen(snapshot, &mut entries);
+    bookmarks(snapshot, &mut entries);
     settings_pages(&mut entries);
     schemes(snapshot, &mut entries);
     host_lists(snapshot, &mut entries);
@@ -1044,13 +1119,117 @@ fn info(out: &mut Vec<PaletteEntry>) {
     });
 }
 
+/// An entry of the comfort features: a title in both languages (`{name}` filled with `name`).
+fn comfort_entry(
+    id: String,
+    kind: Kind,
+    english: &'static str,
+    name: Option<&str>,
+    hint: Option<String>,
+    command: Command,
+) -> PaletteEntry {
+    let title = |language| match name {
+        Some(name) => fill(tr_in(language, english), &[("name", name)]),
+        None => tr_in(language, english).to_owned(),
+    };
+    PaletteEntry {
+        dimmed: false,
+        id,
+        kind,
+        title: title(i18n::language()),
+        alt_title: Some(title(i18n::other_language())),
+        hint,
+        shortcut: None,
+        command,
+    }
+}
+
+/// "Save scrollback to a file" and "Open scrollback in a new pane" while the focused pane has
+/// no full-screen program.
+fn scrollback(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if !snapshot.comfort.scrollback {
+        return;
+    }
+    out.push(comfort_entry(
+        "scrollback:save".to_owned(),
+        Kind::Action,
+        "Save scrollback to a file",
+        None,
+        None,
+        Command::SaveScrollback,
+    ));
+    if let Some(viewer) = &snapshot.comfort.viewer {
+        out.push(comfort_entry(
+            "scrollback:view".to_owned(),
+            Kind::Action,
+            "Open scrollback in a new pane",
+            None,
+            Some(plain(viewer)),
+            Command::ViewScrollback,
+        ));
+    }
+}
+
+/// "Reopen: <name>" for each of the last closed tabs and panes, newest first.
+fn reopen(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    for closed in &snapshot.comfort.closed {
+        out.push(comfort_entry(
+            format!("reopen:{}", closed.seq),
+            Kind::Reopen,
+            "Reopen: {name}",
+            Some(&plain(&closed.title)),
+            Some(plain(&closed.hint)),
+            Command::Reopen(closed.seq),
+        ));
+    }
+}
+
+/// "Bookmark: <line>" for each bookmark of the focused pane, then "Show bookmarks" and
+/// "Remove all bookmarks".
+fn bookmarks(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let marks = &snapshot.comfort.bookmarks;
+    if marks.is_empty() {
+        return;
+    }
+    for mark in marks {
+        out.push(comfort_entry(
+            format!("bookmark:{}", mark.id),
+            Kind::Bookmark,
+            "Bookmark: {name}",
+            Some(&plain(&mark.label)),
+            Some(plain(&mark.hint)),
+            Command::JumpBookmark(mark.id),
+        ));
+    }
+    out.push(comfort_entry(
+        "bookmarks:show".to_owned(),
+        Kind::Bookmark,
+        "Show bookmarks",
+        None,
+        None,
+        Command::ShowBookmarks,
+    ));
+    out.push(comfort_entry(
+        "bookmarks:clear".to_owned(),
+        Kind::Bookmark,
+        "Remove all bookmarks",
+        None,
+        None,
+        Command::ClearBookmarks,
+    ));
+}
+
 impl PaletteEntry {
     /// Texts besides the title that find this entry: the title in the other
-    /// language, the hint and the kind's tag (in both languages).
+    /// language, the hint and the kind's tag (in both languages); in the shortcut
+    /// overview also the key ("ctrl+shift+k" finds its row).
     pub fn secondary_texts(&self) -> Vec<&str> {
         let mut texts: Vec<&str> = Vec::new();
         texts.extend(self.alt_title.as_deref());
         texts.extend(self.hint.as_deref());
+        if self.kind == Kind::Shortcut {
+            texts.extend(self.shortcut.as_deref());
+        }
         if let Some(tag) = self.kind.tag() {
             texts.push(tag);
         }
@@ -1068,6 +1247,20 @@ mod tests {
     fn snapshot(keymap: &Keymap) -> Snapshot<'_> {
         Snapshot {
             keymap,
+            comfort: ComfortInfo {
+                closed: vec![ClosedInfo {
+                    seq: 1,
+                    title: "logs".into(),
+                    hint: "Tab · 2 panes".into(),
+                }],
+                bookmarks: vec![BookmarkInfo {
+                    id: 1,
+                    label: "make test".into(),
+                    hint: "12 lines up · 10:00".into(),
+                }],
+                scrollback: true,
+                viewer: Some("less".into()),
+            },
             tabs: vec![
                 TabInfo {
                     id: 3,

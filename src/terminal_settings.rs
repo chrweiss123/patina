@@ -144,6 +144,9 @@ impl App {
             for tab in self.windows().flat_map(|win| &win.tabs) {
                 for (_, pane) in tab.panes.iter() {
                     pane.session.set_options(options.clone());
+                    pane.bookmarks
+                        .borrow_mut()
+                        .set_scrollback(options.scrollback_lines);
                     pane.cache.clear();
                 }
             }

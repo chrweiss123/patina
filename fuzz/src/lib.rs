@@ -27,6 +27,7 @@
 mod patina {
     pub mod anim;
     pub mod blocks;
+    pub mod bookmarks;
     pub mod boxdraw;
     pub mod broadcast;
     pub mod broadcast_filter;

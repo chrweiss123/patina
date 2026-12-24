@@ -806,6 +806,63 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_shortcuts_of_the_comfort_features_travel_with_the_settings() {
+        use crate::keymap::{Action, Chord, Keymap};
+        // 0.10.0: own shortcuts for reopening, the overview and bookmarks, one of them removed.
+        let config = "[keys]\nreopen_closed = \"ctrl+alt+r\"\nshow_shortcuts = \"f2\"\ntoggle_bookmark = \"\"\n";
+        let bundle = Bundle {
+            meta: Meta {
+                format: FORMAT,
+                patina: "0.10.0".into(),
+                created: 1,
+                areas: [Area::Settings].into_iter().collect(),
+            },
+            texts: [(Area::Settings, config.to_owned())].into_iter().collect(),
+            themes: Vec::new(),
+            plugins: Vec::new(),
+        };
+        let current = current();
+        for mode in [Mode::Merge, Mode::Replace] {
+            let merged = merge(
+                &Imported::from_bundle(bundle.clone()),
+                &current,
+                &only(Area::Settings, mode),
+            );
+            let settings = merged.settings.unwrap();
+            assert_eq!(settings.keys["reopen_closed"], "ctrl+alt+r", "{mode:?}");
+            assert_eq!(settings.keys["show_shortcuts"], "f2", "{mode:?}");
+            assert_eq!(settings.keys["toggle_bookmark"], "", "{mode:?}");
+            // (The local test shortcuts are reserved ones; only the imported ones count here.)
+            let comfort: BTreeMap<String, String> = settings
+                .keys
+                .iter()
+                .filter(|(id, _)| {
+                    ["reopen_closed", "show_shortcuts", "toggle_bookmark"].contains(&id.as_str())
+                })
+                .map(|(id, chord)| (id.clone(), chord.clone()))
+                .collect();
+            let (keymap, notices) = Keymap::from_overrides(&comfort);
+            assert!(notices.is_empty(), "{notices:?}");
+            assert_eq!(
+                keymap.chord(Action::ReopenClosed),
+                Chord::parse("ctrl+alt+r").ok()
+            );
+            assert_eq!(keymap.chord(Action::ShowShortcuts), Chord::parse("f2").ok());
+            assert_eq!(keymap.chord(Action::ToggleBookmark), None);
+            // The others keep their defaults.
+            assert!(keymap.is_default(Action::NextBookmark));
+        }
+        for key in [
+            "reopen_closed",
+            "show_shortcuts",
+            "toggle_bookmark",
+            "next_bookmark",
+        ] {
+            assert!(!config::is_device_key(&format!("keys.{key}")), "{key}");
+        }
+    }
+
+    #[test]
     fn settings_replace_takes_the_file_but_not_the_device_values() {
         let current = current();
         let merged = merge(&imported(), &current, &only(Area::Settings, Mode::Replace));
