@@ -7266,12 +7266,18 @@ impl App {
             return Task::none();
         }
         // Cleaned first: the live-host guard and the confirmation see what is really sent.
-        // Snippets are the user's own text and stay as they are.
+        // Snippets are the user's own text and are not cleaned; the control characters a
+        // paste never sends (`keys::prepare_paste`) go from both, so a hidden one inside a
+        // command name ("r\u{1}m") cannot get it past the guard.
         let text = if snippet.is_none() {
             self.clean_pasted(text)
         } else {
             text
         };
+        let text: String = text
+            .chars()
+            .filter(|&c| !keys::dropped_from_paste(c))
+            .collect();
         let origin = match snippet {
             Some(enter) => Origin::Snippet(source, enter),
             None => Origin::Paste(source),
@@ -14351,6 +14357,20 @@ mod tests {
         ctrl_enter(&mut app);
         assert!(app.w.pending_run.is_none());
         assert!(wait_for_all(&app, &[id], "pp-8"));
+
+        // A control character inside the command name is dropped before the guard looks
+        // (the delivery drops it too, so the shell would run `rm`).
+        for hidden in ['\u{1}', '\u{7f}', '\u{85}', '\u{1b}'] {
+            let text = format!("r{hidden}m -rf /tmp/patina-guard-none\n");
+            let _ = app.update(Message::Paste(Some(text)));
+            let pending = app.w.pending_run.clone().expect("asks first");
+            assert_eq!(
+                pending.warning.line, "rm -rf /tmp/patina-guard-none",
+                "{hidden:?}"
+            );
+            let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+            assert!(app.w.pending_run.is_none());
+        }
 
         // Into a broadcast: one dialog covers the multi-line paste and the live host.
         let mut app = app_with_group(2, true);

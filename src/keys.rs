@@ -304,7 +304,7 @@ fn encode_character(character: &str, modifiers: Modifiers, text: Option<&str>) -
 /// Is `c` a control character a paste never sends? All C0 controls except tab, line feed and
 /// carriage return, DEL and the C1 controls: an escape character could start a sequence that ends
 /// a bracketed paste early or, without bracketed paste, act as a key (ESC, Ctrl+C, Ctrl+D).
-fn dropped_from_paste(c: char) -> bool {
+pub(crate) fn dropped_from_paste(c: char) -> bool {
     c.is_control() && !matches!(c, '\t' | '\n' | '\r')
 }
 
