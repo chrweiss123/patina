@@ -967,11 +967,11 @@ mod tests {
         let pane = app.focused().id;
         feed(&mut app, pane, "admin@web-01:~$ ");
         let count = app.focused().prompt.prompt_count();
-        // A command started 5 s ago; its tab went to the background meanwhile.
-        app.pane_mut(pane).expect("pane").done_watch = watch_since(count, 5);
+        // A command started 15 s ago; its tab went to the background meanwhile.
+        app.pane_mut(pane).expect("pane").done_watch = watch_since(count, 15);
         app.new_tab();
         // Its output in the hidden tab is no new prompt.
-        feed(&mut app, pane, "sleep 5\r\nstill running\r\n");
+        feed(&mut app, pane, "sleep 15\r\nstill running\r\n");
         assert!(watch(&app, pane).is_some());
         assert!(app.w.toast.is_none());
         // The prompt comes back: the hidden tab's pane is looked at at once.
@@ -979,7 +979,7 @@ mod tests {
         assert_eq!(watch(&app, pane), None, "the watch ended");
         let (text, action) = notice(&app).expect("a notice");
         assert!(
-            text.starts_with("Command finished in admin@web-01 · 5.") && text.ends_with(" s"),
+            text.starts_with("Command finished in admin@web-01 · 15.") && text.ends_with(" s"),
             "{text}"
         );
         assert!(!text.contains("exit"));
