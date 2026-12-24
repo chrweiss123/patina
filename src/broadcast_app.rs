@@ -966,17 +966,10 @@ impl App {
         self.broadcast_history
             .entries()
             .take(broadcast_menu::MAX_RECENT_ROWS)
-            .map(|entry| {
-                let line = cleantext::one_line(&entry.command);
-                let mut label: String = line.chars().take(COMMAND_CHARS).collect();
-                if line.chars().count() > COMMAND_CHARS {
-                    label.push('…');
-                }
-                broadcast_menu::Recent {
-                    label,
-                    detail: Self::history_detail(entry),
-                    seq: entry.seq,
-                }
+            .map(|entry| broadcast_menu::Recent {
+                label: cleantext::one_line_max(&entry.command, COMMAND_CHARS),
+                detail: Self::history_detail(entry),
+                seq: entry.seq,
             })
             .collect()
     }

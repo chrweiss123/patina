@@ -640,7 +640,7 @@ impl App {
     /// The mark in a pane's header row, if it has one.
     pub(crate) fn compare_mark(&self, pane: PaneId) -> Option<Element<'_, Message>> {
         let (label, kind) = self.compare.mark(pane)?;
-        Some(compare_card::pill_button(
+        Some(crate::overlay::pill_button(
             label,
             kind,
             Message::Compare(Msg::Show(Some(pane))),
