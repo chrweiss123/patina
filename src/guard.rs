@@ -120,6 +120,8 @@ const MAX_NESTING: usize = 4;
 /// - The line is split into simple commands at `;`, `&&`, `||`, `|`, `&`,
 ///   `(`, `)`, backquotes and line breaks. Quotes and backslashes are honoured
 ///   the way a shell reads them; a `#` at the start of a word begins a comment.
+///   The text after it is checked too, since an interactive zsh runs it by
+///   default (`echo done #; rm -rf x`).
 /// - Leading `sudo` and `doas` (with their options, e.g. `sudo -u root`),
 ///   `env` (with options and `VAR=x`), plain `VAR=x` assignments, `nohup`,
 ///   `nice`, `time`, `command`, `exec`, `builtin`, `!` and keywords such as
@@ -140,7 +142,13 @@ pub fn dangerous(line: &str, commands: &[String]) -> Option<String> {
 }
 
 fn dangerous_at(line: &str, commands: &[String], depth: usize) -> Option<String> {
-    for words in simple_commands(line) {
+    let mut simple = simple_commands(line, true);
+    // zsh without INTERACTIVE_COMMENTS (its default) reads `#` as an ordinary
+    // character, so what follows a `#` may still run: check it as well.
+    if line.contains('#') {
+        simple.extend(simple_commands(line, false));
+    }
+    for words in simple {
         let words = strip_wrappers(&words);
         let Some(name) = words.first() else {
             continue;
@@ -160,8 +168,9 @@ fn dangerous_at(line: &str, commands: &[String], depth: usize) -> Option<String>
 }
 
 /// Splits a command line into simple commands, each a list of words with
-/// quotes and backslashes already resolved.
-fn simple_commands(line: &str) -> Vec<Vec<String>> {
+/// quotes and backslashes already resolved. With `comments`, a `#` at the
+/// start of a word begins a comment; without, it is an ordinary character.
+fn simple_commands(line: &str, comments: bool) -> Vec<Vec<String>> {
     let mut commands = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
@@ -212,7 +221,7 @@ fn simple_commands(line: &str) -> Vec<Vec<String>> {
                     word.push(next);
                 }
             },
-            '#' if !in_word => {
+            '#' if comments && !in_word => {
                 // A comment runs to the end of the line.
                 for c in chars.by_ref() {
                     if c == '\n' {
@@ -797,11 +806,21 @@ pub enum Msg {
 }
 
 /// The command as shown in the confirmation: one line, control characters
-/// replaced, long ones shortened.
+/// replaced, long ones shortened. Bidi controls and invisible format
+/// characters become '�', so they can neither reorder the question nor
+/// use up its length unseen.
 fn shown_command(line: &str) -> String {
     let flat: String = line
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() {
+                ' '
+            } else if crate::cleantext::is_invisible_format(c) {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
         .collect();
     let flat = flat.trim();
     if flat.chars().count() > MAX_COMMAND_CHARS {
@@ -1265,6 +1284,29 @@ mod tests {
     }
 
     #[test]
+    fn dangerous_checks_past_a_comment_sign_for_zsh() {
+        // An interactive zsh reads `#` as an ordinary word by default, so the
+        // `;` still separates a second command.
+        assert_eq!(
+            check("echo done #; rm -rf ~/data").as_deref(),
+            Some("rm -rf")
+        );
+        assert_eq!(check("echo a #x && reboot").as_deref(), Some("reboot"));
+        assert_eq!(
+            dangerous_line(
+                "ls\necho done #; rm -rf ~/data\n",
+                &default_confirm_commands()
+            ),
+            Some(("echo done #; rm -rf ~/data".to_owned(), "rm -rf".to_owned()))
+        );
+        // A `#` that only starts arguments stays harmless in either reading.
+        assert_eq!(check("echo hi # rm -rf /"), None);
+        assert_eq!(check("ls # don't reboot"), None);
+        // `#` inside a word was never a comment.
+        assert_eq!(check("echo a#b; reboot").as_deref(), Some("reboot"));
+    }
+
+    #[test]
     fn dangerous_strips_wrappers() {
         for line in [
             "sudo reboot",
@@ -1628,6 +1670,27 @@ mod tests {
         assert_eq!(visible_char('\u{202e}'), '�');
         assert_eq!(visible_char('a'), 'a');
         let _ = confirm_dialog(&plugin_pending("a\nb", true), 1.0, None);
+    }
+
+    #[test]
+    fn shown_command_makes_invisible_format_characters_visible() {
+        // Zero-width characters can no longer fill the length unseen.
+        let padded = format!("echo \"ok{}\"; rm -rf ~/data", "\u{200b}".repeat(80));
+        let shown = question(&pending(&padded, 1, Origin::Paste(1), 1));
+        assert!(!shown.contains('\u{200b}'), "{shown}");
+        assert!(shown.contains("ok\u{FFFD}\u{FFFD}"), "{shown}");
+        // A bidi override cannot reorder the rest of the question.
+        let shown = question(&pending(
+            "echo '\u{202e}x' ; rm -rf ~",
+            1,
+            Origin::Typed(1),
+            1,
+        ));
+        assert_eq!(shown, "Run “echo '\u{FFFD}x' ; rm -rf ~” on 1 live host?");
+        for c in ['\u{202a}', '\u{2066}', '\u{2069}', '\u{feff}', '\u{2060}'] {
+            assert_eq!(shown_command(&format!("a{c}b")), "a\u{FFFD}b", "{c:?}");
+        }
+        assert_eq!(shown_command("plain text"), "plain text");
     }
 
     #[test]
