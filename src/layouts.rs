@@ -22,7 +22,7 @@
 //! (`config::save_protected`). Notices and the log carry counts and kinds only, never a
 //! name, a folder or a host.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -246,22 +246,6 @@ fn name_ok(name: &str) -> bool {
         && !trimmed.chars().any(crate::cleantext::is_hidden)
 }
 
-/// The id of a tab colour in the file (the same as in the session file).
-fn color_id(color: TabColor) -> &'static str {
-    match color {
-        TabColor::Verdigris => "verdigris",
-        TabColor::Copper => "copper",
-        TabColor::Blue => "blue",
-        TabColor::Red => "red",
-    }
-}
-
-fn color_from_id(id: &str) -> Option<TabColor> {
-    TabColor::ALL
-        .into_iter()
-        .find(|color| color_id(*color) == id)
-}
-
 /// Pinned tabs come first in every window (as in the tab strip and the session): a pinned tab
 /// after an unpinned one is not pinned. `counts`: the tabs of each window (empty: one window).
 fn pinned_first(mut tabs: &mut [SavedTab], counts: &[usize]) {
@@ -464,20 +448,7 @@ impl Layouts {
     /// A free name starting with `base`: `base`, `base 2`, `base 3`, ...
     pub fn free_name(&self, base: &str) -> String {
         let base = sanitize_name(base).unwrap_or_else(|| tr("New layout").to_owned());
-        let fits = |number: usize| -> String {
-            let suffix = if number == 1 {
-                String::new()
-            } else {
-                format!(" {number}")
-            };
-            let room = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
-            let head: String = base.chars().take(room).collect();
-            format!("{}{suffix}", head.trim_end())
-        };
-        (1..)
-            .map(fits)
-            .find(|name| !self.name_taken(name, None))
-            .expect("a number is free")
+        crate::cleantext::free_name(&base, MAX_NAME_CHARS, |name| self.name_taken(name, None))
     }
 
     /// Adds `layout` at the end under a free name based on its own; returns its index.
@@ -824,72 +795,42 @@ fn nested_header(line: &str) -> Option<Nested> {
 #[derive(Debug, Default, PartialEq)]
 pub struct Parsed {
     pub layouts: Layouts,
-    /// Lines that could not be understood.
-    syntax_errors: usize,
-    /// Layouts left out, by what was wrong.
-    faults: BTreeMap<Fault, usize>,
-    /// Layouts left out because the list was full.
-    over_limit: usize,
-    /// Unknown sections and keys (ignored).
-    unknown: usize,
-    /// `[[layout]]` entries seen, usable or not.
-    entries: usize,
+    /// What could not be used (`entries`: `[[layout]]` entries seen).
+    report: config::FileReport<Fault>,
 }
 
 impl Parsed {
     /// Whether rewriting the file would drop anything it holds.
     pub fn lossy(&self) -> bool {
-        self.syntax_errors > 0 || self.unknown > 0 || self.over_limit > 0 || !self.faults.is_empty()
+        self.report.lossy()
     }
 
     /// How many layouts were left out.
     pub fn dropped(&self) -> usize {
-        self.faults.values().sum::<usize>() + self.over_limit
+        self.report.dropped()
     }
 
     /// The hints for the user (already translated); empty for a clean file.
     pub fn notices(&self) -> Vec<String> {
-        let mut notices = Vec::new();
-        if self.syntax_errors > 0 {
-            notices.push(fill(
-                tr("The layouts file has lines that were not understood; they are ignored ({count})."),
-                &[("count", &self.syntax_errors.to_string())],
-            ));
-        }
-        if self.unknown > 0 {
-            notices.push(fill(
-                tr("The layouts file has unknown sections or settings; they are ignored ({count})."),
-                &[("count", &self.unknown.to_string())],
-            ));
-        }
-        let faulty: usize = self.faults.values().sum();
-        if faulty > 0 {
-            let reasons: Vec<&str> = self.faults.keys().map(|fault| fault.reason()).collect();
-            notices.push(fill(
-                tr("Layouts ignored because of problems in the layouts file: {count} ({reasons})."),
-                &[
-                    ("count", &faulty.to_string()),
-                    ("reasons", &reasons.join(", ")),
-                ],
-            ));
-        }
-        if self.over_limit > 0 {
-            notices.push(fill(
-                tr("There are more than {count} layouts; the rest is ignored."),
-                &[("count", &MAX_LAYOUTS.to_string())],
-            ));
-        }
-        notices
+        let texts = config::ReportTexts {
+            syntax: tr(
+                "The layouts file has lines that were not understood; they are ignored ({count}).",
+            ),
+            unknown: tr(
+                "The layouts file has unknown sections or settings; they are ignored ({count}).",
+            ),
+            faults: tr(
+                "Layouts ignored because of problems in the layouts file: {count} ({reasons}).",
+            ),
+            over_limit: tr("There are more than {count} layouts; the rest is ignored."),
+            max: MAX_LAYOUTS,
+        };
+        self.report.notices(&texts, Fault::reason)
     }
 
     /// A line for the log: counts only, never a name, a folder or a host.
     pub fn log_line(&self) -> String {
-        format!(
-            "layouts file: {} entries ignored, {} lines not understood, {} unknown",
-            self.dropped(),
-            self.syntax_errors,
-            self.unknown
-        )
+        self.report.log_line("layouts")
     }
 }
 
@@ -909,14 +850,14 @@ pub fn parse(text: &str) -> Parsed {
                 // A header that is not understood: the layout before it ends, its keys are skipped.
                 finish(&mut raw, &mut parsed, &mut names);
                 place = Place::Skip;
-                parsed.syntax_errors += 1;
+                parsed.report.syntax_errors += 1;
             }
-            None | Some(Line::ArrayStart(..)) => parsed.syntax_errors += 1,
+            None | Some(Line::ArrayStart(..)) => parsed.report.syntax_errors += 1,
             Some(Line::Blank) => {}
             Some(Line::Table(_)) => {
                 finish(&mut raw, &mut parsed, &mut names);
                 place = Place::Skip;
-                parsed.unknown += 1;
+                parsed.report.unknown += 1;
             }
             Some(Line::TableArray(name)) => {
                 finish(&mut raw, &mut parsed, &mut names);
@@ -925,7 +866,7 @@ pub fn parse(text: &str) -> Parsed {
                     place = Place::Layout;
                 } else {
                     place = Place::Skip;
-                    parsed.unknown += 1;
+                    parsed.report.unknown += 1;
                 }
             }
             Some(Line::Pair(key, value)) => {
@@ -946,7 +887,7 @@ pub fn parse(text: &str) -> Parsed {
                     _ => false,
                 };
                 if !known {
-                    parsed.unknown += 1;
+                    parsed.report.unknown += 1;
                 }
             }
         }
@@ -966,7 +907,7 @@ fn open_nested(
     let Some(layout) = layout else {
         // A tab or pane without a layout before it (the keys of a skipped section are not counted again).
         if place != Place::Skip {
-            parsed.unknown += 1;
+            parsed.report.unknown += 1;
         }
         return Place::Skip;
     };
@@ -983,7 +924,7 @@ fn open_nested(
         Nested::Pane => {
             let Some(tab) = layout.tabs.last_mut() else {
                 // A pane right after the layout, before any of its tabs.
-                parsed.unknown += 1;
+                parsed.report.unknown += 1;
                 return Place::Skip;
             };
             if layout.panes >= MAX_PANES {
@@ -1053,20 +994,20 @@ fn finish(raw: &mut Option<RawLayout>, parsed: &mut Parsed, names: &mut HashSet<
     let Some(raw) = raw.take() else {
         return;
     };
-    parsed.entries += 1;
+    parsed.report.entries += 1;
     let layout = match check_layout(raw) {
         Ok(layout) => layout,
         Err(fault) => {
-            *parsed.faults.entry(fault).or_insert(0) += 1;
+            *parsed.report.faults.entry(fault).or_insert(0) += 1;
             return;
         }
     };
     if !names.insert(layout.name.to_lowercase()) {
-        *parsed.faults.entry(Fault::Duplicate).or_insert(0) += 1;
+        *parsed.report.faults.entry(Fault::Duplicate).or_insert(0) += 1;
         return;
     }
     if parsed.layouts.list.len() >= MAX_LAYOUTS {
-        parsed.over_limit += 1;
+        parsed.report.over_limit += 1;
         return;
     }
     parsed.layouts.list.push(layout);
@@ -1161,7 +1102,7 @@ fn check_tab(raw: RawTab) -> Result<SavedTab, Fault> {
     let name = clean_name(raw.name, crate::panename::sanitize_name)?;
     let color = match raw.color {
         None => None,
-        Some(Value::Str(id)) => Some(color_from_id(&id).ok_or(Fault::Value)?),
+        Some(Value::Str(id)) => Some(TabColor::from_id(&id).ok_or(Fault::Value)?),
         Some(_) => return Err(Fault::Value),
     };
     let pinned = flag(raw.pinned)?;
@@ -1217,7 +1158,7 @@ fn check_pane(raw: RawPane) -> Result<PaneSnap, Fault> {
             };
             let connect = match connect {
                 None => Connect::Ssh,
-                Some(Value::Str(id)) => connect_from_id(&id).ok_or(Fault::Value)?,
+                Some(Value::Str(id)) => Connect::from_id(&id).ok_or(Fault::Value)?,
                 Some(_) => return Err(Fault::Value),
             };
             Some(LaunchSnap::new(&host, user.as_deref(), connect).ok_or(Fault::Host)?)
@@ -1232,21 +1173,6 @@ fn check_pane(raw: RawPane) -> Result<PaneSnap, Fault> {
         excluded,
         profile,
     })
-}
-
-fn connect_id(connect: Connect) -> &'static str {
-    match connect {
-        Connect::Ssh => "ssh",
-        Connect::Tsh => "tsh",
-    }
-}
-
-fn connect_from_id(id: &str) -> Option<Connect> {
-    match id {
-        "ssh" => Some(Connect::Ssh),
-        "tsh" => Some(Connect::Tsh),
-        _ => None,
-    }
 }
 
 /// The text of the file for a list of layouts.
@@ -1313,7 +1239,7 @@ fn entry_text(layout: &SavedLayout) -> String {
             out.push_str(&format!("name = {}\n", config::quote(name)));
         }
         if let Some(color) = options.color {
-            out.push_str(&format!("color = {}\n", config::quote(color_id(color))));
+            out.push_str(&format!("color = {}\n", config::quote(color.id())));
         }
         if options.pinned {
             out.push_str("pinned = true\n");
@@ -1364,7 +1290,7 @@ fn pane_text(leaf: &Tree, out: &mut String) {
         }
         out.push_str(&format!(
             "connect = {}\n",
-            config::quote(connect_id(launch.connect()))
+            config::quote(launch.connect().id())
         ));
     }
 }
@@ -1405,7 +1331,7 @@ pub fn reload_from(path: &Path) -> Reload {
         }
     };
     let parsed = parse(&text);
-    if parsed.syntax_errors > 0 && parsed.entries == 0 {
+    if parsed.report.syntax_errors > 0 && parsed.report.entries == 0 {
         log::warn!("{}", parsed.log_line());
         return Reload::Unusable(
             tr("The layouts file could not be understood; the layouts stay as they are.")
@@ -1924,8 +1850,8 @@ mod tests {
         assert_eq!(names, ["a", "b"]);
         assert_eq!(parsed.layouts.list[0].tabs.len(), 1);
         assert_eq!(parsed.layouts.list[0].pane_count(), 1);
-        assert_eq!(parsed.syntax_errors, 2);
-        assert_eq!(parsed.unknown, 9);
+        assert_eq!(parsed.report.syntax_errors, 2);
+        assert_eq!(parsed.report.unknown, 9);
         assert!(parsed.lossy());
         assert_eq!(parsed.notices().len(), 2);
     }
@@ -1946,7 +1872,7 @@ mod tests {
             .map(|l| l.name.as_str())
             .collect();
         assert_eq!(names, ["fine"]);
-        assert_eq!(parsed.faults.get(&Fault::Size), Some(&2));
+        assert_eq!(parsed.report.faults.get(&Fault::Size), Some(&2));
         // As many as allowed still load.
         let mut text = String::from("[[layout]]\nname = \"max\"\n");
         for _ in 0..MAX_TABS {
@@ -1967,8 +1893,8 @@ mod tests {
         text.push_str("[[layout]]\nname = \"L0\"\n[[layout.tab]]\n");
         let parsed = parse(&text);
         assert_eq!(parsed.layouts.list.len(), MAX_LAYOUTS);
-        assert_eq!(parsed.over_limit, 3);
-        assert_eq!(parsed.faults.get(&Fault::Duplicate), Some(&1));
+        assert_eq!(parsed.report.over_limit, 3);
+        assert_eq!(parsed.report.faults.get(&Fault::Duplicate), Some(&1));
         assert!(parsed.notices().iter().any(|n| n.contains("100")));
     }
 
@@ -2152,15 +2078,15 @@ mod tests {
     #[test]
     fn tab_colours_and_pins_read_and_write() {
         for color in TabColor::ALL {
-            assert_eq!(color_from_id(color_id(color)), Some(color));
+            assert_eq!(TabColor::from_id(color.id()), Some(color));
             // The same ids as in the session file.
             assert_eq!(
                 serde_json::to_string(&color).unwrap(),
-                format!("\"{}\"", color_id(color))
+                format!("\"{}\"", color.id())
             );
         }
-        assert_eq!(color_from_id("Copper"), None);
-        assert_eq!(color_from_id("purple"), None);
+        assert_eq!(TabColor::from_id("Copper"), None);
+        assert_eq!(TabColor::from_id("purple"), None);
         // An unknown colour drops the layout (counted), like any other doubtful value.
         let text = "[[layout]]\nname = \"a\"\n[[layout.tab]]\ncolor = \"purple\"\n\
                     [[layout]]\nname = \"b\"\n[[layout.tab]]\ncolor = \"blue\"\n";
@@ -2241,7 +2167,11 @@ mod tests {
             &[None, Some("1"), Some("2"), Some("2"), Some("3")],
             3,
         ));
-        assert!(parsed.faults.is_empty(), "{:?}", parsed.faults);
+        assert!(
+            parsed.report.faults.is_empty(),
+            "{:?}",
+            parsed.report.faults
+        );
         let layout = &parsed.layouts.list[0];
         assert_eq!(layout.windows, [2, 2, 1]);
         assert_eq!(layout.summary(), "3 windows, 5 tabs, 5 panes");
@@ -2291,7 +2221,7 @@ mod tests {
         let text = serialize(&list);
         assert_eq!(text.matches("\nshown = true").count(), 1, "{text}");
         let back = parse(&text);
-        assert!(back.faults.is_empty(), "{:?}", back.faults);
+        assert!(back.report.faults.is_empty(), "{:?}", back.report.faults);
         assert_eq!(back.layouts, list);
         let opened = back.layouts.list[0].to_snapshot();
         let shown: Vec<usize> = opened.windows.iter().map(|w| w.active).collect();
@@ -2318,10 +2248,14 @@ mod tests {
                     [[layout.tab]]\nwindow = 2\nshown = true\n\
                     [[layout.tab]]\nwindow = 2\nshown = true\n";
         let marked = parse(text);
-        assert!(marked.faults.is_empty(), "{:?}", marked.faults);
+        assert!(
+            marked.report.faults.is_empty(),
+            "{:?}",
+            marked.report.faults
+        );
         assert_eq!(marked.layouts.list[0].shown, [0, 1]);
         let wrong = parse(&text.replace("shown = false", "shown = 1"));
-        assert_eq!(wrong.faults.get(&Fault::Value), Some(&1));
+        assert_eq!(wrong.report.faults.get(&Fault::Value), Some(&1));
     }
 
     #[test]
@@ -2329,7 +2263,11 @@ mod tests {
         let text = "[[layout]]\nname = \"Two\"\n[[layout.tab]]\nwindow = 1\n\
                     [[layout.tab]]\nwindow = 2\npinned = true\n[[layout.tab]]\nwindow = 2\n";
         let parsed = parse(text);
-        assert!(parsed.faults.is_empty(), "{:?}", parsed.faults);
+        assert!(
+            parsed.report.faults.is_empty(),
+            "{:?}",
+            parsed.report.faults
+        );
         let layout = &parsed.layouts.list[0];
         assert!(layout.tabs[1].options.pinned);
         let back = SavedLayout::from_snapshot("Two".into(), &layout.to_snapshot()).unwrap();
@@ -2357,17 +2295,24 @@ mod tests {
         ] {
             let parsed = parse(&windowed_text(&numbers));
             assert!(parsed.layouts.list.is_empty(), "{numbers:?}");
-            assert_eq!(parsed.faults.get(&Fault::Windows), Some(&1), "{numbers:?}");
+            assert_eq!(
+                parsed.report.faults.get(&Fault::Windows),
+                Some(&1),
+                "{numbers:?}"
+            );
         }
         let wrong = parse(&windowed_text(&[Some("\"1\""), None, None]));
-        assert_eq!(wrong.faults.get(&Fault::Value), Some(&1));
+        assert_eq!(wrong.report.faults.get(&Fault::Value), Some(&1));
         // At most `MAX_WINDOWS` windows.
         let many: Vec<String> = (1..=session_state::MAX_WINDOWS + 1)
             .map(|n| n.to_string())
             .collect();
         let numbers: Vec<Option<&str>> = many.iter().map(|n| Some(n.as_str())).collect();
         assert_eq!(
-            parse(&windowed_text(&numbers)).faults.get(&Fault::Windows),
+            parse(&windowed_text(&numbers))
+                .report
+                .faults
+                .get(&Fault::Windows),
             Some(&1)
         );
         let fits = &numbers[..session_state::MAX_WINDOWS];

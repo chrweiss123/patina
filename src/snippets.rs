@@ -20,7 +20,7 @@
 //! Broken files never crash Patina; entries that cannot be used are dropped with one
 //! notice. Nothing but counts and kinds is ever logged.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::cleantext::same_name;
@@ -87,20 +87,7 @@ impl Snippets {
     /// A free name starting with `base`: `base`, `base 2`, `base 3`, ...
     pub fn free_name(&self, base: &str) -> String {
         let base = sanitize_name(base).unwrap_or_else(|| "Snippet".to_owned());
-        let fits = |number: usize| -> String {
-            let suffix = if number == 1 {
-                String::new()
-            } else {
-                format!(" {number}")
-            };
-            let room = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
-            let head: String = base.chars().take(room).collect();
-            format!("{}{suffix}", head.trim_end())
-        };
-        (1..)
-            .map(fits)
-            .find(|name| !self.name_taken(name, None))
-            .expect("a number is free")
+        crate::cleantext::free_name(&base, MAX_NAME_CHARS, |name| self.name_taken(name, None))
     }
 
     /// Adds a new snippet with the starter text; returns its index (`None`: the list is full).
@@ -485,66 +472,42 @@ struct Raw {
 #[derive(Debug, Default, PartialEq)]
 pub struct Parsed {
     pub snippets: Snippets,
-    /// Lines that could not be understood.
-    syntax_errors: usize,
-    /// Entries dropped, by what was wrong.
-    faults: BTreeMap<Fault, usize>,
-    /// Entries left out because the list was full.
-    over_limit: usize,
-    /// Unknown sections and keys (ignored).
-    unknown: usize,
-    /// `[[snippet]]` entries seen, usable or not.
-    entries: usize,
+    /// What could not be used (`entries`: `[[snippet]]` entries seen).
+    report: config::FileReport<Fault>,
 }
 
 impl Parsed {
     /// Whether rewriting the file would drop anything it holds.
     pub fn lossy(&self) -> bool {
-        self.syntax_errors > 0 || self.unknown > 0 || self.over_limit > 0 || !self.faults.is_empty()
+        self.report.lossy()
     }
 
     /// How many entries were dropped.
     pub fn dropped(&self) -> usize {
-        self.faults.values().sum::<usize>() + self.over_limit
+        self.report.dropped()
     }
 
     /// The hints for the user (already translated); empty for a clean file.
     pub fn notices(&self) -> Vec<String> {
-        let mut notices = Vec::new();
-        if self.syntax_errors > 0 {
-            notices.push(fill(
-                tr("The snippets file has lines that were not understood; they are ignored ({count})."),
-                &[("count", &self.syntax_errors.to_string())],
-            ));
-        }
-        if self.unknown > 0 {
-            notices.push(fill(tr("The snippets file has unknown sections or settings; they are ignored ({count})."), &[("count", &self.unknown.to_string())]));
-        }
-        let faulty: usize = self.faults.values().sum();
-        if faulty > 0 {
-            let reasons: Vec<&str> = self.faults.keys().map(|fault| fault.reason()).collect();
-            notices.push(fill(
-                tr("Snippets ignored because of problems in the snippets file: {count} ({reasons})."),
-                &[("count", &faulty.to_string()), ("reasons", &reasons.join(", "))],
-            ));
-        }
-        if self.over_limit > 0 {
-            notices.push(fill(
-                tr("There are more than {count} snippets; the rest is ignored."),
-                &[("count", &MAX_SNIPPETS.to_string())],
-            ));
-        }
-        notices
+        let texts = config::ReportTexts {
+            syntax: tr(
+                "The snippets file has lines that were not understood; they are ignored ({count}).",
+            ),
+            unknown: tr(
+                "The snippets file has unknown sections or settings; they are ignored ({count}).",
+            ),
+            faults: tr(
+                "Snippets ignored because of problems in the snippets file: {count} ({reasons}).",
+            ),
+            over_limit: tr("There are more than {count} snippets; the rest is ignored."),
+            max: MAX_SNIPPETS,
+        };
+        self.report.notices(&texts, Fault::reason)
     }
 
     /// A line for the log: counts only, never a name or a text.
     pub fn log_line(&self) -> String {
-        format!(
-            "snippets file: {} entries ignored, {} lines not understood, {} unknown",
-            self.dropped(),
-            self.syntax_errors,
-            self.unknown
-        )
+        self.report.log_line("snippets")
     }
 }
 
@@ -585,20 +548,20 @@ pub fn parse(text: &str) -> Parsed {
                 // A header that is not understood: the entry before it ends, and its keys are skipped.
                 finish(&mut raw, &mut parsed, &mut names);
                 skipping = true;
-                parsed.syntax_errors += 1;
+                parsed.report.syntax_errors += 1;
             }
-            None | Some(Line::ArrayStart(..)) => parsed.syntax_errors += 1,
+            None | Some(Line::ArrayStart(..)) => parsed.report.syntax_errors += 1,
             Some(Line::Blank) => {}
             Some(Line::Table(_)) => {
                 finish(&mut raw, &mut parsed, &mut names);
                 skipping = true;
-                parsed.unknown += 1;
+                parsed.report.unknown += 1;
             }
             Some(Line::TableArray(name)) => {
                 finish(&mut raw, &mut parsed, &mut names);
                 skipping = name != "snippet";
                 if skipping {
-                    parsed.unknown += 1;
+                    parsed.report.unknown += 1;
                 } else {
                     raw = Some(Raw::default());
                 }
@@ -607,13 +570,13 @@ pub fn parse(text: &str) -> Parsed {
                 let Some(entry) = raw.as_mut().filter(|_| !skipping) else {
                     if !skipping {
                         // A setting outside any entry.
-                        parsed.unknown += 1;
+                        parsed.report.unknown += 1;
                     }
                     continue;
                 };
                 if !entry.seen.insert(key.clone()) {
                     // A second one of the same key is ignored.
-                    parsed.unknown += 1;
+                    parsed.report.unknown += 1;
                     continue;
                 }
                 match key.as_str() {
@@ -625,7 +588,7 @@ pub fn parse(text: &str) -> Parsed {
                     "host_lists" => entry.host_lists = Some(value),
                     "profiles" => entry.profiles = Some(value),
                     "local" => entry.local = Some(value),
-                    _ => parsed.unknown += 1,
+                    _ => parsed.report.unknown += 1,
                 }
             }
         }
@@ -639,8 +602,8 @@ fn finish(raw: &mut Option<Raw>, parsed: &mut Parsed, names: &mut HashSet<String
     let Some(raw) = raw.take() else {
         return;
     };
-    parsed.entries += 1;
-    let mut fault = |fault: Fault| *parsed.faults.entry(fault).or_insert(0) += 1;
+    parsed.report.entries += 1;
+    let mut fault = |fault: Fault| *parsed.report.faults.entry(fault).or_insert(0) += 1;
     let Some(Value::Str(name)) = raw.name else {
         return fault(Fault::Name);
     };
@@ -703,7 +666,7 @@ fn finish(raw: &mut Option<Raw>, parsed: &mut Parsed, names: &mut HashSet<String
     }
     if parsed.snippets.list.len() >= MAX_SNIPPETS {
         names.remove(&name.to_lowercase());
-        parsed.over_limit += 1;
+        parsed.report.over_limit += 1;
         return;
     }
     parsed.snippets.list.push(Snippet {
@@ -815,7 +778,7 @@ pub fn reload_from(path: &Path) -> Reload {
         );
     };
     let parsed = parse(&text);
-    if parsed.syntax_errors > 0 && parsed.entries == 0 {
+    if parsed.report.syntax_errors > 0 && parsed.report.entries == 0 {
         log::warn!("{}", parsed.log_line());
         return Reload::Unusable(
             tr("The snippets file could not be understood; the snippets stay as they are.")
@@ -1300,8 +1263,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["a"]
         );
-        assert!(parsed.syntax_errors >= 2, "{}", parsed.syntax_errors);
-        assert!(parsed.unknown >= 4);
+        assert!(
+            parsed.report.syntax_errors >= 2,
+            "{}",
+            parsed.report.syntax_errors
+        );
+        assert!(parsed.report.unknown >= 4);
         assert!(parsed.lossy());
         assert!(parsed.notices().len() >= 2);
     }
@@ -1314,7 +1281,7 @@ mod tests {
         }
         let parsed = parse(&text);
         assert_eq!(parsed.snippets.list.len(), MAX_SNIPPETS);
-        assert_eq!(parsed.over_limit, 5);
+        assert_eq!(parsed.report.over_limit, 5);
         assert!(parsed.notices().iter().any(|n| n.contains("200")));
         let dup =
             "[[snippet]]\nname = \"a\"\ntext = \"1\"\n[[snippet]]\nname = \"A\"\ntext = \"2\"\n";
@@ -1593,8 +1560,8 @@ mod tests {
             .collect();
         assert_eq!(names, ["ok"]);
         assert!(parsed.snippets.list[0].scope.is_everywhere());
-        assert_eq!(parsed.faults.get(&Fault::Value), Some(&2));
-        assert_eq!(parsed.faults.get(&Fault::Scope), Some(&3));
+        assert_eq!(parsed.report.faults.get(&Fault::Value), Some(&2));
+        assert_eq!(parsed.report.faults.get(&Fault::Scope), Some(&3));
         let notices = parsed.notices().join("\n");
         assert!(notices.contains("scope"), "{notices}");
         assert!(!notices.contains("web 01"), "no content in the notice");
@@ -1612,7 +1579,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["A", "B"], "the entry after it is still read");
         assert!(parsed.snippets.list[0].scope.is_everywhere());
-        assert!(parsed.syntax_errors >= 1);
+        assert!(parsed.report.syntax_errors >= 1);
         // A file of 0.7.1 (no scopes) reads as before.
         let old = "[[snippet]]\nname = \"Disk\"\ntext = \"df -h\"\nenter = false\n";
         let parsed = parse(old);

@@ -42,10 +42,7 @@ pub enum LiveFilter {
 pub fn parse_patterns(text: &str) -> (Vec<String>, usize) {
     let mut patterns: Vec<String> = Vec::new();
     let mut rejected = 0;
-    for item in text
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|item| !item.is_empty())
-    {
+    for item in split_items(text) {
         // Checked as kept: lowercase can be longer (`İ` becomes two characters).
         let item = item.to_lowercase();
         if !snippet_scope::pattern_ok(&item) {
@@ -64,7 +61,14 @@ pub fn parse_patterns(text: &str) -> (Vec<String>, usize) {
     (patterns, rejected)
 }
 
-/// `text` for comparing: lowercase, without a `user@` in front and a dot at the end.
+/// The items of a typed list: separated by commas or white space.
+pub(crate) fn split_items(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|item| !item.is_empty())
+}
+
+/// `text` for comparing: lowercase, without a `user@` in front and a dot at the end. Not
+/// `hosts::comparable_host`: this also runs on the typed pattern, where brackets stay.
 fn normalise(text: &str) -> String {
     let text = text.rsplit('@').next().unwrap_or(text).trim();
     text.strip_suffix('.').unwrap_or(text).to_lowercase()

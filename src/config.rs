@@ -2971,6 +2971,98 @@ fn would_lose_content(path: &Path, limit: u64, loses: impl Fn(&str) -> bool) -> 
     Ok(loses(&text))
 }
 
+/// What reading a list file (snippets, layouts) could not use, counted. Never a name or a text.
+#[derive(Debug, PartialEq)]
+pub(crate) struct FileReport<F> {
+    /// Lines that could not be understood.
+    pub syntax_errors: usize,
+    /// Entries left out, by what was wrong.
+    pub faults: BTreeMap<F, usize>,
+    /// Entries left out because the list was full.
+    pub over_limit: usize,
+    /// Unknown sections and keys (ignored).
+    pub unknown: usize,
+    /// Entries seen, usable or not.
+    pub entries: usize,
+}
+
+impl<F> Default for FileReport<F> {
+    fn default() -> Self {
+        Self {
+            syntax_errors: 0,
+            faults: BTreeMap::new(),
+            over_limit: 0,
+            unknown: 0,
+            entries: 0,
+        }
+    }
+}
+
+/// The translated notice templates of one list file (see [`FileReport::notices`]).
+pub(crate) struct ReportTexts {
+    /// Lines not understood (`{count}`).
+    pub syntax: &'static str,
+    /// Unknown sections or settings (`{count}`).
+    pub unknown: &'static str,
+    /// Entries left out (`{count}`, `{reasons}`).
+    pub faults: &'static str,
+    /// More entries than the list holds (`{count}`: `max`).
+    pub over_limit: &'static str,
+    /// How many entries the list holds.
+    pub max: usize,
+}
+
+impl<F: Ord + Copy> FileReport<F> {
+    /// Whether rewriting the file would drop anything it holds.
+    pub fn lossy(&self) -> bool {
+        self.syntax_errors > 0 || self.unknown > 0 || self.over_limit > 0 || !self.faults.is_empty()
+    }
+
+    /// How many entries were left out.
+    pub fn dropped(&self) -> usize {
+        self.faults.values().sum::<usize>() + self.over_limit
+    }
+
+    /// The hints for the user (translated through `texts`); empty for a clean file.
+    pub fn notices(&self, texts: &ReportTexts, reason: fn(F) -> &'static str) -> Vec<String> {
+        let mut notices = Vec::new();
+        if self.syntax_errors > 0 {
+            notices.push(fill(
+                texts.syntax,
+                &[("count", &self.syntax_errors.to_string())],
+            ));
+        }
+        if self.unknown > 0 {
+            notices.push(fill(texts.unknown, &[("count", &self.unknown.to_string())]));
+        }
+        let faulty: usize = self.faults.values().sum();
+        if faulty > 0 {
+            let reasons: Vec<&str> = self.faults.keys().map(|fault| reason(*fault)).collect();
+            notices.push(fill(
+                texts.faults,
+                &[
+                    ("count", &faulty.to_string()),
+                    ("reasons", &reasons.join(", ")),
+                ],
+            ));
+        }
+        if self.over_limit > 0 {
+            notices.push(fill(texts.over_limit, &[("count", &texts.max.to_string())]));
+        }
+        notices
+    }
+
+    /// A line for the log about the `file` file: counts only.
+    pub fn log_line(&self, file: &str) -> String {
+        format!(
+            "{file} file: {} entries ignored, {} lines not understood, {} unknown",
+            self.dropped(),
+            self.syntax_errors,
+            self.unknown
+        )
+    }
+}
+
 /// Reads at most `MAX_FILE_BYTES + 1` bytes (one more than allowed, to detect oversized files).
 pub(crate) fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
     read_capped_to(path, MAX_FILE_BYTES)

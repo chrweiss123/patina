@@ -181,18 +181,26 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
         _ => return Step::Other,
     };
     state.highlight = Some(highlight);
-    // The window follows the highlight.
-    if highlight < state.first {
-        state.first = highlight;
-    } else if highlight >= state.first + MAX_ROWS {
-        state.first = highlight + 1 - MAX_ROWS;
-    }
+    state.first = follow(state.first, highlight, highlight);
     Step::Moved
 }
 
 /// Moves the window of shown rows by `rows` (the mouse wheel), within the list.
 pub fn scroll(state: &mut State, rows: i32) {
     state.first = scroll_first(state.first, state.items.len(), rows);
+}
+
+/// The first shown row when the window of `MAX_ROWS` rows that starts at `first` follows the
+/// highlighted row `highlight`: rows from `top` on (`top` <= `highlight`, a heading above it)
+/// come into view.
+pub(crate) fn follow(first: usize, top: usize, highlight: usize) -> usize {
+    if top < first {
+        top
+    } else if highlight >= first + MAX_ROWS {
+        highlight + 1 - MAX_ROWS
+    } else {
+        first
+    }
 }
 
 /// The first shown row after moving the window of `MAX_ROWS` rows that starts at `first` by

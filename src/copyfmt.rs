@@ -3,9 +3,8 @@
 //! command block as a shell session (`console`, the command after `$ `), which GitHub and
 //! GitLab render with the prompt set apart.
 
-/// A fence of backticks longer than any run of backticks in `text` (at least three), so the
-/// text cannot end the block early.
-pub fn fence_for(text: &str) -> String {
+/// The length of the longest run of backticks in `text`.
+pub fn longest_backtick_run(text: &str) -> usize {
     let mut longest = 0;
     let mut run = 0;
     for c in text.chars() {
@@ -16,7 +15,13 @@ pub fn fence_for(text: &str) -> String {
             run = 0;
         }
     }
-    "`".repeat((longest + 1).max(3))
+    longest
+}
+
+/// A fence of backticks longer than any run of backticks in `text` (at least three), so the
+/// text cannot end the block early.
+pub fn fence_for(text: &str) -> String {
+    "`".repeat((longest_backtick_run(text) + 1).max(3))
 }
 
 /// `text` in a fenced code block with the language hint `lang` (may be empty). Line ends

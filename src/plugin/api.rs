@@ -666,10 +666,12 @@ fn hosts_of(raw: Vec<serde_json::Value>, plugin: &str, label: &str) -> Output {
         let Ok(entry) = serde_json::from_value::<RawHost>(value) else {
             continue;
         };
-        let connect = match entry.connect.as_deref() {
-            None | Some("ssh") => Connect::Ssh,
-            Some("tsh") => Connect::Tsh,
-            Some(_) => continue,
+        let Some(connect) = entry
+            .connect
+            .as_deref()
+            .map_or(Some(Connect::Ssh), Connect::from_id)
+        else {
+            continue;
         };
         if !hosts::validate_host(&entry.name)
             || entry

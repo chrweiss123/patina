@@ -100,20 +100,7 @@ impl Profiles {
     /// A free name starting with `base`: `base`, `base 2`, `base 3`, ...
     pub fn free_name(&self, base: &str) -> String {
         let base = sanitize_name(base).unwrap_or_else(|| "Profile".to_owned());
-        let fits = |number: usize| -> String {
-            let suffix = if number == 1 {
-                String::new()
-            } else {
-                format!(" {number}")
-            };
-            let room = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
-            let head: String = base.chars().take(room).collect();
-            format!("{}{suffix}", head.trim_end())
-        };
-        (1..)
-            .map(fits)
-            .find(|name| !self.name_taken(name, None))
-            .expect("a number is free")
+        crate::cleantext::free_name(&base, MAX_NAME_CHARS, |name| self.name_taken(name, None))
     }
 
     /// Adds a new, empty profile; returns its index (`None`: the list is full).

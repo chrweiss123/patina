@@ -199,27 +199,17 @@ pub struct Target {
 impl Target {
     /// Adds a host candidate (normalised; empty and duplicate ones are left out).
     pub fn add_host(&mut self, host: &str) {
-        let host = normalise_host(host);
+        let host = crate::hosts::comparable_host(host);
         if !host.is_empty() && !self.hosts.contains(&host) {
             self.hosts.push(host);
         }
     }
 }
 
-/// A host name for comparing: without `user@`, IPv6 brackets and a trailing dot, lowercase.
-fn normalise_host(host: &str) -> String {
-    let host = host.rsplit('@').next().unwrap_or(host).trim();
-    let host = host
-        .strip_prefix('[')
-        .and_then(|inner| inner.strip_suffix(']'))
-        .unwrap_or(host);
-    host.strip_suffix('.').unwrap_or(host).to_lowercase()
-}
-
 /// Whether the glob `pattern` matches the whole host name (ignoring case, `user@`, brackets
 /// and a trailing dot). A pattern without `*` or `?` must equal the name.
 pub fn host_matches(pattern: &str, host: &str) -> bool {
-    let host = normalise_host(host);
+    let host = crate::hosts::comparable_host(host);
     let pattern = pattern.trim();
     let pattern = pattern.strip_suffix('.').unwrap_or(pattern);
     !host.is_empty() && !pattern.is_empty() && crate::guard::glob_match(pattern, &host)
@@ -251,11 +241,11 @@ pub fn matches(scope: &Scope, target: &Target, lists: &[HostList]) -> bool {
         let Some(list) = lists.iter().find(|list| same_name(&list.name, name)) else {
             continue;
         };
-        if list
-            .hosts
-            .iter()
-            .any(|member| target.hosts.contains(&normalise_host(&member.host)))
-        {
+        if list.hosts.iter().any(|member| {
+            target
+                .hosts
+                .contains(&crate::hosts::comparable_host(&member.host))
+        }) {
             return true;
         }
     }
@@ -268,11 +258,11 @@ pub fn matches(scope: &Scope, target: &Target, lists: &[HostList]) -> bool {
 /// Whether `host` (as a prompt shows it) is this computer: `localhost`, or the name in
 /// `local` (the whole name or its first label).
 pub fn is_local_name(host: &str, local: &str) -> bool {
-    let host = normalise_host(host);
+    let host = crate::hosts::comparable_host(host);
     if host == "localhost" || host == "localhost.localdomain" {
         return true;
     }
-    let local = normalise_host(local);
+    let local = crate::hosts::comparable_host(local);
     if local.is_empty() || host.is_empty() {
         return false;
     }

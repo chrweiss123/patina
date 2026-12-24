@@ -353,11 +353,7 @@ impl State {
         {
             top -= 1;
         }
-        if top < self.first {
-            self.first = top;
-        } else if highlight >= self.first + MAX_ROWS {
-            self.first = highlight + 1 - MAX_ROWS;
-        }
+        self.first = profile_menu::follow(self.first, top, highlight);
     }
 
     /// The next row to choose from `from` in the direction `delta` (wrapping, over headings).
