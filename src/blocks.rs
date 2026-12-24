@@ -1033,6 +1033,35 @@ impl Blocks {
         )
     }
 
+    /// The finished block whose exit marker covers viewport row `row`: what
+    /// `plan_for(term, ..).marker_at(row)` finds (the oldest where two share a row), without
+    /// building the plan.
+    pub fn marker_at<T>(&mut self, term: &Term<T>, row: usize) -> Option<BlockId> {
+        self.sync(term);
+        if self.list.is_empty() || term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let top = self.viewport_top(term);
+        let bottom = top + term.screen_lines() as i64; // exclusive
+        let line = top + row as i64;
+        // The same rules as the markers in `plan`.
+        for block in self.list.range(self.first_reaching(top)..) {
+            if block.prompt_line >= bottom || block.prompt_line > line {
+                break;
+            }
+            let end = block.end_line();
+            if end.is_some_and(|end| end <= top) || block.state() != State::Finished {
+                continue;
+            }
+            let first = block.prompt_line.max(top);
+            let last = end.unwrap_or(bottom).min(bottom) - 1;
+            if (first..=last).contains(&line) {
+                return Some(block.id);
+            }
+        }
+        None
+    }
+
     /// Checks what the lookups (binary searches) and the drawing rely on; for tests and the
     /// fuzz target.
     #[cfg(any(test, fuzzing))]
@@ -1392,7 +1421,8 @@ impl Plan {
         self.separators.is_empty() && self.markers.is_empty() && self.labels.is_empty()
     }
 
-    /// The marker covering a viewport row.
+    /// The marker covering a viewport row (the program asks [`Blocks::marker_at`]).
+    #[cfg(test)]
     pub fn marker_at(&self, row: usize) -> Option<&Marker> {
         self.markers
             .iter()
@@ -2309,6 +2339,14 @@ pub(crate) mod tests {
         assert_eq!(plan.marker_at(3).map(|m| m.block), Some(2));
         assert_eq!(plan.marker_at(6), None);
         assert_eq!(plan.marker_at(11), None);
+        // The lookup without a plan finds the same.
+        for row in 0..12 {
+            assert_eq!(
+                h.blocks.marker_at(&h.term, row),
+                plan.marker_at(row).map(|m| m.block),
+                "row {row}"
+            );
+        }
     }
 
     #[test]
@@ -2338,6 +2376,13 @@ pub(crate) mod tests {
             .labels
             .iter()
             .all(|(row, text)| *row < 6 && text == "3.0 s"));
+        for row in 0..6 {
+            assert_eq!(
+                h.blocks.marker_at(&h.term, row),
+                plan.marker_at(row).map(|m| m.block),
+                "row {row}"
+            );
+        }
     }
 
     #[test]

@@ -405,7 +405,8 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 // Ctrl+click on a URL opens it and does not start a selection. A link a
                 // program sent (OSC 8) comes first: its target, not its text, is what opens.
                 if state.ctrl {
-                    if let Some(span) = self.hyperlink_under(position) {
+                    let term = self.lock_term();
+                    if let Some(span) = self.hyperlink_under_in(&term, position) {
                         return Some(
                             Action::publish(ViewEvent::OpenHyperlink {
                                 uri: span.link.url,
@@ -416,11 +417,18 @@ impl Program<ViewEvent> for TerminalView<'_> {
                             .and_capture(),
                         );
                     }
-                    if let Some(link) = self.link_under(position) {
-                        return Some(Action::publish(ViewEvent::OpenLink(link.url)).and_capture());
-                    }
-                    if let Some((_, target)) = self.host_under(position) {
-                        return Some(Action::publish(ViewEvent::OpenHost(target)).and_capture());
+                    match self.link_or_host_under_in(&term, position) {
+                        Some((link, None)) => {
+                            return Some(
+                                Action::publish(ViewEvent::OpenLink(link.url)).and_capture(),
+                            );
+                        }
+                        Some((_, Some(target))) => {
+                            return Some(
+                                Action::publish(ViewEvent::OpenHost(target)).and_capture(),
+                            );
+                        }
+                        None => {}
                     }
                 }
                 let (point, side) = self.grid_position(position);
@@ -553,15 +561,12 @@ impl Program<ViewEvent> for TerminalView<'_> {
             return None;
         }
 
-        let (mode, columns, lines, offset) = {
-            let term = self.lock_term();
-            (
-                *term.mode(),
-                term.columns(),
-                term.screen_lines(),
-                term.grid().display_offset(),
-            )
-        };
+        let Modes {
+            mode,
+            columns,
+            lines,
+            offset,
+        } = Modes::of(&*self.lock_term());
         let up = steps > 0.0;
         let count = steps.abs() as usize;
         let owned = mouse_report::program_owns_mouse(mode, state.shift, offset, self.running);
@@ -666,50 +671,45 @@ impl Program<ViewEvent> for TerminalView<'_> {
         }
         // The underline lives in its own layer and does not need the cache.
         // Only a pointer inside the pane can hover a link; no need to look at the terminal otherwise.
-        let owns = cursor.position_in(bounds).is_some() && self.owns_mouse(state);
-        let span = if owns {
-            None
-        } else {
-            cursor
-                .position_in(bounds)
-                .and_then(|p| self.hyperlink_under(p))
+        let Some(pointer) = cursor.position_in(bounds) else {
+            return geometries;
+        };
+        // One lock for everything the hover needs to know.
+        let (span, plain, modes) = {
+            let term = self.lock_term();
+            let modes = Modes::of(&*term);
+            let owns = self.owns_mouse_in(modes, state);
+            let span = if owns {
+                None
+            } else {
+                self.hyperlink_under_in(&term, pointer)
+            };
+            // A URL, else a host name (URLs win: a host inside one is never found).
+            let plain = if span.is_none() && state.ctrl && !owns {
+                self.link_or_host_under_in(&term, pointer)
+                    .map(|(link, target)| (link, target.is_some()))
+            } else {
+                None
+            };
+            (span, plain, modes)
         };
         if let Some(span) = &span {
             let mut frame = Frame::new(renderer, bounds.size());
-            self.paint_hover(&mut frame, span, cursor.position_in(bounds), state.ctrl);
+            self.paint_hover(&mut frame, span, modes, Some(pointer), state.ctrl);
             geometries.push(frame.into_geometry());
-        } else if state.ctrl && !owns {
-            // A URL, else a host name (URLs win: a host inside one is never found).
-            let hover = cursor.position_in(bounds).and_then(|p| {
-                self.link_under(p)
-                    .map(|link| (link, false))
-                    .or_else(|| self.host_under(p).map(|(link, _)| (link, true)))
-            });
-            if let Some((link, host)) = hover {
-                let (offset, columns, lines) = {
-                    let term = self.lock_term();
-                    (
-                        term.grid().display_offset() as i32,
-                        term.columns(),
-                        term.screen_lines() as i32,
-                    )
-                };
-                let mut frame = Frame::new(renderer, bounds.size());
-                // A URL on a soft-wrapped line covers several rows; the visible ones get underlined.
-                for (line, first, last) in link.rows(columns) {
-                    let row = line + offset;
-                    if !(0..lines).contains(&row) {
-                        continue;
-                    }
-                    let x = first as f32 * self.metrics.width;
-                    let width = (last - first + 1) as f32 * self.metrics.width;
-                    let y = (row as f32 + 1.0) * self.metrics.height - LINE_THICKNESS - 1.0;
-                    frame.fill_rectangle(
-                        Point::new(x, y),
-                        Size::new(width, LINE_THICKNESS),
-                        theme::tokens().link,
-                    );
-                }
+        } else if let Some((link, host)) = plain {
+            let mut frame = Frame::new(renderer, bounds.size());
+            // A URL on a soft-wrapped line covers several rows; the visible ones get underlined.
+            self.underline(
+                &mut frame,
+                link.rows(modes.columns),
+                modes,
+                LINE_THICKNESS,
+                theme::tokens().link,
+            );
+            if host {
+                self.paint_host_pill(&mut frame, &link.url, Some(pointer));
+            } else {
                 // The same pill as for a program's link: where it leads, and whether it asks.
                 let span = hyperlinks::Span {
                     text: link.url.clone(),
@@ -717,14 +717,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     link,
                     cut: false,
                 };
-                let pointer = cursor.position_in(bounds);
-                if host {
-                    self.paint_host_pill(&mut frame, &span.link.url, pointer);
-                } else {
-                    self.paint_pill(&mut frame, &span, pointer, true);
-                }
-                geometries.push(frame.into_geometry());
+                self.paint_pill(&mut frame, &span, Some(pointer), true);
             }
+            geometries.push(frame.into_geometry());
         }
         geometries
     }
@@ -739,12 +734,11 @@ impl Program<ViewEvent> for TerminalView<'_> {
         // Ctrl over a link, or over a block marker; not while the program owns the mouse.
         let over_link = || {
             state.ctrl
-                && inside.is_some()
-                && !self.owns_mouse(state)
                 && inside.is_some_and(|p| {
-                    self.hyperlink_cell(p).is_some()
-                        || self.link_under(p).is_some()
-                        || self.host_under(p).is_some()
+                    let term = self.lock_term();
+                    !self.owns_mouse_in(Modes::of(&*term), state)
+                        && (self.hyperlink_cell_in(&term, p).is_some()
+                            || self.link_or_host_under_in(&term, p).is_some())
                 })
         };
         let over_marker = || {
@@ -812,13 +806,12 @@ impl TerminalView<'_> {
 
     /// Whether the program in this pane owns the mouse right now.
     fn owns_mouse(&self, state: &ViewState) -> bool {
-        let term = self.lock_term();
-        mouse_report::program_owns_mouse(
-            *term.mode(),
-            state.shift,
-            term.grid().display_offset(),
-            self.running,
-        )
+        self.owns_mouse_in(Modes::of(&*self.lock_term()), state)
+    }
+
+    /// [`Self::owns_mouse`] with the terminal's modes already read.
+    fn owns_mouse_in(&self, modes: Modes, state: &ViewState) -> bool {
+        mouse_report::program_owns_mouse(modes.mode, state.shift, modes.offset, self.running)
     }
 
     /// The modifiers a mouse report carries (Shift is never among them while
@@ -974,8 +967,7 @@ impl TerminalView<'_> {
         if row >= term.screen_lines() {
             return None;
         }
-        let plan = blocks::lock(self.blocks).plan_for(&term, None, None);
-        plan.marker_at(row).map(|marker| marker.block)
+        blocks::lock(self.blocks).marker_at(&term, row)
     }
 
     /// The command block (running or finished) whose lines contain a position in the canvas.
@@ -1022,12 +1014,8 @@ impl TerminalView<'_> {
         blocks.finished_block_at(line).map(|block| block.id)
     }
 
-    /// Screen cell (row, column) under a position in the canvas if a program's link is on it.
-    fn hyperlink_cell(&self, position: Point) -> Option<(usize, usize)> {
-        self.hyperlink_cell_in(&self.lock_term(), position)
-    }
-
-    fn hyperlink_cell_in(&self, term: &Term<Listener>, position: Point) -> Option<(usize, usize)> {
+    /// Screen cell (row, column) at a position in the canvas, if it is on the grid.
+    fn screen_cell(&self, term: &Term<Listener>, position: Point) -> Option<(usize, usize)> {
         let column = (position.x / self.metrics.width).floor();
         let row = (position.y / self.metrics.height).floor();
         if column < 0.0
@@ -1037,17 +1025,25 @@ impl TerminalView<'_> {
         {
             return None;
         }
+        Some((row as usize, column as usize))
+    }
+
+    /// Screen cell (row, column) under a position in the canvas if a program's link is on it.
+    fn hyperlink_cell_in(&self, term: &Term<Listener>, position: Point) -> Option<(usize, usize)> {
         let offset = term.grid().display_offset() as i32;
-        hyperlinks::has_link(term, row as i32 - offset, column as usize)
-            .then_some((row as usize, column as usize))
+        self.screen_cell(term, position)
+            .filter(|&(row, column)| hyperlinks::has_link(term, row as i32 - offset, column))
     }
 
     /// The program's link (OSC 8) under a position in the canvas.
-    fn hyperlink_under(&self, position: Point) -> Option<hyperlinks::Span> {
-        let (row, column) = self.hyperlink_cell(position)?;
-        let term = self.lock_term();
+    fn hyperlink_under_in(
+        &self,
+        term: &Term<Listener>,
+        position: Point,
+    ) -> Option<hyperlinks::Span> {
+        let (row, column) = self.hyperlink_cell_in(term, position)?;
         hyperlinks::span_at(
-            &term,
+            term,
             row as i32 - term.grid().display_offset() as i32,
             column,
         )
@@ -1060,20 +1056,27 @@ impl TerminalView<'_> {
         &self,
         frame: &mut Frame,
         span: &hyperlinks::Span,
+        modes: Modes,
         pointer: Option<Point>,
         ctrl: bool,
     ) {
-        let t = theme::tokens();
-        let (offset, columns, lines) = {
-            let term = self.lock_term();
-            (
-                term.grid().display_offset() as i32,
-                term.columns(),
-                term.screen_lines() as i32,
-            )
-        };
         let thickness = theme::dim::border_width().max(1.5);
-        for (line, first, last) in span.link.rows(columns) {
+        let rows = span.link.rows(modes.columns);
+        self.underline(frame, rows, modes, thickness, theme::tokens().link_hover);
+        self.paint_pill(frame, span, pointer, ctrl);
+    }
+
+    /// Underlines the parts of a link's `rows` (see `links::Link::rows`) that are in view.
+    fn underline(
+        &self,
+        frame: &mut Frame,
+        rows: impl Iterator<Item = (i32, usize, usize)>,
+        modes: Modes,
+        thickness: f32,
+        color: iced::Color,
+    ) {
+        let (offset, lines) = (modes.offset as i32, modes.lines as i32);
+        for (line, first, last) in rows {
             let row = line + offset;
             if !(0..lines).contains(&row) {
                 continue;
@@ -1081,9 +1084,8 @@ impl TerminalView<'_> {
             let x = first as f32 * self.metrics.width;
             let width = (last - first + 1) as f32 * self.metrics.width;
             let y = (row as f32 + 1.0) * self.metrics.height - thickness - 1.0;
-            frame.fill_rectangle(Point::new(x, y), Size::new(width, thickness), t.link_hover);
+            frame.fill_rectangle(Point::new(x, y), Size::new(width, thickness), color);
         }
-        self.paint_pill(frame, span, pointer, ctrl);
     }
 
     /// The pill at the bottom edge of the pane: arrow, real target, and what to do or what
@@ -1097,8 +1099,6 @@ impl TerminalView<'_> {
     ) {
         let t = theme::tokens();
         let size = theme::dim::font_small();
-        let margin = theme::dim::scaled(6.0);
-        let pad = Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0));
         let (hint, tone) = match span.verdict() {
             hyperlinks::Verdict::Ask(hyperlinks::Why::TextDiffers) => {
                 (Some(tr("Link text differs")), t.live_text)
@@ -1114,9 +1114,8 @@ impl TerminalView<'_> {
             }
             _ => ((!ctrl).then(|| tr("Ctrl+click to open")), t.text_secondary),
         };
-        let gap = theme::dim::scaled(10.0);
-        let hint_width = hint.map_or(0.0, |hint| gap + ui_text_width(hint, size));
-        let available = frame.width() - 2.0 * (margin + pad.width) - hint_width;
+        let hint_width = pill_hint_width(hint);
+        let available = pill_room(frame, hint_width);
         if available < size * 4.0 {
             return;
         }
@@ -1132,89 +1131,29 @@ impl TerminalView<'_> {
             }
             chars = chars * 4 / 5;
         }
-        let width = ui_text_width(&target, size).min(available) + hint_width + 2.0 * pad.width;
-        let height = size * 1.3 + 2.0 * pad.height;
-        let on_left = pointer.is_none_or(|p| {
-            hyperlinks::pill_on_left(p.x, p.y, frame.width(), frame.height(), width, height)
-        });
-        let origin = Point::new(
-            if on_left {
-                margin
-            } else {
-                frame.width() - margin - width
-            },
-            frame.height() - margin - height,
-        );
-        let path = canvas::Path::rounded_rectangle(
-            origin,
-            Size::new(width, height),
-            theme::dim::radius_button().into(),
-        );
-        frame.fill(&path, t.card);
-        frame.stroke(
-            &path,
-            canvas::Stroke::default()
-                .with_color(t.line)
-                .with_width(theme::dim::border_width()),
-        );
-        let mut text = |content: String, x: f32, color: iced::Color| {
-            frame.fill_text(Text {
-                content,
-                position: Point::new(x, origin.y + height / 2.0),
-                max_width: TEXT_MAX_WIDTH,
-                color,
-                size: Pixels(size),
-                line_height: LineHeight::default(),
-                font: crate::fonts::UI_FONT,
-                align_x: Alignment::Left,
-                align_y: Vertical::Center,
-                shaping: Shaping::Advanced,
-            });
-        };
-        let text_x = origin.x + pad.width;
-        let target_width = width - 2.0 * pad.width - hint_width;
-        text(target, text_x, t.text);
-        if let Some(hint) = hint {
-            text(hint.to_string(), text_x + target_width + gap, tone);
-        }
+        let target_width = ui_text_width(&target, size).min(available);
+        let hint = hint.map(|hint| (hint, tone));
+        draw_pill(frame, target, target_width, hint, hint_width, pointer);
     }
 
-    /// Host name or address under a position in the canvas, with its quick connect target
-    /// (only with the extra on).
-    fn host_under(&self, position: Point) -> Option<(links::Link, String)> {
-        if !self.host_links {
-            return None;
-        }
-        let term = self.lock_term();
-        let (row, column) = self.cell_under(&term, position)?;
-        hostlinks::host_at(&term, row, column)
-    }
-
-    /// Row (grid coordinate) and column of the cell at a position in the canvas, if any.
-    fn cell_under(&self, term: &Term<Listener>, position: Point) -> Option<(i32, usize)> {
+    /// URL under a position in the canvas (`None` beside it), else a host name or address with
+    /// its quick connect target (only with the extra on).
+    fn link_or_host_under_in(
+        &self,
+        term: &Term<Listener>,
+        position: Point,
+    ) -> Option<(links::Link, Option<String>)> {
         let offset = term.grid().display_offset() as i32;
-        let column = (position.x / self.metrics.width).floor();
-        let row = (position.y / self.metrics.height).floor();
-        if column < 0.0
-            || row < 0.0
-            || column as usize >= term.columns()
-            || row as usize >= term.screen_lines()
-        {
-            return None;
-        }
-        Some((row as i32 - offset, column as usize))
+        let (row, column) = self.screen_cell(term, position)?;
+        hostlinks::link_or_host_at(term, row as i32 - offset, column, self.host_links)
     }
 
     /// The pill for a host under Ctrl: where the quick connect will be prefilled to.
     fn paint_host_pill(&self, frame: &mut Frame, target: &str, pointer: Option<Point>) {
-        let t = theme::tokens();
         let size = theme::dim::font_small();
-        let margin = theme::dim::scaled(6.0);
-        let pad = Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0));
         let hint = tr("Ctrl+click: quick connect");
-        let gap = theme::dim::scaled(10.0);
-        let hint_width = gap + ui_text_width(hint, size);
-        let available = frame.width() - 2.0 * (margin + pad.width) - hint_width;
+        let hint_width = pill_hint_width(Some(hint));
+        let available = pill_room(frame, hint_width);
         if available < size * 4.0 {
             return;
         }
@@ -1224,59 +1163,8 @@ impl TerminalView<'_> {
             crate::urlhost::truncate_middle(&crate::cleantext::one_line(target), chars)
         );
         let shown_width = ui_text_width(&shown, size).min(available);
-        let width = shown_width + hint_width + 2.0 * pad.width;
-        let height = size * 1.3 + 2.0 * pad.height;
-        let on_left = pointer.is_none_or(|p| {
-            hyperlinks::pill_on_left(p.x, p.y, frame.width(), frame.height(), width, height)
-        });
-        let origin = Point::new(
-            if on_left {
-                margin
-            } else {
-                frame.width() - margin - width
-            },
-            frame.height() - margin - height,
-        );
-        let path = canvas::Path::rounded_rectangle(
-            origin,
-            Size::new(width, height),
-            theme::dim::radius_button().into(),
-        );
-        frame.fill(&path, t.card);
-        frame.stroke(
-            &path,
-            canvas::Stroke::default()
-                .with_color(t.line)
-                .with_width(theme::dim::border_width()),
-        );
-        let mut text = |content: String, x: f32, color: iced::Color| {
-            frame.fill_text(Text {
-                content,
-                position: Point::new(x, origin.y + height / 2.0),
-                max_width: TEXT_MAX_WIDTH,
-                color,
-                size: Pixels(size),
-                line_height: LineHeight::default(),
-                font: crate::fonts::UI_FONT,
-                align_x: Alignment::Left,
-                align_y: Vertical::Center,
-                shaping: Shaping::Advanced,
-            });
-        };
-        let text_x = origin.x + pad.width;
-        text(shown, text_x, t.text);
-        text(
-            hint.to_string(),
-            text_x + shown_width + gap,
-            t.text_secondary,
-        );
-    }
-
-    /// URL under a position in the canvas.
-    fn link_under(&self, position: Point) -> Option<links::Link> {
-        let term = self.lock_term();
-        let (row, column) = self.cell_under(&term, position)?;
-        links::link_at(&term, row, column)
+        let hint = Some((hint, theme::tokens().text_secondary));
+        draw_pill(frame, shown, shown_width, hint, hint_width, pointer);
     }
 
     /// Grid cell and cell half for a position in the canvas.
@@ -1377,6 +1265,86 @@ pub(crate) fn marker_gutter() -> f32 {
 /// Left edge of the exit marker: in the gutter, a small gap before the first column.
 fn marker_x() -> f32 {
     -(theme::dim::scaled(3.0) + marker_width())
+}
+
+/// The link pills' text size, margin to the pane's edges, inner padding and gap before the hint.
+fn pill_metrics() -> (f32, f32, Size, f32) {
+    (
+        theme::dim::font_small(),
+        theme::dim::scaled(6.0),
+        Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0)),
+        theme::dim::scaled(10.0),
+    )
+}
+
+/// The width a link pill's hint takes, with the gap before it (none without a hint).
+fn pill_hint_width(hint: Option<&str>) -> f32 {
+    let (size, _, _, gap) = pill_metrics();
+    hint.map_or(0.0, |hint| gap + ui_text_width(hint, size))
+}
+
+/// The room for the shown text in a link pill whose hint takes `hint_width`.
+fn pill_room(frame: &Frame, hint_width: f32) -> f32 {
+    let (_, margin, pad, _) = pill_metrics();
+    frame.width() - 2.0 * (margin + pad.width) - hint_width
+}
+
+/// A link pill at the bottom edge of the pane (at the left unless the pointer is there):
+/// `shown`, `shown_width` wide, then the hint in its tone (`hint_width` with its gap).
+fn draw_pill(
+    frame: &mut Frame,
+    shown: String,
+    shown_width: f32,
+    hint: Option<(&str, iced::Color)>,
+    hint_width: f32,
+    pointer: Option<Point>,
+) {
+    let t = theme::tokens();
+    let (size, margin, pad, gap) = pill_metrics();
+    let width = shown_width + hint_width + 2.0 * pad.width;
+    let height = size * 1.3 + 2.0 * pad.height;
+    let on_left = pointer.is_none_or(|p| {
+        hyperlinks::pill_on_left(p.x, p.y, frame.width(), frame.height(), width, height)
+    });
+    let origin = Point::new(
+        if on_left {
+            margin
+        } else {
+            frame.width() - margin - width
+        },
+        frame.height() - margin - height,
+    );
+    let path = canvas::Path::rounded_rectangle(
+        origin,
+        Size::new(width, height),
+        theme::dim::radius_button().into(),
+    );
+    frame.fill(&path, t.card);
+    frame.stroke(
+        &path,
+        canvas::Stroke::default()
+            .with_color(t.line)
+            .with_width(theme::dim::border_width()),
+    );
+    let mut text = |content: String, x: f32, color: iced::Color| {
+        frame.fill_text(Text {
+            content,
+            position: Point::new(x, origin.y + height / 2.0),
+            max_width: TEXT_MAX_WIDTH,
+            color,
+            size: Pixels(size),
+            line_height: LineHeight::default(),
+            font: crate::fonts::UI_FONT,
+            align_x: Alignment::Left,
+            align_y: Vertical::Center,
+            shaping: Shaping::Advanced,
+        });
+    };
+    let text_x = origin.x + pad.width;
+    text(shown, text_x, t.text);
+    if let Some((hint, tone)) = hint {
+        text(hint.to_string(), text_x + shown_width + gap, tone);
+    }
 }
 
 /// The pointer's position relative to the canvas when it is over the strip in which a click

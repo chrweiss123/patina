@@ -7,10 +7,7 @@
 use std::ops::Range;
 use std::process::{Command, Stdio};
 
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::term::Term;
-
-use crate::search::{joined_cells, piece_containing, LineCell, Pos};
+use crate::search::Pos;
 
 /// Longest detected or opened URL in characters.
 const MAX_URL_CHARS: usize = 2048;
@@ -184,31 +181,12 @@ pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
     found
 }
 
-/// All URLs of a logical line with their grid positions.
-pub fn find_links(cells: &[LineCell]) -> Vec<Link> {
-    let chars: Vec<char> = cells.iter().map(|cell| cell.c).collect();
-    find_url_ranges(&chars)
-        .into_iter()
-        .map(|range| Link {
-            start: cells[range.start].first(),
-            end: cells[range.end - 1].last(),
-            url: chars[range].iter().collect(),
-        })
-        .collect()
-}
-
 /// The URL that covers column `col` in row `line` (grid coordinate). Rows of a
-/// soft-wrapped line are joined, so a URL can be hit on any of its rows.
-pub fn link_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Link> {
-    let grid = term.grid();
-    if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
-        return None;
-    }
-    let (first, last) = piece_containing(grid, line);
-    let at = Pos::new(line, col);
-    find_links(&joined_cells(grid, first, last))
-        .into_iter()
-        .find(|link| link.contains(at))
+/// soft-wrapped line are joined, so a URL can be hit on any of its rows (the program asks
+/// `hostlinks::link_or_host_at`, which finds hosts as well).
+#[cfg(any(test, fuzzing))]
+pub fn link_at<T>(term: &alacritty_terminal::term::Term<T>, line: i32, col: usize) -> Option<Link> {
+    crate::hostlinks::link_or_host_at(term, line, col, false).map(|(link, _)| link)
 }
 
 /// Why a URL is refused (see [`validate_link`]).
