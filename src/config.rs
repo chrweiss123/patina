@@ -3231,7 +3231,7 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .custom_flags(crate::logging::no_follow())
+        .custom_flags(crate::logging::NO_FOLLOW)
         .open(path)?;
     let written = (|| {
         // Exactly 600 whatever the umask; a file system without modes (FAT) refuses, which is fine.

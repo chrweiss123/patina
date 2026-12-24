@@ -671,7 +671,7 @@ pub fn create_file(folder: &Path, name: &str) -> io::Result<(File, PathBuf)> {
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .custom_flags(logging::no_follow())
+            .custom_flags(logging::NO_FOLLOW)
             .open(&path)
         {
             Ok(file) => return Ok((file, path)),
@@ -1199,7 +1199,7 @@ fn write_loop(
     if let Some(reason) = shared.reason() {
         out.write_all(format!("# Recording stopped early: {reason}\n").as_bytes())?;
     }
-    let ended = logging::now_secs();
+    let ended = crate::clock::now_secs();
     out.write_all(footer(ended, crate::clock::local_offset(ended)).as_bytes())?;
     out.flush()?;
     out.get_mut().sync()
