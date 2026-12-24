@@ -2715,7 +2715,7 @@ pub(crate) fn quote(text: &str) -> String {
 /// imported. `"profile.env"` stands for the `env` key of every `[[profile]]` (it may hold
 /// tokens). A new key is portable unless it is listed here. Each comes with how its value is
 /// copied from one `Settings` (the second) to another (see [`with_device_values`]).
-pub const DEVICE_KEYS: &[(&str, fn(&mut Settings, &Settings))] = &[
+pub const DEVICE_KEYS: &[(&str, CopyValue)] = &[
     ("general.log_level", |to, from| {
         to.general.log_level = from.general.log_level;
     }),
@@ -2769,6 +2769,9 @@ pub const DEVICE_KEYS: &[(&str, fn(&mut Settings, &Settings))] = &[
         }
     }),
 ];
+
+/// Copies the value of one setting from the second `Settings` to the first.
+pub type CopyValue = fn(&mut Settings, &Settings);
 
 /// Whether `name` (as in [`DEVICE_KEYS`]) is a setting of this device.
 pub fn is_device_key(name: &str) -> bool {

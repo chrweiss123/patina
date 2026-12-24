@@ -1178,7 +1178,6 @@ mod tests {
                 copy: true,
                 ..HostActions::default()
             },
-            ..TabState::default()
         };
         state.tabs.truncate(1);
         let entries = build(&state);
