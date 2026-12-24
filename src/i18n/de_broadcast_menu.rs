@@ -6,10 +6,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Broadcast menu", "Broadcast-Menü"),
     ("To all panes in this tab", "An alle Panes im Tab"),
     ("To all panes of the group", "An alle Panes der Gruppe"),
-    (
-        "Broadcast to {n} of {total} panes",
-        "Broadcast an {n} von {total} Panes",
-    ),
     ("Window {n} · {tab}", "Fenster {n} · {tab}"),
     ("Dropdown · {tab}", "Dropdown · {tab}"),
     ("Stop broadcast", "Broadcast beenden"),

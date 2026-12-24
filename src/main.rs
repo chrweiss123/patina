@@ -5312,7 +5312,8 @@ impl App {
                     let (targets, live) =
                         self.input_line_counts(members.as_deref().unwrap_or_default());
                     let status = self.compare.status(tab.ring());
-                    Element::from(broadcast::input_bar(line, targets, live, status))
+                    let total = members.as_deref().map_or(0, <[_]>::len);
+                    Element::from(broadcast::input_bar(line, targets, total, live, status))
                         .map(Message::Broadcast)
                 }),
         };
@@ -5383,9 +5384,10 @@ impl App {
             })
             .collect();
         let broadcast = members.as_ref().map(|members| titlebar::BroadcastInfo {
+            // The panes the next input reaches, as the input line counts them.
             targets: members
                 .iter()
-                .filter(|pane| !pane.broadcast_excluded)
+                .filter(|pane| !pane.broadcast_excluded && pane.status.is_running())
                 .count(),
             total: members.len(),
         });

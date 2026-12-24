@@ -1029,6 +1029,7 @@ impl App {
                 detail: self.place_label(key, tab),
                 live: self.shows_live(tab, pane),
                 excluded: pane.broadcast_excluded,
+                running: pane.status.is_running(),
             })
             .collect()
     }

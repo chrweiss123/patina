@@ -92,6 +92,8 @@ pub struct Member {
     pub detail: String,
     pub live: bool,
     pub excluded: bool,
+    /// Its process runs; an ended or disconnected pane receives nothing.
+    pub running: bool,
 }
 
 /// What the rows are made from.
@@ -176,13 +178,16 @@ pub fn rows(context: &Context) -> Vec<Row> {
         recent_rows(&context.recent, &mut rows);
         return rows;
     };
-    let receiving = members.iter().filter(|member| !member.excluded).count();
+    let receiving = members
+        .iter()
+        .filter(|member| !member.excluded && member.running)
+        .count();
     let mut rows = vec![Row::heading(fill(
-        tr("Broadcast to {n} of {total} panes"),
-        &[
-            ("n", &receiving.to_string()),
-            ("total", &members.len().to_string()),
-        ],
+        tr("Broadcast to {panes}"),
+        &[(
+            "panes",
+            &crate::broadcast::receiving_text(receiving, members.len()),
+        )],
     ))];
     rows.extend(members.iter().map(|member| Row {
         label: member.label.clone(),
@@ -583,6 +588,7 @@ mod tests {
             detail: "web (1/2)".into(),
             live: pane == 2,
             excluded,
+            running: true,
         }
     }
 
@@ -695,8 +701,14 @@ mod tests {
         }
         state.refresh(&changed);
         assert_eq!(state.highlight, Some(2));
-        assert_eq!(state.rows[0].label, "Broadcast to 3 of 3 panes");
+        assert_eq!(state.rows[0].label, "Broadcast to 3 panes");
         assert_eq!(state.rows[2].checked, Some(true));
+        // An ended pane receives nothing: it is not counted.
+        if let Some(members) = &mut changed.members {
+            members[0].running = false;
+        }
+        state.refresh(&changed);
+        assert_eq!(state.rows[0].label, "Broadcast to 2 of 3 panes");
         // Escape closes; other keys and shortcuts are not the menu's.
         assert_eq!(press(&mut state, Named::Escape), Step::Close);
         assert_eq!(press(&mut state, Named::Tab), Step::Other);

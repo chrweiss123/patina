@@ -193,9 +193,6 @@ pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
     overlay::pill_button(label, kind, Msg::TogglePane(pane))
 }
 
-/// The input line row at the bottom of a broadcasting tab: a copper-bordered
-/// card with the broadcast icon, the field, the number of target panes, how many of them
-/// are live (in red, when any is) and "Send".
 /// What the input bar says about the comparison of the last command's outputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarStatus {
@@ -205,15 +202,35 @@ pub enum BarStatus {
     Groups(usize),
 }
 
+/// "4 panes" ("1 pane") when every member receives, else "3 of 4 panes": the panes the next
+/// input reaches (running, not left out) of the members of the broadcast.
+pub fn receiving_text(receiving: usize, members: usize) -> String {
+    if receiving >= members {
+        crate::layouts::panes_text(receiving)
+    } else {
+        fill(
+            tr("{n} of {total} panes"),
+            &[
+                ("n", &receiving.to_string()),
+                ("total", &members.to_string()),
+            ],
+        )
+    }
+}
+
+/// The input line row at the bottom of a broadcasting tab: a copper-bordered
+/// card with the broadcast icon, the field, the panes the input reaches (`panes`) of the
+/// `members`, how many of them are live (in red, when any is) and "Send".
 pub fn input_bar(
     line: &InputLine,
     panes: usize,
+    members: usize,
     live: usize,
     status: Option<BarStatus>,
 ) -> Element<'_, Msg> {
     let t = theme::tokens();
-    let count = panes.to_string();
-    let placeholder = fill(tr("Send to {panes} panes"), &[("panes", &count)]);
+    let shown = receiving_text(panes, members);
+    let placeholder = fill(tr("Send to {panes}"), &[("panes", &shown)]);
     let field = text_input(&placeholder, &line.value)
         .id(line.id.clone())
         .on_input(Msg::Input)
@@ -235,7 +252,7 @@ pub fn input_bar(
     let content = row![
         icons::icon(Glyph::Broadcast, t.copper_text, theme::dim::scaled(16.0)),
         field,
-        text(fill(tr("to {panes} panes"), &[("panes", &count)]))
+        text(shown)
             .size(theme::dim::font_small())
             .color(t.text_tertiary),
     ]
@@ -331,6 +348,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_count_names_the_panes_the_input_reaches() {
+        assert_eq!(receiving_text(5, 5), "5 panes");
+        assert_eq!(receiving_text(1, 1), "1 pane");
+        assert_eq!(receiving_text(4, 5), "4 of 5 panes");
+        assert_eq!(receiving_text(0, 2), "0 of 2 panes");
+    }
+
+    #[test]
     fn the_input_bar_shows_the_comparison() {
         let _ = crate::view::measure_cell(14.0);
         let line = InputLine::new();
@@ -341,7 +366,7 @@ mod tests {
             Some(BarStatus::Groups(1)),
             Some(BarStatus::Groups(4)),
         ] {
-            let _ = input_bar(&line, 3, 1, status);
+            let _ = input_bar(&line, 3, 4, 1, status);
         }
     }
 
