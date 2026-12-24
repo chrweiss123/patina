@@ -158,4 +158,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Removed, but its token could not be removed from the system keyring: {error}",
         "Entfernt, aber sein Token konnte nicht aus dem System-Schlüsselbund entfernt werden: {error}",
     ),
+    // Bughunt fixes
+    (
+        "Not installed: the token saved for this plugin could not be removed from the system keyring: {error}",
+        "Nicht installiert: Der für dieses Plugin gespeicherte Token konnte nicht aus dem System-Schlüsselbund entfernt werden: {error}",
+    ),
 ];

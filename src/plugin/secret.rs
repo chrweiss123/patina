@@ -5,7 +5,9 @@
 //! the token is bound to.
 //!
 //! One token per plugin, bound to the plugin's name and its signing key (another key: the token is
-//! not found). Without a keyring nothing is stored: there is no fallback to a file or memory.
+//! not found). An unsigned plugin has no key, so an install that does not keep the token (an
+//! unsigned file, another key) removes it first. Without a keyring nothing is stored: there is no
+//! fallback to a file or memory.
 //!
 //! Plain Rust (compiled in the fuzz crate too); the keyring itself is behind [`SecretStore`].
 

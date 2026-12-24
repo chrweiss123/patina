@@ -1852,16 +1852,15 @@ impl App {
         let Some(review) = self.plugins.review.take() else {
             return Task::none();
         };
-        // Where to enter the token, unless the installed version's token stays (it asks for one
-        // too and is signed with the same key, which the token is bound to).
-        let key = secret::key_attr(review.trust.key());
-        let kept = self
-            .plugins
-            .find(&review.manifest.name)
-            .is_some_and(|plugin| {
-                plugin.installed.manifest.secret.is_some()
-                    && secret::key_attr(plugin.installed.key.as_deref()) == key
-            });
+        // Where to enter the token, unless the installed version's token stays. A token that
+        // does not stay is removed before the install, so no other file of that name gets it.
+        let kept = token_stays(
+            &review,
+            self.plugins
+                .find(&review.manifest.name)
+                .map(|plugin| &plugin.installed),
+        );
+        let forget = (!kept).then(|| self.plugins.store());
         self.plugins.token_notice = review
             .manifest
             .secret
@@ -1880,15 +1879,7 @@ impl App {
         }
         Task::perform(
             updater::blocking(move || {
-                install::commit_with(
-                    &review,
-                    &granted,
-                    &hosts,
-                    &reads,
-                    &dir,
-                    crate::clock::now_secs(),
-                )
-                .map(|installed| installed.name().to_owned())
+                install_plugin(&review, &granted, &hosts, &reads, &dir, forget.as_deref())
             }),
             |result| {
                 Message::Plugin(Msg::Changed(Arc::new(
@@ -2179,6 +2170,49 @@ pub(crate) fn check_plugin(file: &Path) -> i32 {
         println!("{line}");
     }
     i32::from(!ok)
+}
+
+/// Whether the token saved for `installed` stays with the reviewed version: only when both ask
+/// for one and the new one is signed with the installed version's key (an unsigned file or a
+/// changed key may come from anyone).
+pub(crate) fn token_stays(review: &Review, installed: Option<&Installed>) -> bool {
+    let Some(installed) = installed else {
+        return false;
+    };
+    review.manifest.secret.is_some()
+        && installed.manifest.secret.is_some()
+        && !review.trust.is_danger()
+        && review.trust.key().is_some()
+        && review.trust.key() == installed.key.as_deref()
+}
+
+/// The background half of `plugin_install`. With `forget`, every token of the plugin is removed
+/// from the keyring first (a keyring that is not there holds none); if that fails, nothing is
+/// installed.
+fn install_plugin(
+    review: &Review,
+    granted: &BTreeSet<Right>,
+    hosts: &BTreeSet<String>,
+    reads: &BTreeSet<String>,
+    dir: &Path,
+    forget: Option<&dyn SecretStore>,
+) -> Result<String, String> {
+    let name = &review.manifest.name;
+    match forget.map(|store| store.delete(name)) {
+        None | Some(Ok(()) | Err(SecretError::Unavailable)) => {}
+        Some(Err(error)) => {
+            log::warn!(
+                "plugins: {name} not installed: its old token could not be removed: {}",
+                error.message()
+            );
+            return Err(fill(
+                tr("Not installed: the token saved for this plugin could not be removed from the system keyring: {error}"),
+                &[("error", &error.message())],
+            ));
+        }
+    }
+    install::commit_with(review, granted, hosts, reads, dir, crate::clock::now_secs())
+        .map(|installed| installed.name().to_owned())
 }
 
 /// Removes the files of plugin `name` and then its token (background thread): the plugin's name
@@ -3794,6 +3828,8 @@ mod tests {
 
     #[test]
     fn the_install_notice_asks_for_a_token_only_when_the_saved_one_cannot_stay() {
+        use crate::plugin::install::Review;
+        use crate::plugin::trust::Trust;
         let dir = crate::test_dir::TempDir::new();
         let shell = crate::test_env::shell();
         let mut app = App::with_shell(Some(shell)).0;
@@ -3813,16 +3849,45 @@ mod tests {
             )
             .unwrap()
         };
-        // An update signed as before (here: unsigned as before) keeps its token: no notice.
-        app.plugins.review = Some(review("net"));
-        let _ = app.plugin_install(
-            [Right::Status].into(),
-            Default::default(),
-            Default::default(),
-            true,
+        let install = |app: &mut App, review: Review| {
+            app.plugins.review = Some(review);
+            let _ = app.plugin_install(
+                [Right::Status].into(),
+                Default::default(),
+                Default::default(),
+                true,
+            );
+            assert!(app.plugins.review.is_none(), "installing");
+            app.plugins.token_notice.take()
+        };
+        // An unsigned file may come from anyone: the token of the unsigned plugin it replaces
+        // does not stay (it is removed), and the user is told to enter one.
+        assert_eq!(install(&mut app, review("net")).as_deref(), Some("net"));
+        // An update signed with the installed version's key keeps its token: no notice.
+        app.plugins.list[0].installed.key = Some("K1".to_owned());
+        let signed = |trust: Trust| Review {
+            trust,
+            ..review("net")
+        };
+        assert_eq!(
+            install(&mut app, signed(Trust::Known { key: "K1".into() })),
+            None
         );
-        assert!(app.plugins.review.is_none(), "installing");
-        assert_eq!(app.plugins.token_notice, None);
+        // Another key or no signature: a new token.
+        for trust in [
+            Trust::Changed {
+                old: "K1".into(),
+                new: "K2".into(),
+            },
+            Trust::NewKey { key: "K2".into() },
+            Trust::Unsigned { was_signed: true },
+        ] {
+            assert_eq!(
+                install(&mut app, signed(trust.clone())).as_deref(),
+                Some("net"),
+                "{trust:?}"
+            );
+        }
         // A new plugin is told where its token goes, once the install is done.
         app.plugins.review = Some(review("feed"));
         let _ = app.plugin_install(
@@ -3844,6 +3909,56 @@ mod tests {
             app.notices
         );
         assert_eq!(app.plugins.token_notice, None);
+    }
+
+    #[test]
+    fn a_token_that_cannot_stay_is_removed_before_the_install() {
+        use super::install_plugin;
+        use crate::plugin::install;
+        use crate::plugin::secret::{MemoryStore, SecretStore, Token};
+        use std::collections::BTreeSet;
+        use std::sync::atomic::Ordering::Relaxed;
+        let dir = crate::test_dir::TempDir::new();
+        let file = fixtures::unsigned(&format!("{NET}{TOKEN}"), &fixtures::echo_wasm());
+        let review = install::inspect_bytes(
+            &file,
+            std::path::Path::new("/x/net.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        let store = MemoryStore::default();
+        let keyring: &dyn SecretStore = &store;
+        let save = || {
+            store
+                .set("net", "unsigned", "label", &Token::new("tok3n").unwrap())
+                .unwrap();
+        };
+        let granted = BTreeSet::from([Right::Status]);
+        let none = BTreeSet::new();
+        let run = |forget: Option<&dyn SecretStore>| {
+            install_plugin(&review, &granted, &none, &none, dir.path(), forget)
+        };
+        let installed = || install::list(dir.path()).0.len();
+        // The token stays: the keyring is not asked.
+        save();
+        assert_eq!(run(None), Ok("net".to_owned()));
+        assert_eq!(store.kept("net").len(), 1);
+        // It cannot stay: it is removed first.
+        assert_eq!(run(Some(keyring)), Ok("net".to_owned()));
+        assert!(store.kept("net").is_empty());
+        // The user cancels the keyring's question to unlock it: nothing is installed.
+        install::remove(dir.path(), "net").unwrap();
+        assert_eq!(installed(), 0);
+        save();
+        store.locked.store(true, Relaxed);
+        store.refuse.store(true, Relaxed);
+        let error = run(Some(keyring)).unwrap_err();
+        assert!(error.contains("Not installed"), "{error}");
+        assert_eq!(installed(), 0);
+        assert_eq!(store.kept("net").len(), 1);
+        // Without a keyring there is no token to remove.
+        assert_eq!(run(Some(&MemoryStore::missing())), Ok("net".to_owned()));
+        assert_eq!(installed(), 1);
     }
 
     #[test]
