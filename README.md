@@ -1026,15 +1026,19 @@ in the broadcast menu or "Broadcast: show last result" in the palette open
 the result card.
 
 - What naturally differs between hosts does not count: each pane's own host
-  names and addresses, dates, times and process ids. "Ignore numbers" and
-  "Ignore IP addresses" in the card group again without numbers or any
-  addresses.
+  names and addresses, dates, times and process ids. The same output always
+  stays in one group, also when it names some of the hosts (a shared
+  `/etc/hosts`). "Ignore numbers" and "Ignore IP addresses" in the card group
+  again without numbers or any addresses.
 - The output is what came after the echo of the command and before the next
   prompt; with Patina's shell integration the shell marks it exactly.
 - The card lists each group with its panes and the first lines of its output
   ("B · 1 pane · differs from line 3 on"). A pane's chip shows that pane, in
   whatever window and tab it is; the card never types anything. "Stop and
-  compare" stops waiting for slow panes, "Clear marks" removes the pills.
+  compare" stops waiting for slow panes (a pane whose prompt is back counts
+  as answered, the others as "Still running"), "Clear marks" removes the
+  pills. A pane's output ends when the pane is done: what it prints later is
+  not compared.
 - "Copy as text" and "Copy as Markdown" in the card put the result on the
   clipboard as a short report for a ticket or a chat: the command, the time
   (UTC), the counts, and per group its hosts and the first lines of its
@@ -1046,9 +1050,13 @@ the result card.
   ended or were closed). Nothing changes and nothing is sent until you press
   "Apply" there; then those panes are the broadcast and the next command of
   the input line goes only to them.
-- The output is kept for one command at a time, at most 64 KiB per pane, and
-  is dropped with the next command or when the broadcast ends; it is never
-  written anywhere (only a report you copy reaches the clipboard).
+- The output is kept for one command at a time, at most 64 KiB per pane (less
+  with more than 200 panes), and is dropped with the next command of the
+  input line (also one that is not compared) or when the broadcast ends; it
+  is never written anywhere (only a report you copy reaches the clipboard).
+  At most 2000 lines of 4096 characters are compared; a longer output is
+  marked "Output cut: only its start is compared", and cut outputs are
+  compared on the lines all of them have.
   Settings → Hosts & Broadcast → "Compare outputs after input line commands"
   switches it off.
 

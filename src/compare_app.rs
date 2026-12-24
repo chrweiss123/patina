@@ -85,6 +85,9 @@ pub(crate) struct RunPane {
     pub full_screen: bool,
     pub prompt_row: Option<String>,
     pub end: Option<End>,
+    /// What the capture collected, taken as soon as the pane was done (so what it prints
+    /// later, a background job's note or a message to all users, is not part of it).
+    pub captured: Option<capture::Captured>,
 }
 
 /// A run that collects.
@@ -226,27 +229,20 @@ impl App {
         let Origin::InputLine(tab) = origin else {
             return;
         };
-        if !self.settings.broadcast.compare_outputs {
+        if bytes.iter().all(u8::is_ascii_whitespace) {
             return;
         }
-        let command = String::from_utf8_lossy(bytes.strip_suffix(b"\r").unwrap_or(bytes));
-        if command.trim().is_empty() {
+        let ring = self.any_tab(tab).and_then(|tab| tab.ring());
+        let Some((command, running)) = self.compared_command(targets, bytes) else {
+            // Not compared: the result shown is no longer that of the broadcast's last
+            // command, so it goes (with its marks and cards).
+            if ring.is_some() && self.compare.ring == ring {
+                self.end_compare(true);
+            }
             return;
-        }
-        let running: Vec<PaneId> = targets
-            .iter()
-            .copied()
-            .filter(|id| {
-                self.any_pane(*id)
-                    .is_some_and(|pane| pane.status.is_running())
-            })
-            .collect();
-        if running.len() < 2 {
-            return;
-        }
+        };
         // A new command replaces the old run and result (an open card shows the new run).
         self.end_compare(false);
-        let ring = self.any_tab(tab).and_then(|tab| tab.ring());
         let id = self.compare.next_run;
         self.compare.next_run += 1;
         let cap = capture::cap_for(running.len());
@@ -278,16 +274,38 @@ impl App {
                     .contains(alacritty_terminal::term::TermMode::ALT_SCREEN),
                 prompt_row: pane.session.row_above_cursor(),
                 end: None,
+                captured: None,
             });
         }
         self.compare.ring = ring;
         self.compare.run = Some(Run {
             id,
-            command: command.into_owned(),
+            command,
             at_unix: clock::now_secs(),
             started: now,
             panes,
         });
+    }
+
+    /// The command of an input line to compare and the running panes it goes to: needs the
+    /// setting, a command, and two running panes or more.
+    fn compared_command(&self, targets: &[PaneId], bytes: &[u8]) -> Option<(String, Vec<PaneId>)> {
+        if !self.settings.broadcast.compare_outputs {
+            return None;
+        }
+        let command = String::from_utf8_lossy(bytes.strip_suffix(b"\r").unwrap_or(bytes));
+        if command.trim().is_empty() {
+            return None;
+        }
+        let running: Vec<PaneId> = targets
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.any_pane(*id)
+                    .is_some_and(|pane| pane.status.is_running())
+            })
+            .collect();
+        (running.len() >= 2).then(|| (command.into_owned(), running))
     }
 
     /// Ends the run (its captures are dropped) and forgets the result and the marks;
@@ -305,10 +323,15 @@ impl App {
         self.compare.marks = false;
         self.compare.ring = None;
         if close_cards {
-            for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
-                if matches!(win.broadcast_card, Some(Card::Result(_))) {
-                    win.broadcast_card = None;
-                }
+            self.close_result_cards();
+        }
+    }
+
+    /// Closes the result card in every window.
+    fn close_result_cards(&mut self) {
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            if matches!(win.broadcast_card, Some(Card::Result(_))) {
+                win.broadcast_card = None;
             }
         }
     }
@@ -334,7 +357,8 @@ impl App {
             if pane.end.is_some() {
                 continue;
             }
-            let end = match self.any_pane(pane.id) {
+            let found = self.any_pane(pane.id);
+            let end = match found {
                 None => Some(End::Closed),
                 Some(found) if !found.status.is_running() => Some(End::Ended),
                 Some(found) => match found.session.capture().progress(run.id) {
@@ -359,12 +383,14 @@ impl App {
                 },
             };
             if let Some(end) = end {
-                ends.push((index, end));
+                let captured = found.and_then(|found| found.session.capture().take(run.id));
+                ends.push((index, end, captured));
             }
         }
         if let Some(run) = self.compare.run.as_mut() {
-            for (index, end) in ends {
+            for (index, end, captured) in ends {
                 run.panes[index].end = Some(end);
+                run.panes[index].captured = captured;
             }
             if run.panes.iter().all(|pane| pane.end.is_some()) {
                 return self.finish_compare();
@@ -373,24 +399,27 @@ impl App {
         Task::none()
     }
 
-    /// Stops collecting ("Stop and compare", or every pane is done): the panes not done yet
-    /// count as still running; the captures go to the background comparison.
+    /// Stops collecting ("Stop and compare", or every pane is done): a pane not done yet
+    /// counts as answered when its prompt came back, else as still running; the captures go
+    /// to the background comparison.
     pub(crate) fn finish_compare(&mut self) -> Task<Message> {
         let Some(run) = self.compare.run.take() else {
             return Task::none();
         };
         let mut inputs = Vec::with_capacity(run.panes.len());
         for pane in run.panes {
-            let captured = self
-                .any_pane(pane.id)
-                .and_then(|found| found.session.capture().take(run.id))
-                .unwrap_or_default();
-            let end = pane.end.unwrap_or(End::Timeout { prompt_seen: false });
-            let end = if self.any_pane(pane.id).is_none() {
-                End::Closed
-            } else {
-                end
+            let (end, captured) = match (self.any_pane(pane.id), pane.end) {
+                (None, _) => (End::Closed, None),
+                (Some(_), Some(end)) => (end, pane.captured),
+                (Some(found), None) => {
+                    let tap = found.session.capture();
+                    let prompt_seen = tap
+                        .progress(run.id)
+                        .is_some_and(|progress| compare::prompt_seen(&progress.tail));
+                    (End::Timeout { prompt_seen }, tap.take(run.id))
+                }
             };
+            let captured = captured.unwrap_or_default();
             inputs.push(compare::Input {
                 pane: pane.id,
                 label: pane.label,
@@ -433,7 +462,10 @@ impl App {
                     .as_ref()
                     .is_some_and(|(run, _, _)| *run == id)
                 {
+                    // Nothing to show: a card left open would show nothing and take the keys.
                     self.compare.comparing = None;
+                    self.close_result_cards();
+                    self.show_toast(tr("The comparison failed.").to_owned());
                 }
                 Task::none()
             }
@@ -854,6 +886,124 @@ mod tests {
         assert!(app.compare.ring.is_none());
         assert!(app.w.broadcast_card.is_none());
         assert!(ids.iter().all(|id| app.compare.mark(*id).is_none()));
+    }
+
+    #[test]
+    fn stop_and_compare_counts_panes_whose_prompt_came_back_as_answered() {
+        let mut app = app();
+        app.compare.timing = Timing {
+            quiet: Duration::from_secs(60),
+            max: Duration::from_secs(120),
+        };
+        let ids = panes(&mut app, 2);
+        submit(&mut app, "echo s-$((1+1))");
+        let run = app.compare.run.as_ref().expect("a run").id;
+        let end = Instant::now() + Duration::from_secs(5);
+        let answered = |app: &App| {
+            ids.iter().all(|id| {
+                app.any_pane(*id)
+                    .and_then(|pane| pane.session.capture().progress(run))
+                    .is_some_and(|progress| {
+                        compare::prompt_seen(&progress.tail)
+                            && progress.tail.windows(3).any(|w| w == b"s-2")
+                    })
+            })
+        };
+        while !answered(&app) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(answered(&app), "both panes answered");
+        // Long before the quiet time: the panes are not done, but their prompt is back.
+        let _ = app.compare_tick(Instant::now());
+        assert!(app.compare.run.is_some());
+        let _ = app.compare_card_message(compare_card::Msg::Stop);
+        let result = outcome(&app);
+        assert!(result.special.is_empty(), "{result:?}");
+        assert_eq!(result.groups.len(), 1);
+        assert_eq!(result.groups[0].members.len(), 2);
+        assert_eq!(result.groups[0].excerpt, ["s-2"]);
+        assert_eq!(compare::special_heading(Special::Running), "Still running");
+    }
+
+    #[test]
+    fn what_a_pane_prints_after_it_is_done_is_not_compared() {
+        let mut app = app();
+        let ids = panes(&mut app, 2);
+        // The second pane waits two seconds before it answers.
+        app.any_pane(ids[1]).unwrap().session.write(&b"W=2\r"[..]);
+        assert!(shows(&app, &ids[1..], "W=2"));
+        std::thread::sleep(Duration::from_millis(200));
+        submit(&mut app, "sleep ${W:-0}; echo x-$((2+3))");
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            let _ = app.compare_tick(Instant::now());
+            if app.compare.run.as_ref().unwrap().panes[0].end.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        let run = app.compare.run.as_ref().expect("still collecting");
+        assert_eq!(run.panes[0].end, Some(End::Done));
+        assert_eq!(run.panes[1].end, None);
+        assert!(!app.any_pane(ids[0]).unwrap().session.capture().armed());
+        // Late output in the first pane: its old prompt line would become output.
+        app.any_pane(ids[0])
+            .unwrap()
+            .session
+            .write(&b"echo late-$((1))\r"[..]);
+        assert!(shows(&app, &ids[..1], "late-1"));
+        settle(&mut app);
+        let result = outcome(&app);
+        assert_eq!(result.groups.len(), 1, "{result:?}");
+        assert_eq!(result.groups[0].excerpt, ["x-5"]);
+    }
+
+    #[test]
+    fn a_command_that_is_not_compared_drops_the_last_result() {
+        let mut app = app();
+        let ids = panes(&mut app, 2);
+        submit(&mut app, "echo $$");
+        settle(&mut app);
+        let ring = app.tab().ring();
+        assert_eq!(app.compare.status(ring), Some(Status::Groups(2)));
+        let _ = app.show_result(None);
+        // An empty line is no command: the result stays.
+        submit(&mut app, " ");
+        assert!(app.compare.outcome.is_some());
+        // Only one pane still running: not compared, and the old result goes.
+        app.any_pane_mut(ids[1]).unwrap().status = crate::connection::Status::Disconnected;
+        submit(&mut app, "echo fixed");
+        assert!(app.compare.run.is_none());
+        assert!(!app.compare.any());
+        assert_eq!(app.compare.status(ring), None);
+        assert!(app.w.broadcast_card.is_none(), "no empty card is left open");
+        assert!(ids.iter().all(|id| app.compare.mark(*id).is_none()));
+        // The same with the setting switched off.
+        app.any_pane_mut(ids[1]).unwrap().status = crate::connection::Status::Running;
+        submit(&mut app, "echo $$");
+        settle(&mut app);
+        assert!(app.compare.outcome.is_some());
+        app.settings.broadcast.compare_outputs = false;
+        submit(&mut app, "echo off");
+        assert!(!app.compare.any());
+    }
+
+    #[test]
+    fn a_failed_comparison_closes_the_card_and_says_so() {
+        let mut app = app();
+        app.compare.comparing = Some((4, "uptime".into(), 2));
+        app.w.broadcast_card = Some(Card::Result(compare_card::State::default()));
+        // Another run's failure changes nothing.
+        let _ = app.compare_message(Msg::Failed(3));
+        assert!(app.compare.comparing.is_some());
+        assert!(app.w.broadcast_card.is_some());
+        let _ = app.compare_message(Msg::Failed(4));
+        assert!(app.compare.comparing.is_none());
+        assert!(app.w.broadcast_card.is_none());
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("The comparison failed.")
+        );
     }
 
     #[test]
