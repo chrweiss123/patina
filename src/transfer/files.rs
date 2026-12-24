@@ -931,15 +931,16 @@ mod tests {
         let hosts = dir.0.join("hosts.toml");
         let file = HostsFile {
             lists: vec![
+                // The user mode and hosts with their own user travel with the list.
                 HostList {
                     name: "web".into(),
-                    user: None,
-                    hosts: vec!["web1".into()],
+                    user: crate::hosts::lists::ListUser::Own,
+                    hosts: vec!["web1".into(), "admin@web2".into()],
                     device_only: false,
                 },
                 HostList {
                     name: "home".into(),
-                    user: None,
+                    user: Default::default(),
                     hosts: vec!["nas".into()],
                     device_only: true,
                 },

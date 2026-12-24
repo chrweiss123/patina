@@ -1,0 +1,15 @@
+[[list]]
+name = "mine"
+own_user = true
+hosts = ["web01", "admin@web02", "@x", "a@b@c"]
+
+[[list]]
+name = "other"
+user = "deploy"
+hosts = ["root@[::1]", "::1", "WEB01"]
+
+[[list]]
+name = "both"
+user = "root"
+own_user = true
+hosts = []

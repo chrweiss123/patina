@@ -16,7 +16,7 @@ use iced::{Element, Length, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
-use crate::hosts::lists::{HostList, MAX_NAME_CHARS};
+use crate::hosts::lists::{HostList, ListUser, MAX_NAME_CHARS};
 use crate::hosts::{self, Connect, Host, ParsedList, SourceId};
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
@@ -224,12 +224,12 @@ impl Form {
             .collect();
         let save = list_name.as_ref().map(|name| HostList {
             name: name.clone(),
-            user: self.list_user(),
+            user: self.list_user().map_or(ListUser::Unset, ListUser::Other),
             hosts: self
                 .parsed
                 .valid
                 .iter()
-                .map(|parsed| parsed.host.clone())
+                .map(|parsed| parsed.host.as_str().into())
                 .collect(),
             // A list it replaces keeps its mark (see `lists::add_list_keeping_mark`).
             device_only: false,
@@ -288,11 +288,16 @@ impl State {
 
     /// The dialog filled with a saved host list (opening it still needs "Open").
     pub fn with_list(existing: Vec<String>, list: &HostList) -> Self {
-        let text = list.hosts.join("\n");
+        let text = list
+            .hosts
+            .iter()
+            .map(|entry| entry.entry())
+            .collect::<Vec<_>>()
+            .join("\n");
         let mut state = Self::new(existing);
         state.content = text_editor::Content::with_text(&text);
         state.form.set_text(text);
-        state.form.user = list.user.clone().unwrap_or_default();
+        state.form.user = list.user.name().unwrap_or_default().to_owned();
         state.form.group =
             Some(crate::palette_entries::plain(&list.name)).filter(|name| !name.is_empty());
         state
@@ -666,7 +671,7 @@ mod tests {
     fn a_saved_list_fills_the_dialog_but_does_not_open_by_itself() {
         let list = HostList {
             name: "DNS live".into(),
-            user: Some("root".into()),
+            user: ListUser::Other("root".into()),
             hosts: vec!["dns1".into(), "dns2".into(), "-bad".into()],
             ..HostList::default()
         };
@@ -694,7 +699,7 @@ mod tests {
         // A list without a usable name falls back to the count.
         let nameless = HostList {
             name: "\u{1b}".into(),
-            user: None,
+            user: ListUser::Unset,
             hosts: vec!["a".into(), "b".into()],
             ..HostList::default()
         };
@@ -845,7 +850,7 @@ mod tests {
             request.save,
             Some(HostList {
                 name: "DNS live".into(),
-                user: Some("root".into()),
+                user: ListUser::Other("root".into()),
                 hosts: vec!["dns-live-01".into(), "dns-live-02".into()],
                 ..HostList::default()
             })
@@ -860,20 +865,20 @@ mod tests {
         list.name = "x".to_owned();
         // All entries share a user: it becomes the list's user.
         assert_eq!(
-            list.request().unwrap().save.unwrap().user.as_deref(),
+            list.request().unwrap().save.unwrap().user.name(),
             Some("root")
         );
         assert!(!list.users_lost());
         // Mixed users (or some without): they cannot be kept.
         list.set_text("root@a b".to_owned());
-        assert_eq!(list.request().unwrap().save.unwrap().user, None);
+        assert_eq!(list.request().unwrap().save.unwrap().user, ListUser::Unset);
         assert!(list.users_lost());
         list.set_text("root@a admin@b".to_owned());
         assert!(list.users_lost());
         // The user field wins and is saved.
         list.user = "deploy".to_owned();
         assert_eq!(
-            list.request().unwrap().save.unwrap().user.as_deref(),
+            list.request().unwrap().save.unwrap().user.name(),
             Some("deploy")
         );
         assert!(!list.users_lost());

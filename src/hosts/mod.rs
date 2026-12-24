@@ -243,6 +243,15 @@ impl Registry {
     }
 }
 
+/// The key two host names are compared by: ASCII lowercase, the brackets of an IPv6 address
+/// ignored (`[::1]` and `::1` are one host).
+pub fn host_key(host: &str) -> String {
+    host.strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host)
+        .to_ascii_lowercase()
+}
+
 /// Makes text from files or other programs safe for a one-line notice:
 /// control characters and those that reorder or hide text become `?`, and it is cut to
 /// 80 characters.

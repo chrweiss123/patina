@@ -22,7 +22,7 @@ use crate::config::{
     self, GroupLayout, Settings, MAX_CONFIRM_COMMANDS, MAX_HOSTS_PER_TAB, MIN_HOSTS_PER_TAB,
 };
 use crate::focus::{self, Spec};
-use crate::hosts::{self, history, lists, lists::HostList, lists::HostNote};
+use crate::hosts::{self, history, lists, lists::HostList, lists::HostNote, lists::ListUser};
 use crate::i18n::{fill, tr};
 use crate::listwindow;
 use crate::overlay;
@@ -650,11 +650,15 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<Option<String>, String>
     if editor.parsed.valid.is_empty() {
         return Err(tr("Add at least one host.").to_owned());
     }
-    let user = Some(editor.user.clone());
     let list = HostList {
         name: editor.name.clone(),
-        user,
-        hosts: editor.parsed.valid.clone(),
+        user: ListUser::Other(editor.user.clone()),
+        hosts: editor
+            .parsed
+            .valid
+            .iter()
+            .map(|host| host.as_str().into())
+            .collect(),
         device_only: editor.device_only,
     }
     .normalized()?;
@@ -688,11 +692,16 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<Option<String>, String>
 
 impl ListEditor {
     fn new(original: Option<String>, list: &HostList) -> Self {
-        let text = list.hosts.join("\n");
+        let text = list
+            .hosts
+            .iter()
+            .map(|entry| entry.entry())
+            .collect::<Vec<_>>()
+            .join("\n");
         Self {
             original,
             name: list.name.clone(),
-            user: list.user.clone().unwrap_or_default(),
+            user: list.user.name().unwrap_or_default().to_owned(),
             parsed: parse_hosts(&text),
             hosts: text_editor::Content::with_text(&text),
             device_only: list.device_only,
@@ -1170,7 +1179,7 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
         tr("Hosts: {count}"),
         &[("count", &list.hosts.len().to_string())],
     );
-    let details = match &list.user {
+    let details = match list.user.name() {
         Some(user) => format!("{} · {hosts}", hosts::printable(user)),
         None => hosts,
     };
@@ -1400,8 +1409,8 @@ mod tests {
     fn list(name: &str, user: Option<&str>, hosts: &[&str]) -> HostList {
         HostList {
             name: name.into(),
-            user: user.map(String::from),
-            hosts: hosts.iter().map(|h| h.to_string()).collect(),
+            user: user.map_or(ListUser::Unset, |user| ListUser::Other(user.into())),
+            hosts: hosts.iter().map(|h| (*h).into()).collect(),
             device_only: false,
         }
     }
@@ -1691,18 +1700,15 @@ mod tests {
         assert_eq!(
             names,
             [
-                ("B".to_owned(), vec!["b1".to_owned()]),
-                ("C".to_owned(), vec!["a1".to_owned(), "a2".to_owned()])
+                ("B".to_owned(), vec!["b1".into()]),
+                ("C".to_owned(), vec!["a1".into(), "a2".into()])
             ]
         );
         // Saving under the same name replaces in place.
         let _ = state.update(Msg::EditList("C".into()), &settings);
         let _ = state.update(Msg::EditorUser("admin".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
-        assert_eq!(
-            lists::load(&path).unwrap()[1].user.as_deref(),
-            Some("admin")
-        );
+        assert_eq!(lists::load(&path).unwrap()[1].user.name(), Some("admin"));
     }
 
     #[test]

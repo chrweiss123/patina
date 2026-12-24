@@ -69,7 +69,7 @@ pub fn host_list(data: &[u8]) {
     for host in &parsed.valid {
         check_host(&host.host, host.user.as_deref());
         assert!(
-            seen.insert((host.host.to_lowercase(), host.user.clone())),
+            seen.insert((hosts::host_key(&host.host), host.user.clone())),
             "duplicate host kept: {host:?}"
         );
     }

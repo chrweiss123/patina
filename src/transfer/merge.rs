@@ -117,7 +117,7 @@ pub fn private_hosts(file: &HostsFile) -> HashSet<String> {
         file.lists
             .iter()
             .filter(move |list| list.device_only == device_only)
-            .flat_map(|list| list.hosts.iter().map(|host| lists::note_key(host)))
+            .flat_map(|list| list.hosts.iter().map(|entry| lists::note_key(&entry.host)))
     };
     let shared: HashSet<String> = keys(false).collect();
     keys(true).filter(|key| !shared.contains(key)).collect()
@@ -583,8 +583,8 @@ pub(crate) mod tests {
     pub(crate) fn list(name: &str, hosts: &[&str], device_only: bool) -> HostList {
         HostList {
             name: name.into(),
-            user: None,
-            hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+            user: Default::default(),
+            hosts: hosts.iter().map(|host| (*host).into()).collect(),
             device_only,
         }
     }
@@ -885,6 +885,18 @@ pub(crate) mod tests {
         let exported = exported_hosts(&current.hosts);
         assert_eq!(exported.lists, [current.hosts.lists[0].clone()]);
         assert_eq!(exported.notes, [note("web1", "front")]);
+        // A host with its own user in a device-only list makes the host private.
+        let file = HostsFile {
+            lists: vec![
+                list("web", &["web1"], false),
+                list("home", &["admin@NAS", "root@web1"], true),
+            ],
+            notes: Vec::new(),
+        };
+        assert_eq!(
+            private_hosts(&file),
+            ["nas".to_owned()].into_iter().collect::<HashSet<String>>()
+        );
     }
 
     #[test]
