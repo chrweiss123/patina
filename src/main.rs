@@ -6244,8 +6244,7 @@ impl App {
         self.w.tab_drag = None;
         let layout = self.strip();
         let x = layout.slot_left(index) - self.w.tab_scroll - titlebar::strip_x(0.0, 0.0);
-        let hosts = self.host_counts(&self.group_action_panes(index));
-        let copy_hosts = self.has_cheap_host(&self.tab_scope_panes(index));
+        let hosts = self.host_actions(index);
         let tab = &self.w.tabs[index];
         self.w.tab_menu = Some(tabmenu::State {
             tab: id,
@@ -6259,10 +6258,7 @@ impl App {
             others: self.w.tabs.len() > 1,
             right: index + 1 < self.w.tabs.len(),
             new_window: self.w.tabs.len() > 1,
-            copy_hosts,
-            hosts: hosts.total > 0,
-            hosts_running: hosts.running > 0,
-            hosts_stopped: hosts.stopped > 0,
+            hosts,
             targets: self.move_targets().len() as u8,
             highlight: None,
         });
@@ -7952,7 +7948,6 @@ impl App {
                 name: list.name,
             })
             .collect();
-        let hosts = self.host_counts(&self.group_action_panes(self.w.active));
         let ring = self.tab().ring();
         palette_entries::Snapshot {
             keymap: &self.keymap,
@@ -8003,10 +7998,7 @@ impl App {
                 protected: self.tab().protected,
                 color: self.tab().color,
                 right: self.w.active + 1 < self.w.tabs.len(),
-                copy_hosts: self.has_cheap_host(&self.tab_scope_panes(self.w.active)),
-                hosts: hosts.total > 0,
-                hosts_running: hosts.running > 0,
-                hosts_stopped: hosts.stopped > 0,
+                hosts: self.host_actions(self.w.active),
             },
         }
     }

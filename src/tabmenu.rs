@@ -85,18 +85,25 @@ pub struct State {
     pub right: bool,
     /// The tab can move into a new window (its window has other tabs).
     pub new_window: bool,
-    /// "Copy host names" is offered: a pane of the tab (or of its group) has a host.
-    pub copy_hosts: bool,
-    /// The group actions are offered: the tab (or its group, in any window) has host panes.
-    pub hosts: bool,
-    /// One of those host panes runs (disconnecting does something) ...
-    pub hosts_running: bool,
-    /// ... or one has ended or is disconnected (reconnecting the ended ones does something).
-    pub hosts_stopped: bool,
+    /// The host actions offered.
+    pub hosts: HostActions,
     /// The number of other windows the tab can move into (at most `MAX_TARGETS`).
     pub targets: u8,
     /// The stop the keyboard is on (an index into [`choices`]).
     pub highlight: Option<usize>,
+}
+
+/// The host actions a tab offers, in its menu and in the palette.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostActions {
+    /// "Copy host names" is offered: a pane of the tab (or of its group) has a host.
+    pub copy: bool,
+    /// The group actions are offered: the tab (or its group, in any window) has host panes.
+    pub group: bool,
+    /// One of those host panes runs (disconnecting does something) ...
+    pub running: bool,
+    /// ... or one has ended or is disconnected (reconnecting the ended ones does something).
+    pub stopped: bool,
 }
 
 /// The colour choices in display order: none first.
@@ -125,11 +132,11 @@ pub fn choices(state: &State) -> Vec<Option<Choice>> {
         Some(Choice::ToggleProtect),
         Some(Choice::Duplicate),
     ]);
-    if state.copy_hosts {
+    if state.hosts.copy {
         list.push(Some(Choice::CopyHosts));
     }
     list.extend(
-        group_rows(state)
+        group_rows(&state.hosts)
             .into_iter()
             .map(|(choice, enabled)| enabled.then_some(choice)),
     );
@@ -189,20 +196,14 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
 
 /// The rows of the group actions and the failed connections with whether each is enabled, in
 /// display order (none when the tab has no host panes).
-fn group_rows(state: &State) -> Vec<(Choice, bool)> {
-    if !state.hosts {
+pub(crate) fn group_rows(hosts: &HostActions) -> Vec<(Choice, bool)> {
+    if !hosts.group {
         return Vec::new();
     }
     vec![
         (Choice::Group(GroupAction::ReconnectAll), true),
-        (
-            Choice::Group(GroupAction::ReconnectEnded),
-            state.hosts_stopped,
-        ),
-        (
-            Choice::Group(GroupAction::DisconnectAll),
-            state.hosts_running,
-        ),
+        (Choice::Group(GroupAction::ReconnectEnded), hosts.stopped),
+        (Choice::Group(GroupAction::DisconnectAll), hosts.running),
         (Choice::Failures, true),
     ]
 }
@@ -215,8 +216,8 @@ fn width() -> f32 {
 /// one for "Copy host names" when shown, three separators; the group actions with a separator
 /// of their own when shown.
 fn height(targets: usize, state: &State) -> f32 {
-    let group = group_rows(state).len();
-    let rows = 9 + targets + usize::from(state.copy_hosts) + group;
+    let group = group_rows(&state.hosts).len();
+    let rows = 9 + targets + usize::from(state.hosts.copy) + group;
     let separators = 3 + usize::from(group > 0);
     rows as f32 * dim::menu_row_height() + separators as f32 * separator_height() + 2.0 * padding()
 }
@@ -311,7 +312,7 @@ fn menu_rows<'a>(
         )
     });
     let moves = column(moves).spacing(0);
-    let group_rows = group_rows(state);
+    let group_rows = group_rows(&state.hosts);
     let group = (!group_rows.is_empty()).then(|| {
         column![separator()]
             .extend(group_rows.into_iter().map(|(choice, enabled)| {
@@ -356,7 +357,7 @@ fn menu_rows<'a>(
             true
         ),
         entry(Glyph::Copy, "Duplicate tab", "", Choice::Duplicate, true),
-        column(state.copy_hosts.then(|| entry(
+        column(state.hosts.copy.then(|| entry(
             Glyph::Copy,
             "Copy host names",
             "",
@@ -724,10 +725,7 @@ mod tests {
             others: true,
             right: false,
             new_window: false,
-            copy_hosts: false,
-            hosts: false,
-            hosts_running: false,
-            hosts_stopped: false,
+            hosts: HostActions::default(),
             targets: 0,
             highlight: None,
         }
@@ -790,7 +788,7 @@ mod tests {
         let mut state = state();
         assert!(!choices(&state).contains(&Some(Choice::CopyHosts)));
         let without = height(0, &state);
-        state.copy_hosts = true;
+        state.hosts.copy = true;
         let list = choices(&state);
         assert_eq!(list[8], Some(Choice::Duplicate));
         assert_eq!(list[9], Some(Choice::CopyHosts));
@@ -801,8 +799,8 @@ mod tests {
     #[test]
     fn the_group_actions_have_rows_of_their_own() {
         let mut state = state();
-        state.hosts = true;
-        state.hosts_running = true;
+        state.hosts.group = true;
+        state.hosts.running = true;
         let list = choices(&state);
         assert_eq!(list.len(), 1 + 5 + 8 + 3);
         assert_eq!(list[9], Some(Choice::Group(GroupAction::ReconnectAll)));
@@ -821,8 +819,8 @@ mod tests {
             press(&mut state, Named::Enter),
             Step::Choose(Choice::Group(GroupAction::DisconnectAll))
         );
-        state.hosts_running = false;
-        state.hosts_stopped = true;
+        state.hosts.running = false;
+        state.hosts.stopped = true;
         let list = choices(&state);
         assert_eq!(list[10], Some(Choice::Group(GroupAction::ReconnectEnded)));
         assert_eq!(list[11], None, "nothing runs: disabled");
@@ -865,8 +863,8 @@ mod tests {
                             title: "vim".into(),
                         };
                         let _ = overlay(state, &keymap, 1.0, vec![target(1), target(3)]);
-                        state.hosts = true;
-                        state.hosts_running = true;
+                        state.hosts.group = true;
+                        state.hosts.running = true;
                         let _ = overlay(state, &keymap, 1.0, Vec::new());
                     }
                     for why in [
