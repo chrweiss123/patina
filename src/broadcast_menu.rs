@@ -11,8 +11,8 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, text};
-use iced::{Element, Length, Padding, Point, Size};
+use iced::widget::{button, column, container, mouse_area, row, text};
+use iced::{Element, Length, Point, Size};
 
 use crate::broadcast::RingId;
 use crate::i18n::{fill, tr};
@@ -432,13 +432,13 @@ fn padding() -> f32 {
 
 /// The menu as a layer over the whole window; a click outside closes it.
 pub fn overlay(state: &State, anim: f32) -> Element<'_, Message> {
-    responsive(move |window: Size| {
-        let count = state.rows.len();
+    let count = state.rows.len();
+    let height = profile_menu::visible(count, state.first).len() as f32 * dim::menu_row_height()
+        + 2.0 * padding();
+    let size = Size::new(width(), height);
+    crate::menu::anchored(state.position, size, 0.0, Message::Close, move || {
         let shown_rows = profile_menu::visible(count, state.first);
         let shown = shown_rows.len();
-        let height = shown as f32 * dim::menu_row_height() + 2.0 * padding();
-        let x = state.position.x.min(window.width - width()).max(0.0);
-        let y = state.position.y.min(window.height - height).max(0.0);
         let first = shown_rows.start;
         let list = column(
             shown_rows.map(|index| row_of(&state.rows[index], state.highlight == Some(index))),
@@ -454,27 +454,12 @@ pub fn overlay(state: &State, anim: f32) -> Element<'_, Message> {
         };
         let list =
             mouse_area(list).on_scroll(|delta| Message::Scroll(profile_menu::wheel_rows(delta)));
-        let card = overlay::card(list, CardKind::Menu, anim)
+        overlay::card(list, CardKind::Menu, anim)
             .padding(padding())
             .width(Length::Fixed(width()))
-            .height(Length::Fixed(height));
-        let positioned = container(opaque(card))
-            .padding(Padding {
-                top: y,
-                left: x,
-                right: 0.0,
-                bottom: 0.0,
-            })
-            .width(Length::Fill)
-            .height(Length::Fill);
-        // Not `None` outside the card: no tooltip of the window below opens over the menu.
-        mouse_area(positioned)
-            .on_press(Message::Close)
-            .on_right_press(Message::Close)
-            .interaction(iced::mouse::Interaction::Idle)
+            .height(Length::Fixed(height))
             .into()
     })
-    .into()
 }
 
 /// The check box of a member: a check mark in a filled box, or an empty box.

@@ -17,7 +17,6 @@
 //!   no longer runs (crashed, killed) and files older than a day are swept.
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -26,7 +25,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Point};
 use alacritty_terminal::term::Term;
 
-use crate::hosts::teleport::find_in_path;
+use crate::envpath::{find_in_path, is_executable};
 
 /// The most text saved or opened; beyond it the oldest lines are left out.
 pub const MAX_TEXT_BYTES: usize = 64 << 20;
@@ -77,15 +76,6 @@ fn finish_text(mut text: String, cap: usize) -> (String, bool) {
     (text[start..].to_owned(), true)
 }
 
-/// The name a saved scrollback gets: `<label>-scrollback-<YYYYmmdd-HHMMSS>.txt` (UTC).
-pub fn save_name(label: &str, unix_secs: u64) -> String {
-    format!(
-        "{}-scrollback-{}.txt",
-        crate::recorder::sanitize_label(label),
-        crate::logging::file_stamp(unix_secs)
-    )
-}
-
 /// The name of a temporary file for viewing: `scrollback-<pid>-<YYYYmmdd-HHMMSS>.txt`.
 pub fn view_name(unix_secs: u64) -> String {
     format!(
@@ -103,11 +93,6 @@ pub fn temp_dir_from(runtime: Option<OsString>, state: Option<PathBuf>) -> Optio
         .ok()
         .or(state)
         .map(|dir| dir.join("scrollback"))
-}
-
-fn is_executable(path: &Path) -> bool {
-    std::fs::metadata(path)
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 /// The program (an absolute path) and the arguments of `$EDITOR`; `None` if it is empty,
@@ -392,7 +377,7 @@ mod tests {
     use super::*;
     use crate::search::tests::term_with_history;
     use crate::test_dir::TempDir;
-    use std::os::unix::fs::{symlink, DirBuilderExt};
+    use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 
     #[test]
     fn the_text_joins_wrapped_rows_blanks_hidden_cells_and_drops_the_blank_end() {
@@ -439,12 +424,6 @@ mod tests {
     fn names() {
         // 2024-01-02 03:04:05 UTC
         let at = 1_704_164_645;
-        assert_eq!(
-            save_name("deploy@web01", at),
-            "deploy_web01-scrollback-20240102-030405.txt"
-        );
-        assert_eq!(save_name("", at), "pane-scrollback-20240102-030405.txt");
-        assert!(!crate::recorder::is_recording_name(&save_name("x", at)));
         let view = view_name(at);
         assert!(view.starts_with(VIEW_PREFIX) && view.ends_with("-20240102-030405.txt"));
     }

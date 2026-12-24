@@ -135,7 +135,7 @@ impl App {
             settings: self.settings.clone(),
             hosts: self.transfer.hosts.clone(),
             selections: self.selections.path.clone(),
-            themes: self.themes_dir.clone(),
+            themes: self.themes_dir.path.clone(),
             data: self.plugins.data_dir.clone(),
         }
     }
@@ -233,9 +233,7 @@ impl App {
         let mut task = Task::none();
         if let Some(settings) = &applied.settings {
             task = self.update_message(Message::settings_changed(settings.clone()));
-            if let Some(dialog) = &mut self.settings_dialog {
-                dialog.settings_reloaded(&self.settings);
-            }
+            self.dialog_reload();
         }
         if let Some(file) = &applied.hosts {
             self.set_host_notes(&hosts::lists::Notes::new(&file.notes));

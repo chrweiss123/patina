@@ -10,8 +10,8 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, text};
-use iced::{Element, Length, Padding, Point, Size};
+use iced::widget::{button, column, container, mouse_area, row, text};
+use iced::{Element, Length, Point, Size};
 
 use crate::icons::{self, Glyph};
 use crate::layouts::{self, Layouts};
@@ -246,13 +246,13 @@ fn padding() -> f32 {
 
 /// The menu as a layer over the whole window; a click outside closes it.
 pub fn overlay<'a>(state: &'a State, anim: f32) -> Element<'a, Message> {
-    responsive(move |window: Size| {
-        let count = state.items.len();
+    let count = state.items.len();
+    let height =
+        visible(count, state.first).len() as f32 * dim::menu_row_height() + 2.0 * padding();
+    let size = Size::new(width(), height);
+    crate::menu::anchored(state.position, size, 0.0, Message::Close, move || {
         let rows = visible(count, state.first);
         let shown = rows.len();
-        let height = shown as f32 * dim::menu_row_height() + 2.0 * padding();
-        let x = state.position.x.min(window.width - width()).max(0.0);
-        let y = state.position.y.min(window.height - height).max(0.0);
         let first = rows.start;
         let list =
             column(rows.map(|index| row_of(&state.items[index], state.highlight == Some(index))))
@@ -266,27 +266,12 @@ pub fn overlay<'a>(state: &'a State, anim: f32) -> Element<'a, Message> {
             list.into()
         };
         let list = mouse_area(list).on_scroll(|delta| Message::Scroll(wheel_rows(delta)));
-        let card = overlay::card(list, CardKind::Menu, anim)
+        overlay::card(list, CardKind::Menu, anim)
             .padding(padding())
             .width(Length::Fixed(width()))
-            .height(Length::Fixed(height));
-        let positioned = container(opaque(card))
-            .padding(Padding {
-                top: y,
-                left: x,
-                right: 0.0,
-                bottom: 0.0,
-            })
-            .width(Length::Fill)
-            .height(Length::Fill);
-        // Not `None` outside the card: no tooltip of the window below opens over the menu.
-        mouse_area(positioned)
-            .on_press(Message::Close)
-            .on_right_press(Message::Close)
-            .interaction(iced::mouse::Interaction::Idle)
+            .height(Length::Fixed(height))
             .into()
     })
-    .into()
 }
 
 /// A thin bar at the right edge that shows which part of the list is in view (the hint that

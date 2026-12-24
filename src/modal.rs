@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The questions, dialogs and cards that take every key while they are open, in one list.
+//!
+//! Each of them is named once here with what it is: whether Enter and Space operate its buttons
+//! (`is_dialog`), whether a paste waits for it (`blocks_paste`), its appearance animation
+//! (`anim_key`). The key routing (`App::top_modal`, `App::modal_key`), `App::dialog_open`, the
+//! paste guard and the animations read these instead of keeping lists of their own.
+
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use iced::Task;
+
+use crate::anim;
+use crate::{App, Message};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Modal {
+    /// The question before protected tabs close.
+    CloseConfirm,
+    /// The question before a group action ends connections.
+    GroupConfirm,
+    /// The settings dialog (in this window).
+    Settings,
+    /// The live host confirmation.
+    RunConfirm,
+    /// The question before a program's link is opened.
+    LinkConfirm,
+    /// The question before a snippet goes to panes it is not meant for.
+    SnippetScope,
+    /// The "What's new" card.
+    WhatsNew,
+    /// The overview of failed connections.
+    Failures,
+    /// The "Open hosts" dialog.
+    HostDialog,
+    /// The snippet card (placeholders).
+    SnippetCard,
+    /// A broadcast card.
+    BroadcastCard,
+    /// Click mode of the broadcast selection.
+    ClickMode,
+    /// The host picker.
+    Picker,
+    /// The card that chooses the panes of a broadcast.
+    BroadcastPick,
+    /// The command palette.
+    Palette,
+    /// The search in all panes.
+    AllSearch,
+    /// The paste confirmation.
+    PasteConfirm,
+}
+
+impl Modal {
+    /// The order in which a pressed key looks for an open one (the first open one gets it).
+    pub(crate) const KEY_ORDER: [Modal; 17] = [
+        Modal::CloseConfirm,
+        Modal::GroupConfirm,
+        Modal::Settings,
+        Modal::RunConfirm,
+        Modal::LinkConfirm,
+        Modal::SnippetScope,
+        Modal::WhatsNew,
+        Modal::Failures,
+        Modal::HostDialog,
+        Modal::SnippetCard,
+        Modal::BroadcastCard,
+        Modal::ClickMode,
+        Modal::Picker,
+        Modal::BroadcastPick,
+        Modal::Palette,
+        Modal::AllSearch,
+        Modal::PasteConfirm,
+    ];
+
+    /// The same for a key a text field captured: the fields of the picker and the pane choice
+    /// come before click mode.
+    pub(crate) const FIELD_ORDER: [Modal; 17] = [
+        Modal::CloseConfirm,
+        Modal::GroupConfirm,
+        Modal::Settings,
+        Modal::RunConfirm,
+        Modal::LinkConfirm,
+        Modal::SnippetScope,
+        Modal::WhatsNew,
+        Modal::Failures,
+        Modal::HostDialog,
+        Modal::SnippetCard,
+        Modal::BroadcastCard,
+        Modal::Picker,
+        Modal::BroadcastPick,
+        Modal::ClickMode,
+        Modal::Palette,
+        Modal::AllSearch,
+        Modal::PasteConfirm,
+    ];
+
+    /// A dialog or card with buttons that Enter and Space operate.
+    pub(crate) fn is_dialog(self) -> bool {
+        !matches!(
+            self,
+            Modal::ClickMode
+                | Modal::Picker
+                | Modal::BroadcastPick
+                | Modal::Palette
+                | Modal::AllSearch
+        )
+    }
+
+    /// While it is open, a paste reaches no shell.
+    pub(crate) fn blocks_paste(self) -> bool {
+        !matches!(
+            self,
+            Modal::Settings | Modal::RunConfirm | Modal::PasteConfirm
+        )
+    }
+
+    /// The animation of its card appearing.
+    pub(crate) fn anim_key(self) -> Option<anim::Key> {
+        Some(match self {
+            Modal::CloseConfirm => anim::Key::CloseConfirm,
+            Modal::GroupConfirm => anim::Key::GroupConfirm,
+            Modal::Settings => anim::Key::Settings,
+            Modal::RunConfirm => anim::Key::RunConfirm,
+            Modal::LinkConfirm => anim::Key::LinkConfirm,
+            Modal::SnippetScope => anim::Key::SnippetScopeConfirm,
+            Modal::WhatsNew => anim::Key::WhatsNew,
+            Modal::Failures => anim::Key::Failures,
+            Modal::HostDialog => anim::Key::HostDialog,
+            Modal::SnippetCard => anim::Key::SnippetCard,
+            Modal::BroadcastCard => anim::Key::BroadcastCard,
+            Modal::ClickMode => return None,
+            Modal::Picker => anim::Key::Picker,
+            Modal::BroadcastPick => anim::Key::BroadcastPick,
+            Modal::Palette => anim::Key::Palette,
+            Modal::AllSearch => anim::Key::AllSearch,
+            Modal::PasteConfirm => anim::Key::PasteConfirm,
+        })
+    }
+}
+
+impl App {
+    /// Whether `modal` is open in the acting window.
+    pub(crate) fn is_open(&self, modal: Modal) -> bool {
+        let w = &self.w;
+        match modal {
+            Modal::CloseConfirm => w.pending_close.is_some(),
+            Modal::GroupConfirm => w.pending_group.is_some(),
+            Modal::Settings => self.settings_here(),
+            Modal::RunConfirm => w.pending_run.is_some(),
+            Modal::LinkConfirm => w.link_confirm.is_some(),
+            Modal::SnippetScope => w.snippet_scope_confirm.is_some(),
+            Modal::WhatsNew => w.whats_new.is_some(),
+            Modal::Failures => w.failures.is_some(),
+            Modal::HostDialog => w.host_dialog.is_some(),
+            Modal::SnippetCard => w.snippet_card.is_some(),
+            Modal::BroadcastCard => w.broadcast_card.is_some(),
+            Modal::ClickMode => self.pick_click.is_some(),
+            Modal::Picker => w.picker.is_some(),
+            Modal::BroadcastPick => w.broadcast_pick.is_some(),
+            Modal::Palette => w.palette.is_some(),
+            Modal::AllSearch => w.all_search.is_some(),
+            Modal::PasteConfirm => w.pending_paste.is_some(),
+        }
+    }
+
+    /// The open one that gets a pressed key (`captured`: a key a text field took).
+    pub(crate) fn top_modal(&self, captured: bool) -> Option<Modal> {
+        let order = if captured {
+            &Modal::FIELD_ORDER
+        } else {
+            &Modal::KEY_ORDER
+        };
+        order.iter().copied().find(|modal| self.is_open(*modal))
+    }
+
+    /// Whether any open one has `property`.
+    pub(crate) fn any_open(&self, property: fn(Modal) -> bool) -> bool {
+        Modal::KEY_ORDER
+            .iter()
+            .any(|modal| property(*modal) && self.is_open(*modal))
+    }
+
+    /// A key for `modal` (`captured`: a text field took it already; the settings dialog, the
+    /// "Open hosts" dialog and the snippet card then only take Escape).
+    pub(crate) fn modal_key(
+        &mut self,
+        modal: Modal,
+        key: &Key,
+        modifiers: Modifiers,
+        text: Option<&str>,
+        captured: bool,
+    ) -> Task<Message> {
+        let escape = matches!(key, Key::Named(Named::Escape));
+        match modal {
+            // Enter and Escape keep the tabs.
+            Modal::CloseConfirm => self.close_confirm_key(key, modifiers),
+            // Enter and Escape cancel.
+            Modal::GroupConfirm => self.group_confirm_key(key, modifiers),
+            // Input of the dialog's own fields (including the Escape that only leaves a
+            // field); nothing for the terminal behind it.
+            Modal::Settings if captured => {
+                if let (true, Some(dialog)) = (escape, &mut self.settings_dialog) {
+                    dialog.leave_field();
+                }
+                Task::none()
+            }
+            Modal::Settings => self.dialog_key(key, modifiers, text),
+            // Ctrl+Enter runs, Enter and Escape cancel.
+            Modal::RunConfirm => self.run_confirmation_key(key, modifiers),
+            Modal::LinkConfirm => self.link_confirmation_key(key, modifiers),
+            Modal::SnippetScope => self.snippet_scope_key(key, modifiers),
+            // Esc and Enter close it, the arrow keys scroll it.
+            Modal::WhatsNew => self.whats_new_key(key, modifiers),
+            Modal::Failures => self.failures_key(key, modifiers),
+            // Its fields take the keys; Escape (which a text field captures) still cancels.
+            Modal::HostDialog if captured => {
+                if escape {
+                    self.w.host_dialog = None;
+                }
+                Task::none()
+            }
+            Modal::HostDialog => self.host_dialog_key(key, modifiers),
+            // Enter or Ctrl+Enter inserts (a field's Enter did already), Escape cancels.
+            Modal::SnippetCard if captured => {
+                if escape {
+                    self.w.snippet_card = None;
+                }
+                Task::none()
+            }
+            Modal::SnippetCard => self.snippet_card_key(key, modifiers),
+            // Escape cancels, Tab moves between its fields.
+            Modal::BroadcastCard => self.broadcast_card_key(key, modifiers),
+            // Enter applies, Escape cancels, the tabs can be switched; no key reaches a shell.
+            Modal::ClickMode => self.click_mode_key(key, modifiers, text),
+            Modal::Picker => self.picker_key(key, modifiers, text, captured),
+            Modal::BroadcastPick => self.broadcast_pick_key(key, modifiers, text, captured),
+            Modal::Palette => self.palette_key(key, modifiers, text, captured),
+            Modal::AllSearch => self.all_search_key(key, modifiers, text, captured),
+            // Enter pastes, Escape cancels, nothing else counts.
+            Modal::PasteConfirm => self.paste_confirmation_key(key, modifiers),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_orders_hold_every_modal_once() {
+        for order in [Modal::KEY_ORDER, Modal::FIELD_ORDER] {
+            for modal in Modal::KEY_ORDER {
+                assert_eq!(
+                    order.iter().filter(|m| **m == modal).count(),
+                    1,
+                    "{modal:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_subsets_are_the_ones_the_routing_had() {
+        let dialogs: Vec<_> = Modal::KEY_ORDER
+            .into_iter()
+            .filter(|m| !m.is_dialog())
+            .collect();
+        assert_eq!(
+            dialogs,
+            [
+                Modal::ClickMode,
+                Modal::Picker,
+                Modal::BroadcastPick,
+                Modal::Palette,
+                Modal::AllSearch
+            ]
+        );
+        let paste_passes: Vec<_> = Modal::KEY_ORDER
+            .into_iter()
+            .filter(|m| !m.blocks_paste())
+            .collect();
+        assert_eq!(
+            paste_passes,
+            [Modal::Settings, Modal::RunConfirm, Modal::PasteConfirm]
+        );
+        let unanimated: Vec<_> = Modal::KEY_ORDER
+            .into_iter()
+            .filter(|m| m.anim_key().is_none())
+            .collect();
+        assert_eq!(unanimated, [Modal::ClickMode]);
+    }
+}

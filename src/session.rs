@@ -1168,8 +1168,7 @@ fn window_size(size: GridSize, cell: (u16, u16)) -> WindowSize {
 /// Makes a title set by a program harmless: control characters and those that reorder or
 /// hide text are removed and the length is limited.
 pub fn sanitize_title(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| !crate::cleantext::is_hidden(*c))
+    crate::cleantext::strip_hidden(raw)
         .take(MAX_TITLE_CHARS)
         .collect()
 }

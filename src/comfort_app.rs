@@ -17,7 +17,7 @@ use crate::i18n::{fill, tr};
 use crate::keymap::Action;
 use crate::palette_entries::{self, Command, Kind};
 use crate::session::PaneId;
-use crate::{envpath, keyhelp, logging, palette, panename, recorder, reopen};
+use crate::{envpath, keyhelp, logging, palette, panename, recorder, reopen, updater};
 use crate::{printable, reason_text, scrollback_io, session_state};
 use crate::{App, Message, Pane};
 
@@ -26,6 +26,15 @@ fn in_full_screen(pane: &Pane) -> bool {
     pane.session
         .mode()
         .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+}
+
+/// Writes the scrollback `text` into a new file `name` in `folder` (see
+/// `recorder::write_new_file`); the error as the recorder's reason.
+fn write_scrollback(folder: &std::path::Path, name: &str, text: &str) -> Result<PathBuf, String> {
+    recorder::write_new_file(folder, name, text, false).map_err(|err| {
+        log::warn!("could not save or open the scrollback: {}", err.kind());
+        recorder::reason_of(&err)
+    })
 }
 
 impl App {
@@ -320,7 +329,12 @@ impl App {
     /// Says that saving (`save`) or opening the scrollback failed, and why (never a path).
     fn scrollback_failed(&mut self, err: &std::io::Error, save: bool) {
         log::warn!("could not save or open the scrollback: {}", err.kind());
-        let reason = reason_text(&recorder::reason_of(err));
+        self.scrollback_failed_because(&recorder::reason_of(err), save);
+    }
+
+    /// The notice of `scrollback_failed` for the recorder's `reason`.
+    fn scrollback_failed_because(&mut self, reason: &str, save: bool) {
+        let reason = reason_text(reason);
         let template = if save {
             tr("Could not save the scrollback: {reason}.")
         } else {
@@ -347,45 +361,45 @@ impl App {
         ))
     }
 
-    /// Saves the scrollback of pane `id` as a new text file in the recording folder.
+    /// Saves the scrollback of pane `id` as a new text file in the recording folder, written in
+    /// the background (`Message::ScrollbackSaved`).
     fn save_scrollback(&mut self, id: PaneId) -> Task<Message> {
-        let Some(label) = self.pane_by_id(id).map(|pane| {
-            pane.name
-                .clone()
-                .or_else(|| pane.host.clone())
-                .unwrap_or_default()
-        }) else {
+        let Some((folder, name, text, cut)) = self.scrollback_save(id) else {
             return Task::none();
         };
-        let Some((text, cut)) = self.scrollback_of(id) else {
-            return Task::none();
-        };
+        Task::perform(
+            updater::blocking(move || write_scrollback(&folder, &name, &text)),
+            move |result| Message::ScrollbackSaved(result.and_then(|saved| saved), cut),
+        )
+    }
+
+    /// Folder, file name, text and whether the text was cut, for saving the scrollback of pane
+    /// `id` (notices say what is wrong); `None` when there is nothing to save or no usable folder.
+    fn scrollback_save(&mut self, id: PaneId) -> Option<(PathBuf, String, String, bool)> {
+        let label = self.pane_by_id(id)?.file_label();
+        let (text, cut) = self.scrollback_of(id)?;
         let folder = match self.recording_folder_checked() {
             Ok(folder) => folder,
             Err(err) => {
                 if let Some(err) = err {
                     self.scrollback_failed(&err, true);
                 }
-                return Task::none();
+                return None;
             }
         };
-        let name = scrollback_io::save_name(&label, logging::now_secs());
-        let (mut file, path) = match recorder::create_file(&folder, &name) {
-            Ok(created) => created,
-            Err(err) => {
-                self.scrollback_failed(&err, true);
-                return Task::none();
+        let name = recorder::stamped_name(&label, Some("scrollback"), "txt", logging::now_secs());
+        Some((folder, name, text, cut))
+    }
+
+    /// The scrollback file was written (its path; `cut`: only the newest 64 MB), or why not.
+    pub(crate) fn scrollback_saved(&mut self, result: Result<PathBuf, String>, cut: bool) {
+        let path = match result {
+            Ok(path) => path,
+            Err(reason) => {
+                self.scrollback_failed_because(&reason, true);
+                return;
             }
         };
-        if let Err(err) = file
-            .write_all(text.as_bytes())
-            .and_then(|()| file.sync_all())
-        {
-            drop(file);
-            let _ = std::fs::remove_file(&path);
-            self.scrollback_failed(&err, true);
-            return Task::none();
-        }
         let shown = printable(&recorder::display_path(
             &path,
             self.recording_env.home.as_deref(),
@@ -401,7 +415,6 @@ impl App {
         self.add_notice(notice);
         // No file name: it contains the pane's label, which can be `user@host`.
         log::info!("scrollback saved");
-        Task::none()
     }
 
     /// Opens the scrollback of pane `id` in a new pane beside it: `$EDITOR` (else `less`) with a
@@ -835,7 +848,15 @@ mod tests {
         let mut app = quiet_app(&dir);
         app.focused_mut().name = Some("build".into());
         crate::blocks::tests::feed_session(&app.focused().session, "first line\r\nsecond line\r\n");
-        let _ = app.run_comfort_command(Command::SaveScrollback);
+        // The file is written in the background: the command only hands out that work.
+        assert_eq!(app.run_comfort_command(Command::SaveScrollback).units(), 1);
+        assert!(files_named(&dir, "-scrollback-").is_empty());
+        // What the background task does.
+        let (folder, name, text, cut) = app
+            .scrollback_save(app.focused().id)
+            .expect("something to save");
+        assert!(!cut);
+        app.scrollback_saved(super::write_scrollback(&folder, &name, &text), cut);
         let files = files_named(&dir, "-scrollback-");
         assert_eq!(files.len(), 1, "{:?}", app.notices);
         let file = &files[0];
@@ -849,6 +870,12 @@ mod tests {
             .notices
             .iter()
             .any(|notice| notice.starts_with("Scrollback saved to ")));
+        // A failed write says why (never a path).
+        app.scrollback_saved(Err("the disk is full".to_owned()), false);
+        assert_eq!(
+            app.notices.last().map(String::as_str),
+            Some("Could not save the scrollback: the disk is full.")
+        );
         // A full-screen program has the screen: a notice, no file.
         crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1049h");
         app.notices.clear();
@@ -866,9 +893,8 @@ mod tests {
     fn the_scrollback_opens_beside_and_its_temporary_file_goes_with_the_pane() {
         let dir = crate::test_dir::TempDir::sub("view-scrollback");
         let mut app = quiet_app(&dir);
-        let tail =
-            crate::hosts::teleport::find_in_path("tail", std::env::var_os("PATH").as_deref())
-                .expect("tail in PATH");
+        let tail = crate::envpath::find_in_path("tail", std::env::var_os("PATH").as_deref())
+            .expect("tail in PATH");
         // `-f` keeps the viewer running until its pane is closed, like an editor would.
         app.view_env.editor = Some(format!("{} -f", tail.display()));
         crate::blocks::tests::feed_session(&app.focused().session, "visible text\r\n");
@@ -904,9 +930,8 @@ mod tests {
     fn a_viewer_that_returned_at_once_leaves_its_file_until_quit() {
         let dir = crate::test_dir::TempDir::sub("view-scrollback-ended");
         let mut app = quiet_app(&dir);
-        let tail =
-            crate::hosts::teleport::find_in_path("tail", std::env::var_os("PATH").as_deref())
-                .expect("tail in PATH");
+        let tail = crate::envpath::find_in_path("tail", std::env::var_os("PATH").as_deref())
+            .expect("tail in PATH");
         app.view_env.editor = Some(format!("{} -f", tail.display()));
         crate::blocks::tests::feed_session(&app.focused().session, "visible text\r\n");
         let _ = app.run_comfort_command(Command::ViewScrollback);

@@ -486,9 +486,7 @@ pub struct System;
 
 impl Host for System {
     fn is_executable_file(&self, path: &Path) -> bool {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path)
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        crate::envpath::is_executable(path)
     }
 
     fn is_dir(&self, path: &Path) -> bool {
@@ -496,11 +494,7 @@ impl Host for System {
     }
 
     fn search_path(&self, name: &str) -> Option<PathBuf> {
-        let path = std::env::var_os("PATH")?;
-        std::env::split_paths(&path)
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join(name))
-            .find(|candidate| self.is_executable_file(candidate))
+        crate::envpath::find_in_path(name, std::env::var_os("PATH").as_deref())
     }
 
     fn home(&self) -> Option<PathBuf> {

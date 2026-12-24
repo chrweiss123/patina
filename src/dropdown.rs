@@ -593,7 +593,7 @@ mod tests {
         toggle(&mut app);
         let id = dropdown(&app).window.unwrap();
         let _ = app.update(in_window(id, Message::WindowFocus(false)));
-        for win in std::iter::once(&mut app.w).chain(app.parked.iter_mut()) {
+        for win in app.windows_mut() {
             win.focused = false;
         }
         let _ = app.update(Message::DropdownBlur);
@@ -601,7 +601,7 @@ mod tests {
         // Another Patina window has the focus: it stays.
         toggle(&mut app);
         let first = app.window_keys()[0];
-        for win in std::iter::once(&mut app.w).chain(app.parked.iter_mut()) {
+        for win in app.windows_mut() {
             win.focused = win.key == first;
         }
         let _ = app.update(Message::DropdownBlur);
@@ -735,7 +735,7 @@ mod tests {
         let key = dropdown(&app).key;
         let _ = app.update(Message::Title(crate::titlebar::Event::Minimize));
         assert!(!dropdown(&app).hidden(), "minimised, not hidden");
-        for win in std::iter::once(&mut app.w).chain(app.parked.iter_mut()) {
+        for win in app.windows_mut() {
             win.focused = false;
         }
         let _ = app.update(Message::DropdownBlur);

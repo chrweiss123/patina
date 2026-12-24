@@ -64,6 +64,7 @@ mod logging;
 mod menu;
 mod meter;
 mod meter_app;
+mod modal;
 mod mouse_report;
 mod notes_app;
 mod notify;
@@ -164,12 +165,13 @@ use config::DEFAULT_FONT_SIZE;
 use divider::{min_pane_size, pane_padding_x, pane_padding_y, pane_spacing, split_grab_margin};
 use i18n::tr;
 use keymap::{Action, Keymap};
+use modal::Modal;
 use panename::{RenameMsg, RenameState};
 use search::{SearchMsg, SearchState};
 use session::{sanitize_title, GridSize, PaneId, Session};
 use titlebar::{Bar, TabId, TabLabel};
 use view::{measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent};
-use windows::{all_tabs_mut, in_window, WinKey};
+use windows::{all_tabs_mut, all_windows_mut, in_window, WinKey};
 
 const APP_TITLE: &str = "Patina";
 /// Window icon (256 px), embedded in the binary.
@@ -605,6 +607,7 @@ impl Tab {
 
 /// One window: its tabs and everything shown on top of them (menus, cards, confirmations).
 /// Only the settings dialog is shared by all windows (see `App::settings_dialog`).
+#[derive(Default)]
 struct Win {
     /// Stays the same while the window exists (orders the windows: "Window 2").
     key: WinKey,
@@ -716,58 +719,13 @@ struct Win {
 impl Win {
     /// A window without tabs yet (the caller adds the first one), of the initial size.
     fn new(key: WinKey) -> Self {
+        let size = scaled_size(INITIAL_SIZE);
         Self {
             key,
-            window: None,
-            dropdown: false,
-            serial: 0,
-            tabs: Vec::new(),
-            active: 0,
-            menu: None,
-            profile_menu: None,
-            broadcast_menu: None,
-            broadcast_pick: None,
-            broadcast_card: None,
-            hovered_tab: None,
-            tab_drag: None,
-            tab_menu: None,
-            tab_rename: None,
-            pending_close: None,
-            pending_group: None,
-            pane_drag: None,
-            window_width: scaled_size(INITIAL_SIZE).width,
-            normal_size: None,
-            size_before: None,
-            window_height: scaled_size(INITIAL_SIZE).height,
-            maximized: false,
-            last_bar_press: None,
-            tab_scroll: 0.0,
-            snippet_card: None,
-            pending_paste: None,
-            pending_run: None,
-            link_confirm: None,
-            snippet_scope_confirm: None,
-            snippets_show_hidden: false,
-            input_line_focused: false,
-            host_dialog: None,
-            menu_highlight: None,
-            bar_focus: None,
-            confirm_focus: focus::Ring::default(),
-            picker: None,
-            palette: None,
-            all_search: None,
-            whats_new: None,
-            failures: None,
-            anims: anim::Anims::new(false),
-            anim_seen: AnimSeen::default(),
+            window_width: size.width,
+            window_height: size.height,
             focused: true,
-            meter_items: Vec::new(),
-            plugin_hint: None,
-            meter_card: false,
-            minimised: false,
-            toast: None,
-            hover_focus: None,
-            selecting: false,
+            ..Self::default()
         }
     }
 }
@@ -843,28 +801,15 @@ struct App {
     keymap: Keymap,
     /// The user's settings (see `config.rs`); changes go through `Message::SettingsChanged`.
     settings: config::Settings,
-    /// Config file to save to and watch; `None` disables both (tests).
-    config_path: Option<PathBuf>,
-    /// State of the config file after our last read or write (to spot outside changes).
-    config_stamp: Option<config::Stamp>,
-    /// Backups of the config file written by this process (see `config::save`).
-    config_backups: config::Backups,
-    /// `snippets.toml` (next to the config file) to save to and watch; `None` disables both (tests).
-    snippets_path: Option<PathBuf>,
-    /// State of the snippets file after our last read or write (to spot outside changes).
-    snippets_stamp: Option<config::Stamp>,
-    /// Backups of the snippets file written by this process.
-    snippet_backups: config::Backups,
-    /// `layouts.toml` (next to the config file) to save to and watch; `None` disables both (tests).
-    layouts_path: Option<PathBuf>,
-    /// State of the layouts file after our last read or write (to spot outside changes).
-    layouts_stamp: Option<config::Stamp>,
-    /// Backups of the layouts file written by this process.
-    layout_backups: config::Backups,
-    /// The folder of custom color scheme files (next to the config file) to watch; `None` in tests.
-    themes_dir: Option<PathBuf>,
-    /// State of that folder when it was last read (names, times and sizes of its files).
-    themes_stamp: Option<config::Stamp>,
+    /// Config file to save to and watch; no path disables both (tests).
+    config_file: WatchedFile,
+    /// `snippets.toml` (next to the config file) to save to and watch; no path disables both (tests).
+    snippets_file: WatchedFile,
+    /// `layouts.toml` (next to the config file) to save to and watch; no path disables both (tests).
+    layouts_file: WatchedFile,
+    /// The folder of custom color scheme files (next to the config file) to watch; no path in
+    /// tests. Its stamp covers the names, times and sizes of its files.
+    themes_dir: WatchedFile,
     /// The values typed for each snippet's placeholders, for the next use (kept in memory only:
     /// never saved, never logged).
     snippet_values: HashMap<String, HashMap<String, String>>,
@@ -1161,6 +1106,9 @@ enum Message {
     },
     /// "Save output to file" wrote the file (its path), or why not.
     BlockSaved(Result<PathBuf, String>),
+    /// "Save scrollback" wrote the file (its path), or why not; whether the text was cut to
+    /// the newest 64 MB.
+    ScrollbackSaved(Result<PathBuf, String>, bool),
 }
 
 impl Message {
@@ -1542,19 +1490,12 @@ impl App {
             last_saved: None,
             session_error: None,
             keymap: Keymap::default(),
-            config_stamp: config_path.as_deref().and_then(config::stamp_of),
-            config_backups: config::Backups::default(),
-            snippets_stamp: snippets_path.as_deref().and_then(config::stamp_of),
-            snippets_path,
-            themes_stamp: themes_dir.as_deref().and_then(config::stamp_of),
-            themes_dir,
-            snippet_backups: config::Backups::default(),
-            layouts_stamp: layouts_path.as_deref().and_then(config::stamp_of),
-            layouts_path,
-            layout_backups: config::Backups::default(),
+            config_file: WatchedFile::new(config_path),
+            snippets_file: WatchedFile::new(snippets_path),
+            themes_dir: WatchedFile::new(themes_dir),
+            layouts_file: WatchedFile::new(layouts_path),
             snippet_values: HashMap::new(),
             settings,
-            config_path,
             notices,
             config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
@@ -1645,9 +1586,8 @@ impl App {
             };
             let (panes, focus) = pane_grid::State::new(pane);
             // The restored tabs of other windows (a lone dropdown) already hold ids.
-            let id = app.next_tab_id;
-            app.next_tab_id += 1;
-            app.w.tabs.push(Tab::new(id, panes, focus));
+            let tab = app.new_tab_of(panes, focus);
+            app.w.tabs.push(tab);
         }
         // Nothing animates at startup; later changes are compared with this state.
         app.w.anim_seen.active = app.tab().id;
@@ -1717,9 +1657,7 @@ impl App {
             if index == snapshot.active {
                 self.w.active = self.w.tabs.len();
             }
-            let id = self.next_tab_id;
-            self.next_tab_id += 1;
-            let mut tab = Tab::new(id, panes, focus);
+            let mut tab = self.new_tab_of(panes, focus);
             tab.title = saved.title.clone();
             tab.group = groups.get(&index).cloned();
             tab.set_options(saved.options.clone());
@@ -2143,21 +2081,7 @@ impl App {
     /// Splits the focused pane; the new shell starts in the same directory.
     fn split_focused(&mut self, axis: Axis) {
         let focused = self.focused();
-        let current = focused.session.window_size();
-        let (columns, lines) = (
-            usize::from(current.num_cols),
-            usize::from(current.num_lines),
-        );
-        let size = match axis {
-            Axis::Horizontal => GridSize {
-                columns,
-                lines: (lines / 2).max(MIN_LINES),
-            },
-            Axis::Vertical => GridSize {
-                columns: (columns / 2).max(MIN_COLUMNS),
-                lines,
-            },
-        };
+        let size = half_grid(&focused.session, axis);
         let cwd = focused.session.working_directory();
         // The new shell starts like the one it is split from: same profile, same directory.
         let profile = focused.profile.clone();
@@ -2346,10 +2270,16 @@ impl App {
             return;
         };
         let (panes, focus) = pane_grid::State::new(pane);
+        let tab = self.new_tab_of(panes, focus);
+        self.w.tabs.push(tab);
+        self.select_tab(self.w.tabs.len() - 1);
+    }
+
+    /// A tab of `panes` with a fresh id (not part of any window yet).
+    fn new_tab_of(&mut self, panes: pane_grid::State<Pane>, focus: pane_grid::Pane) -> Tab {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        self.w.tabs.push(Tab::new(id, panes, focus));
-        self.select_tab(self.w.tabs.len() - 1);
+        Tab::new(id, panes, focus)
     }
 
     fn select_tab(&mut self, index: usize) {
@@ -2746,6 +2676,340 @@ impl App {
             .map(|search| search.id.clone())
     }
 
+    /// The messages of the update offer and its banner.
+    fn update_banner_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::UpdateFound(available) => {
+                // Only show if nothing else is going on, "Later" was not chosen
+                // and the version is not installed already.
+                let installed = self
+                    .update_installed
+                    .as_ref()
+                    .is_some_and(|v| !updater::is_newer(&available.version, v));
+                if self.update == UpdateState::Idle
+                    && self.update_dismissed.as_ref() != Some(&available.version)
+                    && !installed
+                {
+                    self.update = UpdateState::Available(available);
+                    self.update_check_follow_banner();
+                }
+                return Task::none();
+            }
+            Message::UpdateAccept => {
+                let UpdateState::Available(available) = self.update.clone() else {
+                    return Task::none();
+                };
+                if !available.installable() {
+                    return Task::none();
+                }
+                self.update = UpdateState::Installing(available.clone());
+                self.update_check_follow_banner();
+                return Task::perform(
+                    async move {
+                        let version = available.version.clone();
+                        updater::blocking(move || updater::install(&available))
+                            .await
+                            .and_then(|result| result)
+                            .map(|()| version)
+                    },
+                    Message::UpdateFinished,
+                );
+            }
+            Message::UpdateDismiss => {
+                // Installing cannot be cancelled; otherwise close the banner.
+                match &self.update {
+                    UpdateState::Installing(_) => {}
+                    UpdateState::Available(available) => {
+                        self.update_dismissed = Some(available.version.clone());
+                        self.update = UpdateState::Idle;
+                    }
+                    _ => self.update = UpdateState::Idle,
+                }
+                self.update_check_follow_banner();
+                return Task::none();
+            }
+            Message::UpdateFinished(result) => {
+                self.update = match result {
+                    Ok(version) => {
+                        self.update_installed = Some(version.clone());
+                        UpdateState::Installed(version)
+                    }
+                    Err(error) => UpdateState::Failed(error),
+                };
+                self.update_check_follow_banner();
+                return Task::none();
+            }
+            Message::UpdateCheckDone(result) => {
+                self.update_check_done(result);
+                return Task::none();
+            }
+            // Only the update messages come here.
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// An event of the terminal of pane `id` (in any tab, hidden ones too).
+    fn term_message(&mut self, id: PaneId, event: TermEvent) -> Task<Message> {
+        // Events reach panes in all tabs, including hidden ones.
+        let Some((index, handle)) = self.locate(id) else {
+            return Task::none();
+        };
+        if let TermEvent::Exit(code) = event {
+            return self.pane_exited(index, handle, code);
+        }
+        if let TermEvent::Bell = event {
+            self.ring_bell(index, handle);
+            return Task::none();
+        }
+        // A recording that ended by itself (disk full): finish it and say so. The wake-up
+        // counts as handled first, so a failure that comes later asks again.
+        if matches!(event, TermEvent::Wakeup) {
+            let failed = self.w.tabs[index].panes.get(handle).is_some_and(|pane| {
+                pane.session.is_recording() && {
+                    pane.session.wakeup_handled();
+                    pane.session.recording_failure().is_some()
+                }
+            });
+            if failed {
+                let _ = self.stop_recording(id);
+            }
+        }
+        // Output in the focused pane restarts the cursor blink; the phase is shared, so
+        // only that of the window with the keyboard focus counts.
+        if matches!(event, TermEvent::Wakeup)
+            && index == self.w.active
+            && handle == self.w.tabs[index].focus
+            && self.w.key == self.current
+            && self.w.focused
+        {
+            self.restart_blink();
+        }
+        // Colour questions of programs are answered with the colours the pane is drawn in.
+        let scheme = if matches!(event, TermEvent::ColorRequest(..)) {
+            self.w.tabs[index]
+                .panes
+                .get(handle)
+                .and_then(|pane| self.pane_scheme(pane))
+        } else {
+            None
+        };
+        if matches!(event, TermEvent::Wakeup) {
+            return self.pane_wakeup(index, handle);
+        }
+        let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
+            return Task::none();
+        };
+        match event {
+            // Titles are accepted as plain text only, sanitised and truncated.
+            TermEvent::Title(title) => pane.title = sanitize_title(&title),
+            TermEvent::ResetTitle => pane.title.clear(),
+            TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
+            TermEvent::ColorRequest(index, format) => {
+                let palette = scheme.map_or_else(colors::palette, colors::palette_of);
+                let answer =
+                    color_answer(palette, index, pane.session.term.lock().colors(), &*format);
+                pane.session.write(answer.into_bytes());
+            }
+            TermEvent::TextAreaSizeRequest(format) => {
+                pane.session
+                    .write(format(pane.session.window_size()).into_bytes());
+            }
+            TermEvent::Wakeup | TermEvent::Exit(_) | TermEvent::Bell => {}
+        }
+        Task::none()
+    }
+
+    /// New output in the pane at `handle` of tab `index`: progress, prompt, search, drawing and
+    /// the commands the shell integration saw finish.
+    fn pane_wakeup(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        let maximised = self.w.tabs[index].panes.maximized() == Some(handle);
+        let show_user_host = self.settings.terminal.highlight_user_host;
+        let tab_progress = self.settings.extras.tab_progress;
+        let metrics = self.metrics;
+        let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
+            return Task::none();
+        };
+        pane.session.wakeup_handled();
+        // The progress its program reported (read even while the extra is
+        // off, so nothing stale is shown when it is switched on).
+        if let Some(progress) = pane.session.take_progress() {
+            pane.progress = progress
+                .filter(|_| tab_progress)
+                .map(|progress| (progress, Instant::now()));
+        }
+        // The event loop wakes the window once more when it ends.
+        if pane.session.take_dead_loop() {
+            return self.end_dead_loop(index, handle);
+        }
+        // A pane of a host shows images only with the setting for ssh panes
+        // (ssh or tsh in the foreground is also checked when an image starts).
+        pane.session.set_remote(pane.launch.is_some());
+        // The prompt's user@host: it only colours and fills the header row.
+        // A hidden tab's panes catch up when it is shown (`tab_shown`).
+        // (A pane that waits for a command's end follows it in a hidden tab
+        // too, see `done_notice.rs`.)
+        if show_user_host {
+            if index == self.w.active || pane.follows_prompt_hidden() {
+                pane.follow_prompt(maximised, metrics);
+            } else {
+                pane.prompt_due = true;
+            }
+        }
+        let prompt_back = pane.prompt_back(Instant::now());
+        // A pane in a tab that is not shown is neither drawn nor searched now;
+        // `tab_shown` catches up when its tab comes back.
+        if index == self.w.active {
+            // New output: update the matches of the open search (paced, see
+            // `search::Pacer`); the terminal is locked only when a scan runs.
+            if let Some(search) = &mut pane.search {
+                if search.output(Instant::now()) {
+                    search.refresh(&pane.session.term.lock());
+                }
+            }
+            pane.cache.clear();
+        } else if let Some(search) = &mut pane.search {
+            search.output_unseen();
+        }
+        // Commands the shell integration saw finish.
+        let pane_id = pane.id;
+        let finished: Vec<_> = pane
+            .session
+            .take_finished()
+            .into_iter()
+            .map(|info| {
+                Task::done(Message::CommandFinished {
+                    pane: pane_id,
+                    info,
+                })
+            })
+            .collect();
+        if let Some(duration) = prompt_back {
+            self.prompt_ended(pane_id, duration);
+        }
+        if !finished.is_empty() {
+            return Task::batch(finished);
+        }
+        Task::none()
+    }
+
+    /// A key pressed in a window (not taken by a text field).
+    fn key_message(&mut self, event: keyboard::Event) -> Task<Message> {
+        let keyboard::Event::KeyPressed {
+            key,
+            modified_key,
+            physical_key,
+            location,
+            modifiers,
+            text,
+            repeat,
+            ..
+        } = event
+        else {
+            return Task::none();
+        };
+        self.modifiers = modifiers;
+        self.restart_blink();
+        let key = pressed_key(key, modified_key, physical_key, location, modifiers);
+        // A held Enter or Space never presses the buttons of a dialog again and again
+        // (a confirmation that appeared under the finger would be answered at once).
+        if repeat && matches!(key, Key::Named(Named::Enter | Named::Space)) && self.dialog_open() {
+            return Task::none();
+        }
+        // A held shortcut acts once, unless repeating is what the action is for (moving,
+        // zooming, the word keys): a held Ctrl+Shift+W must not close pane after pane.
+        // The repeats are dropped, not typed: the first press did not reach the shell either.
+        if repeat
+            && self
+                .key_action(&key, modifiers, text.as_deref())
+                .is_some_and(|action| !action.repeats())
+        {
+            return Task::none();
+        }
+        if debug_keys() {
+            eprintln!(
+                "patina: key {key:?} -> {:?}",
+                self.key_action(&key, modifiers, text.as_deref())
+            );
+        }
+        let keypad = keys::keypad_final(physical_key, location, &key);
+        self.key_pressed(&key, modifiers, text.as_deref(), keypad)
+    }
+
+    /// A key a text field (search bar, name field, a card's field) captured: what it means
+    /// beyond the field.
+    fn search_key_message(&mut self, event: keyboard::Event) -> Task<Message> {
+        let keyboard::Event::KeyPressed {
+            key,
+            modified_key,
+            physical_key,
+            location,
+            modifiers,
+            text,
+            ..
+        } = event
+        else {
+            return Task::none();
+        };
+        self.modifiers = modifiers;
+        let key = pressed_key(key, modified_key, physical_key, location, modifiers);
+        // Escape drops a pane that is being moved or a dragged tab (nothing changes).
+        if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
+            return Task::none();
+        }
+        // The question, dialog or card on top takes what the text fields captured
+        // (see `modal.rs`).
+        if let Some(modal) = self.top_modal(true) {
+            return self.modal_key(modal, &key, modifiers, text.as_deref(), true);
+        }
+        // The broadcast menu's own keys still choose and move, should a text field
+        // have kept the focus (its Enter does not send the input line meanwhile).
+        if let Some(task) = self.broadcast_menu_key(&key, modifiers) {
+            return task;
+        }
+        // An open context menu closes first (Escape only closes the menu).
+        if self.w.menu.take().is_some()
+            || self.w.profile_menu.take().is_some()
+            || self.w.broadcast_menu.take().is_some()
+            || self.w.tab_menu.take().is_some()
+        {
+            return Task::none();
+        }
+        // Enter and Escape in the name field of a tab.
+        if let Some(task) = self.tab_rename_key(&key) {
+            return task;
+        }
+        // Keys of the broadcast input line belong to it, not to the pane's fields.
+        if self.w.input_line_focused {
+            if matches!(key, Key::Named(Named::Escape)) {
+                self.w.input_line_focused = false;
+            }
+            return Task::none();
+        }
+        let renaming = self.focused().rename.is_some();
+        let searching = self.focused().search.is_some();
+        let field_key = if renaming {
+            self.rename_key(&key)
+        } else if searching {
+            self.search_key(&key, modifiers)
+        } else {
+            None
+        };
+        if let Some(task) = field_key {
+            return task;
+        }
+        // The input field takes Ctrl+Shift+C / Ctrl+Shift+A as its own copy and
+        // select all; the terminal's copy and select all still apply.
+        if renaming || searching {
+            if let Some(action @ (Action::Copy | Action::SelectAll)) =
+                self.keymap.action_for(&key, modifiers, text.as_deref())
+            {
+                return self.run_action(action);
+            }
+        }
+        Task::none()
+    }
+
     fn update_message(&mut self, message: Message) -> Task<Message> {
         match message {
             // Unwrapped by `update`.
@@ -2772,7 +3036,7 @@ impl App {
             }
             Message::AnimTick => {
                 let now = Instant::now();
-                for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+                for win in self.windows_mut() {
                     win.anims.prune(now);
                 }
                 return Task::none();
@@ -2828,7 +3092,7 @@ impl App {
             Message::SearchTick => {
                 let now = Instant::now();
                 // Only the tabs that are shown are searched (the others catch up in `tab_shown`).
-                for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+                for win in self.windows_mut() {
                     let Some(tab) = win.tabs.get_mut(win.active) else {
                         continue;
                     };
@@ -2957,384 +3221,22 @@ impl App {
                 }
                 return Task::none();
             }
-            Message::UpdateFound(available) => {
-                // Only show if nothing else is going on, "Later" was not chosen
-                // and the version is not installed already.
-                let installed = self
-                    .update_installed
-                    .as_ref()
-                    .is_some_and(|v| !updater::is_newer(&available.version, v));
-                if self.update == UpdateState::Idle
-                    && self.update_dismissed.as_ref() != Some(&available.version)
-                    && !installed
-                {
-                    self.update = UpdateState::Available(available);
-                    self.update_check_follow_banner();
-                }
-                return Task::none();
-            }
-            Message::UpdateAccept => {
-                let UpdateState::Available(available) = self.update.clone() else {
-                    return Task::none();
-                };
-                if !available.installable() {
-                    return Task::none();
-                }
-                self.update = UpdateState::Installing(available.clone());
-                self.update_check_follow_banner();
-                return Task::perform(
-                    async move {
-                        let version = available.version.clone();
-                        updater::blocking(move || updater::install(&available))
-                            .await
-                            .and_then(|result| result)
-                            .map(|()| version)
-                    },
-                    Message::UpdateFinished,
-                );
-            }
-            Message::UpdateDismiss => {
-                // Installing cannot be cancelled; otherwise close the banner.
-                match &self.update {
-                    UpdateState::Installing(_) => {}
-                    UpdateState::Available(available) => {
-                        self.update_dismissed = Some(available.version.clone());
-                        self.update = UpdateState::Idle;
-                    }
-                    _ => self.update = UpdateState::Idle,
-                }
-                self.update_check_follow_banner();
-                return Task::none();
-            }
-            Message::UpdateFinished(result) => {
-                self.update = match result {
-                    Ok(version) => {
-                        self.update_installed = Some(version.clone());
-                        UpdateState::Installed(version)
-                    }
-                    Err(error) => UpdateState::Failed(error),
-                };
-                self.update_check_follow_banner();
-                return Task::none();
-            }
-            Message::UpdateCheckDone(result) => {
-                self.update_check_done(result);
-                return Task::none();
-            }
-            Message::Term(id, event) => {
-                // Events reach panes in all tabs, including hidden ones.
-                let Some((index, handle)) = self.locate(id) else {
-                    return Task::none();
-                };
-                if let TermEvent::Exit(code) = event {
-                    return self.pane_exited(index, handle, code);
-                }
-                if let TermEvent::Bell = event {
-                    self.ring_bell(index, handle);
-                    return Task::none();
-                }
-                // A recording that ended by itself (disk full): finish it and say so. The wake-up
-                // counts as handled first, so a failure that comes later asks again.
-                if matches!(event, TermEvent::Wakeup) {
-                    let failed = self.w.tabs[index].panes.get(handle).is_some_and(|pane| {
-                        pane.session.is_recording() && {
-                            pane.session.wakeup_handled();
-                            pane.session.recording_failure().is_some()
-                        }
-                    });
-                    if failed {
-                        let _ = self.stop_recording(id);
-                    }
-                }
-                // Output in the focused pane restarts the cursor blink; the phase is shared, so
-                // only that of the window with the keyboard focus counts.
-                if matches!(event, TermEvent::Wakeup)
-                    && index == self.w.active
-                    && handle == self.w.tabs[index].focus
-                    && self.w.key == self.current
-                    && self.w.focused
-                {
-                    self.restart_blink();
-                }
-                // Colour questions of programs are answered with the colours the pane is drawn in.
-                let scheme = if matches!(event, TermEvent::ColorRequest(..)) {
-                    self.w.tabs[index]
-                        .panes
-                        .get(handle)
-                        .and_then(|pane| self.pane_scheme(pane))
-                } else {
-                    None
-                };
-                let maximised = self.w.tabs[index].panes.maximized() == Some(handle);
-                let show_user_host = self.settings.terminal.highlight_user_host;
-                let tab_progress = self.settings.extras.tab_progress;
-                let metrics = self.metrics;
-                let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
-                    return Task::none();
-                };
-                match event {
-                    TermEvent::Wakeup => {
-                        pane.session.wakeup_handled();
-                        // The progress its program reported (read even while the extra is
-                        // off, so nothing stale is shown when it is switched on).
-                        if let Some(progress) = pane.session.take_progress() {
-                            pane.progress = progress
-                                .filter(|_| tab_progress)
-                                .map(|progress| (progress, Instant::now()));
-                        }
-                        // The event loop wakes the window once more when it ends.
-                        if pane.session.take_dead_loop() {
-                            return self.end_dead_loop(index, handle);
-                        }
-                        // A pane of a host shows images only with the setting for ssh panes
-                        // (ssh or tsh in the foreground is also checked when an image starts).
-                        pane.session.set_remote(pane.launch.is_some());
-                        // The prompt's user@host: it only colours and fills the header row.
-                        // A hidden tab's panes catch up when it is shown (`tab_shown`).
-                        // (A pane that waits for a command's end follows it in a hidden tab
-                        // too, see `done_notice.rs`.)
-                        if show_user_host {
-                            if index == self.w.active || pane.follows_prompt_hidden() {
-                                pane.follow_prompt(maximised, metrics);
-                            } else {
-                                pane.prompt_due = true;
-                            }
-                        }
-                        let prompt_back = pane.prompt_back(Instant::now());
-                        // A pane in a tab that is not shown is neither drawn nor searched now;
-                        // `tab_shown` catches up when its tab comes back.
-                        if index == self.w.active {
-                            // New output: update the matches of the open search (paced, see
-                            // `search::Pacer`); the terminal is locked only when a scan runs.
-                            if let Some(search) = &mut pane.search {
-                                if search.output(Instant::now()) {
-                                    search.refresh(&pane.session.term.lock());
-                                }
-                            }
-                            pane.cache.clear();
-                        } else if let Some(search) = &mut pane.search {
-                            search.output_unseen();
-                        }
-                        // Commands the shell integration saw finish.
-                        let pane_id = pane.id;
-                        let finished: Vec<_> = pane
-                            .session
-                            .take_finished()
-                            .into_iter()
-                            .map(|info| {
-                                Task::done(Message::CommandFinished {
-                                    pane: pane_id,
-                                    info,
-                                })
-                            })
-                            .collect();
-                        if let Some(duration) = prompt_back {
-                            self.prompt_ended(pane_id, duration);
-                        }
-                        if !finished.is_empty() {
-                            return Task::batch(finished);
-                        }
-                    }
-                    // Titles are accepted as plain text only, sanitised and truncated.
-                    TermEvent::Title(title) => pane.title = sanitize_title(&title),
-                    TermEvent::ResetTitle => pane.title.clear(),
-                    TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
-                    TermEvent::ColorRequest(index, format) => {
-                        let palette = scheme.map_or_else(colors::palette, colors::palette_of);
-                        let answer = color_answer(
-                            palette,
-                            index,
-                            pane.session.term.lock().colors(),
-                            &*format,
-                        );
-                        pane.session.write(answer.into_bytes());
-                    }
-                    TermEvent::TextAreaSizeRequest(format) => {
-                        pane.session
-                            .write(format(pane.session.window_size()).into_bytes());
-                    }
-                    TermEvent::Exit(_) | TermEvent::Bell => {}
-                }
-            }
+            message @ (Message::UpdateFound(_)
+            | Message::UpdateAccept
+            | Message::UpdateDismiss
+            | Message::UpdateFinished(_)
+            | Message::UpdateCheckDone(_)) => return self.update_banner_message(message),
+            Message::Term(id, event) => return self.term_message(id, event),
             Message::View(id, event) => return self.update_view(id, event),
-            Message::Key(keyboard::Event::KeyPressed {
-                key,
-                modified_key,
-                physical_key,
-                location,
-                modifiers,
-                text,
-                repeat,
-                ..
-            }) => {
-                self.modifiers = modifiers;
-                self.restart_blink();
-                let help = keyhelp::is_help_chord(&modified_key, modifiers);
-                let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
-                let key = if help { Key::Named(Named::Help) } else { key };
-                // A held Enter or Space never presses the buttons of a dialog again and again
-                // (a confirmation that appeared under the finger would be answered at once).
-                if repeat
-                    && matches!(key, Key::Named(Named::Enter | Named::Space))
-                    && self.dialog_open()
-                {
-                    return Task::none();
-                }
-                // A held shortcut acts once, unless repeating is what the action is for (moving,
-                // zooming, the word keys): a held Ctrl+Shift+W must not close pane after pane.
-                // The repeats are dropped, not typed: the first press did not reach the shell either.
-                if repeat
-                    && self
-                        .key_action(&key, modifiers, text.as_deref())
-                        .is_some_and(|action| !action.repeats())
-                {
-                    return Task::none();
-                }
-                if debug_keys() {
-                    eprintln!(
-                        "patina: key {key:?} -> {:?}",
-                        self.key_action(&key, modifiers, text.as_deref())
-                    );
-                }
-                let keypad = keys::keypad_final(physical_key, location, &key);
-                return self.key_pressed(&key, modifiers, text.as_deref(), keypad);
+            Message::Key(event @ keyboard::Event::KeyPressed { .. }) => {
+                return self.key_message(event);
             }
             Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
             | Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => {
                 self.modifiers = modifiers
             }
-            Message::SearchKey(keyboard::Event::KeyPressed {
-                key,
-                modified_key,
-                physical_key,
-                location,
-                modifiers,
-                text,
-                ..
-            }) => {
-                self.modifiers = modifiers;
-                let help = keyhelp::is_help_chord(&modified_key, modifiers);
-                let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
-                let key = if help { Key::Named(Named::Help) } else { key };
-                // Escape drops a pane that is being moved or a dragged tab (nothing changes).
-                if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
-                    return Task::none();
-                }
-                // The question before protected tabs close is on top of everything.
-                if self.w.pending_close.is_some() {
-                    return self.close_confirm_key(&key, modifiers);
-                }
-                if self.w.pending_group.is_some() {
-                    return self.group_confirm_key(&key, modifiers);
-                }
-                // Input of the settings dialog's own fields (including the Escape that
-                // only leaves a field); nothing for the terminal behind it.
-                if self.settings_here() {
-                    if let Some(dialog) = &mut self.settings_dialog {
-                        if matches!(key, Key::Named(Named::Escape)) {
-                            dialog.leave_field();
-                        }
-                    }
-                    return Task::none();
-                }
-                if self.w.pending_run.is_some() {
-                    return self.run_confirmation_key(&key, modifiers);
-                }
-                if self.w.link_confirm.is_some() {
-                    return self.link_confirmation_key(&key, modifiers);
-                }
-                if self.w.snippet_scope_confirm.is_some() {
-                    return self.snippet_scope_key(&key, modifiers);
-                }
-                if self.w.whats_new.is_some() {
-                    return self.whats_new_key(&key, modifiers);
-                }
-                if self.w.failures.is_some() {
-                    return self.failures_key(&key, modifiers);
-                }
-                // The "Open hosts" dialog: its fields take the keys; Escape (which a text
-                // field captures) still cancels the dialog.
-                if self.w.host_dialog.is_some() {
-                    if matches!(key, Key::Named(Named::Escape)) {
-                        self.w.host_dialog = None;
-                    }
-                    return Task::none();
-                }
-                // The snippet card's fields too: Escape cancels, Enter was theirs (it inserts).
-                if self.w.snippet_card.is_some() {
-                    if matches!(key, Key::Named(Named::Escape)) {
-                        self.w.snippet_card = None;
-                    }
-                    return Task::none();
-                }
-                // So are a broadcast card's (Enter saved already).
-                if self.w.broadcast_card.is_some() {
-                    return self.broadcast_card_key(&key, modifiers);
-                }
-                // Keys the picker's fields took (typing, Escape) never reach a shell.
-                if self.w.picker.is_some() {
-                    return self.picker_key(&key, modifiers, text.as_deref(), true);
-                }
-                if self.w.broadcast_pick.is_some() {
-                    return self.broadcast_pick_key(&key, modifiers, text.as_deref(), true);
-                }
-                if self.pick_click.is_some() {
-                    return self.click_mode_key(&key, modifiers, text.as_deref());
-                }
-                if self.w.palette.is_some() {
-                    return self.palette_key(&key, modifiers, text.as_deref(), true);
-                }
-                if self.w.all_search.is_some() {
-                    return self.all_search_key(&key, modifiers, text.as_deref(), true);
-                }
-                if self.w.pending_paste.is_some() {
-                    return self.paste_confirmation_key(&key, modifiers);
-                }
-                // The broadcast menu's own keys still choose and move, should a text field
-                // have kept the focus (its Enter does not send the input line meanwhile).
-                if let Some(task) = self.broadcast_menu_key(&key, modifiers) {
-                    return task;
-                }
-                // An open context menu closes first (Escape only closes the menu).
-                if self.w.menu.take().is_some()
-                    || self.w.profile_menu.take().is_some()
-                    || self.w.broadcast_menu.take().is_some()
-                    || self.w.tab_menu.take().is_some()
-                {
-                    return Task::none();
-                }
-                // Enter and Escape in the name field of a tab.
-                if let Some(task) = self.tab_rename_key(&key) {
-                    return task;
-                }
-                // Keys of the broadcast input line belong to it, not to the pane's fields.
-                if self.w.input_line_focused {
-                    if matches!(key, Key::Named(Named::Escape)) {
-                        self.w.input_line_focused = false;
-                    }
-                    return Task::none();
-                }
-                let renaming = self.focused().rename.is_some();
-                let searching = self.focused().search.is_some();
-                let field_key = if renaming {
-                    self.rename_key(&key)
-                } else if searching {
-                    self.search_key(&key, modifiers)
-                } else {
-                    None
-                };
-                if let Some(task) = field_key {
-                    return task;
-                }
-                // The input field takes Ctrl+Shift+C / Ctrl+Shift+A as its own copy and
-                // select all; the terminal's copy and select all still apply.
-                if renaming || searching {
-                    if let Some(action @ (Action::Copy | Action::SelectAll)) =
-                        self.keymap.action_for(&key, modifiers, text.as_deref())
-                    {
-                        return self.run_action(action);
-                    }
-                }
+            Message::SearchKey(event @ keyboard::Event::KeyPressed { .. }) => {
+                return self.search_key_message(event);
             }
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
@@ -3362,6 +3264,7 @@ impl App {
                 return self.block_header_op(pane, block, op);
             }
             Message::BlockSaved(result) => self.block_saved(result),
+            Message::ScrollbackSaved(result, cut) => self.scrollback_saved(result, cut),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
@@ -3379,23 +3282,10 @@ impl App {
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
-                if self.w.picker.is_some()
-                    || self.w.broadcast_pick.is_some()
-                    || self.w.broadcast_card.is_some()
-                    || self.pick_click.is_some()
-                    || self.w.palette.is_some()
-                    || self.w.all_search.is_some()
-                    || self.w.whats_new.is_some()
-                    || self.w.failures.is_some()
+                if self.any_open(Modal::blocks_paste)
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
                     || self.w.tab_rename.is_some()
-                    || self.w.pending_close.is_some()
-                    || self.w.pending_group.is_some()
-                    || self.w.host_dialog.is_some()
-                    || self.w.snippet_card.is_some()
-                    || self.w.link_confirm.is_some()
-                    || self.w.snippet_scope_confirm.is_some()
                 {
                     return Task::none();
                 }
@@ -3907,18 +3797,7 @@ impl App {
 
     /// Is a dialog or card with buttons open (one that Enter and Space operate)?
     fn dialog_open(&self) -> bool {
-        self.settings_here()
-            || self.w.pending_close.is_some()
-            || self.w.pending_group.is_some()
-            || self.w.host_dialog.is_some()
-            || self.w.snippet_card.is_some()
-            || self.w.broadcast_card.is_some()
-            || self.w.whats_new.is_some()
-            || self.w.failures.is_some()
-            || self.w.link_confirm.is_some()
-            || self.w.snippet_scope_confirm.is_some()
-            || self.w.pending_paste.is_some()
-            || self.w.pending_run.is_some()
+        self.any_open(Modal::is_dialog)
     }
 
     /// Is there a bar with buttons (notices, crash hint, update offer)?
@@ -4012,9 +3891,7 @@ impl App {
                 .cloned()
                 .unwrap_or_else(|| tr("local").to_owned()),
             target,
-            lists: hosts::lists::default_path()
-                .and_then(|path| hosts::lists::load(&path).ok())
-                .unwrap_or_default(),
+            lists: saved_host_lists(),
         }
     }
 
@@ -4181,72 +4058,9 @@ impl App {
         if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
             return Task::none();
         }
-        // The question before protected tabs close is on top: Enter and Escape keep them.
-        if self.w.pending_close.is_some() {
-            return self.close_confirm_key(key, modifiers);
-        }
-        // So is the question before a group action ends connections: Enter and Escape cancel.
-        if self.w.pending_group.is_some() {
-            return self.group_confirm_key(key, modifiers);
-        }
-        if self.settings_here() {
-            return self.dialog_key(key, modifiers, text);
-        }
-        // The live host confirmation is modal: Ctrl+Enter runs, Enter and Escape cancel.
-        if self.w.pending_run.is_some() {
-            return self.run_confirmation_key(key, modifiers);
-        }
-        // So is the question before a program's link is opened: Enter and Escape cancel.
-        if self.w.link_confirm.is_some() {
-            return self.link_confirmation_key(key, modifiers);
-        }
-        // And so is the question before a snippet goes to panes it is not meant for.
-        if self.w.snippet_scope_confirm.is_some() {
-            return self.snippet_scope_key(key, modifiers);
-        }
-        // The "What's new" card is modal too: Esc and Enter close it, the arrow keys scroll it.
-        if self.w.whats_new.is_some() {
-            return self.whats_new_key(key, modifiers);
-        }
-        // So is the overview of failed connections: Esc closes it.
-        if self.w.failures.is_some() {
-            return self.failures_key(key, modifiers);
-        }
-        if self.w.host_dialog.is_some() {
-            return self.host_dialog_key(key, modifiers);
-        }
-        // The snippet card is modal too: Enter or Ctrl+Enter inserts, Escape cancels.
-        if self.w.snippet_card.is_some() {
-            return self.snippet_card_key(key, modifiers);
-        }
-        // And a broadcast card: Escape cancels, Tab moves between its fields.
-        if self.w.broadcast_card.is_some() {
-            return self.broadcast_card_key(key, modifiers);
-        }
-        // Click mode of the broadcast selection: Enter applies, Escape cancels, the tabs can
-        // be switched; no key reaches a shell.
-        if self.pick_click.is_some() {
-            return self.click_mode_key(key, modifiers, text);
-        }
-        // The host picker is modal as well: nothing reaches a shell.
-        if self.w.picker.is_some() {
-            return self.picker_key(key, modifiers, text, false);
-        }
-        // So is the card that chooses the panes of a broadcast.
-        if self.w.broadcast_pick.is_some() {
-            return self.broadcast_pick_key(key, modifiers, text, false);
-        }
-        // So is the command palette.
-        if self.w.palette.is_some() {
-            return self.palette_key(key, modifiers, text, false);
-        }
-        // And the search in all panes.
-        if self.w.all_search.is_some() {
-            return self.all_search_key(key, modifiers, text, false);
-        }
-        // The paste confirmation is modal: Enter pastes, Escape cancels, nothing else counts.
-        if self.w.pending_paste.is_some() {
-            return self.paste_confirmation_key(key, modifiers);
+        // A question, dialog or card takes every key (see `modal.rs`): nothing reaches a shell.
+        if let Some(modal) = self.top_modal(false) {
+            return self.modal_key(modal, key, modifiers, text, false);
         }
         // The bars have the keyboard focus (Ctrl+Shift+N): Tab moves, Enter presses, Escape leaves.
         if self.w.bar_focus.is_some() {
@@ -4524,7 +4338,7 @@ impl App {
     }
 
     /// The settings page shows the settings as they are now.
-    fn dialog_reload(&mut self) {
+    pub(crate) fn dialog_reload(&mut self) {
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.settings_reloaded(&self.settings);
         }
@@ -4532,21 +4346,16 @@ impl App {
 
     /// Writes the settings to disk; a failure becomes a notice.
     fn save_settings(&mut self) -> FileSave {
-        let Some(path) = self.config_path.clone() else {
+        let Some(path) = self.config_file.path.clone() else {
             return FileSave::Written;
         };
-        // A hand edit that the poll has not seen yet (it looks every 2 s) must not be overwritten unseen: load it
-        // now and let the user repeat the change. A file that is gone (no stamp) is simply written again.
-        if config::stamp_of(&path).is_some_and(|now| Some(now) != self.config_stamp) {
-            log::info!("the config file changed on disk before a save; it is reloaded and the save is skipped");
-            self.reload_settings();
-            self.add_notice(tr("The config file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+        if self.skip_save_if_edited(config::SavedFile::Config) {
             return FileSave::Reloaded;
         }
         // A file Patina could not fully take in is backed up first (see `config::save`).
-        match config::save(&path, &self.settings, &mut self.config_backups) {
+        match config::save(&path, &self.settings, &mut self.config_file.backups) {
             Ok(saved) => {
-                self.config_stamp = config::stamp_of(&path);
+                self.config_file.mark_saved();
                 if let Some(notice) = saved.notice(config::SavedFile::Config) {
                     self.add_notice(notice);
                 }
@@ -4560,17 +4369,44 @@ impl App {
         }
     }
 
+    /// A hand edit of the file `which` that the poll has not seen yet (it looks every 2 s) must
+    /// not be overwritten unseen: it is loaded now (true) and the user repeats the change. A
+    /// file that is gone (no stamp) is simply written again.
+    fn skip_save_if_edited(&mut self, which: config::SavedFile) -> bool {
+        let file = match which {
+            config::SavedFile::Config => &self.config_file,
+            config::SavedFile::Snippets => &self.snippets_file,
+            config::SavedFile::Layouts => &self.layouts_file,
+        };
+        if !file.edited_on_disk() {
+            return false;
+        }
+        match which {
+            config::SavedFile::Config => {
+                log::info!("the config file changed on disk before a save; it is reloaded and the save is skipped");
+                self.reload_settings();
+                self.add_notice(tr("The config file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            }
+            config::SavedFile::Snippets => {
+                log::info!("the snippets file changed on disk before a save; it is reloaded and the save is skipped");
+                self.reload_snippets();
+                self.add_notice(tr("The snippets file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            }
+            config::SavedFile::Layouts => {
+                log::info!("the layouts file changed on disk before a save; it is reloaded and the save is skipped");
+                self.reload_layouts();
+                self.add_notice(tr("The layouts file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            }
+        }
+        true
+    }
+
     /// Re-reads the color scheme files if the folder changed. A scheme that is in use and was edited
     /// takes its new colours; one that is gone gives way to Patina Dark (or the global scheme).
     fn reload_themes(&mut self) {
-        let Some(dir) = self.themes_dir.clone() else {
+        let Some(dir) = self.themes_dir.take_change() else {
             return;
         };
-        let stamp = config::stamp_of(&dir);
-        if stamp == self.themes_stamp {
-            return;
-        }
-        self.themes_stamp = stamp;
         for notice in themefile::reload(Some(&dir)) {
             self.add_notice(notice);
         }
@@ -4610,9 +4446,7 @@ impl App {
         }
         if changed {
             self.apply_settings();
-            if let Some(dialog) = &mut self.settings_dialog {
-                dialog.settings_reloaded(&self.settings);
-            }
+            self.dialog_reload();
         }
     }
 
@@ -4628,14 +4462,9 @@ impl App {
 
     /// Re-reads the config file if it was changed by someone else.
     fn reload_settings(&mut self) {
-        let Some(path) = self.config_path.clone() else {
+        let Some(path) = self.config_file.take_change() else {
             return;
         };
-        let stamp = config::stamp_of(&path);
-        if stamp == self.config_stamp {
-            return;
-        }
-        self.config_stamp = stamp;
         match config::reload_from(&path, &self.settings) {
             // Deleted: the running settings stay until the next save recreates the file.
             config::Reload::Missing => {}
@@ -4666,9 +4495,7 @@ impl App {
                 }
                 self.apply_settings();
                 self.apply_extras(&old.extras, old.meter.clock);
-                if let Some(dialog) = &mut self.settings_dialog {
-                    dialog.settings_reloaded(&self.settings);
-                }
+                self.dialog_reload();
             }
         }
     }
@@ -4676,20 +4503,20 @@ impl App {
     /// Writes `snippets.toml`; a file that had content Patina could not keep is backed up
     /// first, a failure becomes a notice.
     fn save_snippets(&mut self) {
-        let Some(path) = self.snippets_path.clone() else {
+        let Some(path) = self.snippets_file.path.clone() else {
             return;
         };
-        // As for the config file: a hand edit the poll has not seen yet is loaded, not overwritten.
-        if config::stamp_of(&path).is_some_and(|now| Some(now) != self.snippets_stamp) {
-            log::info!("the snippets file changed on disk before a save; it is reloaded and the save is skipped");
-            self.reload_snippets();
-            self.add_notice(tr("The snippets file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+        if self.skip_save_if_edited(config::SavedFile::Snippets) {
             return;
         }
         let omitted = snippets::serialize_capped(&self.settings.snippets).1;
-        match snippets::save(&path, &self.settings.snippets, &mut self.snippet_backups) {
+        match snippets::save(
+            &path,
+            &self.settings.snippets,
+            &mut self.snippets_file.backups,
+        ) {
             Ok(saved) => {
-                self.snippets_stamp = config::stamp_of(&path);
+                self.snippets_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the snippets file is full: {omitted} snippet(s) were not written");
                     self.add_notice(i18n::fill(
@@ -4710,14 +4537,9 @@ impl App {
 
     /// Re-reads `snippets.toml` if it was changed by someone else (hand edits).
     fn reload_snippets(&mut self) {
-        let Some(path) = self.snippets_path.clone() else {
+        let Some(path) = self.snippets_file.take_change() else {
             return;
         };
-        let stamp = config::stamp_of(&path);
-        if stamp == self.snippets_stamp {
-            return;
-        }
-        self.snippets_stamp = stamp;
         match snippets::reload_from(&path) {
             // Deleted: the running snippets stay until the next save recreates the file.
             snippets::Reload::Missing => {}
@@ -4732,9 +4554,7 @@ impl App {
                 if loaded.snippets != self.settings.snippets {
                     self.settings.snippets = loaded.snippets;
                     self.snippets_changed();
-                    if let Some(dialog) = &mut self.settings_dialog {
-                        dialog.settings_reloaded(&self.settings);
-                    }
+                    self.dialog_reload();
                 }
             }
         }
@@ -4742,18 +4562,19 @@ impl App {
 
     /// Writes `layouts.toml`, like `save_snippets` does for the snippets.
     fn save_layouts(&mut self) -> FileSave {
-        let Some(path) = self.layouts_path.clone() else {
+        let Some(path) = self.layouts_file.path.clone() else {
             return FileSave::Written;
         };
-        if config::stamp_of(&path).is_some_and(|now| Some(now) != self.layouts_stamp) {
-            log::info!("the layouts file changed on disk before a save; it is reloaded and the save is skipped");
-            self.reload_layouts();
-            self.add_notice(tr("The layouts file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+        if self.skip_save_if_edited(config::SavedFile::Layouts) {
             return FileSave::Reloaded;
         }
-        match layouts::save(&path, &self.settings.layouts, &mut self.layout_backups) {
+        match layouts::save(
+            &path,
+            &self.settings.layouts,
+            &mut self.layouts_file.backups,
+        ) {
             Ok((saved, omitted)) => {
-                self.layouts_stamp = config::stamp_of(&path);
+                self.layouts_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the layouts file is full: {omitted} layout(s) were not written");
                     self.add_notice(i18n::fill(
@@ -4776,14 +4597,9 @@ impl App {
 
     /// Re-reads `layouts.toml` if it was changed by someone else (hand edits).
     fn reload_layouts(&mut self) {
-        let Some(path) = self.layouts_path.clone() else {
+        let Some(path) = self.layouts_file.take_change() else {
             return;
         };
-        let stamp = config::stamp_of(&path);
-        if stamp == self.layouts_stamp {
-            return;
-        }
-        self.layouts_stamp = stamp;
         match layouts::reload_from(&path) {
             // Deleted: the running layouts stay until the next save recreates the file.
             layouts::Reload::Missing => {}
@@ -4799,9 +4615,7 @@ impl App {
                 layouts::keep_ids(&self.settings.layouts.list, &mut loaded.list);
                 if loaded.list != self.settings.layouts.list {
                     self.settings.layouts.list = loaded.list;
-                    if let Some(dialog) = &mut self.settings_dialog {
-                        dialog.settings_reloaded(&self.settings);
-                    }
+                    self.dialog_reload();
                 }
             }
         }
@@ -4813,7 +4627,7 @@ impl App {
         let snippets = &self.settings.snippets;
         self.snippet_values
             .retain(|name, _| snippets.get(name).is_some());
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in all_windows_mut(&mut self.w, &mut self.parked) {
             let changed = win.snippet_card.as_ref().is_some_and(|card| {
                 snippets
                     .get(&card.snippet.name)
@@ -5042,17 +4856,7 @@ impl App {
         match event {
             ViewEvent::Resized(size) => {
                 pane.area = size;
-                let metrics = pane.metrics(metrics);
-                let grid = grid_size(size, metrics);
-                let current = pane.session.window_size();
-                if (grid.columns, grid.lines)
-                    != (
-                        usize::from(current.num_cols),
-                        usize::from(current.num_lines),
-                    )
-                {
-                    pane.resize_grid(grid, metrics);
-                }
+                pane.fit_grid(pane.metrics(metrics));
                 pane.cache.clear();
             }
             ViewEvent::Scroll(lines) => {
@@ -5172,8 +4976,6 @@ impl App {
     /// What the window `win` shows.
     fn render<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
         let tab = win.tab();
-        let single = tab.panes.len() == 1;
-        // "Connect all" in the bar of a disconnected pane: in a group, or with several in the tab.
         let connect_all = tab.group.is_some()
             || tab
                 .panes
@@ -5182,9 +4984,7 @@ impl App {
                 .count()
                 > 1;
         let now = Instant::now();
-        let appear = |key: anim::Key| win.anims.value(key, now, 1.0);
         let several = tab.panes.len() > 1;
-        // While a pane is dragged by its name, every pane of the tab gets the drop overlay.
         let dragged = win
             .pane_drag
             .filter(|drag| drag.is_active() && drag.tab == tab.id);
@@ -5192,191 +4992,16 @@ impl App {
             .and_then(|drag| win.pane_by_id(drag.pane))
             .map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()));
         let show_user_host = self.settings.terminal.highlight_user_host;
+        let ctx = PaneCtx {
+            several,
+            connect_all,
+            now,
+            dragged,
+            dragged_name,
+            show_user_host,
+        };
         let grid = PaneGrid::new(&tab.panes, |handle, pane, maximized| {
-            let focused = handle == tab.focus;
-            // A profile with its own scheme paints its pane's text area (and the pane's surface) in it.
-            let scheme = self.pane_scheme(pane);
-            let terminal = TerminalView {
-                pane: pane.id,
-                term: &pane.session.term,
-                cache: &pane.cache,
-                metrics: pane.metrics(self.metrics),
-                focused,
-                // A window without the keyboard focus draws its cursor steady.
-                cursor_visible: self.fx.blink.is_on() || !win.focused,
-                highlight: pane
-                    .search
-                    .as_ref()
-                    .map_or(search::Highlight::NONE, SearchState::highlight),
-                excluded: pane.ring.is_some() && pane.broadcast_excluded,
-                running: pane.status.is_running(),
-                blocks: pane.session.blocks(),
-                images: pane.session.images(),
-                bookmarks: Some(&pane.bookmarks),
-                palette: scheme.map_or_else(colors::palette, colors::palette_of),
-                prompt: show_user_host.then_some(&pane.prompt),
-                live_pattern: &self.settings.broadcast.live_pattern,
-                live: pane.live,
-                origin: &pane.origin,
-                putty: self.settings.extras.putty_mode,
-                host_links: self.settings.extras.ctrl_click_hosts,
-                dim: extras_app::pane_dim(&self.settings.extras, several, focused),
-                stamps: self
-                    .settings
-                    .extras
-                    .block_timestamps
-                    .then_some(self.settings.meter.clock),
-                flash: extras_app::flashing(pane, now),
-                follow_focus: self.settings.extras.focus_follows_mouse,
-                pane_zoom: self.settings.extras.pane_zoom,
-                selected_block: pane.blocks.selected,
-            };
-            let id = pane.id;
-            let canvas = Element::from(
-                Canvas::new(terminal)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .map(move |event| Message::View(id, event));
-            let canvas = blocks_app::with_header(
-                canvas,
-                pane,
-                pane.metrics(self.metrics),
-                self.settings.meter.clock,
-            );
-            // The header row (pills, name) only exists with a name, a live mark, a
-            // broadcast or while renaming; the canvas shrinks by it.
-            let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
-                let broadcast = pane.ring.is_some().then(|| {
-                    let badge = Element::from(broadcast::badge(id, pane.broadcast_excluded))
-                        .map(Message::Broadcast);
-                    // A pane whose output differed in the last comparison says so beside it.
-                    match self.compare_mark(id) {
-                        Some(mark) => iced::widget::row![badge, mark]
-                            .spacing(theme::dim::space_xs())
-                            .align_y(iced::Alignment::Center)
-                            .into(),
-                        None => badge,
-                    }
-                });
-                let strip = panename::strip(
-                    panename::Strip {
-                        name: pane.name.as_deref(),
-                        rename: pane.rename.as_ref(),
-                        live: pane.live,
-                        focused,
-                        broadcast,
-                        recording: pane
-                            .session
-                            .is_recording()
-                            .then_some(Message::RecordingStop(id)),
-                        maximised: maximized.then_some(Message::PaneRestore),
-                        // Only a pane of a tab with others can be moved, and not while one is maximised.
-                        drag: (several && tab.panes.maximized().is_none())
-                            .then_some(Message::PaneDragPress(id)),
-                        user_host: pane
-                            .prompt
-                            .header(&self.settings.broadcast.live_pattern, pane.live)
-                            .filter(|_| show_user_host),
-                        copy_host: Some(Message::CopyPromptHost(id)),
-                        note: pane.note.as_deref(),
-                    },
-                    move |msg| Message::Rename(id, msg),
-                );
-                column![strip, canvas]
-                    .spacing(theme::dim::pane_strip_gap())
-                    .into()
-            } else {
-                canvas
-            };
-            // An ended or disconnected connection: its bar below the terminal.
-            // The bar sits in the canvas's padded container: as wide as the grid.
-            let size = pane.session.window_size();
-            let bar_width = f32::from(size.num_cols) * f32::from(size.cell_width);
-            let bar = pane.launch.as_ref().and_then(|launch| {
-                connection::bar(id, pane.status, &launch.title(), connect_all, bar_width)
-            });
-            let canvas: Element<'_, Message> = match bar {
-                Some(bar) => column![canvas, bar.map(Message::Connection)]
-                    .spacing(theme::dim::space_s())
-                    .into(),
-                None => canvas,
-            };
-            // The rounded pane: its padding keeps text away from the corners and the
-            // canvas out of the dividers' grab zones (see divider.rs). The border
-            // and glow show the state: focused (verdigris), broadcasting (copper),
-            // left out of a broadcast (dimmed). A lone pane has no focus frame.
-            let kind = if pane.ring.is_some() {
-                if pane.broadcast_excluded {
-                    PaneKind::Excluded
-                } else if focused && !single {
-                    PaneKind::BroadcastFocused
-                } else {
-                    PaneKind::Broadcast
-                }
-            } else if focused && !single {
-                PaneKind::Active
-            } else {
-                PaneKind::Normal
-            };
-            let body = container(canvas)
-                .padding(Padding {
-                    top: pane_padding_y(),
-                    bottom: pane_padding_y(),
-                    left: pane_padding_x(),
-                    right: pane_padding_x(),
-                })
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(theme::pane_style_in(kind, scheme));
-            let body: Element<'_, Message> = body.into();
-            let content: Element<'_, Message> = match &pane.search {
-                Some(search) => {
-                    let bar = Element::from(search::bar(search, appear(anim::Key::Search(id))))
-                        .map(move |msg| Message::Search(id, msg));
-                    let overlay = container(bar)
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .padding(Padding {
-                            top: theme::dim::scaled(10.0),
-                            right: theme::dim::space_l(),
-                            bottom: 0.0,
-                            left: 0.0,
-                        })
-                        .align_x(iced::alignment::Horizontal::Right)
-                        .align_y(iced::alignment::Vertical::Top);
-                    stack![body, overlay].into()
-                }
-                None => body,
-            };
-            let content: Element<'_, Message> = match &dragged_name {
-                Some(label) => {
-                    let overlay = panedrag::Overlay {
-                        pane: pane.id,
-                        source: dragged.is_some_and(|drag| drag.pane == pane.id),
-                        label: label.clone(),
-                    };
-                    let overlay = Element::from(
-                        Canvas::new(overlay)
-                            .width(Length::Fill)
-                            .height(Length::Fill),
-                    )
-                    .map(Message::PaneDrop);
-                    stack![content, overlay].into()
-                }
-                None => content,
-            };
-            // Click mode of the broadcast selection: the click chooses the pane.
-            let content: Element<'_, Message> = match &self.pick_click {
-                Some(clicks) => {
-                    let chosen = clicks.chosen.contains(&id);
-                    let overlay = Element::from(broadcast_pick::click_overlay(id, chosen))
-                        .map(Message::BroadcastPick);
-                    stack![content, overlay].into()
-                }
-                None => content,
-            };
-            pane_grid::Content::new(content)
+            self.pane_content(win, tab, &ctx, handle, pane, maximized)
         })
         .width(Length::Fill)
         .height(Length::Fill)
@@ -5484,41 +5109,7 @@ impl App {
             Some(notices) => column![on_window(notices), body].into(),
             None => body,
         };
-        let slots = win.tab_slots();
-        let layout = win.strip();
-        let labels: Vec<TabLabel> = slots
-            .iter()
-            .enumerate()
-            .map(|(slot, &(index, left))| (slot, &win.tabs[index], left))
-            .map(|(slot, tab, left)| TabLabel {
-                id: tab.id,
-                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
-                live: tab.panes.iter().any(|(_, pane)| pane.live),
-                grouped: tab.group.is_some(),
-                broadcast: broadcast_app::receiving(tab),
-                hover: win.anims.value(
-                    anim::Key::TabHover(tab.id),
-                    now,
-                    f32::from(win.hovered_tab == Some(tab.id)),
-                ),
-                select: win.anims.value(
-                    anim::Key::TabSelect(tab.id),
-                    now,
-                    f32::from(tab.id == win.tab().id),
-                ),
-                finished: tab.finished,
-                pinned: tab.pinned,
-                shift: left - layout.slot_left(slot)
-                    + win.anims.value(anim::Key::TabShift(tab.id), now, 0.0),
-                lifted: win
-                    .tab_drag
-                    .is_some_and(|drag| drag.is_active() && drag.tab == tab.id),
-                color: tab.color,
-                protected: tab.protected,
-                progress: self.tab_progress(tab),
-                bell: tab.bell,
-            })
-            .collect();
+        let labels = self.tab_labels(win, now);
         let broadcast = members.as_ref().map(|members| titlebar::BroadcastInfo {
             // The panes the next input reaches, as the input line counts them.
             targets: members
@@ -5560,6 +5151,250 @@ impl App {
         let edges = titlebar::resize_edges(!win.maximized).map(Message::Title);
         let mut layers: Vec<Element<'_, Message>> =
             vec![column![on_window(bar), body].into(), edges];
+        layers.extend(self.overlay_layers(win, now));
+        stack(layers).into()
+    }
+
+    /// The content of one pane in `render`'s grid: terminal, header row, connection bar, frame
+    /// and the overlays on top (search bar, drop target, click mode).
+    fn pane_content<'a>(
+        &'a self,
+        win: &'a Win,
+        tab: &'a Tab,
+        ctx: &PaneCtx,
+        handle: pane_grid::Pane,
+        pane: &'a Pane,
+        maximized: bool,
+    ) -> pane_grid::Content<'a, Message> {
+        let focused = handle == tab.focus;
+        let metrics = pane.metrics(self.metrics);
+        // A profile with its own scheme paints its pane's text area (and the pane's surface) in it.
+        let scheme = self.pane_scheme(pane);
+        let terminal = TerminalView {
+            pane: pane.id,
+            term: &pane.session.term,
+            cache: &pane.cache,
+            metrics,
+            focused,
+            // A window without the keyboard focus draws its cursor steady.
+            cursor_visible: self.fx.blink.is_on() || !win.focused,
+            highlight: pane
+                .search
+                .as_ref()
+                .map_or(search::Highlight::NONE, SearchState::highlight),
+            excluded: pane.ring.is_some() && pane.broadcast_excluded,
+            running: pane.status.is_running(),
+            blocks: pane.session.blocks(),
+            images: pane.session.images(),
+            bookmarks: Some(&pane.bookmarks),
+            palette: scheme.map_or_else(colors::palette, colors::palette_of),
+            prompt: ctx.show_user_host.then_some(&pane.prompt),
+            live_pattern: &self.settings.broadcast.live_pattern,
+            live: pane.live,
+            origin: &pane.origin,
+            putty: self.settings.extras.putty_mode,
+            host_links: self.settings.extras.ctrl_click_hosts,
+            dim: extras_app::pane_dim(&self.settings.extras, ctx.several, focused),
+            stamps: self
+                .settings
+                .extras
+                .block_timestamps
+                .then_some(self.settings.meter.clock),
+            flash: extras_app::flashing(pane, ctx.now),
+            follow_focus: self.settings.extras.focus_follows_mouse,
+            pane_zoom: self.settings.extras.pane_zoom,
+            selected_block: pane.blocks.selected,
+        };
+        let id = pane.id;
+        let canvas = Element::from(
+            Canvas::new(terminal)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .map(move |event| Message::View(id, event));
+        let canvas = blocks_app::with_header(canvas, pane, metrics, self.settings.meter.clock);
+        // The header row (pills, name) only exists with a name, a live mark, a
+        // broadcast or while renaming; the canvas shrinks by it.
+        let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
+            let broadcast = pane.ring.is_some().then(|| {
+                let badge = Element::from(broadcast::badge(id, pane.broadcast_excluded))
+                    .map(Message::Broadcast);
+                // A pane whose output differed in the last comparison says so beside it.
+                match self.compare_mark(id) {
+                    Some(mark) => iced::widget::row![badge, mark]
+                        .spacing(theme::dim::space_xs())
+                        .align_y(iced::Alignment::Center)
+                        .into(),
+                    None => badge,
+                }
+            });
+            let strip = panename::strip(
+                panename::Strip {
+                    name: pane.name.as_deref(),
+                    rename: pane.rename.as_ref(),
+                    live: pane.live,
+                    focused,
+                    broadcast,
+                    recording: pane
+                        .session
+                        .is_recording()
+                        .then_some(Message::RecordingStop(id)),
+                    maximised: maximized.then_some(Message::PaneRestore),
+                    // Only a pane of a tab with others can be moved, and not while one is maximised.
+                    drag: (ctx.several && tab.panes.maximized().is_none())
+                        .then_some(Message::PaneDragPress(id)),
+                    user_host: pane
+                        .prompt
+                        .header(&self.settings.broadcast.live_pattern, pane.live)
+                        .filter(|_| ctx.show_user_host),
+                    copy_host: Some(Message::CopyPromptHost(id)),
+                    note: pane.note.as_deref(),
+                },
+                move |msg| Message::Rename(id, msg),
+            );
+            column![strip, canvas]
+                .spacing(theme::dim::pane_strip_gap())
+                .into()
+        } else {
+            canvas
+        };
+        // An ended or disconnected connection: its bar below the terminal.
+        // The bar sits in the canvas's padded container: as wide as the grid.
+        let size = pane.session.window_size();
+        let bar_width = f32::from(size.num_cols) * f32::from(size.cell_width);
+        let bar = pane.launch.as_ref().and_then(|launch| {
+            connection::bar(id, pane.status, &launch.title(), ctx.connect_all, bar_width)
+        });
+        let canvas: Element<'_, Message> = match bar {
+            Some(bar) => column![canvas, bar.map(Message::Connection)]
+                .spacing(theme::dim::space_s())
+                .into(),
+            None => canvas,
+        };
+        // The rounded pane: its padding keeps text away from the corners and the
+        // canvas out of the dividers' grab zones (see divider.rs). The border
+        // and glow show the state: focused (verdigris), broadcasting (copper),
+        // left out of a broadcast (dimmed). A lone pane has no focus frame.
+        let kind = if pane.ring.is_some() {
+            if pane.broadcast_excluded {
+                PaneKind::Excluded
+            } else if focused && ctx.several {
+                PaneKind::BroadcastFocused
+            } else {
+                PaneKind::Broadcast
+            }
+        } else if focused && ctx.several {
+            PaneKind::Active
+        } else {
+            PaneKind::Normal
+        };
+        let body = container(canvas)
+            .padding(Padding {
+                top: pane_padding_y(),
+                bottom: pane_padding_y(),
+                left: pane_padding_x(),
+                right: pane_padding_x(),
+            })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::pane_style_in(kind, scheme));
+        let body: Element<'_, Message> = body.into();
+        let content: Element<'_, Message> = match &pane.search {
+            Some(search) => {
+                let bar = Element::from(search::bar(
+                    search,
+                    win.anims.value(anim::Key::Search(id), ctx.now, 1.0),
+                ))
+                .map(move |msg| Message::Search(id, msg));
+                let overlay = container(bar)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(Padding {
+                        top: theme::dim::scaled(10.0),
+                        right: theme::dim::space_l(),
+                        bottom: 0.0,
+                        left: 0.0,
+                    })
+                    .align_x(iced::alignment::Horizontal::Right)
+                    .align_y(iced::alignment::Vertical::Top);
+                stack![body, overlay].into()
+            }
+            None => body,
+        };
+        let content: Element<'_, Message> = match &ctx.dragged_name {
+            Some(label) => {
+                let overlay = panedrag::Overlay {
+                    pane: pane.id,
+                    source: ctx.dragged.is_some_and(|drag| drag.pane == pane.id),
+                    label: label.clone(),
+                };
+                let overlay = Element::from(
+                    Canvas::new(overlay)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                )
+                .map(Message::PaneDrop);
+                stack![content, overlay].into()
+            }
+            None => content,
+        };
+        // Click mode of the broadcast selection: the click chooses the pane.
+        let content: Element<'_, Message> = match &self.pick_click {
+            Some(clicks) => {
+                let chosen = clicks.chosen.contains(&id);
+                let overlay = Element::from(broadcast_pick::click_overlay(id, chosen))
+                    .map(Message::BroadcastPick);
+                stack![content, overlay].into()
+            }
+            None => content,
+        };
+        pane_grid::Content::new(content)
+    }
+
+    /// The labels of the tab strip of `win`.
+    fn tab_labels(&self, win: &Win, now: Instant) -> Vec<TabLabel> {
+        let slots = win.tab_slots();
+        let layout = win.strip();
+        slots
+            .iter()
+            .enumerate()
+            .map(|(slot, &(index, left))| (slot, &win.tabs[index], left))
+            .map(|(slot, tab, left)| TabLabel {
+                id: tab.id,
+                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
+                live: tab.panes.iter().any(|(_, pane)| pane.live),
+                grouped: tab.group.is_some(),
+                broadcast: broadcast_app::receiving(tab),
+                hover: win.anims.value(
+                    anim::Key::TabHover(tab.id),
+                    now,
+                    f32::from(win.hovered_tab == Some(tab.id)),
+                ),
+                select: win.anims.value(
+                    anim::Key::TabSelect(tab.id),
+                    now,
+                    f32::from(tab.id == win.tab().id),
+                ),
+                finished: tab.finished,
+                pinned: tab.pinned,
+                shift: left - layout.slot_left(slot)
+                    + win.anims.value(anim::Key::TabShift(tab.id), now, 0.0),
+                lifted: win
+                    .tab_drag
+                    .is_some_and(|drag| drag.is_active() && drag.tab == tab.id),
+                color: tab.color,
+                protected: tab.protected,
+                progress: self.tab_progress(tab),
+                bell: tab.bell,
+            })
+            .collect()
+    }
+
+    /// What `render` puts over the window's content, bottom to top: the toast, menus, cards and
+    /// questions.
+    fn overlay_layers<'a>(&'a self, win: &'a Win, now: Instant) -> Vec<Element<'a, Message>> {
+        let appear = |key: anim::Key| win.anims.value(key, now, 1.0);
+        let mut layers = Vec::new();
         // Below menus and dialogs: a short hint never covers what asks for an answer.
         if let Some(hint) = &win.toast {
             layers.push(toast::view(
@@ -5740,7 +5575,7 @@ impl App {
                 .map(Message::CloseConfirm),
             );
         }
-        stack(layers).into()
+        layers
     }
 
     /// Bar with hints for the user (problems with the config file etc.) until they close it.
@@ -6023,12 +5858,13 @@ impl App {
         // One timer watches the config file, the snippets and layouts files and the folder of
         // color scheme files.
         let watched: Vec<PathBuf> = self
-            .config_path
+            .config_file
+            .path
             .iter()
-            .chain(self.snippets_path.iter())
-            .chain(self.layouts_path.iter())
+            .chain(self.snippets_file.path.iter())
+            .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
-            .chain(self.themes_dir.iter())
+            .chain(self.themes_dir.path.iter())
             .cloned()
             .collect();
         if !watched.is_empty() {
@@ -6200,7 +6036,7 @@ impl App {
         let metrics = self.metrics;
         let now = Instant::now();
         let mut ended = Vec::new();
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             let active = win.active;
             for (index, tab) in win.tabs.iter_mut().enumerate() {
                 let maximised = tab.panes.maximized();
@@ -6270,12 +6106,19 @@ fn color_answer(
     format(colors::rgb_for_index_in(palette, index, overrides))
 }
 
-/// Names of the saved host lists (an unreadable file: none).
-fn saved_list_names() -> Vec<String> {
+/// The saved host lists (an unreadable file: none).
+fn saved_host_lists() -> Vec<hosts::lists::HostList> {
     hosts::lists::default_path()
         .and_then(|path| hosts::lists::load(&path).ok())
-        .map(|lists| lists.into_iter().map(|list| list.name).collect())
         .unwrap_or_default()
+}
+
+/// Names of the saved host lists (an unreadable file: none).
+fn saved_list_names() -> Vec<String> {
+    saved_host_lists()
+        .into_iter()
+        .map(|list| list.name)
+        .collect()
 }
 
 /// The "Open hosts" dialog.
@@ -6300,9 +6143,9 @@ impl App {
     /// hosts are only opened when the user presses "Open"; a list that is gone or
     /// unreadable opens the empty dialog.
     fn open_host_dialog_with_list(&mut self, name: &str) -> Task<Message> {
-        let list = hosts::lists::default_path()
-            .and_then(|path| hosts::lists::load(&path).ok())
-            .and_then(|lists| lists.into_iter().find(|list| list.name == name));
+        let list = saved_host_lists()
+            .into_iter()
+            .find(|list| list.name == name);
         let Some(list) = list else {
             return self.open_host_dialog();
         };
@@ -6861,9 +6704,7 @@ impl App {
             let Some(focus) = session_state::leaf_handles(panes.layout()).first().copied() else {
                 continue;
             };
-            let id = self.next_tab_id;
-            self.next_tab_id += 1;
-            let mut tab = Tab::new(id, panes, focus);
+            let mut tab = self.new_tab_of(panes, focus);
             tab.group = Some(tag.clone());
             tab.title = Some(group::tab_title(&name, index, count));
             self.w.tabs.push(tab);
@@ -6965,21 +6806,7 @@ impl App {
 
     /// Splits the focused pane and starts `member` in the new half.
     fn split_with_member(&mut self, axis: Axis, member: group::Member) {
-        let current = self.focused().session.window_size();
-        let (columns, lines) = (
-            usize::from(current.num_cols),
-            usize::from(current.num_lines),
-        );
-        let size = match axis {
-            Axis::Horizontal => GridSize {
-                columns,
-                lines: (lines / 2).max(MIN_LINES),
-            },
-            Axis::Vertical => GridSize {
-                columns: (columns / 2).max(MIN_COLUMNS),
-                lines,
-            },
-        };
+        let size = half_grid(&self.focused().session, axis);
         let Some(pane) = self.spawn_member(size, member) else {
             return;
         };
@@ -8019,9 +7846,8 @@ impl App {
                 active: index == self.w.active,
             })
             .collect();
-        let host_lists = hosts::lists::default_path()
-            .and_then(|path| hosts::lists::load(&path).ok())
-            .unwrap_or_default();
+        let host_lists = saved_host_lists();
+        let plugin_snippets = self.plugin_snippets();
         // The panes a snippet would reach, looked at once (not once per snippet), and only if
         // a snippet has a scope.
         let reached = if self
@@ -8030,8 +7856,7 @@ impl App {
             .list
             .iter()
             .any(|snippet| !snippet.scope.is_everywhere())
-            || self
-                .plugin_snippets()
+            || plugin_snippets
                 .iter()
                 .any(|(_, _, snippet)| !snippet.scope.is_everywhere())
         {
@@ -8039,45 +7864,30 @@ impl App {
         } else {
             Vec::new()
         };
+        let info = |snippet: &snippets::Snippet, plugin: Option<(String, String)>| {
+            let everywhere = snippet.scope.is_everywhere();
+            palette_entries::SnippetInfo {
+                name: snippet.name.clone(),
+                hint: snippets::hint_of(snippet),
+                scope: (!everywhere).then(|| snippet.scope.describe()),
+                misses: if everywhere {
+                    Vec::new()
+                } else {
+                    Self::scope_misses(&snippet.scope, &reached, &host_lists)
+                },
+                panes: reached.len(),
+                plugin,
+            }
+        };
         let snippets = self
             .settings
             .snippets
             .list
             .iter()
-            .map(|snippet| {
-                let everywhere = snippet.scope.is_everywhere();
-                palette_entries::SnippetInfo {
-                    name: snippet.name.clone(),
-                    hint: snippets::hint_of(snippet),
-                    scope: (!everywhere).then(|| snippet.scope.describe()),
-                    misses: if everywhere {
-                        Vec::new()
-                    } else {
-                        Self::scope_misses(&snippet.scope, &reached, &host_lists)
-                    },
-                    panes: reached.len(),
-                    plugin: None,
-                }
-            })
-            .chain(
-                self.plugin_snippets()
-                    .into_iter()
-                    .map(|(plugin, title, snippet)| {
-                        let everywhere = snippet.scope.is_everywhere();
-                        palette_entries::SnippetInfo {
-                            name: snippet.name.clone(),
-                            hint: snippets::hint_of(snippet),
-                            scope: (!everywhere).then(|| snippet.scope.describe()),
-                            misses: if everywhere {
-                                Vec::new()
-                            } else {
-                                Self::scope_misses(&snippet.scope, &reached, &host_lists)
-                            },
-                            panes: reached.len(),
-                            plugin: Some((plugin.to_owned(), title.to_owned())),
-                        }
-                    }),
-            )
+            .map(|snippet| info(snippet, None))
+            .chain(plugin_snippets.iter().map(|(plugin, title, snippet)| {
+                info(snippet, Some(((*plugin).to_owned(), (*title).to_owned())))
+            }))
             .collect();
         let lists = host_lists
             .into_iter()
@@ -8549,9 +8359,9 @@ impl App {
         plugin: Option<&str>,
     ) -> Task<Message> {
         // Another question is open: one at a time.
-        if self.w.pending_run.is_some()
-            || self.w.pending_paste.is_some()
-            || self.w.snippet_scope_confirm.is_some()
+        if [Modal::RunConfirm, Modal::PasteConfirm, Modal::SnippetScope]
+            .into_iter()
+            .any(|modal| self.is_open(modal))
         {
             return Task::none();
         }
@@ -8567,9 +8377,7 @@ impl App {
         // Meant for other panes: asked first (the panes are looked at again, they may have changed).
         if !snippet.scope.is_everywhere() {
             let reached = self.snippet_targets();
-            let host_lists = hosts::lists::default_path()
-                .and_then(|path| hosts::lists::load(&path).ok())
-                .unwrap_or_default();
+            let host_lists = saved_host_lists();
             let misses = Self::scope_misses(&snippet.scope, &reached, &host_lists);
             if !misses.is_empty() {
                 self.w.menu = None;
@@ -8990,9 +8798,7 @@ impl App {
 
 /// Text for a notice: control characters and those that reorder or hide text removed.
 fn printable(text: &str) -> String {
-    text.chars()
-        .filter(|c| !crate::cleantext::is_hidden(*c))
-        .collect()
+    crate::cleantext::strip_hidden(text).collect()
 }
 
 /// The reasons the recorder gives, in the current language (others as they are).
@@ -9155,39 +8961,18 @@ impl App {
     fn open_overlays(&self) -> Vec<anim::Key> {
         use anim::Key;
         let mut keys = Vec::new();
-        let flags = [
-            (
-                self.w.menu.is_some()
-                    || self.w.profile_menu.is_some()
-                    || self.w.broadcast_menu.is_some()
-                    || self.w.tab_menu.is_some(),
-                Key::Menu,
-            ),
-            (self.w.pending_close.is_some(), Key::CloseConfirm),
-            (self.w.pending_group.is_some(), Key::GroupConfirm),
-            (self.w.pending_paste.is_some(), Key::PasteConfirm),
-            (self.w.pending_run.is_some(), Key::RunConfirm),
-            (self.w.link_confirm.is_some(), Key::LinkConfirm),
-            (
-                self.w.snippet_scope_confirm.is_some(),
-                Key::SnippetScopeConfirm,
-            ),
-            (self.w.host_dialog.is_some(), Key::HostDialog),
-            (self.w.snippet_card.is_some(), Key::SnippetCard),
-            (self.w.picker.is_some(), Key::Picker),
-            (self.w.broadcast_pick.is_some(), Key::BroadcastPick),
-            (self.w.broadcast_card.is_some(), Key::BroadcastCard),
-            (self.w.palette.is_some(), Key::Palette),
-            (self.w.all_search.is_some(), Key::AllSearch),
-            (self.w.whats_new.is_some(), Key::WhatsNew),
-            (self.w.failures.is_some(), Key::Failures),
-            (self.settings_here(), Key::Settings),
-        ];
+        if self.w.menu.is_some()
+            || self.w.profile_menu.is_some()
+            || self.w.broadcast_menu.is_some()
+            || self.w.tab_menu.is_some()
+        {
+            keys.push(Key::Menu);
+        }
         keys.extend(
-            flags
+            Modal::KEY_ORDER
                 .into_iter()
-                .filter(|(open, _)| *open)
-                .map(|(_, key)| key),
+                .filter(|modal| self.is_open(*modal))
+                .filter_map(Modal::anim_key),
         );
         keys.extend(
             self.tab()
@@ -9365,6 +9150,15 @@ fn housekeeping_ticks() -> impl iced::futures::Stream<Item = Message> {
 }
 
 impl Pane {
+    /// The pane's name, else the host it was opened for, else empty: the label in the names of
+    /// files saved from it.
+    fn file_label(&self) -> String {
+        self.name
+            .clone()
+            .or_else(|| self.host.clone())
+            .unwrap_or_default()
+    }
+
     /// The ssh host this pane is connected to: the one its shell runs in the foreground right
     /// now, else the host it was opened for.
     fn connected_host(&self) -> Option<&str> {
@@ -9535,6 +9329,12 @@ impl Pane {
             -panename::strip_height()
         };
         self.area.height = (self.area.height + delta).max(1.0);
+        self.fit_grid(metrics);
+    }
+
+    /// Resizes the grid (and tells the shell) when the pane's area at `metrics` (the pane's own,
+    /// see `Pane::metrics`) holds another grid than the session has.
+    fn fit_grid(&mut self, metrics: CellMetrics) {
         let grid = grid_size(self.area, metrics);
         let current = self.session.window_size();
         if (grid.columns, grid.lines)
@@ -9635,6 +9435,68 @@ fn cell_pixels(metrics: CellMetrics) -> (u16, u16) {
     (metrics.width as u16, metrics.height as u16)
 }
 
+/// What `render` works out once per frame for all panes of the shown tab.
+struct PaneCtx {
+    /// The tab has more than one pane.
+    several: bool,
+    /// "Connect all" in the bar of a disconnected pane: in a group, or with several in the tab.
+    connect_all: bool,
+    now: Instant,
+    /// The pane being dragged by its name, in this tab.
+    dragged: Option<panedrag::Drag>,
+    /// Its name: every pane of the tab gets the drop overlay with it.
+    dragged_name: Option<String>,
+    show_user_host: bool,
+}
+
+/// A file (or folder) Patina saves to and watches for outside changes.
+struct WatchedFile {
+    /// `None` disables saving and watching (tests).
+    path: Option<PathBuf>,
+    /// State after our last read or write (to spot outside changes).
+    stamp: Option<config::Stamp>,
+    /// Backups of the file written by this process (see `config::save`).
+    backups: config::Backups,
+}
+
+impl WatchedFile {
+    /// Watches `path` from its state now on.
+    fn new(path: Option<PathBuf>) -> Self {
+        let stamp = path.as_deref().and_then(config::stamp_of);
+        Self {
+            path,
+            stamp,
+            backups: config::Backups::default(),
+        }
+    }
+
+    /// Whether the file was changed on disk since our last read or write (a file that is gone
+    /// does not count: the next save simply writes it again).
+    fn edited_on_disk(&self) -> bool {
+        self.path
+            .as_deref()
+            .and_then(config::stamp_of)
+            .is_some_and(|now| Some(now) != self.stamp)
+    }
+
+    /// The path when the file changed since our last read or write (also when it is gone); its
+    /// state now counts as seen then.
+    fn take_change(&mut self) -> Option<PathBuf> {
+        let path = self.path.clone()?;
+        let stamp = config::stamp_of(&path);
+        if stamp == self.stamp {
+            return None;
+        }
+        self.stamp = stamp;
+        Some(path)
+    }
+
+    /// Our own write: the file's state now counts as seen.
+    fn mark_saved(&mut self) {
+        self.stamp = self.path.as_deref().and_then(config::stamp_of);
+    }
+}
+
 /// What became of a save of a file the user may also edit by hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FileSave {
@@ -9643,6 +9505,41 @@ enum FileSave {
     Reloaded,
     /// It could not be written (a notice says why).
     Failed,
+}
+
+/// The key a press stands for (see `keys::effective_key`); Ctrl+Shift+? is the Help key
+/// (see `keyhelp::is_help_chord`).
+fn pressed_key(
+    key: Key,
+    modified_key: Key,
+    physical: keyboard::key::Physical,
+    location: keyboard::Location,
+    modifiers: Modifiers,
+) -> Key {
+    if keyhelp::is_help_chord(&modified_key, modifiers) {
+        return Key::Named(Named::Help);
+    }
+    keys::effective_key(key, modified_key, physical, location, modifiers)
+}
+
+/// Half the grid of `session` along `axis` (at least the smallest grid), for the pane a split
+/// adds beside it.
+fn half_grid(session: &Session, axis: Axis) -> GridSize {
+    let current = session.window_size();
+    let (columns, lines) = (
+        usize::from(current.num_cols),
+        usize::from(current.num_lines),
+    );
+    match axis {
+        Axis::Horizontal => GridSize {
+            columns,
+            lines: (lines / 2).max(MIN_LINES),
+        },
+        Axis::Vertical => GridSize {
+            columns: (columns / 2).max(MIN_COLUMNS),
+            lines,
+        },
+    }
 }
 
 /// The grid size of `session` (at least the smallest grid), for panes that start beside it.
@@ -12478,9 +12375,9 @@ mod tests {
         let path = dir.join("patina").join("config.toml");
         let mut app = app_with_config(&dir);
         ctrl(&mut app, "+", false);
-        let stamp = app.config_stamp;
+        let stamp = app.config_file.stamp;
         let _ = app.update(Message::ConfigPoll);
-        assert_eq!(app.config_stamp, stamp);
+        assert_eq!(app.config_file.stamp, stamp);
         assert!(app.notices.is_empty());
 
         // Edited from outside: applied at once.
@@ -18964,7 +18861,7 @@ mod tests {
             colors::Scheme::Graphite.tokens().window
         );
         assert!(app.settings.profiles.list[0].scheme.is_some());
-        assert_eq!(app.themes_dir.as_deref(), Some(themes.as_path()));
+        assert_eq!(app.themes_dir.path.as_deref(), Some(themes.as_path()));
         // Nothing changed: nothing happens (no new notice, same handle).
         let before = colors::scheme();
         let _ = app.update(Message::ConfigPoll);
@@ -18976,7 +18873,7 @@ mod tests {
             "name = \"Mine\"\nextends = \"graphite\"\n[colors]\naccent = \"#ff0000\"\n",
         )
         .unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_ne!(colors::scheme(), before);
         assert_eq!(theme::tokens().verdigris, iced::Color::from_rgb8(255, 0, 0));
@@ -18996,7 +18893,7 @@ mod tests {
             "name = \"Mine\"\nextends = \"graphite\"\n[colors]\naccent = \"red\"\n",
         )
         .unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(colors::scheme().name(), "Mine");
         assert!(
@@ -19010,7 +18907,7 @@ mod tests {
         // in the settings and the profile (a save must not turn it into patina-dark), and a notice says so.
         app.notices.clear();
         std::fs::remove_file(&theme_file).unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(colors::scheme().id(), "custom:mine");
         assert_eq!(
@@ -19031,7 +18928,7 @@ mod tests {
         );
         // Polling again does not repeat the notice; the saved file still names the scheme.
         app.notices.clear();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert!(app.notices.is_empty(), "{:?}", app.notices);
         assert!(config::serialize(&app.settings).contains("scheme = \"custom:mine\""));
@@ -19041,7 +18938,7 @@ mod tests {
             "name = \"Mine\"\nextends = \"graphite\"\n[colors]\naccent = \"#ff0000\"\n",
         )
         .unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(theme::tokens().verdigris, iced::Color::from_rgb8(255, 0, 0));
         assert_eq!(
@@ -19050,7 +18947,7 @@ mod tests {
         );
         // And gone again, for the rest of the test.
         std::fs::remove_file(&theme_file).unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         // A new file shows up in the registry (and so in the settings and the palette).
         std::fs::write(
@@ -19058,7 +18955,7 @@ mod tests {
             "name = \"Second\"\nlight = true\n",
         )
         .unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert!(schemes::find("custom:second").is_some_and(|scheme| scheme.light()));
         let entries = palette_entries::build(&app.palette_snapshot());
@@ -19090,7 +18987,7 @@ mod tests {
             "version = 1\n[general]\ndefault_profile = \"B\"\n[[profile]]\nname = \"A\"\n[[profile]]\nname = \"B\"\nenv = [\"PTEST_R=two\"]\n[[profile]]\nbroken\n",
         )
         .unwrap();
-        app.config_stamp = None;
+        app.config_file.stamp = None;
         app.reload_settings();
         assert_eq!(app.settings.profiles.list.len(), 2);
         assert_eq!(app.settings.profiles.default, "B");
@@ -19851,7 +19748,7 @@ mod tests {
         )
         .unwrap();
         let mut app = app_with_config(&dir);
-        assert_eq!(app.snippets_path.as_deref(), Some(file.as_path()));
+        assert_eq!(app.snippets_file.path.as_deref(), Some(file.as_path()));
         assert_eq!(app.settings.snippets.list.len(), 2);
         assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
         assert!(
@@ -19902,7 +19799,7 @@ mod tests {
             settings_ui::Category::Snippets,
         ));
         std::fs::write(&file, "[[snippet]]\nname = \"By hand\"\ntext = \"echo hand-{{x}}\"\n\n[[snippet]]\nname = \"by HAND\"\ntext = \"dup\"\n").unwrap();
-        app.snippets_stamp = None;
+        app.snippets_file.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         let names: Vec<&str> = app
             .settings
@@ -19919,13 +19816,13 @@ mod tests {
         );
         // A file that cannot be understood keeps what is there and says so.
         std::fs::write(&file, "not a toml file\nat all\n").unwrap();
-        app.snippets_stamp = None;
+        app.snippets_file.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(app.settings.snippets.list.len(), 1);
         assert!(app.notices.len() >= 2);
         // Deleted: the snippets stay until the next save.
         std::fs::remove_file(&file).unwrap();
-        app.snippets_stamp = None;
+        app.snippets_file.stamp = None;
         app.reload_snippets();
         assert_eq!(app.settings.snippets.list.len(), 1);
 
@@ -19935,7 +19832,7 @@ mod tests {
             "[appearance]\nfont_size = 16.0\n",
         )
         .unwrap();
-        app.config_stamp = None;
+        app.config_file.stamp = None;
         app.reload_settings();
         assert_eq!(app.settings.appearance.font_size, 16.0);
         assert_eq!(

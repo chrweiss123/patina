@@ -571,7 +571,7 @@ impl App {
             *plugin = Plugin::new(installed, State::Disabled);
         }
         *self.plugins.board() = Board::default();
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             win.plugin_hint = None;
         }
     }
@@ -1231,7 +1231,7 @@ impl App {
             tip: fill(tr("Plugin: {plugin}"), &[("plugin", plugin.title())]),
             until: now + Duration::from_secs(u64::from(secs)),
         };
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             win.plugin_hint = Some(hint.clone());
         }
         self.plugins.record(name, Right::Status, None, Outcome::Ok);
@@ -1406,7 +1406,7 @@ impl App {
 
     /// Hints expire; status calls that are due go out.
     fn plugin_tick(&mut self, now: Instant) -> Task<Message> {
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             if win
                 .plugin_hint
                 .as_ref()
@@ -1973,7 +1973,7 @@ impl App {
             Right::Snippets if !on => plugin.snippets.clear(),
             Right::Status if !on => {
                 plugin.next_status = None;
-                for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+                for win in self.windows_mut() {
                     win.plugin_hint = None;
                 }
             }
