@@ -75,23 +75,25 @@ fn statvfs_fill(path: &std::ffi::CStr) -> Option<f32> {
 /// How long the fill of a mount is waited for.
 const FILL_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The keys (mounts) whose helper thread has not returned yet. Process-wide, so a collector
-/// thread started after another one gave up on a hanging mount does not start a second helper.
-static PENDING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The keys (mounts) whose helper thread was given up on and has not returned yet.
+/// Process-wide, so a collector thread started after another one gave up on a hanging mount
+/// does not start another helper that hangs as well.
+static HUNG: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-fn pending() -> MutexGuard<'static, BTreeSet<String>> {
-    PENDING.lock().unwrap_or_else(PoisonError::into_inner)
+fn hung() -> MutexGuard<'static, BTreeSet<String>> {
+    HUNG.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Runs `work` for `key` on a helper thread and waits at most `timeout` for its value. While an
-/// earlier helper for `key` has not returned (it hangs), `None` at once and nothing is started:
-/// at most one thread hangs per key, and the key is read again once it returns.
+/// Runs `work` for `key` on a helper thread and waits at most `timeout` for its value. Once a
+/// helper for `key` was given up on, `None` at once and nothing is started until that helper
+/// returns: the thread of a hanging mount is not started again and again, and the mount is read
+/// again once it answers.
 fn bounded(
     key: &str,
     timeout: Duration,
     work: impl FnOnce() -> Option<f32> + Send + 'static,
 ) -> Option<f32> {
-    if !pending().insert(key.to_owned()) {
+    if hung().contains(key) {
         return None;
     }
     let (tx, rx) = mpsc::sync_channel(1);
@@ -100,14 +102,28 @@ fn bounded(
         .name("meter-fill".to_owned())
         .spawn(move || {
             let value = work();
-            pending().remove(&owned);
+            // Answered under the lock: a waiter giving up sees the answer or marks the key
+            // before this clears it.
+            let mut hung = hung();
+            hung.remove(&owned);
             let _ = tx.send(value);
         });
     if spawned.is_err() {
-        pending().remove(key);
         return None;
     }
-    rx.recv_timeout(timeout).ok().flatten()
+    match rx.recv_timeout(timeout) {
+        Ok(value) => value,
+        Err(_) => {
+            let mut hung = hung();
+            match rx.try_recv() {
+                Ok(value) => value,
+                Err(_) => {
+                    hung.insert(key.to_owned());
+                    None
+                }
+            }
+        }
+    }
 }
 
 /// The most entries a folder listing returns (`/proc` of a busy machine has some thousand).
@@ -225,7 +241,8 @@ mod tests {
         assert_eq!(value, None, "given up after the timeout");
         assert!(begun.elapsed() < Duration::from_secs(5));
         // While it hangs, the next read gives up at once and starts nothing.
-        let count = started.clone();
+        let again = Arc::new(AtomicUsize::new(0));
+        let count = again.clone();
         let begun = Instant::now();
         let value = bounded(KEY, Duration::from_secs(5), move || {
             count.fetch_add(1, Ordering::SeqCst);
@@ -233,14 +250,15 @@ mod tests {
         });
         assert_eq!(value, None);
         assert!(begun.elapsed() < Duration::from_secs(1));
-        assert_eq!(started.load(Ordering::SeqCst), 1);
+        assert_eq!(again.load(Ordering::SeqCst), 0);
         // Once it returns, the mount is read again.
         release.send(()).unwrap();
         let end = Instant::now() + Duration::from_secs(5);
-        while pending().contains(KEY) {
+        while hung().contains(KEY) {
             assert!(Instant::now() < end, "the helper did not end");
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert_eq!(started.load(Ordering::SeqCst), 1);
         assert_eq!(
             bounded(KEY, Duration::from_secs(5), || Some(7.0)),
             Some(7.0)
