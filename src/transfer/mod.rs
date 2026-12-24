@@ -20,6 +20,8 @@ pub mod imported;
 pub mod merge;
 pub mod preview;
 
+use std::collections::BTreeMap;
+
 use crate::i18n::tr;
 
 /// A part of the settings that is exported and imported as a whole.
@@ -148,6 +150,16 @@ impl Area {
     pub fn replace_allowed(self) -> bool {
         self.info().replace
     }
+
+    /// The mode chosen for this area in `modes` (`Merge` if none is chosen), always `Merge` for
+    /// an area without "Replace".
+    pub fn mode_in(self, modes: &BTreeMap<Area, Mode>) -> Mode {
+        if self.replace_allowed() {
+            modes.get(&self).copied().unwrap_or_default()
+        } else {
+            Mode::Merge
+        }
+    }
 }
 
 #[cfg(test)]
@@ -168,6 +180,14 @@ mod tests {
         }
         assert_eq!(Area::from_id("session"), None);
         assert!(!Area::Plugins.replace_allowed() && Area::Themes.replace_allowed());
+        let modes: BTreeMap<Area, Mode> = [
+            (Area::Plugins, Mode::Replace),
+            (Area::Themes, Mode::Replace),
+        ]
+        .into();
+        assert_eq!(Area::Plugins.mode_in(&modes), Mode::Merge);
+        assert_eq!(Area::Themes.mode_in(&modes), Mode::Replace);
+        assert_eq!(Area::Snippets.mode_in(&modes), Mode::Merge);
         let mut ids: Vec<&str> = AREAS.iter().map(|info| info.id).collect();
         ids.sort_unstable();
         ids.dedup();

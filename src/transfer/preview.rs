@@ -148,29 +148,27 @@ pub fn preview(
 ) -> Vec<AreaPreview> {
     imported
         .areas()
-        .map(|area| {
-            let mut preview = AreaPreview::new(area);
-            if let Some(problem) = imported.problems.get(&area) {
-                preview.problem = Some(problem.clone());
-                return preview;
-            }
-            let mode = if area.replace_allowed() {
-                modes.get(&area).copied().unwrap_or_default()
-            } else {
-                Mode::Merge
-            };
-            let merged = merge(imported, current, &[(area, mode)].into_iter().collect());
-            for notices in [imported.notices.get(&area), merged.notices.get(&area)]
-                .into_iter()
-                .flatten()
-            {
-                preview.notices.extend(notices.iter().cloned());
-            }
-            fill_area(&mut preview, imported, current, &merged);
-            preview.sensitive_first();
-            preview
-        })
+        .map(|area| area_preview(imported, current, area, area.mode_in(modes)))
         .collect()
+}
+
+/// The preview of one area of the file, merged with `mode`.
+pub fn area_preview(imported: &Imported, current: &Current, area: Area, mode: Mode) -> AreaPreview {
+    let mut preview = AreaPreview::new(area);
+    if let Some(problem) = imported.problems.get(&area) {
+        preview.problem = Some(problem.clone());
+        return preview;
+    }
+    let merged = merge(imported, current, &[(area, mode)].into_iter().collect());
+    for notices in [imported.notices.get(&area), merged.notices.get(&area)]
+        .into_iter()
+        .flatten()
+    {
+        preview.notices.extend(notices.iter().cloned());
+    }
+    fill_area(&mut preview, imported, current, &merged);
+    preview.sensitive_first();
+    preview
 }
 
 fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, merged: &Merged) {

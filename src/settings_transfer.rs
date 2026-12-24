@@ -205,15 +205,7 @@ impl State {
         self.previews
             .iter()
             .filter(|preview| preview.problem.is_none() && !self.import_off.contains(&preview.area))
-            .map(|preview| {
-                let area = preview.area;
-                let mode = if area.replace_allowed() {
-                    self.modes.get(&area).copied().unwrap_or_default()
-                } else {
-                    Mode::Merge
-                };
-                (area, mode)
-            })
+            .map(|preview| (preview.area, preview.area.mode_in(&self.modes)))
             .collect()
     }
 
@@ -303,7 +295,14 @@ impl State {
                     && self.modes.get(&area).copied().unwrap_or_default() != mode
                 {
                     self.modes.insert(area, mode);
-                    self.refresh_preview();
+                    // Only this area's preview changes.
+                    if let Some(loaded) = self.loaded() {
+                        let fresh =
+                            preview::area_preview(&loaded.imported, &loaded.current, area, mode);
+                        if let Some(slot) = self.previews.iter_mut().find(|p| p.area == area) {
+                            *slot = fresh;
+                        }
+                    }
                 }
                 None
             }
