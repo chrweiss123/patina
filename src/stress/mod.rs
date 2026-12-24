@@ -19,6 +19,7 @@
 //! `PATINA_STRESS_REPORT=<file>` appends one JSON line per scenario.
 
 mod blocks;
+mod bookmarks;
 mod broadcast;
 mod draw;
 mod images;
@@ -656,6 +657,7 @@ stress_test!(plugin_load, plugins);
 stress_test!(meter_half_second, meter);
 stress_test!(broadcast_many, broadcast);
 stress_test!(many_blocks, blocks);
+stress_test!(many_bookmarks, bookmarks);
 
 use output::{binary as output_binary, long as output_long, structured as output_structured};
 
