@@ -64,6 +64,7 @@ mod logging;
 mod menu;
 mod meter;
 mod meter_app;
+mod modal;
 mod mouse_report;
 mod notes_app;
 mod notify;
@@ -164,6 +165,7 @@ use config::DEFAULT_FONT_SIZE;
 use divider::{min_pane_size, pane_padding_x, pane_padding_y, pane_spacing, split_grab_margin};
 use i18n::tr;
 use keymap::{Action, Keymap};
+use modal::Modal;
 use panename::{RenameMsg, RenameState};
 use search::{SearchMsg, SearchState};
 use session::{sanitize_title, GridSize, PaneId, Session};
@@ -3144,75 +3146,10 @@ impl App {
                 if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
                     return Task::none();
                 }
-                // The question before protected tabs close is on top of everything.
-                if self.w.pending_close.is_some() {
-                    return self.close_confirm_key(&key, modifiers);
-                }
-                if self.w.pending_group.is_some() {
-                    return self.group_confirm_key(&key, modifiers);
-                }
-                // Input of the settings dialog's own fields (including the Escape that
-                // only leaves a field); nothing for the terminal behind it.
-                if self.settings_here() {
-                    if let Some(dialog) = &mut self.settings_dialog {
-                        if matches!(key, Key::Named(Named::Escape)) {
-                            dialog.leave_field();
-                        }
-                    }
-                    return Task::none();
-                }
-                if self.w.pending_run.is_some() {
-                    return self.run_confirmation_key(&key, modifiers);
-                }
-                if self.w.link_confirm.is_some() {
-                    return self.link_confirmation_key(&key, modifiers);
-                }
-                if self.w.snippet_scope_confirm.is_some() {
-                    return self.snippet_scope_key(&key, modifiers);
-                }
-                if self.w.whats_new.is_some() {
-                    return self.whats_new_key(&key, modifiers);
-                }
-                if self.w.failures.is_some() {
-                    return self.failures_key(&key, modifiers);
-                }
-                // The "Open hosts" dialog: its fields take the keys; Escape (which a text
-                // field captures) still cancels the dialog.
-                if self.w.host_dialog.is_some() {
-                    if matches!(key, Key::Named(Named::Escape)) {
-                        self.w.host_dialog = None;
-                    }
-                    return Task::none();
-                }
-                // The snippet card's fields too: Escape cancels, Enter was theirs (it inserts).
-                if self.w.snippet_card.is_some() {
-                    if matches!(key, Key::Named(Named::Escape)) {
-                        self.w.snippet_card = None;
-                    }
-                    return Task::none();
-                }
-                // So are a broadcast card's (Enter saved already).
-                if self.w.broadcast_card.is_some() {
-                    return self.broadcast_card_key(&key, modifiers);
-                }
-                // Keys the picker's fields took (typing, Escape) never reach a shell.
-                if self.w.picker.is_some() {
-                    return self.picker_key(&key, modifiers, text.as_deref(), true);
-                }
-                if self.w.broadcast_pick.is_some() {
-                    return self.broadcast_pick_key(&key, modifiers, text.as_deref(), true);
-                }
-                if self.pick_click.is_some() {
-                    return self.click_mode_key(&key, modifiers, text.as_deref());
-                }
-                if self.w.palette.is_some() {
-                    return self.palette_key(&key, modifiers, text.as_deref(), true);
-                }
-                if self.w.all_search.is_some() {
-                    return self.all_search_key(&key, modifiers, text.as_deref(), true);
-                }
-                if self.w.pending_paste.is_some() {
-                    return self.paste_confirmation_key(&key, modifiers);
+                // The question, dialog or card on top takes what the text fields captured
+                // (see `modal.rs`).
+                if let Some(modal) = self.top_modal(true) {
+                    return self.modal_key(modal, &key, modifiers, text.as_deref(), true);
                 }
                 // The broadcast menu's own keys still choose and move, should a text field
                 // have kept the focus (its Enter does not send the input line meanwhile).
@@ -3304,23 +3241,10 @@ impl App {
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
-                if self.w.picker.is_some()
-                    || self.w.broadcast_pick.is_some()
-                    || self.w.broadcast_card.is_some()
-                    || self.pick_click.is_some()
-                    || self.w.palette.is_some()
-                    || self.w.all_search.is_some()
-                    || self.w.whats_new.is_some()
-                    || self.w.failures.is_some()
+                if self.any_open(Modal::blocks_paste)
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
                     || self.w.tab_rename.is_some()
-                    || self.w.pending_close.is_some()
-                    || self.w.pending_group.is_some()
-                    || self.w.host_dialog.is_some()
-                    || self.w.snippet_card.is_some()
-                    || self.w.link_confirm.is_some()
-                    || self.w.snippet_scope_confirm.is_some()
                 {
                     return Task::none();
                 }
@@ -3832,18 +3756,7 @@ impl App {
 
     /// Is a dialog or card with buttons open (one that Enter and Space operate)?
     fn dialog_open(&self) -> bool {
-        self.settings_here()
-            || self.w.pending_close.is_some()
-            || self.w.pending_group.is_some()
-            || self.w.host_dialog.is_some()
-            || self.w.snippet_card.is_some()
-            || self.w.broadcast_card.is_some()
-            || self.w.whats_new.is_some()
-            || self.w.failures.is_some()
-            || self.w.link_confirm.is_some()
-            || self.w.snippet_scope_confirm.is_some()
-            || self.w.pending_paste.is_some()
-            || self.w.pending_run.is_some()
+        self.any_open(Modal::is_dialog)
     }
 
     /// Is there a bar with buttons (notices, crash hint, update offer)?
@@ -4104,72 +4017,9 @@ impl App {
         if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
             return Task::none();
         }
-        // The question before protected tabs close is on top: Enter and Escape keep them.
-        if self.w.pending_close.is_some() {
-            return self.close_confirm_key(key, modifiers);
-        }
-        // So is the question before a group action ends connections: Enter and Escape cancel.
-        if self.w.pending_group.is_some() {
-            return self.group_confirm_key(key, modifiers);
-        }
-        if self.settings_here() {
-            return self.dialog_key(key, modifiers, text);
-        }
-        // The live host confirmation is modal: Ctrl+Enter runs, Enter and Escape cancel.
-        if self.w.pending_run.is_some() {
-            return self.run_confirmation_key(key, modifiers);
-        }
-        // So is the question before a program's link is opened: Enter and Escape cancel.
-        if self.w.link_confirm.is_some() {
-            return self.link_confirmation_key(key, modifiers);
-        }
-        // And so is the question before a snippet goes to panes it is not meant for.
-        if self.w.snippet_scope_confirm.is_some() {
-            return self.snippet_scope_key(key, modifiers);
-        }
-        // The "What's new" card is modal too: Esc and Enter close it, the arrow keys scroll it.
-        if self.w.whats_new.is_some() {
-            return self.whats_new_key(key, modifiers);
-        }
-        // So is the overview of failed connections: Esc closes it.
-        if self.w.failures.is_some() {
-            return self.failures_key(key, modifiers);
-        }
-        if self.w.host_dialog.is_some() {
-            return self.host_dialog_key(key, modifiers);
-        }
-        // The snippet card is modal too: Enter or Ctrl+Enter inserts, Escape cancels.
-        if self.w.snippet_card.is_some() {
-            return self.snippet_card_key(key, modifiers);
-        }
-        // And a broadcast card: Escape cancels, Tab moves between its fields.
-        if self.w.broadcast_card.is_some() {
-            return self.broadcast_card_key(key, modifiers);
-        }
-        // Click mode of the broadcast selection: Enter applies, Escape cancels, the tabs can
-        // be switched; no key reaches a shell.
-        if self.pick_click.is_some() {
-            return self.click_mode_key(key, modifiers, text);
-        }
-        // The host picker is modal as well: nothing reaches a shell.
-        if self.w.picker.is_some() {
-            return self.picker_key(key, modifiers, text, false);
-        }
-        // So is the card that chooses the panes of a broadcast.
-        if self.w.broadcast_pick.is_some() {
-            return self.broadcast_pick_key(key, modifiers, text, false);
-        }
-        // So is the command palette.
-        if self.w.palette.is_some() {
-            return self.palette_key(key, modifiers, text, false);
-        }
-        // And the search in all panes.
-        if self.w.all_search.is_some() {
-            return self.all_search_key(key, modifiers, text, false);
-        }
-        // The paste confirmation is modal: Enter pastes, Escape cancels, nothing else counts.
-        if self.w.pending_paste.is_some() {
-            return self.paste_confirmation_key(key, modifiers);
+        // A question, dialog or card takes every key (see `modal.rs`): nothing reaches a shell.
+        if let Some(modal) = self.top_modal(false) {
+            return self.modal_key(modal, key, modifiers, text, false);
         }
         // The bars have the keyboard focus (Ctrl+Shift+N): Tab moves, Enter presses, Escape leaves.
         if self.w.bar_focus.is_some() {
@@ -8437,9 +8287,9 @@ impl App {
         plugin: Option<&str>,
     ) -> Task<Message> {
         // Another question is open: one at a time.
-        if self.w.pending_run.is_some()
-            || self.w.pending_paste.is_some()
-            || self.w.snippet_scope_confirm.is_some()
+        if [Modal::RunConfirm, Modal::PasteConfirm, Modal::SnippetScope]
+            .into_iter()
+            .any(|modal| self.is_open(modal))
         {
             return Task::none();
         }
@@ -9039,39 +8889,18 @@ impl App {
     fn open_overlays(&self) -> Vec<anim::Key> {
         use anim::Key;
         let mut keys = Vec::new();
-        let flags = [
-            (
-                self.w.menu.is_some()
-                    || self.w.profile_menu.is_some()
-                    || self.w.broadcast_menu.is_some()
-                    || self.w.tab_menu.is_some(),
-                Key::Menu,
-            ),
-            (self.w.pending_close.is_some(), Key::CloseConfirm),
-            (self.w.pending_group.is_some(), Key::GroupConfirm),
-            (self.w.pending_paste.is_some(), Key::PasteConfirm),
-            (self.w.pending_run.is_some(), Key::RunConfirm),
-            (self.w.link_confirm.is_some(), Key::LinkConfirm),
-            (
-                self.w.snippet_scope_confirm.is_some(),
-                Key::SnippetScopeConfirm,
-            ),
-            (self.w.host_dialog.is_some(), Key::HostDialog),
-            (self.w.snippet_card.is_some(), Key::SnippetCard),
-            (self.w.picker.is_some(), Key::Picker),
-            (self.w.broadcast_pick.is_some(), Key::BroadcastPick),
-            (self.w.broadcast_card.is_some(), Key::BroadcastCard),
-            (self.w.palette.is_some(), Key::Palette),
-            (self.w.all_search.is_some(), Key::AllSearch),
-            (self.w.whats_new.is_some(), Key::WhatsNew),
-            (self.w.failures.is_some(), Key::Failures),
-            (self.settings_here(), Key::Settings),
-        ];
+        if self.w.menu.is_some()
+            || self.w.profile_menu.is_some()
+            || self.w.broadcast_menu.is_some()
+            || self.w.tab_menu.is_some()
+        {
+            keys.push(Key::Menu);
+        }
         keys.extend(
-            flags
+            Modal::KEY_ORDER
                 .into_iter()
-                .filter(|(open, _)| *open)
-                .map(|(_, key)| key),
+                .filter(|modal| self.is_open(*modal))
+                .filter_map(Modal::anim_key),
         );
         keys.extend(
             self.tab()

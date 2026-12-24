@@ -7,6 +7,7 @@ use std::time::Duration;
 use iced::{Element, Point, Size, Task, Theme};
 
 use crate::i18n::{self, tr};
+use crate::modal::Modal;
 use crate::session::PaneId;
 use crate::titlebar::{self, TabId};
 use crate::{
@@ -847,12 +848,8 @@ impl App {
     /// fields behind it stay without the focus (what is typed must not land there): only the
     /// field of the card itself, if it has one.
     pub(crate) fn refocus_target(&self) -> Option<iced::widget::Id> {
-        let modal = self.dialog_open()
-            || self.w.picker.is_some()
-            || self.w.broadcast_pick.is_some()
-            || self.w.palette.is_some()
-            || self.w.all_search.is_some();
-        if modal {
+        // Every one but click mode, which has no field.
+        if self.any_open(|modal| modal != Modal::ClickMode) {
             return self.search_focus_target();
         }
         self.open_field()
