@@ -1717,7 +1717,9 @@ needs "I trust this plugin", and every right is confirmed again. The review
 names the rights, servers and channels the other computer allowed. Only rights
 that are on by default and were granted on the other computer start switched
 on; `screen.read` and `pane.send` always start off, and so does every server
-(network access is approved again, server by server). Of the channels of
+(network access is approved again, server by server), except for an update
+signed with the installed version's key: servers approved here and on the
+other computer stay on. Of the channels of
 other plugins, those it was allowed to read there start switched on. API
 tokens are never exported: they stay in the keyring of each computer. "Cancel" leaves a plugin out,
 and the next one follows. Opening another plugin file for review meanwhile
