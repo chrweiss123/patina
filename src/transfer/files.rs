@@ -540,8 +540,9 @@ pub struct Applied {
     pub plugins: Vec<PluginImport>,
     /// The areas imported.
     pub areas: Vec<Area>,
-    /// The backup of what the import changed.
-    pub backup: PathBuf,
+    /// The backup of what the import changed; `None` when it changed nothing a backup holds
+    /// (only plugins, which go to the install review).
+    pub backup: Option<PathBuf>,
     /// The full copy of `config.toml` next to it (with the settings of this device and the
     /// environment variables of the profiles), when the settings were imported.
     pub config_copy: Option<PathBuf>,
@@ -740,7 +741,7 @@ fn prune(dir: &Path, ending: &str, written: &Path) {
 }
 
 /// Imports the chosen areas: first a backup of what they change (into `backups`; without it
-/// nothing is changed), with a full copy of `config.toml` when the settings are imported (the
+/// nothing is changed; none when only plugins are chosen), with a full copy of `config.toml` when the settings are imported (the
 /// backup, an export file, never holds the settings of this device and the profiles'
 /// environment variables). Then the merge against the state as it is now, then the color
 /// scheme files and the host lists are written: only over files the backup holds. The settings
@@ -770,19 +771,28 @@ pub fn apply(
         .copied()
         .filter(|area| *area != Area::Plugins)
         .collect();
-    let backups = backups.ok_or_else(|| stopped(tr("there is no folder for it")))?;
-    let collected =
-        gather(&saved, sources, now, Purpose::Backup).map_err(|error| stopped(&error))?;
-    let bytes =
-        encode(&collected.bundle, bundle::MAX_EXPORT_BYTES).map_err(|error| stopped(&error))?;
-    let backup = write_backup(backups, &bytes, now).map_err(|error| stopped(&error.to_string()))?;
-    let config_copy = if saved.contains(&Area::Settings) {
-        let text = crate::config::serialize(&sources.settings);
-        let copy =
-            write_config_copy(&backup, &text).map_err(|error| stopped(&error.to_string()))?;
-        Some(copy)
+    // Plugins only go to the install review: an import of nothing else changes nothing a backup
+    // could bring back, so it writes none (an empty one would also push a real one out).
+    let (backup, held_themes) = if saved.is_empty() {
+        (None, Vec::new())
     } else {
-        None
+        let backups = backups.ok_or_else(|| stopped(tr("there is no folder for it")))?;
+        let collected =
+            gather(&saved, sources, now, Purpose::Backup).map_err(|error| stopped(&error))?;
+        let bytes =
+            encode(&collected.bundle, bundle::MAX_EXPORT_BYTES).map_err(|error| stopped(&error))?;
+        let backup =
+            write_backup(backups, &bytes, now).map_err(|error| stopped(&error.to_string()))?;
+        (Some(backup), collected.held_themes)
+    };
+    let config_copy = match &backup {
+        Some(backup) if saved.contains(&Area::Settings) => {
+            let text = crate::config::serialize(&sources.settings);
+            let copy =
+                write_config_copy(backup, &text).map_err(|error| stopped(&error.to_string()))?;
+            Some(copy)
+        }
+        _ => None,
     };
     // The state as it is now: the files may have changed while the preview was shown.
     let (current, problems) = current(sources);
@@ -803,7 +813,7 @@ pub fn apply(
         // Patina cannot use as a color scheme (a typo in a hand edit, a link, past the first
         // 32, a second file of a stem) stays as it is: the merge leaves those out already;
         // this is the last guard (the folder may have changed since).
-        let held: HashSet<&str> = collected.held_themes.iter().map(String::as_str).collect();
+        let held: HashSet<&str> = held_themes.iter().map(String::as_str).collect();
         let not_held = |file: &str| {
             fill(
                 tr("{file} was not changed: the backup before the import does not hold it."),
@@ -1153,7 +1163,8 @@ mod tests {
             // Replace also removes the usable local files the export does not have.
             assert_eq!(themes.join("good.toml").exists(), how == Mode::Merge);
             // The backup holds what was replaced or removed.
-            let backup = bundle::read(&fs::read(&applied.backup).unwrap()).unwrap();
+            let backup =
+                bundle::read(&fs::read(applied.backup.as_ref().unwrap()).unwrap()).unwrap();
             let mut stems: Vec<&str> = backup
                 .themes
                 .iter()
@@ -1218,8 +1229,9 @@ mod tests {
         assert_eq!(names, ["Web", "Home", "Home and web"]);
         assert_eq!(written[0].hosts, ["web1"]);
         assert_eq!(mode(&path), 0o600);
-        let backup =
-            Imported::from_bundle(bundle::read(&fs::read(&applied.backup).unwrap()).unwrap());
+        let backup = Imported::from_bundle(
+            bundle::read(&fs::read(applied.backup.as_ref().unwrap()).unwrap()).unwrap(),
+        );
         assert_eq!(
             backup.selections.unwrap(),
             [
@@ -1297,7 +1309,7 @@ mod tests {
         assert_eq!(read.appearance.font_size, 21.0);
         // "nas" is in a shared list now; the backup still has its note, so "Replace" with it
         // brings the note back.
-        let backup = bundle::read(&fs::read(&applied.backup).unwrap()).unwrap();
+        let backup = bundle::read(&fs::read(applied.backup.as_ref().unwrap()).unwrap()).unwrap();
         let backup = Imported::from_bundle(backup);
         let held = backup.hosts.expect("the host lists");
         assert!(held.lists.is_empty());
@@ -1389,6 +1401,47 @@ mod tests {
             plugins[0].granted,
             [Right::Hosts].into_iter().collect::<BTreeSet<_>>()
         );
+    }
+
+    #[test]
+    fn an_import_of_plugins_only_writes_no_backup() {
+        let data = TempDir::missing("data");
+        let bytes = fixtures::signed(&fixtures::signature_a());
+        let review = install::inspect_bytes(&bytes, Path::new("/x.patina-plugin"), &data).unwrap();
+        install::commit(&review, &[Right::Hosts].into_iter().collect(), &data, 100).unwrap();
+        let mut sources = sources();
+        sources.data = Some(data.0.clone());
+        let plugins: BTreeSet<Area> = [Area::Plugins].into_iter().collect();
+        let collected = collect(&plugins, &sources, 1).unwrap();
+        let encoded = encode(&collected.bundle, bundle::MAX_EXPORT_BYTES).unwrap();
+        let imported = Imported::from_bundle(bundle::read(&encoded).unwrap());
+        // Another device, without the plugin, with as many backups as are kept.
+        let other = TempDir::missing("other");
+        sources.data = Some(other.0.clone());
+        let dir = TempDir::new();
+        let backups = dir.0.join("backups");
+        let kept: Vec<PathBuf> = (0..KEEP_BACKUPS as u64)
+            .map(|n| write_backup(&backups, b"real", 1_766_400_000 + n).unwrap())
+            .collect();
+        let choices = [(Area::Plugins, Mode::Merge)].into_iter().collect();
+        let applied = apply(&imported, &choices, &sources, Some(&backups), 1_766_500_000).unwrap();
+        assert_eq!(applied.backup, None);
+        assert_eq!(applied.config_copy, None);
+        assert_eq!(applied.areas, [Area::Plugins]);
+        assert_eq!(applied.plugins.len(), 1);
+        assert_eq!(applied.plugins[0].name, "demo");
+        // The backups there are stay, and no other file was added.
+        let mut names: Vec<PathBuf> = fs::read_dir(&backups)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        names.sort();
+        assert_eq!(names, kept);
+        assert!(kept.iter().all(|path| fs::read(path).unwrap() == b"real"));
+        // Nor does it need the folder: it holds nothing of this device.
+        let applied = apply(&imported, &choices, &sources, None, 1_766_500_001).unwrap();
+        assert_eq!(applied.backup, None);
+        assert_eq!(applied.plugins.len(), 1);
     }
 
     #[test]

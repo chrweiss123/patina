@@ -195,6 +195,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Imported: {areas}. The previous state was saved as {path}; import that file with “Replace” to go back.",
         "Importiert: {areas}. Der vorherige Stand wurde als {path} gesichert; importiere diese Datei mit „Ersetzen“, um zurückzugehen.",
     ),
+    ("Imported: {areas}.", "Importiert: {areas}."),
     (
         "There is no file for host lists here.",
         "Hier gibt es keine Datei für Hostlisten.",

@@ -16,7 +16,9 @@
 //! Like bash's `ignorespace`, a command that starts with a space is never kept; nor is an
 //! empty one or one longer than 4096 characters, nor a line sent while one of its panes waits
 //! for a password (it is the password: see [`asks_secret`] and `Session::echo_hidden`). A command sent to the same panes again
-//! right after itself replaces its older entry. Turning the setting off deletes the file.
+//! right after itself replaces its older entry. Turning the setting off deletes the file;
+//! turning it on merges a file still there (one a config file with problems kept) with the
+//! memory.
 //! The file holds only as many of the newest entries as fit into its size limit (the
 //! memory may keep more), so it can always be read again.
 
@@ -197,6 +199,71 @@ fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
+/// The entries of the file (newest first, at most `FILE_ENTRIES`; none when there is no
+/// file), read with the size limit.
+fn read_file(path: &Path) -> Result<Vec<Entry>, String> {
+    let text = match crate::config::read_bounded(path, MAX_FILE_BYTES) {
+        Ok(None) => return Ok(Vec::new()),
+        Ok(Some(text)) => text,
+        Err(err) => return Err(err.to_string()),
+    };
+    let (entries, dropped) = parse(&text)?;
+    if dropped > 0 {
+        log::warn!("{dropped} entries of the broadcast history file were left out");
+    }
+    Ok(entries)
+}
+
+/// The history kept now (`newer`) together with the entries of the file (`older`), both newest
+/// first: by their time (on the same second the kept ones first), an entry both have once, and
+/// a command to the same panes right after itself once (the newer one), as
+/// [`History::record`] keeps them. The file usually holds what was kept before the file was
+/// switched off, and the memory those of them it still has.
+fn merged(newer: Vec<Entry>, older: Vec<Entry>) -> Vec<Entry> {
+    let key = |entry: &Entry| {
+        (
+            entry.at,
+            entry.command.clone(),
+            entry.hosts.clone(),
+            entry.panes,
+        )
+    };
+    let mut both: std::collections::HashMap<_, usize> = std::collections::HashMap::new();
+    for entry in &newer {
+        *both.entry(key(entry)).or_default() += 1;
+    }
+    let older: Vec<Entry> = older
+        .into_iter()
+        .filter(|entry| match both.get_mut(&key(entry)) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect();
+    let mut out: Vec<Entry> = Vec::with_capacity(newer.len() + older.len());
+    let (mut newer, mut older) = (newer.into_iter().peekable(), older.into_iter().peekable());
+    loop {
+        let next = match (newer.peek(), older.peek()) {
+            (Some(a), Some(b)) if a.at >= b.at => newer.next(),
+            (Some(_), Some(_)) => older.next(),
+            (Some(_), None) => newer.next(),
+            (None, _) => older.next(),
+        };
+        let Some(entry) = next else {
+            break;
+        };
+        let repeat = out
+            .last()
+            .is_some_and(|last| last.command == entry.command && last.hosts == entry.hosts);
+        if !repeat {
+            out.push(entry);
+        }
+    }
+    out
+}
+
 /// The history of the running program, with its file when the setting asks for one.
 #[derive(Debug, Default)]
 pub struct History {
@@ -235,16 +302,8 @@ impl History {
             }
             return (history, notices);
         }
-        let loaded = match crate::config::read_bounded(&path, MAX_FILE_BYTES) {
-            Ok(None) => return (history, notices),
-            Ok(Some(text)) => parse(&text),
-            Err(err) => Err(err.to_string()),
-        };
-        match loaded {
-            Ok((entries, dropped)) => {
-                if dropped > 0 {
-                    log::warn!("{dropped} entries of the broadcast history file were left out");
-                }
+        match read_file(&path) {
+            Ok(entries) => {
                 for entry in entries {
                     history.push_back(entry);
                 }
@@ -354,10 +413,14 @@ impl History {
         }
     }
 
-    /// Switches the file on (it gets the entries kept now) or off (the memory keeps the 100
-    /// newest, and the file is deleted when `tidy`). Like [`History::open`]: off without
-    /// `tidy` comes from a changed config file with problems, whose default "off" must not cost
-    /// a history the user chose to keep; it only stops writing.
+    /// Switches the file on or off. On: the entries of a file left from before (kept when the
+    /// file was switched off without `tidy`, or not read at start) are merged with the entries
+    /// kept now, and the file gets them all (at most `FILE_ENTRIES`). A file that cannot be
+    /// read is left as it is for now, with a notice; as after [`History::open`], the next
+    /// command replaces it. Off: the memory keeps the 100 newest, and the file is deleted when
+    /// `tidy`. Like [`History::open`]: off without `tidy` comes from a changed config file with
+    /// problems, whose default "off" must not cost a history the user chose to keep; it only
+    /// stops writing.
     pub fn set_file(&mut self, on: bool, tidy: bool) -> Option<String> {
         if on == self.file {
             return None;
@@ -365,13 +428,40 @@ impl History {
         self.file = on;
         self.failed = false;
         if on {
-            return self.save();
+            let path = self.path.clone()?;
+            return match read_file(&path) {
+                Ok(older) => {
+                    self.take_merged(older);
+                    self.save()
+                }
+                Err(err) => Some(fill(
+                    tr("The broadcast history file could not be read; it stays as it is until the next command replaces it: {error}"),
+                    &[("error", &err)],
+                )),
+            };
         }
         self.entries.truncate(self.cap());
         if !tidy {
             return None;
         }
         self.delete_file()
+    }
+
+    /// Keeps the entries kept now merged with `older` (the file's), at most [`History::cap`],
+    /// each with a new number (the newest has the highest, as [`History::record`] numbers them;
+    /// a number is never given twice, so a menu still open finds nothing rather than another
+    /// entry).
+    fn take_merged(&mut self, older: Vec<Entry>) {
+        if older.is_empty() {
+            return;
+        }
+        let newer: Vec<Entry> = self.entries.drain(..).collect();
+        let mut entries = merged(newer, older);
+        entries.truncate(self.cap());
+        for entry in entries.iter_mut().rev() {
+            entry.seq = self.next_seq();
+        }
+        self.entries = entries.into();
     }
 
     /// Forgets every entry, and deletes the file.
@@ -580,6 +670,116 @@ mod tests {
         let (history, _) = History::open(Some(path.clone()), false, true);
         assert!(history.is_empty());
         assert!(!path.exists());
+    }
+
+    /// The commands of the file, newest first.
+    fn file_commands(path: &Path) -> Vec<String> {
+        let text = std::fs::read_to_string(path).unwrap();
+        parse(&text)
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|entry| entry.command)
+            .collect()
+    }
+
+    /// Every entry has its own number, the newest the highest.
+    fn numbered_newest_first(history: &History) -> bool {
+        let seqs: Vec<u64> = history.entries().map(|entry| entry.seq).collect();
+        seqs.windows(2).all(|pair| pair[0] > pair[1])
+    }
+
+    #[test]
+    fn switching_the_file_on_keeps_a_file_not_read_at_start() {
+        let dir = TempDir::new();
+        let path = dir.path().join(FILE_NAME);
+        let (mut before, _) = History::open(Some(path.clone()), true, true);
+        for (at, command) in [(1, "a"), (2, "b"), (3, "c")] {
+            before.record(at, command, hosts(&["web01"]), 1);
+        }
+        // The config file had a problem at start: "off" by default, the file kept, not read.
+        let (mut history, notices) = History::open(Some(path.clone()), false, false);
+        assert!(notices.is_empty() && history.is_empty());
+        history.record(10, "new", hosts(&["web01"]), 1);
+        assert_eq!(file_commands(&path), ["c", "b", "a"]);
+        // The config file is fixed: the file keeps its entries, and gets the new one.
+        assert_eq!(history.set_file(true, true), None);
+        assert_eq!(commands(&history), ["new", "c", "b", "a"]);
+        assert_eq!(file_commands(&path), ["new", "c", "b", "a"]);
+        assert!(numbered_newest_first(&history));
+        let (again, _) = History::open(Some(path.clone()), true, true);
+        assert_eq!(commands(&again), ["new", "c", "b", "a"]);
+        // Without a file there is nothing to merge: the memory is written as it is.
+        let missing = dir.path().join("missing").join(FILE_NAME);
+        let (mut history, _) = History::open(Some(missing.clone()), false, true);
+        history.record(1, "only", hosts(&["web01"]), 1);
+        assert_eq!(history.set_file(true, true), None);
+        assert_eq!(file_commands(&missing), ["only"]);
+    }
+
+    #[test]
+    fn switching_the_file_on_again_brings_back_what_the_memory_cut() {
+        let dir = TempDir::new();
+        let path = dir.path().join(FILE_NAME);
+        let (mut history, _) = History::open(Some(path.clone()), true, true);
+        let count = MEMORY_ENTRIES + 50;
+        for n in 0..count {
+            history.record(n as u64, &format!("cmd {n}"), hosts(&["web01"]), 1);
+        }
+        // A config file with problems: "off" only stops writing; the memory keeps the 100
+        // newest, the file all of them.
+        assert_eq!(history.set_file(false, false), None);
+        assert_eq!(history.len(), MEMORY_ENTRIES);
+        assert_eq!(file_commands(&path).len(), count);
+        // Meanwhile: the newest command again (one entry, the newer one), and a new one.
+        history.record(1000, &format!("cmd {}", count - 1), hosts(&["web01"]), 1);
+        history.record(1001, "new", hosts(&["web01"]), 1);
+        assert_eq!(history.len(), MEMORY_ENTRIES);
+        assert_eq!(commands(&history).last().unwrap(), "cmd 51");
+        // On again: all of them are back, each once, newest first, the new ones on top.
+        assert_eq!(history.set_file(true, true), None);
+        let mut want = vec!["new".to_owned()];
+        want.extend((0..count).rev().map(|n| format!("cmd {n}")));
+        assert_eq!(commands(&history), want);
+        assert_eq!(history.entries().nth(1).unwrap().at, 1000);
+        assert_eq!(file_commands(&path), want);
+        assert!(numbered_newest_first(&history));
+        // At most as many as the file keeps.
+        assert_eq!(history.set_file(false, false), None);
+        for n in 0..FILE_ENTRIES {
+            history.record(2000 + n as u64, &format!("more {n}"), hosts(&["web01"]), 1);
+        }
+        assert_eq!(history.set_file(true, true), None);
+        assert_eq!(history.len(), FILE_ENTRIES);
+        assert_eq!(file_commands(&path), commands(&history));
+        // The newest: the 100 the memory kept of the new ones, then those of the file.
+        let kept = commands(&history);
+        assert_eq!(kept[0], format!("more {}", FILE_ENTRIES - 1));
+        assert_eq!(
+            kept[MEMORY_ENTRIES - 1],
+            format!("more {}", FILE_ENTRIES - MEMORY_ENTRIES)
+        );
+        assert_eq!(kept[MEMORY_ENTRIES], "new");
+        assert_eq!(kept[FILE_ENTRIES - 1], "cmd 51");
+    }
+
+    #[test]
+    fn switching_the_file_on_leaves_a_file_it_cannot_read() {
+        let dir = TempDir::new();
+        let path = dir.path().join(FILE_NAME);
+        let broken = "{\"version\": 1, \"entries\": [secret";
+        std::fs::write(&path, broken).unwrap();
+        let (mut history, _) = History::open(Some(path.clone()), false, false);
+        history.record(1, "w", hosts(&["web01"]), 1);
+        // A notice (without the file's content); the file stays as it is, the memory too.
+        let notice = history.set_file(true, true).expect("a notice");
+        assert!(!notice.contains("secret"), "{notice}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        assert_eq!(commands(&history), ["w"]);
+        // The setting is on: as after a start with such a file, the next command replaces it.
+        assert_eq!(history.cap(), FILE_ENTRIES);
+        history.record(2, "df", hosts(&["web01"]), 1);
+        assert_eq!(file_commands(&path), ["df", "w"]);
     }
 
     #[test]

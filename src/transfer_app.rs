@@ -243,13 +243,15 @@ impl App {
         if applied.selections.is_some() {
             self.reload_selections();
         }
-        let summary = fill(
-            tr("Imported: {areas}. The previous state was saved as {path}; import that file with “Replace” to go back."),
-            &[
-                ("areas", &area_names(&applied.areas)),
-                ("path", &files::shown(&applied.backup)),
-            ],
-        );
+        let areas = area_names(&applied.areas);
+        // Only plugins: nothing was backed up, there is no state to go back to.
+        let summary = match &applied.backup {
+            Some(backup) => fill(
+                tr("Imported: {areas}. The previous state was saved as {path}; import that file with “Replace” to go back."),
+                &[("areas", &areas), ("path", &files::shown(backup))],
+            ),
+            None => fill(tr("Imported: {areas}."), &[("areas", &areas)]),
+        };
         let mut lines = vec![summary];
         // The backup never holds what belongs to this device; the copy of config.toml does.
         if let Some(copy) = &applied.config_copy {
@@ -496,7 +498,7 @@ mod tests {
             app.transfer.backups.as_deref(),
             1_766_500_000,
         );
-        let backup = applied.as_ref().unwrap().backup.clone();
+        let backup = applied.as_ref().unwrap().backup.clone().expect("a backup");
         let _ = app.update(Message::Transfer(Msg::Imported(Arc::new(applied))));
         assert!(!app.transfer.page.importing && app.transfer.page.loaded.is_none());
         // The snippets were replaced.
@@ -582,7 +584,8 @@ mod tests {
             themes: false,
             plugins,
             areas: vec![Area::Plugins],
-            backup: file.with_file_name("before-import-1.patina-export"),
+            // Only plugins: nothing to back up.
+            backup: None,
             config_copy: None,
             notices: Vec::new(),
         };
@@ -631,6 +634,19 @@ mod tests {
         );
         let beta = plugin_import("beta", &["snippets", "status"], &[Right::Snippets]);
         imported_plugins(&mut app, &file, vec![alpha.clone(), beta.clone()]);
+        // Nothing was backed up: the summary names no file to go back with.
+        let lines = app.transfer.page.imported.clone().expect("the summary");
+        assert_eq!(
+            lines[0],
+            fill(
+                tr("Imported: {areas}."),
+                &[("areas", Area::Plugins.label())]
+            )
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("before-import-")),
+            "{lines:?}"
+        );
         // The settings show the Plugins page; the first plugin is read for its review.
         let dialog = app.settings_dialog.as_ref().expect("the dialog");
         assert_eq!(dialog.category, settings_ui::Category::Plugins);
