@@ -14,8 +14,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Shell", "Shell"),
     ("Shell integration", "Shell-Integration"),
     (
-        "Marks prompts and commands in new bash, zsh and fish panes (separators, exit marker, duration; jump with Ctrl+Shift+Up/Down). Only plain local shells are set up; applies to new panes.",
-        "Markiert Prompts und Befehle in neuen bash-, zsh- und fish-Panes (Trennlinien, Exit-Markierung, Dauer; Sprung mit Strg+Umschalt+Hoch/Runter). Nur einfache lokale Shells werden eingerichtet; gilt für neue Panes.",
+        "Marks prompts and commands in new bash, zsh and fish panes (separators, red mark for failed commands, header with time, duration and exit code; jump with Ctrl+Shift+Up/Down, to failed commands with Shift+Alt+Up/Down). Only plain local shells are set up; applies to new panes.",
+        "Markiert Prompts und Befehle in neuen bash-, zsh- und fish-Panes (Trennlinien, rote Markierung für fehlgeschlagene Befehle, Kopfzeile mit Zeit, Dauer und Exit-Code; Sprung mit Strg+Umschalt+Hoch/Runter, zu fehlgeschlagenen Befehlen mit Umschalt+Alt+Hoch/Runter). Nur einfache lokale Shells werden eingerichtet; gilt für neue Panes.",
     ),
     ("Notifications", "Benachrichtigungen"),
     ("Notify when long commands finish", "Bei langen Befehlen benachrichtigen"),

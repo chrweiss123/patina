@@ -1402,7 +1402,7 @@ pub fn terminal<'a>(
                 setting(
                     tr("Shell integration").to_owned(),
                     Some(
-                        tr("Marks prompts and commands in new bash, zsh and fish panes (separators, exit marker, duration; jump with Ctrl+Shift+Up/Down). Only plain local shells are set up; applies to new panes.")
+                        tr("Marks prompts and commands in new bash, zsh and fish panes (separators, red mark for failed commands, header with time, duration and exit code; jump with Ctrl+Shift+Up/Down, to failed commands with Shift+Alt+Up/Down). Only plain local shells are set up; applies to new panes.")
                             .to_owned(),
                     ),
                     switch(settings.shell.integration, Change::ShellIntegration),
@@ -1410,7 +1410,7 @@ pub fn terminal<'a>(
                 setting(
                     tr("Highlight user@host in the prompt").to_owned(),
                     Some(
-                        tr("Colours user@host in the prompt in bold (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts.")
+                        tr("Colours user@host in the prompt in bold (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts. Without the shell integration (ssh, other shells) it also estimates where commands start and end; such blocks are marked as estimated.")
                             .to_owned(),
                     ),
                     switch(

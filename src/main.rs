@@ -4,6 +4,7 @@
 mod allsearch;
 mod anim;
 mod blocks;
+mod blocks_app;
 mod boxdraw;
 mod broadcast;
 mod broadcast_app;
@@ -481,6 +482,8 @@ struct Pane {
     /// end is the next prompt (see `done_notice.rs`). Such a pane's prompt is followed in a
     /// hidden tab too.
     done_watch: Option<done_notice::Watch>,
+    /// Its command blocks' state in the app (guessed blocks, see `blocks_app.rs`).
+    blocks: blocks_app::PaneBlocks,
     /// Window position of the drawing area's top-left corner, set when it is drawn (`None`:
     /// not drawn yet). The keyboard opens the context menu at the text cursor from it.
     origin: std::cell::Cell<Option<iced::Point>>,
@@ -3038,7 +3041,7 @@ impl App {
                         // (A pane that waits for a command's end follows it in a hidden tab
                         // too, see `done_notice.rs`.)
                         if show_user_host {
-                            if index == self.w.active || pane.done_watch.is_some() {
+                            if index == self.w.active || pane.follows_prompt_hidden() {
                                 pane.follow_prompt(maximised, metrics);
                             } else {
                                 pane.prompt_due = true;
@@ -3279,6 +3282,11 @@ impl App {
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
+                // A guessed block's end is no report of the shell: the watch of the done
+                // notice reports such commands (no second notice, no desktop notification).
+                if info.block.estimated {
+                    return Task::none();
+                }
                 if let Some(duration) = info.duration {
                     let ended = done_notice::Ended {
                         exit: info.exit,
@@ -5904,7 +5912,7 @@ impl App {
             && self.windows().any(|win| {
                 win.tabs.iter().enumerate().any(|(index, tab)| {
                     tab.panes.iter().any(|(_, pane)| {
-                        pane.prompt_due && (index == win.active || pane.done_watch.is_some())
+                        pane.prompt_due && (index == win.active || pane.follows_prompt_hidden())
                     })
                 })
             })
@@ -6065,7 +6073,7 @@ impl App {
             for (index, tab) in win.tabs.iter_mut().enumerate() {
                 let maximised = tab.panes.maximized();
                 for (handle, pane) in tab.panes.iter_mut() {
-                    if pane.prompt_due && (index == active || pane.done_watch.is_some()) {
+                    if pane.prompt_due && (index == active || pane.follows_prompt_hidden()) {
                         pane.follow_prompt(maximised == Some(*handle), metrics);
                         if let Some(duration) = pane.prompt_back(now) {
                             ended.push((pane.id, duration));
@@ -6957,17 +6965,10 @@ impl App {
             {
                 pane.line.reset();
             } else {
-                pane.line.feed(&data);
-                // At a prompt that waits, a watch left from an earlier command is replaced; at
-                // a marked prompt the shell integration reports the end itself.
-                if watch_prompts && data.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
-                    if pane.prompt.at_marked_prompt() {
-                        pane.done_watch = None;
-                    } else if let Some(watch) =
-                        done_notice::Watch::start(pane.prompt.unmarked_prompt(), now)
-                    {
-                        pane.done_watch = Some(watch);
-                    }
+                let uncertain = pane.line.uncertain();
+                let submitted = pane.line.feed(&data);
+                if data.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+                    pane.enter_pressed(submitted.as_deref(), uncertain, watch_prompts, now);
                 }
             }
             pane.session.scroll_to_bottom();
@@ -7281,6 +7282,7 @@ impl App {
                     let had_strip = pane.has_strip(shown);
                     pane.prompt.clear();
                     pane.done_watch = None;
+                    pane.blocks.estimating = false;
                     if had_strip != pane.has_strip(shown) {
                         pane.strip_changed(had_strip, shown, metrics);
                     }
@@ -7632,6 +7634,7 @@ impl App {
         pane.prompt.forget_session();
         pane.prompt_due = false;
         pane.done_watch = None;
+        pane.blocks = blocks_app::PaneBlocks::default();
         pane.title.clear();
         pane.connection = None;
         pane.cache.clear();
@@ -9269,6 +9272,7 @@ impl Pane {
             prompt: userhost::Tracker::default(),
             prompt_due: false,
             done_watch: None,
+            blocks: blocks_app::PaneBlocks::default(),
             origin: std::cell::Cell::new(None),
             bell_at: None,
             progress: None,
@@ -9351,7 +9355,16 @@ impl Pane {
             return false;
         };
         self.prompt_due = false;
-        self.prompt.refresh(&term, self.session.blocks())
+        let before = self.prompt.prompt_count();
+        let changed = self.prompt.refresh(&term, self.session.blocks());
+        blocks_app::prompt_looked_at(
+            &mut self.blocks,
+            &self.prompt,
+            self.session.blocks(),
+            &term,
+            before,
+        );
+        changed
     }
 
     /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(maximised)`

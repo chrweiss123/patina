@@ -96,10 +96,13 @@ pub struct Block {
     pub started_wall: Option<SystemTime>,
     /// When the command ended (`D`).
     pub finished_at: Option<Instant>,
+    /// Found without the shell integration: guessed from a `user@host` prompt at the
+    /// cursor and Enter (see [`Blocks::record_estimated`]). The exit code is never known.
+    pub estimated: bool,
 }
 
 impl Block {
-    fn new(id: BlockId, prompt_line: i64, prompt_col: usize) -> Self {
+    fn new(id: BlockId, prompt_line: i64, prompt_col: usize, estimated: bool) -> Self {
         Self {
             id,
             prompt_line,
@@ -111,6 +114,7 @@ impl Block {
             started_at: None,
             started_wall: None,
             finished_at: None,
+            estimated,
         }
     }
 
@@ -170,6 +174,15 @@ impl Block {
             |end| end - 1,
         )
     }
+}
+
+/// What the prompt detection without the shell integration saw (see [`Blocks::record_estimated`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Estimate {
+    /// A new prompt waits at the cursor.
+    Prompt,
+    /// Enter at that prompt: the typed command starts.
+    Command,
 }
 
 /// The newest prompt while it waits for a command (see [`Blocks::open_prompt`]), in grid lines.
@@ -321,55 +334,25 @@ impl Blocks {
         }
         self.sync(term);
         let cursor = term.grid().cursor.point;
-        let mut line = self.tracker.scrolled + i64::from(cursor.line.0);
+        let line = self.tracker.scrolled + i64::from(cursor.line.0);
         let col = cursor.column.0;
-        if mark == Mark::PromptStart {
-            // A prompt that is redrawn (resize, a multi-line prompt repainted, clear-screen)
-            // replaces the one still waiting for a command, and only the blocks it lies
-            // above are given up: the screen was cleared or redrawn under them.
-            let before = self.list.len();
-            if self
-                .list
-                .back()
-                .is_some_and(|block| block.state() == State::Prompt)
-            {
-                self.list.pop_back();
-            }
-            while self
-                .list
-                .back()
-                .is_some_and(|block| block.prompt_line >= line || block.last_line() > line)
-            {
-                self.list.pop_back();
-            }
-            if self.list.is_empty() {
-                self.tracker.reset();
-                line = i64::from(cursor.line.0);
-            } else if self.list.len() != before {
-                // The rows the snapshot remembers may belong to what was dropped.
-                self.tracker.snapshot = None;
-            }
-        } else if self.contradicts(mark, line) {
+        if mark != Mark::PromptStart && self.contradicts(mark, line) {
             // Any other mark above what the newest block covers cannot be explained:
             // what is known can no longer be trusted.
             self.list.clear();
             self.tracker.reset();
             return self.record(term, mark, at);
         }
+        // Marks after a prompt are for a marked one; a guessed block only ends at a real
+        // prompt (`A`), which replaces or closes it.
+        let real = |block: &&mut Block| !block.estimated;
         match mark {
-            Mark::PromptStart => {
-                self.close_open_block(line, col, at, term);
-                let id = self.next_id;
-                self.next_id += 1;
-                self.list.push_back(Block::new(id, line, col));
-                while self.list.len() > MAX_BLOCKS {
-                    self.list.pop_front();
-                }
-            }
+            Mark::PromptStart => self.start_prompt(term, line, col, at, false),
             Mark::PromptEnd => {
                 if let Some(block) = self
                     .list
                     .back_mut()
+                    .filter(real)
                     .filter(|block| block.state() == State::Prompt)
                 {
                     block.cmd_start = Some(Pos { line, col });
@@ -379,6 +362,7 @@ impl Blocks {
                 if let Some(block) = self
                     .list
                     .back_mut()
+                    .filter(real)
                     .filter(|block| block.state() == State::Prompt)
                 {
                     // The typed line ended with a newline; output begins below it.
@@ -391,7 +375,7 @@ impl Blocks {
                 if self
                     .list
                     .back()
-                    .is_some_and(|block| block.state() == State::Running)
+                    .is_some_and(|block| !block.estimated && block.state() == State::Running)
                 {
                     self.finish_last(line, col, code, at, term);
                 }
@@ -401,9 +385,111 @@ impl Blocks {
         self.tracker.ensure(term, newest);
     }
 
+    /// Records what the prompt detection without the shell integration saw (see
+    /// `userhost.rs`): a new `user@host` prompt waiting at the cursor, or Enter at it. Such
+    /// blocks are marked `estimated`; they are never made while a marked prompt waits or a
+    /// marked command runs (an `ssh` typed into an integrated shell stays one block).
+    pub fn record_estimated<T>(&mut self, term: &Term<T>, estimate: Estimate, at: Instant) {
+        if !self.enabled || self.failed || term.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        self.sync(term);
+        if self
+            .list
+            .back()
+            .is_some_and(|block| !block.estimated && block.state() != State::Finished)
+        {
+            return;
+        }
+        let cursor = term.grid().cursor.point;
+        let line = self.tracker.scrolled + i64::from(cursor.line.0);
+        let col = cursor.column.0;
+        match estimate {
+            Estimate::Prompt => {
+                // The detection only accepts prompts that start their row, and the cursor
+                // waits right after them: the command is typed from there.
+                self.start_prompt(term, line, 0, at, true);
+                if let Some(block) = self.list.back_mut() {
+                    block.cmd_start = Some(Pos {
+                        line: block.prompt_line,
+                        col,
+                    });
+                }
+            }
+            Estimate::Command => {
+                if let Some(block) = self.list.back_mut().filter(|block| {
+                    block.estimated && block.state() == State::Prompt && line >= block.prompt_line
+                }) {
+                    // Enter ends the typed line; the output begins below it.
+                    block.output_start = Some(line + 1);
+                    block.started_at = Some(at);
+                    block.started_wall = SystemTime::now().checked_sub(at.elapsed());
+                }
+            }
+        }
+        let newest = self.list.back().map(|block| block.prompt_line);
+        self.tracker.ensure(term, newest);
+    }
+
+    /// A new prompt at absolute `line`/`col`. A prompt that is redrawn (resize, a multi-line
+    /// prompt repainted, clear-screen) replaces the one still waiting for a command, and only
+    /// the blocks it lies above are given up: the screen was cleared or redrawn under them.
+    fn start_prompt<T>(
+        &mut self,
+        term: &Term<T>,
+        line: i64,
+        col: usize,
+        at: Instant,
+        estimated: bool,
+    ) {
+        let before = self.list.len();
+        if self
+            .list
+            .back()
+            .is_some_and(|block| block.state() == State::Prompt)
+        {
+            self.list.pop_back();
+        }
+        while self
+            .list
+            .back()
+            .is_some_and(|block| block.prompt_line >= line || block.last_line() > line)
+        {
+            self.list.pop_back();
+        }
+        let line = match self.rebase_if_empty(line - self.tracker.scrolled) {
+            Some(line) => line,
+            None => {
+                if self.list.len() != before {
+                    // The rows the snapshot remembers may belong to what was dropped.
+                    self.tracker.snapshot = None;
+                }
+                line
+            }
+        };
+        self.close_open_block(line, col, at, term);
+        let id = self.next_id;
+        self.next_id += 1;
+        self.list.push_back(Block::new(id, line, col, estimated));
+        while self.list.len() > MAX_BLOCKS {
+            self.list.pop_front();
+        }
+    }
+
+    /// With nothing left to follow, the tracking starts over: absolute lines are grid lines
+    /// again. Returns the absolute line of `grid_line` then (`None`: blocks are left, the
+    /// tracking goes on). The one place that decides when the tracker may be reset.
+    fn rebase_if_empty(&mut self, grid_line: i64) -> Option<i64> {
+        if !self.list.is_empty() {
+            return None;
+        }
+        self.tracker.reset();
+        Some(grid_line)
+    }
+
     /// Whether a mark at absolute `line` cannot follow from what the newest block says.
     fn contradicts(&self, mark: Mark, line: i64) -> bool {
-        let Some(block) = self.list.back() else {
+        let Some(block) = self.list.back().filter(|block| !block.estimated) else {
             return false;
         };
         match (mark, block.state()) {
@@ -516,17 +602,18 @@ impl Blocks {
             })
     }
 
-    /// The newest prompt while it waits for a command, once its end is known. `None` without
-    /// one, over a full-screen program, or when part of it has left the grid.
+    /// The newest marked prompt while it waits for a command, once its end is known. `None`
+    /// without one, over a full-screen program, or when part of it has left the grid.
     pub fn open_prompt<T>(&mut self, term: &Term<T>) -> Option<OpenPrompt> {
         self.sync(term);
         if term.mode().contains(TermMode::ALT_SCREEN) {
             return None;
         }
+        // A guessed prompt is not a marked one (the `user@host` detection keeps watching it).
         let block = self
             .list
             .back()
-            .filter(|block| block.state() == State::Prompt)?;
+            .filter(|block| !block.estimated && block.state() == State::Prompt)?;
         let end = block.cmd_start?;
         let first = self.grid_line(block.prompt_line);
         let last = self.grid_line(end.line);
@@ -615,8 +702,10 @@ impl Blocks {
         let top = i64::from(term.topmost_line().0);
         let bottom = i64::from(term.bottommost_line().0);
         let clamp = |line: i64| line.clamp(top, bottom + 1) as i32;
+        // Guessed prompts are left out: only marks say exactly where a prompt ends.
         self.list
             .iter()
+            .filter(|block| !block.estimated)
             .filter_map(|block| {
                 let first = self.grid_line(block.prompt_line);
                 let (end_line, end_col) = match block.cmd_start {
@@ -1095,6 +1184,22 @@ pub(crate) mod tests {
 
         pub(crate) fn plan(&mut self) -> Plan {
             self.blocks.plan_for(&self.term, None)
+        }
+
+        /// What the prompt detection without marks reports (see `record_estimated`).
+        pub(crate) fn estimate(&mut self, estimate: Estimate) {
+            self.blocks
+                .record_estimated(&self.term, estimate, self.clock);
+        }
+
+        /// A command at a `user@host` prompt without marks, as the app guesses it.
+        pub(crate) fn guess(&mut self, command: &str, output: &str, millis: u64) {
+            self.feed("me@box:~$ ");
+            self.estimate(Estimate::Prompt);
+            self.feed(command);
+            self.estimate(Estimate::Command);
+            self.feed(&format!("\r\n{output}"));
+            self.tick(millis);
         }
     }
 
@@ -1793,6 +1898,125 @@ pub(crate) mod tests {
         assert_eq!(f(3_599_000), "59 m 59 s");
         assert_eq!(f(3_600_000), "1 h 00 m");
         assert_eq!(f(3_725_000), "1 h 02 m");
+    }
+
+    #[test]
+    fn prompts_and_enter_without_marks_make_estimated_blocks() {
+        let mut h = Harness::new(10, 40, 100);
+        h.guess("make", "building\r\ndone\r\n", 3000);
+        // The next prompt ends the command.
+        h.feed("me@box:~$ ");
+        h.estimate(Estimate::Prompt);
+        let blocks: Vec<_> = h.blocks.iter().cloned().collect();
+        assert_eq!(blocks.len(), 2);
+        let first = &blocks[0];
+        assert!(first.estimated);
+        assert_eq!(first.state(), State::Finished);
+        assert_eq!((first.prompt_line, first.prompt_col), (0, 0));
+        assert_eq!(first.cmd_start, Some(Pos { line: 0, col: 10 }));
+        assert_eq!((first.output_start, first.output_end), (Some(1), Some(3)));
+        assert_eq!(first.exit, None, "the exit code is never known");
+        assert!(!first.failed());
+        assert_eq!(first.duration(), Some(Duration::from_millis(3000)));
+        assert_eq!(
+            h.blocks.command_text(&h.term, first.id).as_deref(),
+            Some("make")
+        );
+        let (output, _) = h
+            .blocks
+            .output_text(&h.term, first.id, MAX_TEXT_BYTES)
+            .unwrap();
+        assert_eq!(output, "building\ndone");
+        assert_eq!(
+            (
+                blocks[1].estimated,
+                blocks[1].state(),
+                blocks[1].prompt_line
+            ),
+            (true, State::Prompt, 3)
+        );
+        // Reported like a marked one, flagged as a guess.
+        let finished = h.blocks.take_finished();
+        assert_eq!(finished.len(), 1);
+        assert!(finished[0].block.estimated);
+        assert_eq!(finished[0].command, "make");
+        // A guessed prompt is no marked one: the `user@host` detection keeps watching it, and
+        // copying without prompts only leaves out what marks say exactly.
+        assert_eq!(h.blocks.open_prompt(&h.term), None);
+        assert!(h.blocks.prompt_regions(&h.term).is_empty());
+        // An empty Enter starts nothing: the next prompt replaces the waiting one.
+        h.feed("\r\nme@box:~$ ");
+        h.estimate(Estimate::Prompt);
+        assert_eq!(h.blocks.len(), 2);
+        assert_eq!(h.blocks.iter().last().unwrap().prompt_line, 4);
+    }
+
+    #[test]
+    fn marks_win_over_estimated_blocks() {
+        // Marks after a guessed prompt that are not a prompt themselves are ignored.
+        let mut h = Harness::new(10, 40, 100);
+        h.feed("me@box:~$ ");
+        h.estimate(Estimate::Prompt);
+        h.feed("\x1b]133;B\x07\x1b]133;C\x07\x1b]133;D;1\x07");
+        let block = h.blocks.iter().next().unwrap();
+        assert_eq!((block.estimated, block.state()), (true, State::Prompt));
+        // A real prompt replaces a guessed one that waits.
+        h.feed("\r\n");
+        h.prompt();
+        assert_eq!(h.blocks.len(), 1);
+        assert!(!h.blocks.iter().next().unwrap().estimated);
+
+        // A real prompt ends a guessed command (exit unknown).
+        let mut h = Harness::new(10, 40, 100);
+        h.guess("bash", "", 10);
+        h.prompt();
+        let blocks: Vec<_> = h.blocks.iter().cloned().collect();
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks[0].estimated && blocks[0].state() == State::Finished);
+        assert_eq!(blocks[0].exit, None);
+        assert!(!blocks[1].estimated);
+
+        // While a marked prompt waits or a marked command runs nothing is guessed: an `ssh`
+        // typed into an integrated shell stays one block.
+        let mut h = Harness::new(10, 40, 100);
+        h.prompt();
+        h.feed("ssh web\r\n\x1b]133;C\x07");
+        h.feed("me@web:~$ ");
+        h.estimate(Estimate::Prompt);
+        h.estimate(Estimate::Command);
+        h.feed("ls\r\nfile\r\nme@web:~$ ");
+        h.estimate(Estimate::Prompt);
+        assert_eq!(h.blocks.len(), 1);
+        assert_eq!(h.blocks.iter().next().unwrap().state(), State::Running);
+        h.feed("\r\n\x1b]133;D;0\x07");
+        h.prompt();
+        h.estimate(Estimate::Prompt);
+        let states: Vec<_> = h.blocks.iter().map(|b| (b.estimated, b.state())).collect();
+        assert_eq!(
+            states,
+            [(false, State::Finished), (false, State::Prompt)],
+            "the marked prompt that waits is not replaced by a guess"
+        );
+    }
+
+    #[test]
+    fn estimated_blocks_follow_the_scrolling() {
+        let mut h = Harness::new(5, 20, 100);
+        for n in 0..6 {
+            h.guess(&format!("c{n}"), "o\r\n", 10);
+        }
+        h.feed("me@box:~$ ");
+        h.estimate(Estimate::Prompt);
+        for n in 0..10 {
+            h.feed(&format!("\r\nfiller {n}"));
+        }
+        h.blocks.sync(&h.term);
+        assert_eq!(h.blocks.len(), 7);
+        for block in h.blocks.iter() {
+            assert!(block.estimated);
+            let line = h.blocks.grid_line(block.prompt_line) as i32;
+            assert_eq!(h.term.grid()[Line(line)][Column(0)].c, 'm', "{}", block.id);
+        }
     }
 
     #[test]

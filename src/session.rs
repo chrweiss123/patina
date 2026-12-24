@@ -491,6 +491,13 @@ impl Session {
         blocks::lock(&self.blocks).take_finished()
     }
 
+    /// Enter at a prompt the shell integration did not mark (found by its `user@host`): the
+    /// guessed block of that prompt starts its command now (see `Blocks::record_estimated`).
+    pub fn estimate_command_start(&self, at: std::time::Instant) {
+        let term = self.term.lock();
+        blocks::lock(&self.blocks).record_estimated(&term, blocks::Estimate::Command, at);
+    }
+
     /// Whether the keys that jump between prompts apply: marks exist and no
     /// full-screen program has the screen.
     pub fn can_jump_prompts(&self) -> bool {
