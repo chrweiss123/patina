@@ -96,7 +96,7 @@ fn check_manifest(manifest: &Manifest) {
         if let Some(label) = &spec.label_de {
             check_text(label, manifest::MAX_SECRET_LABEL);
         }
-        assert!(!spec.header.is_empty() && spec.header.len() <= manifest::MAX_SECRET_HEADER);
+        assert!(!spec.header.is_empty() && spec.header.len() <= net::MAX_HEADER_NAME);
         assert!(spec
             .header
             .bytes()

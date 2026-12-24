@@ -13,7 +13,7 @@
 //! Plain Rust (compiled in the fuzz crate too).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::limits::RateLimit;
@@ -151,6 +151,29 @@ impl Board {
     }
 }
 
+/// The channels of `readable` (full names) for a request to `consumer`, from `board` (a lock left
+/// poisoned by a panic is taken over: the board holds plain data that stays consistent).
+/// `on_new` gets the number of channels of other plugins with data `consumer` did not get
+/// before, when there are any (for the action log, `channel.read`).
+pub fn read_for(
+    board: &SharedBoard,
+    consumer: &str,
+    readable: &BTreeSet<String>,
+    on_new: impl FnOnce(usize),
+) -> Channels {
+    if readable.is_empty() {
+        return Channels::new();
+    }
+    let (channels, new) = board
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .for_consumer(consumer, readable);
+    if new > 0 {
+        on_new(new);
+    }
+    channels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +279,28 @@ mod tests {
             .is_ok());
         let (_, new) = board.for_consumer("third", &readable(&["other.data"]));
         assert_eq!(new, 1);
+    }
+
+    #[test]
+    fn read_for_reports_only_new_data_of_other_plugins() {
+        let other = manifest::parse(OTHER).unwrap();
+        let board: SharedBoard = Arc::default();
+        board
+            .lock()
+            .unwrap()
+            .publish(&other, "data", serde_json::json!(1), Instant::now(), 1)
+            .unwrap();
+        let mut reported = Vec::new();
+        let none = read_for(&board, "third", &BTreeSet::new(), |n| reported.push(n));
+        assert!(none.is_empty());
+        let channels = read_for(&board, "third", &readable(&["other.data"]), |n| {
+            reported.push(n)
+        });
+        assert_eq!(channels.keys().collect::<Vec<_>>(), ["other.data"]);
+        let again = read_for(&board, "third", &readable(&["other.data"]), |n| {
+            reported.push(n)
+        });
+        assert_eq!(again.len(), 1);
+        assert_eq!(reported, [1], "reported once, and not for an empty list");
     }
 }

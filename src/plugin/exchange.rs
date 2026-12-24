@@ -299,14 +299,14 @@ fn one(
         logged.write(Outcome::Failed, None, 0, false);
         return Err(FetchError::Failed);
     };
-    let value = secret
-        .as_ref()
-        .map(|(secret, token)| format!("{}{}", secret.prefix, token.expose()));
-    let auth = secret
-        .as_ref()
-        .zip(value.as_deref())
-        .map(|((secret, _), value)| (secret.header.as_str(), value));
-    let carried = auth.is_some();
+    let header = secret.as_ref().map(|(secret, token)| {
+        (
+            secret.header.as_str(),
+            format!("{}{}", secret.prefix, token.expose()),
+        )
+    });
+    let auth = header.as_ref().map(|(name, value)| (*name, value.as_str()));
+    let carried = header.is_some();
     match fetcher.fetch(&plan, auth, left.min(net::REQUEST_TOTAL)) {
         Ok(fetched) => {
             logged.write(

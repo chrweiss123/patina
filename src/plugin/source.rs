@@ -6,12 +6,12 @@
 //! an API 2 plugin carries the data channels it may read, as every other request of it does.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::actlog::{self, Entry, Outcome};
 use super::api::{self, Call, Output};
-use super::channels::{Channels, SharedBoard};
+use super::channels::{self, Channels, SharedBoard};
 use super::{Caller, Right};
 use crate::hosts::{Host, HostSource};
 
@@ -61,17 +61,12 @@ impl PluginSource {
     /// The channels for the request; the ones of other plugins with data the plugin did not get
     /// before are logged (`channel.read`, their number).
     fn channels(&self) -> Channels {
-        let Some(board) = self.board.as_ref().filter(|_| !self.readable.is_empty()) else {
+        let Some(board) = &self.board else {
             return Channels::new();
         };
-        let (channels, new) = board
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .for_consumer(&self.plugin, &self.readable);
-        if new > 0 {
+        channels::read_for(board, &self.plugin, &self.readable, |new| {
             self.record_right(Right::ChannelRead, Outcome::Ok, Some(new));
-        }
-        channels
+        })
     }
 
     fn record(&self, outcome: Outcome, count: Option<usize>) {

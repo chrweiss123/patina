@@ -32,7 +32,6 @@ pub const STATUS_INTERVAL: std::ops::RangeInclusive<u32> = 5..=3600;
 /// `refresh_interval` (API 2): 0 (no periodic call) or this range in seconds.
 pub const REFRESH_INTERVAL: std::ops::RangeInclusive<u32> = 30..=86400;
 pub const MAX_SECRET_LABEL: usize = 40;
-pub const MAX_SECRET_HEADER: usize = 40;
 pub const MAX_SECRET_PREFIX: usize = 32;
 /// `[[channel]]` tables a plugin may publish, and channels of other plugins it may read.
 pub const MAX_CHANNELS: usize = 4;
@@ -428,14 +427,28 @@ fn network_hosts(mut table: TableDraft) -> Result<Vec<HostEntry>, ManifestError>
     let Some(Value::Array(ids)) = take(&mut table.values, "hosts") else {
         return Err(ManifestError::Invalid("network.hosts"));
     };
+    host_list(ids, "network.hosts", None)
+}
+
+/// A list of 1 to `net::MAX_HOSTS` servers, each once, all of them `within` these if given (or
+/// `ManifestError::Invalid(key)`).
+fn host_list(
+    ids: Vec<String>,
+    key: &'static str,
+    within: Option<&[HostEntry]>,
+) -> Result<Vec<HostEntry>, ManifestError> {
     if ids.is_empty() || ids.len() > net::MAX_HOSTS {
-        return Err(ManifestError::Invalid("network.hosts"));
+        return Err(ManifestError::Invalid(key));
     }
     let mut hosts: Vec<HostEntry> = Vec::with_capacity(ids.len());
     for id in ids {
         match net::parse_host_entry(&id) {
-            Some(host) if !hosts.contains(&host) => hosts.push(host),
-            _ => return Err(ManifestError::Invalid("network.hosts")),
+            Some(host)
+                if within.is_none_or(|within| within.contains(&host)) && !hosts.contains(&host) =>
+            {
+                hosts.push(host);
+            }
+            _ => return Err(ManifestError::Invalid(key)),
         }
     }
     Ok(hosts)
@@ -444,9 +457,7 @@ fn network_hosts(mut table: TableDraft) -> Result<Vec<HostEntry>, ManifestError>
 /// A header name a token may go in: letters, digits and `-`, not one of the headers that frame
 /// the request.
 fn secret_header_ok(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_SECRET_HEADER
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    net::header_name_ok(name)
         && !FORBIDDEN_SECRET_HEADERS.contains(&name.to_ascii_lowercase().as_str())
 }
 
@@ -474,8 +485,7 @@ fn secret_spec(mut table: TableDraft, network: &[HostEntry]) -> Result<SecretSpe
     let prefix = match take(&mut table.values, "prefix") {
         None => String::new(),
         Some(Value::Str(prefix))
-            if prefix.len() <= MAX_SECRET_PREFIX
-                && prefix.bytes().all(|b| (0x20..=0x7e).contains(&b)) =>
+            if prefix.len() <= MAX_SECRET_PREFIX && net::header_text_ok(&prefix) =>
         {
             prefix
         }
@@ -483,18 +493,7 @@ fn secret_spec(mut table: TableDraft, network: &[HostEntry]) -> Result<SecretSpe
     };
     let hosts = match take(&mut table.values, "hosts") {
         None => network.to_vec(),
-        Some(Value::Array(ids)) if !ids.is_empty() && ids.len() <= net::MAX_HOSTS => {
-            let mut hosts: Vec<HostEntry> = Vec::with_capacity(ids.len());
-            for id in ids {
-                match net::parse_host_entry(&id) {
-                    Some(host) if network.contains(&host) && !hosts.contains(&host) => {
-                        hosts.push(host);
-                    }
-                    _ => return Err(ManifestError::Invalid("secret.hosts")),
-                }
-            }
-            hosts
-        }
+        Some(Value::Array(ids)) => host_list(ids, "secret.hosts", Some(network))?,
         Some(_) => return Err(ManifestError::Invalid("secret.hosts")),
     };
     Ok(SecretSpec {
