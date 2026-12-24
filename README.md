@@ -528,9 +528,11 @@ nothing connects.
 User and host must pass the same checks as hosts Patina connects to, and are
 length-limited. A program can print something that looks like a prompt, or
 set a mid-grey terminal background on which the colours fade, so the label
-is a hint, not a proof; the header row keeps its colours. Red after a typed
-`ssh` is a colour only: the confirmation before dangerous commands applies
-only to panes opened as live hosts (from the host list).
+is a hint, not a proof; the header row keeps its colours. The confirmation
+before dangerous commands follows what Patina shows as live: after a typed
+`ssh db-live-01` the red prompt host (or the ssh in the shell) makes the pane
+ask like one opened as a live host, the same panes the input line counts as
+live in red.
 
 ## Images
 
@@ -1905,8 +1907,11 @@ the terminal, and a red dot in front of the tab title. When
 Before a command from `confirm_commands` runs on a live host, Patina asks:
 "Run “rm -rf /tmp/x” on 2 live hosts?", with up to five host names. This
 also applies with broadcast off (a single live pane), and when a broadcast
-mixes live and other panes (one question for all). Panes that are not live
-never ask. Rules are compared word by word after stripping `sudo`, `env`,
+mixes live and other panes (one question for all). A pane counts as live
+when Patina shows it as live: opened as a live host, or its host, the
+ssh/tsh started in its shell or the host its prompt shows matches the
+pattern (the red label, the LIVE mark, the red count of the input line).
+Other panes never ask. Rules are compared word by word after stripping `sudo`, `env`,
 `nohup` and similar; options may come in any order or bundled (`rm -rf` also
 catches `rm -fr`, `rm -r -f`, `rm --recursive --force`), and every command of
 a line joined with `;`, `&&`, `|` and so on is checked.

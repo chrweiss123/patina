@@ -7017,8 +7017,8 @@ impl App {
     /// - a paste: the pane's line followed by the pasted lines up to the last
     ///   line break (text after it does not run until Enter, which is checked then).
     ///
-    /// Panes that are not live, and panes showing a full-screen program, are
-    /// never checked.
+    /// Panes the guard does not count as live (see `guard_live`: the same panes Patina shows
+    /// as live), and panes showing a full-screen program, never ask.
     fn live_warning(
         &self,
         targets: &[PaneId],
@@ -7037,11 +7037,10 @@ impl App {
             let Some(pane) = self.any_pane(*id) else {
                 continue;
             };
-            if !pane.live
-                || pane
-                    .session
-                    .mode()
-                    .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+            if pane
+                .session
+                .mode()
+                .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
             {
                 continue;
             }
@@ -7078,6 +7077,10 @@ impl App {
             else {
                 continue;
             };
+            // Checked after the command: it may read the pane's processes.
+            if !self.guard_live(pane) {
+                continue;
+            }
             found.get_or_insert(hit);
             uncertain |= pane.line.uncertain() && !matches!(origin, Origin::InputLine(_));
             hosts.push(Self::pane_label(pane));

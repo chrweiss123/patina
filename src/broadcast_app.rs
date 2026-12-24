@@ -291,22 +291,47 @@ impl App {
     /// every frame, so it does not look at the panes' processes: opened for a live host, or
     /// its host or the host its prompt shows matches the live pattern.
     pub(crate) fn live_targets(&self, targets: &[PaneId]) -> usize {
-        let pattern = &self.settings.broadcast.live_pattern;
         targets
             .iter()
             .filter_map(|id| self.any_pane(*id))
-            .filter(|pane| {
-                pane.live
-                    || pane
-                        .host
-                        .as_deref()
-                        .is_some_and(|host| guard::is_live(host, pattern))
-                    || pane
-                        .prompt
-                        .current()
-                        .is_some_and(|identity| guard::is_live(&identity.host, pattern))
-            })
+            .filter(|pane| self.looks_live(pane))
             .count()
+    }
+
+    /// Whether `pane` looks live without asking its processes: it was opened for a live host,
+    /// or its host or the host its prompt shows matches the live pattern.
+    fn looks_live(&self, pane: &Pane) -> bool {
+        let pattern = &self.settings.broadcast.live_pattern;
+        pane.live
+            || pane
+                .host
+                .as_deref()
+                .is_some_and(|host| guard::is_live(host, pattern))
+            || pane
+                .prompt
+                .current()
+                .is_some_and(|identity| guard::is_live(&identity.host, pattern))
+    }
+
+    /// Whether the live host guard asks before a dangerous command reaches `pane`: whenever
+    /// Patina shows it as live (the red count of the input line, the LIVE mark of the menu and
+    /// the selection), so what `looks_live` says, or the ssh/tsh started in its shell goes to a
+    /// live host.
+    pub(crate) fn guard_live(&self, pane: &Pane) -> bool {
+        self.looks_live(pane) || self.runs_live_connection(pane)
+    }
+
+    /// Whether the ssh/tsh in the foreground of a shell pane (one not opened for a host) goes to
+    /// a live host. Reads `/proc`: asked only when a dangerous command was found.
+    fn runs_live_connection(&self, pane: &Pane) -> bool {
+        pane.host.is_none()
+            && pane
+                .session
+                .foreground_command()
+                .and_then(|argv| crate::picker::seen_connection(&argv))
+                .is_some_and(|seen| {
+                    guard::is_live(&seen.host, &self.settings.broadcast.live_pattern)
+                })
     }
 
     /// What the pattern filter of the selection knows about `pane` (of `tab`).
@@ -1692,6 +1717,43 @@ mod tests {
         assert_eq!(receiving(app.win(second).unwrap().tab()), Some(0));
         let _ = crate::view::measure_cell(14.0);
         let _ = app.view();
+    }
+
+    #[test]
+    fn the_guard_asks_for_a_shell_pane_whose_prompt_shows_a_live_host() {
+        let mut app = app();
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        let _ = app.toggle_input_line();
+        assert!(wait_for_row(&app, &ids, "$"), "{}", screen(&app, ids[0]));
+        // `ssh db-live-01` typed in a plain shell: its prompt is all Patina knows.
+        {
+            let pane = app.any_pane_mut(ids[0]).unwrap();
+            crate::blocks::tests::feed_session(&pane.session, "\r\nroot@db-live-01:~# ");
+            let term = pane.session.term.lock();
+            pane.prompt.refresh(&term, pane.session.blocks());
+        }
+        let pane = app.any_pane(ids[0]).unwrap();
+        assert!(!pane.live && pane.host.is_none());
+        assert!(app.guard_live(pane));
+        assert!(!app.guard_live(app.any_pane(ids[1]).unwrap()));
+        let tab = app.tab().id;
+        let targets = app.input_targets(Origin::InputLine(tab));
+        assert_eq!(app.live_targets(&targets), 1, "the input bar says 1 live");
+        // The guard agrees with the red count: the input line asks.
+        submit(&mut app, "rm -rf /tmp/patina-guard-prompt");
+        let pending = app.w.pending_run.clone().expect("asks first");
+        assert_eq!(pending.warning.hosts, [format!("#{}", ids[0])]);
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        // Typed keys ask too; a harmless command does not.
+        let _ = app.broadcast_send(
+            b"rm -rf /tmp/patina-guard-typed\r".to_vec(),
+            Origin::Typed(ids[0]),
+        );
+        assert!(app.w.pending_run.is_some());
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        submit(&mut app, "uptime");
+        assert!(app.w.pending_run.is_none());
     }
 
     #[test]
