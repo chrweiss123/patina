@@ -3,7 +3,6 @@
 //! integration, and the glue between the panes and their blocks.
 
 use std::cell::Cell;
-use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -152,11 +151,7 @@ impl App {
         let (text, cut) = pane
             .session
             .block_output(target.block, blocks::MAX_TEXT_BYTES)?;
-        let label = pane
-            .name
-            .clone()
-            .or_else(|| pane.host.clone())
-            .unwrap_or_default();
+        let label = pane.file_label();
         let folder = match self.recording_folder_checked() {
             Ok(folder) => folder,
             Err(err) => {
@@ -171,7 +166,8 @@ impl App {
                 tr("The output is larger than 10 MB; only the first 10 MB were saved.").to_owned(),
             );
         }
-        Some((folder, output_file_name(&label, logging::now_secs()), text))
+        let name = recorder::stamped_name(&label, Some("output"), "txt", logging::now_secs());
+        Some((folder, name, text))
     }
 
     /// The file of "Save output to file" was written, or why not.
@@ -428,31 +424,14 @@ pub(crate) fn prompt_looked_at<T>(
     }
 }
 
-/// `<label>-output-<YYYYmmdd-HHMMSS>.txt` (UTC): not a recording's name, so the recordings
-/// clean-up leaves it alone.
-fn output_file_name(label: &str, unix_secs: u64) -> String {
-    format!(
-        "{}-output-{}.txt",
-        recorder::sanitize_label(label),
-        logging::file_stamp(unix_secs)
-    )
-}
-
-/// Writes `text` (and a final line break) into a new file `name` in `folder` (see
-/// `recorder::create_file`); the error as the recorder's reason.
+/// Writes `text` and a final line break into a new file `name` in `folder` (see
+/// `recorder::write_new_file`); the error as the recorder's reason.
 pub(crate) fn write_output(
     folder: &std::path::Path,
     name: &str,
     text: &str,
 ) -> Result<PathBuf, String> {
-    let write = || -> std::io::Result<PathBuf> {
-        let (mut file, path) = recorder::create_file(folder, name)?;
-        file.write_all(text.as_bytes())?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        Ok(path)
-    };
-    write().map_err(|err| {
+    recorder::write_new_file(folder, name, text, true).map_err(|err| {
         log::warn!("could not save a command's output: {}", err.kind());
         recorder::reason_of(&err)
     })
@@ -1027,17 +1006,10 @@ mod tests {
         }
         let _ = app.update(Message::Menu(toggle));
         assert!(app.focused().bookmarks.borrow().is_empty());
-        // Saving writes the scrollback into the recording folder.
-        let _ = app.update(Message::Menu(menu::Message::SaveScrollback(pane)));
-        let saved: Vec<_> = std::fs::read_dir(dir.path().join("rec"))
-            .expect("the folder")
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
-        assert!(
-            saved.len() == 1 && saved[0].contains("-scrollback-"),
-            "{saved:?}"
-        );
+        // Saving hands the scrollback to a background write (see comfort_app's tests).
+        let notices = app.notices.len();
+        let save = app.update(Message::Menu(menu::Message::SaveScrollback(pane)));
+        assert_eq!((save.units(), app.notices.len()), (1, notices));
         // Over a full-screen program there are none.
         feed(&mut app, pane, "\x1b[?1049h");
         let _ = app.update(Message::View(

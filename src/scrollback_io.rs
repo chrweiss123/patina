@@ -76,15 +76,6 @@ fn finish_text(mut text: String, cap: usize) -> (String, bool) {
     (text[start..].to_owned(), true)
 }
 
-/// The name a saved scrollback gets: `<label>-scrollback-<YYYYmmdd-HHMMSS>.txt` (UTC).
-pub fn save_name(label: &str, unix_secs: u64) -> String {
-    format!(
-        "{}-scrollback-{}.txt",
-        crate::recorder::sanitize_label(label),
-        crate::logging::file_stamp(unix_secs)
-    )
-}
-
 /// The name of a temporary file for viewing: `scrollback-<pid>-<YYYYmmdd-HHMMSS>.txt`.
 pub fn view_name(unix_secs: u64) -> String {
     format!(
@@ -433,12 +424,6 @@ mod tests {
     fn names() {
         // 2024-01-02 03:04:05 UTC
         let at = 1_704_164_645;
-        assert_eq!(
-            save_name("deploy@web01", at),
-            "deploy_web01-scrollback-20240102-030405.txt"
-        );
-        assert_eq!(save_name("", at), "pane-scrollback-20240102-030405.txt");
-        assert!(!crate::recorder::is_recording_name(&save_name("x", at)));
         let view = view_name(at);
         assert!(view.starts_with(VIEW_PREFIX) && view.ends_with("-20240102-030405.txt"));
     }

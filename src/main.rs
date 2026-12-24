@@ -1161,6 +1161,9 @@ enum Message {
     },
     /// "Save output to file" wrote the file (its path), or why not.
     BlockSaved(Result<PathBuf, String>),
+    /// "Save scrollback" wrote the file (its path), or why not; whether the text was cut to
+    /// the newest 64 MB.
+    ScrollbackSaved(Result<PathBuf, String>, bool),
 }
 
 impl Message {
@@ -3362,6 +3365,7 @@ impl App {
                 return self.block_header_op(pane, block, op);
             }
             Message::BlockSaved(result) => self.block_saved(result),
+            Message::ScrollbackSaved(result, cut) => self.scrollback_saved(result, cut),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
@@ -9357,6 +9361,15 @@ fn housekeeping_ticks() -> impl iced::futures::Stream<Item = Message> {
 }
 
 impl Pane {
+    /// The pane's name, else the host it was opened for, else empty: the label in the names of
+    /// files saved from it.
+    fn file_label(&self) -> String {
+        self.name
+            .clone()
+            .or_else(|| self.host.clone())
+            .unwrap_or_default()
+    }
+
     /// The ssh host this pane is connected to: the one its shell runs in the foreground right
     /// now, else the host it was opened for.
     fn connected_host(&self) -> Option<&str> {
