@@ -138,7 +138,10 @@ impl App {
 
     /// Folder, file name and text for saving the output of `target` (notices say what is
     /// wrong with the folder setting); `None` when there is nothing to save or no folder.
-    fn output_save(&mut self, target: menu::BlockRef) -> Option<(PathBuf, String, String)> {
+    pub(crate) fn output_save(
+        &mut self,
+        target: menu::BlockRef,
+    ) -> Option<(PathBuf, String, String)> {
         let pane = self.pane_by_id(target.pane)?;
         let (text, cut) = pane
             .session
@@ -283,7 +286,9 @@ impl Pane {
         if command.contains('\n') {
             return Err("Only a single-line command can be run again.");
         }
-        let command = snippets::clean_text(&command);
+        // A tab the program wrote stays in the grid as one; typed into a shell it would
+        // complete instead.
+        let command = snippets::clean_text(&command).replace('\t', " ");
         if command.trim().is_empty() {
             return Err("Only a single-line command can be run again.");
         }
@@ -368,7 +373,11 @@ fn output_file_name(label: &str, unix_secs: u64) -> String {
 
 /// Writes `text` (and a final line break) into a new file `name` in `folder` (see
 /// `recorder::create_file`); the error as the recorder's reason.
-fn write_output(folder: &std::path::Path, name: &str, text: &str) -> Result<PathBuf, String> {
+pub(crate) fn write_output(
+    folder: &std::path::Path,
+    name: &str,
+    text: &str,
+) -> Result<PathBuf, String> {
     let write = || -> std::io::Result<PathBuf> {
         let (mut file, path) = recorder::create_file(folder, name)?;
         file.write_all(text.as_bytes())?;
