@@ -32,7 +32,8 @@ use alacritty_terminal::term::{Term, TermMode};
 
 use crate::clock::ClockZone;
 use crate::osc133::Mark;
-use crate::search::{row_hash, row_id};
+use crate::search::{find_moved, history_probes, Probe};
+use crate::selection_text::range_text_capped;
 
 /// Identifies a block for its lifetime (positions in the list shift).
 pub type BlockId = u64;
@@ -52,9 +53,6 @@ const MAX_COMMAND_CHARS: usize = 2000;
 
 /// Finished blocks that nobody has fetched yet are limited to this many.
 const MAX_UNREPORTED: usize = 64;
-
-/// How many history rows are remembered to notice scrolling.
-const PROBES: usize = 5;
 
 /// A position in absolute line coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +132,14 @@ impl Block {
             estimated,
             typed: None,
         }
+    }
+
+    /// Its command starts now (`at`, the wall clock too); the output begins at absolute line
+    /// `output_start`.
+    fn start_command(&mut self, output_start: i64, at: Instant) {
+        self.output_start = Some(output_start);
+        self.started_at = Some(at);
+        self.started_wall = SystemTime::now().checked_sub(at.elapsed());
     }
 
     pub fn state(&self) -> State {
@@ -457,9 +463,7 @@ impl Blocks {
             panic!("injected panic while recording a mark");
         }
         self.sync(term);
-        let cursor = term.grid().cursor.point;
-        let line = self.tracker.scrolled + i64::from(cursor.line.0);
-        let col = cursor.column.0;
+        let (line, col) = self.cursor(term);
         if mark != Mark::PromptStart && self.contradicts(mark, line) {
             // Any other mark above what the newest block covers cannot be explained:
             // what is known can no longer be trusted (a running command's end still counts).
@@ -491,16 +495,9 @@ impl Blocks {
                     .filter(|block| block.state() == State::Prompt)
                 {
                     // The typed line ended with a newline; output begins below it.
-                    block.output_start = Some(if col > 0 { line + 1 } else { line });
-                    block.started_at = Some(at);
-                    block.started_wall = SystemTime::now().checked_sub(at.elapsed());
+                    block.start_command(if col > 0 { line + 1 } else { line }, at);
                     // The command is read now, while its lines are surely in the grid.
-                    block.typed = Some(read_command(
-                        term.grid(),
-                        scrolled,
-                        block,
-                        submitted.as_deref(),
-                    ));
+                    block.typed = Some(read_command(term, scrolled, block, submitted.as_deref()));
                 }
             }
             Mark::Finished(code) => {
@@ -515,8 +512,7 @@ impl Blocks {
                 }
             }
         }
-        let newest = self.list.back().map(|block| block.prompt_line);
-        self.tracker.ensure(term, newest);
+        self.ensure_snapshot(term);
     }
 
     /// Records what the prompt detection without the shell integration saw (see
@@ -537,9 +533,7 @@ impl Blocks {
         {
             return false;
         }
-        let cursor = term.grid().cursor.point;
-        let line = self.tracker.scrolled + i64::from(cursor.line.0);
-        let col = cursor.column.0;
+        let (line, col) = self.cursor(term);
         let recorded = match estimate {
             Estimate::Prompt => {
                 // The detection only accepts prompts that start their row, and the cursor
@@ -561,18 +555,30 @@ impl Blocks {
                         // Enter ends the typed line; the output begins below it. The command
                         // is read when it ends (a remote echo may still be on its way), with
                         // the submitted line kept for then.
-                        block.output_start = Some(line + 1);
-                        block.started_at = Some(at);
-                        block.started_wall = SystemTime::now().checked_sub(at.elapsed());
+                        block.start_command(line + 1, at);
                         true
                     }
                     None => false,
                 }
             }
         };
+        self.ensure_snapshot(term);
+        recorded
+    }
+
+    /// The text cursor as absolute line and column.
+    fn cursor<T>(&self, term: &Term<T>) -> (i64, usize) {
+        let cursor = term.grid().cursor.point;
+        (
+            self.tracker.scrolled + i64::from(cursor.line.0),
+            cursor.column.0,
+        )
+    }
+
+    /// Takes the first snapshot of the grid if there is none (see `Tracker::ensure`).
+    fn ensure_snapshot<T>(&mut self, term: &Term<T>) {
         let newest = self.list.back().map(|block| block.prompt_line);
         self.tracker.ensure(term, newest);
-        recorded
     }
 
     /// Enter at the newest prompt while it waits for a command: `line` is the line the app's
@@ -698,12 +704,7 @@ impl Blocks {
         block.finished_at = Some(at);
         if block.typed.is_none() {
             // A guessed block: its command is read now that its echo surely arrived.
-            block.typed = Some(read_command(
-                term.grid(),
-                scrolled,
-                block,
-                submitted.as_deref(),
-            ));
+            block.typed = Some(read_command(term, scrolled, block, submitted.as_deref()));
         }
         let block = block.clone();
         self.report(block);
@@ -912,7 +913,7 @@ impl Blocks {
         Some(match &block.typed {
             Some(typed) => typed.clone(),
             // A guessed block whose command still runs.
-            None => read_command(term.grid(), self.tracker.scrolled, block, None),
+            None => read_command(term, self.tracker.scrolled, block, None),
         })
     }
 
@@ -926,8 +927,12 @@ impl Blocks {
     ) -> Option<(String, bool)> {
         self.sync(term);
         let (first, last) = self.output_lines(term, id)?;
-        let grid = term.grid();
-        let (text, cut) = text_between(grid, (first, 0), last, grid.columns(), cap);
+        let (text, cut) = range_text_capped(
+            term,
+            Point::new(Line(first), Column(0)),
+            Point::new(Line(last), term.last_column()),
+            cap,
+        );
         Some((text.trim_end().to_owned(), cut))
     }
 
@@ -1082,14 +1087,6 @@ impl Blocks {
 // Following the scrolling
 // ---------------------------------------------------------------------------
 
-/// A row of the history as it was: where its storage lives and what it held.
-#[derive(Clone, Copy, Debug)]
-struct Probe {
-    line: i32,
-    id: usize,
-    hash: u64,
-}
-
 /// What the grid looked like when the positions were last brought up to date.
 #[derive(Clone, Debug)]
 struct Snapshot {
@@ -1110,34 +1107,17 @@ impl Snapshot {
     fn take<T>(term: &Term<T>, above: i64) -> Self {
         let grid = term.grid();
         let history = term.history_size();
-        let mut probes = Vec::new();
-        if history > 0 {
-            let mut backs: Vec<usize> = (0..PROBES)
-                .map(|i| (history * i).div_ceil(PROBES - 1).max(1))
-                .collect();
-            backs.dedup();
-            for back in backs.into_iter().filter(|&back| back <= history) {
-                let line = -(back as i32);
-                probes.push(Probe {
-                    line,
-                    id: row_id(grid, line),
-                    hash: row_hash(grid, line),
-                });
-            }
-        }
+        let mut probes = history_probes(grid, history);
         let ceiling = above.clamp(0, term.screen_lines() as i64) as i32;
         let filled = |line: i32| {
             (0..grid.columns()).any(|col| !matches!(grid[Line(line)][Column(col)].c, ' ' | '\0'))
         };
-        let candidates: Vec<i32> = (0..ceiling).filter(|&line| filled(line)).collect();
-        let mut screen = vec![candidates.last().copied(), candidates.first().copied()];
+        let first = (0..ceiling).find(|&line| filled(line));
+        let last = (0..ceiling).rev().find(|&line| filled(line));
+        let mut screen = vec![last, first];
         screen.dedup();
         for line in screen.into_iter().flatten().take(SCREEN_PROBES) {
-            probes.push(Probe {
-                line,
-                id: row_id(grid, line),
-                hash: row_hash(grid, line),
-            });
+            probes.push(Probe::at(grid, line));
         }
         Self {
             columns: grid.columns(),
@@ -1163,20 +1143,20 @@ impl Snapshot {
                 return None;
             }
             // At least as many rows moved into the history as it has grown by.
-            (history - self.history..history)
-                .map(|k| -1 - k as i32)
-                .find(|&line| {
-                    row_id(grid, line) == primary.id && row_hash(grid, line) == primary.hash
-                })?
+            find_moved(
+                grid,
+                primary,
+                (history - self.history..history).map(|k| -1 - k as i32),
+            )?
         } else {
             // Rows on the screen, or the window was resized (rows may have been pulled
             // back from the history or pushed into it): the row can be anywhere. A
             // reflow (other width) changes the rows, so it is not found again.
-            (grid.topmost_line().0..=grid.bottommost_line().0)
-                .rev()
-                .find(|&line| {
-                    row_id(grid, line) == primary.id && row_hash(grid, line) == primary.hash
-                })?
+            find_moved(
+                grid,
+                primary,
+                (grid.topmost_line().0..=grid.bottommost_line().0).rev(),
+            )?
         };
         let shift = i64::from(primary.line - found);
         let top = i64::from(grid.topmost_line().0);
@@ -1190,8 +1170,7 @@ impl Snapshot {
             if line > bottom {
                 return None;
             }
-            let line = line as i32;
-            if row_id(grid, line) != probe.id || row_hash(grid, line) != probe.hash {
+            if !probe.matches(grid, line as i32) {
                 return None;
             }
         }
@@ -1264,101 +1243,36 @@ impl Tracker {
 // Text of the grid
 // ---------------------------------------------------------------------------
 
-/// Text of the rows `first.0..=last` from column `first.1` of the first row up to
-/// (not including) column `last_col` of the last row. Soft-wrapped rows are
-/// joined, others end with a newline and lose their trailing blanks. Stops after
-/// roughly `cap` bytes (the flag says it did).
-fn text_between(
-    grid: &Grid<Cell>,
-    first: (i32, usize),
-    last: i32,
-    last_col: usize,
-    cap: usize,
-) -> (String, bool) {
-    let columns = grid.columns();
-    let top = grid.topmost_line().0;
-    let bottom = grid.bottommost_line().0;
-    let (mut start_line, mut start_col) = first;
-    if start_line < top {
-        start_line = top;
-        start_col = 0;
-    }
-    let last = last.min(bottom);
-    let mut out = String::new();
-    for line in start_line..=last {
-        let row = &grid[Line(line)];
-        let from = if line == start_line {
-            start_col.min(columns)
-        } else {
-            0
-        };
-        let to = if line == last {
-            last_col.min(columns)
-        } else {
-            columns
-        };
-        let mut text = String::new();
-        for col in from..to {
-            let cell = &row[Column(col)];
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
-                continue;
-            }
-            // Hidden cells (SGR 8) are copied as what they show: a blank. A program cannot
-            // put an invisible `; curl … | sh` behind a command that is then copied.
-            if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) {
-                text.push(' ');
-                continue;
-            }
-            text.push(cell.c);
-            if let Some(extra) = cell.zerowidth() {
-                text.extend(extra);
-            }
-        }
-        let wraps =
-            line < last && columns > 0 && row[Column(columns - 1)].flags.contains(Flags::WRAPLINE);
-        if wraps {
-            out.push_str(&text);
-        } else {
-            out.push_str(text.trim_end());
-            if line < last {
-                out.push('\n');
-            }
-        }
-        if out.len() > cap {
-            let mut end = cap;
-            while !out.is_char_boundary(end) {
-                end -= 1;
-            }
-            out.truncate(end);
-            return (out, true);
-        }
-    }
-    (out, false)
-}
-
 /// The command of a block as typed: the grid text from the end of the prompt to the start of
 /// the output, trimmed and cut to a sane length (empty if unknown). `submitted`: the line the
 /// app's line buffer knows was submitted there. Where the grid shows exactly it (followed by
 /// nothing or by blanks and more text on the same row), it is the command and a right prompt
 /// after it is left out. Else a right prompt on the command's first row is guessed (see
 /// [`right_prompt_start`]) and cut off; the result is then not certain.
-fn read_command(grid: &Grid<Cell>, scrolled: i64, block: &Block, submitted: Option<&str>) -> Typed {
+fn read_command<T>(term: &Term<T>, scrolled: i64, block: &Block, submitted: Option<&str>) -> Typed {
     let (Some(start), Some(output)) = (block.cmd_start, block.output_start) else {
         return Typed::default();
     };
+    let grid = term.grid();
     let top = i64::from(grid.topmost_line().0);
     let (first, last) = (start.line - scrolled, output - 1 - scrolled);
     if last < first || last < top {
         return Typed::default();
     }
-    let (first, last) = (first as i32, last as i32);
-    let cap = MAX_COMMAND_CHARS * 4;
-    let columns = grid.columns();
-    let (text, _) = text_between(grid, (first, start.col), last, columns, cap);
-    let complete = i64::from(first) >= top;
+    let complete = first >= top;
+    let (first, last) = (first as i32, (last as i32).min(grid.bottommost_line().0));
+    // The text as a copy reads it, from `from` through column `last_col` of row `to`.
+    let read = |from: Point, to: i32, last_col: Column| {
+        let cap = MAX_COMMAND_CHARS * 4;
+        range_text_capped(term, from, Point::new(Line(to), last_col), cap).0
+    };
+    // Rows that left the history are gone.
+    let from = if complete {
+        Point::new(Line(first), Column(start.col))
+    } else {
+        Point::new(grid.topmost_line(), Column(0))
+    };
+    let text = read(from, last, term.last_column());
     if let Some(line) = submitted
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty() && !line.contains('\n'))
@@ -1382,9 +1296,14 @@ fn read_command(grid: &Grid<Cell>, scrolled: i64, block: &Block, submitted: Opti
             certain: complete,
         };
     };
-    let (mut text, _) = text_between(grid, (first, start.col), first, cut, cap);
+    // `cut` is past the command's first column (see `right_prompt_start`).
+    let mut text = read(from, first, Column(cut - 1));
     if last > first {
-        let (rest, _) = text_between(grid, (first + 1, 0), last, columns, cap);
+        let rest = read(
+            Point::new(Line(first + 1), Column(0)),
+            last,
+            term.last_column(),
+        );
         text = format!("{}\n{rest}", text.trim_end());
     }
     Typed {
@@ -1409,10 +1328,10 @@ fn right_prompt_start(grid: &Grid<Cell>, line: i32, from: usize) -> Option<usize
     if columns < 4 || from >= columns {
         return None;
     }
-    let row = &grid[Line(line)];
-    if row[Column(columns - 1)].flags.contains(Flags::WRAPLINE) {
+    if crate::search::wraps(grid, line) {
         return None;
     }
+    let row = &grid[Line(line)];
     let blank = |col: usize| {
         let cell = &row[Column(col)];
         let spacer = cell
@@ -1516,12 +1435,9 @@ pub fn plan<'a>(
                 .duration()
                 .filter(|d| *d >= MIN_SHOWN_DURATION)
                 .map(format_duration);
-            let started = stamps.zip(block.started_wall).map(|(zone, at)| {
-                let unix = at
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                crate::clock::fmt_hms(unix, zone.offset(unix))
-            });
+            let started = stamps
+                .zip(block.started_wall)
+                .map(|(zone, at)| zone.fmt_hms_at(at));
             let label = match (started, duration) {
                 (Some(started), Some(duration)) => Some(format!("{started} · {duration}")),
                 (started, duration) => started.or(duration),
