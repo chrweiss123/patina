@@ -12,7 +12,7 @@ nothing is fetched from the network.
 
 ### Added
 
-- Command blocks: with the shell integration every command in a local bash, zsh or fish pane is a block with its command, output, start time, duration and exit code. A thin line separates the commands, a failed one gets a fine red mark at the left edge. Pointing at a block shows a small header at the right of its prompt row ("14:03:07 · 3.4 s · exit 1", or "running since 14:03:07") with Copy output, Copy command and More…. A click on a block's mark or header selects it (verdigris mark, the header stays); typing into the pane clears the selection. Blocks grow with the scrollback and go with it; the limit of 1000 per pane is gone.
+- Command blocks: with the shell integration every command in a local bash, zsh or fish pane is a block with its command, output, start time, duration and exit code. A thin line separates the commands, a failed one gets a fine red mark in the margin left of the text. Pointing at a block shows a small header at the right of its prompt row ("14:03:07 · 3.4 s · exit 1", or "running since 14:03:07") with Copy output, Copy command and More…. A click on a block's mark or header selects it (verdigris mark, the header stays); typing into the pane clears the selection. Blocks grow with the scrollback and go with it; the limit of 1000 per pane is gone.
 - **Shift+Alt+Up** and **Shift+Alt+Down** jump to the previous / next failed command. Ctrl+Shift+Up / Down (previous / next prompt) now also select the block they land on.
 - Block actions in the header ("More…"), the block's context menu (also Shift+F10 or the Menu key on the selected block) and the command palette ("Command block: …", for the selected block, else the newest finished one): Copy output, Copy command, Copy as Markdown (now always offered for a block), Select output and Save output to file. The output goes into a new file `<pane>-output-<date-time>.txt` in the recording folder (**Settings, Terminal, Recording folder**, `[recording] folder`) and a notice shows its path. Entries for the output only appear for a block that has output.
 - "Run again" in the block actions puts the command into its own pane's command line, also during a broadcast. It never presses Enter; the live host warning applies when you do. It is offered only while the shell waits with an empty command line, not over a full-screen program, not for commands of several lines and not when Patina cannot tell for sure where the command ends (a command recalled from the history next to a right prompt: copy it instead).
@@ -38,10 +38,12 @@ nothing is fetched from the network.
 - The done notice and the exit code of a running command are no longer lost when its blocks are dropped meanwhile (a resize that rewraps the lines, `clear`, a reset, more output than the scrollback keeps).
 - A right prompt (zsh `RPROMPT`, fish's right prompt) is no longer part of a block's command.
 - No block header, block menu or block action over a full-screen program, and no header while a program in the main screen uses the mouse (such as fzf); Shift gives the pointer back as usual.
-- The "Connection ended" bar stays on one line in narrow panes (the message is cut with "…"; in very narrow panes only the main button is shown, R and Enter keep working).
+- The "Connection ended" bar stays on one line in narrow panes (first without the exit code, then cut with "…"; in very narrow panes only the main button is shown, R and Enter keep working).
 - The failed connections card keeps a long error line in one piece and wraps it at word boundaries.
 - Plugin details: the sub-headings get the same room above them.
-- Disabled buttons (such as "Check for updates now" while a check runs) keep a faint box and read as buttons.
+- Disabled buttons (such as "Check for updates now" while a check runs) keep a faint box with a thin outline and read as buttons.
+- A context menu moved to fit the window keeps a small gap to the window edge.
+- German: durations use the decimal comma ("1,2 s") in the block header and the done notice.
 - Recalling a command from the broadcast history while a question is open now says "Answer the open question first." instead of doing nothing.
 - The token status on the Plugins page no longer shows an old state when the keyring answers late.
 - A saved broadcast selection with a host written as `[fe00::1].` reads back the same.
