@@ -19,7 +19,7 @@ use crate::i18n::{self, tr};
 use crate::palette_entries::Command;
 use crate::session::PaneId;
 use crate::view::{CellMetrics, ViewEvent};
-use crate::{done_notice, logging, menu, recorder, snippets, updater, userhost};
+use crate::{done_notice, menu, recorder, snippets, updater, userhost};
 use crate::{App, Message, Pane};
 
 /// What a pane keeps about its command blocks besides the blocks themselves.
@@ -132,21 +132,22 @@ impl App {
     /// "Save output to file": the block's output goes into a new file (mode 0600, never
     /// overwriting, links not followed) in the recording folder, written in the background.
     pub(crate) fn save_block_output(&mut self, target: menu::BlockRef) -> Task<Message> {
-        let Some((folder, name, text)) = self.output_save(target) else {
+        let Some((folder, name, text, cut)) = self.output_save(target) else {
             return Task::none();
         };
         Task::perform(
             updater::blocking(move || write_output(&folder, &name, &text)),
-            |result| Message::BlockSaved(result.and_then(|saved| saved)),
+            move |result| Message::BlockSaved(result.and_then(|saved| saved), cut),
         )
     }
 
-    /// Folder, file name and text for saving the output of `target` (notices say what is
-    /// wrong with the folder); `None` when there is nothing to save or no usable folder.
+    /// Folder, file name, text and whether the text was cut (to the first 10 MB) for saving
+    /// the output of `target` (notices say what is wrong with the folder); `None` when there is
+    /// nothing to save or no usable folder.
     pub(crate) fn output_save(
         &mut self,
         target: menu::BlockRef,
-    ) -> Option<(PathBuf, String, String)> {
+    ) -> Option<(PathBuf, String, String, bool)> {
         let pane = self.pane_by_id(target.pane)?;
         let (text, cut) = pane
             .session
@@ -156,22 +157,23 @@ impl App {
             Ok(folder) => folder,
             Err(err) => {
                 if let Some(err) = err {
-                    self.block_saved(Err(recorder::reason_of(&err)));
+                    self.block_saved(Err(recorder::reason_of(&err)), false);
                 }
                 return None;
             }
         };
-        if cut {
+        let name = recorder::stamped_name(&label, Some("output"), "txt", crate::clock::now_secs());
+        Some((folder, name, text, cut))
+    }
+
+    /// The file of "Save output to file" was written (`cut`: only the first 10 MB of the
+    /// output), or why not. The 10 MB remark only follows a file that was really written.
+    pub(crate) fn block_saved(&mut self, result: Result<PathBuf, String>, cut: bool) {
+        if cut && result.is_ok() {
             self.add_notice(
                 tr("The output is larger than 10 MB; only the first 10 MB were saved.").to_owned(),
             );
         }
-        let name = recorder::stamped_name(&label, Some("output"), "txt", logging::now_secs());
-        Some((folder, name, text))
-    }
-
-    /// The file of "Save output to file" was written, or why not.
-    pub(crate) fn block_saved(&mut self, result: Result<PathBuf, String>) {
         let notice = match result {
             Ok(path) => i18n::fill(
                 tr("Output saved: {path}"),
@@ -750,7 +752,8 @@ mod tests {
             pane,
             block: ids[0],
         };
-        let (folder, name, text) = app.output_save(target).expect("something to save");
+        let (folder, name, text, cut) = app.output_save(target).expect("something to save");
+        assert!(!cut);
         assert_eq!((folder.as_path(), text.as_str()), (out.as_path(), "out"));
         assert!(name.starts_with("pane-output-") && name.ends_with(".txt"));
         assert!(
@@ -774,8 +777,8 @@ mod tests {
         assert_eq!(fourth, out.join(format!("{stem}-4.txt")));
         assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "keep");
         // The notices.
-        app.block_saved(Ok(first.clone()));
-        app.block_saved(Err("permission denied".to_owned()));
+        app.block_saved(Ok(first.clone()), false);
+        app.block_saved(Err("permission denied".to_owned()), false);
         assert_eq!(
             app.notices,
             [
@@ -800,6 +803,35 @@ mod tests {
             [tr(
                 "No folder for recordings could be found (no home folder)."
             )]
+        );
+    }
+
+    #[test]
+    fn the_10_mb_remark_only_follows_a_saved_file() {
+        let (mut app, _pane, _ids) = app_with_failures();
+        let cut = tr("The output is larger than 10 MB; only the first 10 MB were saved.");
+        // The write failed: only why, never "were saved".
+        app.block_saved(Err("the disk is full".to_owned()), true);
+        assert_eq!(
+            app.notices,
+            [i18n::fill(
+                tr("The output could not be saved: {reason}"),
+                &[("reason", &crate::reason_text("the disk is full"))]
+            )]
+        );
+        // Written: the remark, then where.
+        app.notices.clear();
+        let path = PathBuf::from("/nowhere/out.txt");
+        app.block_saved(Ok(path.clone()), true);
+        assert_eq!(
+            app.notices,
+            [
+                cut.to_owned(),
+                i18n::fill(
+                    tr("Output saved: {path}"),
+                    &[("path", &path.display().to_string())]
+                ),
+            ]
         );
     }
 

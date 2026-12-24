@@ -43,6 +43,11 @@ pub fn data_home_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<P
     absolute(xdg).or_else(|| absolute(home).map(|home| home.join(".local/share")))
 }
 
+/// `$XDG_STATE_HOME` (absolute), otherwise `~/.local/state`.
+pub fn state_home_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    absolute(xdg).or_else(|| absolute(home).map(|home| home.join(".local/state")))
+}
+
 /// Whether `path` is a regular file with an execute bit set.
 pub fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path)
@@ -112,6 +117,15 @@ mod tests {
         );
         assert_eq!(cache_home_from(os("/c"), None), Some(PathBuf::from("/c")));
         assert_eq!(cache_home_from(None, os("")), None);
+        assert_eq!(
+            state_home_from(os("/s"), os("/home/u")),
+            Some(PathBuf::from("/s"))
+        );
+        assert_eq!(
+            state_home_from(os("s"), os("/home/u")),
+            Some(PathBuf::from("/home/u/.local/state"))
+        );
+        assert_eq!(state_home_from(None, None), None);
     }
 
     #[test]

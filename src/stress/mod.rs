@@ -198,16 +198,24 @@ impl Harness {
                         let Some(event) = crate::term_event(event) else {
                             continue;
                         };
-                        let mut output_title = false;
-                        if let TermEvent::Title(title) = &event {
-                            if title.starts_with(MARKER) {
-                                self.markers.insert(title.clone());
-                            } else {
-                                output_title = true;
-                            }
-                        }
+                        let title_event = matches!(event, TermEvent::Title(_));
+                        let output_title = matches!(
+                            &event,
+                            TermEvent::Title(title) if !title.starts_with(MARKER)
+                        );
                         finished |= done(&self.app, Some((id, &event)));
                         let _ = self.app.update(Message::Term(id, event));
+                        // Titles are coalesced (see `session::Listener`): the pane took the
+                        // latest one, which may be newer than the event's.
+                        if title_event {
+                            if let Some(title) = self
+                                .pane(id)
+                                .map(|pane| pane.title.clone())
+                                .filter(|title| title.starts_with(MARKER))
+                            {
+                                self.markers.insert(title);
+                            }
+                        }
                         // Checked now: the next marker replaces the title.
                         if output_title {
                             self.check_title_taken(id);
@@ -314,7 +322,11 @@ impl Harness {
                 |app, event| match event {
                     Some((_, TermEvent::Title(title))) => title.starts_with(MARKER),
                     Some((id, TermEvent::Exit(_))) => id == pane,
-                    _ => app.any_pane(pane).is_none() || Instant::now() >= until,
+                    // The marker may have come with the event of an earlier title.
+                    _ => {
+                        app.any_pane(pane).is_none_or(|pane| pane.title == marker)
+                            || Instant::now() >= until
+                    }
                 },
             )?;
         }
