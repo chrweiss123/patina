@@ -4286,7 +4286,7 @@ impl App {
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
         self.sync_meter();
-        self.sync_history_file();
+        self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
         let size = self.settings.appearance.font_size;
@@ -4552,6 +4552,11 @@ impl App {
                 let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
                 self.settings.layouts.list = layouts;
+                // A value the file lost to a problem falls back to its default: the history
+                // file then only stops being written (`apply_settings` changes nothing more).
+                if !self.config_notices.is_empty() {
+                    self.sync_history_file(false);
+                }
                 if self.follow_profile_renames(&old.profiles.list) {
                     let _ = self.save_layouts();
                 }
@@ -12350,6 +12355,45 @@ mod tests {
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(app.metrics.font_size, 22.0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reload_with_problems_never_deletes_the_broadcast_history_file() {
+        let dir = temp_dir("historyreload");
+        let path = dir.join("patina").join("config.toml");
+        let history = dir.join("state").join(broadcast_history::FILE_NAME);
+        let mut app = app_with_config(&dir);
+        app.broadcast_history =
+            broadcast_history::History::open(Some(history.clone()), false, true).0;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "[broadcast]\nhistory_file = true\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(app.settings.broadcast.history_file);
+        let _ = app.toggle_input_line();
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("uptime".into())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(history.exists());
+        // A broken section header: the key is lost, the setting falls back to "off", and the
+        // file the user chose to keep stays (it is no longer written).
+        std::fs::write(
+            &path,
+            "[broadcst]\nhistory_file = true\n[appearance]\nfont_size = 15\n",
+        )
+        .unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(!app.settings.broadcast.history_file);
+        assert!(!app.notices.is_empty());
+        assert!(history.exists(), "the history file is kept");
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("w".into())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(!std::fs::read_to_string(&history).unwrap().contains("\"w\""));
+        // Fixed: written again; switched off on purpose: deleted.
+        std::fs::write(&path, "[broadcast]\nhistory_file = true\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(std::fs::read_to_string(&history).unwrap().contains("\"w\""));
+        std::fs::write(&path, "[broadcast]\nhistory_file = false\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(!history.exists());
     }
 
     /// A save never overwrites a hand edit that the poll has not seen yet: the file is loaded instead and

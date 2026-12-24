@@ -925,10 +925,11 @@ impl App {
     }
 
     /// Follows the setting "Keep the broadcast history after a restart": writes the file when
-    /// it is switched on, deletes it when it is switched off.
-    pub(crate) fn sync_history_file(&mut self) {
+    /// it is switched on, deletes it when it is switched off (only stops writing it without
+    /// `tidy`: see `broadcast_history::History::set_file`).
+    pub(crate) fn sync_history_file(&mut self, tidy: bool) {
         let on = self.settings.broadcast.history_file;
-        if let Some(error) = self.broadcast_history.set_file(on) {
+        if let Some(error) = self.broadcast_history.set_file(on, tidy) {
             self.add_notice(error);
         }
     }

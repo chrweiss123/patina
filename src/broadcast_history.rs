@@ -349,9 +349,11 @@ impl History {
         }
     }
 
-    /// Switches the file on (it gets the entries kept now) or off (it is deleted, and the
-    /// memory keeps the 100 newest).
-    pub fn set_file(&mut self, on: bool) -> Option<String> {
+    /// Switches the file on (it gets the entries kept now) or off (the memory keeps the 100
+    /// newest, and the file is deleted when `tidy`). Like [`History::open`]: off without
+    /// `tidy` comes from a changed config file with problems, whose default "off" must not cost
+    /// a history the user chose to keep; it only stops writing.
+    pub fn set_file(&mut self, on: bool, tidy: bool) -> Option<String> {
         if on == self.file {
             return None;
         }
@@ -361,6 +363,9 @@ impl History {
             return self.save();
         }
         self.entries.truncate(self.cap());
+        if !tidy {
+            return None;
+        }
         let path = self.path.clone()?;
         remove(&path).err().map(|err| {
             log::warn!("could not delete the broadcast history file: {err}");
@@ -548,7 +553,7 @@ mod tests {
         history.record(1, "uptime", hosts(&["web01"]), 1);
         assert!(!path.exists());
         // On: the entries kept now are written, readable only by the user.
-        assert_eq!(history.set_file(true), None);
+        assert_eq!(history.set_file(true, true), None);
         assert!(path.exists());
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(path.parent().unwrap()), 0o700);
@@ -560,7 +565,7 @@ mod tests {
         assert!(notices.is_empty());
         assert_eq!(commands(&again), ["df -h", "uptime"]);
         // Off deletes the file; the memory stays.
-        assert_eq!(history.set_file(false), None);
+        assert_eq!(history.set_file(false, true), None);
         assert!(!path.exists());
         assert_eq!(history.len(), 2);
         // A file left from before is deleted when the setting is off at start, but not
@@ -631,7 +636,7 @@ mod tests {
             history.record(n as u64, &format!("c{n}"), Vec::new(), 1);
         }
         assert_eq!(history.len(), FILE_ENTRIES);
-        history.set_file(false);
+        history.set_file(false, true);
         assert_eq!(history.len(), MEMORY_ENTRIES);
     }
 }
