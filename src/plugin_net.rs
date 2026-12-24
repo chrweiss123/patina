@@ -10,12 +10,12 @@
 //! made in the test and never use a proxy.
 
 use std::io::Read;
-use std::sync::Arc;
 use std::time::Duration;
 
-use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig, TlsProvider};
+use ureq::tls::{Certificate, PemItem, RootCerts};
 
 use crate::plugin::net::{self, FetchError, Fetched, Fetcher, Method, Plan};
+use crate::updater::{tls_config, Timeouts};
 
 /// Where distributions keep the bundle of trusted CA certificates (PEM): Debian and Ubuntu,
 /// Fedora and RHEL, openSUSE, Arch and Alpine.
@@ -28,24 +28,12 @@ const CA_BUNDLES: [&str; 4] = [
 /// A larger bundle is not read.
 const MAX_BUNDLE: u64 = 4 << 20;
 
-/// How long the steps of one request may take.
-#[derive(Clone, Copy, Debug)]
-pub struct Timeouts {
-    /// Name lookup and connection setup including TLS, each.
-    pub connect: Duration,
-    /// Waiting for the response headers, and every single read.
-    pub read: Duration,
-    /// The whole request with its response.
-    pub total: Duration,
-}
-
-impl Timeouts {
-    pub const DEFAULT: Timeouts = Timeouts {
-        connect: net::CONNECT,
-        read: net::READ,
-        total: net::REQUEST_TOTAL,
-    };
-}
+/// How long the steps of one plugin request may take.
+const DEFAULT_TIMEOUTS: Timeouts = Timeouts {
+    connect: net::CONNECT,
+    read: net::READ,
+    total: net::REQUEST_TOTAL,
+};
 
 /// The client (one for all plugins; it keeps connections for a short while).
 pub struct Net {
@@ -62,7 +50,7 @@ impl Net {
             roots,
             ureq::Proxy::try_from_env(),
             ureq::config::IpFamily::Any,
-            Timeouts::DEFAULT,
+            DEFAULT_TIMEOUTS,
         )
     }
 
@@ -79,19 +67,8 @@ impl Net {
         family: ureq::config::IpFamily,
         timeouts: Timeouts,
     ) -> Net {
-        // As for the updater: ring offers no post-quantum key exchange; classic TLS 1.3/1.2 it is.
-        #[allow(
-            deprecated,
-            reason = "rustls deprecates ring for lacking post-quantum key exchange; see above"
-        )]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .unversioned_rustls_crypto_provider(provider)
-            .root_certs(roots)
-            .build();
         let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
+            .tls_config(tls_config(roots))
             .https_only(true)
             .ip_family(family)
             .proxy(proxy)
@@ -237,7 +214,7 @@ impl Fetcher for Net {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicBool;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use super::*;
     use crate::i18n::Lang;

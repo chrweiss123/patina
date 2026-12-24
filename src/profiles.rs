@@ -611,6 +611,17 @@ pub fn expand_home(path: &str, home: Option<&Path>) -> Option<PathBuf> {
     expanded.is_absolute().then_some(expanded)
 }
 
+/// A file the user typed into a path field: white space at either end is dropped, `~/` is the
+/// home folder, an empty or other relative path is refused (the working folder of a terminal
+/// emulator means nothing to the user).
+pub fn typed_path(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return None;
+    }
+    expand_home(typed, home)
+}
+
 /// The pure part of starting a pane with a profile. Never fails: whatever cannot be
 /// used is replaced by what Patina does without a profile and reported in `problems`.
 pub fn plan_spawn(request: &SpawnRequest<'_>, host: &dyn Host) -> SpawnPlan {
@@ -1313,5 +1324,18 @@ mod tests {
         assert_eq!(expand_home("rel", Some(home)), None);
         assert_eq!(expand_home("~x", Some(home)), None);
         assert_eq!(expand_home("~/a", None), None);
+    }
+
+    #[test]
+    fn a_typed_path_is_trimmed_and_must_not_be_empty_or_relative() {
+        let home = Path::new("/home/a");
+        assert_eq!(
+            typed_path(" ~/p/x.patina-plugin ", Some(home)),
+            Some(PathBuf::from("/home/a/p/x.patina-plugin"))
+        );
+        assert_eq!(typed_path("~/x", None), None);
+        assert_eq!(typed_path("  ", Some(home)), None);
+        assert_eq!(typed_path("rel/x", Some(home)), None);
+        assert_eq!(typed_path("/abs", None), Some(PathBuf::from("/abs")));
     }
 }

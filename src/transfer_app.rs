@@ -667,7 +667,10 @@ mod tests {
         // The page names what the other device allowed, reading the screen included.
         assert_eq!(from.granted, rights(&[Right::Palette, Right::ScreenRead]));
         assert!(info.source.contains("other.patina-export"), "{info:?}");
-        assert_eq!(plugin_page(&app).review_rights(), rights(&[Right::Palette]));
+        assert_eq!(
+            *plugin_page(&app).review_rights(),
+            rights(&[Right::Palette])
+        );
         let _ = settings_plugins::view(plugin_page(&app), &app.settings);
         // Put aside: the next plugin is read.
         let _ = app.update(Message::Settings(UiMessage::Plugins(

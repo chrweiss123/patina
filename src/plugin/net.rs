@@ -41,6 +41,8 @@ pub const MAX_REQUEST_BODY: usize = 16 << 10;
 /// Request headers a plugin may set, and the longest value.
 pub const MAX_HEADERS: usize = 8;
 pub const MAX_HEADER_VALUE: usize = 256;
+/// The longest header name (a plugin's own headers and a token's).
+pub const MAX_HEADER_NAME: usize = 40;
 /// The most of a response body that is read.
 pub const MAX_BODY: usize = 64 << 10;
 /// The body of one response as a JSON string in the `fetched` request.
@@ -183,11 +185,7 @@ pub struct Plan {
 impl Plan {
     /// The URL Patina requests, built from the checked parts.
     pub fn url(&self) -> String {
-        if self.host.port == 443 {
-            format!("https://{}{}", self.host.name, self.path)
-        } else {
-            format!("https://{}:{}{}", self.host.name, self.host.port, self.path)
-        }
+        format!("https://{}{}", self.host.id(), self.path)
     }
 }
 
@@ -216,14 +214,21 @@ fn header_allowed(name: &str) -> bool {
     ) || name.strip_prefix("x-").is_some_and(|rest| !rest.is_empty())
 }
 
-fn header_name_ok(name: &str) -> bool {
+/// A header name: 1 to `MAX_HEADER_NAME` letters, digits and `-` (also the rule for a token's
+/// header).
+pub fn header_name_ok(name: &str) -> bool {
     !name.is_empty()
-        && name.len() <= 40
+        && name.len() <= MAX_HEADER_NAME
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 fn header_value_ok(value: &str) -> bool {
-    value.len() <= MAX_HEADER_VALUE && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+    value.len() <= MAX_HEADER_VALUE && header_text_ok(value)
+}
+
+/// Visible ASCII and the space only (header values, a token's prefix).
+pub fn header_text_ok(text: &str) -> bool {
+    text.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
 
 /// Checks `request` against the `approved` servers (and the token's rule): the URL, the method,

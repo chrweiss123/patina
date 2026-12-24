@@ -95,11 +95,6 @@ impl Kind {
             Kind::Refresh => Call::Refresh,
         }
     }
-
-    /// The calls whose answers may ask for requests (API 2).
-    fn origin(self) -> Option<FetchFor> {
-        self.call().fetch_origin()
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -397,12 +392,7 @@ impl Plugins {
     /// The channels `plugin` may read now, for its request; channels of other plugins with
     /// data it did not get before are logged (`channel.read`, their number).
     fn channels_for(&self, plugin: &Plugin) -> plugin::channels::Channels {
-        let readable = plugin.readable();
-        if readable.is_empty() {
-            return plugin::channels::Channels::new();
-        }
-        let (channels, new) = self.board().for_consumer(plugin.name(), &readable);
-        if new > 0 {
+        plugin::channels::read_for(&self.board, plugin.name(), &plugin.readable(), |new| {
             self.record_count(
                 plugin.name(),
                 Right::ChannelRead,
@@ -410,8 +400,7 @@ impl Plugins {
                 Outcome::Ok,
                 Some(new),
             );
-        }
-        channels
+        })
     }
 
     fn record_count(
@@ -873,7 +862,7 @@ impl App {
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
-        let Some(job) = self.plugin_job(name, kind, &call) else {
+        let Some(job) = self.plugin_job(name, &call) else {
             return Task::none();
         };
         let net = self.plugins.net.clone();
@@ -913,12 +902,12 @@ impl App {
 
     /// The call of `call` to plugin `name` as a job for the exchange (a snippets call, or one of an
     /// API 1 plugin, is one call there).
-    fn plugin_job(&self, name: &str, kind: Kind, call: &Call) -> Option<Job> {
+    fn plugin_job(&self, name: &str, call: &Call) -> Option<Job> {
         let plugin = self.plugins.find(name)?;
         let api = plugin.installed.manifest.api;
         let lang = crate::i18n::language();
         // A call that cannot fetch is made once, as for an API 1 plugin.
-        let (origin, api, hosts) = match kind.origin() {
+        let (origin, api, hosts) = match call.fetch_origin() {
             Some(origin) => (origin, api, plugin.approved_hosts()),
             None => (FetchFor::Status, 1, Vec::new()),
         };
@@ -1957,26 +1946,23 @@ impl App {
     /// once; files and programs are never granted, and the network right and the right to read
     /// channels follow the approved servers and channels (they have no switch of their own).
     pub(crate) fn plugin_set_right(&mut self, name: &str, right: Right, on: bool) -> Task<Message> {
-        let Some(plugin) = self.plugins.find_mut(name) else {
-            return Task::none();
-        };
-        if matches!(right, Right::Network | Right::ChannelRead)
-            || (on && !plugin.installed.manifest.grantable(right))
-        {
+        if matches!(right, Right::Network | Right::ChannelRead) {
             return Task::none();
         }
-        let grants = &mut plugin.installed.grants;
-        if on {
-            grants.rights.insert(right);
-        } else {
-            grants.rights.remove(&right);
-        }
-        grants.limit_to(&plugin.installed.manifest);
-        if let Err(error) = install::save_grants(&plugin.installed) {
-            self.add_notice(fill(
-                tr("Plugin “{plugin}”: {error}"),
-                &[("plugin", name), ("error", &error.to_string())],
-            ));
+        let changed = self.plugin_change_grants(name, |plugin| {
+            if on && !plugin.installed.manifest.grantable(right) {
+                return false;
+            }
+            let grants = &mut plugin.installed.grants;
+            if on {
+                grants.rights.insert(right);
+            } else {
+                grants.rights.remove(&right);
+            }
+            true
+        });
+        if !changed {
+            return Task::none();
         }
         if right == Right::ChannelPublish && !on {
             self.plugins.board().clear_plugin(name);
@@ -2006,57 +1992,66 @@ impl App {
     /// Approves or revokes the server `host` (`HostEntry::id`) of plugin `name` (saved in its
     /// folder); the network right follows. A revoked server ends the running exchanges at once.
     pub(crate) fn plugin_set_host(&mut self, name: &str, host: &str, on: bool) {
-        let Some(plugin) = self.plugins.find_mut(name) else {
-            return;
-        };
-        let manifest = &plugin.installed.manifest;
-        let known = manifest.network.iter().any(|entry| entry.id() == host);
-        if on && !(known && manifest.grantable(Right::Network)) {
-            return;
-        }
-        let grants = &mut plugin.installed.grants;
-        if on {
-            grants.hosts.insert(host.to_owned());
-        } else {
-            grants.hosts.remove(host);
-        }
-        grants.limit_to(&plugin.installed.manifest);
-        if !on {
-            plugin.cancel_exchanges();
-        }
-        if let Err(error) = install::save_grants(&plugin.installed) {
-            self.add_notice(fill(
-                tr("Plugin “{plugin}”: {error}"),
-                &[("plugin", name), ("error", &error.to_string())],
-            ));
-        }
+        self.plugin_change_grants(name, |plugin| {
+            let manifest = &plugin.installed.manifest;
+            let known = manifest.network.iter().any(|entry| entry.id() == host);
+            if on && !(known && manifest.grantable(Right::Network)) {
+                return false;
+            }
+            let grants = &mut plugin.installed.grants;
+            if on {
+                grants.hosts.insert(host.to_owned());
+            } else {
+                grants.hosts.remove(host);
+                plugin.cancel_exchanges();
+            }
+            true
+        });
     }
 
     /// Approves or revokes the channel `channel` (`<plugin>.<channel>`) that plugin `name` reads
     /// (saved in its folder); the right to read channels follows. Its next request carries only
     /// what it may read then.
     pub(crate) fn plugin_set_read(&mut self, name: &str, channel: &str, on: bool) {
+        self.plugin_change_grants(name, |plugin| {
+            let manifest = &plugin.installed.manifest;
+            let known = manifest.reads.iter().any(|id| id == channel);
+            if on && !(known && manifest.grantable(Right::ChannelRead)) {
+                return false;
+            }
+            let grants = &mut plugin.installed.grants;
+            if on {
+                grants.reads.insert(channel.to_owned());
+            } else {
+                grants.reads.remove(channel);
+            }
+            true
+        });
+    }
+
+    /// Changes the grants of plugin `name` with `change`, which checks first and says whether it
+    /// went ahead; then limits them to the manifest and saves them in the plugin's folder (a
+    /// failure is a notice). Whether the grants were changed.
+    fn plugin_change_grants(
+        &mut self,
+        name: &str,
+        change: impl FnOnce(&mut Plugin) -> bool,
+    ) -> bool {
         let Some(plugin) = self.plugins.find_mut(name) else {
-            return;
+            return false;
         };
-        let manifest = &plugin.installed.manifest;
-        let known = manifest.reads.iter().any(|id| id == channel);
-        if on && !(known && manifest.grantable(Right::ChannelRead)) {
-            return;
+        if !change(plugin) {
+            return false;
         }
-        let grants = &mut plugin.installed.grants;
-        if on {
-            grants.reads.insert(channel.to_owned());
-        } else {
-            grants.reads.remove(channel);
-        }
-        grants.limit_to(&plugin.installed.manifest);
-        if let Err(error) = install::save_grants(&plugin.installed) {
+        let installed = &mut plugin.installed;
+        installed.grants.limit_to(&installed.manifest);
+        if let Err(error) = install::save_grants(installed) {
             self.add_notice(fill(
                 tr("Plugin “{plugin}”: {error}"),
                 &[("plugin", name), ("error", &error.to_string())],
             ));
         }
+        true
     }
 
     /// Saves the token the user typed for plugin `name` in the keyring (in the background; the
@@ -2076,23 +2071,9 @@ impl App {
             ],
         );
         let key = secret::key_attr(plugin.installed.key.as_deref());
-        let store = self.plugins.store();
-        let owner = name.to_owned();
-        let plugin = name.to_owned();
-        Task::perform(
-            updater::blocking(move || {
-                store
-                    .set(&owner, &key, &label, &token)
-                    .map_err(|error| error.message())
-            }),
-            move |result| {
-                Message::Plugin(Msg::TokenDone {
-                    plugin: plugin.clone(),
-                    saved: true,
-                    result: Arc::new(result.and_then(std::convert::identity)),
-                })
-            },
-        )
+        self.plugin_keyring_task(name, key, true, move |store, owner, key| {
+            store.set(owner, key, &label, &token)
+        })
     }
 
     /// Removes the token of plugin `name` from the keyring, or (`unlock`) asks the keyring to
@@ -2108,22 +2089,33 @@ impl App {
             plugin.cancel_exchanges();
         }
         let key = secret::key_attr(plugin.installed.key.as_deref());
+        self.plugin_keyring_task(name, key, false, move |store, owner, key| {
+            if unlock {
+                store.unlock(owner, key)
+            } else {
+                store.delete(owner)
+            }
+        })
+    }
+
+    /// Runs `job` on the keyring in the background, for plugin `name` and its keyring attribute
+    /// `key`; the outcome comes back as `Msg::TokenDone` (`saved`: a token was saved).
+    fn plugin_keyring_task(
+        &self,
+        name: &str,
+        key: String,
+        saved: bool,
+        job: impl FnOnce(&dyn SecretStore, &str, &str) -> Result<(), SecretError> + Send + 'static,
+    ) -> Task<Message> {
         let store = self.plugins.store();
         let owner = name.to_owned();
         let plugin = name.to_owned();
         Task::perform(
-            updater::blocking(move || {
-                let done = if unlock {
-                    store.unlock(&owner, &key)
-                } else {
-                    store.delete(&owner)
-                };
-                done.map_err(|error| error.message())
-            }),
+            updater::blocking(move || job(&*store, &owner, &key).map_err(|error| error.message())),
             move |result| {
                 Message::Plugin(Msg::TokenDone {
                     plugin: plugin.clone(),
-                    saved: false,
+                    saved,
                     result: Arc::new(result.and_then(std::convert::identity)),
                 })
             },
@@ -2624,8 +2616,8 @@ mod tests {
         app
     }
 
-    fn hosts_of(app: &App, kind: Kind, call: &Call) -> Vec<String> {
-        let job = app.plugin_job("net", kind, call).expect("a job");
+    fn hosts_of(app: &App, call: &Call) -> Vec<String> {
+        let job = app.plugin_job("net", call).expect("a job");
         job.hosts.iter().map(|host| host.id()).collect()
     }
 
@@ -3209,13 +3201,11 @@ mod tests {
     fn only_approved_servers_reach_a_job_and_revoking_one_ends_the_exchanges() {
         let mut app = net_app(Arc::new(Offline));
         assert_eq!(
-            hosts_of(&app, Kind::Status, &Call::Status),
+            hosts_of(&app, &Call::Status),
             ["alarms.example.com", "other.example"]
         );
         // A snippets call never fetches: it is made as for API 1, without servers.
-        let job = app
-            .plugin_job("net", Kind::Snippets, &Call::Snippets)
-            .unwrap();
+        let job = app.plugin_job("net", &Call::Snippets).unwrap();
         assert!(job.hosts.is_empty() && job.api == 1);
         let old = app.plugins.list[0].cancel.clone();
         app.plugin_set_host("net", "other.example", false);
@@ -3226,10 +3216,7 @@ mod tests {
         assert!(!app.plugins.list[0]
             .cancel
             .load(std::sync::atomic::Ordering::Relaxed));
-        assert_eq!(
-            hosts_of(&app, Kind::Refresh, &Call::Refresh),
-            ["alarms.example.com"]
-        );
+        assert_eq!(hosts_of(&app, &Call::Refresh), ["alarms.example.com"]);
         // Only servers of the manifest can be approved.
         app.plugin_set_host("net", "evil.example", true);
         assert!(!app.plugins.list[0]
@@ -3240,18 +3227,15 @@ mod tests {
         // Without any server the network right is gone, and so are the servers of every job.
         app.plugin_set_host("net", "alarms.example.com", false);
         assert!(!app.plugins.list[0].installed.has(Right::Network));
-        assert!(hosts_of(&app, Kind::Status, &Call::Status).is_empty());
+        assert!(hosts_of(&app, &Call::Status).is_empty());
         app.plugin_set_host("net", "alarms.example.com", true);
         assert!(app.plugins.list[0].installed.has(Right::Network));
-        assert_eq!(
-            hosts_of(&app, Kind::Status, &Call::Status),
-            ["alarms.example.com"]
-        );
+        assert_eq!(hosts_of(&app, &Call::Status), ["alarms.example.com"]);
         // Saving fails in the tests (no folder): the user hears of it.
         assert!(!app.notices.is_empty());
         // A plugin that is not running has no servers.
         app.plugins.list[0].state = State::Suspended;
-        assert!(hosts_of(&app, Kind::Status, &Call::Status).is_empty());
+        assert!(hosts_of(&app, &Call::Status).is_empty());
     }
 
     #[test]
@@ -3297,7 +3281,7 @@ mod tests {
         let canned = Arc::new(Canned::default());
         let mut app = net_app(canned.clone());
         let script = Script::new(&[FETCH, SHOW]);
-        let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+        let job = app.plugin_job("net", &Call::Status).unwrap();
         let result = exchange::run(job, &script, Some(&*canned), app.plugins.log.as_ref());
         assert_eq!(
             *canned.urls.lock().unwrap(),
@@ -3335,7 +3319,7 @@ mod tests {
         let mut app = net_app(Arc::new(Offline));
         for _ in 0..3 {
             let script = Script::new(&[FETCH, SHOW]);
-            let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+            let job = app.plugin_job("net", &Call::Status).unwrap();
             let result = exchange::run(job, &script, Some(&Offline), app.plugins.log.as_ref());
             let fetched = script.requests.lock().unwrap()[1].clone();
             assert!(fetched.contains(r#""error":"failed""#), "{fetched}");
@@ -3356,7 +3340,7 @@ mod tests {
             r#"{"fetch":[{"id":"a","url":"https://alarms.example.com/"},{"id":"a","url":"https://alarms.example.com/"}]}"#,
         ] {
             let script = Script::new(&[bad]);
-            let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+            let job = app.plugin_job("net", &Call::Status).unwrap();
             let result = exchange::run(job, &script, Some(&Offline), app.plugins.log.as_ref());
             assert!(matches!(result, Err(CallError::BadOutput(_))), "{bad}");
             let _ = app.update(Message::Plugin(Msg::Reply {
@@ -3431,9 +3415,7 @@ mod tests {
 
     /// The channels in the status request of `plugin` (`Null` when it carries none).
     fn channels_of(app: &App, plugin: &str) -> serde_json::Value {
-        let job = app
-            .plugin_job(plugin, Kind::Status, &Call::Status)
-            .expect("a job");
+        let job = app.plugin_job(plugin, &Call::Status).expect("a job");
         let request: serde_json::Value = serde_json::from_slice(&job.request).unwrap();
         request["channels"].clone()
     }
@@ -3685,7 +3667,7 @@ mod tests {
         );
         app.plugins.set_store(store.clone());
         // The job knows where the token may go; a call without servers has none.
-        let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+        let job = app.plugin_job("net", &Call::Status).unwrap();
         let secret = job.secret.as_ref().expect("the job has the [secret]");
         assert_eq!(
             (
@@ -3697,9 +3679,7 @@ mod tests {
         );
         let ids: Vec<String> = secret.hosts.iter().map(|host| host.id()).collect();
         assert_eq!(ids, ["alarms.example.com"]);
-        let snippets = app
-            .plugin_job("net", Kind::Snippets, &Call::Snippets)
-            .unwrap();
+        let snippets = app.plugin_job("net", &Call::Snippets).unwrap();
         assert!(snippets.secret.is_none());
         // No token saved: nothing is sent, the plugin gets an answer and the user a note.
         let script = Script::new(&[ASK, SHOW]);
@@ -3748,7 +3728,7 @@ mod tests {
         store
             .set("net", "unsigned", "label", &Token::new("tok3n").unwrap())
             .unwrap();
-        let job = app.plugin_job("net", Kind::Status, &Call::Status).unwrap();
+        let job = app.plugin_job("net", &Call::Status).unwrap();
         let script = Script::new(&[ASK, SHOW]);
         let ran = exchange::execute(
             job,
