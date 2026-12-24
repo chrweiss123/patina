@@ -54,7 +54,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 42] = [
+const TABLES: [&[(&str, &str)]; 43] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
