@@ -107,11 +107,7 @@ impl Fs for FakeFs {
     fn read(&self, path: &str, cap: usize) -> Option<String> {
         self.touched.borrow_mut().push(path.to_owned());
         let text = self.files.get(path)?;
-        let mut end = cap.min(text.len());
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        Some(text[..end].to_owned())
+        Some(crate::cleantext::cut_bytes(text, cap).to_owned())
     }
 
     fn list(&self, dir: &str) -> Vec<String> {

@@ -192,9 +192,15 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
 
 /// Moves the window of shown rows by `rows` (the mouse wheel), within the list.
 pub fn scroll(state: &mut State, rows: i32) {
-    let last = state.items.len().saturating_sub(MAX_ROWS);
-    let first = i64::try_from(state.first).unwrap_or(i64::MAX) + i64::from(rows);
-    state.first = usize::try_from(first.max(0)).unwrap_or(0).min(last);
+    state.first = scroll_first(state.first, state.items.len(), rows);
+}
+
+/// The first shown row after moving the window of `MAX_ROWS` rows that starts at `first` by
+/// `rows` (the mouse wheel) within a list of `count` rows.
+pub(crate) fn scroll_first(first: usize, count: usize, rows: i32) -> usize {
+    let last = count.saturating_sub(MAX_ROWS);
+    let first = i64::try_from(first).unwrap_or(i64::MAX) + i64::from(rows);
+    usize::try_from(first.max(0)).unwrap_or(0).min(last)
 }
 
 /// Rows for a wheel movement: a line is a row, pixels count in rows (at least one).

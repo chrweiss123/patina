@@ -112,11 +112,7 @@ fn bullet(trimmed: &str) -> Option<&str> {
 
 /// Parses the changelog text. Never panics; unreadable parts are left out.
 pub fn parse(text: &str) -> Vec<Release> {
-    let mut end = text.len().min(MAX_INPUT_BYTES);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let text = &text[..end];
+    let text = crate::cleantext::cut_bytes(text, MAX_INPUT_BYTES);
 
     let mut releases: Vec<Release> = Vec::new();
     // Whether lines belong to the last release (false below a skipped heading).

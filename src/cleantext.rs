@@ -145,6 +145,30 @@ pub fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
+/// `text` cut to at most `max` characters for a narrow place: a longer one keeps up to
+/// `max - 1` characters (without a blank at the cut) and ends in "…"; whether it was cut.
+pub fn ellipsize(text: &str, max: usize) -> (String, bool) {
+    if text.chars().count() <= max {
+        return (text.to_owned(), false);
+    }
+    let mut shown: String = text.chars().take(max.saturating_sub(1)).collect();
+    shown.truncate(shown.trim_end().len());
+    shown.push('…');
+    (shown, true)
+}
+
+/// The longest start of `text` of at most `max` bytes that ends on a character boundary.
+pub fn cut_bytes(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,5 +311,25 @@ mod tests {
             "a table character survived"
         );
         assert_eq!(clean_paste(&once), (once.clone(), 0));
+    }
+
+    #[test]
+    fn ellipsize_cuts_without_a_blank_before_the_ellipsis() {
+        assert_eq!(ellipsize("abc def", 5), ("abc…".to_owned(), true));
+        assert_eq!(ellipsize("abc", 3), ("abc".to_owned(), false));
+        assert_eq!(ellipsize("äöü", 2), ("ä…".to_owned(), true));
+        assert_eq!(ellipsize("x", 0), ("…".to_owned(), true));
+        assert_eq!(ellipsize("", 0), (String::new(), false));
+    }
+
+    #[test]
+    fn cut_bytes_ends_on_a_character_boundary() {
+        assert_eq!(cut_bytes("abc", 5), "abc");
+        assert_eq!(cut_bytes("abc", 2), "ab");
+        // "ä" is two bytes: a cut inside it leaves it out.
+        assert_eq!(cut_bytes("aä", 2), "a");
+        assert_eq!(cut_bytes("aä", 3), "aä");
+        assert_eq!(cut_bytes("€", 1), "");
+        assert_eq!(cut_bytes("", 0), "");
     }
 }

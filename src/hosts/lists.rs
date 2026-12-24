@@ -229,13 +229,7 @@ impl Notes {
 /// `text` cut to `max` characters for a narrow place, with "…" when something is left out
 /// (the whole text is then shown as its tooltip).
 pub fn shown_note(text: &str, max: usize) -> (String, bool) {
-    if text.chars().count() <= max {
-        return (text.to_owned(), false);
-    }
-    let mut shown: String = text.chars().take(max.saturating_sub(1)).collect();
-    shown.truncate(shown.trim_end().len());
-    shown.push('…');
-    (shown, true)
+    crate::cleantext::ellipsize(text, max)
 }
 
 /// The notes as Patina keeps them: the host must be a valid host name (without a user) and

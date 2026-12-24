@@ -256,13 +256,7 @@ pub trait Caller: Send + Sync {
 
 /// A one-line text from a plugin for the UI: hidden characters removed, at most `max` characters.
 pub fn shown(text: &str, max: usize) -> String {
-    let line = crate::cleantext::one_line(text);
-    if line.chars().count() <= max {
-        return line;
-    }
-    let mut out: String = line.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    crate::cleantext::ellipsize(&crate::cleantext::one_line(text), max).0
 }
 
 #[cfg(test)]

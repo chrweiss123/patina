@@ -208,16 +208,7 @@ pub fn clean(text: &str, max: usize) -> String {
         }
         out.push(c);
     }
-    if out.chars().count() > max {
-        out = out
-            .chars()
-            .take(max.saturating_sub(1))
-            .collect::<String>()
-            .trim_end()
-            .to_owned();
-        out.push('…');
-    }
-    out
+    crate::cleantext::ellipsize(&out, max).0
 }
 
 /// The name of the program a typed command starts: the first word that is not a variable

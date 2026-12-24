@@ -240,18 +240,6 @@ struct PaneInfo<'a> {
     host: Option<&'a str>,
 }
 
-/// `text` cut to at most `max` bytes at a character boundary.
-pub fn cut(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
-
 /// The request for `call` to a plugin of manifest API `api`, as JSON.
 pub fn request_json(call: &Call, api: u32, lang: Lang) -> Vec<u8> {
     request_json_with(call, api, lang, &Channels::new())
@@ -290,12 +278,12 @@ pub fn request_json_with(call: &Call, api: u32, lang: Lang, channels: &Channels)
             live: context.live,
             host: context.host.as_deref(),
         }),
-        screen: context.map(|context| cut(&context.screen, MAX_SCREEN)),
+        screen: context.map(|context| crate::cleantext::cut_bytes(&context.screen, MAX_SCREEN)),
         selection: context.map(|context| {
             context
                 .selection
                 .as_deref()
-                .map(|text| cut(text, MAX_SCREEN))
+                .map(|text| crate::cleantext::cut_bytes(text, MAX_SCREEN))
         }),
         origin,
         state,

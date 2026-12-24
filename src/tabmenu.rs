@@ -660,35 +660,58 @@ pub fn confirm_dialog(
     } else {
         Glyph::Lock
     };
-    let header = row![
-        overlay::icon_tile(glyph, PillKind::Copper),
-        text(question(&pending.why))
-            .size(dim::font_heading())
-            .font(fonts::UI_SEMIBOLD)
-            .width(Length::Fill),
-    ]
-    .spacing(dim::space_l())
-    .align_y(iced::Alignment::Center);
-    let mut content = column![header].spacing(dim::space_xxl());
+    let mut hints = Vec::new();
     match pending.why {
         CloseWhy::Ended(_) => {
-            content = content.push(overlay::hint(tr(
+            hints.push(overlay::hint(tr(
                 "Keeping the tab starts a new shell in it.",
             )));
         }
         CloseWhy::EndedMany(_) => {
-            content = content.push(overlay::hint(tr(
+            hints.push(overlay::hint(tr(
                 "Keeping the tabs starts a new shell in each of them.",
             )));
         }
         _ => {}
     }
     if !pending.running.is_empty() {
-        content = content.push(overlay::hint(running_hint(&pending.running)));
+        hints.push(overlay::hint(running_hint(&pending.running)));
     }
-    let (keep, close) = buttons(&pending.why);
+    confirm_card(
+        glyph,
+        question(&pending.why),
+        hints,
+        Scope::CloseConfirm,
+        buttons(&pending.why),
+        anim,
+        shown,
+    )
+}
+
+/// A question card: the copper icon tile beside the question, `hints` below it, and Cancel
+/// (`keep`) and the confirming Danger button (`close`) in the focus scope `scope`. A click
+/// beside the card cancels. `shown`: the button the keyboard focus ring is drawn on.
+pub fn confirm_card<'a>(
+    glyph: Glyph,
+    question: String,
+    hints: Vec<Element<'a, CloseMsg>>,
+    scope: Scope,
+    (keep, close): (&'static str, &'static str),
+    anim: f32,
+    shown: Option<usize>,
+) -> Element<'a, CloseMsg> {
+    let header = row![
+        overlay::icon_tile(glyph, PillKind::Copper),
+        text(question)
+            .size(dim::font_heading())
+            .font(fonts::UI_SEMIBOLD)
+            .width(Length::Fill),
+    ]
+    .spacing(dim::space_l())
+    .align_y(iced::Alignment::Center);
+    let content = column![header].extend(hints).spacing(dim::space_xxl());
     let radius = dim::radius_button_large();
-    let buttons = focus::scoped(Scope::CloseConfirm, shown, || {
+    let buttons = focus::scoped(scope, shown, || {
         row![
             iced::widget::space::horizontal(),
             focus::control(

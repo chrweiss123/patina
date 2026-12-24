@@ -88,13 +88,8 @@ fn matches_at(host: &str, find: &str, at: usize) -> bool {
 /// Cuts a result that is longer than a host name can be to 254 bytes (on a character
 /// boundary): still too long, so still invalid, but bounded.
 fn cut_after_limit(out: &mut String) {
-    if out.len() > MAX_HOST_BYTES + 1 {
-        let mut end = MAX_HOST_BYTES + 1;
-        while !out.is_char_boundary(end) {
-            end -= 1;
-        }
-        out.truncate(end);
-    }
+    let end = crate::cleantext::cut_bytes(out, MAX_HOST_BYTES + 1).len();
+    out.truncate(end);
 }
 
 /// A field as typed, cut to `MAX_FIELD_CHARS` characters.

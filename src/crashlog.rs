@@ -138,13 +138,8 @@ pub fn payload_text(payload: &(dyn Any + Send)) -> String {
 
 /// Cuts `text` to at most `max` bytes at a character boundary.
 fn cut(text: &mut String, max: usize) {
-    if text.len() > max {
-        let mut end = max;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-    }
+    let end = crate::cleantext::cut_bytes(text, max).len();
+    text.truncate(end);
 }
 
 /// The text of a report. Pure: the caller supplies time, platform and backtrace.

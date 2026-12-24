@@ -50,13 +50,7 @@ impl Toast {
 
     /// A hint shown from `now` on.
     pub fn new(text: String, now: Instant) -> Self {
-        let text = if text.chars().count() > MAX_CHARS {
-            let mut cut: String = text.chars().take(MAX_CHARS - 1).collect();
-            cut.push('…');
-            cut
-        } else {
-            text
-        };
+        let text = crate::cleantext::ellipsize(&text, MAX_CHARS).0;
         Self {
             text,
             until: now + SHOW_FOR,

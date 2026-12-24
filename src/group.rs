@@ -8,16 +8,14 @@
 //! carries them out.
 
 use iced::widget::pane_grid::{Axis, Configuration};
-use iced::widget::{column, row, text};
-use iced::{Element, Length};
+use iced::Element;
 
-use crate::focus::{self, Scope, Spec};
-use crate::fonts;
+use crate::focus::{self, Scope};
 use crate::i18n::{fill, tr};
 use crate::icons::Glyph;
-use crate::overlay::{self, CardKind, Place};
+use crate::overlay;
 use crate::tabmenu::CloseMsg;
-use crate::theme::{self, dim, ButtonKind, PillKind};
+use crate::theme;
 
 /// Identifier of an opened group; all tabs of one group share it.
 pub type GroupId = u64;
@@ -234,45 +232,20 @@ pub fn confirm_dialog(
     shown: Option<usize>,
 ) -> Element<'_, CloseMsg> {
     let t = theme::tokens();
-    let header = row![
-        overlay::icon_tile(Glyph::Server, PillKind::Copper),
-        text(question(pending))
-            .size(dim::font_heading())
-            .font(fonts::UI_SEMIBOLD)
-            .width(Length::Fill),
-    ]
-    .spacing(dim::space_l())
-    .align_y(iced::Alignment::Center);
-    let mut content = column![header].spacing(dim::space_xxl());
+    let mut hints = Vec::new();
     if let Some(live) = live_hint(pending) {
-        content = content.push(overlay::hint_colored(live, t.copper_text));
+        hints.push(overlay::hint_colored(live, t.copper_text));
     }
-    content = content.push(overlay::hint(tr("Programs running there are ended.")));
-    let radius = dim::radius_button_large();
-    let buttons = focus::scoped(Scope::GroupConfirm, shown, || {
-        row![
-            iced::widget::space::horizontal(),
-            focus::control(
-                overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(CloseMsg::Cancel)),
-                Spec::press(Some(CloseMsg::Cancel)),
-                radius
-            ),
-            focus::control(
-                overlay::action(
-                    confirm_label(pending.action),
-                    ButtonKind::Danger,
-                    Some(CloseMsg::Confirm)
-                ),
-                Spec::press(Some(CloseMsg::Confirm)),
-                radius
-            ),
-        ]
-        .spacing(dim::space_m())
-    });
-    let card = overlay::card(content.push(buttons), CardKind::Panel, anim)
-        .padding(dim::scaled(22.0))
-        .width(Length::Fixed(dim::confirm_width()));
-    overlay::modal(card, Place::Center, Some(CloseMsg::Cancel), anim)
+    hints.push(overlay::hint(tr("Programs running there are ended.")));
+    crate::tabmenu::confirm_card(
+        Glyph::Server,
+        question(pending),
+        hints,
+        Scope::GroupConfirm,
+        (tr("Cancel"), confirm_label(pending.action)),
+        anim,
+        shown,
+    )
 }
 
 /// Members for the debug hook `PATINA_DEBUG_GROUP="name:n"`: n plain `sh` panes.
@@ -298,6 +271,7 @@ pub fn debug_members(spec: &str) -> Option<(String, Vec<Member>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::dim;
 
     fn sizes(plan: &[Vec<usize>]) -> Vec<usize> {
         plan.iter().map(Vec::len).collect()

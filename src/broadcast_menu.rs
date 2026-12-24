@@ -423,9 +423,7 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
 
 /// Moves the window of shown rows by `rows` (the mouse wheel), within the list.
 pub fn scroll(state: &mut State, rows: i32) {
-    let last = state.rows.len().saturating_sub(MAX_ROWS);
-    let first = i64::try_from(state.first).unwrap_or(i64::MAX) + i64::from(rows);
-    state.first = usize::try_from(first.max(0)).unwrap_or(0).min(last);
+    state.first = profile_menu::scroll_first(state.first, state.rows.len(), rows);
 }
 
 fn width() -> f32 {

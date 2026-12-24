@@ -332,7 +332,7 @@ fn header_value(value: &[u8], max: usize, token: Option<&str>) -> String {
         Some(token) => net::scrub(&text, token),
         None => text,
     };
-    api::cut(&text, max).to_owned()
+    crate::cleantext::cut_bytes(&text, max).to_owned()
 }
 
 /// The response as the plugin gets it: UTF-8 text only, the token (if one went with the

@@ -184,13 +184,7 @@ pub fn detect_cached(
 
 /// `text` cut to what the header shows of the VPN item; a longer text ends in `…`.
 pub fn header_text(text: &str) -> String {
-    let max = view::max_chars(Item::Vpn);
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(max - 1).collect();
-    cut.push('…');
-    cut
+    crate::cleantext::ellipsize(text, view::max_chars(Item::Vpn)).0
 }
 
 /// The display name of the interface `iface`: the entry naming it exactly, else the first

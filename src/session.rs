@@ -828,7 +828,7 @@ impl Session {
             let text = text.trim_end();
             if out.len() + text.len() + 1 > max {
                 if out.is_empty() {
-                    out.push_str(crate::plugin::api::cut(text, max));
+                    out.push_str(crate::cleantext::cut_bytes(text, max));
                 }
                 break;
             }
