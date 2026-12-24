@@ -254,10 +254,7 @@ pub fn resolve(selection: &Selection, panes: &[(PaneId, Facts)]) -> Resolved {
 
 /// The real file, next to the config file. Tests never touch the user's files: `None`.
 pub fn default_path() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    Some(crate::config::config_path()?.with_file_name(FILE_NAME))
+    crate::hosts::files::config_file(FILE_NAME)
 }
 
 /// The selections the app knows, and the file they come from (`None`: kept in memory only).

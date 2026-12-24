@@ -19,7 +19,7 @@
 // The UI is added in a later step; until then most of this is used by tests only.
 
 pub mod detect;
-mod files;
+pub mod files;
 pub mod fuzzy;
 pub mod history;
 pub mod launch;
