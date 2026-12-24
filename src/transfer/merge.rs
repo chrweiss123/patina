@@ -124,6 +124,13 @@ pub fn private_hosts(file: &HostsFile) -> HashSet<String> {
     keys(true).filter(|key| !shared.contains(key)).collect()
 }
 
+/// The key a host pattern is checked against [`private_hosts`] by: trimmed, without a trailing
+/// dot, then as `lists::note_key`.
+fn pattern_key(pattern: &str) -> String {
+    let pattern = pattern.trim();
+    lists::note_key(pattern.strip_suffix('.').unwrap_or(pattern))
+}
+
 /// What an export holds of `hosts.toml`: no list marked "Only on this device" and no note of a
 /// host only such lists hold.
 pub fn exported_hosts(file: &HostsFile) -> HostsFile {
@@ -154,19 +161,16 @@ pub fn exported_selections(
     hosts: &HostsFile,
 ) -> (Vec<Selection>, usize, usize) {
     let private = private_hosts(hosts);
-    let pattern_key = |pattern: &str| {
-        let pattern = pattern.rsplit('@').next().unwrap_or(pattern).trim();
-        lists::note_key(pattern.strip_suffix('.').unwrap_or(pattern))
-    };
     let (mut kept, mut changed, mut left_out) = (Vec::new(), 0, 0);
     for selection in list {
         let mut shared = selection.clone();
         shared
             .hosts
             .retain(|host| !private.contains(&lists::note_key(host)));
-        shared
-            .patterns
-            .retain(|pattern| !private.contains(&pattern_key(pattern)));
+        shared.patterns.retain(|pattern| {
+            let host = pattern.rsplit('@').next().unwrap_or(pattern.as_str());
+            !private.contains(&pattern_key(host))
+        });
         if shared == *selection {
             kept.push(shared);
         } else if shared.hosts.is_empty() && shared.patterns.is_empty() {
@@ -280,12 +284,9 @@ pub fn exported_snippets(list: &[Snippet], hosts: &HostsFile) -> (Vec<Snippet>, 
         scope
             .host_lists
             .retain(|name| !names.contains(&name.to_lowercase()));
-        scope.hosts.retain(|pattern| {
-            let pattern = pattern.trim();
-            !private.contains(&lists::note_key(
-                pattern.strip_suffix('.').unwrap_or(pattern),
-            ))
-        });
+        scope
+            .hosts
+            .retain(|pattern| !private.contains(&pattern_key(pattern)));
         if scope == snippet.scope {
             kept.push(snippet.clone());
         } else if scope.is_everywhere() {
