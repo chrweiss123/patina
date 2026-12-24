@@ -21,7 +21,8 @@ use crate::config::VpnName;
 const NET: &str = "/sys/class/net";
 /// The largest of the small sysfs files read here.
 const SMALL: usize = 1024;
-/// The most interfaces looked at (in name order).
+/// The most interfaces whose type is looked up, and the most tunnels whose state is read (in
+/// name order). The patterns are matched against every interface (that reads no file).
 pub const MAX_INTERFACES: usize = 64;
 /// `IFF_TUN` and `IFF_TAP` of `<linux/if_tun.h>`: the device type in `tun_flags`.
 const IFF_TUN: u32 = 0x0001;
@@ -96,6 +97,10 @@ pub fn kind_of(fs: &dyn Fs, name: &str) -> Option<Kind> {
 
 /// The tunnels of this computer, in name order: interfaces matching one of `globs`, and with
 /// `by_type` those whose type says tunnel (a tap device on a bridge left out).
+///
+/// Many other interfaces (a `veth…` for every container) must not hide a tunnel: the patterns
+/// are matched against all names, and the type is looked up for at most [`MAX_INTERFACES`]
+/// of them, the names a pattern matches first.
 pub fn detect(fs: &dyn Fs, globs: &[String], by_type: bool) -> Vec<Tunnel> {
     let mut names: Vec<String> = fs
         .list(NET)
@@ -104,30 +109,50 @@ pub fn detect(fs: &dyn Fs, globs: &[String], by_type: bool) -> Vec<Tunnel> {
         .collect();
     names.sort();
     names.dedup();
-    names.truncate(MAX_INTERFACES);
-    names
+    let (named, others): (Vec<String>, Vec<String>) = names
         .into_iter()
-        .filter_map(|name| {
-            let pattern = globs.iter().any(|g| crate::guard::glob_match(g, &name));
-            let kind = if by_type { kind_of(fs, &name) } else { None };
-            let counted = match kind {
-                Some(Kind::Tap) => pattern || !fs.exists(&format!("{NET}/{name}/master")),
-                Some(_) => true,
-                None => pattern,
-            };
-            if !counted {
-                return None;
-            }
+        .partition(|name| globs.iter().any(|g| crate::guard::glob_match(g, name)));
+    let mut lookups = if by_type { MAX_INTERFACES } else { 0 };
+    let mut found: Vec<(String, Kind)> = Vec::new();
+    let candidates = named
+        .into_iter()
+        .take(MAX_INTERFACES)
+        .map(|name| (name, true))
+        .chain(others.into_iter().map(|name| (name, false)));
+    for (name, pattern) in candidates {
+        if !pattern && lookups == 0 {
+            break;
+        }
+        let kind = if lookups > 0 {
+            lookups -= 1;
+            kind_of(fs, &name)
+        } else {
+            None
+        };
+        let counted = match kind {
+            Some(Kind::Tap) => pattern || !fs.exists(&format!("{NET}/{name}/master")),
+            Some(_) => true,
+            None => pattern,
+        };
+        if counted {
+            found.push((name, kind.unwrap_or(Kind::Pattern)));
+        }
+    }
+    found.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    found.truncate(MAX_INTERFACES);
+    found
+        .into_iter()
+        .map(|(name, kind)| {
             let dir = format!("{NET}/{name}");
             let flags = fs.read(&format!("{dir}/flags"), SMALL).unwrap_or_default();
             let state = fs
                 .read(&format!("{dir}/operstate"), SMALL)
                 .unwrap_or_default();
-            Some(Tunnel {
+            Tunnel {
                 up: sample::vpn_up(&flags, &state),
-                kind: kind.unwrap_or(Kind::Pattern),
+                kind,
                 name,
-            })
+            }
         })
         .collect()
 }
@@ -187,7 +212,7 @@ pub fn shown(tunnels: &[Tunnel], names: &[VpnName]) -> Shown {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::fs::FakeFs;
     use super::*;
 
@@ -306,6 +331,64 @@ mod tests {
         let tunnels = detect(&fs, &globs(&["*"]), false);
         assert_eq!(tunnels.len(), MAX_INTERFACES);
         assert!(tunnels.iter().all(|t| t.name.starts_with("tun")));
+    }
+
+    /// A machine with many containers: 70 `veth…` interfaces, a bridge, Docker's bridge,
+    /// Ethernet, a WireGuard tunnel `wg0` and NetworkManager's `vpn0`, both sorted after them.
+    pub(crate) fn container_host() -> FakeFs {
+        let mut fs = FakeFs::with(&[
+            ("/sys/class/net/br-4f1a/uevent", "DEVTYPE=bridge\n"),
+            ("/sys/class/net/docker0/uevent", "DEVTYPE=bridge\n"),
+            ("/sys/class/net/enp0s31f6/flags", "0x1003"),
+            ("/sys/class/net/vpn0/flags", "0x1091"),
+            ("/sys/class/net/vpn0/operstate", "unknown"),
+            (
+                "/sys/class/net/wg0/uevent",
+                "DEVTYPE=wireguard\nINTERFACE=wg0\n",
+            ),
+            ("/sys/class/net/wg0/flags", "0x1091"),
+            ("/sys/class/net/wg0/operstate", "unknown"),
+        ]);
+        for i in 0..70 {
+            fs.set(&format!("/sys/class/net/veth{i:04x}/flags"), "0x1003");
+        }
+        fs
+    }
+
+    #[test]
+    fn many_container_interfaces_do_not_hide_a_tunnel() {
+        let fs = container_host();
+        let defaults = globs(&["cscotun*", "tun*", "vpn*", "wg*"]);
+        let tunnels = detect(&fs, &defaults, true);
+        assert_eq!(
+            found(&tunnels),
+            vec![
+                ("vpn0", Kind::Pattern, true),
+                ("wg0", Kind::WireGuard, true)
+            ]
+        );
+        let touched = fs.take();
+        let lookups = touched.iter().filter(|p| p.ends_with("/uevent")).count();
+        assert!(lookups <= MAX_INTERFACES, "{lookups} type lookups");
+        // Without the type: the patterns alone.
+        let tunnels = detect(&fs, &defaults, false);
+        assert_eq!(
+            found(&tunnels),
+            vec![("vpn0", Kind::Pattern, true), ("wg0", Kind::Pattern, true)]
+        );
+        assert!(
+            !fs.take().iter().any(|p| p.contains("/veth")),
+            "no file read"
+        );
+        // A tunnel found only by its type, sorted before the many: found too.
+        let mut fs = container_host();
+        fs.set("/sys/class/net/office/tun_flags", "0x1001");
+        fs.set("/sys/class/net/office/flags", "0x1091");
+        let tunnels = detect(&fs, &globs(&["wg*"]), true);
+        assert_eq!(
+            found(&tunnels),
+            vec![("office", Kind::Tun, true), ("wg0", Kind::WireGuard, true)]
+        );
     }
 
     #[test]

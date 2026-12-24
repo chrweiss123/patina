@@ -1030,6 +1030,25 @@ mod tests {
     }
 
     #[test]
+    fn vpn_names_list_tunnels_behind_many_container_interfaces() {
+        let fs = crate::meter::vpn::tests::container_host();
+        let mut state = State::new();
+        state.open_with(&Settings::default(), &fs);
+        let rows: Vec<(&str, Option<(Kind, bool)>)> = state
+            .names
+            .iter()
+            .map(|row| (row.pattern.as_str(), row.tunnel))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("vpn0", Some((Kind::Pattern, true))),
+                ("wg0", Some((Kind::WireGuard, true))),
+            ]
+        );
+    }
+
+    #[test]
     fn every_text_is_translated() {
         use crate::i18n::tests::{has_german, join_call_lines};
         for source in [
