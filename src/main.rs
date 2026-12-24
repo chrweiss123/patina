@@ -2676,6 +2676,340 @@ impl App {
             .map(|search| search.id.clone())
     }
 
+    /// The messages of the update offer and its banner.
+    fn update_banner_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::UpdateFound(available) => {
+                // Only show if nothing else is going on, "Later" was not chosen
+                // and the version is not installed already.
+                let installed = self
+                    .update_installed
+                    .as_ref()
+                    .is_some_and(|v| !updater::is_newer(&available.version, v));
+                if self.update == UpdateState::Idle
+                    && self.update_dismissed.as_ref() != Some(&available.version)
+                    && !installed
+                {
+                    self.update = UpdateState::Available(available);
+                    self.update_check_follow_banner();
+                }
+                return Task::none();
+            }
+            Message::UpdateAccept => {
+                let UpdateState::Available(available) = self.update.clone() else {
+                    return Task::none();
+                };
+                if !available.installable() {
+                    return Task::none();
+                }
+                self.update = UpdateState::Installing(available.clone());
+                self.update_check_follow_banner();
+                return Task::perform(
+                    async move {
+                        let version = available.version.clone();
+                        updater::blocking(move || updater::install(&available))
+                            .await
+                            .and_then(|result| result)
+                            .map(|()| version)
+                    },
+                    Message::UpdateFinished,
+                );
+            }
+            Message::UpdateDismiss => {
+                // Installing cannot be cancelled; otherwise close the banner.
+                match &self.update {
+                    UpdateState::Installing(_) => {}
+                    UpdateState::Available(available) => {
+                        self.update_dismissed = Some(available.version.clone());
+                        self.update = UpdateState::Idle;
+                    }
+                    _ => self.update = UpdateState::Idle,
+                }
+                self.update_check_follow_banner();
+                return Task::none();
+            }
+            Message::UpdateFinished(result) => {
+                self.update = match result {
+                    Ok(version) => {
+                        self.update_installed = Some(version.clone());
+                        UpdateState::Installed(version)
+                    }
+                    Err(error) => UpdateState::Failed(error),
+                };
+                self.update_check_follow_banner();
+                return Task::none();
+            }
+            Message::UpdateCheckDone(result) => {
+                self.update_check_done(result);
+                return Task::none();
+            }
+            // Only the update messages come here.
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// An event of the terminal of pane `id` (in any tab, hidden ones too).
+    fn term_message(&mut self, id: PaneId, event: TermEvent) -> Task<Message> {
+        // Events reach panes in all tabs, including hidden ones.
+        let Some((index, handle)) = self.locate(id) else {
+            return Task::none();
+        };
+        if let TermEvent::Exit(code) = event {
+            return self.pane_exited(index, handle, code);
+        }
+        if let TermEvent::Bell = event {
+            self.ring_bell(index, handle);
+            return Task::none();
+        }
+        // A recording that ended by itself (disk full): finish it and say so. The wake-up
+        // counts as handled first, so a failure that comes later asks again.
+        if matches!(event, TermEvent::Wakeup) {
+            let failed = self.w.tabs[index].panes.get(handle).is_some_and(|pane| {
+                pane.session.is_recording() && {
+                    pane.session.wakeup_handled();
+                    pane.session.recording_failure().is_some()
+                }
+            });
+            if failed {
+                let _ = self.stop_recording(id);
+            }
+        }
+        // Output in the focused pane restarts the cursor blink; the phase is shared, so
+        // only that of the window with the keyboard focus counts.
+        if matches!(event, TermEvent::Wakeup)
+            && index == self.w.active
+            && handle == self.w.tabs[index].focus
+            && self.w.key == self.current
+            && self.w.focused
+        {
+            self.restart_blink();
+        }
+        // Colour questions of programs are answered with the colours the pane is drawn in.
+        let scheme = if matches!(event, TermEvent::ColorRequest(..)) {
+            self.w.tabs[index]
+                .panes
+                .get(handle)
+                .and_then(|pane| self.pane_scheme(pane))
+        } else {
+            None
+        };
+        if matches!(event, TermEvent::Wakeup) {
+            return self.pane_wakeup(index, handle);
+        }
+        let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
+            return Task::none();
+        };
+        match event {
+            // Titles are accepted as plain text only, sanitised and truncated.
+            TermEvent::Title(title) => pane.title = sanitize_title(&title),
+            TermEvent::ResetTitle => pane.title.clear(),
+            TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
+            TermEvent::ColorRequest(index, format) => {
+                let palette = scheme.map_or_else(colors::palette, colors::palette_of);
+                let answer =
+                    color_answer(palette, index, pane.session.term.lock().colors(), &*format);
+                pane.session.write(answer.into_bytes());
+            }
+            TermEvent::TextAreaSizeRequest(format) => {
+                pane.session
+                    .write(format(pane.session.window_size()).into_bytes());
+            }
+            TermEvent::Wakeup | TermEvent::Exit(_) | TermEvent::Bell => {}
+        }
+        Task::none()
+    }
+
+    /// New output in the pane at `handle` of tab `index`: progress, prompt, search, drawing and
+    /// the commands the shell integration saw finish.
+    fn pane_wakeup(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        let maximised = self.w.tabs[index].panes.maximized() == Some(handle);
+        let show_user_host = self.settings.terminal.highlight_user_host;
+        let tab_progress = self.settings.extras.tab_progress;
+        let metrics = self.metrics;
+        let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
+            return Task::none();
+        };
+        pane.session.wakeup_handled();
+        // The progress its program reported (read even while the extra is
+        // off, so nothing stale is shown when it is switched on).
+        if let Some(progress) = pane.session.take_progress() {
+            pane.progress = progress
+                .filter(|_| tab_progress)
+                .map(|progress| (progress, Instant::now()));
+        }
+        // The event loop wakes the window once more when it ends.
+        if pane.session.take_dead_loop() {
+            return self.end_dead_loop(index, handle);
+        }
+        // A pane of a host shows images only with the setting for ssh panes
+        // (ssh or tsh in the foreground is also checked when an image starts).
+        pane.session.set_remote(pane.launch.is_some());
+        // The prompt's user@host: it only colours and fills the header row.
+        // A hidden tab's panes catch up when it is shown (`tab_shown`).
+        // (A pane that waits for a command's end follows it in a hidden tab
+        // too, see `done_notice.rs`.)
+        if show_user_host {
+            if index == self.w.active || pane.follows_prompt_hidden() {
+                pane.follow_prompt(maximised, metrics);
+            } else {
+                pane.prompt_due = true;
+            }
+        }
+        let prompt_back = pane.prompt_back(Instant::now());
+        // A pane in a tab that is not shown is neither drawn nor searched now;
+        // `tab_shown` catches up when its tab comes back.
+        if index == self.w.active {
+            // New output: update the matches of the open search (paced, see
+            // `search::Pacer`); the terminal is locked only when a scan runs.
+            if let Some(search) = &mut pane.search {
+                if search.output(Instant::now()) {
+                    search.refresh(&pane.session.term.lock());
+                }
+            }
+            pane.cache.clear();
+        } else if let Some(search) = &mut pane.search {
+            search.output_unseen();
+        }
+        // Commands the shell integration saw finish.
+        let pane_id = pane.id;
+        let finished: Vec<_> = pane
+            .session
+            .take_finished()
+            .into_iter()
+            .map(|info| {
+                Task::done(Message::CommandFinished {
+                    pane: pane_id,
+                    info,
+                })
+            })
+            .collect();
+        if let Some(duration) = prompt_back {
+            self.prompt_ended(pane_id, duration);
+        }
+        if !finished.is_empty() {
+            return Task::batch(finished);
+        }
+        Task::none()
+    }
+
+    /// A key pressed in a window (not taken by a text field).
+    fn key_message(&mut self, event: keyboard::Event) -> Task<Message> {
+        let keyboard::Event::KeyPressed {
+            key,
+            modified_key,
+            physical_key,
+            location,
+            modifiers,
+            text,
+            repeat,
+            ..
+        } = event
+        else {
+            return Task::none();
+        };
+        self.modifiers = modifiers;
+        self.restart_blink();
+        let key = pressed_key(key, modified_key, physical_key, location, modifiers);
+        // A held Enter or Space never presses the buttons of a dialog again and again
+        // (a confirmation that appeared under the finger would be answered at once).
+        if repeat && matches!(key, Key::Named(Named::Enter | Named::Space)) && self.dialog_open() {
+            return Task::none();
+        }
+        // A held shortcut acts once, unless repeating is what the action is for (moving,
+        // zooming, the word keys): a held Ctrl+Shift+W must not close pane after pane.
+        // The repeats are dropped, not typed: the first press did not reach the shell either.
+        if repeat
+            && self
+                .key_action(&key, modifiers, text.as_deref())
+                .is_some_and(|action| !action.repeats())
+        {
+            return Task::none();
+        }
+        if debug_keys() {
+            eprintln!(
+                "patina: key {key:?} -> {:?}",
+                self.key_action(&key, modifiers, text.as_deref())
+            );
+        }
+        let keypad = keys::keypad_final(physical_key, location, &key);
+        self.key_pressed(&key, modifiers, text.as_deref(), keypad)
+    }
+
+    /// A key a text field (search bar, name field, a card's field) captured: what it means
+    /// beyond the field.
+    fn search_key_message(&mut self, event: keyboard::Event) -> Task<Message> {
+        let keyboard::Event::KeyPressed {
+            key,
+            modified_key,
+            physical_key,
+            location,
+            modifiers,
+            text,
+            ..
+        } = event
+        else {
+            return Task::none();
+        };
+        self.modifiers = modifiers;
+        let key = pressed_key(key, modified_key, physical_key, location, modifiers);
+        // Escape drops a pane that is being moved or a dragged tab (nothing changes).
+        if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
+            return Task::none();
+        }
+        // The question, dialog or card on top takes what the text fields captured
+        // (see `modal.rs`).
+        if let Some(modal) = self.top_modal(true) {
+            return self.modal_key(modal, &key, modifiers, text.as_deref(), true);
+        }
+        // The broadcast menu's own keys still choose and move, should a text field
+        // have kept the focus (its Enter does not send the input line meanwhile).
+        if let Some(task) = self.broadcast_menu_key(&key, modifiers) {
+            return task;
+        }
+        // An open context menu closes first (Escape only closes the menu).
+        if self.w.menu.take().is_some()
+            || self.w.profile_menu.take().is_some()
+            || self.w.broadcast_menu.take().is_some()
+            || self.w.tab_menu.take().is_some()
+        {
+            return Task::none();
+        }
+        // Enter and Escape in the name field of a tab.
+        if let Some(task) = self.tab_rename_key(&key) {
+            return task;
+        }
+        // Keys of the broadcast input line belong to it, not to the pane's fields.
+        if self.w.input_line_focused {
+            if matches!(key, Key::Named(Named::Escape)) {
+                self.w.input_line_focused = false;
+            }
+            return Task::none();
+        }
+        let renaming = self.focused().rename.is_some();
+        let searching = self.focused().search.is_some();
+        let field_key = if renaming {
+            self.rename_key(&key)
+        } else if searching {
+            self.search_key(&key, modifiers)
+        } else {
+            None
+        };
+        if let Some(task) = field_key {
+            return task;
+        }
+        // The input field takes Ctrl+Shift+C / Ctrl+Shift+A as its own copy and
+        // select all; the terminal's copy and select all still apply.
+        if renaming || searching {
+            if let Some(action @ (Action::Copy | Action::SelectAll)) =
+                self.keymap.action_for(&key, modifiers, text.as_deref())
+            {
+                return self.run_action(action);
+            }
+        }
+        Task::none()
+    }
+
     fn update_message(&mut self, message: Message) -> Task<Message> {
         match message {
             // Unwrapped by `update`.
@@ -2887,315 +3221,22 @@ impl App {
                 }
                 return Task::none();
             }
-            Message::UpdateFound(available) => {
-                // Only show if nothing else is going on, "Later" was not chosen
-                // and the version is not installed already.
-                let installed = self
-                    .update_installed
-                    .as_ref()
-                    .is_some_and(|v| !updater::is_newer(&available.version, v));
-                if self.update == UpdateState::Idle
-                    && self.update_dismissed.as_ref() != Some(&available.version)
-                    && !installed
-                {
-                    self.update = UpdateState::Available(available);
-                    self.update_check_follow_banner();
-                }
-                return Task::none();
-            }
-            Message::UpdateAccept => {
-                let UpdateState::Available(available) = self.update.clone() else {
-                    return Task::none();
-                };
-                if !available.installable() {
-                    return Task::none();
-                }
-                self.update = UpdateState::Installing(available.clone());
-                self.update_check_follow_banner();
-                return Task::perform(
-                    async move {
-                        let version = available.version.clone();
-                        updater::blocking(move || updater::install(&available))
-                            .await
-                            .and_then(|result| result)
-                            .map(|()| version)
-                    },
-                    Message::UpdateFinished,
-                );
-            }
-            Message::UpdateDismiss => {
-                // Installing cannot be cancelled; otherwise close the banner.
-                match &self.update {
-                    UpdateState::Installing(_) => {}
-                    UpdateState::Available(available) => {
-                        self.update_dismissed = Some(available.version.clone());
-                        self.update = UpdateState::Idle;
-                    }
-                    _ => self.update = UpdateState::Idle,
-                }
-                self.update_check_follow_banner();
-                return Task::none();
-            }
-            Message::UpdateFinished(result) => {
-                self.update = match result {
-                    Ok(version) => {
-                        self.update_installed = Some(version.clone());
-                        UpdateState::Installed(version)
-                    }
-                    Err(error) => UpdateState::Failed(error),
-                };
-                self.update_check_follow_banner();
-                return Task::none();
-            }
-            Message::UpdateCheckDone(result) => {
-                self.update_check_done(result);
-                return Task::none();
-            }
-            Message::Term(id, event) => {
-                // Events reach panes in all tabs, including hidden ones.
-                let Some((index, handle)) = self.locate(id) else {
-                    return Task::none();
-                };
-                if let TermEvent::Exit(code) = event {
-                    return self.pane_exited(index, handle, code);
-                }
-                if let TermEvent::Bell = event {
-                    self.ring_bell(index, handle);
-                    return Task::none();
-                }
-                // A recording that ended by itself (disk full): finish it and say so. The wake-up
-                // counts as handled first, so a failure that comes later asks again.
-                if matches!(event, TermEvent::Wakeup) {
-                    let failed = self.w.tabs[index].panes.get(handle).is_some_and(|pane| {
-                        pane.session.is_recording() && {
-                            pane.session.wakeup_handled();
-                            pane.session.recording_failure().is_some()
-                        }
-                    });
-                    if failed {
-                        let _ = self.stop_recording(id);
-                    }
-                }
-                // Output in the focused pane restarts the cursor blink; the phase is shared, so
-                // only that of the window with the keyboard focus counts.
-                if matches!(event, TermEvent::Wakeup)
-                    && index == self.w.active
-                    && handle == self.w.tabs[index].focus
-                    && self.w.key == self.current
-                    && self.w.focused
-                {
-                    self.restart_blink();
-                }
-                // Colour questions of programs are answered with the colours the pane is drawn in.
-                let scheme = if matches!(event, TermEvent::ColorRequest(..)) {
-                    self.w.tabs[index]
-                        .panes
-                        .get(handle)
-                        .and_then(|pane| self.pane_scheme(pane))
-                } else {
-                    None
-                };
-                let maximised = self.w.tabs[index].panes.maximized() == Some(handle);
-                let show_user_host = self.settings.terminal.highlight_user_host;
-                let tab_progress = self.settings.extras.tab_progress;
-                let metrics = self.metrics;
-                let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
-                    return Task::none();
-                };
-                match event {
-                    TermEvent::Wakeup => {
-                        pane.session.wakeup_handled();
-                        // The progress its program reported (read even while the extra is
-                        // off, so nothing stale is shown when it is switched on).
-                        if let Some(progress) = pane.session.take_progress() {
-                            pane.progress = progress
-                                .filter(|_| tab_progress)
-                                .map(|progress| (progress, Instant::now()));
-                        }
-                        // The event loop wakes the window once more when it ends.
-                        if pane.session.take_dead_loop() {
-                            return self.end_dead_loop(index, handle);
-                        }
-                        // A pane of a host shows images only with the setting for ssh panes
-                        // (ssh or tsh in the foreground is also checked when an image starts).
-                        pane.session.set_remote(pane.launch.is_some());
-                        // The prompt's user@host: it only colours and fills the header row.
-                        // A hidden tab's panes catch up when it is shown (`tab_shown`).
-                        // (A pane that waits for a command's end follows it in a hidden tab
-                        // too, see `done_notice.rs`.)
-                        if show_user_host {
-                            if index == self.w.active || pane.follows_prompt_hidden() {
-                                pane.follow_prompt(maximised, metrics);
-                            } else {
-                                pane.prompt_due = true;
-                            }
-                        }
-                        let prompt_back = pane.prompt_back(Instant::now());
-                        // A pane in a tab that is not shown is neither drawn nor searched now;
-                        // `tab_shown` catches up when its tab comes back.
-                        if index == self.w.active {
-                            // New output: update the matches of the open search (paced, see
-                            // `search::Pacer`); the terminal is locked only when a scan runs.
-                            if let Some(search) = &mut pane.search {
-                                if search.output(Instant::now()) {
-                                    search.refresh(&pane.session.term.lock());
-                                }
-                            }
-                            pane.cache.clear();
-                        } else if let Some(search) = &mut pane.search {
-                            search.output_unseen();
-                        }
-                        // Commands the shell integration saw finish.
-                        let pane_id = pane.id;
-                        let finished: Vec<_> = pane
-                            .session
-                            .take_finished()
-                            .into_iter()
-                            .map(|info| {
-                                Task::done(Message::CommandFinished {
-                                    pane: pane_id,
-                                    info,
-                                })
-                            })
-                            .collect();
-                        if let Some(duration) = prompt_back {
-                            self.prompt_ended(pane_id, duration);
-                        }
-                        if !finished.is_empty() {
-                            return Task::batch(finished);
-                        }
-                    }
-                    // Titles are accepted as plain text only, sanitised and truncated.
-                    TermEvent::Title(title) => pane.title = sanitize_title(&title),
-                    TermEvent::ResetTitle => pane.title.clear(),
-                    TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
-                    TermEvent::ColorRequest(index, format) => {
-                        let palette = scheme.map_or_else(colors::palette, colors::palette_of);
-                        let answer = color_answer(
-                            palette,
-                            index,
-                            pane.session.term.lock().colors(),
-                            &*format,
-                        );
-                        pane.session.write(answer.into_bytes());
-                    }
-                    TermEvent::TextAreaSizeRequest(format) => {
-                        pane.session
-                            .write(format(pane.session.window_size()).into_bytes());
-                    }
-                    TermEvent::Exit(_) | TermEvent::Bell => {}
-                }
-            }
+            message @ (Message::UpdateFound(_)
+            | Message::UpdateAccept
+            | Message::UpdateDismiss
+            | Message::UpdateFinished(_)
+            | Message::UpdateCheckDone(_)) => return self.update_banner_message(message),
+            Message::Term(id, event) => return self.term_message(id, event),
             Message::View(id, event) => return self.update_view(id, event),
-            Message::Key(keyboard::Event::KeyPressed {
-                key,
-                modified_key,
-                physical_key,
-                location,
-                modifiers,
-                text,
-                repeat,
-                ..
-            }) => {
-                self.modifiers = modifiers;
-                self.restart_blink();
-                let key = pressed_key(key, modified_key, physical_key, location, modifiers);
-                // A held Enter or Space never presses the buttons of a dialog again and again
-                // (a confirmation that appeared under the finger would be answered at once).
-                if repeat
-                    && matches!(key, Key::Named(Named::Enter | Named::Space))
-                    && self.dialog_open()
-                {
-                    return Task::none();
-                }
-                // A held shortcut acts once, unless repeating is what the action is for (moving,
-                // zooming, the word keys): a held Ctrl+Shift+W must not close pane after pane.
-                // The repeats are dropped, not typed: the first press did not reach the shell either.
-                if repeat
-                    && self
-                        .key_action(&key, modifiers, text.as_deref())
-                        .is_some_and(|action| !action.repeats())
-                {
-                    return Task::none();
-                }
-                if debug_keys() {
-                    eprintln!(
-                        "patina: key {key:?} -> {:?}",
-                        self.key_action(&key, modifiers, text.as_deref())
-                    );
-                }
-                let keypad = keys::keypad_final(physical_key, location, &key);
-                return self.key_pressed(&key, modifiers, text.as_deref(), keypad);
+            Message::Key(event @ keyboard::Event::KeyPressed { .. }) => {
+                return self.key_message(event);
             }
             Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
             | Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => {
                 self.modifiers = modifiers
             }
-            Message::SearchKey(keyboard::Event::KeyPressed {
-                key,
-                modified_key,
-                physical_key,
-                location,
-                modifiers,
-                text,
-                ..
-            }) => {
-                self.modifiers = modifiers;
-                let key = pressed_key(key, modified_key, physical_key, location, modifiers);
-                // Escape drops a pane that is being moved or a dragged tab (nothing changes).
-                if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
-                    return Task::none();
-                }
-                // The question, dialog or card on top takes what the text fields captured
-                // (see `modal.rs`).
-                if let Some(modal) = self.top_modal(true) {
-                    return self.modal_key(modal, &key, modifiers, text.as_deref(), true);
-                }
-                // The broadcast menu's own keys still choose and move, should a text field
-                // have kept the focus (its Enter does not send the input line meanwhile).
-                if let Some(task) = self.broadcast_menu_key(&key, modifiers) {
-                    return task;
-                }
-                // An open context menu closes first (Escape only closes the menu).
-                if self.w.menu.take().is_some()
-                    || self.w.profile_menu.take().is_some()
-                    || self.w.broadcast_menu.take().is_some()
-                    || self.w.tab_menu.take().is_some()
-                {
-                    return Task::none();
-                }
-                // Enter and Escape in the name field of a tab.
-                if let Some(task) = self.tab_rename_key(&key) {
-                    return task;
-                }
-                // Keys of the broadcast input line belong to it, not to the pane's fields.
-                if self.w.input_line_focused {
-                    if matches!(key, Key::Named(Named::Escape)) {
-                        self.w.input_line_focused = false;
-                    }
-                    return Task::none();
-                }
-                let renaming = self.focused().rename.is_some();
-                let searching = self.focused().search.is_some();
-                let field_key = if renaming {
-                    self.rename_key(&key)
-                } else if searching {
-                    self.search_key(&key, modifiers)
-                } else {
-                    None
-                };
-                if let Some(task) = field_key {
-                    return task;
-                }
-                // The input field takes Ctrl+Shift+C / Ctrl+Shift+A as its own copy and
-                // select all; the terminal's copy and select all still apply.
-                if renaming || searching {
-                    if let Some(action @ (Action::Copy | Action::SelectAll)) =
-                        self.keymap.action_for(&key, modifiers, text.as_deref())
-                    {
-                        return self.run_action(action);
-                    }
-                }
+            Message::SearchKey(event @ keyboard::Event::KeyPressed { .. }) => {
+                return self.search_key_message(event);
             }
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
