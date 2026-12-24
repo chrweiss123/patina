@@ -1066,6 +1066,9 @@ pub fn start(
             tx,
             shared: shared.clone(),
         });
+        // Open before the writer exists: a writer that fails at once (on the header) closes
+        // the feed after this and is never undone by it.
+        slot.active.store(true, Ordering::Release);
     }
     let writer_slot = slot.clone();
     let writer_shared = shared.clone();
@@ -1087,7 +1090,6 @@ pub fn start(
             return Err(err);
         }
     };
-    slot.active.store(true, Ordering::Release);
     Ok(Recording {
         slot: slot.clone(),
         shared,
@@ -2194,6 +2196,8 @@ mod tests {
         wait_for_failure(&recording, &wakes);
         assert!(recording.failed());
         assert!(wakes.load(Ordering::SeqCst) >= 1);
+        // The feed stays closed: `start` opened it before the writer could fail.
+        assert!(!slot.active.load(Ordering::SeqCst));
     }
 
     /// A writer that blocks until it is released and then fails (a stalled disk that fills up).
