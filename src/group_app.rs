@@ -226,6 +226,7 @@ impl App {
         pane.search = None;
         pane.prompt.forget_session();
         pane.prompt_due = false;
+        pane.done_watch = None;
         pane.title.clear();
         pane.connection = None;
         pane.progress = None;

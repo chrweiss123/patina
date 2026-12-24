@@ -45,12 +45,17 @@
 //! 4.5:1: the names are then near black or white, a live host's stays red but faint (see
 //! [`text_color`]). The label in the header row keeps the theme's colours, it is the
 //! reliable sign. It
-//! never triggers an action, a connection, a command or a click target, and it never
-//! decides about the confirmation before dangerous commands (that follows the host a pane
+//! never triggers an action, a connection or a command; a click on the label only copies its
+//! host name to the clipboard (`hostcopy_app.rs`). It never decides about the confirmation before dangerous commands (that follows the host a pane
 //! was opened for, see `guard.rs`). A program can print a prompt-like line, so the label is
 //! a hint about the shell, not a proof. User and host must pass the same strict checks as
 //! the names Patina would connect to (`hosts::validate_user`, `hosts::validate_host`) and
 //! are limited in length.
+//!
+//! One more reader: without the shell integration, a new prompt after Enter tells the done
+//! notice that the command ended (`Tracker::prompt_count`, see `done_notice.rs`). A program
+//! that prints a prompt-like line can at most end that early: the notice is Patina's own text,
+//! its duration measured by Patina.
 
 use std::collections::VecDeque;
 
@@ -442,6 +447,12 @@ pub struct Tracker {
     cut: Option<Kept>,
     /// Output left of the cursor at the last look without marks (see the module docs).
     leftover: Option<Leftover>,
+    /// How many new prompts with a `user@host` were found (a look at the same prompt again
+    /// does not count, nor does finding it again after a reflow): a new one after Enter means
+    /// the command ended (see `done_notice.rs`).
+    prompts: u64,
+    /// At the last look the cursor waited at a prompt the shell integration marked.
+    marked_now: bool,
 }
 
 impl Tracker {
@@ -468,6 +479,29 @@ impl Tracker {
     /// verdigris. Copper and red stay, they warn.
     fn greyed(&self, tone: Tone) -> bool {
         self.stale && tone == Tone::Normal
+    }
+
+    /// The label is known and not stale: its prompt waits for a command.
+    pub fn fresh(&self) -> bool {
+        self.current.is_some() && !self.stale
+    }
+
+    /// How many new prompts with a `user@host` were found so far.
+    pub fn prompt_count(&self) -> u64 {
+        self.prompts
+    }
+
+    /// While a prompt with a `user@host` that the shell integration did not mark waits at the
+    /// cursor: the count of prompts so far (Enter there starts a command whose end only the
+    /// next such prompt shows). `None` otherwise, and inside a marked prompt (its marks report
+    /// the command's end with the exit code).
+    pub fn unmarked_prompt(&self) -> Option<u64> {
+        (self.fresh() && !self.marked_now).then_some(self.prompts)
+    }
+
+    /// At the last look the cursor waited at a prompt the shell integration marked.
+    pub fn at_marked_prompt(&self) -> bool {
+        self.marked_now
     }
 
     /// Whether the pane keeps a header row for the label.
@@ -499,6 +533,18 @@ impl Tracker {
     /// `user@host` changed. Lock order: the caller holds the terminal; the blocks are locked
     /// here.
     pub fn refresh<T>(&mut self, term: &Term<T>, blocks: &blocks::Shared) -> bool {
+        // A reflow moves every row to new storage: a prompt found there again is no new one.
+        let reflow = self.columns != 0 && term.grid().columns() != self.columns;
+        let prompts = self.prompts;
+        let changed = self.look(term, blocks);
+        if reflow {
+            self.prompts = prompts;
+        }
+        changed
+    }
+
+    /// One look of [`Tracker::refresh`].
+    fn look<T>(&mut self, term: &Term<T>, blocks: &blocks::Shared) -> bool {
         // What the look before a resize kept counts for this look only.
         let kept = self.kept.take();
         // Nothing to see over a full-screen program.
@@ -529,6 +575,9 @@ impl Tracker {
         };
         let cursor = grid.cursor.point;
         let (line, col) = (cursor.line.0, cursor.column.0);
+        self.marked_now = open
+            .as_ref()
+            .is_some_and(|open| open.last == line && open.col <= col);
         let cursor_row = row_id(grid, line);
         let start = line_start(grid, line);
         let at_cursor = Origin {
@@ -691,9 +740,11 @@ impl Tracker {
             Some(old) if *old == span => {}
             Some(old) => {
                 *old = span;
+                self.prompts += 1;
                 changed = true;
             }
             None => {
+                self.prompts += 1;
                 self.spans.push_back(span);
                 while self.spans.len() > MAX_SPANS {
                     self.spans.pop_front();
@@ -1314,6 +1365,53 @@ mod tests {
         // The full-screen program's screen is never looked at.
         assert!(!pane.feed("\x1b[?1049hroot@vim:~# "));
         assert_eq!(pane.label(), None);
+    }
+
+    #[test]
+    fn new_prompts_are_counted_and_unmarked_ones_are_told_apart() {
+        let mut pane = Pane::new();
+        assert_eq!(pane.tracker.prompt_count(), 0);
+        assert_eq!(pane.tracker.unmarked_prompt(), None, "no prompt yet");
+        pane.feed("admin@web-01:~$ ");
+        assert_eq!(pane.tracker.prompt_count(), 1);
+        assert!(pane.tracker.fresh());
+        assert_eq!(pane.tracker.unmarked_prompt(), Some(1));
+        // Typing and looking again at the same prompt do not count.
+        pane.feed("sleep 2");
+        pane.feed("");
+        assert_eq!(pane.tracker.prompt_count(), 1);
+        assert_eq!(pane.tracker.unmarked_prompt(), Some(1));
+        // The command runs: stale, no prompt waits.
+        pane.feed("\r\n");
+        assert!(!pane.tracker.fresh());
+        assert_eq!(pane.tracker.unmarked_prompt(), None);
+        assert_eq!(pane.tracker.prompt_count(), 1);
+        // The prompt comes back: a new one.
+        pane.feed("admin@web-01:~$ ");
+        assert_eq!(pane.tracker.prompt_count(), 2);
+        assert_eq!(pane.tracker.unmarked_prompt(), Some(2));
+        // An empty Enter brings another one.
+        pane.feed("\r\nadmin@web-01:~$ ");
+        assert_eq!(pane.tracker.prompt_count(), 3);
+        // A reflow finds it again: no new prompt.
+        pane.resize(30);
+        assert_eq!(pane.tracker.prompt_count(), 3);
+        assert!(pane.tracker.fresh());
+        // Inside a prompt the shell integration marked, its marks tell the command's end.
+        let mut pane = Pane::new();
+        pane.feed("\x1b]133;A\x07chris@laptop:~$ \x1b]133;B\x07");
+        assert!(pane.tracker.fresh());
+        assert!(pane.tracker.at_marked_prompt());
+        assert_eq!(pane.tracker.unmarked_prompt(), None);
+        // A remote prompt at the cursor while the marked command (ssh) runs is unmarked.
+        pane.feed("ssh db1\r\n\x1b]133;C\x07root@db1:~# ");
+        assert_eq!(pane.label().as_deref(), Some("root@db1"));
+        assert!(!pane.tracker.at_marked_prompt());
+        assert_eq!(pane.tracker.unmarked_prompt(), Some(2));
+        // Back at a marked prompt without user@host.
+        pane.feed("exit\r\n\x1b]133;D;0\x07\x1b]133;A\x07❯ \x1b]133;B\x07");
+        assert!(pane.tracker.at_marked_prompt());
+        assert!(!pane.tracker.fresh());
     }
 
     #[test]

@@ -454,17 +454,34 @@ nothing is installed on the remote side; a remote shell that prints the same seq
 
 ### Notifications
 
-Setting **Terminal, Notifications** (`[notifications]`, on by default; needs
-the shell integration, because only then Patina knows when a command ends). When
-a command that ran at least *N* seconds (default 10, 1 to 3600) ends while its
-pane is out of sight (another tab is shown, or another pane is maximised) or
-the window is not focused, Patina shows a desktop notification, "Command
-finished" or "Command failed (exit N)", and marks its tab if that is in the
-background: a small check in verdigris (or a red warning sign after a failure)
-in place of the close button, until you show the tab. Panes that show a remote
-host (opened through the host picker or a host group: `ssh`, `tsh`) never notify and
-never mark their tab: a program on the other side can send any shell integration
-mark and so make up a "finished command".
+Setting **Terminal, Notifications, Notify when long commands finish**
+(`[notifications] enabled`, on by default). When a command that ran at least *N*
+seconds (default 10, 1 to 3600) ends where you cannot see it (another tab or
+window, another pane maximised, the hidden dropdown), the window you work in shows
+a short notice at the bottom, "Command finished in web-01 (exit 0) · 42.0 s" or
+"Command failed in …", for 8 seconds; a click on it (**Show pane**) brings the pane's
+window forward, selects its tab and focuses the pane. Several commands that end
+while the notice is shown are summed up ("3 commands finished · 1 failed"; the click
+then goes to the first that failed). The pane is named by the name you gave it, the
+host it was opened for, the `user@host` of its prompt or its tab's number; never by
+the command or its output. A tab in the background is marked as well: a small check
+in verdigris, a red warning sign after a failure, or a grey check when the exit code
+is not known, in place of the close button, until you show the tab.
+
+How the end of a command is recognised: by the shell integration (with the exit
+code), or, without it (an ssh session, a shell Patina did not set up), by a prompt
+with `user@host` coming back after Enter (this needs **Highlight user@host in the
+prompt**; there is no exit code then). The duration is always measured by Patina.
+Panes that show a remote host (opened through the host picker or a host group:
+`ssh`, `tsh`) get the notice and the tab mark too, never a desktop notification: a
+program on the other side can send any shell integration mark or print a prompt and
+so make up a "finished command"; at worst that shows Patina's own notice.
+
+**Also as a desktop notification** (`[notifications] desktop`, **off by default**,
+shown while the notices are on): a long command of a local pane with the shell
+integration then also sends a desktop notification, "Command finished" or "Command
+failed (exit N)", while its pane is out of sight or the window is not focused. An
+import that switches it on is marked "Check" in the import preview.
 
 What is sent, and nothing else: the **program name** (the first word of the
 command, without its path and quotes, never its arguments, and not leading `VAR=value`
@@ -1573,7 +1590,8 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
 | Terminal           | Shell integration      | on / off (command blocks; takes effect for new panes) |
-| Terminal           | Notify when long commands finish | on / off, and the minimum duration in seconds (10; 1 to 3600) |
+| Terminal           | Notify when long commands finish | on / off: a notice in the window and a tab mark (see [Notifications](#notifications)), and the minimum duration in seconds (10; 1 to 3600) |
+| Terminal           | Also as a desktop notification | off / on (`notify-send`; local panes with the shell integration only) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
 | Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](#userhost-in-the-prompt)) |
 | Terminal           | Show images            | on / off (kitty graphics, Sixel; see [Images](#images)) |
@@ -1662,8 +1680,8 @@ also drop the file on the window). Nothing changes yet. For each area the page
 shows what an import would do (new, changed, removed, unchanged); "Show
 changes" lists the entries, and settings worth a second look (the live host
 pattern, the commands that ask before broadcast, keeping the broadcast
-history after a restart, the plugins switch, the update check, a profile's
-shell or arguments) are marked "Check": they are
+history after a restart, the plugins switch, the update check, desktop
+notifications, a profile's shell or arguments) are marked "Check": they are
 always listed, first, and the area shows how many there are. If "Replace"
 would remove profiles that have environment variables, the page says so. Each
 area can be switched off, and imported with:
@@ -1753,7 +1771,8 @@ images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the 
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 
 [notifications]
-enabled = true             # desktop notification when a long command ends out of sight
+enabled = true             # notice in Patina + tab mark when a long command ends out of sight
+desktop = false            # also a desktop notification (notify-send)
 finished_after_secs = 10   # 1 to 3600
 
 [recording]
@@ -1977,8 +1996,9 @@ overridden under Settings, General, Language.
 - Recording output is started only by you, per pane, and writes private files
   (mode 600) that never overwrite or follow links; the log can contain
   sensitive data (see [Recording output](#recording-output)).
-- Notifications send the program name, exit code and duration of a finished
-  command (never arguments or output) to `notify-send`, started without a shell
+- Desktop notifications are off by default. When switched on, they send the
+  program name, exit code and duration of a finished command (never arguments or
+  output) to `notify-send`, started without a shell, and only for local panes
   (see [Notifications](#notifications)).
 - Profiles never go through a shell, expand nothing and refuse environment
   variables that load code or disturb the shell integration; they are stored
@@ -2092,8 +2112,9 @@ also described where the feature is.
   that arrives in two parts may stay grey instead of red, never green.
 * With bash older than 5.1, `source ~/.bashrc` a second time loses the prompt
   marks.
-* Any program in a pane can write prompt marks (OSC 133). They only drive
-  command blocks and local notifications; panes of live hosts stay red.
+* Any program in a pane can write prompt marks (OSC 133) or print a prompt. They
+  only drive command blocks, the notice that a command ended and local desktop
+  notifications; panes of live hosts stay red.
 * The shell integration is left out when `~/.local/state` is writable by the
   group or others (no integration rather than a file others could change).
 * **Start layout + session**: changes to the start layout's tabs are not kept.

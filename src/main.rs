@@ -26,6 +26,7 @@ mod connection;
 mod copyfmt;
 mod crashlog;
 mod divider;
+mod done_notice;
 mod dropdown;
 mod envpath;
 mod extras;
@@ -476,6 +477,10 @@ struct Pane {
     /// terminal was busy, or the grid was resized): looked at when the tab is shown, and in
     /// the visible tab by a short timer that only runs while a pane is due (`PromptTick`).
     prompt_due: bool,
+    /// A command started with Enter at a prompt without the shell integration's marks: its
+    /// end is the next prompt (see `done_notice.rs`). Such a pane's prompt is followed in a
+    /// hidden tab too.
+    done_watch: Option<done_notice::Watch>,
     /// Window position of the drawing area's top-left corner, set when it is drawn (`None`:
     /// not drawn yet). The keyboard opens the context menu at the text cursor from it.
     origin: std::cell::Cell<Option<iced::Point>>,
@@ -904,6 +909,8 @@ struct App {
     notifier: Arc<dyn notify::Runner>,
     /// When notifications were sent last.
     notify_rate: notify::RateState,
+    /// The endings the notice that a long command ended stands for (see `done_notice.rs`).
+    done_batch: Option<done_notice::Batch>,
     /// Tests only: the program started for a host launch instead of ssh/tsh,
     /// after the command was built and validated as usual.
     #[cfg(test)]
@@ -1112,6 +1119,8 @@ enum Message {
     ToastTick,
     /// A click on the short hint of the window.
     ToastDismiss,
+    /// A click on the notice that a long command ended: shows its pane.
+    ToastJump(PaneId),
     /// Time to end the flashes of the visual bell that are over.
     BellTick,
     /// Time to look whether the pointer rested on a pane long enough to focus it.
@@ -1125,7 +1134,7 @@ enum Message {
     /// The system's animation setting (`None`: no answer).
     SystemAnimations(Option<bool>),
     /// A command finished in a pane (needs the shell integration): what ran, how it ended
-    /// and how long it took. Long ones out of sight notify (see `notify.rs`).
+    /// and how long it took. Long ones out of sight notify (see `done_notice.rs`).
     CommandFinished {
         pane: PaneId,
         info: blocks::FinishedBlock,
@@ -1547,6 +1556,7 @@ impl App {
             #[cfg(test)]
             notifier: Arc::new(notify::tests::Recorder::default()),
             notify_rate: notify::RateState::default(),
+            done_batch: None,
             #[cfg(test)]
             launch_program: None,
             failures: failures::Failures::default(),
@@ -2309,46 +2319,6 @@ impl App {
         }
     }
 
-    /// A command ended in pane `id`: a long one that nobody sees marks its tab and sends a
-    /// notification (the pane is hidden by another tab or a maximised pane, or the window
-    /// has no focus).
-    fn command_finished(&mut self, id: PaneId, info: &blocks::FinishedBlock) {
-        let Some((index, handle)) = self.locate(id) else {
-            return;
-        };
-        let tab = &self.w.tabs[index];
-        // A pane that shows a remote host (ssh/tsh) gets neither notification nor tab marker: the remote
-        // program can send any OSC 133 sequence and so make up a "finished command" with a text of its
-        // own, which would reach the desktop. (Every pane that was started through the host picker counts.)
-        if tab
-            .panes
-            .get(handle)
-            .is_some_and(|pane| pane.launch.is_some())
-        {
-            return;
-        }
-        let settings = &self.settings.notifications;
-        let active = index == self.w.active;
-        let visible = active && tab.panes.maximized().is_none_or(|shown| shown == handle);
-        let name = tab.panes.get(handle).and_then(|pane| pane.name.as_deref());
-        let ctx = notify::Context {
-            pane: id,
-            pane_name: name,
-            pane_visible: visible,
-            window_focused: self.w.focused,
-            now: Instant::now(),
-        };
-        let mark = notify::tab_mark(settings, info, active);
-        let notification = notify::should_notify(settings, info, &ctx, &mut self.notify_rate);
-        if let Some(mark) = mark {
-            let tab = &mut self.w.tabs[index];
-            tab.finished = Some(notify::TabMark::merged(tab.finished, mark));
-        }
-        if let Some(notification) = notification {
-            self.notifier.send(notify::notify_argv(&notification));
-        }
-    }
-
     /// Switches cyclically by `delta` tabs.
     fn step_tab(&mut self, delta: isize) {
         let count = self.w.tabs.len() as isize;
@@ -2747,6 +2717,7 @@ impl App {
                 self.w.toast = None;
                 return Task::none();
             }
+            Message::ToastJump(pane) => return self.toast_jump(pane),
             // Nothing to change: the redraw after it ends the flashes that are over (see
             // `extras_app::flashing`), and the timer stops with the last one.
             Message::BellTick => return Task::none(),
@@ -3046,13 +3017,16 @@ impl App {
                         pane.session.set_remote(pane.launch.is_some());
                         // The prompt's user@host: it only colours and fills the header row.
                         // A hidden tab's panes catch up when it is shown (`tab_shown`).
+                        // (A pane that waits for a command's end follows it in a hidden tab
+                        // too, see `done_notice.rs`.)
                         if show_user_host {
-                            if index == self.w.active {
+                            if index == self.w.active || pane.done_watch.is_some() {
                                 pane.follow_prompt(pills, metrics);
                             } else {
                                 pane.prompt_due = true;
                             }
                         }
+                        let prompt_back = pane.prompt_back(Instant::now());
                         // A pane in a tab that is not shown is neither drawn nor searched now;
                         // `tab_shown` catches up when its tab comes back.
                         if index == self.w.active {
@@ -3080,6 +3054,14 @@ impl App {
                                 })
                             })
                             .collect();
+                        if let Some(duration) = prompt_back {
+                            let ended = done_notice::Ended {
+                                exit: None,
+                                duration,
+                                source: done_notice::Source::Prompt,
+                            };
+                            self.long_command_ended(pane_id, ended, None);
+                        }
                         if !finished.is_empty() {
                             return Task::batch(finished);
                         }
@@ -3284,7 +3266,14 @@ impl App {
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
-                self.command_finished(pane, &info);
+                if let Some(duration) = info.duration {
+                    let ended = done_notice::Ended {
+                        exit: info.exit,
+                        duration,
+                        source: done_notice::Source::Marks,
+                    };
+                    self.long_command_ended(pane, ended, Some(&info));
+                }
             }
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
@@ -5434,7 +5423,11 @@ impl App {
             vec![column![on_window(bar), body].into(), edges];
         // Below menus and dialogs: a short hint never covers what asks for an answer.
         if let Some(hint) = &win.toast {
-            layers.push(toast::view(hint, Message::ToastDismiss));
+            layers.push(toast::view(
+                hint,
+                Message::ToastDismiss,
+                hint.action.map(Message::ToastJump),
+            ));
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = win.menu {
@@ -5900,13 +5893,17 @@ impl App {
         Subscription::batch(subscriptions)
     }
 
-    /// Does a pane of the visible tab wait for a look at its prompt (see `Message::PromptTick`)?
+    /// Does a pane of the visible tab, or one that waits for a command's end, wait for a look
+    /// at its prompt (see `Message::PromptTick`)?
     fn prompt_retry_wanted(&self) -> bool {
         self.settings.terminal.highlight_user_host
-            && self
-                .windows()
-                .map(Win::tab)
-                .any(|tab| tab.panes.iter().any(|(_, pane)| pane.prompt_due))
+            && self.windows().any(|win| {
+                win.tabs.iter().enumerate().any(|(index, tab)| {
+                    tab.panes.iter().any(|(_, pane)| {
+                        pane.prompt_due && (index == win.active || pane.done_watch.is_some())
+                    })
+                })
+            })
     }
 
     /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
@@ -6050,25 +6047,37 @@ impl App {
         }
     }
 
-    /// Looks at the prompts of the visible tab's panes that had output nobody has looked at
-    /// yet (see `Pane::follow_prompt`).
+    /// Looks at the prompts of the visible tab's panes (and of panes that wait for a command's
+    /// end, in any tab) that had output nobody has looked at yet (see `Pane::follow_prompt`).
     fn catch_up_prompts(&mut self) {
         if !self.settings.terminal.highlight_user_host {
             return;
         }
         let metrics = self.metrics;
-        // The shown tab of every window.
+        let now = Instant::now();
+        let mut ended = Vec::new();
         for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
-            let Some(tab) = win.tabs.get_mut(win.active) else {
-                continue;
-            };
-            let maximised = tab.panes.maximized();
-            for (handle, pane) in tab.panes.iter_mut() {
-                if pane.prompt_due {
-                    let pills = pane.ring.is_some() || maximised == Some(*handle);
-                    pane.follow_prompt(pills, metrics);
+            let active = win.active;
+            for (index, tab) in win.tabs.iter_mut().enumerate() {
+                let maximised = tab.panes.maximized();
+                for (handle, pane) in tab.panes.iter_mut() {
+                    if pane.prompt_due && (index == active || pane.done_watch.is_some()) {
+                        let pills = pane.ring.is_some() || maximised == Some(*handle);
+                        pane.follow_prompt(pills, metrics);
+                        if let Some(duration) = pane.prompt_back(now) {
+                            ended.push((pane.id, duration));
+                        }
+                    }
                 }
             }
+        }
+        for (pane, duration) in ended {
+            let ended = done_notice::Ended {
+                exit: None,
+                duration,
+                source: done_notice::Source::Prompt,
+            };
+            self.long_command_ended(pane, ended, None);
         }
     }
 
@@ -6912,6 +6921,10 @@ impl App {
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
         let input_line = matches!(origin, Origin::InputLine(_));
+        // Enter at a prompt without marks starts watching for the command's end.
+        let watch_prompts =
+            self.settings.notifications.enabled && self.settings.terminal.highlight_user_host;
+        let now = Instant::now();
         // The comparison of the outputs starts before anything is written.
         if input_line {
             self.start_compare(targets, bytes, origin);
@@ -6956,6 +6969,17 @@ impl App {
                 pane.line.reset();
             } else {
                 pane.line.feed(&data);
+                // At a prompt that waits, a watch left from an earlier command is replaced; at
+                // a marked prompt the shell integration reports the end itself.
+                if watch_prompts && data.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+                    if pane.prompt.at_marked_prompt() {
+                        pane.done_watch = None;
+                    } else if let Some(watch) =
+                        done_notice::Watch::start(pane.prompt.unmarked_prompt(), now)
+                    {
+                        pane.done_watch = Some(watch);
+                    }
+                }
             }
             pane.session.scroll_to_bottom();
             pane.session.write(data);
@@ -7242,6 +7266,7 @@ impl App {
                 } else {
                     let had_strip = pane.has_strip(broadcasting);
                     pane.prompt.clear();
+                    pane.done_watch = None;
                     if had_strip != pane.has_strip(broadcasting) {
                         pane.strip_changed(had_strip, broadcasting, metrics);
                     }
@@ -7592,6 +7617,7 @@ impl App {
         // The old session's prompts say nothing about the new one; the header row stays.
         pane.prompt.forget_session();
         pane.prompt_due = false;
+        pane.done_watch = None;
         pane.title.clear();
         pane.connection = None;
         pane.cache.clear();
@@ -9225,6 +9251,7 @@ impl Pane {
             profile: None,
             prompt: userhost::Tracker::default(),
             prompt_due: false,
+            done_watch: None,
             origin: std::cell::Cell::new(None),
             bell_at: None,
             progress: None,
@@ -9271,6 +9298,16 @@ impl Pane {
                 self.look_at_prompt();
             }
         }
+    }
+
+    /// The command of `done_watch` ended (its prompt came back): how long it ran. Ends the
+    /// watch.
+    fn prompt_back(&mut self, now: Instant) -> Option<Duration> {
+        let duration =
+            self.done_watch?
+                .ended(self.prompt.fresh(), self.prompt.prompt_count(), now)?;
+        self.done_watch = None;
+        Some(duration)
     }
 
     /// One look at the prompt (see `follow_prompt`): whether anything changed. A busy
@@ -15223,8 +15260,25 @@ mod tests {
     }
 
     #[test]
+    fn desktop_notifications_are_off_by_default() {
+        let mut app = quiet_app();
+        let recorder = notify::tests::Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
+        assert!(!app.settings.notifications.desktop);
+        let first = app.focused().id;
+        app.new_tab();
+        let _ = app.update(Message::CommandFinished {
+            pane: first,
+            info: notify::tests::finished("make", Some(3), Some(42)),
+        });
+        assert!(recorder.sent().is_empty(), "nothing reaches the desktop");
+        assert_eq!(app.w.tabs[0].finished, Some(notify::TabMark::Failure));
+    }
+
+    #[test]
     fn long_commands_in_a_background_tab_notify_and_mark_the_tab() {
         let mut app = quiet_app();
+        app.settings.notifications.desktop = true;
         let recorder = notify::tests::Recorder::default();
         app.notifier = Arc::new(recorder.clone());
         let first = app.focused().id;
@@ -15319,47 +15373,10 @@ mod tests {
         assert_eq!(recorder.sent().len(), count);
     }
 
-    /// What a remote program sends as OSC 133 must not become a desktop notification or a tab marker.
-    #[test]
-    fn panes_with_a_remote_host_never_notify_or_mark_the_tab() {
-        let mut app = quiet_app();
-        let recorder = notify::tests::Recorder::default();
-        app.notifier = Arc::new(recorder.clone());
-        let remote = app.focused().id;
-        app.new_tab();
-        let ended = || notify::tests::finished("make", Some(1), Some(99));
-        // Plain pane in a background tab: both.
-        let _ = app.update(Message::CommandFinished {
-            pane: remote,
-            info: ended(),
-        });
-        assert_eq!(recorder.sent().len(), 1);
-        assert_eq!(app.w.tabs[0].finished, Some(notify::TabMark::Failure));
-        app.w.tabs[0].finished = None;
-        app.notify_rate = notify::RateState::default();
-        // The same pane, now a host pane: nothing.
-        let handle = app.locate(remote).unwrap().1;
-        let index = app.locate(remote).unwrap().0;
-        app.w.tabs[index].panes.get_mut(handle).unwrap().launch = Some(connection::Launch {
-            host: "web01".into(),
-            user: Some("admin".into()),
-            connect: hosts::Connect::Ssh,
-        });
-        let _ = app.update(Message::CommandFinished {
-            pane: remote,
-            info: ended(),
-        });
-        assert_eq!(
-            recorder.sent().len(),
-            1,
-            "no notification for a remote pane"
-        );
-        assert_eq!(app.w.tabs[0].finished, None, "no tab marker either");
-    }
-
     #[test]
     fn a_pane_hidden_by_a_maximised_one_notifies() {
         let mut app = quiet_app();
+        app.settings.notifications.desktop = true;
         let recorder = notify::tests::Recorder::default();
         app.notifier = Arc::new(recorder.clone());
         let hidden = app.focused().id;
@@ -15744,6 +15761,7 @@ mod tests {
                         | Change::CursorBlink(_)
                         | Change::ShellIntegration(_)
                         | Change::NotifyEnabled(_)
+                        | Change::NotifyDesktop(_)
                         | Change::HostsSshConfig(_)
                         | Change::HostsLists(_)
                         | Change::HostsHistory(_)
@@ -15772,7 +15790,7 @@ mod tests {
         }
         assert_eq!(
             flipped,
-            3 + 5 + 6,
+            3 + 6 + 6,
             "every switch of the General, Terminal and Hosts pages"
         );
     }

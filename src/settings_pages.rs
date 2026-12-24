@@ -1410,17 +1410,31 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
         up.map(|value| Message::Set(Change::NotifyAfterSecs(value))),
         false,
     );
-    vec![
-        setting(
-            tr("Notify when long commands finish").to_owned(),
+    let mut rows = vec![setting(
+        tr("Notify when long commands finish").to_owned(),
+        Some(
+            tr("Shows a short notice with the exit code and marks the tab when a command ends where you cannot see it (another tab or window, a maximised pane, the hidden dropdown); a click on the notice shows the pane. Commands are recognised by the shell integration, or by a prompt with user@host coming back.")
+                .to_owned(),
+        ),
+        switch(settings.notifications.enabled, Change::NotifyEnabled),
+    )];
+    // The desktop part only acts while the notices are on.
+    if settings.notifications.enabled {
+        rows.push(setting(
+            tr("Also as a desktop notification").to_owned(),
             Some(
-                tr("Shows a desktop notification when a command ends while its pane is out of sight or the window is in the background. Sent: program name, exit code and duration, nothing else. Needs the shell integration and notify-send.")
+                tr("Off by default. Sent with notify-send, also while the window is in the background: program name, exit code and duration, nothing else. Only for local panes with the shell integration.")
                     .to_owned(),
             ),
-            switch(settings.notifications.enabled, Change::NotifyEnabled),
-        ),
-        setting(tr("Only for commands that ran at least").to_owned(), None, delay),
-    ]
+            switch(settings.notifications.desktop, Change::NotifyDesktop),
+        ));
+    }
+    rows.push(setting(
+        tr("Only for commands that ran at least").to_owned(),
+        None,
+        delay,
+    ));
+    rows
 }
 
 #[cfg(test)]
@@ -1533,6 +1547,17 @@ mod tests {
             .map(|c| c.value),
             Some(None)
         );
+    }
+
+    #[test]
+    fn the_desktop_switch_is_shown_only_while_notices_are_on() {
+        let mut settings = Settings::default();
+        assert_eq!(notification_rows(&settings).len(), 3);
+        settings.notifications.enabled = false;
+        assert_eq!(notification_rows(&settings).len(), 2);
+        let applied = Change::NotifyDesktop(true).applied_to(&Settings::default());
+        assert!(applied.notifications.desktop);
+        assert!(!Settings::default().notifications.desktop);
     }
 
     #[test]

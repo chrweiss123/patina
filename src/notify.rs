@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! "Command finished" notifications.
+//! "Command finished" desktop notifications.
 //!
 //! When a command that the shell integration marked (see `blocks.rs`) ends after a
-//! long run while nobody looks at its pane, a desktop notification is sent with
-//! `notify-send`. What leaves Patina is deliberately little: the program name (never
+//! long run while nobody looks at its pane, Patina shows a notice and marks the tab
+//! (`done_notice.rs`). Optionally, and off by default (`[notifications] desktop`), a
+//! desktop notification is sent with `notify-send` as well; only local panes send one.
+//! What leaves Patina is deliberately little: the program name (never
 //! its arguments, they may hold secrets), the exit code, the duration and the
 //! name of the pane if the user gave it one. No output, no host names.
 //!
@@ -51,10 +53,12 @@ pub struct Notification {
 pub enum TabMark {
     Success,
     Failure,
+    /// It ended, the exit code is not known (recognised by the prompt coming back).
+    Ended,
 }
 
 impl TabMark {
-    /// A failure stays visible until the tab is shown; a success never replaces it.
+    /// A failure stays visible until the tab is shown; otherwise the newest mark is shown.
     pub fn merged(old: Option<TabMark>, new: TabMark) -> TabMark {
         if old == Some(TabMark::Failure) {
             TabMark::Failure
@@ -111,31 +115,18 @@ fn long_run(settings: &Notifications, info: &FinishedBlock) -> Option<Duration> 
         .then_some(duration)
 }
 
-/// The mark for the tab of a finished command: long commands in tabs that are not shown.
-pub fn tab_mark(
-    settings: &Notifications,
-    info: &FinishedBlock,
-    tab_active: bool,
-) -> Option<TabMark> {
-    long_run(settings, info)?;
-    if tab_active {
-        return None;
-    }
-    Some(if info.exit.is_some_and(|code| code != 0) {
-        TabMark::Failure
-    } else {
-        TabMark::Success
-    })
-}
-
-/// The notification for a finished command, if one is due: it ran long enough, nobody
-/// looks at its pane (hidden, or the window has no focus) and the rate limit allows it.
+/// The desktop notification for a finished command, if one is due: desktop notifications
+/// are switched on, it ran long enough, nobody looks at its pane (hidden, or the window has
+/// no focus) and the rate limit allows it.
 pub fn should_notify(
     settings: &Notifications,
     info: &FinishedBlock,
     ctx: &Context<'_>,
     rate: &mut RateState,
 ) -> Option<Notification> {
+    if !settings.desktop {
+        return None;
+    }
     let duration = long_run(settings, info)?;
     if ctx.pane_visible && ctx.window_focused {
         return None;
@@ -405,6 +396,7 @@ pub(crate) mod tests {
     fn settings() -> Notifications {
         Notifications {
             enabled: true,
+            desktop: true,
             finished_after_secs: 10,
         }
     }
@@ -462,8 +454,8 @@ pub(crate) mod tests {
         .is_none());
         // Another threshold.
         let one = Notifications {
-            enabled: true,
             finished_after_secs: 1,
+            ..s.clone()
         };
         assert!(should_notify(
             &one,
@@ -472,6 +464,24 @@ pub(crate) mod tests {
             &mut rate
         )
         .is_some());
+    }
+
+    #[test]
+    fn nothing_reaches_the_desktop_unless_switched_on() {
+        let now = Instant::now();
+        let info = finished("make", Some(1), Some(500));
+        let off = Notifications {
+            desktop: false,
+            ..settings()
+        };
+        let mut rate = RateState::default();
+        assert!(should_notify(&off, &info, &away(1, now), &mut rate).is_none());
+        // The default is off, too.
+        assert!(
+            should_notify(&Notifications::default(), &info, &away(2, now), &mut rate).is_none()
+        );
+        // It did not use up the rate limit.
+        assert!(should_notify(&settings(), &info, &away(1, now), &mut rate).is_some());
     }
 
     #[test]
@@ -782,34 +792,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn tab_marks_follow_the_same_threshold() {
-        let s = settings();
-        let mark = |exit, secs, active| tab_mark(&s, &finished("x", exit, secs), active);
-        assert_eq!(mark(Some(0), Some(30), false), Some(TabMark::Success));
-        assert_eq!(mark(None, Some(30), false), Some(TabMark::Success));
-        assert_eq!(mark(Some(1), Some(30), false), Some(TabMark::Failure));
-        assert_eq!(
-            mark(Some(1), Some(30), true),
-            None,
-            "the shown tab needs no mark"
-        );
-        assert_eq!(
-            mark(Some(1), Some(3), false),
-            None,
-            "short commands do not mark"
-        );
-        assert_eq!(mark(Some(1), None, false), None);
-        assert_eq!(
-            tab_mark(
-                &Notifications {
-                    enabled: false,
-                    ..s
-                },
-                &finished("x", Some(1), Some(30)),
-                false
-            ),
-            None
-        );
+    fn tab_marks_merge() {
         assert_eq!(TabMark::merged(None, TabMark::Success), TabMark::Success);
         assert_eq!(
             TabMark::merged(Some(TabMark::Success), TabMark::Failure),
@@ -817,6 +800,19 @@ pub(crate) mod tests {
         );
         assert_eq!(
             TabMark::merged(Some(TabMark::Failure), TabMark::Success),
+            TabMark::Failure
+        );
+        // The neutral mark: a failure stays, otherwise the newest is shown.
+        assert_eq!(
+            TabMark::merged(Some(TabMark::Failure), TabMark::Ended),
+            TabMark::Failure
+        );
+        assert_eq!(
+            TabMark::merged(Some(TabMark::Success), TabMark::Ended),
+            TabMark::Ended
+        );
+        assert_eq!(
+            TabMark::merged(Some(TabMark::Ended), TabMark::Failure),
             TabMark::Failure
         );
     }

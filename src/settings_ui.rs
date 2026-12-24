@@ -171,6 +171,8 @@ pub enum Change {
     HighlightUserHost(bool),
     ShellIntegration(bool),
     NotifyEnabled(bool),
+    /// Also a desktop notification.
+    NotifyDesktop(bool),
     /// Seconds a command must run to notify.
     NotifyAfterSecs(u32),
     /// Folder for recordings (empty: the default).
@@ -238,6 +240,7 @@ impl Change {
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
+            Change::NotifyDesktop(value) => settings.notifications.desktop = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
             Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
@@ -1199,6 +1202,10 @@ mod tests {
             (
                 Change::NotifyEnabled(false),
                 Box::new(|s| s.notifications.enabled = false),
+            ),
+            (
+                Change::NotifyDesktop(true),
+                Box::new(|s| s.notifications.desktop = true),
             ),
             (
                 Change::NotifyAfterSecs(90),

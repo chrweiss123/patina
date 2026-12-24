@@ -33,6 +33,7 @@ mod de_keysui;
 mod de_layouts;
 mod de_links;
 mod de_meter;
+mod de_notice;
 mod de_palette;
 mod de_panes;
 mod de_picker;
@@ -51,7 +52,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 40] = [
+const TABLES: [&[(&str, &str)]; 41] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -86,6 +87,7 @@ const TABLES: [&[(&str, &str)]; 40] = [
     de_images::ENTRIES,
     de_dropdown::ENTRIES,
     de_meter::ENTRIES,
+    de_notice::ENTRIES,
     de_extras::ENTRIES,
     de_plugins::ENTRIES,
     de_groups::ENTRIES,
@@ -384,6 +386,8 @@ pub(crate) mod tests {
             include_str!("compare_card.rs"),
             include_str!("compare_app.rs"),
             include_str!("panename.rs"),
+            include_str!("done_notice.rs"),
+            include_str!("toast.rs"),
         ] {
             let source = join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {

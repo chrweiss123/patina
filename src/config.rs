@@ -354,11 +354,13 @@ pub(crate) fn meter_name_ok(text: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_METER_NAME && !text.chars().any(char::is_control)
 }
 
-/// Desktop notifications for long commands that finish out of sight (see `notify.rs`).
+/// Notices for long commands that finish out of sight (see `notify.rs` and `done_notice.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notifications {
-    /// Notify when a long command finishes while its pane is not visible or the window is not focused.
+    /// A notice in Patina and a tab mark when a long command finishes where it cannot be seen.
     pub enabled: bool,
+    /// Also a desktop notification (`notify-send`); only acts while `enabled` is on. Off by default.
+    pub desktop: bool,
     /// A command counts as long when it ran at least this many seconds
     /// (`MIN_FINISHED_AFTER_SECS..=MAX_FINISHED_AFTER_SECS`).
     pub finished_after_secs: u32,
@@ -368,6 +370,7 @@ impl Default for Notifications {
     fn default() -> Self {
         Self {
             enabled: true,
+            desktop: false,
             finished_after_secs: DEFAULT_FINISHED_AFTER_SECS,
         }
     }
@@ -1599,6 +1602,11 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.notifications.enabled);
                 true
             }
+            ("notifications", "desktop") => {
+                self.out.notifications.desktop =
+                    self.boolean(&name, &value, base.notifications.desktop);
+                true
+            }
             ("notifications", "finished_after_secs") => {
                 self.out.notifications.finished_after_secs = match value {
                     Value::Int(secs) => {
@@ -2484,6 +2492,7 @@ pub fn serialize(settings: &Settings) -> String {
     let notifications = &settings.notifications;
     out.push_str("[notifications]\n");
     out.push_str(&format!("enabled = {}\n", notifications.enabled));
+    out.push_str(&format!("desktop = {}\n", notifications.desktop));
     out.push_str(&format!(
         "finished_after_secs = {}\n\n",
         notifications
@@ -3267,6 +3276,7 @@ mod tests {
         settings.terminal.images_ssh = true;
         settings.notifications = Notifications {
             enabled: false,
+            desktop: true,
             finished_after_secs: 75,
         };
         settings.recording.folder = "/home/me/Logs \"term\"".to_owned();
@@ -4076,7 +4086,21 @@ mod tests {
     fn notification_settings_are_read_limited_and_round_trip() {
         let default = parse("").settings.notifications;
         assert!(default.enabled);
+        assert!(!default.desktop, "desktop notifications are off by default");
         assert_eq!(default.finished_after_secs, 10);
+        // A file from before the switch existed (it always held `enabled = true`): the notice
+        // and the tab mark stay on, the desktop part is off.
+        let old = parse("[notifications]\nenabled = true\nfinished_after_secs = 10\n");
+        assert!(old.notices.is_empty(), "{:?}", old.notices);
+        assert!(old.settings.notifications.enabled);
+        assert!(!old.settings.notifications.desktop);
+        let on = parse("[notifications]\ndesktop = true\n");
+        assert!(on.notices.is_empty(), "{:?}", on.notices);
+        assert!(on.settings.notifications.desktop);
+        let wrong = parse("[notifications]\ndesktop = \"yes\"\n");
+        assert!(!wrong.settings.notifications.desktop);
+        assert_eq!(wrong.notices.len(), 1, "{:?}", wrong.notices);
+        assert!(wrong.notices[0].contains("notifications.desktop"));
         let report = parse("[notifications]\nenabled = false\nfinished_after_secs = 45\n");
         assert!(report.notices.is_empty(), "{:?}", report.notices);
         assert!(!report.settings.notifications.enabled);
@@ -4103,12 +4127,15 @@ mod tests {
         let mut settings = Settings {
             notifications: Notifications {
                 enabled: false,
+                desktop: true,
                 finished_after_secs: 90,
             },
             ..Settings::default()
         };
         let text = serialize(&settings);
-        assert!(text.contains("[notifications]\nenabled = false\nfinished_after_secs = 90\n"));
+        assert!(text.contains(
+            "[notifications]\nenabled = false\ndesktop = true\nfinished_after_secs = 90\n"
+        ));
         let report = parse(&text);
         assert_eq!(report.settings, settings);
         assert!(report.notices.is_empty(), "{:?}", report.notices);
