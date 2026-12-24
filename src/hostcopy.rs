@@ -3,8 +3,9 @@
 //! (the host Patina opened, the ssh/tsh running in a pane, the host its prompt shows), so
 //! every one is checked with `hosts::validate_host` first: nothing from terminal output with
 //! control or direction characters gets into the clipboard. The app side (which panes, the
-//! toast, the clipboard write) is in `hostcopy_app.rs`; the clipboard is only written on an
-//! explicit menu, palette or click action, never through OSC 52.
+//! toast, the clipboard write) is in `hostcopy_app.rs`, also the click on a pane's
+//! `user@host` label, which copies that host. The clipboard is only written on an explicit
+//! menu, palette or click action, never through OSC 52.
 
 use crate::hosts;
 use crate::i18n::{fill, tr};
@@ -40,6 +41,11 @@ pub fn copied_hint(count: usize) -> String {
         1 => tr("Host name copied").to_owned(),
         n => fill(tr("Host names copied: {n}"), &[("n", &n.to_string())]),
     }
+}
+
+/// The short hint after a click on a pane's `user@host` copied `host`.
+pub fn copied_one_hint(host: &str) -> String {
+    fill(tr("Copied: {host}"), &[("host", host)])
 }
 
 #[cfg(test)]
@@ -87,9 +93,11 @@ mod tests {
         assert_eq!(copied_hint(0), "No host names to copy");
         assert_eq!(copied_hint(1), "Host name copied");
         assert_eq!(copied_hint(3), "Host names copied: 3");
+        assert_eq!(copied_one_hint("web-01"), "Copied: web-01");
         crate::i18n::set_language(crate::i18n::Lang::De);
         assert_eq!(copied_hint(1), "Hostname kopiert");
         assert_eq!(copied_hint(3), "3 Hostnamen kopiert");
+        assert_eq!(copied_one_hint("web-01"), "Kopiert: web-01");
         crate::i18n::set_language(crate::i18n::Lang::En);
     }
 }

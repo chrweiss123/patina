@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! "Copy host names" in the app: the host of each pane, the scopes (a tab with its whole host
-//! group, the receiving members of a broadcast) and the copy itself (see `hostcopy.rs`).
+//! group, the receiving members of a broadcast) and the copy itself (see `hostcopy.rs`); and
+//! the click on a pane's `user@host` label, which copies the label's host.
 
 use iced::Task;
 
@@ -89,6 +90,21 @@ impl App {
             return Task::none();
         }
         iced::clipboard::write(hostcopy::clipboard_text(&names))
+    }
+
+    /// The `user@host` in pane `id`'s header row was clicked: the host of that label (the
+    /// newest prompt's, as shown, never the user) to the clipboard, with a short hint. Nothing
+    /// reaches the pane; a pane without a label copies nothing.
+    pub(crate) fn copy_prompt_host(&mut self, id: PaneId) -> Task<Message> {
+        let host = self
+            .any_pane(id)
+            .and_then(|pane| pane.prompt.current())
+            .map(|identity| identity.host.clone());
+        let Some(host) = hostcopy::unique_hosts(host).pop() else {
+            return Task::none();
+        };
+        self.show_toast(hostcopy::copied_one_hint(&host));
+        iced::clipboard::write(host)
     }
 }
 
@@ -248,5 +264,42 @@ mod tests {
         assert!(!entries
             .iter()
             .any(|entry| entry.id == "broadcast:copy-hosts"));
+    }
+
+    #[test]
+    fn a_click_on_the_header_label_copies_its_host_and_nothing_else() {
+        // A program that prints nothing: the test writes the prompts itself.
+        let shell = crate::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let mut app = App::with_shell(Some(shell)).0;
+        let id = app.focused().id;
+        // No label yet: nothing is copied, no hint.
+        let _ = app.update(Message::CopyPromptHost(id));
+        assert_eq!(toast(&app), None);
+        crate::blocks::tests::feed_session(&app.focused().session, "admin@web-01:~$ ");
+        let _ = app.update(Message::Term(id, crate::TermEvent::Wakeup));
+        assert_eq!(
+            app.focused().prompt.current().map(|i| i.host.as_str()),
+            Some("web-01")
+        );
+        let screen = app.focused().session.visible_text();
+        let typed = app.focused().line.line().to_owned();
+        let _ = app.update(Message::CopyPromptHost(id));
+        assert_eq!(
+            toast(&app),
+            Some("Copied: web-01"),
+            "the host, never the user"
+        );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let _ = app.update(Message::CopyPromptHost(id));
+        assert_eq!(toast(&app), Some("Kopiert: web-01"));
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        // Nothing reached the pane.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(app.focused().session.visible_text(), screen);
+        assert_eq!(app.focused().line.line(), typed);
+        // An unknown pane copies nothing.
+        app.w.toast = None;
+        let _ = app.update(Message::CopyPromptHost(9_999));
+        assert_eq!(toast(&app), None);
     }
 }

@@ -502,8 +502,12 @@ and `exit`: the newest prompt decides.
 - While a command runs, or once the prompt is not recognised, the label may be
   out of date: verdigris turns grey until the next recognised prompt (copper
   and red stay).
+- A click on the label in the header row copies its host name (not the user)
+  to the clipboard ("Copied: web-01"); nothing reaches the pane. The pane's
+  name stays the handle for moving the pane.
 
-Output can only colour: nothing is clickable, nothing runs, nothing connects.
+Output can only colour: nothing in the terminal is clickable, nothing runs,
+nothing connects.
 User and host must pass the same checks as hosts Patina connects to, and are
 length-limited. A program can print something that looks like a prompt, or
 set a mid-grey terminal background on which the colours fade, so the label

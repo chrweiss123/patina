@@ -43,4 +43,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Ausgewählt: die {n} Panes außerhalb der Referenzgruppe. Beim Übernehmen werden sie zum Broadcast; gesendet wird nichts.",
     ),
     ("No outlier is open any more.", "Kein Abweichler ist mehr offen."),
+    // The user@host label in a pane's header row
+    ("Click to copy the host name", "Klick kopiert den Hostnamen"),
+    ("Copied: {host}", "Kopiert: {host}"),
 ];

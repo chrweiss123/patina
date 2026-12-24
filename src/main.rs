@@ -1022,6 +1022,8 @@ enum Message {
     PaneRestore,
     /// The "REC" pill of a pane was clicked: stop recording its output.
     RecordingStop(PaneId),
+    /// The `user@host` pill of a pane was clicked: copy its host name.
+    CopyPromptHost(PaneId),
     /// New window size.
     WindowResized(Size),
     /// Is the window maximised?
@@ -3369,6 +3371,7 @@ impl App {
             }
             Message::PaneRestore => self.toggle_maximise(),
             Message::RecordingStop(id) => return self.stop_recording(id),
+            Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
                 self.w.window_width = size.width;
                 self.w.window_height = size.height;
@@ -5146,6 +5149,7 @@ impl App {
                             .prompt
                             .header(&self.settings.broadcast.live_pattern, pane.live)
                             .filter(|_| show_user_host),
+                        copy_host: Some(Message::CopyPromptHost(id)),
                         note: pane.note.as_deref(),
                     },
                     move |msg| Message::Rename(id, msg),
