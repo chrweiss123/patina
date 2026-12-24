@@ -4,7 +4,7 @@
 //! Its areas then go through the import as far as it is pure: reading each area, merging and
 //! replacing into a fixed state of this device, and the preview.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::{self, Settings};
 use crate::hosts::lists::{HostList, HostNote, HostsFile};
@@ -98,6 +98,8 @@ fn current() -> Current {
             text: "name = \"Mine\"\n".into(),
             name: "Mine".into(),
         }],
+        // A `link.toml` here that is not a usable color scheme.
+        blocked_themes: BTreeSet::from(["link".to_owned()]),
         plugins: vec![LocalPlugin {
             name: "demo".into(),
             version: "1.0.0".into(),
@@ -146,7 +148,7 @@ fn import(read: Bundle) {
             assert!(themes
                 .write
                 .iter()
-                .all(|(stem, _)| crate::themefile::stem_ok(stem)));
+                .all(|(stem, _)| crate::themefile::stem_ok(stem) && stem != "link"));
         }
         for area in preview::preview(&imported, &current, &choices) {
             assert!(areas.contains(&area.area));
