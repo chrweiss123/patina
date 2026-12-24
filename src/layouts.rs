@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::cleantext::same_name;
 use crate::config::{self, Line, OnStart, Value};
 use crate::hosts::Connect;
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::session_state::{
     self, LaunchSnap, Layout as Tree, PaneSnap, Snapshot, SplitAxis, TabColor, TabOptions, TabSnap,
     WindowSnap,
@@ -280,18 +280,12 @@ pub fn windows_text(count: usize) -> String {
 
 /// "1 tab" or "3 tabs".
 pub fn tabs_text(count: usize) -> String {
-    match count {
-        1 => tr("1 tab").to_owned(),
-        count => fill(tr("{count} tabs"), &[("count", &count.to_string())]),
-    }
+    count_text(count, "1 tab", "{count} tabs")
 }
 
 /// "1 pane" or "3 panes".
 pub fn panes_text(count: usize) -> String {
-    match count {
-        1 => tr("1 pane").to_owned(),
-        count => fill(tr("{count} panes"), &[("count", &count.to_string())]),
-    }
+    count_text(count, "1 pane", "{count} panes")
 }
 
 impl SavedLayout {

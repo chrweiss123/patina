@@ -25,7 +25,7 @@ use crate::focus::{self, Spec};
 use crate::hostdialog::UserMode;
 use crate::hosts::lists::{HostList, HostNote, ListHost, ListUser};
 use crate::hosts::{self, history, lists};
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
@@ -752,14 +752,6 @@ fn editor_control<'a>(
     editor: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     focus::control(editor, Spec::text(id.into()), dim::radius_button_large())
-}
-
-fn count_text(count: usize, one: &'static str, many: &'static str) -> String {
-    if count == 1 {
-        tr(one).to_owned()
-    } else {
-        fill(tr(many), &[("count", &count.to_string())])
-    }
 }
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {

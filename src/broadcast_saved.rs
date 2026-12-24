@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::broadcast_filter::{self, Facts};
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::session::PaneId;
 
 /// The file's name in the config folder.
@@ -120,14 +120,10 @@ impl Selection {
 
     /// "3 hosts · 1 pattern", for the settings and the palette.
     pub fn summary(&self) -> String {
-        let count = |count: usize, one: &'static str, many: &'static str| {
-            let template = if count == 1 { one } else { many };
-            fill(template, &[("count", &count.to_string())])
-        };
         format!(
             "{} · {}",
-            count(self.hosts.len(), tr("1 host"), tr("{count} hosts")),
-            count(self.patterns.len(), tr("1 pattern"), tr("{count} patterns"))
+            count_text(self.hosts.len(), "1 host", "{count} hosts"),
+            count_text(self.patterns.len(), "1 pattern", "{count} patterns")
         )
     }
 }
