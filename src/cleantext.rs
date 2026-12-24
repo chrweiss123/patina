@@ -79,6 +79,11 @@ pub fn name(raw: &str, max: usize) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// One or more ASCII digits and nothing else (`cpu3`'s `3`, a release number, a port).
+pub fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// What a typographic character becomes when pasted with "Clean up pasted text": `Some("")`
 /// removes it, `None` keeps it. The en dash depends on its neighbours (see [`clean_paste`]).
 fn plain_form(c: char) -> Option<&'static str> {

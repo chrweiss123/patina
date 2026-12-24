@@ -106,7 +106,7 @@ pub fn valid_port(port: &str) -> bool {
     port.is_empty()
         || port
             .strip_prefix(':')
-            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+            .is_some_and(crate::cleantext::is_digits)
 }
 
 /// Does the host contain a non-ASCII character, an `xn--` label (an internationalised name) or a `%`

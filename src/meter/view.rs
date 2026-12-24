@@ -165,7 +165,7 @@ pub fn fit(items: &[Item], room: f32) -> usize {
 /// The colour of an item's number.
 pub fn color(shown: &Shown, settings: &MeterSettings) -> Color {
     let t = theme::tokens();
-    if shown.text == "–" {
+    if shown.is_unknown() {
         return t.text_tertiary;
     }
     match shown.item {

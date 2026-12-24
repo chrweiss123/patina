@@ -131,7 +131,15 @@ impl Item {
 
     /// The id in the config file (`cpu`, `net:wlan0`).
     pub fn id(&self) -> String {
-        let id = match self {
+        match self {
+            Item::NetIf(name) => format!("net:{}", name.as_str()),
+            _ => self.static_id().unwrap_or_default().to_owned(),
+        }
+    }
+
+    /// The id of every item but the per-interface network ones (`None` for those).
+    pub fn static_id(self) -> Option<&'static str> {
+        Some(match self {
             Item::Cpu => "cpu",
             Item::CpuCores => "cpu_cores",
             Item::CpuFreq => "cpu_freq",
@@ -144,7 +152,7 @@ impl Item {
             Item::PsiMem => "psi_mem",
             Item::PsiIo => "psi_io",
             Item::Net => "net",
-            Item::NetIf(name) => return format!("net:{}", name.as_str()),
+            Item::NetIf(_) => return None,
             Item::Vpn => "vpn",
             Item::Disk => "disk",
             Item::DiskFill => "disk_fill",
@@ -159,8 +167,7 @@ impl Item {
             Item::SelfCpu => "self_cpu",
             Item::SelfRam => "self_ram",
             Item::Ssh => "ssh",
-        };
-        id.to_owned()
+        })
     }
 
     pub fn from_id(id: &str) -> Option<Item> {
@@ -168,7 +175,9 @@ impl Item {
         if let Some(name) = id.strip_prefix("net:") {
             return IfName::new(name).map(Item::NetIf);
         }
-        Item::ALL.into_iter().find(|item| item.id() == id)
+        Item::ALL
+            .into_iter()
+            .find(|item| item.static_id() == Some(id))
     }
 
     /// The thresholds (warn, critical) when the user set none; `None`: the item has no colours.
@@ -226,12 +235,13 @@ pub fn level(value: f32, (warn, crit): (f32, f32), inverted: bool) -> Level {
 /// The thresholds of `item` in `settings` (the user's, else the defaults).
 pub fn thresholds(settings: &MeterSettings, item: Item) -> Option<(f32, f32)> {
     let defaults = item.default_thresholds()?;
-    let id = item.id();
+    // Only items with a static id have default thresholds.
+    let id = item.static_id();
     Some(
         settings
             .thresholds
             .iter()
-            .find(|(key, _, _)| *key == id)
+            .find(|(key, _, _)| Some(key.as_str()) == id)
             .map_or(defaults, |(_, warn, crit)| (*warn, *crit)),
     )
 }
@@ -327,6 +337,9 @@ impl Plan {
     }
 }
 
+/// The text of an item that could not be measured.
+const UNKNOWN: &str = "–";
+
 /// One item as the header shows it: short texts that only change when the shown value does.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
@@ -360,7 +373,12 @@ impl Shown {
 
     /// The item could not be measured.
     pub fn unknown(item: Item) -> Self {
-        Self::new(item, "–")
+        Self::new(item, UNKNOWN)
+    }
+
+    /// Whether this is [`Shown::unknown`].
+    pub fn is_unknown(&self) -> bool {
+        self.text == UNKNOWN
     }
 }
 
@@ -467,7 +485,9 @@ impl Meter {
 
     /// A snapshot arrived; `false` if it shows nothing new (no redraw needed).
     pub fn receive(&mut self, snapshot: Arc<Snapshot>) -> bool {
-        if *snapshot == *self.snapshot {
+        // With the card open every snapshot is new (its time moved, the history grew): the
+        // rings are not compared.
+        if snapshot.card.is_none() && *snapshot == *self.snapshot {
             return false;
         }
         self.snapshot = snapshot;

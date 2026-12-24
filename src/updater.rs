@@ -305,19 +305,14 @@ fn package_name_matches(kind: &InstallKind, name: &str, version: &str) -> bool {
         InstallKind::Rpm => name
             .strip_prefix(&format!("patina-{version}-"))
             .and_then(|rest| rest.strip_suffix(".x86_64.rpm"))
-            .is_some_and(all_digits),
+            .is_some_and(crate::cleantext::is_digits),
         // patina-<version>-<pkgrel>-x86_64.pkg.tar.zst
         InstallKind::Pacman => name
             .strip_prefix(&format!("patina-{version}-"))
             .and_then(|rest| rest.strip_suffix("-x86_64.pkg.tar.zst"))
-            .is_some_and(all_digits),
+            .is_some_and(crate::cleantext::is_digits),
         InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) => false,
     }
-}
-
-/// A release number: one or more ASCII digits.
-fn all_digits(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Is `offered` (`X.Y.Z`) a newer version than `than`? Unreadable versions are never newer.
