@@ -4976,8 +4976,6 @@ impl App {
     /// What the window `win` shows.
     fn render<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
         let tab = win.tab();
-        let single = tab.panes.len() == 1;
-        // "Connect all" in the bar of a disconnected pane: in a group, or with several in the tab.
         let connect_all = tab.group.is_some()
             || tab
                 .panes
@@ -4986,9 +4984,7 @@ impl App {
                 .count()
                 > 1;
         let now = Instant::now();
-        let appear = |key: anim::Key| win.anims.value(key, now, 1.0);
         let several = tab.panes.len() > 1;
-        // While a pane is dragged by its name, every pane of the tab gets the drop overlay.
         let dragged = win
             .pane_drag
             .filter(|drag| drag.is_active() && drag.tab == tab.id);
@@ -4996,191 +4992,16 @@ impl App {
             .and_then(|drag| win.pane_by_id(drag.pane))
             .map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()));
         let show_user_host = self.settings.terminal.highlight_user_host;
+        let ctx = PaneCtx {
+            several,
+            connect_all,
+            now,
+            dragged,
+            dragged_name,
+            show_user_host,
+        };
         let grid = PaneGrid::new(&tab.panes, |handle, pane, maximized| {
-            let focused = handle == tab.focus;
-            // A profile with its own scheme paints its pane's text area (and the pane's surface) in it.
-            let scheme = self.pane_scheme(pane);
-            let terminal = TerminalView {
-                pane: pane.id,
-                term: &pane.session.term,
-                cache: &pane.cache,
-                metrics: pane.metrics(self.metrics),
-                focused,
-                // A window without the keyboard focus draws its cursor steady.
-                cursor_visible: self.fx.blink.is_on() || !win.focused,
-                highlight: pane
-                    .search
-                    .as_ref()
-                    .map_or(search::Highlight::NONE, SearchState::highlight),
-                excluded: pane.ring.is_some() && pane.broadcast_excluded,
-                running: pane.status.is_running(),
-                blocks: pane.session.blocks(),
-                images: pane.session.images(),
-                bookmarks: Some(&pane.bookmarks),
-                palette: scheme.map_or_else(colors::palette, colors::palette_of),
-                prompt: show_user_host.then_some(&pane.prompt),
-                live_pattern: &self.settings.broadcast.live_pattern,
-                live: pane.live,
-                origin: &pane.origin,
-                putty: self.settings.extras.putty_mode,
-                host_links: self.settings.extras.ctrl_click_hosts,
-                dim: extras_app::pane_dim(&self.settings.extras, several, focused),
-                stamps: self
-                    .settings
-                    .extras
-                    .block_timestamps
-                    .then_some(self.settings.meter.clock),
-                flash: extras_app::flashing(pane, now),
-                follow_focus: self.settings.extras.focus_follows_mouse,
-                pane_zoom: self.settings.extras.pane_zoom,
-                selected_block: pane.blocks.selected,
-            };
-            let id = pane.id;
-            let canvas = Element::from(
-                Canvas::new(terminal)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .map(move |event| Message::View(id, event));
-            let canvas = blocks_app::with_header(
-                canvas,
-                pane,
-                pane.metrics(self.metrics),
-                self.settings.meter.clock,
-            );
-            // The header row (pills, name) only exists with a name, a live mark, a
-            // broadcast or while renaming; the canvas shrinks by it.
-            let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
-                let broadcast = pane.ring.is_some().then(|| {
-                    let badge = Element::from(broadcast::badge(id, pane.broadcast_excluded))
-                        .map(Message::Broadcast);
-                    // A pane whose output differed in the last comparison says so beside it.
-                    match self.compare_mark(id) {
-                        Some(mark) => iced::widget::row![badge, mark]
-                            .spacing(theme::dim::space_xs())
-                            .align_y(iced::Alignment::Center)
-                            .into(),
-                        None => badge,
-                    }
-                });
-                let strip = panename::strip(
-                    panename::Strip {
-                        name: pane.name.as_deref(),
-                        rename: pane.rename.as_ref(),
-                        live: pane.live,
-                        focused,
-                        broadcast,
-                        recording: pane
-                            .session
-                            .is_recording()
-                            .then_some(Message::RecordingStop(id)),
-                        maximised: maximized.then_some(Message::PaneRestore),
-                        // Only a pane of a tab with others can be moved, and not while one is maximised.
-                        drag: (several && tab.panes.maximized().is_none())
-                            .then_some(Message::PaneDragPress(id)),
-                        user_host: pane
-                            .prompt
-                            .header(&self.settings.broadcast.live_pattern, pane.live)
-                            .filter(|_| show_user_host),
-                        copy_host: Some(Message::CopyPromptHost(id)),
-                        note: pane.note.as_deref(),
-                    },
-                    move |msg| Message::Rename(id, msg),
-                );
-                column![strip, canvas]
-                    .spacing(theme::dim::pane_strip_gap())
-                    .into()
-            } else {
-                canvas
-            };
-            // An ended or disconnected connection: its bar below the terminal.
-            // The bar sits in the canvas's padded container: as wide as the grid.
-            let size = pane.session.window_size();
-            let bar_width = f32::from(size.num_cols) * f32::from(size.cell_width);
-            let bar = pane.launch.as_ref().and_then(|launch| {
-                connection::bar(id, pane.status, &launch.title(), connect_all, bar_width)
-            });
-            let canvas: Element<'_, Message> = match bar {
-                Some(bar) => column![canvas, bar.map(Message::Connection)]
-                    .spacing(theme::dim::space_s())
-                    .into(),
-                None => canvas,
-            };
-            // The rounded pane: its padding keeps text away from the corners and the
-            // canvas out of the dividers' grab zones (see divider.rs). The border
-            // and glow show the state: focused (verdigris), broadcasting (copper),
-            // left out of a broadcast (dimmed). A lone pane has no focus frame.
-            let kind = if pane.ring.is_some() {
-                if pane.broadcast_excluded {
-                    PaneKind::Excluded
-                } else if focused && !single {
-                    PaneKind::BroadcastFocused
-                } else {
-                    PaneKind::Broadcast
-                }
-            } else if focused && !single {
-                PaneKind::Active
-            } else {
-                PaneKind::Normal
-            };
-            let body = container(canvas)
-                .padding(Padding {
-                    top: pane_padding_y(),
-                    bottom: pane_padding_y(),
-                    left: pane_padding_x(),
-                    right: pane_padding_x(),
-                })
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(theme::pane_style_in(kind, scheme));
-            let body: Element<'_, Message> = body.into();
-            let content: Element<'_, Message> = match &pane.search {
-                Some(search) => {
-                    let bar = Element::from(search::bar(search, appear(anim::Key::Search(id))))
-                        .map(move |msg| Message::Search(id, msg));
-                    let overlay = container(bar)
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .padding(Padding {
-                            top: theme::dim::scaled(10.0),
-                            right: theme::dim::space_l(),
-                            bottom: 0.0,
-                            left: 0.0,
-                        })
-                        .align_x(iced::alignment::Horizontal::Right)
-                        .align_y(iced::alignment::Vertical::Top);
-                    stack![body, overlay].into()
-                }
-                None => body,
-            };
-            let content: Element<'_, Message> = match &dragged_name {
-                Some(label) => {
-                    let overlay = panedrag::Overlay {
-                        pane: pane.id,
-                        source: dragged.is_some_and(|drag| drag.pane == pane.id),
-                        label: label.clone(),
-                    };
-                    let overlay = Element::from(
-                        Canvas::new(overlay)
-                            .width(Length::Fill)
-                            .height(Length::Fill),
-                    )
-                    .map(Message::PaneDrop);
-                    stack![content, overlay].into()
-                }
-                None => content,
-            };
-            // Click mode of the broadcast selection: the click chooses the pane.
-            let content: Element<'_, Message> = match &self.pick_click {
-                Some(clicks) => {
-                    let chosen = clicks.chosen.contains(&id);
-                    let overlay = Element::from(broadcast_pick::click_overlay(id, chosen))
-                        .map(Message::BroadcastPick);
-                    stack![content, overlay].into()
-                }
-                None => content,
-            };
-            pane_grid::Content::new(content)
+            self.pane_content(win, tab, &ctx, handle, pane, maximized)
         })
         .width(Length::Fill)
         .height(Length::Fill)
@@ -5288,41 +5109,7 @@ impl App {
             Some(notices) => column![on_window(notices), body].into(),
             None => body,
         };
-        let slots = win.tab_slots();
-        let layout = win.strip();
-        let labels: Vec<TabLabel> = slots
-            .iter()
-            .enumerate()
-            .map(|(slot, &(index, left))| (slot, &win.tabs[index], left))
-            .map(|(slot, tab, left)| TabLabel {
-                id: tab.id,
-                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
-                live: tab.panes.iter().any(|(_, pane)| pane.live),
-                grouped: tab.group.is_some(),
-                broadcast: broadcast_app::receiving(tab),
-                hover: win.anims.value(
-                    anim::Key::TabHover(tab.id),
-                    now,
-                    f32::from(win.hovered_tab == Some(tab.id)),
-                ),
-                select: win.anims.value(
-                    anim::Key::TabSelect(tab.id),
-                    now,
-                    f32::from(tab.id == win.tab().id),
-                ),
-                finished: tab.finished,
-                pinned: tab.pinned,
-                shift: left - layout.slot_left(slot)
-                    + win.anims.value(anim::Key::TabShift(tab.id), now, 0.0),
-                lifted: win
-                    .tab_drag
-                    .is_some_and(|drag| drag.is_active() && drag.tab == tab.id),
-                color: tab.color,
-                protected: tab.protected,
-                progress: self.tab_progress(tab),
-                bell: tab.bell,
-            })
-            .collect();
+        let labels = self.tab_labels(win, now);
         let broadcast = members.as_ref().map(|members| titlebar::BroadcastInfo {
             // The panes the next input reaches, as the input line counts them.
             targets: members
@@ -5364,6 +5151,250 @@ impl App {
         let edges = titlebar::resize_edges(!win.maximized).map(Message::Title);
         let mut layers: Vec<Element<'_, Message>> =
             vec![column![on_window(bar), body].into(), edges];
+        layers.extend(self.overlay_layers(win, now));
+        stack(layers).into()
+    }
+
+    /// The content of one pane in `render`'s grid: terminal, header row, connection bar, frame
+    /// and the overlays on top (search bar, drop target, click mode).
+    fn pane_content<'a>(
+        &'a self,
+        win: &'a Win,
+        tab: &'a Tab,
+        ctx: &PaneCtx,
+        handle: pane_grid::Pane,
+        pane: &'a Pane,
+        maximized: bool,
+    ) -> pane_grid::Content<'a, Message> {
+        let focused = handle == tab.focus;
+        let metrics = pane.metrics(self.metrics);
+        // A profile with its own scheme paints its pane's text area (and the pane's surface) in it.
+        let scheme = self.pane_scheme(pane);
+        let terminal = TerminalView {
+            pane: pane.id,
+            term: &pane.session.term,
+            cache: &pane.cache,
+            metrics,
+            focused,
+            // A window without the keyboard focus draws its cursor steady.
+            cursor_visible: self.fx.blink.is_on() || !win.focused,
+            highlight: pane
+                .search
+                .as_ref()
+                .map_or(search::Highlight::NONE, SearchState::highlight),
+            excluded: pane.ring.is_some() && pane.broadcast_excluded,
+            running: pane.status.is_running(),
+            blocks: pane.session.blocks(),
+            images: pane.session.images(),
+            bookmarks: Some(&pane.bookmarks),
+            palette: scheme.map_or_else(colors::palette, colors::palette_of),
+            prompt: ctx.show_user_host.then_some(&pane.prompt),
+            live_pattern: &self.settings.broadcast.live_pattern,
+            live: pane.live,
+            origin: &pane.origin,
+            putty: self.settings.extras.putty_mode,
+            host_links: self.settings.extras.ctrl_click_hosts,
+            dim: extras_app::pane_dim(&self.settings.extras, ctx.several, focused),
+            stamps: self
+                .settings
+                .extras
+                .block_timestamps
+                .then_some(self.settings.meter.clock),
+            flash: extras_app::flashing(pane, ctx.now),
+            follow_focus: self.settings.extras.focus_follows_mouse,
+            pane_zoom: self.settings.extras.pane_zoom,
+            selected_block: pane.blocks.selected,
+        };
+        let id = pane.id;
+        let canvas = Element::from(
+            Canvas::new(terminal)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .map(move |event| Message::View(id, event));
+        let canvas = blocks_app::with_header(canvas, pane, metrics, self.settings.meter.clock);
+        // The header row (pills, name) only exists with a name, a live mark, a
+        // broadcast or while renaming; the canvas shrinks by it.
+        let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
+            let broadcast = pane.ring.is_some().then(|| {
+                let badge = Element::from(broadcast::badge(id, pane.broadcast_excluded))
+                    .map(Message::Broadcast);
+                // A pane whose output differed in the last comparison says so beside it.
+                match self.compare_mark(id) {
+                    Some(mark) => iced::widget::row![badge, mark]
+                        .spacing(theme::dim::space_xs())
+                        .align_y(iced::Alignment::Center)
+                        .into(),
+                    None => badge,
+                }
+            });
+            let strip = panename::strip(
+                panename::Strip {
+                    name: pane.name.as_deref(),
+                    rename: pane.rename.as_ref(),
+                    live: pane.live,
+                    focused,
+                    broadcast,
+                    recording: pane
+                        .session
+                        .is_recording()
+                        .then_some(Message::RecordingStop(id)),
+                    maximised: maximized.then_some(Message::PaneRestore),
+                    // Only a pane of a tab with others can be moved, and not while one is maximised.
+                    drag: (ctx.several && tab.panes.maximized().is_none())
+                        .then_some(Message::PaneDragPress(id)),
+                    user_host: pane
+                        .prompt
+                        .header(&self.settings.broadcast.live_pattern, pane.live)
+                        .filter(|_| ctx.show_user_host),
+                    copy_host: Some(Message::CopyPromptHost(id)),
+                    note: pane.note.as_deref(),
+                },
+                move |msg| Message::Rename(id, msg),
+            );
+            column![strip, canvas]
+                .spacing(theme::dim::pane_strip_gap())
+                .into()
+        } else {
+            canvas
+        };
+        // An ended or disconnected connection: its bar below the terminal.
+        // The bar sits in the canvas's padded container: as wide as the grid.
+        let size = pane.session.window_size();
+        let bar_width = f32::from(size.num_cols) * f32::from(size.cell_width);
+        let bar = pane.launch.as_ref().and_then(|launch| {
+            connection::bar(id, pane.status, &launch.title(), ctx.connect_all, bar_width)
+        });
+        let canvas: Element<'_, Message> = match bar {
+            Some(bar) => column![canvas, bar.map(Message::Connection)]
+                .spacing(theme::dim::space_s())
+                .into(),
+            None => canvas,
+        };
+        // The rounded pane: its padding keeps text away from the corners and the
+        // canvas out of the dividers' grab zones (see divider.rs). The border
+        // and glow show the state: focused (verdigris), broadcasting (copper),
+        // left out of a broadcast (dimmed). A lone pane has no focus frame.
+        let kind = if pane.ring.is_some() {
+            if pane.broadcast_excluded {
+                PaneKind::Excluded
+            } else if focused && ctx.several {
+                PaneKind::BroadcastFocused
+            } else {
+                PaneKind::Broadcast
+            }
+        } else if focused && ctx.several {
+            PaneKind::Active
+        } else {
+            PaneKind::Normal
+        };
+        let body = container(canvas)
+            .padding(Padding {
+                top: pane_padding_y(),
+                bottom: pane_padding_y(),
+                left: pane_padding_x(),
+                right: pane_padding_x(),
+            })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::pane_style_in(kind, scheme));
+        let body: Element<'_, Message> = body.into();
+        let content: Element<'_, Message> = match &pane.search {
+            Some(search) => {
+                let bar = Element::from(search::bar(
+                    search,
+                    win.anims.value(anim::Key::Search(id), ctx.now, 1.0),
+                ))
+                .map(move |msg| Message::Search(id, msg));
+                let overlay = container(bar)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(Padding {
+                        top: theme::dim::scaled(10.0),
+                        right: theme::dim::space_l(),
+                        bottom: 0.0,
+                        left: 0.0,
+                    })
+                    .align_x(iced::alignment::Horizontal::Right)
+                    .align_y(iced::alignment::Vertical::Top);
+                stack![body, overlay].into()
+            }
+            None => body,
+        };
+        let content: Element<'_, Message> = match &ctx.dragged_name {
+            Some(label) => {
+                let overlay = panedrag::Overlay {
+                    pane: pane.id,
+                    source: ctx.dragged.is_some_and(|drag| drag.pane == pane.id),
+                    label: label.clone(),
+                };
+                let overlay = Element::from(
+                    Canvas::new(overlay)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                )
+                .map(Message::PaneDrop);
+                stack![content, overlay].into()
+            }
+            None => content,
+        };
+        // Click mode of the broadcast selection: the click chooses the pane.
+        let content: Element<'_, Message> = match &self.pick_click {
+            Some(clicks) => {
+                let chosen = clicks.chosen.contains(&id);
+                let overlay = Element::from(broadcast_pick::click_overlay(id, chosen))
+                    .map(Message::BroadcastPick);
+                stack![content, overlay].into()
+            }
+            None => content,
+        };
+        pane_grid::Content::new(content)
+    }
+
+    /// The labels of the tab strip of `win`.
+    fn tab_labels(&self, win: &Win, now: Instant) -> Vec<TabLabel> {
+        let slots = win.tab_slots();
+        let layout = win.strip();
+        slots
+            .iter()
+            .enumerate()
+            .map(|(slot, &(index, left))| (slot, &win.tabs[index], left))
+            .map(|(slot, tab, left)| TabLabel {
+                id: tab.id,
+                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
+                live: tab.panes.iter().any(|(_, pane)| pane.live),
+                grouped: tab.group.is_some(),
+                broadcast: broadcast_app::receiving(tab),
+                hover: win.anims.value(
+                    anim::Key::TabHover(tab.id),
+                    now,
+                    f32::from(win.hovered_tab == Some(tab.id)),
+                ),
+                select: win.anims.value(
+                    anim::Key::TabSelect(tab.id),
+                    now,
+                    f32::from(tab.id == win.tab().id),
+                ),
+                finished: tab.finished,
+                pinned: tab.pinned,
+                shift: left - layout.slot_left(slot)
+                    + win.anims.value(anim::Key::TabShift(tab.id), now, 0.0),
+                lifted: win
+                    .tab_drag
+                    .is_some_and(|drag| drag.is_active() && drag.tab == tab.id),
+                color: tab.color,
+                protected: tab.protected,
+                progress: self.tab_progress(tab),
+                bell: tab.bell,
+            })
+            .collect()
+    }
+
+    /// What `render` puts over the window's content, bottom to top: the toast, menus, cards and
+    /// questions.
+    fn overlay_layers<'a>(&'a self, win: &'a Win, now: Instant) -> Vec<Element<'a, Message>> {
+        let appear = |key: anim::Key| win.anims.value(key, now, 1.0);
+        let mut layers = Vec::new();
         // Below menus and dialogs: a short hint never covers what asks for an answer.
         if let Some(hint) = &win.toast {
             layers.push(toast::view(
@@ -5544,7 +5575,7 @@ impl App {
                 .map(Message::CloseConfirm),
             );
         }
-        stack(layers).into()
+        layers
     }
 
     /// Bar with hints for the user (problems with the config file etc.) until they close it.
@@ -9402,6 +9433,20 @@ fn fallback_title() -> String {
 /// Cell size in whole pixels for the PTY size report.
 fn cell_pixels(metrics: CellMetrics) -> (u16, u16) {
     (metrics.width as u16, metrics.height as u16)
+}
+
+/// What `render` works out once per frame for all panes of the shown tab.
+struct PaneCtx {
+    /// The tab has more than one pane.
+    several: bool,
+    /// "Connect all" in the bar of a disconnected pane: in a group, or with several in the tab.
+    connect_all: bool,
+    now: Instant,
+    /// The pane being dragged by its name, in this tab.
+    dragged: Option<panedrag::Drag>,
+    /// Its name: every pane of the tab gets the drop overlay with it.
+    dragged_name: Option<String>,
+    show_user_host: bool,
 }
 
 /// A file (or folder) Patina saves to and watches for outside changes.
