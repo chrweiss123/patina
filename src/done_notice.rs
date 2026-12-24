@@ -12,7 +12,9 @@
 //! * a notice at the bottom of the window the user works in, when the pane is not on the
 //!   screen of that window (another tab or window, a maximised other pane, the hidden
 //!   dropdown). A click on it shows the pane (`App::reveal_pane`). Several endings while it is
-//!   shown are summed up into one notice, so a broadcast to many hidden panes does not flicker;
+//!   shown are summed up into one notice, so a broadcast to many hidden panes does not flicker.
+//!   A minimised window gets none; while no window is on the screen the notice is held and
+//!   shows in the first window that comes back;
 //! * a mark on the pane's tab while that tab is in the background;
 //! * a desktop notification (`notify.rs`) only when switched on (off by default), only for a
 //!   local pane with the shell integration (no ssh or tsh in its foreground), and only when
@@ -171,8 +173,9 @@ impl Watch {
 /// The endings one notice stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Batch {
-    /// The window that shows the notice.
-    window: WinKey,
+    /// The window that shows the notice; `None` while it is held because no window is on
+    /// the screen (it shows in the next window that comes back, see `show_held_notice`).
+    window: Option<WinKey>,
     count: usize,
     failed: usize,
     latest: PaneId,
@@ -182,9 +185,9 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
-    fn new(window: WinKey, pane: PaneId, failed: bool, single: String) -> Self {
+    fn new(pane: PaneId, failed: bool, single: String) -> Self {
         Self {
-            window,
+            window: None,
             count: 1,
             failed: usize::from(failed),
             latest: pane,
@@ -304,22 +307,23 @@ impl App {
         tell
     }
 
-    /// The window the notice goes to: the current one, or (while that is the hidden
-    /// dropdown) the visible window used last. `None` while no window is on the screen.
+    /// The window the notice goes to: the current one, or (while that is the hidden dropdown
+    /// or minimised) the visible window used last. `None` while no window is on the screen.
     fn notice_window(&self) -> Option<WinKey> {
-        if self.win(self.current).is_some_and(|win| !win.hidden()) {
+        let on_screen = |win: &crate::Win| !win.hidden() && !win.minimised;
+        if self.win(self.current).is_some_and(on_screen) {
             return Some(self.current);
         }
         self.windows()
-            .filter(|win| !win.hidden())
+            .filter(|&win| on_screen(win))
             .max_by_key(|win| win.serial)
             .map(|win| win.key)
     }
 
     /// How the notice in window `notice` names pane `id`: the name the user gave it, the host
     /// it was opened for, the `user@host` of its prompt or its tab's number; with its window
-    /// when that is another one.
-    fn notice_label(&self, id: PaneId, notice: WinKey) -> String {
+    /// when that is another one (not for a held notice, `None`).
+    fn notice_label(&self, id: PaneId, notice: Option<WinKey>) -> String {
         let Some(owner) = self.owner_of(id) else {
             return String::new();
         };
@@ -337,7 +341,7 @@ impl App {
             .or_else(|| pane.and_then(|pane| pane.prompt.current().map(|i| i.label())))
             .unwrap_or_else(|| fill(tr("tab {number}"), &[("number", &(index + 1).to_string())]));
         let label = notify::clean(&label, MAX_PANE_CHARS);
-        if owner == notice {
+        if notice.is_none_or(|key| key == owner) {
             return label;
         }
         let shown = self.shown_keys();
@@ -359,39 +363,63 @@ impl App {
         }
     }
 
-    /// Shows the notice for pane `id`, summed up with the one that is shown if any.
+    /// Shows the notice for pane `id`, summed up with the one that is shown (or held) if any.
+    /// While no window is on the screen (all minimised), the notice is held: an 8 s hint in a
+    /// minimised window would expire unseen.
     fn put_notice(&mut self, id: PaneId, ended: &Ended) {
-        let Some(window) = self.notice_window() else {
-            return;
-        };
+        let window = self.notice_window();
         let now = Instant::now();
         let failed = ended.failed();
-        let showing = self
-            .win(window)
-            .and_then(|win| win.toast.as_ref())
-            .is_some_and(|toast| toast.action.is_some() && toast.shown_at(now));
-        let merge = showing
-            && self
-                .done_batch
-                .as_ref()
-                .is_some_and(|batch| batch.window == window);
-        let batch = match self.done_batch.take() {
+        let merge = self
+            .done_batch
+            .as_ref()
+            .is_some_and(|batch| match batch.window {
+                None => true,
+                Some(shown) => {
+                    window == Some(shown)
+                        && self
+                            .win(shown)
+                            .and_then(|win| win.toast.as_ref())
+                            .is_some_and(|toast| toast.action.is_some() && toast.shown_at(now))
+                }
+            });
+        let mut batch = match self.done_batch.take() {
             Some(mut batch) if merge => {
                 batch.add(id, failed);
                 batch
             }
             _ => Batch::new(
-                window,
                 id,
                 failed,
                 notice_text(&self.notice_label(id, window), ended),
             ),
         };
-        let toast = Toast::with_action(batch.text(), now, batch.target());
-        self.done_batch = Some(batch);
-        if let Some(win) = self.win_mut(window) {
-            win.toast = Some(toast);
+        batch.window = window;
+        if let Some(win) = window.and_then(|key| self.win_mut(key)) {
+            win.toast = Some(Toast::with_action(batch.text(), now, batch.target()));
         }
+        self.done_batch = Some(batch);
+    }
+
+    /// The acting window is on the screen again (it got the focus, or the window system says
+    /// it is not minimised): the notice held while no window was on the screen shows there.
+    pub(crate) fn show_held_notice(&mut self) {
+        if self.w.window.is_none() || self.w.hidden() || self.w.minimised {
+            return;
+        }
+        let Some(batch) = self
+            .done_batch
+            .as_mut()
+            .filter(|batch| batch.window.is_none())
+        else {
+            return;
+        };
+        batch.window = Some(self.w.key);
+        self.w.toast = Some(Toast::with_action(
+            batch.text(),
+            Instant::now(),
+            batch.target(),
+        ));
     }
 
     /// A click on the notice: shows its pane (window forward, tab selected, pane focused).
@@ -649,8 +677,7 @@ mod tests {
 
     #[test]
     fn a_batch_sums_up_and_points_at_the_first_failure() {
-        let window = WinKey(1);
-        let mut batch = Batch::new(window, 1, false, "single".into());
+        let mut batch = Batch::new(1, false, "single".into());
         assert_eq!(batch.text(), "single");
         assert_eq!(batch.target(), 1);
         batch.add(2, false);
@@ -661,7 +688,7 @@ mod tests {
         batch.add(5, false);
         assert_eq!(batch.text(), "5 commands finished · 2 failed");
         assert_eq!(batch.target(), 3, "the first that failed");
-        let failed_first = Batch::new(window, 7, true, "x".into());
+        let failed_first = Batch::new(7, true, "x".into());
         assert_eq!(failed_first.target(), 7);
     }
 
@@ -917,7 +944,7 @@ mod tests {
     }
 
     #[test]
-    fn no_window_on_the_screen_no_notice_but_the_mark() {
+    fn no_window_on_the_screen_holds_the_notice_and_marks_the_tab() {
         let (mut app, _) = app();
         let pane = app.focused().id;
         app.new_tab();
@@ -932,8 +959,74 @@ mod tests {
         };
         app.long_command_ended(pane, ended, None);
         assert!(app.w.toast.is_none());
-        assert!(app.done_batch.is_none());
+        assert_eq!(
+            app.done_batch.as_ref().map(|batch| batch.window),
+            Some(None)
+        );
         assert_eq!(app.w.tabs[0].finished, Some(TabMark::Success));
+        // The window comes back: the notice shows there.
+        app.w.window = Some(iced::window::Id::unique());
+        app.w.dropdown = false;
+        let _ = app.update(Message::WindowFocus(true));
+        assert_eq!(
+            notice(&app),
+            Some((
+                "Command finished in tab 1 (exit 0) · 42.0 s".to_owned(),
+                Some(pane)
+            ))
+        );
+    }
+
+    /// A notice in a minimised window would expire unseen: it waits until the window is back.
+    #[test]
+    fn a_notice_waits_while_the_window_is_minimised() {
+        let (mut app, _) = app();
+        let pane = app.focused().id;
+        app.w.minimised = true;
+        finish(&mut app, pane, Some(0), 42);
+        assert_eq!(app.notice_window(), None);
+        assert!(app.w.toast.is_none(), "not into the minimised window");
+        assert_eq!(app.w.tabs[0].finished, None, "its tab is the shown one");
+        // A second ending meanwhile is summed up.
+        finish(&mut app, pane, Some(2), 42);
+        assert!(app.w.toast.is_none());
+        let _ = app.update(Message::WindowFocus(true));
+        assert!(!app.w.minimised);
+        assert_eq!(
+            notice(&app),
+            Some(("2 commands finished · 1 failed".to_owned(), Some(pane)))
+        );
+        // Shown now: the next focus changes nothing, the click shows the pane.
+        app.w.toast = None;
+        let _ = app.update(Message::WindowFocus(true));
+        assert!(app.w.toast.is_none());
+        // The window system saying "not minimised" shows a held notice too.
+        app.w.minimised = true;
+        app.done_batch = None;
+        finish(&mut app, pane, Some(0), 42);
+        assert!(app.w.toast.is_none());
+        app.w.focused = false;
+        let _ = app.update(Message::Minimised(Some(false)));
+        assert!(notice(&app).is_some());
+    }
+
+    #[test]
+    fn a_notice_skips_a_minimised_window_for_a_visible_one() {
+        let (mut app, _) = app();
+        let first = app.w.key;
+        let pane = app.focused().id;
+        app.new_tab();
+        let second = app.open_window_for_test();
+        assert_eq!(app.w.key, second);
+        app.w.minimised = true;
+        finish(&mut app, pane, Some(0), 42);
+        assert!(app.win(second).expect("second").toast.is_none());
+        let shown = app.win(first).expect("first");
+        assert_eq!(
+            shown.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("Command finished in tab 1 (exit 0) · 42.0 s")
+        );
+        assert_eq!(shown.tabs[0].finished, Some(TabMark::Success));
     }
 
     // -----------------------------------------------------------------------------------

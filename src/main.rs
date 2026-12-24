@@ -2785,12 +2785,14 @@ impl App {
             Message::Minimised(answer) => {
                 if let Some(minimised) = answer {
                     self.w.minimised = minimised && !self.w.focused;
+                    self.show_held_notice();
                 }
                 return Task::none();
             }
             Message::WindowFocus(focused) => {
                 if focused {
                     self.w.minimised = false;
+                    self.show_held_notice();
                 }
                 self.set_window_focus(focused);
                 // Switching to another app leaves everything as it is, without a fade; a tab
