@@ -545,6 +545,7 @@ mod tests {
         assert_eq!(app.settings, before);
         assert!(app
             .transfer
+            .page
             .imported
             .as_ref()
             .is_some_and(|lines| lines.len() == 1));
