@@ -1984,6 +1984,41 @@ mod tests {
     }
 
     #[test]
+    fn the_input_line_keeps_a_command_that_a_question_in_another_window_holds() {
+        use iced::keyboard::key::Named;
+        let (mut app, first, second, [a, b, _], _) = ring_over_two_windows();
+        let live = app.any_pane_mut(b).unwrap();
+        live.live = true;
+        live.host = Some("dns-live-02".into());
+        let _ = app.toggle_input_line();
+        send_line(&mut app, "rm -rf /tmp/patina-held-none");
+        assert!(app.w.pending_run.is_some(), "asks in the first window");
+        // The second window's input line over the same broadcast: Enter sends nothing and the
+        // command stays in the field.
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let _ = app.toggle_input_line();
+        let typed = "echo kept-$((4+5))";
+        send_line(&mut app, typed);
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("A question about these panes is open in another window.")
+        );
+        let value = |app: &App| app.tab().input_line.as_ref().map(|line| line.value.clone());
+        assert_eq!(value(&app).as_deref(), Some(typed));
+        assert!(history(&app).is_empty());
+        // Once the question is answered, Enter sends it and empties the field.
+        app.make_current(first);
+        assert!(app.make_acting(first));
+        named(&mut app, Named::Escape);
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(wait_for(&app, &[a, b], "kept-9"), "{}", screen(&app, a));
+        assert_eq!(value(&app).as_deref(), Some(""));
+    }
+
+    #[test]
     fn a_plugin_text_asks_naming_every_target_in_every_window() {
         struct Quiet;
         impl crate::plugin::Caller for Quiet {

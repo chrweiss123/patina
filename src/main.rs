@@ -6906,15 +6906,21 @@ impl App {
     /// arrives while the confirmation is open is dropped, also from another window
     /// for the panes it holds back.
     fn broadcast_send(&mut self, bytes: Vec<u8>, origin: Origin) -> Task<Message> {
+        self.send_input(&bytes, origin);
+        Task::none()
+    }
+
+    /// [`App::broadcast_send`]; whether the input went out (it was not held back or dropped).
+    fn send_input(&mut self, bytes: &[u8], origin: Origin) -> bool {
         if self.w.pending_run.is_some() {
-            return Task::none();
+            return false;
         }
         let targets = self.input_targets(origin);
-        if self.held_elsewhere(&targets) || self.guard_hold(&targets, &bytes, origin) {
-            return Task::none();
+        if self.held_elsewhere(&targets) || self.guard_hold(&targets, bytes, origin) {
+            return false;
         }
-        self.deliver(&targets, &bytes, origin);
-        Task::none()
+        self.deliver(&targets, bytes, origin);
+        true
     }
 
     /// Writes input to the given panes (in any window), without any checks. Each pane's line
@@ -7397,14 +7403,14 @@ impl App {
                     return Task::none();
                 };
                 let bytes = broadcast::input_line_bytes(&line.value);
-                let task = self.broadcast_send(bytes, Origin::InputLine(id));
-                // Held back for confirmation: the text stays until "Run".
-                if self.w.pending_run.is_none() {
+                // Held back for confirmation (the text stays until "Run") or by a question in
+                // another window (it stays to be sent again): only sent text leaves the line.
+                if self.send_input(&bytes, Origin::InputLine(id)) {
                     if let Some(line) = self.tab_mut().input_line.as_mut() {
                         line.value.clear();
                     }
                 }
-                return task;
+                return Task::none();
             }
             broadcast::Msg::ConfirmPaste => {
                 if let Some(pending) = self.w.pending_paste.take() {
