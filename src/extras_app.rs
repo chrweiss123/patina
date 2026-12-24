@@ -165,9 +165,7 @@ impl App {
                         pane.progress = None;
                     }
                     if !zoom && pane.zoom != 0 {
-                        let before = pane.metrics(global);
-                        (pane.zoom, pane.own_metrics) = (0, None);
-                        pane.apply_metrics(before, global);
+                        pane.reset_zoom(global);
                     }
                 }
             }
@@ -232,8 +230,7 @@ impl App {
     /// The command in a pane finished: its progress is over.
     pub(crate) fn progress_ended(&mut self, id: PaneId) {
         if let Some(pane) = self.pane_mut(id) {
-            pane.progress = None;
-            pane.session.clear_progress();
+            pane.end_progress();
         }
     }
 
@@ -246,8 +243,7 @@ impl App {
                         .progress
                         .is_some_and(|(_, at)| now.saturating_duration_since(at) >= PROGRESS_STALE)
                     {
-                        pane.progress = None;
-                        pane.session.clear_progress();
+                        pane.end_progress();
                     }
                 }
             }
@@ -349,9 +345,7 @@ impl App {
     pub(crate) fn reset_pane_zoom(&mut self, id: PaneId) {
         let global = self.metrics;
         if let Some(pane) = self.pane_mut(id).filter(|pane| pane.zoom != 0) {
-            let before = pane.metrics(global);
-            (pane.zoom, pane.own_metrics) = (0, None);
-            pane.apply_metrics(before, global);
+            pane.reset_zoom(global);
         }
     }
 
@@ -430,16 +424,28 @@ fn block_text(markdown: bool, command: &str, output: &str) -> String {
     }
 }
 
+impl Pane {
+    /// The pane goes back to the window's text size `global` (its own zoom is dropped).
+    fn reset_zoom(&mut self, global: crate::view::CellMetrics) {
+        let before = self.metrics(global);
+        (self.zoom, self.own_metrics) = (0, None);
+        self.apply_metrics(before, global);
+    }
+
+    /// Its progress is over.
+    fn end_progress(&mut self) {
+        self.progress = None;
+        self.session.clear_progress();
+    }
+}
+
 /// "3 characters replaced while pasting".
 fn replaced_hint(count: usize) -> String {
-    if count == 1 {
-        tr("1 character replaced while pasting").to_owned()
-    } else {
-        fill(
-            tr("{n} characters replaced while pasting"),
-            &[("n", &count.to_string())],
-        )
-    }
+    crate::i18n::count_text(
+        count,
+        "1 character replaced while pasting",
+        "{count} characters replaced while pasting",
+    )
 }
 
 #[cfg(test)]
