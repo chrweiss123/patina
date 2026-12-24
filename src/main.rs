@@ -2606,6 +2606,29 @@ impl App {
         self.w.key == self.current
     }
 
+    /// Takes the keyboard focus from the text fields, when the acting window may (see
+    /// `takes_text_focus`): fields of a window in the background have no focus to give away.
+    fn release_if_text_focused(&self) -> Task<Message> {
+        if self.takes_text_focus() {
+            focus::release_text()
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Before a card or question opens over the acting window: its menus, a tab drag, the tab
+    /// rename (applied), the palette, the search in all panes and the host picker close.
+    fn close_for_card(&mut self) {
+        self.w.menu = None;
+        self.w.profile_menu = None;
+        self.w.tab_menu = None;
+        self.w.tab_drag = None;
+        self.finish_tab_rename(true);
+        self.w.palette = None;
+        self.w.all_search = None;
+        self.w.picker = None;
+    }
+
     /// The smallest window size follows the interface scale (the header bar needs
     /// its width); a changed scale also asks the window to grow if it became too small.
     fn sync_window_limits(&self, scale_before: f32) -> Task<Message> {
@@ -3057,12 +3080,7 @@ impl App {
                             })
                             .collect();
                         if let Some(duration) = prompt_back {
-                            let ended = done_notice::Ended {
-                                exit: None,
-                                duration,
-                                source: done_notice::Source::Prompt,
-                            };
-                            self.long_command_ended(pane_id, ended, None);
+                            self.prompt_ended(pane_id, duration);
                         }
                         if !finished.is_empty() {
                             return Task::batch(finished);
@@ -6079,12 +6097,7 @@ impl App {
             }
         }
         for (pane, duration) in ended {
-            let ended = done_notice::Ended {
-                exit: None,
-                duration,
-                source: done_notice::Source::Prompt,
-            };
-            self.long_command_ended(pane, ended, None);
+            self.prompt_ended(pane, duration);
         }
     }
 
@@ -6534,14 +6547,7 @@ impl App {
     /// whose shell ended stay in the new one: with a shell that ended in a tab too it asks
     /// about all of them at once, else they get their new shell on its answer.
     fn ask_close(&mut self, mut pending: tabmenu::PendingClose) -> Task<Message> {
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.tab_menu = None;
-        self.w.tab_drag = None;
-        self.finish_tab_rename(true);
-        self.w.palette = None;
-        self.w.all_search = None;
-        self.w.picker = None;
+        self.close_for_card();
         // The snippet card stays under the question with what was typed (like the host dialog).
         let settings = if self.settings_here() {
             self.close_settings()
@@ -6576,13 +6582,7 @@ impl App {
         // Cancel (the first button) has the focus; Enter keeps everything.
         self.w.confirm_focus = focus::Ring::starting_at(0);
         focus::clear(focus::Scope::CloseConfirm);
-        // Fields of a window in the background have no focus to give away.
-        let release = if self.takes_text_focus() {
-            focus::release_text()
-        } else {
-            Task::none()
-        };
-        Task::batch([release, settings])
+        Task::batch([self.release_if_text_focused(), settings])
     }
 
     fn close_confirm_message(&mut self, answer: tabmenu::CloseMsg) -> Task<Message> {
@@ -7869,10 +7869,7 @@ impl App {
         let mut found = Vec::new();
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (_, pane) in tab.panes.iter_mut().filter(|(_, pane)| !pane.launched) {
-                let current = pane
-                    .session
-                    .foreground_command()
-                    .and_then(|argv| picker::seen_connection(&argv));
+                let current = pane.foreground_connection();
                 found.extend(picker::connection_to_record(&mut pane.connection, current));
             }
         }
@@ -8524,17 +8521,11 @@ impl App {
         };
         if let Some(host) = &pane.host {
             target.add_host(host);
-        } else if let Some(seen) = pane
-            .session
-            .foreground_command()
-            .and_then(|argv| picker::seen_connection(&argv))
-        {
+        } else if let Some(seen) = pane.foreground_connection() {
             target.add_host(&seen.host);
         }
-        if let Some(identity) = pane.prompt.current() {
-            if !snippet_scope::is_local_name(&identity.host, snippet_scope::local_hostname()) {
-                target.add_host(&identity.host);
-            }
+        if let Some(host) = pane.prompt_remote_host() {
+            target.add_host(host);
         }
         target
     }
@@ -9268,6 +9259,22 @@ impl Pane {
             .map(|seen| seen.host.as_str())
             .or(self.host.as_deref())
             .filter(|host| !host.is_empty())
+    }
+
+    /// The ssh/tsh connection its shell runs in the foreground right now (two small reads in
+    /// /proc).
+    fn foreground_connection(&self) -> Option<picker::Seen> {
+        self.session
+            .foreground_command()
+            .and_then(|argv| picker::seen_connection(&argv))
+    }
+
+    /// The host its newest prompt shows, unless that is this computer.
+    fn prompt_remote_host(&self) -> Option<&str> {
+        self.prompt
+            .current()
+            .map(|identity| identity.host.as_str())
+            .filter(|host| !snippet_scope::is_local_name(host, snippet_scope::local_hostname()))
     }
 
     fn new(id: PaneId, session: Session) -> Self {

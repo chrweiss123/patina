@@ -136,21 +136,10 @@ impl App {
     /// focus, in the question's own ring). Menus and the cards that take typing close first;
     /// fields under it lose the keyboard focus, so nothing typed now lands in them.
     fn ask_group(&mut self, pending: PendingGroup) -> Task<Message> {
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.tab_menu = None;
-        self.w.tab_drag = None;
-        self.finish_tab_rename(true);
-        self.w.palette = None;
-        self.w.all_search = None;
-        self.w.picker = None;
+        self.close_for_card();
         self.w.pending_group = Some(pending);
         focus::clear(focus::Scope::GroupConfirm);
-        if self.takes_text_focus() {
-            focus::release_text()
-        } else {
-            Task::none()
-        }
+        self.release_if_text_focused()
     }
 
     /// The answer to the question: Confirm carries out the action on the panes that still
@@ -244,22 +233,11 @@ impl App {
             .and_then(|index| self.w.tabs.get(index))
             .and_then(|tab| tab.group.as_ref())
             .map(|tag| (tag.id, tag.name.clone()));
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.tab_menu = None;
-        self.w.tab_drag = None;
-        self.finish_tab_rename(true);
-        self.w.palette = None;
-        self.w.all_search = None;
-        self.w.picker = None;
+        self.close_for_card();
         self.w.input_line_focused = false;
         focus::clear(focus::Scope::Failures);
         self.w.failures = Some(failures::State::new(group));
-        if self.takes_text_focus() {
-            focus::release_text()
-        } else {
-            Task::none()
-        }
+        self.release_if_text_focused()
     }
 
     /// The listed failures (of `group`, or all), newest first, with what their panes do now.

@@ -645,6 +645,25 @@ impl App {
             .collect()
     }
 
+    /// How labels name the window `key` beside a pane or tab: "Dropdown" for the dropdown
+    /// window, "Window N" (counted among `shown_keys`) while more than one window is on the
+    /// screen; `None` otherwise.
+    pub(crate) fn window_name(&self, key: WinKey) -> Option<String> {
+        if self.win(key)?.dropdown {
+            return Some(tr("Dropdown").to_owned());
+        }
+        let shown = self.shown_keys();
+        if shown.len() < 2 {
+            return None;
+        }
+        shown.iter().position(|shown| *shown == key).map(|index| {
+            i18n::fill(
+                tr("Window {number}"),
+                &[("number", &(index + 1).to_string())],
+            )
+        })
+    }
+
     /// The other windows as the tab menu of `win` names them: number and visible tab.
     pub(crate) fn target_labels(&self, win: &Win) -> Vec<tabmenu::Target> {
         let keys = self.shown_keys();

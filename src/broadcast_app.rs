@@ -325,13 +325,9 @@ impl App {
     /// a live host. Reads `/proc`: asked only when a dangerous command was found.
     fn runs_live_connection(&self, pane: &Pane) -> bool {
         pane.host.is_none()
-            && pane
-                .session
-                .foreground_command()
-                .and_then(|argv| crate::picker::seen_connection(&argv))
-                .is_some_and(|seen| {
-                    guard::is_live(&seen.host, &self.settings.broadcast.live_pattern)
-                })
+            && pane.foreground_connection().is_some_and(|seen| {
+                guard::is_live(&seen.host, &self.settings.broadcast.live_pattern)
+            })
     }
 
     /// What the pattern filter of the selection knows about `pane` (of `tab`).
