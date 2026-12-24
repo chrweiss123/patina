@@ -2156,6 +2156,18 @@ mod tests {
         }
     }
 
+    /// Waits (up to 5 s) until the writer of `recording` has failed and woken the GUI. It marks
+    /// the failure first and wakes the GUI after that, so the GUI always finds the failure:
+    /// a test that only waits for the mark can look at the wakes too early.
+    fn wait_for_failure(recording: &Recording, wakes: &AtomicUsize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !(recording.failed() && wakes.load(Ordering::SeqCst) >= 1)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_failing_disk_ends_the_recording_without_a_crash_and_wakes_the_gui() {
         let (slot, wakes) = no_wake();
@@ -2165,10 +2177,7 @@ mod tests {
             feed(&slot, &[b'x'; 4000]);
             feed(&slot, b"\n");
         }
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !recording.failed() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_failure(&recording, &wakes);
         assert!(recording.failed());
         assert_eq!(recording.failure().as_deref(), Some("the disk is full"));
         assert!(wakes.load(Ordering::SeqCst) >= 1);
@@ -2182,10 +2191,7 @@ mod tests {
     fn a_failing_header_write_is_reported_too() {
         let (slot, wakes) = no_wake();
         let recording = start(&slot, Box::new(Failing(0)), "header\n".into(), false).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !recording.failed() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_failure(&recording, &wakes);
         assert!(recording.failed());
         assert!(wakes.load(Ordering::SeqCst) >= 1);
     }
